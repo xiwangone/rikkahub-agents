@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.vault.CredentialType
 
 /**
@@ -69,3 +70,26 @@ internal fun vaultTypeLabelText(type: String): String = when (type) {
     CredentialType.CLOUD_AK -> stringResource(R.string.vault_type_cloud_ak)
     else -> type
 }
+
+/**
+ * 凭证排序：凭证库本体与引用选择器共用同一口径，避免两处各自排序导致「同名不同序」。
+ *
+ * order: updated（默认）/ created / name / group
+ */
+internal fun sortVaultEntries(
+    list: List<VaultCredentialEntity>,
+    order: String,
+): List<VaultCredentialEntity> =
+    when (order) {
+        "created" ->
+            list.sortedWith(
+                compareByDescending<VaultCredentialEntity> { it.createdAt }.thenBy { it.name.lowercase() },
+            )
+        "name" -> list.sortedBy { it.name.lowercase() }
+        "group" ->
+            list.sortedWith(compareBy({ it.grp.lowercase() }, { it.name.lowercase() }))
+        else ->
+            list.sortedWith(
+                compareByDescending<VaultCredentialEntity> { it.updatedAt }.thenBy { it.name.lowercase() },
+            )
+    }

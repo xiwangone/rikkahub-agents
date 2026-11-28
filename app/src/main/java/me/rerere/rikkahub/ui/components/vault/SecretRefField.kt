@@ -1,8 +1,13 @@
 package me.rerere.rikkahub.ui.components.vault
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -17,10 +22,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.View
@@ -113,6 +120,47 @@ fun SecretRefField(
     val refMissing = refName.isNotEmpty() &&
         VaultProviderKeyRefs.installed && !VaultProviderKeyRefs.canResolve(refName)
 
+    if (isReference) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = HugeIcons.Key01,
+                    contentDescription = null,
+                    tint = if (refMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    label?.let { text ->
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = if (refMissing) stringResource(R.string.vault_ref_missing, refName) else refName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (refMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { showPicker = true }) {
+                    Icon(HugeIcons.Key01, contentDescription = stringResource(R.string.vault_ref_replace))
+                }
+                IconButton(onClick = { onValueChange(""); notice = null }) {
+                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.vault_ref_clear))
+                }
+            }
+        }
+    } else {
     OutlinedTextField(
         value = value,
         onValueChange = {
@@ -236,6 +284,7 @@ fun SecretRefField(
         },
         modifier = modifier.fillMaxWidth().bringIntoViewOnFocus(),
     )
+    }
 
     if (showPicker) {
         VaultCredentialPickerDialog(

@@ -37,6 +37,7 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Search01
+import me.rerere.rikkahub.data.vault.SshKeyGenerator
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.ui.components.ui.CappedLazyColumn
@@ -68,10 +69,14 @@ fun VaultCredentialPickerDialog(
      * 按用途预筛能显著降低「把 API key 选去当 SSH 凭据」这类误选。
      */
     initialTypeFilter: String? = null,
+    /** 标题文案：不同场景含义不同（选连接私钥 / 选待部署公钥），默认沿用私钥选择。 */
+    titleRes: Int = R.string.setting_ssh_pick_vault_key,
 ) {
     var query by remember { mutableStateOf("") }
     var groupFilter by remember { mutableStateOf(FILTER_ALL) }
     var typeFilter by remember(initialTypeFilter) { mutableStateOf(initialTypeFilter ?: FILTER_ALL) }
+    // 默认最近更新：刚生成的密钥最常被选
+    var sortOrder by remember { mutableStateOf("updated") }
 
     val groups = remember(entries) { entries.map { it.grp }.filter { it.isNotBlank() }.distinct().sorted() }
     val types = remember(entries) { entries.map { it.type }.filter { it.isNotBlank() }.distinct().sorted() }
@@ -83,11 +88,11 @@ fun VaultCredentialPickerDialog(
             e.description.lowercase().contains(q)) &&
             (groupFilter == FILTER_ALL || e.grp == groupFilter) &&
             (typeFilter == FILTER_ALL || e.type == typeFilter)
-    }.sortedWith(compareBy({ it.grp }, { it.name.lowercase() }))
+    }.let { sortVaultEntries(it, sortOrder) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.setting_ssh_pick_vault_key)) },
+        title = { Text(stringResource(titleRes)) },
         text = {
             CappedLazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
                 item(key = "search") {
@@ -151,6 +156,26 @@ fun VaultCredentialPickerDialog(
                     }
                 }
 
+                item(key = "sort") {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    ) {
+                        listOf(
+                            "updated" to R.string.vault_sort_updated,
+                            "created" to R.string.vault_sort_created,
+                            "name" to R.string.vault_sort_name,
+                            "group" to R.string.vault_view_grouped,
+                        ).forEach { (key, res) ->
+                            FilterChip(
+                                selected = sortOrder == key,
+                                onClick = { sortOrder = key },
+                                label = { Text(stringResource(res)) },
+                            )
+                        }
+                    }
+                }
+
                 item(key = "count") {
                     Text(
                         text = "${filtered.size} / ${entries.size}",
@@ -186,59 +211,10 @@ fun VaultCredentialPickerDialog(
                                 modifier = Modifier.size(34.dp),
                                 iconSize = 18.dp,
                             )
-                            Column(
+                            VaultEntryHeadline(
+                                entry = entry,
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = entry.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (entry.grp.isNotBlank()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                        ) {
-                                            Text(
-                                                text = vaultGroupLabelText(entry.grp),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                    }
-                                    if (entry.type.isNotBlank()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                                        ) {
-                                            Text(
-                                                text = vaultTypeLabelText(entry.type),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                if (entry.description.isNotBlank()) {
-                                    Text(
-                                        text = entry.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            )
                             Icon(
                                 imageVector = HugeIcons.ArrowRight01,
                                 contentDescription = null,

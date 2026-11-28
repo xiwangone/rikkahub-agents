@@ -57,6 +57,8 @@ import me.rerere.hugeicons.stroke.Edit02
 import me.rerere.hugeicons.stroke.Key01
 import androidx.compose.ui.graphics.Shape
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.ItemAction
+import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.TextArea
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -75,6 +77,7 @@ import me.rerere.rikkahub.data.vault.SecretGenerator
 import me.rerere.rikkahub.data.vault.VaultBiometric
 import me.rerere.rikkahub.data.vault.VaultKeyHealth
 import me.rerere.rikkahub.data.vault.VaultPreferences
+import me.rerere.rikkahub.ui.components.vault.VaultEntryHeadline
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
 import me.rerere.rikkahub.ui.components.vault.vaultTypeLabel
 import me.rerere.rikkahub.ui.components.ui.Select
@@ -180,7 +183,7 @@ internal fun CredentialRow(
         color = CustomColors.cardColors.containerColor,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -188,84 +191,26 @@ internal fun CredentialRow(
                 icon = HugeIcons.Key01,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(36.dp),
-                iconSize = 18.dp,
+                modifier = Modifier.size(40.dp),
+                iconSize = 20.dp,
             )
-            Column(Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = entry.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (!groupLabel.isNullOrBlank()) {
-                        androidx.compose.material3.Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = groupLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                    if (entry.type.isNotBlank()) {
-                        androidx.compose.material3.Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                        ) {
-                            Text(
-                                text = vaultTypeLabel(context, entry.type),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-                if (entry.description.isNotBlank()) {
-                    // 描述默认只显示 2 行；超长时点描述区或「展开」弹底部卡片看全文
-                    // （未超长时描述不可点，点行其它位置照常进详情）
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            entry.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            onTextLayout = { descOverflow = it.hasVisualOverflow },
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable(enabled = descOverflow) { showDescSheet = true },
-                        )
-                        if (descOverflow) {
-                            TextButton(onClick = { showDescSheet = true }) {
-                                Text(stringResource(R.string.vault_desc_expand))
-                            }
-                        }
-                    }
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                VaultEntryHeadline(
+                    entry = entry,
+                    nameStyle = MaterialTheme.typography.titleMedium,
+                    // 分组视图下面已有组标题，不再重复分组徽标
+                    showGroup = groupLabel != null,
+                    descriptionLines = 1,
+                    onDescriptionClick = if (descOverflow) ({ showDescSheet = true }) else null,
+                    onDescriptionOverflowChange = { descOverflow = it },
+                )
                 // SSH 公钥（明文，公开信息，直接展示；可长按复制）
                 if (entry.publicKey.isNotBlank()) {
                     Text(
                         entry.publicKey,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 2,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .padding(top = 2.dp)
@@ -285,25 +230,52 @@ internal fun CredentialRow(
                     VaultKeyHealthNotes(healthIssues)
                 }
                 Text(
-                    if (revealed && plaintext != null) plaintext!! else CredentialVaultRepository.mask(entry.valueLength.takeIf { it > 0 }?.let { "x".repeat(it) } ?: "******"),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = if (revealed) {
+                        plaintext ?: ""
+                    } else {
+                        "•••••• · " + entry.valueLength
+                    },
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (revealed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (entry.type == CredentialType.SSH_KEY) {
-                IconButton(onClick = { exportDialog = true }) {
-                    Icon(HugeIcons.Download01, stringResource(R.string.vault_keyexport_action))
-                }
-            }
-            IconButton(onClick = { requestReveal() }) {
-                Icon(if (revealed) HugeIcons.ViewOff else HugeIcons.View, if (revealed) stringResource(R.string.vault_hide) else stringResource(R.string.vault_show))
-            }
-            IconButton(onClick = onEdit) {
-                Icon(HugeIcons.Edit02, stringResource(R.string.vault_editor_value_label))
-            }
-            IconButton(onClick = onDelete) {
-                Icon(HugeIcons.Delete02, stringResource(R.string.vault_delete), tint = MaterialTheme.colorScheme.error)
-            }
+            ItemActionMenu(
+                actions = buildList {
+                    if (entry.type == CredentialType.SSH_KEY) {
+                        add(
+                            ItemAction(
+                                text = stringResource(R.string.vault_keyexport_action),
+                                icon = HugeIcons.Download01,
+                                onClick = { exportDialog = true },
+                            )
+                        )
+                    }
+                    add(
+                        ItemAction(
+                            text = stringResource(if (revealed) R.string.vault_hide else R.string.vault_show),
+                            icon = if (revealed) HugeIcons.ViewOff else HugeIcons.View,
+                            onClick = { requestReveal() },
+                        )
+                    )
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.vault_editor_value_label),
+                            icon = HugeIcons.Edit02,
+                            onClick = onEdit,
+                        )
+                    )
+                    add(
+                        ItemAction(
+                            text = stringResource(R.string.vault_delete),
+                            icon = HugeIcons.Delete02,
+                            destructive = true,
+                            onClick = onDelete,
+                        )
+                    )
+                },
+            )
         }
     }
 

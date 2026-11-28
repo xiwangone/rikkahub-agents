@@ -56,21 +56,12 @@ import me.rerere.rikkahub.data.vault.VaultReferenceSync
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
+import me.rerere.rikkahub.ui.components.vault.sortVaultEntries
 import me.rerere.rikkahub.ui.components.vault.vaultTypeLabel
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 
 /** 按排序键给凭证列表排序（"created" 最近添加、"name" 名称、默认 "updated" 最近更新）。 */
-private fun sortVaultEntries(list: List<VaultCredentialEntity>, sortOrder: String): List<VaultCredentialEntity> =
-    when (sortOrder) {
-        "created" -> list.sortedWith(
-            compareByDescending<VaultCredentialEntity> { it.createdAt }.thenBy { it.name.lowercase() },
-        )
-        "name" -> list.sortedBy { it.name.lowercase() }
-        else -> list.sortedWith(
-            compareByDescending<VaultCredentialEntity> { it.updatedAt }.thenBy { it.name.lowercase() },
-        )
-    }
 
 /**
  * 密钥列表（三级页）：分组展示 + 小眼睛显隐 + 新增/编辑/删除。
@@ -255,8 +246,9 @@ fun VaultCredentialsPage() {
                     }
                 }
 
-                // 排序选择：与类型筛选同风格（chips），默认为「最近更新」
-                item(key = "sort") {
+                // 排序 + 视图：合到一行（横向滚动）。原先各占一行，两行筛选把列表压掉
+                // 约 100dp，而它们互不干扰，可以并列。
+                item(key = "sort_view") {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -272,15 +264,6 @@ fun VaultCredentialsPage() {
                                 label = { Text(stringResource(res)) },
                             )
                         }
-                    }
-                }
-
-                // 视图切换：平铺（默认）/ 按分组
-                item(key = "view") {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    ) {
                         FilterChip(
                             selected = !groupedView,
                             onClick = { groupedView = false },
