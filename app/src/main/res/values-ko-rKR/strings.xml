@@ -1101,6 +1101,8 @@
   <string name="setting_provider_page_add_provider_override">제공업체 재정의 추가</string>
   <string name="setting_provider_page_advanced_settings">고급 설정</string>
   <string name="setting_provider_page_api_base_url">API 기본 URL</string>
+  <string name="setting_provider_page_api_base_url_resolved">실제 주소: %1$s</string>
+  <string name="setting_provider_page_api_base_url_unresolved">참조를 확인할 수 없습니다: 자격 증명이 없거나 endpoint 필드가 없습니다</string>
   <string name="setting_provider_page_api_key">API 키</string>
   <string name="setting_provider_page_api_path">API 경로</string>
   <string name="setting_provider_page_avaliable_models">사용 가능한 모델</string>

@@ -1101,6 +1101,8 @@
   <string name="setting_provider_page_add_provider_override">プロバイダーオーバーライドを追加</string>
   <string name="setting_provider_page_advanced_settings">詳細設定</string>
   <string name="setting_provider_page_api_base_url">API Base Url</string>
+  <string name="setting_provider_page_api_base_url_resolved">実際のアドレス: %1$s</string>
+  <string name="setting_provider_page_api_base_url_unresolved">参照を解決できません: 資格情報がないか endpoint フィールドがありません</string>
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_path">APIパス</string>
   <string name="setting_provider_page_avaliable_models">利用可能なモデル</string>

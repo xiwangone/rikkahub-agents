@@ -27,7 +27,7 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
 
 @Composable
 fun BackendProviderConfigure(
@@ -81,7 +81,8 @@ fun BackendProviderConfigure(
                     onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.backend_base_url_example)) },
-                    isError = provider.baseUrl.isNotBlank() && provider.baseUrl.toHttpUrlOrNull() == null,
+                    isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
+                    supportingText = baseUrlRefSupportingText(provider.baseUrl),
                 )
             }
         }

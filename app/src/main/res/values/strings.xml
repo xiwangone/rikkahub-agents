@@ -1379,6 +1379,8 @@
   <string name="setting_provider_page_add_provider_override">Add Provider Override</string>
   <string name="setting_provider_page_advanced_settings">Advanced Settings</string>
   <string name="setting_provider_page_api_base_url">API Base Url</string>
+  <string name="setting_provider_page_api_base_url_resolved">Resolved address: %1$s</string>
+  <string name="setting_provider_page_api_base_url_unresolved">Unresolved reference: credential missing or has no endpoint field</string>
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_path">API Path</string>
   <string name="setting_provider_page_tool_name_prefix">Tool Name Prefix (e.g. rh_ for OpenClaw)</string>

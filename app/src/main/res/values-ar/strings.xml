@@ -1142,6 +1142,8 @@
   <string name="setting_provider_page_add_provider_override">إضافة تجاوز مزوّد</string>
   <string name="setting_provider_page_advanced_settings">الإعدادات المتقدمة</string>
   <string name="setting_provider_page_api_base_url">رابط API الأساسي</string>
+  <string name="setting_provider_page_api_base_url_resolved">العنوان الفعلي: %1$s</string>
+  <string name="setting_provider_page_api_base_url_unresolved">تعذّر حلّ المرجع: السجل غير موجود أو لا يحتوي على حقل endpoint</string>
   <string name="setting_provider_page_api_key">مفتاح API</string>
   <string name="setting_provider_page_api_path">مسار API</string>
   <string name="setting_provider_page_avaliable_models">النماذج المتاحة</string>

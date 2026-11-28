@@ -37,6 +37,7 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.LocalToaster
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -437,6 +438,7 @@ private fun ProviderConfigureOpenAI(
                 onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
                 modifier = Modifier.fillMaxWidth(),
                 isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
+                supportingText = baseUrlRefSupportingText(provider.baseUrl),
                 trailingIcon =
                     resetBaseUrlButton(provider) {
                         onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))

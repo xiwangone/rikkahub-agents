@@ -1105,6 +1105,8 @@
   <string name="setting_provider_page_add_provider_override">新增提供商覆寫</string>
   <string name="setting_provider_page_advanced_settings">進階設定</string>
   <string name="setting_provider_page_api_base_url">API Base Url</string>
+  <string name="setting_provider_page_api_base_url_resolved">實際位址：%1$s</string>
+  <string name="setting_provider_page_api_base_url_unresolved">引用未解析：憑證不存在或沒有 endpoint 欄位</string>
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_path">API 路徑</string>
   <string name="setting_provider_page_avaliable_models">可用模型</string>

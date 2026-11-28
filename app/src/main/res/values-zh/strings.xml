@@ -1302,6 +1302,8 @@
   <string name="setting_provider_page_add_provider_override">添加提供商重写</string>
   <string name="setting_provider_page_advanced_settings">高级设置</string>
   <string name="setting_provider_page_api_base_url">API Base Url</string>
+  <string name="setting_provider_page_api_base_url_resolved">实际地址：%1$s</string>
+  <string name="setting_provider_page_api_base_url_unresolved">引用未解析：凭证不存在或没有 endpoint 字段</string>
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_path">API 路径</string>
   <string name="setting_provider_page_tool_name_prefix">工具名前缀（连 OpenClaw 填 rh_）</string>

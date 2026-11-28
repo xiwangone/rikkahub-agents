@@ -27,6 +27,7 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
 import me.rerere.rikkahub.ui.context.LocalToaster
 import java.io.IOException
 
@@ -80,6 +81,7 @@ internal fun ProviderConfigureClaude(
                 onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
                 modifier = Modifier.fillMaxWidth(),
                 isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
+                supportingText = baseUrlRefSupportingText(provider.baseUrl),
                 trailingIcon =
                     resetBaseUrlButton(provider) {
                         onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
@@ -214,7 +216,8 @@ internal fun ProviderConfigureGoogle(
                             !provider.baseUrl.isValidBaseUrl() || !provider.baseUrl.endsWith("/v1beta")
                         ),
                     supportingText =
-                        if (!provider.baseUrl.startsWith("\$\$") && !provider.baseUrl.endsWith("/v1beta")) {
+                        baseUrlRefSupportingText(provider.baseUrl)
+                            ?: if (!provider.baseUrl.startsWith("\$\$") && !provider.baseUrl.endsWith("/v1beta")) {
                             { Text(stringResource(R.string.setting_provider_page_base_url_v1beta_hint)) }
                         } else {
                             null
