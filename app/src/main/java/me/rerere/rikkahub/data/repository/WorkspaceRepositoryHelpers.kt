@@ -10,11 +10,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.ai.tools.local.HostAuthResolution
+import me.rerere.rikkahub.data.ai.tools.local.JumpResolution
+import me.rerere.rikkahub.data.ai.tools.local.resolveJump
 import me.rerere.rikkahub.data.ai.tools.local.RemotePlatform
 import me.rerere.rikkahub.data.ai.tools.local.RemotePlatformStore
 import me.rerere.rikkahub.data.ai.tools.local.SshHostProbeStore
 import me.rerere.rikkahub.data.ai.tools.local.probePreferredWindows
 import me.rerere.rikkahub.data.ai.tools.local.resolveHostAuthDetailed
+import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.datastore.SshHostProbeMode
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
@@ -277,25 +280,35 @@ internal suspend fun WorkspaceRepository.toConnectionConfig(settings: SshWorkspa
         if (name.isEmpty()) return null
         val repo = runCatching { getKoin().get<SshHostRepository>() }.getOrNull()
             ?: throw IOException("Jump host '$name' cannot be resolved: saved hosts are unavailable")
-        val entity = repo.getByName(name)
-            ?: throw IOException("Jump host '$name' not found (check saved host names)")
-        // 跳板机凭证同样走会话授权门（df5ad9c71 起 SSH_AUTH 必须授权）；Koin 拿不到
-        // Context 时传 null → 引用解析拒绝（fail-closed）。
+        // 跳板机凭证同样走会话授权门；Koin 拿不到 Context 时传 null → 引用解析 fail-closed。
         val jumpContext = runCatching { getKoin().get<Context>() }.getOrNull()
-        val auth = when (val r = resolveHostAuthDetailed(entity, vaultRepository, jumpContext)) {
-            is HostAuthResolution.Ready -> r.auth
-            is HostAuthResolution.Unusable -> throw IOException("Jump host '$name' credential is unavailable: ${r.reason}")
-        }
+        // 复用工具侧唯一实现（SshHostsTool.resolveJump）：把「目标主机 + 跳板名」包成一次解析。
+        // 原先这里另写一份，靠注释和工具侧对齐口径，容易漂移。
+        val probe =
+            SshHostEntity(
+                name = "workspace",
+                host = settings.host,
+                port = settings.port,
+                user = settings.username,
+                jumpHost = name,
+                createdAtMs = 0L,
+            )
+        val spec =
+            when (val r = resolveJump(probe, repo, vaultRepository, jumpContext)) {
+                is JumpResolution.Ready -> r.spec
+                is JumpResolution.NotConfigured -> return null
+                is JumpResolution.Unusable -> throw IOException(r.reason)
+            }
         return SshJumpHostConfig(
-            host = entity.host,
-            port = entity.port,
-            username = entity.user,
+            host = spec.host,
+            port = spec.port,
+            username = spec.user,
             // 按实际材料推导认证类型：无私钥、无口令时是 none 认证（token 用户名中继场景），
             // 不能落到 PASSWORD——否则 newJSch 会报“SSH password is required”。
-            authType = authTypeForCredentials(auth.privateKey, auth.password),
-            password = auth.password,
-            privateKey = auth.privateKey?.ensureTrailingNewline(),
-            passphrase = auth.passphrase,
+            authType = authTypeForCredentials(spec.auth.privateKey, spec.auth.password),
+            password = spec.auth.password,
+            privateKey = spec.auth.privateKey?.ensureTrailingNewline(),
+            passphrase = spec.auth.passphrase,
             hostKey = settings.jumpHostKey,
         )
     }

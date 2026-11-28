@@ -49,6 +49,8 @@ import org.koin.compose.koinInject
  * @param defaultGroup 凭证分组（默认 Other）
  * @param onDismiss 关闭对话框
  * @param onSaved 保存成功回调（参数 = 凭证名），调用方回填引用
+ * @param onDeploy 可选：生成成功后提供「立即部署到本主机」入口（参数 = 凭证名 / 公钥行；
+ *   返回值 null = 部署成功，非 null = 可直接展示的失败原因）
  */
 @Composable
 fun SshKeyPairDialog(
@@ -56,6 +58,7 @@ fun SshKeyPairDialog(
     defaultGroup: String,
     onDismiss: () -> Unit,
     onSaved: (String) -> Unit,
+    onDeploy: (suspend (String, String) -> String?)? = null,
 ) {
     val repository: CredentialVaultRepository = koinInject()
     val scope = rememberCoroutineScope()
@@ -66,13 +69,19 @@ fun SshKeyPairDialog(
     var group by remember { mutableStateOf(defaultGroup.ifBlank { "SSH" }) }
     val defaultDescription = stringResource(R.string.ssh_key_default_desc)
     var description by remember { mutableStateOf(defaultDescription) }
-    var keyType by remember { mutableStateOf(VaultKeyType.RSA2048) }
+    // 默认 Ed25519：比 RSA 小/快，且不与 OpenSSH 8.8+ 默认禁用的 ssh-rsa(SHA-1) 协商相干；
+    // 早前默认 RSA2048，在部分新服务端上表现为“部署成功但登录 Auth fail”。
+    var keyType by remember { mutableStateOf(VaultKeyType.ED25519) }
     // OpenPGP 的 UID / X.509 的 Subject；留空时由生成器按类型取默认值
     var uid by remember { mutableStateOf("") }
     var generating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var publicKey by remember { mutableStateOf<String?>(null) }
     var savedName by remember { mutableStateOf<String?>(null) }
+    // 部署过程与结果就地显示：调用方表单里的状态行被本对话框盖住，用户看不到反馈
+    var deploying by remember { mutableStateOf(false) }
+    var deployDone by remember { mutableStateOf(false) }
+    var deployError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = { if (!generating) onDismiss() },
@@ -185,6 +194,51 @@ fun SshKeyPairDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (onDeploy != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val name = savedName ?: return@OutlinedButton
+                                scope.launch {
+                                    deploying = true
+                                    deployDone = false
+                                    deployError = null
+                                    val err = onDeploy(name, publicKey.orEmpty())
+                                    deploying = false
+                                    if (err == null) {
+                                        deployDone = true
+                                    } else {
+                                        deployError = err
+                                    }
+                                }
+                            },
+                            enabled = !deploying,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (deploying) {
+                                        R.string.setting_ssh_deploy_running
+                                    } else {
+                                        R.string.ssh_key_deploy_now
+                                    }
+                                )
+                            )
+                        }
+                        if (deployDone) {
+                            Text(
+                                stringResource(R.string.setting_ssh_deploy_ok),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        deployError?.let { message ->
+                            Text(
+                                message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 }
             }
         },

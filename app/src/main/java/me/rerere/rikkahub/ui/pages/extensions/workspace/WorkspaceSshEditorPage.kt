@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -44,8 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SshPlatform
+import me.rerere.rikkahub.data.db.entity.SshHostEntity
+import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialType
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.SelectTextField
@@ -54,6 +59,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.workspace.ssh.SshAuthType
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 
 /**
@@ -67,6 +73,39 @@ fun WorkspaceSshEditorPage(id: String? = null) {
     val vm: WorkspaceSshEditorVM = koinViewModel(parameters = { parametersOf(id) })
     val state by vm.state.collectAsStateWithLifecycle()
     val draft = state.draft
+    val sshHostRepository: SshHostRepository = koinInject()
+    var showImport by remember { mutableStateOf(false) }
+    var importHosts by remember { mutableStateOf<List<SshHostEntity>>(emptyList()) }
+    LaunchedEffect(showImport) {
+        if (showImport) {
+            importHosts = runCatching { sshHostRepository.getAll() }.getOrDefault(emptyList())
+        }
+    }
+
+    /**
+     * 从已保存的 SSH 主机带入连接参数。
+     * 只搬凭证库引用（`$$名`）：工作区不存明文，明文密码/私钥需要用户导入后重新选凭证。
+     */
+    fun importFromHost(h: SshHostEntity) {
+        vm.setHost(h.host)
+        vm.setPort(h.port.toString())
+        vm.setUsername(h.user)
+        vm.updateDropProbe { it.copy(platform = SshPlatform.fromPreference(h.platform)) }
+        vm.setJumpHost(h.jumpHost.orEmpty())
+        val keyRef =
+            h.vaultCredentialRef?.trim()?.takeIf { it.isNotBlank() }
+                ?: h.privateKey?.trim()?.takeIf { it.startsWith("\$\$") }?.removePrefix("\$\$")?.trim()
+        if (!keyRef.isNullOrBlank()) {
+            vm.setAuthType(SshAuthType.PRIVATE_KEY)
+            vm.setPrivateKeyRef("\$\$" + keyRef)
+            vm.setPassphraseRef(h.passphrase?.trim().orEmpty())
+        } else {
+            vm.setAuthType(SshAuthType.PASSWORD)
+            val pw = h.password?.trim().orEmpty()
+            vm.setPasswordRef(if (pw.startsWith("\$\$")) pw else "")
+        }
+        showImport = false
+    }
     val clipboard = LocalClipboardManager.current
     var showSaveAnyway by remember { mutableStateOf(false) }
     val nameDuplicate = draft.name.isNotBlank() && draft.name.trim() in state.knownNames
@@ -111,6 +150,17 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            OutlinedButton(
+                onClick = { showImport = true },
+                enabled = !state.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(HugeIcons.FileImport, contentDescription = null)
+                Text(
+                    stringResource(R.string.workspace_ssh_import_from_host),
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = vm::setName,
@@ -473,6 +523,48 @@ fun WorkspaceSshEditorPage(id: String? = null) {
             },
             dismissButton = {
                 TextButton(onClick = { showSaveAnyway = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    if (showImport) {
+        AlertDialog(
+            onDismissRequest = { showImport = false },
+            title = { Text(stringResource(R.string.workspace_ssh_import_pick_title)) },
+            text = {
+                if (importHosts.isEmpty()) {
+                    Text(stringResource(R.string.workspace_ssh_import_no_hosts))
+                } else {
+                    Column(
+                        modifier =
+                            Modifier
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        importHosts.forEach { h ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable { importFromHost(h) },
+                                shape = MaterialTheme.shapes.small,
+                                color = CustomColors.cardColors.containerColor,
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(h.name, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "${h.user}@${h.host}:${h.port}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showImport = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             },

@@ -505,7 +505,7 @@ internal fun unreachableEnvelope(host: String, port: Int, outcome: ProbeOutcome)
             ),
         )
     }
-    return ToolErrors.envelopeFor(error = "tcp_unreachable", message = "tcp_unreachable", hint = "Direct TCP to ${outcome.resolvedIp}:$port failed across every available network (${outcome.totalMs}ms total). If Termux ssh from the same device reaches this host, RikkaHub Agents's process is being filtered. Check Settings → Network → Private DNS (try Off), any active VPN's per-app routing, and Settings → Apps → RikkaHub Agents → Mobile data & Wi-Fi (enable Background data and Unrestricted data usage).", extra = ToolErrors.extraOf("host" to host, "ip" to outcome.resolvedIp, "port" to port, "attempts" to buildJsonObject {
+    return ToolErrors.envelopeFor(error = "tcp_unreachable", message = "tcp_unreachable", hint = "Direct TCP to ${outcome.resolvedIp}:$port failed across every available network (${outcome.totalMs}ms total). If Termux ssh from the same device reaches this host, Yao's process is being filtered. Check Settings → Network → Private DNS (try Off), any active VPN's per-app routing, and Settings → Apps → Yao → Mobile data & Wi-Fi (enable Background data and Unrestricted data usage).", extra = ToolErrors.extraOf("host" to host, "ip" to outcome.resolvedIp, "port" to port, "attempts" to buildJsonObject {
             outcome.failures.forEach { (label, reason) -> put(label, reason) }
         }))
 }

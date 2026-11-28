@@ -60,6 +60,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.font.FontFamily
 import me.rerere.rikkahub.data.ai.tools.local.BoundedOutputStream
+import me.rerere.rikkahub.data.ai.tools.local.deployCommandFor
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import me.rerere.rikkahub.data.ai.tools.local.VerifyingHostKeyRepository
@@ -68,6 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Key01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.HostAuthResolution
 import me.rerere.rikkahub.data.ai.tools.local.ProcessProxyCommand
@@ -82,6 +84,7 @@ import me.rerere.rikkahub.data.ai.tools.local.splitProxyCommand
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
+import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.sync.replaceFilePreservingTarget
@@ -90,6 +93,7 @@ import me.rerere.rikkahub.data.vault.VAULT_REF_PREFIX
 import me.rerere.rikkahub.data.vault.isVaultReference
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
 import me.rerere.rikkahub.ui.pages.extensions.workspace.HostKeyConfirmDialog
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalSessionClient
 import me.rerere.rikkahub.ui.pages.extensions.workspace.TERMINAL_TRANSCRIPT_ROWS
@@ -106,22 +110,41 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
+/** 终端快捷命令：label 是 chip 上的短名，command 是实际写进会话的命令。 */
+private data class QuickCommand(val label: String, val command: String)
+
+/** 环境规格速查：分节输出，一条命令看全 OS/CPU/MEM/DISK/虚拟化。 */
+private const val SYSINFO_POSIX =
+    "echo '=== OS ==='; grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null; uname -m; uname -r; " +
+        "echo '=== CPU ==='; nproc; grep -m1 'model name' /proc/cpuinfo 2>/dev/null || lscpu | grep -m1 'Model name'; " +
+        "echo '=== MEM ==='; free -h | head -2; " +
+        "echo '=== DISK ==='; df -h /; " +
+        "echo '=== VIRT ==='; systemd-detect-virt 2>/dev/null || echo n/a"
+
+private const val SYSINFO_WINDOWS =
+    "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version; " +
+        "Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores; " +
+        "Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory; " +
+        "Get-PSDrive -PSProvider FileSystem"
+
 private val SSH_QUICK_COMMANDS_POSIX =
     listOf(
-        "ls -la",
-        "pwd",
-        "df -h",
-        "free -m",
-        "uname -a",
+        QuickCommand("ls -la", "ls -la"),
+        QuickCommand("pwd", "pwd"),
+        QuickCommand("df -h", "df -h"),
+        QuickCommand("free -m", "free -m"),
+        QuickCommand("uname -a", "uname -a"),
+        QuickCommand("sysinfo", SYSINFO_POSIX),
     )
 
 private val SSH_QUICK_COMMANDS_WINDOWS =
     listOf(
-        "Get-ComputerInfo",
-        "Get-PSDrive",
-        "Get-Process",
-        "Get-Service",
-        "Get-Date",
+        QuickCommand("Get-ComputerInfo", "Get-ComputerInfo"),
+        QuickCommand("Get-PSDrive", "Get-PSDrive"),
+        QuickCommand("Get-Process", "Get-Process"),
+        QuickCommand("Get-Service", "Get-Service"),
+        QuickCommand("Get-Date", "Get-Date"),
+        QuickCommand("sysinfo", SYSINFO_WINDOWS),
     )
 
 /**
@@ -169,6 +192,10 @@ fun SshTerminalPage(hostName: String) {
     // 平台未判定时用户在页内手动选一次：快捷命令栏按手动值走。
     // 只有未判定时才显示切换；一旦 banner/显式设置判定出来，就以判定为准。
     var platformOverride by remember { mutableStateOf<Boolean?>(null) }
+    // 部署公钥：在当前已连接的会话里直接写命令，不再新开连接——
+    // 因此不需要「用哪把凭据登录」这个前置条件（那正是编辑页部署会自锁的地方）。
+    var showDeploySheet by remember { mutableStateOf(false) }
+    var sshKeyEntries by remember { mutableStateOf<List<VaultCredentialEntity>>(emptyList()) }
     val isWindowsEffective = platformOverride ?: isWindowsRemote
     var pendingHostKey by remember { mutableStateOf<PendingTerminalHostKey?>(null) }
     var terminalFinished by remember { mutableStateOf(false) }
@@ -195,9 +222,21 @@ fun SshTerminalPage(hostName: String) {
     // 上次已应用到 terminalView 的字号（px）：字号是可变状态而非会话初始化参数，
     // 设置变化时即应用，不必等会话切换。
     var lastAppliedTextSizePx by remember { mutableStateOf(-1) }
+    // 终端字体独立于聊天字体：选中条目可用就用它，否则回退内置等宽
+    val terminalFontSetting = LocalSettings.current.displaySetting
+    val activeTerminalFontPath =
+        terminalFontSetting.terminalFonts
+            .firstOrNull { it.id == terminalFontSetting.activeTerminalFontId }
+            ?.relativePath
     val terminalTypeface =
-        remember(appContext) {
-            ResourcesCompat.getFont(appContext, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
+        remember(appContext, activeTerminalFontPath) {
+            activeTerminalFontPath
+                ?.takeIf { it.isNotBlank() }
+                ?.let { rel ->
+                    runCatching { Typeface.createFromFile(File(appContext.filesDir, rel)) }.getOrNull()
+                }
+                ?: ResourcesCompat.getFont(appContext, R.font.jetbrains_mono)
+                ?: Typeface.MONOSPACE
         }
 
     fun finishTerminalSession() {
@@ -461,6 +500,12 @@ fun SshTerminalPage(hostName: String) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        sshKeyEntries =
+            runCatching { vaultRepo.getAll() }.getOrDefault(emptyList())
+                .filter { it.publicKey.trim().let { pk -> listOf("ssh-", "ecdsa-", "sk-").any(pk::startsWith) } }
+    }
+
     LaunchedEffect(hostName, connectNonce) {
         connect()
     }
@@ -515,6 +560,14 @@ fun SshTerminalPage(hostName: String) {
                 },
                 navigationIcon = { BackButton() },
                 actions = {
+                    if (connected) {
+                        IconButton(onClick = { showDeploySheet = true }) {
+                            Icon(
+                                imageVector = HugeIcons.Key01,
+                                contentDescription = stringResource(R.string.setting_ssh_deploy_button),
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -802,10 +855,10 @@ fun SshTerminalPage(hostName: String) {
                 ) {
                     quickCommands.forEach { preset ->
                         AssistChip(
-                            onClick = { terminalSession?.writeText("$preset\n") },
+                            onClick = { terminalSession?.writeText(preset.command + "\n") },
                             label = {
                                 Text(
-                                    text = preset,
+                                    text = preset.label,
                                     fontFamily = JetbrainsMono,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
@@ -822,6 +875,23 @@ fun SshTerminalPage(hostName: String) {
                 )
             }
         }
+    }
+
+    if (showDeploySheet) {
+        // 只走「已连接的终端」这条路：命令写进当前 shell，写入结果由终端直接回显
+        VaultCredentialPickerDialog(
+            entries = sshKeyEntries,
+            onPick = { entry ->
+                showDeploySheet = false
+                val pub = entry.publicKey.trim()
+                if (pub.isNotEmpty()) {
+                    terminalSession?.writeText(deployCommandFor(pub, isWindowsEffective == true) + "\n")
+                }
+            },
+            onDismiss = { showDeploySheet = false },
+            initialTypeFilter = "ssh-key",
+            titleRes = R.string.setting_ssh_pick_deploy_public_key,
+        )
     }
 
     pendingHostKey?.let { pending ->

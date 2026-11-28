@@ -19,6 +19,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.repository.SshHostRepository
@@ -133,7 +134,7 @@ internal suspend fun resolveJump(
     cand: SshHostEntity,
     repo: SshHostRepository,
     vaultRepository: CredentialVaultRepository,
-    context: Context,
+    context: Context? = null,
 ): JumpResolution {
     val jh = cand.jumpHost?.trim().orEmpty()
     if (jh.isEmpty()) return JumpResolution.NotConfigured
@@ -312,7 +313,7 @@ internal suspend fun resolveHostAuth(
  * 工具入口用：解析认证；失败时把**原因**包成工具错误对象（error 字段）。
  * 单独抽出来，避免每个工具函数自带一层分支（会把圈复杂度顶到阈值）。
  */
-private suspend fun resolveAuthOrError(
+internal suspend fun resolveAuthOrError(
     h: SshHostEntity,
     vaultRepository: CredentialVaultRepository,
     context: android.content.Context? = null,
@@ -957,7 +958,7 @@ private fun windowsDeployCommand(pubKey: String): String {
  * 单独抽出是为了压住 [vaultDeployKeyTool] 的圈复杂度（内联会把该函数顶过阈值）；
  * 认证解析留在调用方，本函数只负责“连 + 跑 + 收拾”。
  */
-private suspend fun deployAuthorizedKey(
+internal suspend fun deployAuthorizedKey(
     context: Context,
     h: SshHostEntity,
     targetUser: String,
@@ -968,27 +969,49 @@ private suspend fun deployAuthorizedKey(
     // 实体存了显式平台时只试对应一版命令，不再两版都试；未存时沿用 banner 缓存，
     // 缓存也没有才先后试 posix / Windows 两版，命中后回填缓存。
     val explicitPlatform = RemotePlatform.platformFromStored(h.platform)
-    val order = when (explicitPlatform) {
-        SshPlatform.WINDOWS -> listOf(true)
-        SshPlatform.LINUX -> listOf(false)
-        else -> when (store.get(h.host, h.port)) {
-            true -> listOf(true)
-            false -> listOf(false)
-            null -> listOf(false, true)
+    val cached = store.get(h.host, h.port)
+    // 已知平台也保留回退：缓存/显式值判错时（例如曾被判成 Windows 的 Linux 主机），
+    // 只跑一版命令会让部署永远失败，且失败原因只剩「远端没有 ADDED/EXISTS」。
+    val order =
+        when (explicitPlatform) {
+            SshPlatform.WINDOWS -> listOf(true, false)
+            SshPlatform.LINUX -> listOf(false, true)
+            else ->
+                when (cached) {
+                    true -> listOf(true, false)
+                    false -> listOf(false, true)
+                    null -> listOf(false, true)
+                }
         }
-    }
+    AppLog.i(
+        "SshDeploy",
+        "plan host=${h.host}:${h.port} stored=${h.platform} explicit=$explicitPlatform cached=$cached order=$order",
+    )
     var last = ToolErrors.envelopeFor(error = "invalid_argument", message = "deploy not attempted", hint = "Check the parameter values and retry with corrected arguments.")
     for (windows in order) {
         val out = runOnHostOnce(context, h, targetUser, auth, deployCommandFor(pubKey, windows), 30_000)
         last = out
         val text = out.optString("stdout").orEmpty() +
             out.optString("stderr").orEmpty()
+        AppLog.i(
+            "SshDeploy",
+            "attempt windows=$windows exit=${out.optInt("exit_code")} " +
+                "err=${out.optString("error") ?: "-"} out=${text.replace("\n", " ").take(160)}",
+        )
         if (text.contains("ADDED") || text.contains("EXISTS")) {
             store.put(h.host, h.port, windows)
             return out
         }
     }
-    return last
+    // 两版命令都没给出 ADDED/EXISTS = 远端没确认写入（shell 不认命令 / 输出没读到）。
+    // 绝不能当成功返回：曾经因此“提示部署成功、authorized_keys 一个字节没变”，
+    // 而调用方（工具 / UI）只看有没有 error 字段就判定成功。
+    last.optString("error")?.let { return last }
+    return ToolErrors.envelopeFor(
+        error = "tool_failed",
+        message = "deploy not confirmed (no ADDED/EXISTS in remote output): " +
+            (last.optString("stdout").orEmpty() + last.optString("stderr").orEmpty()).take(200),
+    )
 }
 
 /**
@@ -1000,7 +1023,7 @@ private suspend fun deployAuthorizedKey(
  * 属检查器口径问题而非真实复杂度（已记入痛点待核）。故把该结构收敛到本函数唯一一处并标注抑制。
  */
 @Suppress("CyclomaticComplexMethod")
-private suspend fun runOnHostOnce(
+internal suspend fun runOnHostOnce(
     context: Context,
     h: SshHostEntity,
     targetUser: String,
@@ -1023,7 +1046,7 @@ private suspend fun runOnHostOnce(
 }
 
 /** 从 vault 取私钥明文并做换行标准化（缺换行会 Auth fail）；解不开返回 null。 */
-private suspend fun vaultPrivateKeyAuth(
+internal suspend fun vaultPrivateKeyAuth(
     vaultRepository: CredentialVaultRepository,
     credName: String,
     context: android.content.Context? = null,
@@ -1040,7 +1063,7 @@ private suspend fun vaultPrivateKeyAuth(
 }
 
 /** `vault_deploy_ssh_key` 步骤 3：用 vault 私钥试连执行 whoami，验证部署已生效。 */
-private suspend fun verifyVaultKeyLogin(
+internal suspend fun verifyVaultKeyLogin(
     context: Context,
     h: SshHostEntity,
     targetUser: String,

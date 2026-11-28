@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -26,16 +29,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.common.http.optBoolean
+import me.rerere.common.http.optString
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Key01
@@ -104,6 +112,40 @@ internal fun SshHostEditDialog(
     val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
     val templateApplyFailedFormat = stringResource(R.string.setting_ssh_template_apply_failed)
     val templateDecryptFailedText = stringResource(R.string.setting_ssh_template_decrypt_failed)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+
+    /** 表单参数 → 临时实体：部署公钥 / 关密码都能在“保存前”直接连，不必先存一遍主机。 */
+    fun currentFormHost(): SshHostEntity? {
+        val hostV = host.trim()
+        val userV = user.trim()
+        val portV = port.toIntOrNull() ?: return null
+        if (hostV.isBlank() || userV.isBlank()) return null
+        return SshHostEntity(
+            name = name.trim().ifBlank { hostV },
+            host = hostV,
+            port = portV,
+            user = userV,
+            password = password.ifBlank { null },
+            privateKey = privateKey.ifBlank { null },
+            passphrase = passphrase.ifBlank { null },
+            vaultCredentialRef = vaultCredentialRef,
+            certificate = certificate.ifBlank { null },
+            vaultCertificateRef = vaultCertificateRef,
+            proxyCommand = proxyCommand.ifBlank { null },
+            templateRef = templateRef,
+            jumpHost = jumpHost.ifBlank { null },
+            platform = platform.preferenceName,
+            allowHostKeyRotation = allowHostKeyRotation,
+            createdAtMs = initial?.createdAtMs ?: System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * 部署公钥的统一入口：连 → 幂等写 → 用目标密钥复验 → 结果写进弹窗内嵌状态行。
+     * 只有“写入被远端确认（ADDED/EXISTS）+ 新密钥真能 whoami”才算成功；
+     * 任一步不成立都显式报错，不拿“命令跑完了”当成功。
+     */
     val nameInvalid = validationAttempted && name.trim().isBlank()
     val hostInvalid = validationAttempted && host.trim().isBlank()
     val portValue = port.toIntOrNull()
@@ -421,8 +463,8 @@ internal fun SshHostEditDialog(
                     VaultCredentialPickerDialog(
                         entries = keyCandidates,
                         onPick = {
-                            privateKey = "\$\$${it.name}"
-                            vaultCredentialRef = null
+                            privateKey = ""
+                            vaultCredentialRef = it.name
                             showVaultPicker = false
                         },
                         onDismiss = { showVaultPicker = false },
@@ -434,8 +476,9 @@ internal fun SshHostEditDialog(
                         defaultGroup = "SSH",
                         onDismiss = { showKeyGen = false },
                         onSaved = { savedName ->
-                            privateKey = "\$\$$savedName"
-                            vaultCredentialRef = null
+                            // 用结构化引用，不把 $$NAME 塞进 PEM 输入框（会按文本折行、易被误改）
+                            privateKey = ""
+                            vaultCredentialRef = savedName
                             showKeyGen = false
                         },
                     )
