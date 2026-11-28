@@ -60,6 +60,9 @@ import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
+import me.rerere.rikkahub.qa.QaReleaseAutomationReminderDialogHost
+import me.rerere.rikkahub.qa.QaTestBuildWarningDialogHost
+import me.rerere.rikkahub.qa.QaDeepLinks
 import me.rerere.rikkahub.ui.context.LocalActivityResultRegistryOrNull
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalASRState
@@ -238,6 +241,10 @@ class RouteActivity : ComponentActivity() {
         val destination = when (intent.action) {
             ACTION_TRANSLATE -> Screen.Translator
             ACTION_IMAGE_GEN -> Screen.ImageGen
+            Intent.ACTION_VIEW -> QaDeepLinks.resolve(
+                uri = intent.data,
+                activeAssistantId = settingsStore.settingsFlow.value.assistantId.toString(),
+            ) ?: intent.getStringExtra("conversationId")?.let { Screen.Chat(it) }
             Intent.ACTION_SEND -> Screen.ShareHandler(
                 text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
                 streamUri = intent.resolveSharedStreamUri(),
@@ -381,6 +388,8 @@ class RouteActivity : ComponentActivity() {
                     showCloseButton = true,
                 )
                 TTSController()
+                QaTestBuildWarningDialogHost()
+                QaReleaseAutomationReminderDialogHost()
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -761,7 +770,10 @@ class RouteActivity : ComponentActivity() {
 
                         }
                     )
-                    RouteMigrationAndDebugOverlay(migrationState)
+                    RouteMigrationAndDebugOverlay(
+                        migrationState = migrationState,
+                        aiAutomationEnabled = settings.aiAutomationModeEnabled,
+                    )
                 }
             }
         }

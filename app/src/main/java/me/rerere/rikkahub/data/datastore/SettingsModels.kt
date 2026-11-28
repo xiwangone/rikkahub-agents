@@ -182,6 +182,7 @@ data class Settings(
     val webServerPort: Int = 8080,
     /** 本地 MCP Server（供 Backend serve 挂载设备工具）开关 */
     val localMcpServerEnabled: Boolean = false,
+    val aiAutomationModeEnabled: Boolean = false,
     /** 本地 MCP Server 可配置的多 profile（默认空；用户自填 + 勾选工具） */
     val localMcpProfiles: List<LocalMcpProfile> = emptyList(),
     /** 当前生效的本地 MCP profile id */
@@ -458,6 +459,14 @@ data class HostAddressOverride(
     val enabled: Boolean = true,
 )
 
+/** 终端可选的本地字体条目；文件在 filesDir 的 fonts 目录下。 */
+@Serializable
+data class TerminalFontEntry(
+    val id: String = "",
+    val displayName: String = "",
+    val relativePath: String = "",
+)
+
 @Serializable
 data class DisplaySetting(
     val userAvatar: Avatar = Avatar.Dummy,
@@ -537,6 +546,9 @@ data class DisplaySetting(
     val chatFontFamily: ChatFontFamily = ChatFontFamily.DEFAULT,
     val chatCustomFontPath: String = "",
     val chatCustomFontName: String = "",
+    /** 终端自有字体列表（与聊天字体互不影响）；空 = 用内置 JetBrains Mono */
+    val terminalFonts: List<TerminalFontEntry> = emptyList(),
+    val activeTerminalFontId: String = "",
     val enableVolumeKeyScroll: Boolean = false,
     val volumeKeyScrollRatio: Float = 1.0f,
     val chatInputButtons: ChatInputButtons = ChatInputButtons(),

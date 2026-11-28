@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,13 +22,28 @@ import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.db.MigrationState
 
 @Composable
-internal fun BoxScope.RouteMigrationAndDebugOverlay(migrationState: MigrationState) {
+internal fun BoxScope.RouteMigrationAndDebugOverlay(
+    migrationState: MigrationState,
+    aiAutomationEnabled: Boolean = false,
+) {
                     if (BuildConfig.DEBUG) {
                         Text(
                             text = stringResource(R.string.dev_mode_badge),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
+                                .statusBarsPadding()
                                 .padding(top = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                        )
+                    }
+                    if (aiAutomationEnabled) {
+                        Text(
+                            text = stringResource(R.string.ai_automation_badge),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 4.dp, end = 8.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
                         )

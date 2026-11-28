@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""
+Yao Emulator & Device Automation CLI (`./scripts/emu-test`).
+
+Subcommands:
+  status   Show device info, detected package, QaBridgeProvider state, and YAO_QA_EVENT count
+  smoke    Fast sanity check: cold launch, warning dismiss, bridge probe, core deep links
+  full     Full patrol: bridge setup, local tools preset, workspace, deep links, quick card
+  deep     Deep suite: full + YOLO roundtrip + Monkey stress + crash/ANR/event audit
+  case     Run a single named case (launch, bridge_state, deeplinks, yolo_roundtrip, ...)
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from emu_test.runner import EmuTestRunner, SUPPORTED_CASES
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="emu-test", description="Yao Android automation CLI")
+    ap.add_argument("--pkg", help="Target package name (auto-detected if omitted)")
+    ap.add_argument("--serial", help="ADB device serial (optional)")
+    ap.add_argument("--out", default="build/emu-test-out", help="Output directory for report.json & screenshots")
+
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("status", help="Inspect device, package, and QaBridgeProvider status")
+    sub.add_parser("smoke", help="Run fast smoke suite")
+    sub.add_parser("full", help="Run full patrol suite")
+    p_deep = sub.add_parser("deep", help="Run deep verification + stress suite")
+    p_deep.add_argument("--monkey-events", type=int, default=250)
+    p_case = sub.add_parser("case", help="Run a single named test case")
+    p_case.add_argument("name", choices=list(SUPPORTED_CASES), help="Case name")
+    p_case.add_argument("--monkey-events", type=int, default=200)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    runner = EmuTestRunner(pkg=args.pkg, serial=args.serial, out_dir=args.out)
+    if args.command == "status":
+        res = runner.cmd_status()
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("state", {}).get("ok") or res.get("mode") == "legacy_no_bridge" else 1
+    if args.command in ("smoke", "full", "deep"):
+        events = getattr(args, "monkey_events", 250)
+        res = runner.run_suite(args.command, monkey_events=events)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    if args.command == "case":
+        res = runner.run_case(args.name, monkey_events=args.monkey_events)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

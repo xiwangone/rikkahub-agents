@@ -54,6 +54,7 @@ import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.qa.QaEventLogger
 import me.rerere.rikkahub.data.workspace.WorkspaceMountSwitch
 
 /** chroot 开启失败的原因：UI 按此取本地化文案（异常 message 保留英文供日志排障）。 */
@@ -242,6 +243,10 @@ class WorkspaceRepository(
             }
             mountSwitch.backend = WorkspaceShellBackend.PROOT
             AppLog.w("WorkspaceAudit", "ts=${System.currentTimeMillis()} backend=PROOT fallback_from=ROOT_CHROOT branch=C reason=$reason")
+            QaEventLogger.emit(
+                event = "workspace_chroot_fallback",
+                fields = mapOf("branch" to "C", "reason" to reason),
+            )
             throw ChrootEnableException(
                 ChrootEnableFailure.ROOT_REQUIRED,
                 message = "chroot requires root: su not accessible on this device. " +
@@ -268,6 +273,10 @@ class WorkspaceRepository(
             AppLog.w(
                 "WorkspaceAudit",
                 "ts=${System.currentTimeMillis()} backend=PROOT fallback_from=ROOT_CHROOT branch=${probeResult.branch} fail=${probeResult.fail}",
+            )
+            QaEventLogger.emit(
+                event = "workspace_chroot_fallback",
+                fields = mapOf("branch" to probeResult.branch, "reason" to probeResult.fail),
             )
             throw ChrootEnableException(
                 ChrootEnableFailure.PROBE_FAILED,

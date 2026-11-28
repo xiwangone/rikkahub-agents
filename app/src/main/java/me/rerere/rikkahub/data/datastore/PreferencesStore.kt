@@ -225,6 +225,7 @@ class SettingsStore(
         val WEB_SERVER_ENABLED = booleanPreferencesKey("web_server_enabled")
         val WEB_SERVER_PORT = intPreferencesKey("web_server_port")
         val LOCAL_MCP_SERVER_ENABLED = booleanPreferencesKey("local_mcp_server_enabled")
+        val AI_AUTOMATION_MODE_ENABLED = booleanPreferencesKey("ai_automation_mode_enabled")
         val LOCAL_MCP_PROFILES = stringPreferencesKey("local_mcp_profiles")
         val LOCAL_MCP_ACTIVE_PROFILE_ID = stringPreferencesKey("local_mcp_active_profile_id")
         val WEB_SERVER_JWT_ENABLED = booleanPreferencesKey("web_server_jwt_enabled")
@@ -442,6 +443,7 @@ class SettingsStore(
                     webServerEnabled = prefs[WEB_SERVER_ENABLED] == true,
                     webServerPort = prefs[WEB_SERVER_PORT] ?: 8080,
                     localMcpServerEnabled = prefs[LOCAL_MCP_SERVER_ENABLED] == true,
+                    aiAutomationModeEnabled = prefs[AI_AUTOMATION_MODE_ENABLED] == true,
                     localMcpProfiles = prefs[LOCAL_MCP_PROFILES]?.let {
                         JsonInstant.decodeFromString<List<LocalMcpProfile>>(it)
                     } ?: emptyList(),

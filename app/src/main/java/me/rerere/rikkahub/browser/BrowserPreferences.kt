@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -11,10 +12,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 
 private val Context.browserDataStore by preferencesDataStore(name = "browser_prefs")
@@ -38,12 +43,30 @@ class BrowserPreferences(private val context: Context) {
 
     private val store = context.browserDataStore
 
+    /**
+     * 单一上游：store.data 只被订阅一次，其余 flow 全部从本字段派生。
+     *
+     * 此前 6 处 store.data + init 里 3 个 collector 各订阅一次，同一 DataStore 的
+     * MutablePreferences 会被多个协程并发读；其内部是普通 HashMap，冷启动期多 collector
+     * 同时启动时会在 MutablePreferences.get 抛 NPE（实测 DefaultDispatcher worker）。
+     * shareIn 收成单上游后，DataStore 只被一个协程消费。
+     */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val data: SharedFlow<Preferences> =
+        store.data
+            // 读取失败（文件损坏/磁盘满）时给空偏好：单上游一旦抛异常会终止整个 SharedFlow，
+            // 所有订阅者都收不到值，比原来的各自订阅更脆弱。
+            .catch { emit(emptyPreferences()) }
+            .shareIn(scope, SharingStarted.Eagerly, replay = 1)
+
     private fun keyFor(toolName: String) = booleanPreferencesKey("tool_$toolName")
 
     // --- Timeout settings (GitHub issue #4) --------------------------------------------------
 
     private val perToolTimeoutKey = longPreferencesKey("per_tool_timeout_ms")
     private val singleTaskTimeoutKey = longPreferencesKey("single_task_timeout_ms")
+    // 必须在 init {} 之前初始化：init 里的 Dispatchers.Default 协程会立刻读 searchEngineKey
+    private val searchEngineKey = stringPreferencesKey("search_engine")
 
     init {
         // Push the persisted (or default) timeout values into [BrowserController] — the
@@ -51,7 +74,6 @@ class BrowserPreferences(private val context: Context) {
         // and the task-window check. BrowserPreferences is a Koin singleton constructed at
         // app start, so this collector arms the values before the first tool call and keeps
         // them in sync when the user edits them in Settings → Browser.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             perToolTimeoutFlow()
                 .distinctUntilChanged()
@@ -76,13 +98,11 @@ class BrowserPreferences(private val context: Context) {
 
     // --- 搜索引擎 ----------------------------------------------------------------------------
 
-    private val searchEngineKey = stringPreferencesKey("search_engine")
-
     /**
      * 当前搜索引擎。未写过或写入值无法识别（旧版本遗留 / 被手工改坏）时回落到
      * [BrowserSearchEngine.DEFAULT]。
      */
-    fun searchEngineFlow(): Flow<BrowserSearchEngine> = store.data.map { prefs ->
+    fun searchEngineFlow(): Flow<BrowserSearchEngine> = data.map { prefs ->
         BrowserSearchEngine.fromId(prefs[searchEngineKey])
     }
 
@@ -92,14 +112,14 @@ class BrowserPreferences(private val context: Context) {
     }
 
     /** Per-tool timeout (ms). Missing-key safe; always clamped into the supported range. */
-    fun perToolTimeoutFlow(): Flow<Long> = store.data.map { prefs ->
+    fun perToolTimeoutFlow(): Flow<Long> = data.map { prefs ->
         BrowserToolDefaults.clampPerToolTimeoutMs(
             prefs[perToolTimeoutKey] ?: BrowserToolDefaults.DEFAULT_PER_TOOL_TIMEOUT_MS
         )
     }
 
     /** Single-task timeout (ms). Missing-key safe; always clamped into the supported range. */
-    fun singleTaskTimeoutFlow(): Flow<Long> = store.data.map { prefs ->
+    fun singleTaskTimeoutFlow(): Flow<Long> = data.map { prefs ->
         BrowserToolDefaults.clampSingleTaskTimeoutMs(
             prefs[singleTaskTimeoutKey] ?: BrowserToolDefaults.DEFAULT_SINGLE_TASK_TIMEOUT_MS
         )
@@ -121,7 +141,7 @@ class BrowserPreferences(private val context: Context) {
      * [BrowserToolDefaults.DEFAULT_ENABLED] when no value has been written yet.
      */
     suspend fun isToolEnabled(toolName: String): Boolean {
-        val prefs = store.data.first()
+        val prefs = data.first()
         return prefs[keyFor(toolName)] ?: BrowserToolDefaults.DEFAULT_ENABLED[toolName] ?: false
     }
 
@@ -133,7 +153,7 @@ class BrowserPreferences(private val context: Context) {
      * Observe the full enabled-map. Emits one entry per tool in [BrowserToolDefaults.ALL_TOOLS],
      * pre-merged with defaults so callers don't have to do the same fallback dance.
      */
-    fun observeAll(): Flow<Map<String, Boolean>> = store.data.map { prefs ->
+    fun observeAll(): Flow<Map<String, Boolean>> = data.map { prefs ->
         BrowserToolDefaults.ALL_TOOLS.associateWith { tool ->
             prefs[keyFor(tool)] ?: (BrowserToolDefaults.DEFAULT_ENABLED[tool] ?: false)
         }
@@ -144,7 +164,7 @@ class BrowserPreferences(private val context: Context) {
      * which runs synchronously during LocalTools.getTools() construction.
      */
     suspend fun snapshot(): Map<String, Boolean> {
-        val prefs: Preferences = store.data.first()
+        val prefs: Preferences = data.first()
         return BrowserToolDefaults.ALL_TOOLS.associateWith { tool ->
             prefs[keyFor(tool)] ?: (BrowserToolDefaults.DEFAULT_ENABLED[tool] ?: false)
         }

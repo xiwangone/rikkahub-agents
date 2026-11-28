@@ -52,6 +52,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.LAUNCH_COUNT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.LOCAL_MCP_ACTIVE_PROFILE_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.LOCAL_MCP_PROFILES
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.LOCAL_MCP_SERVER_ENABLED
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AI_AUTOMATION_MODE_ENABLED
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.LOREBOOKS
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.MCP_SERVERS
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.MEDIA_GENERATION_PROVIDERS
@@ -458,6 +459,7 @@ internal suspend fun persistSettingsTo(
         preferences[WEB_SERVER_ENABLED] = settings.webServerEnabled
         preferences[WEB_SERVER_PORT] = settings.webServerPort
         preferences[LOCAL_MCP_SERVER_ENABLED] = settings.localMcpServerEnabled
+        preferences[AI_AUTOMATION_MODE_ENABLED] = settings.aiAutomationModeEnabled
         preferences.putJsonIfChanged(
             LOCAL_MCP_PROFILES,
             previous,
