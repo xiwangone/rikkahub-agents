@@ -34,6 +34,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -419,9 +422,12 @@ internal fun WorkspaceBasicPage(
                                                 onBackendChange(option)
                                             }
                                         }
+                                        val optionLabel = stringResource(labelRes)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .testTag("workspace_backend_${option.name.lowercase()}")
+                                                .semantics { contentDescription = optionLabel }
                                                 .clickable(onClick = onSelect)
                                                 .padding(vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,

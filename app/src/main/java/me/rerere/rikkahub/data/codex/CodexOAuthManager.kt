@@ -221,11 +221,11 @@ class CodexOAuthManager(
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <meta http-equiv="refresh" content="0; url=$deepLink">
-                <title>RikkaHub Agents Codex OAuth</title>
+                <title>Yao Codex OAuth</title>
               </head>
               <body>
-                <p>${if (success) "Returning to RikkaHub Agents..." else "Sign-in failed."}</p>
-                <p><a href="$deepLink">Return to RikkaHub Agents</a></p>
+                <p>${if (success) "Returning to Yao..." else "Sign-in failed."}</p>
+                <p><a href="$deepLink">Return to Yao</a></p>
                 <script>
                   window.location.replace("$deepLink");
                   setTimeout(function () { window.location.href = "$deepLink"; }, 500);

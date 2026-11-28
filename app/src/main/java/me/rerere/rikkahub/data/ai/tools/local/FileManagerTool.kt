@@ -284,7 +284,7 @@ internal fun allFilesAccessGuard(rawPath: String): String? {
     if (!isSharedStorage) return null
     val granted = try { Environment.isExternalStorageManager() } catch (_: Throwable) { false }
     if (granted) return null
-    return ToolErrors.envelopeFor(error = "permission_denied", message = "All files access is required to enumerate or read files in shared storage. Open Settings → Apps → RikkaHub Agents → Permissions → All files access, or have the user re-toggle the Files tool on the assistant Local Tools page to be prompted.", hint = "Grant the required permission or choose a different target.", extra = ToolErrors.extraOf("settings_action" to "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")).toString()
+    return ToolErrors.envelopeFor(error = "permission_denied", message = "All files access is required to enumerate or read files in shared storage. Open Settings → Apps → Yao → Permissions → All files access, or have the user re-toggle the Files tool on the assistant Local Tools page to be prompted.", hint = "Grant the required permission or choose a different target.", extra = ToolErrors.extraOf("settings_action" to "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")).toString()
 }
 
 // ---------- MIME helper ----------

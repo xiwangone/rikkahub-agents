@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import me.rerere.rikkahub.data.ai.tools.LocalToolPresets
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -184,6 +186,7 @@ internal fun PermissionedSwitch(
     requiresNotificationListener: Boolean = false,
     requiresAllFilesAccess: Boolean = false,
     enabled: Boolean = true,
+    testTag: String? = null,
 ) {
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
@@ -383,6 +386,7 @@ internal fun PermissionedSwitch(
         Switch(
             checked = checked,
             enabled = enabled,
+            modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier,
             onCheckedChange = { newChecked ->
                 if (!newChecked) {
                     onCheckedChange(false)
@@ -749,15 +753,18 @@ internal fun CardGroupScope.toolSwitchItem(
         headlineContent = { Text(stringResource(titleRes)) },
         supportingContent = { Text(stringResource(descRes)) },
         trailingContent = {
+            val switchTag = option?.let { "local_tool_switch_${LocalToolPresets.serialNameOf(it)}" }
             if (usePermissionedSwitch) {
                 PermissionedSwitch(
                     checked = checked,
                     requiredRuntimePerms = permissions,
+                    testTag = switchTag,
                     onCheckedChange = onCheckedChange,
                 )
             } else {
                 Switch(
                     checked = checked,
+                    modifier = if (switchTag != null) Modifier.testTag(switchTag) else Modifier,
                     onCheckedChange = onCheckedChange,
                 )
             }

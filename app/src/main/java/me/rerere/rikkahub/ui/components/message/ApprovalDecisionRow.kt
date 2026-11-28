@@ -16,6 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +62,10 @@ internal fun ApprovalDecisionRow(
 ) {
     val enabled = !inFlight
     val compactPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+    val denyLabel = stringResource(R.string.chat_message_tool_deny)
+    val chatLabel = stringResource(R.string.chat_message_tool_approve_chat)
+    val alwaysLabel = stringResource(R.string.chat_message_tool_approve_always)
+    val onceLabel = stringResource(R.string.chat_message_tool_approve_once)
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -71,7 +78,7 @@ internal fun ApprovalDecisionRow(
                 ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.error,
                 ),
-            modifier = Modifier.weight(0.8f).height(40.dp),
+            modifier = Modifier.weight(0.8f).height(40.dp).testTag("approval_btn_deny").semantics { contentDescription = denyLabel },
         ) {
             Icon(
                 imageVector = HugeIcons.Cancel01,
@@ -90,7 +97,7 @@ internal fun ApprovalDecisionRow(
             onClick = { if (enabled) onDecision(ApprovalDecision.ChatScope) },
             enabled = enabled,
             contentPadding = compactPadding,
-            modifier = Modifier.weight(1.1f).height(40.dp),
+            modifier = Modifier.weight(1.1f).height(40.dp).testTag("approval_btn_chat").semantics { contentDescription = chatLabel },
         ) {
             Icon(
                 imageVector = HugeIcons.BubbleChat,
@@ -110,7 +117,7 @@ internal fun ApprovalDecisionRow(
                 onClick = { if (enabled) onDecision(ApprovalDecision.Always) },
                 enabled = enabled,
                 contentPadding = compactPadding,
-                modifier = Modifier.weight(1.1f).height(40.dp),
+                modifier = Modifier.weight(1.1f).height(40.dp).testTag("approval_btn_always").semantics { contentDescription = alwaysLabel },
             ) {
                 Icon(
                     imageVector = HugeIcons.Infinity01,
@@ -131,7 +138,7 @@ internal fun ApprovalDecisionRow(
             enabled = enabled,
             contentPadding = compactPadding,
             colors = ButtonDefaults.buttonColors(),
-            modifier = Modifier.weight(1.1f).height(40.dp),
+            modifier = Modifier.weight(1.1f).height(40.dp).testTag("approval_btn_once").semantics { contentDescription = onceLabel },
         ) {
             Icon(
                 imageVector = HugeIcons.Tick01,

@@ -4,20 +4,23 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Upper sky-blue diamond (bold, full-sized within 72dp safe zone) -->
+  <!-- Upper sky-blue diamond (bold, crisp within 72dp safe zone) -->
   <path
       android:pathData="M54,21 L78,45 L54,69 L30,45 Z"
-      android:strokeColor="#FF7CC0FF"
-      android:strokeWidth="6.4"
+      android:strokeColor="#FF93D5FF"
+      android:strokeWidth="6.8"
       android:strokeLineJoin="round"/>
   <!-- Lower crisp white diamond overlapping upper diamond -->
   <path
       android:pathData="M54,39 L78,63 L54,87 L30,63 Z"
       android:strokeColor="#FFFFFFFF"
-      android:strokeWidth="6.4"
+      android:strokeWidth="6.8"
       android:strokeLineJoin="round"/>
-  <!-- Center luminous cyan core dot -->
+  <!-- Center luminous cyan core dot with bright inner highlight -->
   <path
-      android:pathData="M54,48.5 A5.5,5.5 0 1,1 54,59.5 A5.5,5.5 0 1,1 54,48.5 Z"
+      android:pathData="M54,48 A6,6 0 1,1 54,60 A6,6 0 1,1 54,48 Z"
       android:fillColor="#FF38BDF8"/>
+  <path
+      android:pathData="M54,51.2 A2.8,2.8 0 1,1 54,56.8 A2.8,2.8 0 1,1 54,51.2 Z"
+      android:fillColor="#FFE0F2FE"/>
 </vector>

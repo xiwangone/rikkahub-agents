@@ -38,5 +38,5 @@ object NotificationListenerHandle {
         return block(svc)
     }
 
-    fun notBoundEnvelope(): JsonObject = ToolErrors.envelopeFor(error = "notification_listener_not_bound", message = "notification_listener_not_bound", hint = "Enable RikkaHub Agents in Settings → Notification access. Then return to the app.")
+    fun notBoundEnvelope(): JsonObject = ToolErrors.envelopeFor(error = "notification_listener_not_bound", message = "notification_listener_not_bound", hint = "Enable Yao in Settings → Notification access. Then return to the app.")
 }

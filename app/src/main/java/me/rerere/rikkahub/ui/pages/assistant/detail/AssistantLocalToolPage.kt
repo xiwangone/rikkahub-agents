@@ -4,6 +4,13 @@ import android.Manifest
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.testTag
+import me.rerere.rikkahub.data.ai.tools.LocalToolPresets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -279,6 +286,52 @@ private fun AssistantLocalToolContent(
                 },
                 supportingContent = {
                     Text(stringResource(R.string.assistant_page_local_tools_import_desc))
+                },
+            )
+            item(
+                leadingContent = { CardGroupIcon(HugeIcons.CheckList) },
+                headlineContent = {
+                    Text(stringResource(R.string.assistant_page_local_tools_presets_title))
+                },
+                supportingContent = {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val appliedFmt = stringResource(R.string.assistant_page_local_tools_preset_applied)
+                        FilledTonalButton(
+                            onClick = {
+                                val opts = LocalToolPresets.forPreset(LocalToolPresets.Preset.ALL_TEST)
+                                onUpdateAssistant { it.copy(localTools = opts) }
+                                toaster.show(message = String.format(appliedFmt, opts.size), type = ToastType.Success)
+                            },
+                            modifier = Modifier.testTag("local_tool_preset_all_test"),
+                        ) {
+                            Text(stringResource(R.string.assistant_page_local_tools_preset_all_test))
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val opts = LocalToolPresets.forPreset(LocalToolPresets.Preset.DEV_SUITE)
+                                onUpdateAssistant { it.copy(localTools = opts) }
+                                toaster.show(message = String.format(appliedFmt, opts.size), type = ToastType.Success)
+                            },
+                            modifier = Modifier.testTag("local_tool_preset_dev_suite"),
+                        ) {
+                            Text(stringResource(R.string.assistant_page_local_tools_preset_dev_suite))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val opts = LocalToolPresets.forPreset(LocalToolPresets.Preset.DEFAULT)
+                                onUpdateAssistant { it.copy(localTools = opts) }
+                                toaster.show(message = String.format(appliedFmt, opts.size), type = ToastType.Info)
+                            },
+                            modifier = Modifier.testTag("local_tool_preset_default"),
+                        ) {
+                            Text(stringResource(R.string.assistant_page_local_tools_preset_default))
+                        }
+                    }
                 },
             )
         }

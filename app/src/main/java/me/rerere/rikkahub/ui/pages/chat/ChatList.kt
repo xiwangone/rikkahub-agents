@@ -81,6 +81,7 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.CursorPointer01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.qa.QaChatQuickCard
 import me.rerere.rikkahub.costguards.TokenBudgetTracker
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -365,6 +366,15 @@ private fun ChatListNormal(
                         .hazeSource(state = hazeState)
                         .padding(top = innerPadding.calculateTopPadding()),
             ) {
+                if (conversation.messageNodes.isEmpty()) {
+                    item(key = "qa_chat_quick_card") {
+                        QaChatQuickCard(
+                            aiAutomationModeEnabled = settings.aiAutomationModeEnabled,
+                            onSendPrompt = onClickSuggestion,
+                            modifier = Modifier.widthIn(max = chatListMaxContentWidth),
+                        )
+                    }
+                }
                 itemsIndexed(
                     items = conversation.messageNodes,
                     key = { index, item -> item.id },

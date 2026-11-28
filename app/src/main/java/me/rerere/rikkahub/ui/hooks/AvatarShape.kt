@@ -17,7 +17,8 @@ fun rememberAvatarShape(
     loading: Boolean,
     restingShape: Shape = CircleShape,
 ): Shape {
-    val infiniteTransition = rememberInfiniteTransition()
+    if (!loading) return restingShape
+    val infiniteTransition = rememberInfiniteTransition(label = "avatar_shape")
     val rotateAngle =
         infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -30,6 +31,7 @@ fun rememberAvatarShape(
                             easing = LinearEasing,
                         ),
                 ),
+            label = "avatar_rotate",
         )
-    return if (loading) MaterialShapes.Cookie6Sided.toShape(rotateAngle.value.roundToInt()) else restingShape
+    return MaterialShapes.Cookie6Sided.toShape(rotateAngle.value.roundToInt())
 }

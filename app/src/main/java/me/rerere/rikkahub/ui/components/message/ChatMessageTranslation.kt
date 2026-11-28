@@ -280,21 +280,23 @@ fun CollapsibleTranslationText(
                         )
 
                         val infiniteTransition = rememberInfiniteTransition(label = "loading")
-                        val alpha by infiniteTransition.animateFloat(
-                            initialValue = 0.3f,
-                            targetValue = 1f,
-                            animationSpec =
-                                infiniteRepeatable(
-                                    animation = tween(1000, easing = LinearEasing),
-                                    repeatMode = RepeatMode.Reverse,
-                                ),
-                        )
+                        val alphaState =
+                            infiniteTransition.animateFloat(
+                                initialValue = 0.3f,
+                                targetValue = 1f,
+                                animationSpec =
+                                    infiniteRepeatable(
+                                        animation = tween(1000, easing = LinearEasing),
+                                        repeatMode = RepeatMode.Reverse,
+                                    ),
+                                label = "translating_alpha",
+                            )
 
                         Text(
                             text = stringResource(R.string.translating),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.graphicsLayer(alpha = alpha),
+                            modifier = Modifier.graphicsLayer { alpha = alphaState.value },
                         )
                     }
                 } else {

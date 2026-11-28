@@ -33,6 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.qa.QaBuildPolicy
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,15 +82,20 @@ fun SettingToolApprovalsPage() {
         initialValue = settingsStore.settingsFlow.value,
     )
     val mcpServerEnabled = settings.localMcpServerEnabled
+    val aiAutomationEnabled = settings.aiAutomationModeEnabled
+    val isTestBuild = QaBuildPolicy.isTestBuild(LocalContext.current)
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scope = rememberCoroutineScope()
 
     var pendingYoloEnable by remember { mutableStateOf(false) }
+    var pendingAiAutomationEnable by remember { mutableStateOf(false) }
     val pendingRevoke = remember { ConfirmDialogState<String>() }
     val pendingRevokeAll = remember { ConfirmDialogState<Unit>() }
     if (pendingYoloEnable) {
+        @OptIn(ExperimentalComposeUiApi::class)
         AlertDialog(
             onDismissRequest = { pendingYoloEnable = false },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             title = {
                 Text(
                     text = stringResource(R.string.setting_page_tool_approvals_yolo_dialog_title),
@@ -94,10 +106,13 @@ fun SettingToolApprovalsPage() {
                 Text(stringResource(R.string.setting_page_tool_approvals_yolo_dialog_body))
             },
             confirmButton = {
-                TextButton(onClick = {
-                    pendingYoloEnable = false
-                    scope.launch { prefs.setYolo(true) }
-                }) {
+                TextButton(
+                    onClick = {
+                        pendingYoloEnable = false
+                        scope.launch { prefs.setYolo(true) }
+                    },
+                    modifier = Modifier.testTag("dialog_confirm"),
+                ) {
                     Text(
                         text = stringResource(R.string.setting_page_tool_approvals_yolo_dialog_confirm),
                         color = MaterialTheme.colorScheme.error,
@@ -105,8 +120,64 @@ fun SettingToolApprovalsPage() {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingYoloEnable = false }) {
+                TextButton(
+                    onClick = { pendingYoloEnable = false },
+                    modifier = Modifier.testTag("dialog_cancel"),
+                ) {
                     Text(stringResource(R.string.setting_page_tool_approvals_yolo_dialog_cancel))
+                }
+            },
+        )
+    }
+
+    if (pendingAiAutomationEnable) {
+        @OptIn(ExperimentalComposeUiApi::class)
+        AlertDialog(
+            onDismissRequest = { pendingAiAutomationEnable = false },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            title = {
+                Text(
+                    text = stringResource(R.string.setting_page_ai_automation_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.setting_page_ai_automation_dialog_body),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingAiAutomationEnable = false
+                        // 用户刚手动确认开启，本次进程内不再紧接着连弹第二次提醒；下次冷启动照常重弹
+                        QaBuildPolicy.dismissReleaseReminder()
+                        AppLog.i("QaBridge", "ai automation mode -> true (user confirmed)")
+                        scope.launch {
+                            settingsStore.update { it.copy(aiAutomationModeEnabled = true) }
+                        }
+                    },
+                    modifier = Modifier.testTag("dialog_confirm"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setting_page_ai_automation_dialog_confirm),
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingAiAutomationEnable = false },
+                    modifier = Modifier.testTag("dialog_cancel"),
+                ) {
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )
@@ -209,8 +280,10 @@ fun SettingToolApprovalsPage() {
                             color = onContainer,
                         )
                     }
+                    val yoloDesc = stringResource(R.string.setting_page_tool_approvals_yolo_title)
                     Switch(
                         checked = yolo,
+                        modifier = Modifier.testTag("tool_approvals_yolo_switch").semantics { contentDescription = yoloDesc },
                         onCheckedChange = { wantOn ->
                             if (wantOn) {
                                 pendingYoloEnable = true
@@ -292,6 +365,85 @@ fun SettingToolApprovalsPage() {
                                 )
                             }
                         },
+                    )
+                }
+            }
+
+            // AI Automation Mode (Experimental): unlocks QaBridgeProvider writes and YAO_QA_EVENT
+            // for trusted ADB shell callers on release builds. Test builds enable this automatically.
+            item {
+                val effectiveOn = isTestBuild || aiAutomationEnabled
+                val containerColor =
+                    if (effectiveOn) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                val onContainer =
+                    if (effectiveOn) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(containerColor)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_page_ai_automation_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = onContainer,
+                        )
+                        Text(
+                            text =
+                                stringResource(
+                                    when {
+                                        isTestBuild -> R.string.setting_page_ai_automation_test_build
+                                        aiAutomationEnabled -> R.string.setting_page_ai_automation_on
+                                        else -> R.string.setting_page_ai_automation_off
+                                    },
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = onContainer,
+                        )
+                    }
+                    val aiAutoDesc = stringResource(R.string.setting_page_ai_automation_title)
+                    Switch(
+                        checked = effectiveOn,
+                        enabled = !isTestBuild,
+                        modifier = Modifier.testTag("tool_approvals_ai_automation_switch").semantics { contentDescription = aiAutoDesc },
+                        onCheckedChange = { wantOn ->
+                            if (wantOn) {
+                                pendingAiAutomationEnable = true
+                            } else {
+                                QaBuildPolicy.resetReleaseReminder()
+                                AppLog.i("QaBridge", "ai automation mode -> false (user)")
+                                scope.launch {
+                                    settingsStore.update { it.copy(aiAutomationModeEnabled = false) }
+                                }
+                            }
+                        },
+                        colors =
+                            if (effectiveOn) {
+                                SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.error,
+                                    checkedTrackColor = MaterialTheme.colorScheme.error.copy(alpha = 0.3f),
+                                )
+                            } else {
+                                SwitchDefaults.colors()
+                            },
                     )
                 }
             }

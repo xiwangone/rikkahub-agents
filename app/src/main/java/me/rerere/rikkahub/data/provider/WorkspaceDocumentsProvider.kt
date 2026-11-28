@@ -57,7 +57,7 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
                 Root.COLUMN_FLAGS,
                 Root.FLAG_LOCAL_ONLY or Root.FLAG_SUPPORTS_IS_CHILD or Root.FLAG_SUPPORTS_CREATE,
             )
-            add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
+            add(Root.COLUMN_ICON, me.rerere.rikkahub.utils.AppIconManager.currentMipmapRes)
             add(Root.COLUMN_MIME_TYPES, "*/*")
         }
         return cursor

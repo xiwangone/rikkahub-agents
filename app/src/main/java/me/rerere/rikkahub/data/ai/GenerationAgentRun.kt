@@ -44,6 +44,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.costguards.TokenBudgetTracker
 import me.rerere.rikkahub.data.ai.limits.ToolRuntimeLimits
 import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
+import me.rerere.rikkahub.qa.QaEventLogger
 import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.transformers.MessageTransformer
@@ -941,6 +942,10 @@ internal class GenerationAgentRun(
         val hardlineReason = HardlineCommandGuard.checkTool(tool.toolName, tool.input)
         if (hardlineReason != null && tool.approvalState is ToolApprovalState.Auto) {
             AppLog.w(TAG, "hardline-blocked ${tool.toolName}: $hardlineReason")
+            QaEventLogger.emit(
+                event = "hardline_blocked",
+                fields = mapOf("tool" to tool.toolName, "stage" to "decide", "reason" to hardlineReason),
+            )
             val modelMessage =
                 "blocked by safety floor (hardline): $hardlineReason. " +
                     "This command cannot run via the agent under any " +
@@ -958,6 +963,10 @@ internal class GenerationAgentRun(
                 ToolApprovalState.Auto
             } else {
                 AppLog.i(TAG, "approval-pending ${tool.toolName}: marked Pending, waiting for user")
+                QaEventLogger.emit(
+                    event = "approval_pending",
+                    fields = mapOf("tool" to tool.toolName, "declared_approval" to declaredApproval),
+                )
                 ToolApprovalState.Pending
             }
         }
@@ -977,6 +986,10 @@ internal class GenerationAgentRun(
         val resumeHardlineReason = HardlineCommandGuard.checkTool(tool.toolName, tool.input)
         if (resumeHardlineReason != null) {
             AppLog.w(TAG, "generateText: resume-path hardline re-check blocked ${tool.toolName}: $resumeHardlineReason")
+            QaEventLogger.emit(
+                event = "hardline_blocked",
+                fields = mapOf("tool" to tool.toolName, "stage" to "resume", "reason" to resumeHardlineReason),
+            )
             return ToolCallOutcome.Reject(hardlineRejectOutput(resumeHardlineReason))
         }
         // 用户/硬线拒绝的包络在循环之外已成型（Denied/Answered 分支），这里只处理要执行的那些

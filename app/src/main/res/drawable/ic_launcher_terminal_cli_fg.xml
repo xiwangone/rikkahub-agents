@@ -1,10 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-  <path android:pathData="M26,38 L47,54 L26,70"
-      android:fillColor="#00000000" android:strokeColor="#FF4ADE80"
-      android:strokeWidth="7.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-  <path android:pathData="M53,70 L82,70"
-      android:fillColor="#00000000" android:strokeColor="#FFE5E7EB"
-      android:strokeWidth="7.5" android:strokeLineCap="round"/>
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <!-- Minimal terminal window frame -->
+  <path
+      android:pathData="M32,24 H76 A10,10 0 0,1 86,34 V74 A10,10 0 0,1 76,84 H32 A10,10 0 0,1 22,74 V34 A10,10 0 0,1 32,24 Z"
+      android:fillColor="#2A0B1526"
+      android:strokeColor="#557DD3FC"
+      android:strokeWidth="1.8"/>
+  <!-- Three window header dots -->
+  <path android:pathData="M31,31 A2,2 0 1,1 31,35 A2,2 0 1,1 31,31 Z" android:fillColor="#FFFB7185"/>
+  <path android:pathData="M38,31 A2,2 0 1,1 38,35 A2,2 0 1,1 38,31 Z" android:fillColor="#FFFBBF24"/>
+  <path android:pathData="M45,31 A2,2 0 1,1 45,35 A2,2 0 1,1 45,31 Z" android:fillColor="#FF34D399"/>
+  <!-- Crisp cyan prompt '>' -->
+  <path
+      android:pathData="M32,47 L48,59 L32,71"
+      android:fillColor="#00000000"
+      android:strokeColor="#FF38BDF8"
+      android:strokeWidth="6.6"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round"/>
+  <!-- Dual-tone block cursor -->
+  <path
+      android:pathData="M59.5,48 H68.5 A3.5,3.5 0 0,1 72,51.5 V66.5 A3.5,3.5 0 0,1 68.5,70 H59.5 A3.5,3.5 0 0,1 56,66.5 V51.5 A3.5,3.5 0 0,1 59.5,48 Z"
+      android:fillColor="#FFF8FAFC"/>
+  <path
+      android:pathData="M58,48 H59 A1.5,1.5 0 0,1 60.5,49.5 V68.5 A1.5,1.5 0 0,1 59,70 H58 A2,2 0 0,1 56,68 V50 A2,2 0 0,1 58,48 Z"
+      android:fillColor="#FF38BDF8"/>
 </vector>

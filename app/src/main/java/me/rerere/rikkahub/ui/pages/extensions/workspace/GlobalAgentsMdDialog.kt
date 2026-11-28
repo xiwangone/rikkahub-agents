@@ -17,6 +17,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +49,15 @@ internal fun GlobalAgentsMdDialog(
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
     val file = remember(ctx) { globalAgentsMdFile(ctx) }
-    var draft by remember(file) {
-        mutableStateOf(runCatching { if (file.isFile) file.readText() else "" }.getOrDefault(""))
+    var draft by remember(file) { mutableStateOf("") }
+    // 读盘是异步的: 加载完成前用户可能已经开始编辑或导入, 不能用旧内容盖掉
+    var touched by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file) {
+        val loaded =
+            withContext(Dispatchers.IO) {
+                runCatching { if (file.isFile) file.readText() else "" }.getOrDefault("")
+            }
+        if (!touched) draft = loaded
     }
     val byteCount = remember(draft) { draft.toByteArray(Charsets.UTF_8).size }
     val overLimit = byteCount > MAX_GLOBAL_AGENTS_BYTES
@@ -62,6 +72,7 @@ internal fun GlobalAgentsMdDialog(
                 ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
             }.getOrNull()?.let { imported ->
                 draft = imported
+                touched = true
             }
         }
 
@@ -112,7 +123,10 @@ internal fun GlobalAgentsMdDialog(
                 }
                 OutlinedTextField(
                     value = draft,
-                    onValueChange = { draft = it },
+                    onValueChange = {
+                        draft = it
+                        touched = true
+                    },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -125,7 +139,10 @@ internal fun GlobalAgentsMdDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (draft.isNotEmpty()) {
-                    TextButton(onClick = { draft = "" }) {
+                    TextButton(onClick = {
+                        draft = ""
+                        touched = true
+                    }) {
                         Text(stringResource(R.string.mcp_page_clear))
                     }
                 }

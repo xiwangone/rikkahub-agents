@@ -59,9 +59,10 @@ private fun AIIcon(
             }
             builder.build()
         }
+    val avatarShape = rememberAvatarShape(loading)
     Surface(
         modifier = modifier.size(24.dp),
-        shape = rememberAvatarShape(loading),
+        shape = avatarShape,
         color = color,
     ) {
         AsyncImage(
@@ -72,7 +73,7 @@ private fun AIIcon(
             // （DeepSeek 鲸鱼宽高比 1.36）横向拉伸变形。横版标在方槽里天然矮一点是等比缩放
             // 的固有结果，可接受；想更饱满就在资产侧把 viewBox 收紧（已做：97% 填充）。
             // 裁到容器形状：贴边的图（尖角、满版块）不会画到圆底外面去
-            modifier = Modifier.padding(2.dp).clip(rememberAvatarShape(loading)),
+            modifier = Modifier.padding(2.dp).clip(avatarShape),
         )
     }
 }

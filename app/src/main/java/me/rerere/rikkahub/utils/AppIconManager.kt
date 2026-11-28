@@ -21,6 +21,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import me.rerere.rikkahub.R
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Per-preset tailored loading indicator animation style. */
@@ -223,6 +224,9 @@ object AppIconManager {
     var currentStatIconRes: Int = AppIconPreset.DEFAULT_PRESET.artwork.statIconRes
 
     @Volatile
+    var currentMipmapRes: Int = AppIconPreset.DEFAULT_PRESET.artwork.mipmapRes
+
+    @Volatile
     private var pendingLauncherPreset: AppIconPreset? = null
 
     private val lifecycleObserverInstalled = AtomicBoolean(false)
@@ -270,6 +274,40 @@ object AppIconManager {
         }
     }
 
+    private val aliasComponents = ConcurrentHashMap<String, ComponentName>()
+
+    /**
+     * Resolves the real component name of a launcher alias.
+     *
+     * Aliases are declared with relative names (`.MainActivityXxx`), so the merged manifest
+     * labels them with the module namespace, which can differ from the runtime applicationId
+     * on product flavors. Building the name from `context.packageName` then points at a
+     * component that does not exist and `setComponentEnabledSetting` throws
+     * IllegalArgumentException (which killed the process on every background transition), so
+     * the declared name is looked up once and cached.
+     */
+    private fun aliasComponent(
+        context: Context,
+        preset: AppIconPreset,
+    ): ComponentName? {
+        val pkg = context.packageName
+        val key = "$pkg/${preset.id}"
+        aliasComponents[key]?.let { return it }
+        val suffix = preset.aliasClassName.removePrefix(".")
+        val declared =
+            runCatching {
+                context.packageManager
+                    .getPackageInfo(
+                        pkg,
+                        PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS,
+                    ).activities
+                    .orEmpty()
+                    .map { it.name }
+                    .firstOrNull { it.endsWith(".$suffix") }
+            }.getOrNull()
+        return declared?.let { ComponentName(pkg, it) }?.also { aliasComponents[key] = it }
+    }
+
     /**
      * Registers a process-level lifecycle observer so launcher `<activity-alias>` switches
      * happen cleanly when the app moves to the background (`ON_STOP`), preventing Android/MIUI
@@ -309,6 +347,7 @@ object AppIconManager {
      */
     fun scheduleLauncherIcon(context: Context, preset: AppIconPreset) {
         currentStatIconRes = preset.artwork.statIconRes
+        currentMipmapRes = preset.artwork.mipmapRes
         registerLifecycleFlush(context)
         pendingLauncherPreset = preset
     }
@@ -342,9 +381,9 @@ object AppIconManager {
      */
     fun reconcileOnStartup(context: Context, savedPreset: AppIconPreset) {
         currentStatIconRes = savedPreset.artwork.statIconRes
+        currentMipmapRes = savedPreset.artwork.mipmapRes
         val pm = context.packageManager
-        val pkg = context.packageName
-        val target = ComponentName(pkg, "$pkg${savedPreset.aliasClassName}")
+        val target = aliasComponent(context, savedPreset) ?: return
         val targetState = pm.getComponentEnabledSetting(target)
         val isTargetEnabled = targetState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
             (targetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && savedPreset == AppIconPreset.DEFAULT_PRESET)
@@ -352,7 +391,8 @@ object AppIconManager {
             if (other == savedPreset) {
                 false
             } else {
-                val state = pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg${other.aliasClassName}"))
+                val comp = aliasComponent(context, other) ?: return@any false
+                val state = pm.getComponentEnabledSetting(comp)
                 state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
                     (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && other == AppIconPreset.DEFAULT_PRESET)
             }
@@ -370,9 +410,9 @@ object AppIconManager {
      */
     fun applyLauncherIconNow(context: Context, preset: AppIconPreset) {
         currentStatIconRes = preset.artwork.statIconRes
+        currentMipmapRes = preset.artwork.mipmapRes
         val pm = context.packageManager
-        val pkg = context.packageName
-        val targetComponent = ComponentName(pkg, "$pkg${preset.aliasClassName}")
+        val targetComponent = aliasComponent(context, preset) ?: return
         pm.setComponentEnabledSetting(
             targetComponent,
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -380,7 +420,7 @@ object AppIconManager {
         )
         AppIconPreset.entries.forEach { other ->
             if (other != preset) {
-                val comp = ComponentName(pkg, "$pkg${other.aliasClassName}")
+                val comp = aliasComponent(context, other) ?: return@forEach
                 val cur = pm.getComponentEnabledSetting(comp)
                 if (cur != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
                     pm.setComponentEnabledSetting(

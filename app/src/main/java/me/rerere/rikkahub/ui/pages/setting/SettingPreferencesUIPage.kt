@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import android.graphics.Paint
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +19,8 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -41,15 +45,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.CancellationException
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.TerminalFontEntry
 import me.rerere.rikkahub.data.datastore.RenderPerformance
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FileUtils
@@ -111,6 +118,47 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                 }
             }
         }
+
+    val terminalFontSuccessMsg = stringResource(R.string.setting_terminal_font_import_success)
+    val terminalFontFailedMsg = stringResource(R.string.setting_terminal_font_import_failed)
+    val terminalFontNotMonoMsg = stringResource(R.string.setting_terminal_font_not_mono)
+    val terminalFontNoCjkMsg = stringResource(R.string.setting_terminal_font_no_cjk)
+    val terminalFontLauncher =
+        rememberSafeLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            uri ?: return@rememberSafeLauncherForActivityResult
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) { importTerminalFontInternal(context, uri) }
+                }.onSuccess { imported ->
+                    val id = imported.relativePath.substringAfterLast('/')
+                    updateDisplaySetting { s ->
+                        s.copy(
+                            terminalFonts =
+                                s.terminalFonts + TerminalFontEntry(id, imported.displayName, imported.relativePath),
+                            activeTerminalFontId = id,
+                        )
+                    }
+                    toaster.show(terminalFontSuccessMsg, type = ToastType.Success)
+                    if (!imported.monospace) toaster.show(terminalFontNotMonoMsg, type = ToastType.Error)
+                    if (!imported.hasCjk) toaster.show(terminalFontNoCjkMsg, type = ToastType.Error)
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    toaster.show(terminalFontFailedMsg.format(error.message.orEmpty()), type = ToastType.Error)
+                }
+            }
+        }
+
+    fun deleteTerminalFont(entry: TerminalFontEntry) {
+        runCatching { File(context.filesDir, entry.relativePath).delete() }
+        updateDisplaySetting { s ->
+            s.copy(
+                terminalFonts = s.terminalFonts.filterNot { it.id == entry.id },
+                activeTerminalFontId = if (s.activeTerminalFontId == entry.id) "" else s.activeTerminalFontId,
+            )
+        }
+    }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -352,6 +400,34 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         }
                     }
                     formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_terminal_font_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_terminal_font_desc)) },
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TerminalFontChoice(
+                                title = stringResource(R.string.setting_terminal_font_builtin),
+                                selected = displaySetting.activeTerminalFontId.isBlank(),
+                                onClick = { updateDisplaySetting { it.copy(activeTerminalFontId = "") } },
+                            )
+                            displaySetting.terminalFonts.forEach { font ->
+                                TerminalFontChoice(
+                                    title = font.displayName,
+                                    selected = displaySetting.activeTerminalFontId == font.id,
+                                    onClick = {
+                                        updateDisplaySetting { it.copy(activeTerminalFontId = font.id) }
+                                    },
+                                    onDelete = { deleteTerminalFont(font) },
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { terminalFontLauncher.launch(CustomFontMimeTypesUI) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.setting_terminal_font_import))
+                            }
+                        }
+                    }
+                    formItem(
                         headlineContent = { Text(stringResource(R.string.setting_display_page_terminal_text_size_title)) },
                         trailingContent = { CardGroupValue("${displaySetting.terminalTextSize} sp") },
                     ) {
@@ -556,5 +632,84 @@ private fun deleteCustomChatFontInternal(
     val fontFile = runCatching { File(filesDir, relativePath).canonicalFile }.getOrNull() ?: return
     if (fontFile.path.startsWith("${filesDir.path}${File.separator}")) {
         fontFile.delete()
+    }
+}
+
+/** 终端字体导入结果：除路径外带上两个检测结论，供 UI 提示。 */
+private data class TerminalFontImportUI(
+    val relativePath: String,
+    val displayName: String,
+    val hasCjk: Boolean,
+    val monospace: Boolean,
+)
+
+/**
+ * 终端字体导入：复制到 filesDir/fonts，能加载才算成功；
+ * 额外检测「是否含中文字形」与「是否等宽」——终端列宽依赖等宽，比例字体只是提示、不拒绝。
+ */
+private fun importTerminalFontInternal(
+    context: Context,
+    uri: Uri,
+): TerminalFontImportUI {
+    val displayName = FileUtils.getFileNameFromUri(context, uri)?.takeIf { it.isNotBlank() } ?: "terminal_font"
+    val extension =
+        displayName
+            .substringAfterLast('.', "")
+            .lowercase()
+            .takeIf { it in CustomFontExtensionsUI }
+            ?: "ttf"
+    val fontDir = File(context.filesDir, FileFolders.FONTS).apply { mkdirs() }
+    val targetFile = File(fontDir, "terminal_font.${System.currentTimeMillis()}.$extension")
+    val tempFile = File(fontDir, "terminal_font_import.tmp")
+    val typeface =
+        try {
+            tempFile.delete()
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Unable to open selected font")
+            runCatching { Typeface.createFromFile(tempFile) }
+                .getOrElse { throw IllegalArgumentException(it.message ?: "Invalid font file", it) }
+        } catch (error: Throwable) {
+            tempFile.delete()
+            throw error
+        }
+    tempFile.renameTo(targetFile)
+    val paint = Paint().apply { this.typeface = typeface; textSize = 24f }
+    // 用码点探测中文字形（U+4E2D = 中），避免在源码里留中文字面量
+    val hasCjk = runCatching { paint.hasGlyph("\u4E2D") }.getOrDefault(false)
+    val monospace = runCatching { abs(paint.measureText("i") - paint.measureText("W")) < 0.5f }.getOrDefault(false)
+    val relativePath =
+        FileUtils.getRelativePathInFilesDir(context.filesDir, targetFile)
+            ?: "${FileFolders.FONTS}/${targetFile.name}"
+    return TerminalFontImportUI(
+        relativePath = relativePath,
+        displayName = displayName,
+        hasCjk = hasCjk,
+        monospace = monospace,
+    )
+}
+
+@Composable
+private fun TerminalFontChoice(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f).clickable(onClick = onClick),
+        )
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = HugeIcons.Delete01,
+                    contentDescription = stringResource(R.string.setting_terminal_font_delete),
+                )
+            }
+        }
     }
 }

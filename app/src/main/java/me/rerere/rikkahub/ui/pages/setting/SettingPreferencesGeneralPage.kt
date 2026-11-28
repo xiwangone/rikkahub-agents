@@ -3,7 +3,17 @@ package me.rerere.rikkahub.ui.pages.setting
 import android.os.Build
 import me.rerere.rikkahub.ui.components.ui.CappedLazyColumn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -475,7 +485,7 @@ private fun AppIconPreviewBadge(
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
-        modifier = modifier.size(size).clip(RoundedCornerShape(8.dp)),
+        modifier = modifier.size(size).clip(CircleShape),
         factory = { ctx ->
             ImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -493,36 +503,81 @@ private fun AppIconPickerDialog(
     onDismiss: () -> Unit,
     onPick: (AppIconPreset) -> Unit,
 ) {
-    val options = AppIconPreset.entries
+    val rows = remember { AppIconPreset.entries.chunked(3) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = { Text(stringResource(R.string.setting_app_icon_title)) },
         text = {
-            CappedLazyColumn {
-                items(options.size) { index ->
-                    val preset = options[index]
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onPick(preset) }
-                                .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = preset == current,
-                            onClick = { onPick(preset) },
-                        )
-                        AppIconPreviewBadge(
-                            preset = preset,
-                            size = 36.dp,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                        Text(
-                            text = stringResource(preset.labelRes),
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(start = 12.dp),
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // 切换延到切后台才执行，桌面/侧边栏又是按组件自己缓存的；
+                // 在网格上方说明一句，省得用户以为是“没生效”
+                Text(
+                    text = stringResource(R.string.setting_app_icon_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowPresets.forEach { preset ->
+                                val selected = preset == current
+                                Surface(
+                                    onClick = { onPick(preset) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color =
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                    border =
+                                        BorderStroke(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color =
+                                                if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                },
+                                        ),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .testTag("app_icon_option_${preset.id}"),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        AppIconPreviewBadge(
+                                            preset = preset,
+                                            size = 52.dp,
+                                        )
+                                        Text(
+                                            text = stringResource(preset.labelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color =
+                                                if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(3 - rowPresets.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }

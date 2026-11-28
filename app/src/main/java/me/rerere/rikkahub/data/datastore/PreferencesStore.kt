@@ -690,6 +690,7 @@ class SettingsStore(
 
     init {
         me.rerere.rikkahub.utils.AppIconManager.currentStatIconRes = settingsFlow.value.displaySetting.appIconPreset.artwork.statIconRes
+        me.rerere.rikkahub.utils.AppIconManager.currentMipmapRes = settingsFlow.value.displaySetting.appIconPreset.artwork.mipmapRes
         scope.launch {
             try {
                 restoreProvidersFromBackup(dataStore, appContext)
