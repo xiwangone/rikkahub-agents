@@ -1,12 +1,12 @@
 package me.rerere.rikkahub.data.datastore.migration
 
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -66,27 +66,56 @@ class PreferenceStoreV1MigrationTest {
     }
 
     /**
-     * Current behaviour (recorded, not endorsed): a malformed stored payload throws instead of
-     * being replaced by an empty list — dropping every configured server would be worse.
+     * A stored value that is not a JSON array can never decode into a server
+     * list downstream (the read path is fail-loud and MCP_SERVERS is excluded
+     * from quarantine), so the migration resets it to an empty list instead of
+     * throwing and crashing startup on every launch. Nothing decodable is lost:
+     * a non-array payload holds no server entries.
      */
     @Test
-    fun `malformed payload fails loudly instead of dropping all servers`() {
-        try {
-            migrateMcpServersJson("not-json")
-            fail("Malformed MCP payload must not be silently treated as an empty list")
-        } catch (_: Exception) {
-            // Expected.
-        }
+    fun `malformed payload resets to empty list instead of crashing startup`() {
+        assertEquals("[]", migrateMcpServersJson("not-json"))
     }
 
     @Test
-    fun `json object instead of array fails loudly`() {
-        try {
-            migrateMcpServersJson("""{"id":"a"}""")
-            fail("A non-array payload cannot be migrated and must not be accepted")
-        } catch (_: Exception) {
-            // Expected.
-        }
+    fun `json object instead of array resets to empty list`() {
+        assertEquals("[]", migrateMcpServersJson("""{"id":"a"}"""))
+    }
+
+    @Test
+    fun `string literal payload resets to empty list`() {
+        assertEquals("[]", migrateMcpServersJson(""""just a string""""))
+    }
+
+    @Test
+    fun `number literal payload resets to empty list`() {
+        assertEquals("[]", migrateMcpServersJson("123"))
+    }
+
+    @Test
+    fun `json null payload resets to empty list`() {
+        assertEquals("[]", migrateMcpServersJson("null"))
+    }
+
+    @Test
+    fun `non-object array elements are left untouched`() {
+        val raw = """[{"type":"sse","name":"a"}, 42, "x", null]"""
+        val out = JsonInstant.parseToJsonElement(migrateMcpServersJson(raw)).jsonArray
+        assertEquals(4, out.size)
+        assertEquals("sse", out[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("a", out[0].jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals("42", out[1].toString())
+        assertEquals("\"x\"", out[2].toString())
+        assertTrue(out[3] is JsonNull)
+    }
+
+    @Test
+    fun `non-string type field does not crash the migration`() {
+        val raw = """[{"type":{"nested":true},"name":"a"}]"""
+        val out = JsonInstant.parseToJsonElement(migrateMcpServersJson(raw)).jsonArray
+        assertEquals(1, out.size)
+        assertEquals("a", out[0].jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals(true, out[0].jsonObject["type"]!!.jsonObject["nested"]!!.jsonPrimitive.content.toBoolean())
     }
 
     @Test
