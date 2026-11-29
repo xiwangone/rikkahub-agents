@@ -75,12 +75,12 @@ fun BackupPage(vm: BackupVM = koinViewModel()) {
                 object : PagerTab {
                     override val icon: ImageVector = HugeIcons.Upload02
                     override val label: String
-                        @Composable get() = stringResource(R.string.backup_page_webdav_backup)
+                        @Composable get() = "WebDAV"
                 },
                 object : PagerTab {
                     override val icon: ImageVector = HugeIcons.Folder01
                     override val label: String
-                        @Composable get() = stringResource(R.string.backup_page_s3_backup)
+                        @Composable get() = "S3"
                 },
                 object : PagerTab {
                     override val icon: ImageVector = HugeIcons.Reminder

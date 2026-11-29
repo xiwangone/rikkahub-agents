@@ -57,6 +57,10 @@ class ChatToolFactory(
         workspaceIdOverride: String? = null,
         toolScopeOverride: List<String>? = null,
     ): List<Tool> {
+        // 模型未启用 TOOL 能力时不装配工具，避免把 use_skill / 工具指引注入系统提示词却不下发 tools schema
+        if (!model.abilities.contains(me.rerere.ai.provider.ModelAbility.TOOL)) {
+            return emptyList()
+        }
         // schedule_job 校验用的非本地工具名：本次装配一份新的集合，两个会话
         // 并发装配不会互相串名；provider 是懒求值，装配完填入即可。
         val cronExtraKnownToolNames = mutableSetOf<String>()

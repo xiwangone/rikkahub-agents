@@ -48,7 +48,10 @@ internal object XmlToolCallParser {
     const val OPEN_TAG = "tool_" + "call"
 
     /** All supported open tags. */
-    val OPEN_TAGS: List<String> = listOf("tool_" + "call", "tool_" + "use")
+    private const val DSML_MARKER = "\uFF5C" + "DSML" + "\uFF5C"
+    private const val DSML_CALLS_TAG = DSML_MARKER + "calls"
+    private const val DSML_FUNC_CALLS_TAG = DSML_MARKER + "function_calls"
+    val OPEN_TAGS: List<String> = listOf("tool_" + "call", "tool_" + "use", DSML_FUNC_CALLS_TAG, DSML_CALLS_TAG)
 
     private val idSeq = AtomicLong(0)
 
@@ -63,7 +66,7 @@ internal object XmlToolCallParser {
         while (true) {
             // Find the earliest occurrence of any open tag (tolerates a space after "<")
             val hit = OPEN_TAGS.mapNotNull { tag ->
-                ("<\\s*" + tag + "(?=[\\s>])").toRegex().find(rest)?.let { tag to it }
+                openTagRegex(tag).find(rest)?.let { tag to it }
             }.minByOrNull { it.second.range.first }
             if (hit == null) {
                 // The tail may be an open-tag prefix cut by a delta -> keep as remainder
@@ -76,21 +79,87 @@ internal object XmlToolCallParser {
             if (openMatch.range.first > 0) out += UIMessagePart.Text(rest.substring(0, openMatch.range.first))
             val afterOpen = rest.substring(openMatch.range.last + 1)
             // Close tag tolerates extra spaces and newlines between "<", "/" and the tag name
-            val closeMatch = ("<\\s*/\\s*" + tag + "\\s*>").toRegex().find(afterOpen)
+            val closeMatch = closeTagRegex(tag).find(afterOpen)
             if (closeMatch == null) {
                 // Unclosed: keep everything from the open tag onward (incl. the open tag text)
                 return Result(out, rest.substring(openMatch.range.first))
             }
             val body = afterOpen.substring(0, closeMatch.range.first)
             rest = afterOpen.substring(closeMatch.range.last + 1)
-            out += parseBody(body, tag)
-                ?: UIMessagePart.Text(openMatch.value + body + closeMatch.value)
+            val parsed = parseParts(body, tag)
+            if (parsed.isNotEmpty()) {
+                out += parsed
+            } else {
+                out += UIMessagePart.Text(openMatch.value + body + closeMatch.value)
+            }
         }
     }
 
-    private fun parseBody(body: String, tag: String): UIMessagePart.Tool? = when (tag) {
-        "tool_" + "use" -> parseToolUseBody(body)
-        else -> parseToolCallBody(body)
+    private fun openTagRegex(tag: String): Regex = when (tag) {
+        DSML_CALLS_TAG -> Regex("<\\s*[\\uFF5C|]{1,2}\\s*DSML\\s*[\\uFF5C|]{1,2}\\s*calls(?=[\\s>])")
+        DSML_FUNC_CALLS_TAG -> Regex("<\\s*[\\uFF5C|]{1,2}\\s*DSML\\s*[\\uFF5C|]{1,2}\\s*function_calls(?=[\\s>])")
+        else -> ("<\\s*" + tag + "(?=[\\s>])").toRegex()
+    }
+
+    private fun closeTagRegex(tag: String): Regex = when (tag) {
+        DSML_CALLS_TAG -> Regex("<\\s*/\\s*[\\uFF5C|]{1,2}\\s*DSML\\s*[\\uFF5C|]{1,2}\\s*calls\\s*>")
+        DSML_FUNC_CALLS_TAG -> Regex("<\\s*/\\s*[\\uFF5C|]{1,2}\\s*DSML\\s*[\\uFF5C|]{1,2}\\s*function_calls\\s*>")
+        else -> ("<\\s*/\\s*" + tag + "\\s*>").toRegex()
+    }
+
+    private fun parseParts(body: String, tag: String): List<UIMessagePart.Tool> = when (tag) {
+        DSML_CALLS_TAG, DSML_FUNC_CALLS_TAG -> parseDsmlCallsBody(body)
+        "tool_" + "use" -> listOfNotNull(parseToolUseBody(body))
+        else -> listOfNotNull(parseToolCallBody(body))
+    }
+
+    /**
+     * DeepSeek DSML dialect:
+     * `<｜DSML｜calls><｜DSML｜invoke name="foo"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜calls>`
+     * Tolerates single/double full-width or ASCII vertical bars (`｜` / `|`) and optional spaces.
+     */
+    private fun parseDsmlCallsBody(body: String): List<UIMessagePart.Tool> {
+        val bar = "[\\uFF5C|]{1,2}"
+        val invokeRegex = Regex(
+            "<\\s*$bar\\s*DSML\\s*$bar\\s*invoke\\s+name\\s*=\\s*\"([^\"]+)\"[^>]*>([\\s\\S]*?)<\\s*/\\s*$bar\\s*DSML\\s*$bar\\s*invoke\\s*>",
+            RegexOption.IGNORE_CASE,
+        )
+        val paramRegex = Regex(
+            "<\\s*$bar\\s*DSML\\s*$bar\\s*parameter\\s+name\\s*=\\s*\"([^\"]+)\"([^>]*)>([\\s\\S]*?)<\\s*/\\s*$bar\\s*DSML\\s*$bar\\s*parameter\\s*>",
+            RegexOption.IGNORE_CASE,
+        )
+        val tools = mutableListOf<UIMessagePart.Tool>()
+        for (inv in invokeRegex.findAll(body)) {
+            val toolName = inv.groupValues[1].trim()
+            if (toolName.isEmpty()) continue
+            val invBody = inv.groupValues[2]
+            val args = buildJsonObject {
+                for (pm in paramRegex.findAll(invBody)) {
+                    val key = pm.groupValues[1].trim()
+                    if (key.isEmpty()) continue
+                    val attrs = pm.groupValues[2]
+                    val rawVal = pm.groupValues[3]
+                    val forceString = Regex("string\\s*=\\s*\"true\"", RegexOption.IGNORE_CASE).containsMatchIn(attrs)
+                    if (forceString) {
+                        put(key, rawVal)
+                    } else {
+                        val trimmed = rawVal.trim()
+                        val elem = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull()
+                        if (elem != null && (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed == "true" || trimmed == "false" || trimmed == "null" || trimmed.toDoubleOrNull() != null)) {
+                            put(key, elem)
+                        } else {
+                            put(key, rawVal)
+                        }
+                    }
+                }
+            }
+            tools += UIMessagePart.Tool(
+                toolCallId = nextToolCallId(),
+                toolName = toolName,
+                input = args.toString(),
+            )
+        }
+        return tools
     }
 
     private fun parseToolCallBody(body: String): UIMessagePart.Tool? {

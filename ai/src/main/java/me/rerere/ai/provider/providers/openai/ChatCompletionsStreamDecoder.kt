@@ -173,12 +173,18 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
         // 真正的标签必须以 '<' 开头（与 split() 的 `<\s*tag(?=[\s>])` 一致）。
         // 普通文本尾巴被 split 的 remainder 扣住（2026-10-22 StreamTraceReplayTest：
         // DeepSeek 回放的 "Compose Multiplatform." 被截成 "Compose Multip"）。
-        val mightContainOpenTag = content.contains('<') && XmlToolCallParser.OPEN_TAGS.any { openTag ->
-            Regex("<\\s*" + Regex.escape(openTag)).containsMatchIn(content) ||
-                content.substringAfterLast('<')
-                    .replace(Regex("^\\s+"), "")
-                    .let { tail -> tail.isNotEmpty() && openTag.startsWith(tail) }
-        }
+        val mightContainOpenTag = content.contains('<') && (
+            content.contains("DSML") ||
+                XmlToolCallParser.OPEN_TAGS.any { openTag ->
+                    Regex("<\\s*" + Regex.escape(openTag)).containsMatchIn(content) ||
+                        content.substringAfterLast('<')
+                            .replace(Regex("^\\s+"), "")
+                            .let { tail ->
+                                tail.isNotEmpty() &&
+                                    (openTag.startsWith(tail) || tail.startsWith("\uFF5C") || tail.startsWith("|"))
+                            }
+                }
+            )
         if (!mightContainOpenTag && pendingXml.isEmpty()) return null
         pendingXml.append(content)
         val result = XmlToolCallParser.split(pendingXml.toString())

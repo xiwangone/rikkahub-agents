@@ -41,15 +41,24 @@ internal class ChatErrorHelper {
                     is ProviderUnavailableException -> ChatErrorSolution.SelectModel
                     else -> null
                 }
-        _errors.update {
-            it +
-                ChatError(
-                    title = title,
-                    error = error,
-                    conversationId = conversationId,
-                    solution = effectiveSolution,
-                    kind = kind,
-                )
+        val newError =
+            ChatError(
+                title = title,
+                error = error,
+                conversationId = conversationId,
+                solution = effectiveSolution,
+                kind = kind,
+            )
+        _errors.update { existing ->
+            val filtered =
+                if (!title.isNullOrBlank()) {
+                    existing.filterNot { prev ->
+                        prev.title == title && prev.error.message == error.message
+                    }
+                } else {
+                    existing
+                }
+            filtered + newError
         }
     }
 

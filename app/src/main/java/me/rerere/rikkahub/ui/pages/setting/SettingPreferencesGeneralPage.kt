@@ -558,8 +558,13 @@ private fun AppIconPickerDialog(
                                             preset = preset,
                                             size = 52.dp,
                                         )
+                                        val rawLabel = stringResource(preset.labelRes)
+                                        val tileLabel =
+                                            rawLabel
+                                                .removeSuffix(" (Default)")
+                                                .removeSuffix("（默认）")
                                         Text(
-                                            text = stringResource(preset.labelRes),
+                                            text = tileLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             color =
                                                 if (selected) {

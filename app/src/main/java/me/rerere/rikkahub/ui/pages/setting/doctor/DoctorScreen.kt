@@ -530,7 +530,7 @@ private fun DebugApiCard(manager: DebugApiManager) {
                 SecretRefField(
                     value = tokenInput,
                     onValueChange = { tokenInput = it },
-                    label = stringResource(R.string.setting_page_doctor_debug_api_token_hint),
+                    label = "Token",
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )

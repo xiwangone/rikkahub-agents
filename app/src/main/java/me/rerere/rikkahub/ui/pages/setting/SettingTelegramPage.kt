@@ -150,7 +150,7 @@ fun SettingTelegramPage() {
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = innerPadding + PaddingValues(8.dp),
+            contentPadding = innerPadding + PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
@@ -179,59 +179,63 @@ fun SettingTelegramPage() {
                     )
                     item(
                         headlineContent = { Text(stringResource(R.string.setting_page_telegram_default_chat)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_telegram_default_chat_desc)) },
-                        trailingContent = {
-                            TextField(
-                                value = defaultChatText,
-                                onValueChange = { value ->
-                                    val cleaned = value.filter { it.isDigit() || it == '-' }
-                                    defaultChatText = cleaned
-                                    val parsed = cleaned.toLongOrNull()
-                                    scope.launch {
-                                        prefs.update { it.copy(defaultChatId = parsed) }
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.width(160.dp),
-                                shape = CircleShape,
-                                colors =
-                                    TextFieldDefaults.colors(
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        disabledIndicatorColor = Color.Transparent,
-                                    ),
-                            )
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.setting_page_telegram_default_chat_desc))
+                                TextField(
+                                    value = defaultChatText,
+                                    onValueChange = { value ->
+                                        val cleaned = value.filter { it.isDigit() || it == '-' }
+                                        defaultChatText = cleaned
+                                        val parsed = cleaned.toLongOrNull()
+                                        scope.launch {
+                                            prefs.update { it.copy(defaultChatId = parsed) }
+                                        }
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = CircleShape,
+                                    colors =
+                                        TextFieldDefaults.colors(
+                                            focusedIndicatorColor = Color.Transparent,
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                            disabledIndicatorColor = Color.Transparent,
+                                        ),
+                                )
+                            }
                         },
                     )
                     item(
                         headlineContent = { Text(stringResource(R.string.setting_page_telegram_whitelist)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_telegram_whitelist_desc)) },
-                        trailingContent = {
-                            TextField(
-                                value = whitelistText,
-                                onValueChange = { value ->
-                                    whitelistText = value
-                                    val ids =
-                                        value
-                                            .split(",")
-                                            .mapNotNull { it.trim().toLongOrNull() }
-                                            .toSet()
-                                    scope.launch {
-                                        prefs.update { it.copy(whitelist = ids) }
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.width(220.dp),
-                                shape = CircleShape,
-                                colors =
-                                    TextFieldDefaults.colors(
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        disabledIndicatorColor = Color.Transparent,
-                                    ),
-                            )
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.setting_page_telegram_whitelist_desc))
+                                TextField(
+                                    value = whitelistText,
+                                    onValueChange = { value ->
+                                        whitelistText = value
+                                        val ids =
+                                            value
+                                                .split(",")
+                                                .mapNotNull { it.trim().toLongOrNull() }
+                                                .toSet()
+                                        scope.launch {
+                                            prefs.update { it.copy(whitelist = ids) }
+                                        }
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = CircleShape,
+                                    colors =
+                                        TextFieldDefaults.colors(
+                                            focusedIndicatorColor = Color.Transparent,
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                            disabledIndicatorColor = Color.Transparent,
+                                        ),
+                                )
+                            }
                         },
                     )
                     item(

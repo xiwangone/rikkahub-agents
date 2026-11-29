@@ -409,11 +409,11 @@ fun VaultPage() {
                                 }
                             },
                             supportingContent = {
-                                Text(stringResource(R.string.vault_page_intro))
-                            },
-                            trailingContent = {
-                                Button(onClick = { navController.navigate(Screen.VaultCredentials) }) {
-                                    Text(stringResource(R.string.vault_manage_credentials))
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(stringResource(R.string.vault_page_intro))
+                                    Button(onClick = { navController.navigate(Screen.VaultCredentials) }) {
+                                        Text(stringResource(R.string.vault_manage_credentials))
+                                    }
                                 }
                             },
                         )

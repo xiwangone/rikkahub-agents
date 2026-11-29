@@ -73,6 +73,8 @@ import me.rerere.rikkahub.ui.components.ai.WorkspaceSelectSheet
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
+import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
@@ -159,56 +161,42 @@ fun SettingSubAgentsPage(vm: SettingVM = koinViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
-                    FormItem(
-                        label = { Text(stringResource(R.string.setting_sub_agents_page_default_workspace)) },
-                        description = {
-                            Text(stringResource(R.string.setting_sub_agents_page_default_workspace_desc))
-                        },
-                        content = {
-                            val selected =
-                                workspaces.find { it.id == settings.subAgentDefaultWorkspaceId?.toString() }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.large)
-                                    .clickable { showDefaultWorkspaceSheet = true }
-                                    .padding(vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = selected?.name ?: stringResource(R.string.workspace_no_binding),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Icon(HugeIcons.ArrowDown01, contentDescription = null)
-                            }
-                        },
-                    )
-                }
-
-                item {
-                    FormItem(
-                        label = {
-                            Text(stringResource(R.string.setting_sub_agents_page_foreground_receipt))
-                        },
-                        description = {
-                            Text(stringResource(R.string.setting_sub_agents_page_foreground_receipt_desc))
-                        },
-                        content = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Switch(
-                                    checked = settings.subAgentForegroundReceipt,
-                                    onCheckedChange = { checked ->
-                                        vm.updateSettings { current -> current.copy(subAgentForegroundReceipt = checked) }
-                                    },
-                                )
-                            }
-                        },
-                    )
+                    val selected =
+                        workspaces.find { it.id == settings.subAgentDefaultWorkspaceId?.toString() }
+                    CardGroup {
+                        item(
+                            onClick = { showDefaultWorkspaceSheet = true },
+                            headlineContent = { Text(stringResource(R.string.setting_sub_agents_page_default_workspace)) },
+                            supportingContent = {
+                                Text(stringResource(R.string.setting_sub_agents_page_default_workspace_desc))
+                            },
+                            trailingContent = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = selected?.name ?: stringResource(R.string.workspace_no_binding),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Icon(HugeIcons.ArrowDown01, contentDescription = null)
+                                }
+                            },
+                        )
+                        switchItem(
+                            checked = settings.subAgentForegroundReceipt,
+                            onCheckedChange = { checked ->
+                                vm.updateSettings { current -> current.copy(subAgentForegroundReceipt = checked) }
+                            },
+                            headlineContent = {
+                                Text(stringResource(R.string.setting_sub_agents_page_foreground_receipt))
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.setting_sub_agents_page_foreground_receipt_desc))
+                            },
+                        )
+                    }
                 }
 
                 if (profiles.isEmpty()) {

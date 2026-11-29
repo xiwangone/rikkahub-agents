@@ -215,10 +215,16 @@ class QaBridgeProvider : ContentProvider() {
                             resolvedModelUuid = existingModel.id
                             baseProvider.models
                         } else {
+                            val effectiveAbilities =
+                                listOf(
+                                    me.rerere.ai.provider.ModelAbility.TOOL,
+                                    me.rerere.ai.provider.ModelAbility.REASONING,
+                                )
                             val newModel =
                                 Model(
                                     modelId = modelIdStr,
                                     displayName = modelDisplayName ?: modelIdStr,
+                                    abilities = effectiveAbilities,
                                 )
                             resolvedModelUuid = newModel.id
                             baseProvider.models + newModel

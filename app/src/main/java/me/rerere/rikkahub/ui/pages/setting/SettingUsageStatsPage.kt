@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -201,14 +203,14 @@ private fun UsageRangeChips(
 ) {
     val options = UsageRange.entries.map { it to usageRangeLabelRes(it) }
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { (option, labelRes) ->
             FilterChip(
                 selected = range == option,
                 onClick = { onRangeChange(option) },
-                label = { Text(stringResource(labelRes)) },
+                label = { Text(stringResource(labelRes), maxLines = 1, softWrap = false) },
             )
         }
     }

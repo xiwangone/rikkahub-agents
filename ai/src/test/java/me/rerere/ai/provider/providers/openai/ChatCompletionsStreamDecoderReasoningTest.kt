@@ -180,4 +180,20 @@ class ChatCompletionsStreamDecoderReasoningTest {
         assertEquals("正文收尾", chunks.bodyText())
         assertEquals(1, chunks.count { it is StreamChunk.Finish })
     }
+
+    @Test
+    fun `deepseek dsml tool call block in content is parsed into Tool part`() {
+        val bar = "\uFF5C"
+        val dsml =
+            "<$bar$bar" + "DSML" + "$bar$bar calls>\n" +
+                "<$bar$bar" + "DSML" + "$bar$bar invoke name=\"use_skill\">\n" +
+                "<$bar$bar" + "DSML" + "$bar$bar parameter name=\"name\" string=\"true\">agent-core</$bar$bar" + "DSML" + "$bar$bar parameter>\n" +
+                "</$bar$bar" + "DSML" + "$bar$bar invoke>\n" +
+                "</$bar$bar" + "DSML" + "$bar$bar calls>"
+        val result = XmlToolCallParser.split(dsml)
+        val tools = result.parts.filterIsInstance<UIMessagePart.Tool>()
+        assertEquals(1, tools.size)
+        assertEquals("use_skill", tools.first().toolName)
+        assertEquals("{\"name\":\"agent-core\"}", tools.first().input)
+    }
 }

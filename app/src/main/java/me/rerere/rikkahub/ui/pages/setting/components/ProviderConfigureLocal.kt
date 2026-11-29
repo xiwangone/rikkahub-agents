@@ -85,7 +85,7 @@ internal fun ColumnScope.ProviderConfigureAICore(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(id = R.string.setting_provider_page_enable), modifier = Modifier.weight(1f))
-        Checkbox(
+        Switch(
             checked = provider.enabled,
             onCheckedChange = { onEdit(provider.copy(enabled = it)) },
         )
@@ -882,7 +882,7 @@ private fun LocalModelEnableAndName(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(id = R.string.setting_provider_page_enable), modifier = Modifier.weight(1f))
-        Checkbox(checked = enabled, onCheckedChange = onEnabledChange)
+        Switch(checked = enabled, onCheckedChange = onEnabledChange)
     }
 
     OutlinedTextField(
