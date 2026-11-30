@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,7 +88,7 @@ fun SettingProviderBalanceOption(
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = balanceOption.apiPath,
                     onValueChange = { onEdit(balanceOption.copy(apiPath = it)) },
                     label = { Text(stringResource(R.string.setting_provider_page_balance_api_path)) },
@@ -104,7 +105,7 @@ fun SettingProviderBalanceOption(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = field.label,
                                 onValueChange = { v -> onEdit(balanceOption.updateField(index, field.copy(label = v))) },
                                 label = { Text(stringResource(R.string.setting_provider_page_balance_field_label)) },
@@ -127,7 +128,7 @@ fun SettingProviderBalanceOption(
                                 modifier = Modifier.weight(2f),
                                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetbrainsMono),
                             )
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = field.unit,
                                 onValueChange = { v -> onEdit(balanceOption.updateField(index, field.copy(unit = v))) },
                                 label = { Text(stringResource(R.string.setting_provider_page_balance_field_unit)) },

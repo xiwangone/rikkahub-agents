@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -23,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -133,7 +133,7 @@ fun MediaGenerationProviderBasicConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_media_page_provider_name)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = setting.name,
                     onValueChange = { onValueChange(setting.copyProvider(name = it)) },
                     modifier = Modifier.fillMaxWidth(),
@@ -156,7 +156,7 @@ fun MediaGenerationProviderBasicConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_media_page_base_url)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = setting.baseUrl,
                     onValueChange = { onValueChange(setting.copyProvider(baseUrl = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
@@ -191,7 +191,7 @@ fun MediaGenerationProviderBasicConfigure(
                         )
                     },
                 ) {
-                    OutlinedTextField(
+                    SettingTextField(
                         value = setting.workspaceId,
                         onValueChange = { onValueChange(setting.copy(workspaceId = it.trim())) },
                         modifier = Modifier.fillMaxWidth(),
@@ -235,7 +235,7 @@ fun MediaGenerationProviderModelsConfigure(
                                 modifier = Modifier.size(28.dp),
                             )
                         }
-                        OutlinedTextField(
+                        SettingTextField(
                             value = model.modelId,
                             onValueChange = { value ->
                                 updateModels(
@@ -514,7 +514,7 @@ private fun MediaModelPickerSheet(
                 }
             }
 
-            OutlinedTextField(
+            SettingTextField(
                 value = filterText,
                 onValueChange = { filterText = it },
                 label = { Text(stringResource(R.string.setting_provider_page_filter_placeholder)) },

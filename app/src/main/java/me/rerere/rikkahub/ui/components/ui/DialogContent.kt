@@ -40,8 +40,8 @@ fun ScrollableDialogContent(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = maxHeight)
-            .verticalScroll(rememberScrollState())
-            .imePadding(),
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = verticalArrangement,
         content = content,
     )

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import android.content.Context
 import android.graphics.Typeface
 import androidx.compose.foundation.horizontalScroll
@@ -57,7 +58,6 @@ import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.Session
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.font.FontFamily
 import me.rerere.rikkahub.data.ai.tools.local.BoundedOutputStream
 import me.rerere.rikkahub.data.ai.tools.local.deployCommandFor
@@ -663,10 +663,10 @@ fun SshTerminalPage(hostName: String) {
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
+                        SettingTextField(
                             value = execCommandInput,
                             onValueChange = { execCommandInput = it },
-                            placeholder = { Text(stringResource(R.string.ssh_terminal_exec_hint)) },
+                            placeholder = { Text(stringResource(R.string.ssh_terminal_exec_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )

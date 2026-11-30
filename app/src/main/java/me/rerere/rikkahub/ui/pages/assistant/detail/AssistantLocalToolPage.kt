@@ -273,8 +273,8 @@ private fun AssistantLocalToolContent(
             modifier
                 .fillMaxSize()
                 .padding(16.dp)
-                .verticalScroll(rememberScrollState())
-                .imePadding(),
+                .imePadding()
+                .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CardGroup {

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,7 +22,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -270,7 +270,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                     }
 
                     if (dnsDraft.draft.mode == NetworkSetting.DNS_MODE_DOH) {
-                        OutlinedTextField(
+                        SettingTextField(
                             value = dnsDraft.draft.dohUrl,
                             onValueChange = { newValue -> dnsDraft.edit { it.copy(dohUrl = newValue) } },
                             modifier = Modifier.fillMaxWidth(),
@@ -285,7 +285,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                     }
 
                     if (dnsDraft.draft.mode == NetworkSetting.DNS_MODE_DOT) {
-                        OutlinedTextField(
+                        SettingTextField(
                             value = dnsDraft.draft.dotHost,
                             onValueChange = { newValue -> dnsDraft.edit { it.copy(dotHost = newValue) } },
                             modifier = Modifier.fillMaxWidth(),
@@ -299,7 +299,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                     }
 
                     if (dnsDraft.draft.mode != NetworkSetting.DNS_MODE_SYSTEM) {
-                        OutlinedTextField(
+                        SettingTextField(
                             value = dnsDraft.draft.customServers,
                             onValueChange = { newValue -> dnsDraft.edit { it.copy(customServers = newValue) } },
                             modifier = Modifier.fillMaxWidth(),
@@ -356,7 +356,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                         }
                     }
 
-                    OutlinedTextField(
+                    SettingTextField(
                         value = dnsDraft.draft.testDomain,
                         onValueChange = { newValue -> dnsDraft.edit { it.copy(testDomain = newValue) } },
                         modifier = Modifier.fillMaxWidth(),
@@ -588,7 +588,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                                     }
                                 }
 
-                                OutlinedTextField(
+                                SettingTextField(
                                     value = shellDnsServersDraft,
                                     onValueChange = { shellDnsServersDraft = it },
                                     modifier = Modifier.fillMaxWidth(),

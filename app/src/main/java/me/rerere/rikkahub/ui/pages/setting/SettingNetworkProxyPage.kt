@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,7 +16,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -185,7 +185,7 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
             },
             text = {
                 ScrollableDialogContent {
-                    OutlinedTextField(
+                    SettingTextField(
                         value = proxyDraft.draft.url,
                         onValueChange = { newValue -> proxyDraft.edit { it.copy(url = newValue) } },
                         modifier = Modifier.fillMaxWidth(),
@@ -208,7 +208,7 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         singleLine = true,
                     )
-                    OutlinedTextField(
+                    SettingTextField(
                         value = proxyDraft.draft.username,
                         onValueChange = { newValue -> proxyDraft.edit { it.copy(username = newValue) } },
                         modifier = Modifier.fillMaxWidth(),

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,7 +15,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -202,7 +202,7 @@ fun SettingWebBridgePage() {
                         headlineContent = { Text(stringResource(R.string.setting_web_bridge_title)) },
                         supportingContent = { Text(stringResource(R.string.setting_web_bridge_desc_detail)) },
                     ) {
-                        OutlinedTextField(
+                        SettingTextField(
                             value = webBridgeEcsHost,
                             onValueChange = {
                                 webBridgeEcsHost = it
@@ -216,7 +216,7 @@ fun SettingWebBridgePage() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = webBridgeEcsUser,
                                 onValueChange = {
                                     webBridgeEcsUser = it
@@ -226,7 +226,7 @@ fun SettingWebBridgePage() {
                                 modifier = Modifier.weight(0.65f),
                                 singleLine = true,
                             )
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = webBridgeSshPort,
                                 onValueChange = {
                                     val filtered = it.filter { ch -> ch.isDigit() }
@@ -252,7 +252,7 @@ fun SettingWebBridgePage() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = webBridgeRemotePort,
                                 onValueChange = {
                                     val filtered = it.filter { ch -> ch.isDigit() }
@@ -274,7 +274,7 @@ fun SettingWebBridgePage() {
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 isError = !webBridgePortValid(webBridgeRemotePort),
                             )
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = webBridgeLocalPort,
                                 onValueChange = {
                                     val filtered = it.filter { ch -> ch.isDigit() }

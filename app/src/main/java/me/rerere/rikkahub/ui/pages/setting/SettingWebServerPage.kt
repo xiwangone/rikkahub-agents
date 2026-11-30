@@ -228,7 +228,7 @@ fun SettingWebServerPage() {
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = innerPadding + PaddingValues(8.dp),
+            contentPadding = innerPadding + PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {

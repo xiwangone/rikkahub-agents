@@ -165,8 +165,8 @@ internal fun AssistantLocalToolDialogs(
                 Column(
                     modifier = Modifier
                         .heightIn(max = 340.dp)
-                        .verticalScroll(rememberScrollState())
-                        .imePadding(),
+                        .imePadding()
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(stringResource(R.string.assistant_page_compact_output_dialog_desc))
@@ -215,8 +215,8 @@ internal fun AssistantLocalToolDialogs(
                 Column(
                     modifier = Modifier
                         .heightIn(max = 340.dp)
-                        .verticalScroll(rememberScrollState())
-                        .imePadding(),
+                        .imePadding()
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(stringResource(R.string.assistant_page_digest_output_dialog_desc))

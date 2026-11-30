@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +14,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -264,7 +264,7 @@ private fun SearchTestSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
@@ -493,8 +493,9 @@ internal fun SearXNGOptions(
             Text(stringResource(R.string.search_detail_api_url))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.url,
+            singleLine = true,
             onValueChange = {
                 onUpdateOptions(options.copy(url = it))
             },
@@ -507,7 +508,7 @@ internal fun SearXNGOptions(
             Text(stringResource(R.string.search_detail_engines))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.engines,
             onValueChange = {
                 onUpdateOptions(options.copy(engines = it))
@@ -521,8 +522,9 @@ internal fun SearXNGOptions(
             Text(stringResource(R.string.search_detail_language))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.language,
+            singleLine = true,
             onValueChange = {
                 onUpdateOptions(options.copy(language = it))
             },
@@ -535,7 +537,7 @@ internal fun SearXNGOptions(
             Text(stringResource(R.string.search_detail_username))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.username,
             onValueChange = {
                 onUpdateOptions(options.copy(username = it))

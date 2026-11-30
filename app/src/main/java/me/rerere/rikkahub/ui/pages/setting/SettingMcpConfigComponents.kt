@@ -1,6 +1,7 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -71,8 +71,8 @@ internal fun McpCommonOptionsConfigure(
             Modifier
                 .fillMaxSize()
                 .padding(16.dp)
-                .verticalScroll(rememberScrollState())
-                .imePadding(),
+                .imePadding()
+                .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 启用/禁用开关
@@ -126,8 +126,9 @@ internal fun McpCommonOptionsConfigure(
             },
         ) {
             val nameInvalid = !isValidMcpName(config.commonOptions.name)
-            OutlinedTextField(
+            SettingTextField(
                 value = config.commonOptions.name,
+                singleLine = true,
                 onValueChange = { name ->
                     update(
                         when (config) {
@@ -252,7 +253,7 @@ internal fun McpCommonOptionsConfigure(
                 )
             },
         ) {
-            OutlinedTextField(
+            SettingTextField(
                 value =
                     when (config) {
                         is McpServerConfig.SseTransportServer -> config.url
@@ -311,8 +312,9 @@ internal fun McpCommonOptionsConfigure(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = headerName,
+                                singleLine = true,
                                 onValueChange = {
                                     headerName = it
                                     val updatedHeaders =

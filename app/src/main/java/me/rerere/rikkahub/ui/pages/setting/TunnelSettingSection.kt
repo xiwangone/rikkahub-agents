@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,7 +16,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -716,7 +716,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (field) {
                         TunnelField.ControlUrl -> {
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = controlUrl,
                                 onValueChange = { controlUrl = it },
                                 placeholder = { Text(NetworkSetting.DEFAULT_TUNNEL_CONTROL_URL) },
@@ -740,21 +740,21 @@ fun TunnelSettingSection(vm: SettingVM) {
                                     .padding(vertical = 4.dp),
                             )
                         }
-                        TunnelField.Hostname -> OutlinedTextField(
+                        TunnelField.Hostname -> SettingTextField(
                             value = hostname,
                             onValueChange = { hostname = it },
                             placeholder = { Text("yao") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        TunnelField.AdvertiseRoutes -> OutlinedTextField(
+                        TunnelField.AdvertiseRoutes -> SettingTextField(
                             value = advertiseRoutes,
                             onValueChange = { advertiseRoutes = it },
                             placeholder = { Text("192.168.1.0/24") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        TunnelField.Serve -> OutlinedTextField(
+                        TunnelField.Serve -> SettingTextField(
                             value = serve,
                             onValueChange = { serve = it },
                             placeholder = { Text("8080:8080") },

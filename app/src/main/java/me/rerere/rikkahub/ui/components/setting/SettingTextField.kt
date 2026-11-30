@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.components.setting
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -9,11 +16,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.VisualTransformation
-import kotlinx.coroutines.launch
 
 /**
  * 聚焦时把字段滚进可视范围：键盘弹出后获焦字段不被遮挡。
@@ -30,11 +35,17 @@ import kotlinx.coroutines.launch
 @Composable
 fun Modifier.bringIntoViewOnFocus(): Modifier {
     val requester = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(focused, imeBottom) {
+        if (focused && imeBottom > 0) {
+            requester.bringIntoView()
+        }
+    }
     return this
         .bringIntoViewRequester(requester)
         .onFocusChanged { state ->
-            if (state.isFocused) scope.launch { requester.bringIntoView() }
+            focused = state.isFocused
         }
 }
 

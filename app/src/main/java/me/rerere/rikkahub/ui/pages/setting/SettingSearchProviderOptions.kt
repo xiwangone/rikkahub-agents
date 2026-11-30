@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +48,7 @@ internal fun PerplexityOptions(
             Text(stringResource(R.string.search_detail_max_tokens))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.maxTokens?.takeIf { it > 0 }?.toString() ?: "",
             onValueChange = { value ->
                 onUpdateOptions(options.copy(maxTokens = value.toIntOrNull()))
@@ -62,7 +63,7 @@ internal fun PerplexityOptions(
             Text(stringResource(R.string.search_detail_max_tokens_per_page))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.maxTokensPerPage?.takeIf { it > 0 }?.toString() ?: "",
             onValueChange = { value ->
                 onUpdateOptions(options.copy(maxTokensPerPage = value.toIntOrNull()))
@@ -117,8 +118,9 @@ internal fun JinaOptions(
             Text(stringResource(R.string.search_detail_search_url))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.searchUrl,
+            singleLine = true,
             onValueChange = {
                 onUpdateOptions(options.copy(searchUrl = it.trim()))
             },
@@ -134,8 +136,9 @@ internal fun JinaOptions(
             Text(stringResource(R.string.search_detail_scrape_url))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.scrapeUrl,
+            singleLine = true,
             onValueChange = {
                 onUpdateOptions(options.copy(scrapeUrl = it.trim()))
             },
@@ -271,8 +274,9 @@ internal fun GrokOptions(
             Text(stringResource(R.string.search_detail_model))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.model,
+            singleLine = true,
             onValueChange = {
                 onUpdateOptions(options.copy(model = it))
             },
@@ -285,7 +289,7 @@ internal fun GrokOptions(
             Text(stringResource(R.string.search_detail_custom_url))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.customUrl,
             onValueChange = {
                 onUpdateOptions(options.copy(customUrl = it))
@@ -299,7 +303,7 @@ internal fun GrokOptions(
             Text(stringResource(R.string.search_detail_system_prompt))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.systemPrompt,
             onValueChange = {
                 onUpdateOptions(options.copy(systemPrompt = it))
@@ -336,8 +340,9 @@ internal fun CustomJsOptions(
             Text(stringResource(R.string.search_detail_name))
         },
     ) {
-        OutlinedTextField(
+        SettingTextField(
             value = options.name,
+            singleLine = true,
             onValueChange = {
                 onUpdateOptions(options.copy(name = it))
             },

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.net.Uri
+import android.view.WindowManager
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -42,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +57,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import me.rerere.ai.provider.ProviderSetting
@@ -570,6 +574,24 @@ private fun handleImageQRCode(
     }
 }
 
+// 对话框窗口默认走 adjustPan：键盘弹起时整个窗口平移，imePadding 收不到 inset，
+// 按钮行会被键盘盖住。改成 adjustResize 后窗口在键盘上方重新布局，按钮行随之顶到键盘之上。
+// 只改这一个对话框的窗口，退出时恢复原模式。
+@Composable
+private fun DialogAdjustResizeEffect() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        val oldMode = window?.attributes?.softInputMode
+        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose {
+            if (window != null && oldMode != null) {
+                window.setSoftInputMode(oldMode)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
     val dialogState =
@@ -612,14 +634,15 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
                 Text(stringResource(R.string.setting_provider_page_add_provider))
             },
             text = {
+                DialogAdjustResizeEffect()
                 dialogState.currentState?.let {
                     Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 520.dp)
-                                .verticalScroll(rememberScrollState())
-                                .imePadding(),
+                                .imePadding()
+                                .verticalScroll(rememberScrollState()),
                     ) {
                         ProviderConfigure(it, showTypeSwitcher = false) { newState ->
                             dialogState.currentState = newState
@@ -632,6 +655,7 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
                     onClick = {
                         dialogState.confirm()
                     },
+                    modifier = Modifier.imePadding(),
                 ) {
                     Text(stringResource(R.string.setting_provider_page_add))
                 }
@@ -641,6 +665,7 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
                     onClick = {
                         dialogState.dismiss()
                     },
+                    modifier = Modifier.imePadding(),
                 ) {
                     Text(stringResource(R.string.cancel))
                 }

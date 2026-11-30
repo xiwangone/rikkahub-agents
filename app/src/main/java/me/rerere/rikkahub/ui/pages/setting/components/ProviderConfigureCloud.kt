@@ -1,10 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -50,11 +50,11 @@ internal fun ProviderConfigureClaude(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_name)) },
         ) {
-            OutlinedTextField(
+            SettingTextField(
                 value = provider.name,
                 onValueChange = { onEdit(provider.copy(name = it)) },
                 modifier = Modifier.fillMaxWidth(),
-                maxLines = 3,
+                singleLine = true,
             )
         }
         formItem {
@@ -76,10 +76,11 @@ internal fun ProviderConfigureClaude(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
         ) {
-            OutlinedTextField(
+            SettingTextField(
                 value = provider.baseUrl,
                 onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
                 modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
                 isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
                 supportingText = baseUrlRefSupportingText(provider.baseUrl),
                 trailingIcon =
@@ -178,7 +179,7 @@ internal fun ProviderConfigureGoogle(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_name)) },
         ) {
-            OutlinedTextField(
+            SettingTextField(
                 value = provider.name,
                 onValueChange = { onEdit(provider.copy(name = it)) },
                 modifier = Modifier.fillMaxWidth(),
@@ -207,7 +208,7 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.baseUrl,
                     onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
@@ -268,7 +269,7 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_service_account_email)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.serviceAccountEmail,
                     onValueChange = { onEdit(provider.copy(serviceAccountEmail = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
@@ -287,7 +288,7 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_location)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.location,
                     onValueChange = { onEdit(provider.copy(location = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
@@ -296,7 +297,7 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_project_id)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.projectId,
                     onValueChange = { onEdit(provider.copy(projectId = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),

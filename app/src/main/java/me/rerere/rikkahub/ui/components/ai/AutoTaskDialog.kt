@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -110,7 +112,8 @@ fun AutoTaskDialog(
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.heightIn(max = 420.dp).imePadding()
+                            .verticalScroll(rememberScrollState()),
             ) {
                 Text(
                     text = stringResource(R.string.auto_task_desc),
@@ -230,7 +233,7 @@ fun AutoTaskDialog(
                                 value = currentMessage,
                                 onValueChange = { currentMessage = it },
                                 label = { Text(stringResource(R.string.auto_task_reply_label)) },
-                                placeholder = { Text(stringResource(R.string.auto_task_reply_placeholder)) },
+                                placeholder = { Text(stringResource(R.string.auto_task_reply_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = false,
                                 maxLines = 4,

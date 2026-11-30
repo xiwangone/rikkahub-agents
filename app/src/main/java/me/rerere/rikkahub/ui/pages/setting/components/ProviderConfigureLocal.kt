@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -27,7 +28,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -91,7 +91,7 @@ internal fun ColumnScope.ProviderConfigureAICore(
         )
     }
 
-    OutlinedTextField(
+    SettingTextField(
         value = provider.name,
         onValueChange = { onEdit(provider.copy(name = it.trim())) },
         label = { Text(stringResource(id = R.string.setting_provider_page_name)) },
@@ -343,7 +343,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
+            SettingTextField(
                 value = maxTokensInput,
                 onValueChange = { newValue ->
                     // Accept digits-only input; empty string = use curated default.
@@ -514,7 +514,7 @@ private fun InstalledModelRow(
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (renaming) {
-        OutlinedTextField(
+        SettingTextField(
             value = renameText,
             onValueChange = { renameText = it },
             label = { Text(stringResource(R.string.local_llm_rename_label)) },
@@ -885,7 +885,7 @@ private fun LocalModelEnableAndName(
         Switch(checked = enabled, onCheckedChange = onEnabledChange)
     }
 
-    OutlinedTextField(
+    SettingTextField(
         value = name,
         onValueChange = { onNameChange(it.trim()) },
         label = { Text(stringResource(id = R.string.setting_provider_page_name)) },
@@ -909,7 +909,7 @@ private fun LocalModelInstallSection(
     )
 
     var manualUrl by remember { mutableStateOf("") }
-    OutlinedTextField(
+    SettingTextField(
         value = manualUrl,
         onValueChange = { manualUrl = it },
         label = { Text(stringResource(R.string.local_llm_install_url_label)) },

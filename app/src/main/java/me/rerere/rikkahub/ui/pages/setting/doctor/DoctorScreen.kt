@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.doctor
 
+import androidx.compose.foundation.layout.imePadding
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -114,7 +115,7 @@ fun DoctorScreen(vm: DoctorViewModel = koinViewModel()) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = innerPadding + PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

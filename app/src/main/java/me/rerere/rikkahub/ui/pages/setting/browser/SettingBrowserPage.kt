@@ -155,8 +155,8 @@ fun SettingBrowserPage(vm: SettingBrowserViewModel = koinViewModel()) {
                     .fillMaxSize()
                     .padding(innerPadding)
                     .padding(16.dp)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Section: Browser

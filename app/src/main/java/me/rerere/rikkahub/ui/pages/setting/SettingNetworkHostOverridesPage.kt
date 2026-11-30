@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -118,7 +118,7 @@ fun SettingNetworkHostOverridesPage(vm: SettingVM = koinViewModel()) {
                             }
                         }
                     }
-                    OutlinedTextField(
+                    SettingTextField(
                         value = hostOverrideHostDraft,
                         onValueChange = { hostOverrideHostDraft = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -132,7 +132,7 @@ fun SettingNetworkHostOverridesPage(vm: SettingVM = koinViewModel()) {
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     )
-                    OutlinedTextField(
+                    SettingTextField(
                         value = hostOverrideAddressDraft,
                         onValueChange = { hostOverrideAddressDraft = it },
                         modifier = Modifier.fillMaxWidth(),

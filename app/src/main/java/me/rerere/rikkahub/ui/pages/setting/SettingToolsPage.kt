@@ -89,9 +89,9 @@ fun SettingToolsPage(
                 Modifier
                     .padding(padding)
                     .fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .imePadding(),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CardGroup(title = { Text(stringResource(R.string.setting_tools_section_detail)) }) {

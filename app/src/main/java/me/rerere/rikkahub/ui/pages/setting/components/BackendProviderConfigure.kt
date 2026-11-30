@@ -1,11 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,7 +48,7 @@ fun BackendProviderConfigure(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_name)) },
         ) {
-            OutlinedTextField(
+            SettingTextField(
                 value = provider.name,
                 onValueChange = { onEdit(provider.copy(name = it.trim())) },
                 modifier = Modifier.fillMaxWidth(),
@@ -76,10 +76,11 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.baseUrl,
                     onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
                     placeholder = { Text(stringResource(R.string.backend_base_url_example)) },
                     isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
                     supportingText = baseUrlRefSupportingText(provider.baseUrl),
@@ -90,21 +91,23 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.backend_cli_command)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.cliCommand,
                     onValueChange = { onEdit(provider.copy(cliCommand = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource(R.string.backend_cli_command_hint)) },
+                    singleLine = true,
+                    supportingText = { Text(stringResource(R.string.backend_cli_command_hint)) },
                 )
             }
             formItem(
                 headlineContent = { Text(stringResource(R.string.backend_cli_ssh_host)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.cliSshHost,
                     onValueChange = { onEdit(provider.copy(cliSshHost = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource(R.string.backend_cli_ssh_host_hint)) },
+                    singleLine = true,
+                    supportingText = { Text(stringResource(R.string.backend_cli_ssh_host_hint)) },
                 )
             }
         }
@@ -149,7 +152,7 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.backend_username_basic)) },
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = provider.username,
                     onValueChange = { onEdit(provider.copy(username = it.trim())) },
                     modifier = Modifier.fillMaxWidth(),

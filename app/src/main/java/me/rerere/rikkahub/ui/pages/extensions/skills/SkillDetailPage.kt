@@ -165,7 +165,7 @@ fun SkillDetailPage(skillName: String) {
                 Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(innerPadding + PaddingValues(16.dp)),
+                    .padding(innerPadding + PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp)),
         ) {
             if (tree.isNotEmpty()) {
                 Surface(

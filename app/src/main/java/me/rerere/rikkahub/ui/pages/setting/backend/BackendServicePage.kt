@@ -116,10 +116,10 @@ fun BackendServicePage() {
             modifier =
                 Modifier
                     .fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
-                    .padding(innerPadding)
-                    .imePadding(),
+                    .padding(innerPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 后端连接列表

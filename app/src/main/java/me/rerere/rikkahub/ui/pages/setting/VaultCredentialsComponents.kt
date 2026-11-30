@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -24,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -438,11 +438,11 @@ internal fun CredentialEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .heightIn(max = 520.dp)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
             ) {
-                OutlinedTextField(
+                SettingTextField(
                     value = name,
                     onValueChange = {
                         // 边输边规范化：中文转拼音再折大写蛇形（与 quickImport 同一套规则）
@@ -567,7 +567,7 @@ internal fun CredentialEditorDialog(
                 }
                 if (metaExpanded) {
                     fixedKeys.forEach { key ->
-                        OutlinedTextField(
+                        SettingTextField(
                             value = meta[key].orEmpty(),
                             onValueChange = { v -> meta = if (v.isBlank()) meta - key else meta + (key to v) },
                             label = { Text(vaultMetaLabel(metaCtx, key)) },
@@ -582,7 +582,7 @@ internal fun CredentialEditorDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = label,
                                 onValueChange = { newLabel ->
                                     val newFull = CredentialMeta.CUSTOM_PREFIX + newLabel
@@ -595,7 +595,7 @@ internal fun CredentialEditorDialog(
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
-                            OutlinedTextField(
+                            SettingTextField(
                                 value = meta[fullKey].orEmpty(),
                                 onValueChange = { v -> meta = if (v.isBlank()) meta - fullKey else meta + (fullKey to v) },
                                 label = { Text(vaultMetaLabel(metaCtx, fullKey)) },
@@ -620,7 +620,7 @@ internal fun CredentialEditorDialog(
                     )
                 }
                 if (showGroupInput) {
-                    OutlinedTextField(
+                    SettingTextField(
                         value = group,
                         onValueChange = { group = it },
                         label = { Text(stringResource(R.string.vault_editor_new_group_label)) },

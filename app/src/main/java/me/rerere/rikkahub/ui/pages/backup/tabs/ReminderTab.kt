@@ -46,9 +46,9 @@ fun ReminderTab(vm: BackupVM) {
         modifier =
             Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-                .imePadding(),
+                .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         CardGroup(

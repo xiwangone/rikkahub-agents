@@ -138,8 +138,8 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                     .padding(paddingValues)
                     .fillMaxSize()
                     .padding(16.dp)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // 输入区域

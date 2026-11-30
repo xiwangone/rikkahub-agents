@@ -131,11 +131,11 @@ internal fun AssistantBasicContent(
         modifier =
             Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(innerPadding)
-                .padding(bottom = 16.dp)
-                .imePadding(),
+                .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(

@@ -112,8 +112,8 @@ fun CompressContextDialog(
             Column(
                 modifier = Modifier
                     .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (isLoading) {

@@ -98,7 +98,8 @@ internal fun MirrorPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.workspace_detail_mirrors)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()).imePadding()) {
+            Column(modifier = Modifier.imePadding()
+                .verticalScroll(rememberScrollState())) {
                 // 当前值回显：之前配过自定义地址的用户打开选择器，列表里一个选中的都没有，
                 // 当前值根本不在列表里显示。
                 Text(
@@ -218,8 +219,8 @@ internal fun TagEditDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FlowRow(
@@ -302,8 +303,8 @@ internal fun WorkspaceRenameDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
@@ -391,8 +392,8 @@ internal fun WorkspaceCreateEntryDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
