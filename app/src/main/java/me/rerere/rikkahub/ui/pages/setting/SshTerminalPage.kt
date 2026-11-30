@@ -646,8 +646,8 @@ fun SshTerminalPage(hostName: String) {
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    // 按键盘动画的终点高度一次调整终端尺寸，而不是每帧发一次尺寸变化，
-                    // 否则终端行数在键盘动画期间来回抖。
+                    // 键盘高度作用在整列：一次到位，终端 rows 只变一次、不抖。
+                    // 不要在此层加 background —— 会把下方快捷命令栏一起涂黑，深色按钮文字不可读。
                     .windowInsetsPadding(WindowInsets.imeAnimationTarget)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
