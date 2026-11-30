@@ -321,6 +321,8 @@ class ChatService(
 
     fun dismissError(id: Uuid) = errorHelper.dismissError(id)
 
+    fun clearErrorsForConversation(conversationId: Uuid) = errorHelper.clearErrorsForConversation(conversationId)
+
     fun clearAllErrors() = errorHelper.clearAllErrors()
 
     // 每会话待发送队列：生成中再次发送时消息排队，当前生成结束后按序自动发出

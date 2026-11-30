@@ -48,6 +48,7 @@ import me.rerere.rikkahub.data.model.NodeFavoriteTarget
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.service.forConversation
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.clearTranslationField
 import me.rerere.rikkahub.service.compressConversation
@@ -223,12 +224,19 @@ class ChatVM(
                 settingsStore.settingsFlow.value.getCurrentChatModel(),
             )
 
-    // 错误状态
-    val errors: StateFlow<List<ChatError>> = chatService.errors
+    // 错误状态（仅展示当前会话与全局错误，避免旧会话错误卡片串页到新建/其他对话）
+    val errors: StateFlow<List<ChatError>> =
+        chatService.errors
+            .map { it.forConversation(_conversationId) }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                chatService.errors.value.forConversation(_conversationId),
+            )
 
     fun dismissError(id: Uuid) = chatService.dismissError(id)
 
-    fun clearAllErrors() = chatService.clearAllErrors()
+    fun clearAllErrors() = chatService.clearErrorsForConversation(_conversationId)
 
     // 生成完成
     val generationDoneFlow: SharedFlow<Uuid> = chatService.generationDoneFlow
@@ -406,7 +414,11 @@ class ChatVM(
                     // 压缩会重写历史，缓存前缀必然失效，提示用户下一条消息缓存将重置
                     compressCacheResetNotice = true
                 }.onFailure {
-                    chatService.addError(it, title = context.getString(R.string.error_title_compress_conversation))
+                    chatService.addError(
+                        it,
+                        conversationId = _conversationId,
+                        title = context.getString(R.string.error_title_compress_conversation),
+                    )
                 }
             autoCompressNextTriggerAt = autoCompressTriggerPoint(settings.value)
         }

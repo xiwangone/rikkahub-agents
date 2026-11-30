@@ -53,7 +53,9 @@ internal class ChatErrorHelper {
             val filtered =
                 if (!title.isNullOrBlank()) {
                     existing.filterNot { prev ->
-                        prev.title == title && prev.error.message == error.message
+                        prev.conversationId == conversationId &&
+                            prev.title == title &&
+                            prev.error.message == error.message
                     }
                 } else {
                     existing
@@ -66,7 +68,16 @@ internal class ChatErrorHelper {
         _errors.update { list -> list.filter { it.id != id } }
     }
 
+    fun clearErrorsForConversation(conversationId: Uuid) {
+        _errors.update { list ->
+            list.filterNot { it.conversationId == null || it.conversationId == conversationId }
+        }
+    }
+
     fun clearAllErrors() {
         _errors.value = emptyList()
     }
 }
+
+internal fun List<ChatError>.forConversation(conversationId: Uuid): List<ChatError> =
+    filter { it.conversationId == null || it.conversationId == conversationId }
