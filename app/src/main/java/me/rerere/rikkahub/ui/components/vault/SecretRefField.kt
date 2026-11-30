@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.IconButton
@@ -69,8 +70,8 @@ fun SecretRefField(
     enabled: Boolean = true,
     /** 是否保留"显示/隐藏"图标（原先各页面自带的那个）。 */
     showVisibilityToggle: Boolean = true,
-    /** 是否单行（按各页面原有样式传入，避免接入后观感变化）。 */
-    singleLine: Boolean = false,
+    /** 默认单行（API Key / Token 等绝大多数场景）；多行私钥/JSON 显式传 false。 */
+    singleLine: Boolean = true,
     /** 非单行时的最大行数（多行密钥/私钥等场景用）。 */
     maxLines: Int = 3,
     /** 空值时的占位提示；默认提示可直接写 `$$名字` 引用（语法可发现性）。 */
@@ -168,7 +169,15 @@ fun SecretRefField(
             notice = null
         },
         label = label?.let { text -> { Text(text) } },
-        placeholder = { Text(placeholder ?: stringResource(R.string.vault_ref_hint)) },
+        placeholder = placeholder?.let { text ->
+            {
+                Text(
+                    text = text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
         supportingText = {
             val hint = notice
             when {
@@ -179,6 +188,7 @@ fun SecretRefField(
                     color = MaterialTheme.colorScheme.error,
                 )
                 description != null -> Text(description)
+                else -> Text(stringResource(R.string.vault_ref_hint))
             }
         },
         enabled = enabled && !busy,
@@ -198,21 +208,26 @@ fun SecretRefField(
             null
         },
         trailingIcon = {
-            Row {
+            Row(modifier = Modifier.padding(end = 4.dp)) {
                 if (showVisibilityToggle) {
-                    IconButton(onClick = { visible = !visible }) {
+                    IconButton(
+                        onClick = { visible = !visible },
+                        modifier = Modifier.size(34.dp),
+                    ) {
                         Icon(
                             imageVector = if (visible) HugeIcons.ViewOff else HugeIcons.View,
                             contentDescription = stringResource(
                                 if (visible) R.string.accessibility_hide_password
                                 else R.string.accessibility_show_password,
                             ),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
                 // 只有"确实是一段明文"时才提供入库：已是引用则无意义
                 if (value.isNotBlank() && !isReference) {
                     IconButton(
+                        modifier = Modifier.size(34.dp),
                         onClick = {
                             busy = true
                             scope.launch {
@@ -271,13 +286,18 @@ fun SecretRefField(
                         Icon(
                             imageVector = HugeIcons.FileImport,
                             contentDescription = stringResource(R.string.vault_ref_store),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-                IconButton(onClick = { showPicker = true }) {
+                IconButton(
+                    onClick = { showPicker = true },
+                    modifier = Modifier.size(34.dp),
+                ) {
                     Icon(
                         imageVector = HugeIcons.Key01,
                         contentDescription = stringResource(R.string.vault_ref_pick),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

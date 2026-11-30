@@ -280,6 +280,7 @@ internal fun ProviderConfigureGoogle(
                     onValueChange = { onEdit(provider.copy(privateKey = it.trim())) },
                     label = stringResource(R.string.setting_provider_page_private_key),
                     nameHint = "VERTEX_SERVICE_ACCOUNT_KEY",
+                    singleLine = false,
                     maxLines = 6,
                 )
             }

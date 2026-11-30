@@ -263,6 +263,7 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                         description = credentialDesc,
                         nameHint = "SSH_KEY",
                         typeHint = CredentialType.SSH_KEY,
+                        singleLine = false,
                         maxLines = 3,
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),

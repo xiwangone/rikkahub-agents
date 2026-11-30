@@ -228,6 +228,7 @@ internal fun SshHostEditDialog(
                     label = stringResource(R.string.setting_ssh_host_private_key),
                     nameHint = "SSH_KEY",
                     typeHint = CredentialType.SSH_KEY,
+                    singleLine = false,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -246,6 +247,7 @@ internal fun SshHostEditDialog(
                     label = stringResource(R.string.setting_ssh_host_certificate),
                     nameHint = "SSH_CERTIFICATE",
                     typeHint = CredentialType.SSH_KEY,
+                    singleLine = false,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
