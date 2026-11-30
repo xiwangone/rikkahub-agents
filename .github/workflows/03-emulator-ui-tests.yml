@@ -46,6 +46,11 @@ on:
         required: false
         type: boolean
         default: true
+      apk_url:
+        description: '可选：直接下载已构建好的 x86_64 APK URL 跳过重编（仅 ai_patrol 模式生效）'
+        required: false
+        default: ''
+        type: string
       keep_apk:
         description: '上传构建出的 APK 作为产物（便于下载装到设备复核）'
         required: false
@@ -107,17 +112,22 @@ jobs:
         run: |
           VARIANT="${{ inputs.build_variant }}"
           MODE="${{ inputs.mode }}"
+          APK_URL="${{ inputs.apk_url }}"
           if [ "$VARIANT" = "release" ] && [ "$MODE" = "instrumentation" ]; then
-            echo "::error::release + instrumentation 不支持："
-            echo "  release 变体跑仪器测试需要 app 模块设置 testBuildType = \"release\" 并为 R8 保留测试入口，"
-            echo "  那是构建脚本层面的改动、影响所有构建，不在本工作流里做。"
-            echo "  要验正式包请选 mode=ai_patrol（或 both）。"
+            echo "::error::release + instrumentation 不支持：请改用 mode=ai_patrol（或 debug + instrumentation）。"
             exit 1
           fi
-          echo "参数组合 OK：$VARIANT / $MODE"
+          if [ -n "$APK_URL" ] && [ "$MODE" != "ai_patrol" ]; then
+            echo "::error::apk_url 仅支持 mode=ai_patrol（instrumentation 需要源码编测）。"
+            exit 1
+          fi
+          if [ "$VARIANT" = "release" ] && [ "$MODE" = "both" ]; then
+            echo "::warning::release + both 会先跑 debug 仪器测试，再编装 release 包跑 AI 巡检，耗时较长。"
+          fi
+          echo "参数组合 OK：$VARIANT / $MODE" 
 
       - name: 准备 release 签名（仅 release 变体）
-        if: inputs.build_variant == 'release'
+        if: inputs.build_variant == 'release' && inputs.apk_url == ''
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -151,6 +161,7 @@ jobs:
           ONLY_SCENARIOS: ${{ inputs.scenarios }}
           AI_PATROL_MODEL: ${{ inputs.model }}
           ALLOW_NO_MOCK: ${{ inputs.allow_no_mock }}
+          APK_URL: ${{ inputs.apk_url }}
           AI_PATROL_OPENAI_BASE_URL: ${{ secrets.AI_PATROL_OPENAI_BASE_URL }}
           AI_PATROL_OPENAI_API_KEY: ${{ secrets.AI_PATROL_OPENAI_API_KEY }}
         with:
@@ -180,10 +191,17 @@ jobs:
             if [ -f ai-patrol-skipped.txt ]; then
               echo "> ⚠️ AI 巡检已跳过：未配置视觉模型 Secrets"
             fi
-            if [ -f ai-patrol-reports-*/report.md ]; then
+            if [ -f cold-launch-summary.md ]; then
+              echo "### 冷启动冒烟与资源基线"
+              echo ""
+              cat cold-launch-summary.md
+              echo ""
+            fi
+            REPORT_MD="ai-patrol-reports-${{ inputs.build_variant }}/report.md"
+            if [ -f "$REPORT_MD" ]; then
               echo "### AI 巡检报告（节选）"
               echo ""
-              head -40 ai-patrol-reports-*/report.md 2>/dev/null || true
+              head -40 "$REPORT_MD" 2>/dev/null || true
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -208,6 +226,8 @@ jobs:
             ai-patrol-reports-*
             ai-patrol.log
             ai-patrol-skipped.txt
+            cold-launch-summary.md
+            emulator-logcat.txt
           retention-days: 14
           if-no-files-found: warn
 
