@@ -17,6 +17,16 @@ internal const val PROBE_PER_NETWORK_TIMEOUT_MS = 2_500
 internal const val SOCKET_CONNECT_TIMEOUT_MS = 10_000
 
 /**
+ * 打开 exec 通道的独立预算（与命令执行预算分开）。
+ *
+ * 服务器可能接受 SSH 会话却迟迟不应答 exec 请求（relay / 机器刚重启、后端未就绪）；
+ * 若沿用调用方的整段超时，用户只会看到一个没有任何线索的 timeout。这里先给通道
+ * 打开一个更短的预算，超时由调用方丢弃会话、换新会话重试一次——此时命令尚未
+ * 开始执行，重试不会重复副作用。
+ */
+internal const val CHANNEL_OPEN_TIMEOUT_MS = 8_000
+
+/**
  * Keep-alive parameters for every JSch session. Without these, JSch sends nothing on an idle
  * channel, so a long-running command (e.g. a build, a `tail -f`) sits silent long enough for
  * an intermediate NAT/firewall to drop the connection's state table entry — the next byte

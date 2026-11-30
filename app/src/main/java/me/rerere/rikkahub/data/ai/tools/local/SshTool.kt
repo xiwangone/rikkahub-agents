@@ -12,6 +12,7 @@ import me.rerere.rikkahub.data.sync.replaceFilePreservingTarget
 import me.rerere.rikkahub.data.vault.message
 import android.content.Context
 import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +82,17 @@ internal fun preparePowerShellCommand(command: String): String {
     return "powershell -NoProfile -NonInteractive -EncodedCommand $b64"
 }
 
+/**
+ * 服务器接受了 SSH 会话，但没在规定时间内应答 exec 请求。
+ *
+ * 此时命令**尚未开始执行**，重试一次（新会话）是安全的。单独成类型是为了让错误
+ * 能说清「会话已建立、卡在 exec」，而不是笼统的 timeout。
+ */
+internal class ExecChannelOpenTimeoutException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
 /** Run a single command on an open session. Returns a JSON object with exit_code/stdout/stderr. */
 internal fun runOnSession(session: Session, command: String, timeoutMs: Int, stdin: String? = null): JsonObject {
     // 引号/编码根治：pwsh 命令自动转 EncodedCommand + UTF-8 前缀（见 preparePowerShellCommand）
@@ -103,7 +115,23 @@ internal fun runOnSession(session: Session, command: String, timeoutMs: Int, std
         // is delivered first and then EOF, which is the quote-free way to pipe data or write a
         // file without a heredoc.
         channel.setInputStream(ByteArrayInputStream((stdin ?: "").toByteArray(Charsets.UTF_8)))
-        channel.connect(timeoutMs)
+        // 通道打开与命令执行分开计时：服务器接受会话却不应答 exec 请求时，等满整个调用
+        // 预算只会得到一个没有任何线索的 timeout。这里先给通道打开一个更短的独立预算，
+        // 超时抛出可识别的类型（请求未被应答 = 命令尚未开始，重试安全）。
+        val openBudgetMs = minOf(timeoutMs, CHANNEL_OPEN_TIMEOUT_MS)
+        val openStart = System.currentTimeMillis()
+        try {
+            channel.connect(openBudgetMs)
+        } catch (e: JSchException) {
+            // 只有「等满预算才失败」才算服务器不应答；立刻报错（拒绝打开等）是真实错误。
+            if (System.currentTimeMillis() - openStart >= openBudgetMs - 500) {
+                throw ExecChannelOpenTimeoutException(
+                    "exec channel open timed out after ${openBudgetMs}ms (session established, server did not answer the exec request)",
+                    e,
+                )
+            }
+            throw e
+        }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!channel.isClosed) {
             if (System.currentTimeMillis() >= deadline) { hitDeadline = true; break }
