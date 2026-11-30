@@ -2012,6 +2012,7 @@
   <string name="setting_page_doctor_debug_api_desc">实验性调试接口：外部 AI 凭口令连接，可读取日志与执行命令（完全控制），全部请求留审计。实际监听地址与范围见下方状态与监听范围。</string>
   <string name="setting_page_doctor_debug_api_port_moved">首选端口被占用，已改用 %1$d。</string>
   <string name="setting_page_doctor_debug_api_token_hint">自定义口令（留空自动生成）</string>
+  <string name="setting_page_doctor_debug_api_token_label">Token</string>
   <string name="setting_page_doctor_debug_api_current">当前 token：%s</string>
   <string name="setting_page_doctor_debug_api_status_running">运行中，监听 %1$s:%2$d</string>
   <string name="setting_page_doctor_debug_api_listen">监听范围</string>

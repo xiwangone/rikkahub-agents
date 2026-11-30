@@ -1691,6 +1691,7 @@
   <string name="setting_page_doctor_debug_api_desc">Экспериментальный отладочный API: внешние ИИ подключаются с токеном и могут читать журналы и выполнять команды (полный контроль); все запросы фиксируются в аудите. Фактический адрес и диапазон прослушивания см. ниже.</string>
   <string name="setting_page_doctor_debug_api_port_moved">Основной порт занят, сейчас используется %1$d.</string>
   <string name="setting_page_doctor_debug_api_token_hint">Свой токен (пусто — автогенерация)</string>
+  <string name="setting_page_doctor_debug_api_token_label">Токен</string>
   <string name="setting_page_doctor_debug_api_current">Текущий токен: %s</string>
   <string name="setting_page_doctor_debug_api_status_running">Работает, слушает %1$s:%2$d</string>
   <string name="setting_page_doctor_debug_api_listen">Диапазон прослушивания</string>

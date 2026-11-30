@@ -1693,6 +1693,7 @@
   <string name="setting_page_doctor_debug_api_desc">실험용 디버그 API: 외부 AI가 토큰으로 연결하여 로그를 읽고 명령을 실행(완전 제어)할 수 있으며, 모든 요청은 감사 기록에 남습니다. 실제 수신 주소와 범위는 아래 상태 및 수신 범위를 참조하세요.</string>
   <string name="setting_page_doctor_debug_api_port_moved">기본 포트가 사용 중이라 %1$d 포트에서 대기 중입니다.</string>
   <string name="setting_page_doctor_debug_api_token_hint">사용자 지정 토큰(비우면 자동 생성)</string>
+  <string name="setting_page_doctor_debug_api_token_label">토큰</string>
   <string name="setting_page_doctor_debug_api_current">현재 토큰: %s</string>
   <string name="setting_page_doctor_debug_api_status_running">실행 중, %1$s:%2$d에서 대기 중</string>
   <string name="setting_page_doctor_debug_api_listen">수신 범위</string>

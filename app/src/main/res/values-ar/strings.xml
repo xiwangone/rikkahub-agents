@@ -134,6 +134,7 @@
   <string name="setting_page_doctor_debug_api_desc">واجهة تصحيح تجريبية: يتصل الذكاء الاصطناعي الخارجي برمز وصول، ويمكنه قراءة السجلات وتنفيذ الأوامر (تحكم كامل)؛ يُسجَّل كل طلب في التدقيق. عنوان الاستماع ونطاقه الفعليان انظر أدناه.</string>
   <string name="setting_page_doctor_debug_api_port_moved">المنفذ المفضل مشغول؛ يتم الآن الاستماع على %1$d.</string>
   <string name="setting_page_doctor_debug_api_token_hint">رمز مخصص (اتركه فارغاً للتوليد التلقائي)</string>
+  <string name="setting_page_doctor_debug_api_token_label">الرمز</string>
   <string name="setting_page_doctor_debug_api_current">الرمز الحالي: %s</string>
   <string name="setting_page_doctor_debug_api_status_running">قيد التشغيل، يستمع على %1$s:%2$d</string>
   <string name="setting_page_doctor_debug_api_listen">نطاق الاستماع</string>

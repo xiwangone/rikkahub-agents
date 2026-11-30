@@ -561,8 +561,10 @@ private fun AppIconPickerDialog(
                                         val rawLabel = stringResource(preset.labelRes)
                                         val tileLabel =
                                             rawLabel
+                                                // 标签可能带「Default」后缀，磁贴空间小，去掉它
+                                                .substringBeforeLast('（')
                                                 .removeSuffix(" (Default)")
-                                                .removeSuffix("（默认）")
+                                                .trim()
                                         Text(
                                             text = tileLabel,
                                             style = MaterialTheme.typography.labelSmall,

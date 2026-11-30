@@ -1696,6 +1696,7 @@
   <string name="setting_page_doctor_debug_api_desc">実験用デバッグAPI：外部AIはトークンで接続し、ログの読み取りとコマンド実行（完全制御）が可能です。全リクエストは監査されます。実際の待ち受けアドレスと範囲は下のステータスとリッスン範囲を参照してください。</string>
   <string name="setting_page_doctor_debug_api_port_moved">優先ポートが使用中のため、%1$d でリッスン中です。</string>
   <string name="setting_page_doctor_debug_api_token_hint">カスタムトークン（空欄で自動生成）</string>
+  <string name="setting_page_doctor_debug_api_token_label">トークン</string>
   <string name="setting_page_doctor_debug_api_current">現在のトークン：%s</string>
   <string name="setting_page_doctor_debug_api_status_running">実行中、%1$s:%2$d で待受中</string>
   <string name="setting_page_doctor_debug_api_listen">リッスン範囲</string>
