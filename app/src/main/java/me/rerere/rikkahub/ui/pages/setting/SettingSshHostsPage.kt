@@ -345,6 +345,10 @@ fun SettingSshHostsPage() {
             initial = editing,
             vaultRepo = vaultRepo,
             savedHosts = hosts,
+            onOpenTerminal = { hostName ->
+                showEdit = false
+                navController.navigate(Screen.SshTerminal(hostName))
+            },
             onDismiss = { showEdit = false },
             onSave = { entity ->
                 scope.launch {

@@ -3283,6 +3283,7 @@
   <string name="setting_ssh_hosts_title">SSH ホスト</string>
   <string name="setting_ssh_host_delete">削除</string>
   <string name="setting_ssh_host_connect">接続</string>
+  <string name="setting_ssh_deploy_hint_in_terminal">鍵の配置はターミナルで行います。接続後、上部の鍵アイコンを押してください。</string>
   <string name="setting_ssh_host_add">ホストを追加</string>
   <string name="setting_ssh_host_hint">AI は保存済みホストを名前で参照できます（ssh_exec_saved / vault_ssh_exec）。パスワードや鍵はローカル保存または暗号化 Vault から参照できます。</string>
   <string name="setting_ssh_host_edit">ホストを編集</string>

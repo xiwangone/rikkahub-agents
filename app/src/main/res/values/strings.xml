@@ -2821,6 +2821,7 @@
   <string name="setting_ssh_template_apply_failed">Failed to apply template: %1$s</string>
   <string name="setting_ssh_template_decrypt_failed">could not decrypt the template</string>
   <string name="setting_ssh_host_connect">Connect</string>
+  <string name="setting_ssh_deploy_hint_in_terminal">Deploy keys in the terminal: connect to the host, then use the key icon in the top bar.</string>
   <string name="setting_ssh_host_add">Add host</string>
   <string name="setting_ssh_host_hint">AI can reference saved hosts by name via ssh_exec_saved / vault_ssh_exec. Passwords and keys can be stored locally or linked from the encrypted Vault.</string>
   <string name="setting_ssh_host_edit">Edit host</string>

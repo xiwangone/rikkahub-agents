@@ -2856,6 +2856,7 @@
     <string name="setting_ssh_hosts_title">SSH 主機</string>
     <string name="setting_ssh_host_delete">刪除</string>
     <string name="setting_ssh_host_connect">連線</string>
+    <string name="setting_ssh_deploy_hint_in_terminal">部署公鑰請在終端頁操作：連上主機後點頂欄鑰匙圖標。</string>
     <string name="setting_ssh_host_add">新增主機</string>
     <string name="setting_ssh_host_hint">AI 可按名稱引用已儲存主機（ssh_exec_saved / vault_ssh_exec）。密碼與私鑰支援本地儲存或引用加密憑證庫（Vault）。</string>
     <string name="setting_ssh_host_edit">編輯主機</string>

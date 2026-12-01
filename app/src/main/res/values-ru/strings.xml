@@ -3280,6 +3280,7 @@
   <string name="setting_ssh_hosts_title">SSH-хосты</string>
   <string name="setting_ssh_host_delete">Удалить</string>
   <string name="setting_ssh_host_connect">Подключить</string>
+  <string name="setting_ssh_deploy_hint_in_terminal">Развёртывание ключей — в терминале: подключитесь к хосту и нажмите значок ключа сверху.</string>
   <string name="setting_ssh_host_add">Добавить хост</string>
   <string name="setting_ssh_host_hint">ИИ может ссылаться на сохранённые хосты по имени (ssh_exec_saved / vault_ssh_exec). Пароли и ключи можно хранить локально или ссылаться на зашифрованное хранилище Vault.</string>
   <string name="setting_ssh_host_edit">Изменить хост</string>

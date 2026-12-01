@@ -66,6 +66,11 @@ internal fun SshHostEditDialog(
     /** 已保存主机列表：跳板机下拉用（与 SSH 工作区编辑页同一个交互） */
     savedHosts: List<SshHostEntity> = emptyList(),
     onDismiss: () -> Unit,
+    /**
+     * 已保存主机：跳终端页。部署公钥只在终端页做（连上去后直接写当前会话），
+     * 避免面板另开连接 + 选凭证那条容易自锁的路。
+     */
+    onOpenTerminal: ((String) -> Unit)? = null,
     onSave: (SshHostEntity) -> Unit,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -141,11 +146,6 @@ internal fun SshHostEditDialog(
         )
     }
 
-    /**
-     * 部署公钥的统一入口：连 → 幂等写 → 用目标密钥复验 → 结果写进弹窗内嵌状态行。
-     * 只有“写入被远端确认（ADDED/EXISTS）+ 新密钥真能 whoami”才算成功；
-     * 任一步不成立都显式报错，不拿“命令跑完了”当成功。
-     */
     val nameInvalid = validationAttempted && name.trim().isBlank()
     val hostInvalid = validationAttempted && host.trim().isBlank()
     val portValue = port.toIntOrNull()
@@ -163,6 +163,27 @@ internal fun SshHostEditDialog(
             ScrollableDialogContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (initial != null && onOpenTerminal != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_ssh_deploy_hint_in_terminal),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                onOpenTerminal.invoke(initial.name)
+                                onDismiss()
+                            },
+                        ) {
+                            Text(stringResource(R.string.setting_ssh_host_connect))
+                        }
+                    }
+                }
                 SettingTextField(
                     value = name,
                     onValueChange = { name = it },

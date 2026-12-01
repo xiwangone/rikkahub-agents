@@ -2801,6 +2801,7 @@
   <string name="setting_ssh_hosts_title">مضيفات SSH</string>
   <string name="setting_ssh_host_delete">حذف</string>
   <string name="setting_ssh_host_connect">اتصال</string>
+  <string name="setting_ssh_deploy_hint_in_terminal">انشر المفاتيح من الطرفية: اتصل بالمضيف ثم استخدم أيقونة المفتاح في الشريط العلوي.</string>
   <string name="setting_ssh_host_add">إضافة مضيف</string>
   <string name="setting_ssh_host_hint">يمكن للذكاء الاصطناعي الإشارة إلى المضيفات المحفوظة بالاسم (ssh_exec_saved / vault_ssh_exec). يمكن حفظ كلمات المرور والمفاتيح محليًا أو ربطها بخزنة Vault المشفّرة.</string>
   <string name="setting_ssh_host_edit">تعديل المضيف</string>
