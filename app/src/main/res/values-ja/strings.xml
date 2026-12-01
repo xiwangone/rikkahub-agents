@@ -2344,6 +2344,9 @@
   <string name="chat_server_tool_in_progress">実行中…</string>
   <string name="chat_server_tool_completed">完了</string>
   <string name="chat_server_tool_failed">失敗</string>
+  <string name="tool_status_failed_retryable">再試行可</string>
+  <string name="tool_status_failed_needs_fix">要修正</string>
+  <string name="tool_status_failed_giving_up">続行不可</string>
   <string name="chat_server_tool_input">入力: %1$s</string>
   <string name="chat_server_tool_output">出力: %1$s</string>
   <string name="assistant_page_memory_tier">階層</string>

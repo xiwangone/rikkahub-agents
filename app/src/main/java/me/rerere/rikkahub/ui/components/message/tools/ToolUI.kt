@@ -526,6 +526,13 @@ internal fun JsonElement?.getErrorCode(): String? =
             ?: obj["error"]?.jsonPrimitiveOrNull?.contentOrNull
     }
 
+/** 信封里的 `data.recovery`（retry / fix_param / abort），兼容扁平形状。 */
+internal fun JsonElement?.getRecoveryHint(): String? =
+    this?.jsonObjectOrNull?.let { obj ->
+        obj["data"]?.jsonObjectOrNull?.get("recovery")?.jsonPrimitiveOrNull?.contentOrNull
+            ?: obj["recovery"]?.jsonPrimitiveOrNull?.contentOrNull
+    }
+
 /**
  * 默认工具详情: 入参与输出的 JSON 高亮展示
  *

@@ -57,6 +57,8 @@ import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolStatusBadge
+import me.rerere.rikkahub.ui.components.message.tools.getRecoveryHint
+import me.rerere.rikkahub.ui.components.message.tools.resolveToolFailureKind
 import me.rerere.rikkahub.ui.components.message.tools.ToolSummarySurface
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
@@ -299,7 +301,10 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                ToolStatusBadge(status = stepStatus)
+                ToolStatusBadge(
+                    status = stepStatus,
+                    failureKind = resolveToolFailureKind(context.content.getRecoveryHint()),
+                )
             }
         },
         extra =

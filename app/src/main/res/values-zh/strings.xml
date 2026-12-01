@@ -61,6 +61,9 @@
   <string name="chat_server_tool_in_progress">执行中…</string>
   <string name="chat_server_tool_completed">完成</string>
   <string name="chat_server_tool_failed">失败</string>
+  <string name="tool_status_failed_retryable">可重试</string>
+  <string name="tool_status_failed_needs_fix">需改参数</string>
+  <string name="tool_status_failed_giving_up">无法继续</string>
   <string name="chat_server_tool_input">输入: %1$s</string>
   <string name="chat_server_tool_output">输出: %1$s</string>
   <string name="about_page_github">Github</string>

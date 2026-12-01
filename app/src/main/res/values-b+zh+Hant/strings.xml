@@ -2495,6 +2495,9 @@
     <string name="chat_server_tool_in_progress">執行中…</string>
     <string name="chat_server_tool_completed">完成</string>
     <string name="chat_server_tool_failed">失敗</string>
+    <string name="tool_status_failed_retryable">可重試</string>
+    <string name="tool_status_failed_needs_fix">需改參數</string>
+    <string name="tool_status_failed_giving_up">無法繼續</string>
     <string name="chat_server_tool_input">輸入: %1$s</string>
     <string name="chat_server_tool_output">輸出: %1$s</string>
     <string name="assistant_page_context_message_count">上下文訊息數量: %d</string>

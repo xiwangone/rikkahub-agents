@@ -2339,6 +2339,9 @@
   <string name="chat_server_tool_in_progress">Выполняется…</string>
   <string name="chat_server_tool_completed">Готово</string>
   <string name="chat_server_tool_failed">Ошибка</string>
+  <string name="tool_status_failed_retryable">Можно повторить</string>
+  <string name="tool_status_failed_needs_fix">Нужно исправить</string>
+  <string name="tool_status_failed_giving_up">Продолжать нет смысла</string>
   <string name="chat_server_tool_input">Ввод: %1$s</string>
   <string name="chat_server_tool_output">Вывод: %1$s</string>
   <string name="assistant_page_memory_tier">Уровень</string>

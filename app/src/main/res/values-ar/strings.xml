@@ -1858,6 +1858,9 @@
   <string name="chat_server_tool_in_progress">قيد التنفيذ…</string>
   <string name="chat_server_tool_completed">مكتمل</string>
   <string name="chat_server_tool_failed">فشل</string>
+  <string name="tool_status_failed_retryable">قابل لإعادة المحاولة</string>
+  <string name="tool_status_failed_needs_fix">يحتاج تصحيحًا</string>
+  <string name="tool_status_failed_giving_up">لا جدوى</string>
   <string name="chat_server_tool_input">الإدخال: %1$s</string>
   <string name="chat_server_tool_output">الإخراج: %1$s</string>
   <string name="assistant_page_memory_tier">المستوى</string>

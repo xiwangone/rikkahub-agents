@@ -31,6 +31,30 @@ enum class ToolStepStatus {
     INTERRUPTED,
 }
 
+/**
+ * 失败的分支类型：来自统一错误信封的 `data.recovery`（对齐 gRPC status code）。
+ * 只影响 FAILED 徽标的文案与配色，不改变 [ToolStepStatus] 的语义与既有调用点。
+ */
+enum class ToolFailureKind {
+    /** retry：瞬时故障，可退避重试。 */
+    RETRYABLE,
+
+    /** fix_param：调用方可修复（改参 / 换标识 / 先修环境），别无脑重试。 */
+    NEEDS_FIX_PARAM,
+
+    /** abort：重试无意义（权限 / 未实现 / 内部错误），放弃并上报。 */
+    ABORT,
+}
+
+/** `data.recovery` → 徽标用的失败分支；取值不认识或缺失时返回 null（保持原 FAILED 外观）。 */
+internal fun resolveToolFailureKind(recovery: String?): ToolFailureKind? =
+    when (recovery?.trim()?.lowercase()) {
+        "retry" -> ToolFailureKind.RETRYABLE
+        "fix_param" -> ToolFailureKind.NEEDS_FIX_PARAM
+        "abort" -> ToolFailureKind.ABORT
+        else -> null
+    }
+
 /** 批准范围键 → 徽标/详情用的文案。未知取值一律按「允许一次」处理（旧数据无范围概念）。 */
 internal fun approvalScopeStringRes(scope: String): Int =
     when (scope) {
@@ -72,6 +96,7 @@ internal fun resolveToolStepStatus(
 fun ToolStatusBadge(
     status: ToolStepStatus,
     modifier: Modifier = Modifier,
+    failureKind: ToolFailureKind? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val (labelRes, containerColor, contentColor) =
@@ -113,11 +138,34 @@ fun ToolStatusBadge(
                     colorScheme.onSecondaryContainer,
                 )
             ToolStepStatus.FAILED ->
-                Triple(
-                    R.string.chat_server_tool_failed,
-                    colorScheme.errorContainer,
-                    colorScheme.onErrorContainer,
-                )
+                when (failureKind) {
+                    // 可重试：瞬时故障，用提示色而非错误色，避免用户当成硬失败
+                    ToolFailureKind.RETRYABLE ->
+                        Triple(
+                            R.string.tool_status_failed_retryable,
+                            colorScheme.tertiaryContainer,
+                            colorScheme.onTertiaryContainer,
+                        )
+                    ToolFailureKind.NEEDS_FIX_PARAM ->
+                        Triple(
+                            R.string.tool_status_failed_needs_fix,
+                            colorScheme.errorContainer,
+                            colorScheme.onErrorContainer,
+                        )
+                    // 重试无意义：用中性色把「已结束、不用再试」与「参数写错了」区分开
+                    ToolFailureKind.ABORT ->
+                        Triple(
+                            R.string.tool_status_failed_giving_up,
+                            colorScheme.surfaceContainerHighest,
+                            colorScheme.onSurfaceVariant,
+                        )
+                    null ->
+                        Triple(
+                            R.string.chat_server_tool_failed,
+                            colorScheme.errorContainer,
+                            colorScheme.onErrorContainer,
+                        )
+                }
             ToolStepStatus.DENIED ->
                 Triple(
                     R.string.chat_message_tool_denied,

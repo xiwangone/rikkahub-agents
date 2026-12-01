@@ -61,6 +61,9 @@
   <string name="chat_server_tool_in_progress">Running…</string>
   <string name="chat_server_tool_completed">Completed</string>
   <string name="chat_server_tool_failed">Failed</string>
+  <string name="tool_status_failed_retryable">Retryable</string>
+  <string name="tool_status_failed_needs_fix">Needs fix</string>
+  <string name="tool_status_failed_giving_up">Giving up</string>
   <string name="chat_server_tool_input">Input: %1$s</string>
   <string name="chat_server_tool_output">Output: %1$s</string>
   <string name="about_page_github">Github</string>
