@@ -3655,7 +3655,6 @@
   <string name="tool_ui_shell_changed_files">コマンドが変更したファイル</string>
   <string name="workspace_detail_compatibility_mode">互換モード</string>
   <string name="workspace_detail_chroot">Shell バックエンド</string>
-  <string name="workspace_detail_chroot_desc">root 化デバイスが必要。有効にすると shell は chroot で実行され、非対応時はコマンドがエラーになり、オフで元に戻ります。</string>
   <string name="workspace_detail_chroot_fallback">chroot バックエンドを利用できません（補助スクリプトが見つかりません）——shell は proot で実行されます。</string>
   <string name="workspace_detail_chroot_confirm">有効にすると、サンドボックス内のコードは任意のファイルの変更、モジュールの導入、他アプリのデータの読み書きが可能になります。root chroot に切り替えますか？</string>
   <string name="workspace_detail_backend_proot">proot</string>

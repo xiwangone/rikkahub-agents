@@ -3659,7 +3659,6 @@
   <string name="tool_ui_shell_changed_files">Файлы, изменённые командой</string>
   <string name="workspace_detail_compatibility_mode">Режим совместимости</string>
   <string name="workspace_detail_chroot">Бэкенд Shell</string>
-  <string name="workspace_detail_chroot_desc">Требуется root-устройство; при включении shell работает через chroot, при отсутствии поддержки команды завершатся ошибкой, выключение возвращает прежний режим.</string>
   <string name="workspace_detail_chroot_fallback">Бэкенд chroot недоступен (нет вспомогательных скриптов) — команды выполняются через proot.</string>
   <string name="workspace_detail_chroot_confirm">В режиме root chroot код внутри песочницы может изменять любые файлы, устанавливать модули и читать или изменять данные других приложений. Переключить на root chroot?</string>
   <string name="workspace_detail_backend_proot">proot</string>

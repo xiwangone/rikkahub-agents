@@ -13,15 +13,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,11 +33,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -378,93 +376,58 @@ internal fun WorkspaceBasicPage(
                             Text(stringResource(R.string.workspace_detail_compatibility_mode_desc))
                         },
                     )
-                    item(
+                    val fallbackActive =
+                        !backendFallbackReason.isNullOrBlank() ||
+                            (backend == WorkspaceShellBackend.ROOT_CHROOT && (!chrootBackendReady || effectiveBackend == WorkspaceShellBackend.PROOT))
+                    formItem(
                         leadingContent = { CardGroupIcon(HugeIcons.Shield01) },
                         headlineContent = { Text(stringResource(R.string.workspace_detail_chroot)) },
                         supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val fallbackActive =
-                                    !backendFallbackReason.isNullOrBlank() ||
-                                        (backend == WorkspaceShellBackend.ROOT_CHROOT && (!chrootBackendReady || effectiveBackend == WorkspaceShellBackend.PROOT))
-                                if (fallbackActive) {
-                                    Text(
-                                        text = stringResource(R.string.workspace_detail_chroot_simulated_banner),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                                Text(stringResource(R.string.workspace_detail_chroot_desc))
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf(
-                                        Triple(
-                                            WorkspaceShellBackend.PROOT,
-                                            R.string.workspace_detail_backend_proot,
-                                            R.string.workspace_detail_backend_proot_desc,
-                                        ),
-                                        Triple(
-                                            WorkspaceShellBackend.ROOT_CHROOT,
-                                            R.string.workspace_detail_backend_root_chroot,
-                                            R.string.workspace_detail_backend_root_chroot_desc,
-                                        ),
-                                        Triple(
-                                            WorkspaceShellBackend.DISABLED,
-                                            R.string.workspace_detail_backend_disabled,
-                                            R.string.workspace_detail_backend_disabled_desc,
-                                        ),
-                                    ).forEach { (option, labelRes, descRes) ->
-                                        val selected = backend == option
-                                        val onSelect = {
-                                            if (option == WorkspaceShellBackend.ROOT_CHROOT &&
-                                                backend != WorkspaceShellBackend.ROOT_CHROOT
-                                            ) {
-                                                showChrootConfirm = true
-                                            } else {
-                                                onBackendChange(option)
-                                            }
-                                        }
-                                        val optionLabel = stringResource(labelRes)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("workspace_backend_${option.name.lowercase()}")
-                                                .semantics { contentDescription = optionLabel }
-                                                .clickable(onClick = onSelect)
-                                                .padding(vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            RadioButton(
-                                                selected = selected,
-                                                onClick = onSelect,
-                                            )
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(start = 8.dp),
-                                            ) {
-                                                Text(
-                                                    text = stringResource(labelRes),
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                )
-                                                Text(
-                                                    text = stringResource(descRes),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                if (fallbackActive) {
-                                    Text(
-                                        text = stringResource(R.string.workspace_detail_chroot_fallback),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
+                            if (fallbackActive) {
+                                Text(
+                                    text = stringResource(R.string.workspace_detail_chroot_simulated_banner),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
                             }
                         },
-                    )
+                    ) {
+                        val backendOptions = listOf(
+                            WorkspaceShellBackend.PROOT to R.string.workspace_detail_backend_proot,
+                            WorkspaceShellBackend.ROOT_CHROOT to R.string.workspace_detail_backend_root_chroot,
+                            WorkspaceShellBackend.DISABLED to R.string.workspace_detail_backend_disabled,
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            backendOptions.forEachIndexed { index, (option, labelRes) ->
+                                SegmentedButton(
+                                    shape = SegmentedButtonDefaults.itemShape(index = index, count = backendOptions.size),
+                                    selected = backend == option,
+                                    onClick = {
+                                        if (backendSwitchNeedsConfirmation(backend, option)) {
+                                            showChrootConfirm = true
+                                        } else {
+                                            onBackendChange(option)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("workspace_backend_${option.name.lowercase()}"),
+                                ) {
+                                    Text(stringResource(labelRes))
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(backendDescriptionRes(backend)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (fallbackActive) {
+                            Text(
+                                text = stringResource(R.string.workspace_detail_chroot_fallback),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 }
                 if (showChrootConfirm) {
                     AlertDialog(

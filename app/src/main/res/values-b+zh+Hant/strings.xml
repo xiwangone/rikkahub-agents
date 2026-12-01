@@ -3692,7 +3692,6 @@
   <string name="setting_update_reminder_resume_now">立即恢復</string>
   <string name="workspace_detail_compatibility_mode">相容模式</string>
   <string name="workspace_detail_chroot">Shell 後端</string>
-  <string name="workspace_detail_chroot_desc">需已 root 裝置；開啟後 shell 經 chroot 執行，不支援時命令會報錯，關閉即回退。</string>
   <string name="workspace_detail_chroot_fallback">chroot 後端不可用（輔助腳本缺失）——shell 實際仍走 proot。</string>
   <string name="workspace_detail_chroot_confirm">開啟後命令將在真 root chroot 內執行：沙箱內程式碼可改任意檔案、可裝模組、可讀寫其他應用資料。確認切換？</string>
   <string name="workspace_detail_backend_proot">proot</string>

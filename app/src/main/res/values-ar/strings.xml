@@ -3666,7 +3666,6 @@
   <string name="tool_ui_shell_changed_files">الملفات التي غيّرها الأمر</string>
   <string name="workspace_detail_compatibility_mode">وضع التوافق</string>
   <string name="workspace_detail_chroot">خلفية Shell</string>
-  <string name="workspace_detail_chroot_desc">يتطلب جهازاً به root؛ عند التفعيل يعمل shell عبر chroot، وإذا لم يكن مدعوماً تفشل الأوامر، والإيقاف يعيد الوضع السابق.</string>
   <string name="workspace_detail_chroot_fallback">خلفية chroot غير متاحة (ملفات مساعدة مفقودة) — يتم تشغيل shell عبر proot.</string>
   <string name="workspace_detail_chroot_confirm">عند التفعيل، يمكن للكود داخل الصندوق تعديل أي ملف وتثبيت الوحدات وقراءة أو كتابة بيانات التطبيقات الأخرى. هل تريد التبديل إلى root chroot؟</string>
   <string name="workspace_detail_backend_proot">proot</string>
