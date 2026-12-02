@@ -422,7 +422,7 @@ internal fun WorkspaceBasicPage(
                         )
                         if (fallbackActive) {
                             Text(
-                                text = stringResource(R.string.workspace_detail_chroot_fallback),
+                                text = stringResource(chrootFallbackTextRes(backendFallbackReason)),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )

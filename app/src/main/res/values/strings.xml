@@ -3770,6 +3770,8 @@
   <string name="workspace_detail_compatibility_mode">Compatibility mode</string>
   <string name="workspace_detail_chroot">Shell backend</string>
   <string name="workspace_detail_chroot_fallback">chroot backend unavailable: helper scripts missing — shells still run on proot.</string>
+  <string name="workspace_detail_chroot_fallback_no_root">chroot backend unavailable: su is not available — shells still run on proot.</string>
+  <string name="workspace_detail_chroot_fallback_probe_failed">chroot backend unavailable: the capability probe failed — shells still run on proot.</string>
   <string name="workspace_detail_chroot_confirm">Commands inside the sandbox will run as true root (UID 0): code can modify any file, install system modules, and read or write other apps\' data. Switch to root chroot?</string>
   <string name="workspace_detail_backend_proot">proot</string>
   <string name="workspace_detail_backend_root_chroot">root chroot</string>

@@ -3660,6 +3660,8 @@
   <string name="workspace_detail_compatibility_mode">Режим совместимости</string>
   <string name="workspace_detail_chroot">Бэкенд Shell</string>
   <string name="workspace_detail_chroot_fallback">Бэкенд chroot недоступен (нет вспомогательных скриптов) — команды выполняются через proot.</string>
+  <string name="workspace_detail_chroot_fallback_no_root">Бэкенд chroot недоступен (su недоступен) — команды выполняются через proot.</string>
+  <string name="workspace_detail_chroot_fallback_probe_failed">Бэкенд chroot недоступен (проверка возможностей не пройдена) — команды выполняются через proot.</string>
   <string name="workspace_detail_chroot_confirm">В режиме root chroot код внутри песочницы может изменять любые файлы, устанавливать модули и читать или изменять данные других приложений. Переключить на root chroot?</string>
   <string name="workspace_detail_backend_proot">proot</string>
   <string name="workspace_detail_backend_root_chroot">root chroot</string>

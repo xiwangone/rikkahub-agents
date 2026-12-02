@@ -3667,6 +3667,8 @@
   <string name="workspace_detail_compatibility_mode">وضع التوافق</string>
   <string name="workspace_detail_chroot">خلفية Shell</string>
   <string name="workspace_detail_chroot_fallback">خلفية chroot غير متاحة (ملفات مساعدة مفقودة) — يتم تشغيل shell عبر proot.</string>
+  <string name="workspace_detail_chroot_fallback_no_root">خلفية chroot غير متاحة (su غير متوفر) — يتم تشغيل shell عبر proot.</string>
+  <string name="workspace_detail_chroot_fallback_probe_failed">خلفية chroot غير متاحة (فشل فحص القدرات) — يتم تشغيل shell عبر proot.</string>
   <string name="workspace_detail_chroot_confirm">عند التفعيل، يمكن للكود داخل الصندوق تعديل أي ملف وتثبيت الوحدات وقراءة أو كتابة بيانات التطبيقات الأخرى. هل تريد التبديل إلى root chroot؟</string>
   <string name="workspace_detail_backend_proot">proot</string>
   <string name="workspace_detail_backend_root_chroot">root chroot</string>

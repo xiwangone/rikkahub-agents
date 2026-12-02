@@ -3803,6 +3803,8 @@
   <string name="workspace_detail_compatibility_mode">兼容模式</string>
   <string name="workspace_detail_chroot">Shell 后端</string>
   <string name="workspace_detail_chroot_fallback">chroot 后端不可用（辅助脚本缺失）——shell 实际仍走 proot。</string>
+  <string name="workspace_detail_chroot_fallback_no_root">chroot 后端不可用（su 不可用）——shell 实际仍走 proot。</string>
+  <string name="workspace_detail_chroot_fallback_probe_failed">chroot 后端不可用（能力探测未通过）——shell 实际仍走 proot。</string>
   <string name="workspace_detail_chroot_confirm">开启后命令将在真 root chroot 内执行：沙箱内代码可改任意文件、可装模块、可读写其他应用数据。确认切换？</string>
   <string name="workspace_detail_backend_proot">proot</string>
   <string name="workspace_detail_backend_root_chroot">root chroot</string>

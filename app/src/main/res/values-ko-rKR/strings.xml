@@ -3656,6 +3656,8 @@
   <string name="workspace_detail_compatibility_mode">호환 모드</string>
   <string name="workspace_detail_chroot">Shell 백엔드</string>
   <string name="workspace_detail_chroot_fallback">chroot 백엔드를 사용할 수 없습니다(보조 스크립트 없음) — shell은 proot로 실행됩니다.</string>
+  <string name="workspace_detail_chroot_fallback_no_root">chroot 백엔드를 사용할 수 없습니다(su를 사용할 수 없음) — shell은 proot로 실행됩니다.</string>
+  <string name="workspace_detail_chroot_fallback_probe_failed">chroot 백엔드를 사용할 수 없습니다(기능 검사를 통과하지 못함) — shell은 proot로 실행됩니다.</string>
   <string name="workspace_detail_chroot_confirm">활성화하면 샌드박스 내 코드가 임의의 파일을 수정하고 모듈을 설치하며 다른 앱 데이터를 읽고 쓸 수 있습니다. root chroot로 전환하시겠습니까?</string>
   <string name="workspace_detail_backend_proot">proot</string>
   <string name="workspace_detail_backend_root_chroot">root chroot</string>

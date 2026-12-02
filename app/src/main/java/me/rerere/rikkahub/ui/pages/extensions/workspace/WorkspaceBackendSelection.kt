@@ -19,3 +19,34 @@ internal fun backendDescriptionRes(backend: WorkspaceShellBackend): Int =
         WorkspaceShellBackend.ROOT_CHROOT -> R.string.workspace_detail_backend_root_chroot_desc
         WorkspaceShellBackend.DISABLED -> R.string.workspace_detail_backend_disabled_desc
     }
+
+/**
+ * chroot 回退提示的文案资源：按真实回退原因分档，不再写死「辅助脚本缺失」。
+ *
+ * 原因来自 WorkspaceManager.lastFallbackReason（保存失败时也可能是异常消息，
+ * 见 WorkspaceDetailVM.setShellBackend 的 `?: it.message`）：
+ * - su 不可用：`su_not_accessible`、`su_unavailable: …`、`probe_unavailable: …`、
+ *   以及异常消息里的 "su not accessible"；
+ * - 辅助脚本缺失：`helper_scripts_missing`、`runner_unavailable: …`；
+ * - 探测失败：`probe_failed(…)`、异常消息里的 "probe failed"。
+ * 其余原因（原因不明、尚无工作区等）沿用原通用文案
+ * [R.string.workspace_detail_chroot_fallback]；辅助脚本缺失那档也用它，
+ * 其文本本身就是这一档，不另立同文字符串。
+ */
+internal fun chrootFallbackTextRes(reason: String?): Int {
+    if (reason.isNullOrBlank()) return R.string.workspace_detail_chroot_fallback
+    return when {
+        reason == "su_not_accessible" ||
+            reason.startsWith("su_unavailable") ||
+            reason.startsWith("probe_unavailable") ||
+            reason.contains("su not accessible", ignoreCase = true) ->
+            R.string.workspace_detail_chroot_fallback_no_root
+        reason == "helper_scripts_missing" ||
+            reason.startsWith("runner_unavailable") ->
+            R.string.workspace_detail_chroot_fallback
+        reason.startsWith("probe_failed") ||
+            reason.contains("probe failed", ignoreCase = true) ->
+            R.string.workspace_detail_chroot_fallback_probe_failed
+        else -> R.string.workspace_detail_chroot_fallback
+    }
+}
