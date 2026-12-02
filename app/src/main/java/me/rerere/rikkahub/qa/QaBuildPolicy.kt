@@ -18,12 +18,6 @@ import me.rerere.rikkahub.BuildConfig
  * - HARDLINE 危险命令底线在所有构建中始终保留，不可被本策略绕过。
  */
 object QaBuildPolicy {
-    private val _testWarningDismissed = MutableStateFlow(false)
-    val testWarningDismissed: StateFlow<Boolean> = _testWarningDismissed.asStateFlow()
-
-    private val _releaseReminderDismissed = MutableStateFlow(false)
-    val releaseReminderDismissed: StateFlow<Boolean> = _releaseReminderDismissed.asStateFlow()
-
     /**
      * 正式包开关开着时冷启动是否弹出常驻提醒：仅正式包 + 开关开；测试包已有冷启动警告，不重复弹。
      */
@@ -66,6 +60,20 @@ object QaBuildPolicy {
         isTestBuild: Boolean,
         aiAutomationModeEnabled: Boolean,
     ): Boolean = isTestBuild || aiAutomationModeEnabled
+}
+
+/**
+ * 提醒确认状态。
+ *
+ * 与 [QaBuildPolicy] 的判定逻辑分开放：判定是纯函数，这里只管"用户是否已确认过"。
+ * 拆开也避免单个 object 函数过多。
+ */
+object QaReminder {
+    private val _testWarningDismissed = MutableStateFlow(false)
+    val testWarningDismissed: StateFlow<Boolean> = _testWarningDismissed.asStateFlow()
+
+    private val _releaseReminderDismissed = MutableStateFlow(false)
+    val releaseReminderDismissed: StateFlow<Boolean> = _releaseReminderDismissed.asStateFlow()
 
     fun dismissTestWarning() {
         _testWarningDismissed.value = true

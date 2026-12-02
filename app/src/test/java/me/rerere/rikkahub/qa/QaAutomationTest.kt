@@ -54,11 +54,11 @@ class QaAutomationTest {
 
     @Test
     fun `dismissTestWarning flips testWarningDismissed flag`() {
-        QaBuildPolicy.resetForUnitTest()
-        assertFalse(QaBuildPolicy.testWarningDismissed.value)
-        QaBuildPolicy.dismissTestWarning()
-        assertTrue(QaBuildPolicy.testWarningDismissed.value)
-        QaBuildPolicy.resetForUnitTest()
+        QaReminder.resetForUnitTest()
+        assertFalse(QaReminder.testWarningDismissed.value)
+        QaReminder.dismissTestWarning()
+        assertTrue(QaReminder.testWarningDismissed.value)
+        QaReminder.resetForUnitTest()
     }
 
     @Test
@@ -71,11 +71,11 @@ class QaAutomationTest {
 
     @Test
     fun `dismissReleaseReminder flips releaseReminderDismissed flag`() {
-        QaBuildPolicy.resetForUnitTest()
-        assertFalse(QaBuildPolicy.releaseReminderDismissed.value)
-        QaBuildPolicy.dismissReleaseReminder()
-        assertTrue(QaBuildPolicy.releaseReminderDismissed.value)
-        QaBuildPolicy.resetForUnitTest()
+        QaReminder.resetForUnitTest()
+        assertFalse(QaReminder.releaseReminderDismissed.value)
+        QaReminder.dismissReleaseReminder()
+        assertTrue(QaReminder.releaseReminderDismissed.value)
+        QaReminder.resetForUnitTest()
     }
 
     @Test

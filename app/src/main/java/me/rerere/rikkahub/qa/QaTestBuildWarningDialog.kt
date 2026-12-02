@@ -28,7 +28,7 @@ import me.rerere.rikkahub.R
 fun QaTestBuildWarningDialogHost() {
     val context = LocalContext.current
     if (!QaBuildPolicy.isTestBuild(context)) return
-    val dismissed by QaBuildPolicy.testWarningDismissed.collectAsStateWithLifecycle()
+    val dismissed by QaReminder.testWarningDismissed.collectAsStateWithLifecycle()
     if (dismissed) return
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -57,7 +57,7 @@ fun QaTestBuildWarningDialogHost() {
         confirmButton = {
             val confirmDesc = stringResource(R.string.qa_test_build_warning_confirm)
             Button(
-                onClick = { QaBuildPolicy.dismissTestWarning() },
+                onClick = { QaReminder.dismissTestWarning() },
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,

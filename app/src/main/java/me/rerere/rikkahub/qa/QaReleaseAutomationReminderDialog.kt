@@ -34,7 +34,7 @@ fun QaReleaseAutomationReminderDialogHost() {
             aiAutomationModeEnabled = settings.aiAutomationModeEnabled,
         )
     ) return
-    val dismissed by QaBuildPolicy.releaseReminderDismissed.collectAsStateWithLifecycle()
+    val dismissed by QaReminder.releaseReminderDismissed.collectAsStateWithLifecycle()
     if (dismissed) return
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -63,7 +63,7 @@ fun QaReleaseAutomationReminderDialogHost() {
         confirmButton = {
             val confirmDesc = stringResource(R.string.qa_test_build_warning_confirm)
             Button(
-                onClick = { QaBuildPolicy.dismissReleaseReminder() },
+                onClick = { QaReminder.dismissReleaseReminder() },
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,

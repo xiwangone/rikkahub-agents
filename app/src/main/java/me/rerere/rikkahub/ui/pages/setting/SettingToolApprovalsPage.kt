@@ -40,6 +40,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.qa.QaBuildPolicy
+import me.rerere.rikkahub.qa.QaReminder
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -157,7 +158,7 @@ fun SettingToolApprovalsPage() {
                     onClick = {
                         pendingAiAutomationEnable = false
                         // 用户刚手动确认开启，本次进程内不再紧接着连弹第二次提醒；下次冷启动照常重弹
-                        QaBuildPolicy.dismissReleaseReminder()
+                        QaReminder.dismissReleaseReminder()
                         AppLog.i("QaBridge", "ai automation mode -> true (user confirmed)")
                         scope.launch {
                             settingsStore.update { it.copy(aiAutomationModeEnabled = true) }
@@ -428,7 +429,7 @@ fun SettingToolApprovalsPage() {
                             if (wantOn) {
                                 pendingAiAutomationEnable = true
                             } else {
-                                QaBuildPolicy.resetReleaseReminder()
+                                QaReminder.resetReleaseReminder()
                                 AppLog.i("QaBridge", "ai automation mode -> false (user)")
                                 scope.launch {
                                     settingsStore.update { it.copy(aiAutomationModeEnabled = false) }

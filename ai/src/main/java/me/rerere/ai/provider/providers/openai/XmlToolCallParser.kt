@@ -145,7 +145,9 @@ internal object XmlToolCallParser {
                     } else {
                         val trimmed = rawVal.trim()
                         val elem = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull()
-                        if (elem != null && (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed == "true" || trimmed == "false" || trimmed == "null" || trimmed.toDoubleOrNull() != null)) {
+                        val looksLikeJson = trimmed.startsWith("{") || trimmed.startsWith("[") ||
+                            trimmed in setOf("true", "false", "null") || trimmed.toDoubleOrNull() != null
+                        if (elem != null && looksLikeJson) {
                             put(key, elem)
                         } else {
                             put(key, rawVal)

@@ -110,7 +110,7 @@ class QaBridgeProvider : ContentProvider() {
             when (method) {
                 "get_state" -> handleGetState(ctx, settingsStore, koin, isTestBuild, aiAutoEnabled)
                 "dismiss_test_warning" -> {
-                    QaBuildPolicy.dismissTestWarning()
+                    QaReminder.dismissTestWarning()
                     okBundle(mapOf("test_warning_dismissed" to JsonPrimitive(true)))
                 }
                 "set_yolo" -> handleSetYolo(arg, koin)
@@ -153,7 +153,7 @@ class QaBridgeProvider : ContentProvider() {
                 "is_test_build" to JsonPrimitive(QaBuildPolicy.isTestBuild(ctx)),
                 "ai_automation_mode" to JsonPrimitive(settings.aiAutomationModeEnabled),
                 "yolo_enabled" to JsonPrimitive(yolo),
-                "test_warning_dismissed" to JsonPrimitive(QaBuildPolicy.testWarningDismissed.value),
+                "test_warning_dismissed" to JsonPrimitive(QaReminder.testWarningDismissed.value),
                 "provider_count" to JsonPrimitive(settings.providers.size),
                 "assistant_count" to JsonPrimitive(settings.assistants.size),
                 "active_assistant_id" to JsonPrimitive(settings.assistantId.toString()),
