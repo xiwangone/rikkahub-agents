@@ -1,94 +1,125 @@
 <div align="center">
 
-<img src="docs/icon.png" width="96" height="96" alt="RikkaHub Agents" style="border-radius: 24px" />
+<img src="docs/icon.png" width="96" height="96" alt="Yao (RikkaHub Agents)" style="border-radius: 24px" />
 
-# RikkaHub Agents
+# Yao (RikkaHub Agents)
 
-**🤖 On-device Agent tool** — 170+ built-in tools enabled on demand. Automate your phone in one sentence.
+**🤖 On-device Agent tool** — 260+ built-in tools enabled on demand. Automate your phone in one sentence.
+
+Turn your Android phone into an Agent runtime: apps, notifications, files, media, SSH, browser, schedules, and workflows — all driven by chat.
+Bring your own LLM provider (OpenAI-compatible or on-device): **conversations and data only travel between your chosen provider and your device**.
 
 [![Release](https://img.shields.io/github/v/release/xiwangone/rikkahub-agents?color=2ea44f&label=Latest%20Release&logo=github)](https://github.com/xiwangone/rikkahub-agents/releases/latest)
-[![Stars](https://img.shields.io/github/stars/xiwangone/rikkahub-agents?color=cb3837&label=Stars&logo=github)](https://github.com/xiwangone/rikkahub-agents)
 [![Build](https://github.com/xiwangone/rikkahub-agents/actions/workflows/01-build.yml/badge.svg)](https://github.com/xiwangone/rikkahub-agents/actions/workflows/01-build.yml)
+[![Stars](https://img.shields.io/github/stars/xiwangone/rikkahub-agents?color=cb3837&label=Stars&logo=github)](https://github.com/xiwangone/rikkahub-agents)
 [![Downloads](https://img.shields.io/github/downloads/xiwangone/rikkahub-agents/total?color=blue&label=Downloads&logo=download)](https://github.com/xiwangone/rikkahub-agents/releases)
 [![License](https://img.shields.io/github/license/xiwangone/rikkahub-agents?color=ff69b4&label=License)](LICENSE)
 [![Last Commit](https://img.shields.io/github/last-commit/xiwangone/rikkahub-agents?color=yellow&label=Last%20Commit&logo=github)](https://github.com/xiwangone/rikkahub-agents/commits/master)
 
-[![Download Latest](https://img.shields.io/badge/⬇️-Download%20Latest-2ea44f?style=for-the-badge&logo=android)](https://github.com/xiwangone/rikkahub-agents/releases/latest)
-
-> ✅ **Runs locally**: pick your own LLM provider (OpenAI-compatible or on-device). Conversations and data only travel between the provider you choose and your device.
-
 [**简体中文**](README.md) | **English**
 
-> <span style="color:red">**❗️❗️❗️ Note: RikkaHub Agents includes 170+ built-in tools — enable on demand, avoid excessive resident resource usage!**</span>
+[![📥 Download APK](https://img.shields.io/badge/📥-Download%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white)](https://github.com/xiwangone/rikkahub-agents/releases/latest)
+
+> **⚠️ Note: All 260+ built-in tools default to OFF — enable only what you need to avoid consuming extra context and quota.**
 
 </div>
 
 ---
 
-## ✨ Highlights
+## 📱 Screenshots
 
-- 📱 **Real on-device execution** — tap, swipe, type, screenshot, launch apps, read notifications, change settings: not "here is how", but "already done"
-- 🗂️ **Files & workspaces** — find/read/edit/organize files; the **workspace sandbox** isolates reads and writes, bindable per conversation or sub-agent
-- ⏰ **Workflows & scheduled jobs** — describe triggers and actions in natural language (19 triggers / 14 conditions); survives reboot and battery saver
-- 🌐 **Built-in browser (AI-driven)** — handles cookie banners, fills forms, scrolls and reads pages; screenshots stream back at every step
-- 🤖 **Sub-agents** — split long tasks into independent parallel runs; choose model, workspace and a **tool allow-list** (read-only + workspace write by default), with usage reported back
-- 🧩 **Skills & MCP** — drop in a Markdown skill to gain new abilities; connect MCP servers to extend the tool surface
-- 🔌 **SSH & Telegram remote control** — run commands, transfer files, tail logs from chat; approve actions while away from the phone
-- 🔐 **Secure by default** — per-assistant toggles, per-call approval for mutating actions, HARDLINE blocking
-
----
-
-## 🚨 Disclaimer
-
-| Project | Link | Description |
-|------|------|------|
-| 🟡 **This Repo (AI-Maintained)** | https://github.com/xiwangone/rikkahub-agents | **AI auto-merges upstream + builds** |
-| 🔵 **RikkaHub (Official)** | https://github.com/rikkahub/rikkahub | **Official upstream, source of this code** |
-| 🟢 **ExTV/rikkahub-agent (Original Fork)** | https://github.com/ExTV/rikkahub-agent | **Original fork this repo is based on** |
-
-> ### ⚠️ Usage Notice
->
-> - **❌ NOT an official release** — Not published by the RikkaHub team
-> - **❌ NOT the original release** — Not published by the ExTV developer
-> - ✅ Code sources are trustworthy (official + original), auto-merged by AI and built with a fixed signing key
-> - 💡 For issues, use the [official RikkaHub](https://github.com/rikkahub/rikkahub) or [original fork](https://github.com/ExTV/rikkahub-agent) first
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/chat.png" width="200" alt="Chat Home" /><br /><sub><b>Chat</b></sub></td>
+    <td align="center"><img src="docs/screenshots/settings.png" width="200" alt="Settings Overview" /><br /><sub><b>Settings & Models</b></sub></td>
+    <td align="center"><img src="docs/screenshots/extensions.png" width="200" alt="Extensions & Workspaces" /><br /><sub><b>Skills & Workspaces</b></sub></td>
+    <td align="center"><img src="docs/screenshots/tools.png" width="200" alt="Tools & Budgets" /><br /><sub><b>Tools & Guardrails</b></sub></td>
+  </tr>
+</table>
 
 ---
 
-## 🏗️ Architecture
+## ✨ Key Capabilities
 
-### Modules
-
-| Module | Responsibility |
+| Area | Highlights |
 |---|---|
-| `app` | App shell: UI, settings, conversations, **tool assembly** and the generation loop |
-| `ai` | LLM abstraction: providers, message/stream protocol, tool-call protocol |
-| `workspace` | **Workspace sandbox**: file I/O, mounts, background tasks, command execution |
-| `agent-tools` | Tool infrastructure: registry, schema, on-demand injection, error envelope |
-| `common` / `material3` / `highlight` | Shared utilities, theme & components, syntax highlighting |
-| `document` / `search` / `speech` / `web` | Document parsing, web search, speech, built-in browser |
-| `local-llm` / `llama-cpp` / `videogen` | On-device inference, llama.cpp bindings, video generation |
+| 📱 **On-Device Execution** | Tap, swipe, type, screenshot, launch apps, read notifications, brightness/volume, sensors, contacts/SMS, wallpaper, NFC, ZIP archives |
+| 🗂️ **Files & Workspace Sandbox** | Search, read, edit, and organize files; bind isolated workspaces per conversation or sub-agent (local container or remote host) |
+| ⏰ **Workflows & Scheduled Jobs** | Natural-language rules with 19 triggers and 14 conditions; schedules survive reboots and battery saver |
+| 🌐 **AI-Driven In-App Browser** | Dismisses cookie banners, fills forms, scrolls and reads pages while streaming step screenshots to chat |
+| 🤖 **Parallel Sub-Agents** | Split long tasks into isolated parallel runs with custom model, workspace, and tool allow-list; reports results and token usage back |
+| 🧩 **Skills & MCP** | Drop in Markdown / JS skills for instant abilities; connect MCP servers to expand the tool surface |
+| 🔌 **SSH & Telegram Remote** | Run commands, transfer files, and tail logs in chat; chat and approve actions remotely via Telegram Bot |
+| 🎨 **9 App Icon Presets** | Geometric (default), Deep Sea, Crystal, Chat, Star, Terminal, Yao, RikkaHub, and Classic — synced across notifications, loading states, and floating bubble; switchable in Settings or via `update_app_icon` |
+| 🔐 **Three-Layer Security** | ① Per-assistant toggles (all OFF by default) ② Per-call approval for mutating actions ③ HARDLINE unconditional block on dangerous commands |
 
-### Key mechanisms
+### 💬 Tool Calls in Action
 
-- **On-demand tool injection**: the tool surface is sorted by name for a stable request prefix, with a "cold tier" — locked tools send an empty schema, so 170+ tools never flood the context at once.
-- **Approval & hardline**: per-assistant toggles; mutating calls are approved one by one; dangerous commands are blocked by HARDLINE. Unattended runtimes (scheduled jobs, sub-agents) use a separate channel.
-- **Workspace isolation**: file operations stay inside the conversation's bound workspace; a sub-agent can bind its own workspace to avoid clobbering the main session.
-- **Sub-agent runtime**: each dispatch is an **independent conversation** (config and model reusable, context not inherited), with timeout and step caps; read-only workspace by default, widen it via the allow-list.
-- **Observability**: every generation reports token usage (including cache hits); sub-agent results and usage are posted back to the parent conversation.
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/chat-approval.png" width="200" alt="Approval flow" /><br /><sub><b>Approval Flow</b></sub></td>
+    <td align="center"><img src="docs/screenshots/chat-multistep.png" width="200" alt="Multi-step task" /><br /><sub><b>Multi-Step Task</b></sub></td>
+    <td align="center"><img src="docs/screenshots/chat-failed.png" width="200" alt="Failure handling" /><br /><sub><b>Failure Handling</b></sub></td>
+    <td align="center"><img src="docs/screenshots/chat-background.png" width="200" alt="Background task" /><br /><sub><b>Background Task</b></sub></td>
+    <td align="center"><img src="docs/screenshots/workspace-terminal.png" width="200" alt="Workspace terminal" /><br /><sub><b>Workspace Terminal</b></sub></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>💬 One-Sentence Examples (click to expand)</b></summary>
+
+- *"Export my phone's to-do list as a Markdown file into the workspace."*
+- *"Take a screenshot every 2 hours for 4 hours — let's see what I did this afternoon."*
+- *"When I get a delivery notification, auto-screenshot and save to gallery."*
+- *"When I connect to my work WiFi, disable the personal Telegram Bot."*
+- *"Store our company SSH key in the vault, then push code with my key."*
+- *"Find all PDFs on my phone that mention 'invoice'."*
+
+</details>
+
+<details>
+<summary><b>🎨 Preview All 9 Built-In App Icon Presets</b></summary>
+<p align="center">
+  <img src="docs/screenshots/app-icons-9.png" width="760" alt="Yao 9 App Icon Presets" />
+</p>
+</details>
 
 ---
 
-### Data flow
+## 🚀 Quick Start
+
+1. **Download & Install**: Grab the latest Release APK from [**Releases**](https://github.com/xiwangone/rikkahub-agents/releases/latest) (every release ships all 3 architectures together: `arm64-v8a`, `x86_64`, and `universal`; pick `arm64-v8a` for most phones).
+2. **Configure LLM**: Open **Settings → Providers → Add** and set up an OpenAI-compatible API or on-device LiteRT / llama.cpp model.
+3. **Enable Tools on Demand**: Go to **Settings → Assistants → Local Tools** and toggle only what you need.
+4. **Telegram Bot (Optional)**: Get a token from [@BotFather](https://t.me/BotFather) and configure it in Settings or via chat.
+
+<details>
+<summary><b>🛠️ Build from Source (Optional)</b></summary>
+
+Prerequisites: **JDK 17+**, Android SDK (**API 37**), and Android NDK (**28.2.13676358**; `llama-cpp` builds C++ via CMake using AGP 9.3's default NDK).
+
+```bash
+git clone https://github.com/xiwangone/rikkahub-agents.git
+cd rikkahub-agents
+git submodule update --init --recursive   # material3/material-color-utilities, llama-cpp/native/llama.cpp
+./gradlew :app:assembleDebug              # output: app/build/outputs/apk/debug/
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+</details>
+
+---
+
+## 🏗️ Architecture & Data Flow
 
 ```text
         ┌───────────────────────────────────────────────┐
         │            Your chosen LLM provider           │
-        │      (OpenAI-compatible API / local LiteRT)   │
+        │  (OpenAI-compatible API / local LiteRT & GGUF)│
         └───────────────────────┬───────────────────────┘
                                 │ chat / tool calls
         ┌───────────────────────▼───────────────────────┐
-        │           RikkaHub Agents (this app)          │
+        │            Yao (RikkaHub Agents)              │
         │  Assistant / chat ──▶ tool assembly (lazy +   │
         │        ▲              cold tier)              │
         │        │ result              │ approval · HARDLINE
@@ -102,174 +133,51 @@
         └───────────────────────────────────────────────┘
 ```
 
-Unattended runtimes (scheduled jobs, sub-agents) use a separate channel: a narrowed tool surface and no per-call prompts, still bounded by HARDLINE.
+- **On-demand tool injection**: Tools are sorted by name for a stable request prefix, with a "cold tier" sending minimal schemas for locked tools so 260+ tools never flood your context.
+- **Unattended channel**: Scheduled jobs and sub-agents run on a dedicated channel with a narrowed tool surface, still bounded by HARDLINE.
 
----
+<details>
+<summary><b>📁 Modules & Tech Stack</b></summary>
 
-## 🧱 Tech Stack
-
-| Layer | Technology |
+| Module | Responsibility |
 |---|---|
-| Language | Kotlin 2.4.20 |
+| `app` | App shell: UI, settings, conversations, **tool assembly**, and generation loop |
+| `ai` | LLM abstraction: providers, message/stream protocol, tool-call protocol |
+| `workspace` | **Workspace sandbox**: file I/O, mounts, background tasks, command execution |
+| `agent-tools` | Tool infrastructure: registry, schema, on-demand injection, error envelope |
+| `common` / `material3` / `highlight` | Shared utilities, theme & components, syntax highlighting |
+| `document` / `search` / `speech` / `web` | Document parsing, web search, speech, built-in browser |
+| `local-llm` / `llama-cpp` / `videogen` | On-device inference, llama.cpp bindings, video generation |
+| `build-logic` / `locale-tui` / `trace-cli` / `web-ui` | Build plugins, localization, tracing, and Web UI |
+
+| Layer | Technology / Version |
+|---|---|
+| Language | Kotlin 2.4.21 |
 | UI | Jetpack Compose (Material 3, BOM 2026.08.00) |
 | Architecture | MVVM (ViewModel + Repository + Room / DataStore) |
-| Networking | OkHttp 5.4.0 · Ktor 3.5.2 |
-| Serialization | kotlinx.serialization |
-| Images | Coil 3.5.0 |
-| DI | Koin 4.2.2 |
-| Coroutines | kotlinx.coroutines 1.11.0 |
+| Networking | OkHttp 5.5.1 · Ktor 3.6.1 |
+| Images / DI / Coroutines | Coil 3.6.3 · Koin 4.2.2 · kotlinx.coroutines 1.11.0 |
 | Build | Gradle 9.5.0 + AGP 9.3.1 + Version Catalog |
-| Compile / target SDK | 37 (Android 15+); minimum 26 (Android 8.0) |
+| Requirements | Android 8.0+ (API 26), Compile/Target SDK 37; `arm64-v8a` / `x86_64` / `universal`; ~80 MB |
+| Languages | English, 简体中文, 繁體中文, 日本語, 한국어, Русский, العربية (7 languages) |
+
+</details>
 
 ---
 
-## 📁 Project Structure
+## 🚨 Disclaimer & Credits
 
-```text
-rikkahub-agents/
-├── app/              # App shell: UI, settings, conversations, tool assembly, generation loop
-├── ai/               # LLM abstraction: providers, message/stream protocol, tool-call protocol
-├── workspace/        # Workspace sandbox: file I/O, mounts, background tasks, command execution
-├── agent-tools/      # Tool infrastructure: registry, schema, on-demand injection, error envelope
-├── common/           # Shared utilities and extensions
-├── material3/ highlight/   # Theme & components, syntax highlighting
-├── document/ search/ speech/ web/   # Document parsing, web search, speech, in-app browser
-├── local-llm/ llama-cpp/ videogen/  # On-device inference, llama.cpp bindings, video generation
-├── build-logic/      # Build convention plugins
-└── locale-tui/ trace-cli/ web-ui/   # Localization, tracing and Web helper tools
-```
+| Project | Link | Description |
+|---|---|---|
+| 🟡 **This Repo (AI-Maintained)** | https://github.com/xiwangone/rikkahub-agents | **AI-assisted source merging and continuous builds** |
+| 🔵 **RikkaHub (Official)** | https://github.com/rikkahub/rikkahub | **Official project providing the core UI & framework foundation** |
+| 🟢 **ExTV/rikkahub-agent (Original Fork)** | https://github.com/ExTV/rikkahub-agent | **Original fork this repo builds upon** |
 
----
-
-## Overview
-
-A fork that turns a native Android LLM chat client into a true on-device Agent: **170+ built-in tools** (device control, credentials, workspace, SSH, subagents, …), AI-driven workflows, scheduled jobs, an in-app browser (AI-controlled), SSH, screen automation, file manager, music player, speech-to-text, downloadable local LLMs, and a remote Telegram Bot. All features default to OFF.
-
-> *"Export my phone's to-do list as a Markdown file into the workspace."*
-> *"Take a screenshot every 2 hours for 4 hours — let's see what I did this afternoon."*
-> *"When I get a delivery notification, auto-screenshot and save to gallery."*
-> *"When I connect to my work WiFi, disable the personal Telegram Bot."*
-> *"Write a Python script in Termux to check the weather forecast on a schedule."*
-> *"Store our company SSH key in the vault, then push code with my key."*
-> *"Clone my repo, fix one string, run the unit tests, then commit."*
-> *"While driving, keep a voice-mode conversation and have replies read out loud."*
-
-Each is a one-sentence setup.
-
----
-
-## Features
-
-### Device Control
-Tap, swipe, scroll, type, screenshot, open apps, adjust brightness/volume, send notifications, check battery/WiFi/signal/location/sensors, read contacts & SMS, send SMS, set wallpaper, read/write NFC, manage ZIP archives. These are device & local capability tools; all disabled by default.
-
-### Workflows & Scheduled Jobs
-**Workflows** — Describe triggers and actions in natural language: *"When I get home, silence the ringer."* 19 trigger types (WiFi, Bluetooth, headset, geofence, app launch, notification, time, charging, screen state, etc.) and 14 conditions.
-
-**Scheduled Jobs** — *"Every Monday at 8 AM"*, *"Every 2 hours"*, *"Next Friday at 3 PM"*. Survives reboots and battery saver.
-
-### Telegram Bot
-Talk to your assistant from anywhere. Send questions, photos, PDFs, voice messages. AI pops up Yes/No buttons when confirmation is needed. Long messages auto-pack as downloadable files.
-
-### In-App Browser
-A real browser embedded in the app. AI auto-clicks cookie banners, fills search boxes, scrolls, reads page content. Each step streams a screenshot into the chat.
-
-### File Manager
-Find, read, save, copy, move, rename, delete files. *"Find all PDFs on my phone that mention 'invoice'"* — one sentence.
-
-### SSH
-Save server info. Run commands, upload files, pull backups, check disk, tail logs — all in chat. Works over WiFi and mobile data.
-
-### Music & Media
-Play music through Android's normal media controls: lock screen album art, headset buttons, all supported. Pause, resume, adjust volume — from chat or Telegram.
-
-### Skills
-Drop in Markdown Skill files and the AI gains new capabilities. Built-in: QR code generator, Wikipedia lookup, piano, interactive map, and more.
-
-### Sub-Agents
-Long tasks auto-split into parallel sub-agents, optionally using smaller, cheaper models. `/stop` cancels all sub-tasks at once.
-
-### MCP Servers
-Connect Model Context Protocol servers and the AI gets their tools.
-
-### Notifications & External Triggers
-AI can read, summarize, and forward notifications from specified apps. The whitelist is empty by default.
-
-### Security & Privacy
-Three layers of protection:
-1. **Per-assistant toggles** — all tools start disabled
-2. **Per-call approval** — modifying actions require approval before execution
-3. **HARDLINE floor** — dangerous commands are unconditionally blocked
-
----
-
-## Quick Start
-
-### 1. Download APK
-Get the latest APK from the **Releases** page on the right.
-
-### 2. Install
-Open the APK file, allow installation from unknown sources, and install.
-
-### 3. Configure LLM
-Open the app → **Settings → Providers → Add** → Choose OpenAI-compatible or the built-in LiteRT local model.
-
-### 4. Enable Features (Optional)
-**Settings → Assistants → Local Tools** → enable as needed.
-
-### 5. Telegram Bot (Optional)
-Get a token from [@BotFather](https://t.me/BotFather) and tell the assistant to configure it.
-
-### 6. Build from Source (Optional)
-
-Prerequisites: **JDK 17+**, Android SDK (**API 37**), and Android NDK (**28.2.13676358**; the `llama-cpp` module contains C++ code built with CMake; the repo does not pin `ndkVersion`, so AGP 9.3's default is used).
-
-```bash
-git clone https://github.com/xiwangone/rikkahub-agents.git
-cd rikkahub-agents
-git submodule update --init --recursive   # Submodules: material3/material-color-utilities, llama-cpp/native/llama.cpp
-./gradlew :app:assembleDebug          # output: app/build/outputs/apk/debug/
-adb install app/build/outputs/apk/debug/app-debug.apk   # install to a connected device
-```
-
----
-
-## System Requirements
-
-| | |
-|---|---|
-| **Minimum** | Android 8.0 (API 26) |
-| **Compile / target SDK** | API 37 |
-| **Architecture** | arm64-v8a or x86_64 |
-| **Storage** | ~80 MB |
-
----
-
-## Supported Languages
-
-English, 简体中文, 繁體中文（香港）, 日本語, 한국어, Русский.
-
----
-
-## Credits
-
-This project exists because of others' work:
-
-- **[RikkaHub](https://github.com/rikkahub/rikkahub)** — the official project. Most of the foundation — UI, model integrations, the tool framework — comes from here. Thanks to its authors and maintainers for the long-term effort.
-- **[ExTV/rikkahub-agent](https://github.com/ExTV/rikkahub-agent)** — the original fork this repo is built on, and we continue to merge improvements from both. Thanks to its author.
-- And to the authors of every open-source library and tool those projects depend on.
-
-This repo's tidying, merging and builds are done with AI assistance. **If you hit a problem, please try the official project first**; if it is specific to this repo's changes, open an issue here — we do read them.
+> - ❌ **NOT an official / original release** — maintained and built with AI assistance.
+> - 💡 For general issues, please check [official RikkaHub](https://github.com/rikkahub/rikkahub) or [ExTV/rikkahub-agent](https://github.com/ExTV/rikkahub-agent) first; open an issue here for changes specific to this repo.
 
 ---
 
 ## License
 
-**GNU Affero General Public License v3.0 (AGPL-3.0)**
-
-- ✅ Free to use, modify, and distribute
-- ✅ Commercial use allowed
-- ⚠️ If providing as a network service, source code must be made public
-- ⚠️ Modified versions must use the same license
-
-Full text in [LICENSE](LICENSE).
+**GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for the full text.
