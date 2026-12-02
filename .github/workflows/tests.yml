@@ -45,9 +45,10 @@ jobs:
             BASE="${{ github.event.before }}"
             HEAD="${{ github.sha }}"
           fi
-          # 浅克隆里 base 可能不在本地：按 SHA 拉一次。取不到（如首推时 event.before 为全零）
-          # 就退回与父提交比较；连父提交都拿不到则失败，不静默放行。
-          if git fetch --depth=1 origin "$BASE" 2>/dev/null; then
+          # 浅克隆里 base 可能不在本地：按 SHA 拉一次。取不到（如首推时 event.before 为全零，
+          # 或 workflow_dispatch 没有 event.before）就退回与父提交比较；连父提交都拿不到则失败，不静默放行。
+          # ⚠ 必须先判非空：`git fetch origin ""` 也会返回 0，会让下面的 if 走进去再用空 base 调 git diff → exit 128。
+          if [ -n "$BASE" ] && git fetch --depth=1 origin "$BASE" 2>/dev/null; then
             # PR 事件里 HEAD 来自源仓库（pull/N/head），浅克隆未必有 → 缺则按 SHA 补拉；
             # 补不到就显式报错，不静默放行（此前 PR 上必然 `fatal: bad object <head>` 崩在脚本里）。
             if ! git rev-parse --verify --quiet "$HEAD^{commit}" >/dev/null 2>&1; then
