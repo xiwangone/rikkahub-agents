@@ -30,10 +30,10 @@ LLM 提供商由你自行配置（OpenAI 兼容 / 本地模型），**对话与�
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/chat.png" width="200" alt="对话主屏" /><br /><sub><b>对话主屏</b></sub></td>
-    <td align="center"><img src="docs/screenshots/settings.png" width="200" alt="设置总览" /><br /><sub><b>设置与模型配置</b></sub></td>
-    <td align="center"><img src="docs/screenshots/extensions.png" width="200" alt="扩展与工作区" /><br /><sub><b>技能与工作区</b></sub></td>
-    <td align="center"><img src="docs/screenshots/tools.png" width="200" alt="工具预算与审批" /><br /><sub><b>工具管控与预算</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/chat.png" width="200" alt="对话与仓库排查" /><br /><sub><b>对话与仓库排查</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/chat-approval.png" width="200" alt="风险操作审批" /><br /><sub><b>风险操作审批</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/chat-multistep.png" width="200" alt="多步执行与 Diff" /><br /><sub><b>多步执行与 Diff</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/ssh-remote.png" width="200" alt="SSH 远程执行" /><br /><sub><b>SSH 远程执行</b></sub></td>
   </tr>
 </table>
 
@@ -53,15 +53,14 @@ LLM 提供商由你自行配置（OpenAI 兼容 / 本地模型），**对话与�
 | 🎨 **9 套应用图标预设** | 内置几何、深海、晶菱、对话、星芒、终端、爻、RikkaHub、经典共 9 套图标，联动通知/加载/悬浮球，支持设置页或 `update_app_icon` 切换 |
 | 🔐 **三层安全默认** | ① 助手级独立开关（默认全关） ② 修改性操作逐次审批 ③ HARDLINE 危险命令无条件拦截 |
 
-### 💬 工具调用实况
+### 🌙 深色工作台与护栏
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/chat-approval.png" width="200" alt="审批流程" /><br /><sub><b>审批流程</b></sub></td>
-    <td align="center"><img src="docs/screenshots/chat-multistep.png" width="200" alt="多步任务" /><br /><sub><b>多步任务</b></sub></td>
-    <td align="center"><img src="docs/screenshots/chat-failed.png" width="200" alt="失败处理" /><br /><sub><b>失败处理</b></sub></td>
-    <td align="center"><img src="docs/screenshots/chat-background.png" width="200" alt="后台任务" /><br /><sub><b>后台任务</b></sub></td>
-    <td align="center"><img src="docs/screenshots/workspace-terminal.png" width="200" alt="工作区终端" /><br /><sub><b>工作区终端</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/ssh-hosts.png" width="200" alt="SSH 主机管理" /><br /><sub><b>SSH 主机管理</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/tools.png" width="200" alt="工具管控与预算" /><br /><sub><b>工具管控与预算</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/extensions.png" width="200" alt="技能与工作区" /><br /><sub><b>技能与工作区</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/settings.png" width="200" alt="设置总览" /><br /><sub><b>设置总览</b></sub></td>
   </tr>
 </table>
 

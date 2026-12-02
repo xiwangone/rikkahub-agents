@@ -30,10 +30,10 @@ Bring your own LLM provider (OpenAI-compatible or on-device): **conversations an
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/chat.png" width="200" alt="Chat Home" /><br /><sub><b>Chat</b></sub></td>
-    <td align="center"><img src="docs/screenshots/settings.png" width="200" alt="Settings Overview" /><br /><sub><b>Settings & Models</b></sub></td>
-    <td align="center"><img src="docs/screenshots/extensions.png" width="200" alt="Extensions & Workspaces" /><br /><sub><b>Skills & Workspaces</b></sub></td>
-    <td align="center"><img src="docs/screenshots/tools.png" width="200" alt="Tools & Budgets" /><br /><sub><b>Tools & Guardrails</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/chat.png" width="200" alt="Chat & Repo Audit" /><br /><sub><b>Chat & Repo Audit</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/chat-approval.png" width="200" alt="Approval Flow" /><br /><sub><b>Approval Flow</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/chat-multistep.png" width="200" alt="Multi-Step & Diff" /><br /><sub><b>Multi-Step & Diff</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/ssh-remote.png" width="200" alt="SSH Remote Exec" /><br /><sub><b>SSH Remote Exec</b></sub></td>
   </tr>
 </table>
 
@@ -53,15 +53,14 @@ Bring your own LLM provider (OpenAI-compatible or on-device): **conversations an
 | 🎨 **9 App Icon Presets** | Geometric (default), Deep Sea, Crystal, Chat, Star, Terminal, Yao, RikkaHub, and Classic — synced across notifications, loading states, and floating bubble; switchable in Settings or via `update_app_icon` |
 | 🔐 **Three-Layer Security** | ① Per-assistant toggles (all OFF by default) ② Per-call approval for mutating actions ③ HARDLINE unconditional block on dangerous commands |
 
-### 💬 Tool Calls in Action
+### 🌙 Dark Workbench & Guardrails
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/chat-approval.png" width="200" alt="Approval flow" /><br /><sub><b>Approval Flow</b></sub></td>
-    <td align="center"><img src="docs/screenshots/chat-multistep.png" width="200" alt="Multi-step task" /><br /><sub><b>Multi-Step Task</b></sub></td>
-    <td align="center"><img src="docs/screenshots/chat-failed.png" width="200" alt="Failure handling" /><br /><sub><b>Failure Handling</b></sub></td>
-    <td align="center"><img src="docs/screenshots/chat-background.png" width="200" alt="Background task" /><br /><sub><b>Background Task</b></sub></td>
-    <td align="center"><img src="docs/screenshots/workspace-terminal.png" width="200" alt="Workspace terminal" /><br /><sub><b>Workspace Terminal</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/ssh-hosts.png" width="200" alt="SSH Hosts" /><br /><sub><b>SSH Hosts</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/tools.png" width="200" alt="Tools & Budgets" /><br /><sub><b>Tools & Budgets</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/extensions.png" width="200" alt="Skills & Workspaces" /><br /><sub><b>Skills & Workspaces</b></sub></td>
+    <td align="center" valign="top" width="25%"><img src="docs/screenshots/settings.png" width="200" alt="Settings Overview" /><br /><sub><b>Settings Overview</b></sub></td>
   </tr>
 </table>
 
