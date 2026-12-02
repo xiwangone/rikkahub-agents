@@ -89,6 +89,18 @@ jobs:
           key: webui-${{ hashFiles('web-ui/pnpm-lock.yaml', 'web-ui/package.json') }}
           restore-keys: webui-
 
+      # Robolectric 跑测试时会现场从 Maven Central 下载 android-all jar（几十 MB）。
+      # runner 网络抖动会让整批 classMethod 初始化失败（MavenArtifactFetcher IOException），
+      # 表面上是多个测试同时失败，实际是一个依赖未下载完成。缓存住：同版本只下第一次。
+      - name: 缓存 Robolectric android-all（避免运行时依赖下载失败）
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+          save-always: true
+
       - name: 单元测试（实际执行 16 个模块，不替代 Android 验收）
         run: |
           chmod +x gradlew
