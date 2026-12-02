@@ -98,6 +98,20 @@ class AppIconToolTest {
     private fun parseToolText(parts: List<UIMessagePart>) =
         Json.parseToJsonElement((parts.first() as UIMessagePart.Text).text).jsonObject
 
+    /**
+     * 解析 launcher alias 的真实组件名。
+     *
+     * alias 在 merged manifest 里带模块 namespace，与运行期 applicationId 不同，
+     * 直接用 "$pkg.MainActivityXxx" 拼会指向不存在的组件（状态恒为 DEFAULT）。
+     */
+    private fun aliasComponent(pm: PackageManager, pkg: String, suffix: String): ComponentName {
+        val declared = pm.getPackageInfo(
+            pkg,
+            PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS,
+        ).activities.orEmpty().map { it.name }.first { it.endsWith(".$suffix") }
+        return ComponentName(pkg, declared)
+    }
+
     @Test
     fun `list returns all 9 presets with yao_diamond active initially`() {
         val tool = updateAppIconTool(context, settingsStore)
@@ -139,11 +153,11 @@ class AppIconToolTest {
         val pkg = context.packageName
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg.MainActivityYaoAura")),
+            pm.getComponentEnabledSetting(aliasComponent(pm, pkg, "MainActivityYaoAura")),
         )
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg.MainActivityYaoDiamond")),
+            pm.getComponentEnabledSetting(aliasComponent(pm, pkg, "MainActivityYaoDiamond")),
         )
     }
 

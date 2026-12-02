@@ -37,6 +37,8 @@ class ToolErrorsEnvelopeGuardTest {
         "SubAgentTools.kt" to 1,
         // 历史记录：workflow history 条目的 error 字段
         "WorkflowTools.kt" to 2,
+        // QaBridge 的 content:// RPC 响应格式 {ok,error,hint}，非 AI 工具返回
+        "QaBridgeProvider.kt" to 1,
     )
 
     @Test fun `no ad-hoc put("error") outside ToolErrors`() {
