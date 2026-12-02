@@ -144,4 +144,26 @@ class WorkspaceEnvParamTest {
         assertNull(error)
         assertEquals(mapOf("GH" to "GITHUB_TOKEN"), map)
     }
+
+    // ---------- 远端后台任务脱敏名单（名=引用，只有名字，不含值） ----------
+
+    @Test
+    fun `secret key list carries env names and refs but never values`() {
+        val secrets = listOf(
+            me.rerere.rikkahub.data.ai.tools.inject.InjectedSecret("API_TOKEN", "GITHUB_TOKEN", "ghp_value_1234"),
+            me.rerere.rikkahub.data.ai.tools.inject.InjectedSecret("S3_KEY", "MY_S3.access_key_id", "AKIA_value_5678"),
+            me.rerere.rikkahub.data.ai.tools.inject.InjectedSecret("API_TOKEN", "OTHER", "dup_value_0000"),
+        )
+        val out = envWithSecretKeyNames(mapOf("NODE_ENV" to "production"), secrets)
+        assertEquals("production", out["NODE_ENV"])
+        val keys = out[REMOTE_SECRET_KEYS_VAR]
+        assertEquals("API_TOKEN=GITHUB_TOKEN,S3_KEY=MY_S3.access_key_id", keys)
+        assertTrue(listOf("ghp_value_1234", "AKIA_value_5678", "dup_value_0000").none { keys!!.contains(it) })
+    }
+
+    @Test
+    fun `secret key list is omitted when nothing was injected`() {
+        val env = mapOf("NODE_ENV" to "production")
+        assertEquals(env, envWithSecretKeyNames(env, emptyList()))
+    }
 }

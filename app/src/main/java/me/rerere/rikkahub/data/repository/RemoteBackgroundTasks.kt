@@ -1,11 +1,15 @@
 package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.CancellationException
+import me.rerere.rikkahub.data.ai.tools.inject.INJECTED_FIELD_MIN_LEN
+import me.rerere.rikkahub.data.ai.tools.inject.INJECTED_SECRET_MIN_LEN
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.preferences.RemoteBackgroundTaskStore
 import me.rerere.workspace.BackgroundStatus
+import me.rerere.workspace.WorkspaceBackend
 import me.rerere.workspace.ssh.REMOTE_BG_MAX_RUNNING
 import me.rerere.workspace.ssh.RemoteBackgroundTask
+import me.rerere.workspace.ssh.buildEvictCleanupCommand
 import me.rerere.workspace.ssh.buildKillCommand
 import me.rerere.workspace.ssh.buildLaunchCommand
 import me.rerere.workspace.ssh.buildStatusCommand
@@ -41,14 +45,14 @@ class RemoteBackgroundTasks(
 ) {
 
     suspend fun start(
-        backend: SshWorkspaceBackend,
+        backend: WorkspaceBackend,
         workspaceId: String,
         command: String,
         cwd: String,
         env: Map<String, String>,
     ): BackgroundStatus {
         require(command.isNotBlank()) { "Command is required" }
-        require(!backend.isWindows) {
+        require(backend !is SshWorkspaceBackend || !backend.isWindows) {
             "Background tasks are not supported for Windows remote workspaces yet: $workspaceId"
         }
         // 运行中上限：先探活一次（顺带拿到最新列表），超了直接拒；与本地同口径，
@@ -62,7 +66,16 @@ class RemoteBackgroundTasks(
         }
         val taskId = "rbg_" + UUID.randomUUID().toString().replace("-", "").take(8)
         val dir = remoteBgTaskDir(backend.layout.workspaceDir, taskId)
-        val launchCommand = buildLaunchCommand(dir, "$dir/pid", "$dir/exit", "$dir/log", command)
+        // 日志过滤器的最短替换长度与 App 侧掩码同口径（两处常量分属两个模块，这里显式传入防漂移）。
+        val launchCommand = buildLaunchCommand(
+            taskDir = dir,
+            pidPath = "$dir/pid",
+            exitPath = "$dir/exit",
+            logPath = "$dir/log",
+            command = command,
+            secretMinLen = INJECTED_SECRET_MIN_LEN,
+            fieldMinLen = INJECTED_FIELD_MIN_LEN,
+        )
         val launched = backend.executeCommand(launchCommand, cwd, REMOTE_BG_LAUNCH_TIMEOUT_MS, null, env)
         val pid = parseLaunchedPid(launched.stdout)
             ?: throw IllegalStateException(
@@ -97,7 +110,7 @@ class RemoteBackgroundTasks(
     }
 
     suspend fun status(
-        backend: SshWorkspaceBackend,
+        backend: WorkspaceBackend,
         workspaceId: String,
         taskId: String,
     ): BackgroundStatus? {
@@ -105,7 +118,7 @@ class RemoteBackgroundTasks(
         return toStatus(record, probe(backend, listOf(record))[record.id])
     }
 
-    suspend fun list(backend: SshWorkspaceBackend, workspaceId: String): List<BackgroundStatus> {
+    suspend fun list(backend: WorkspaceBackend, workspaceId: String): List<BackgroundStatus> {
         val records = store.listForWorkspace(workspaceId)
         if (records.isEmpty()) return emptyList()
         val probes = probe(backend, records)
@@ -115,7 +128,28 @@ class RemoteBackgroundTasks(
         val kept = evictOldestExited(records, runningIds)
         if (kept.size != records.size) {
             val keptIds = kept.map { it.id }.toSet()
-            records.filter { it.id !in keptIds }.forEach { store.remove(workspaceId, it.id) }
+            val evicted = records.filter { it.id !in keptIds }
+            evicted.forEach { store.remove(workspaceId, it.id) }
+            // 淘汰记录的远端任务目录一并清掉（kill 已清过的不重复删；目录可能已被
+            // 外部清掉，rm -rf 幂等）。best-effort：失败只记 w，绝不阻断 list() 返回。
+            runCatching {
+                val cleanup = buildEvictCleanupCommand(
+                    evicted.map { remoteBgTaskDir(backend.layout.workspaceDir, it.id) },
+                )
+                val result = backend.executeCommand(cleanup, "", REMOTE_BG_KILL_TIMEOUT_MS, null)
+                if (result.timedOut) {
+                    AppLog.w(
+                        "RemoteBackgroundTasks",
+                        "eviction cleanup timed out on $workspaceId: ${evicted.map { it.id }}",
+                    )
+                }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                AppLog.w(
+                    "RemoteBackgroundTasks",
+                    "eviction cleanup failed on $workspaceId: ${it.message}",
+                )
+            }
             return statuses.filter { it.id in keptIds }
         }
         return statuses
@@ -126,7 +160,7 @@ class RemoteBackgroundTasks(
      * exec 本身抛错（SSH 断了）时记录同样保留——与本地 kill 同口径：杀的过程中
      * 抛异常时记录仍在，不会留下无句柄的孤儿进程。
      */
-    suspend fun kill(backend: SshWorkspaceBackend, workspaceId: String, taskId: String): Boolean {
+    suspend fun kill(backend: WorkspaceBackend, workspaceId: String, taskId: String): Boolean {
         val record = store.get(workspaceId, taskId) ?: return false
         val dir = remoteBgTaskDir(backend.layout.workspaceDir, taskId)
         val killed = backend.executeCommand(
@@ -145,7 +179,7 @@ class RemoteBackgroundTasks(
      * 残留在远端宿主上，记录没了就再也查不到——删工作区是用户主动行为，
      * 这里只留痕，不阻断删除）。
      */
-    suspend fun killAllForWorkspace(backend: SshWorkspaceBackend, workspaceId: String) {
+    suspend fun killAllForWorkspace(backend: WorkspaceBackend, workspaceId: String) {
         for (record in store.listForWorkspace(workspaceId)) {
             runCatching { kill(backend, workspaceId, record.id) }.onFailure {
                 if (it is CancellationException) throw it
@@ -163,7 +197,7 @@ class RemoteBackgroundTasks(
     }
 
     private fun probe(
-        backend: SshWorkspaceBackend,
+        backend: WorkspaceBackend,
         records: List<RemoteBackgroundTask>,
     ): Map<String, RemoteTaskProbe> {
         if (records.isEmpty()) return emptyMap()

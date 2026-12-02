@@ -53,12 +53,86 @@ private fun String.bgShellQuote(): String =
     "'" + replace("'", "'\"'\"'") + "'"
 
 /**
- * 启动命令（一次 exec 内完成）：建任务目录 → detached 起进程 → 等 pidfile 落盘
- * （最多 2 秒）→ 打印 pid。标准输出最后一行即 pid；拿不到 pid 时输出为空。
+ * 远端日志过滤器读的环境变量：逗号分隔的 `环境变量名=引用名` 列表（只有名字，不含值）。
+ * App 侧由 WorkspaceToolsHelpers.envWithSecretKeyNames 拼进 env；过滤器在远端进程内
+ * 按名字从 ENVIRON 取值替换，值本身从不经过命令行或日志。
+ */
+const val REMOTE_SECRET_KEYS_VAR = "RIKKA_SECRET_KEYS"
+
+/** 与 App 侧 INJECTED_SECRET_MIN_LEN / INJECTED_FIELD_MIN_LEN 同口径的默认值。 */
+const val REMOTE_BG_SECRET_MIN_LEN = 4
+const val REMOTE_BG_FIELD_MIN_LEN = 8
+
+/**
+ * 日志过滤器（POSIX awk，busybox / mawk / gawk / BSD awk 均可）：
+ * - 读 [REMOTE_SECRET_KEYS_VAR]，按名字从 ENVIRON 取值，替换成 `[masked:$$引用名]`
+ *   （与 App 侧 injectedSecretPlaceholder 同形）；
+ * - 同时替换原值与去首尾空白后的值；多行值（如私钥）再按行逐行替换；
+ * - 主值短于 MIN、`名字.字段` 短于 FMIN 的不替换（与 App 侧同口径，防误伤）；
+ * - 长值优先，避免短值先吃掉长值的一部分；
+ * - 每行 fflush，状态查询 tail 时不被 awk 的块缓冲拖住。
+ * 替换用 index/substr 做字面匹配，不走正则（值里的 `.` `*` 等不会被当元字符）。
+ */
+internal const val REMOTE_BG_MASK_AWK = """
+function trim(s) { sub(/^[ \t\r\n]+/, "", s); sub(/[ \t\r\n]+$/, "", s); return s }
+function add(v, p, min,    i) {
+  if (length(v) < min) return
+  for (i = 1; i <= n; i++) if (vals[i] == v) return
+  n++; vals[n] = v; phs[n] = p
+}
+function repl(s, v, p,    out, i) {
+  out = ""
+  while ((i = index(s, v)) > 0) { out = out substr(s, 1, i - 1) p; s = substr(s, i + length(v)) }
+  return out s
+}
+BEGIN {
+  n = 0
+  m = split(ENVIRON["RIKKA_SECRET_KEYS"], ents, ",")
+  for (i = 1; i <= m; i++) {
+    e = ents[i]; eq = index(e, "=")
+    if (eq > 0) { name = substr(e, 1, eq - 1); ref = substr(e, eq + 1) } else { name = e; ref = e }
+    if (name == "" || !(name in ENVIRON)) continue
+    v = ENVIRON[name]
+    min = (index(ref, ".") > 0) ? FMIN : MIN
+    ph = "[masked:$$" ref "]"
+    add(v, ph, min); add(trim(v), ph, min)
+    if (index(v, "\n") > 0) { k = split(v, ls, "\n"); for (j = 1; j <= k; j++) add(trim(ls[j]), ph, min) }
+  }
+  for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (length(vals[j]) > length(vals[i])) {
+    t = vals[i]; vals[i] = vals[j]; vals[j] = t; t = phs[i]; phs[i] = phs[j]; phs[j] = t
+  }
+}
+{ line = $0; for (i = 1; i <= n; i++) line = repl(line, vals[i], phs[i]); print line; fflush() }
+"""
+
+/**
+ * 启动命令（一次 exec 内完成）：预检 awk → 建任务目录 → 预建 0600 空日志 →
+ * detached 起进程 → 等 pidfile 落盘（最多 2 秒）→ 打印 pid。标准输出最后一行
+ * 即 pid；拿不到 pid 时输出为空。
  *
- * 内层 `sh -c` 不 exec：它先把自己的 pid 写进 pidfile，再跑用户命令、跑完把
- * `$?` 写进 exitfile——于是 pidfile 的 pid 在命令整个生命周期内都有效，
- * `kill -0` 探活与按组杀都以它为准；退出码也不会因进程被回收而丢失。
+ * 内层 `sh -c` 不 exec：它先把自己的 pid 写进 pidfile，再以管道跑
+ * `{ 用户命令; 写退出码; } 2>&1 | awk 过滤器 >> log`——
+ * - pidfile 的 pid 是 setsid 起的会话组长，命令与 awk 都在这个组里，按组杀一起收；
+ *   内层 shell 等管道结束才退出，`kill -0` 探活在命令整个生命周期内有效；
+ * - 退出码在管道左侧写，记的是用户命令的 `$?`，不是 awk 的；用户命令单独包一层
+ *   子 shell，命令里的 `exit N` 只退出子 shell，退出码照样落盘；
+ * - 用户命令前后用换行而非 `;` 衔接，命令以 `&` 结尾时不会拼出 `&;` 语法错误；
+ * - 日志在写盘前已按注入值脱敏（见 [REMOTE_BG_MASK_AWK]），文件本身是干净的；
+ *   过滤器每行 fflush，mawk 时再加 `-W interactive`（行缓冲读、无缓冲写），
+ *   长任务的日志在运行中就能 tail 到，被杀时缓冲里的行也不丢；
+ * - 脱离作业的 stdout/stderr 追加进同一份日志（`>> log`），内层 shell 自身的
+ *   报错（如用户命令语法错误）也在里面；重定向到日志文件不占 SSH 通道，
+ *   启动 exec 不会被后台任务拖住。日志用追加写，避免与过滤器的截断竞态。
+ *
+ * 脱敏失败绝不静默：awk 不存在时直接退出 1，在启动 stdout 上留
+ * `BG_LAUNCH=AWK_MISSING`（stderr 同一份），不启动、不写明文日志；awk 存在但
+ * 过滤器跑不起来时同理留 `BG_LAUNCH=AWK_FILTER_FAILED`。调用方
+ * `parseLaunchedPid` 认不出标记行即当启动失败。两道预检都在 `mkdir` 之前，
+ * awk 缺失时连任务目录都不建。
+ *
+ * 日志文件预建 0600：`(umask 077; : > log)` 只影响本次建文件，绝不在启动命令
+ * 里裸写 `umask 077`（会改掉用户命令自己创建文件的权限）；之后的 `>> log`
+ * 追加复用已存在文件，不改 mode。0600 只防同机其他用户，root 与同 UID 仍能读。
  */
 fun buildLaunchCommand(
     taskDir: String,
@@ -66,11 +140,24 @@ fun buildLaunchCommand(
     exitPath: String,
     logPath: String,
     command: String,
+    secretMinLen: Int = REMOTE_BG_SECRET_MIN_LEN,
+    fieldMinLen: Int = REMOTE_BG_FIELD_MIN_LEN,
 ): String {
-    val inner = "echo \$\$ > ${pidPath.bgShellQuote()}; $command; echo \$? > ${exitPath.bgShellQuote()}"
-    return "mkdir -p -- ${taskDir.bgShellQuote()} && " +
+    val filter = "awk \"\$@\" -v MIN=$secretMinLen -v FMIN=$fieldMinLen ${REMOTE_BG_MASK_AWK.bgShellQuote()}"
+    // mawk（Debian/Ubuntu 的默认 awk）读管道时要攒满整块缓冲才处理，fflush 管不到输入侧：
+    // 命令输出慢时日志会长时间空着、被杀时缓冲里的行直接丢。只对 mawk 加 -W interactive
+    // （行缓冲读、无缓冲写）；gawk / busybox / BSD awk 读管道本就按到达即处理，且不认这个选项。
+    val awkOpts = "case \"\$(awk -W version 2>&1)\" in *mawk*) set -- -W interactive ;; *) set -- ;; esac\n"
+    val inner = "echo \$\$ > ${pidPath.bgShellQuote()}\n" + awkOpts +
+        "{ (\n$command\n); echo \$? > ${exitPath.bgShellQuote()}; } 2>&1 | $filter >> ${logPath.bgShellQuote()}"
+    return "command -v awk >/dev/null 2>&1 || " +
+        "{ echo 'BG_LAUNCH=AWK_MISSING'; echo 'BG_LAUNCH=AWK_MISSING' >&2; exit 1; } && " +
+        "printf '' | $filter >/dev/null 2>&1 || " +
+        "{ echo 'BG_LAUNCH=AWK_FILTER_FAILED'; echo 'BG_LAUNCH=AWK_FILTER_FAILED' >&2; exit 1; } && " +
+        "mkdir -p -- ${taskDir.bgShellQuote()} && " +
+        "(umask 077; : > ${logPath.bgShellQuote()}) && " +
         "DETACH=nohup; command -v setsid >/dev/null 2>&1 && DETACH='setsid nohup'; " +
-        "\$DETACH sh -c ${inner.bgShellQuote()} > ${logPath.bgShellQuote()} 2>&1 </dev/null & " +
+        "\$DETACH sh -c ${inner.bgShellQuote()} >> ${logPath.bgShellQuote()} 2>&1 </dev/null & " +
         "for i in 1 2 3 4 5 6 7 8 9 10; do [ -s ${pidPath.bgShellQuote()} ] && break; sleep 0.2; done; " +
         "cat ${pidPath.bgShellQuote()}"
 }
@@ -202,6 +289,26 @@ fun buildKillCommand(pid: Int, taskDir: String?): String {
 /** 杀进程输出解析：只认 `BG_KILL=OK`。 */
 fun parseKillOutput(stdout: String): Boolean =
     stdout.lineSequence().any { it.trim() == "BG_KILL=OK" }
+
+/**
+ * 淘汰清理命令：删一批已淘汰任务的远端目录。`rm -rf` 幂等——目录已被 kill 或
+ * 外部清掉时也不报错；路径单引号转义，与 [buildKillCommand] 同口径。
+ * 只删 [REMOTE_BG_DIR_NAME] 下的单段 id 目录（脏记录的 id 含 `/` 或 `..` 时
+ * 绝不能把 `rm -rf` 指到别处）；没有可删的目录时返回 `true`（调用方直接执行，
+ * 不用再分有没有清理命令两条路）。
+ * 调用方 best-effort 执行，失败只记日志、不阻断 list() 返回。
+ */
+fun buildEvictCleanupCommand(taskDirs: List<String>): String {
+    val safe = taskDirs.filter { dir ->
+        val marker = "/$REMOTE_BG_DIR_NAME/"
+        val idx = dir.indexOf(marker)
+        idx >= 0 && dir.substring(idx + marker.length).let {
+            it.isNotEmpty() && '/' !in it && it != ".." && it != "."
+        }
+    }.distinct()
+    if (safe.isEmpty()) return "true"
+    return "rm -rf -- " + safe.joinToString(" ") { it.bgShellQuote() }
+}
 
 /**
  * 记录淘汰（纯函数，与本地 WorkspaceBackgroundProcesses.evictOldestExited 同口径）：
