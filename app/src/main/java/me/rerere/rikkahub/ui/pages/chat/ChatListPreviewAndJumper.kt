@@ -285,12 +285,13 @@ internal fun ChatSuggestionsRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items(conversation.chatSuggestions) { suggestion ->
             Box(
+                contentAlignment = Alignment.Center,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)

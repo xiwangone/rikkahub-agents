@@ -352,6 +352,8 @@ private fun ChatListNormal(
             }
         }
 
+        val captureProgress = LocalScrollCaptureInProgress.current
+
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -543,6 +545,16 @@ private fun ChatListNormal(
                     }
                 }
 
+                if (conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
+                    item(key = "chat_suggestions") {
+                        ChatSuggestionsRow(
+                            conversation = conversation,
+                            onClickSuggestion = onClickSuggestion,
+                            modifier = Modifier.widthIn(max = chatListMaxContentWidth),
+                        )
+                    }
+                }
+
                 // 为了能正确滚动到这
                 item(ScrollBottomKey) {
                     Spacer(
@@ -665,8 +677,6 @@ private fun ChatListNormal(
                         .map { it.currentMessage },
             )
 
-            val captureProgress = LocalScrollCaptureInProgress.current
-
             // 消息快速跳转
             MessageJumper(
                 show =
@@ -676,15 +686,6 @@ private fun ChatListNormal(
                 scope = scope,
                 state = state,
             )
-
-            // Suggestion
-            if (conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
-                ChatSuggestionsRow(
-                    conversation = conversation,
-                    onClickSuggestion = onClickSuggestion,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
         }
     }
 }

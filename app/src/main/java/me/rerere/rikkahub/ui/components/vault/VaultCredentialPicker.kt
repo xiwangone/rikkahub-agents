@@ -37,7 +37,6 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Search01
-import me.rerere.rikkahub.data.vault.SshKeyGenerator
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.ui.components.ui.CappedLazyColumn
