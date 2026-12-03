@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
@@ -51,6 +52,8 @@ internal fun GlobalAgentsMdDialog(
     onSaved: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    // 资源查询走 LocalResources: 配置/语言变化后仍取当前值 (LocalContext 快照可能过期)
+    val resources = LocalResources.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val file = remember(ctx) { globalAgentsMdFile(ctx) }
@@ -94,7 +97,7 @@ internal fun GlobalAgentsMdDialog(
                 .onFailure {
                     if (it is CancellationException) throw it
                     toaster.show(
-                        ctx.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                        resources.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
                         type = ToastType.Error,
                     )
                 }
@@ -110,7 +113,7 @@ internal fun GlobalAgentsMdDialog(
             }.onFailure {
                 if (it is CancellationException) throw it
                 toaster.show(
-                    ctx.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                    resources.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
                     type = ToastType.Error,
                 )
             }
@@ -216,7 +219,7 @@ internal fun GlobalAgentsMdDialog(
                                 .onFailure {
                                     if (it is CancellationException) throw it
                                     toaster.show(
-                                        ctx.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                                        resources.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
                                         type = ToastType.Error,
                                     )
                                 }
