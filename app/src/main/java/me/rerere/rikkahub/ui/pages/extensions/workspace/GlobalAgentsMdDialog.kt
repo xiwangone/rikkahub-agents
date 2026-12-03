@@ -17,18 +17,22 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.dokar.sonner.ToastType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalToaster
 import java.io.File
@@ -48,32 +52,52 @@ internal fun GlobalAgentsMdDialog(
 ) {
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
     val file = remember(ctx) { globalAgentsMdFile(ctx) }
     var draft by remember(file) { mutableStateOf("") }
     // 读盘是异步的: 加载完成前用户可能已经开始编辑或导入, 不能用旧内容盖掉
     var touched by remember(file) { mutableStateOf(false) }
+    // 读取失败时不能把空内容当成"文件本来就是空的": 用户点确认会把原文件删掉/覆盖。
+    // 这里单独标记，界面提示并暂停保存，直到用户重新加载或改用导入。
+    var loadFailed by remember(file) { mutableStateOf(false) }
     LaunchedEffect(file) {
         val loaded =
             withContext(Dispatchers.IO) {
-                runCatching { if (file.isFile) file.readText() else "" }.getOrDefault("")
+                runCatching { if (file.isFile) file.readText() else "" }
             }
-        if (!touched) draft = loaded
+        loaded
+            .onSuccess { if (!touched) draft = it }
+            .onFailure {
+                if (it is CancellationException) throw it
+                loadFailed = true
+            }
     }
     val byteCount = remember(draft) { draft.toByteArray(Charsets.UTF_8).size }
     val overLimit = byteCount > MAX_GLOBAL_AGENTS_BYTES
 
     val savedMsg = stringResource(R.string.workspace_global_agents_saved)
     val tooLargeMsg = stringResource(R.string.workspace_global_agents_too_large)
+    val loadFailedMsg = stringResource(R.string.workspace_global_agents_load_failed)
 
     val importLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             runCatching {
                 ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-            }.getOrNull()?.let { imported ->
-                draft = imported
-                touched = true
+                    ?: error("empty stream")
             }
+                .onSuccess { imported ->
+                    draft = imported
+                    touched = true
+                    loadFailed = false
+                }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    toaster.show(
+                        ctx.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                        type = ToastType.Error,
+                    )
+                }
         }
 
     val exportLauncher =
@@ -82,7 +106,13 @@ internal fun GlobalAgentsMdDialog(
             runCatching {
                 ctx.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(draft.toByteArray(Charsets.UTF_8))
-                }
+                } ?: error("empty stream")
+            }.onFailure {
+                if (it is CancellationException) throw it
+                toaster.show(
+                    ctx.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                    type = ToastType.Error,
+                )
             }
         }
 
@@ -102,6 +132,13 @@ internal fun GlobalAgentsMdDialog(
                     text = stringResource(R.string.workspace_global_agents_hint),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (loadFailed) {
+                    Text(
+                        text = loadFailedMsg,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -152,16 +189,38 @@ internal fun GlobalAgentsMdDialog(
                             toaster.show(tooLargeMsg)
                             return@TextButton
                         }
-                        runCatching {
-                            if (draft.isBlank()) {
-                                if (file.exists()) file.delete()
-                            } else {
-                                file.writeText(draft)
-                            }
+                        // 原文件没读出来且用户没动过内容：此时 blank 不代表"清空"，
+                        // 直接保存会把原文件删掉（blank 分支），所以阻断并提示。
+                        if (loadFailed && !touched) {
+                            toaster.show(loadFailedMsg, type = ToastType.Error)
+                            return@TextButton
                         }
-                        toaster.show(savedMsg)
-                        onSaved()
-                        onDismiss()
+                        val text = draft
+                        scope.launch {
+                            val result =
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        if (text.isBlank()) {
+                                            if (file.exists()) file.delete()
+                                        } else {
+                                            file.writeText(text)
+                                        }
+                                    }
+                                }
+                            result
+                                .onSuccess {
+                                    toaster.show(savedMsg, type = ToastType.Success)
+                                    onSaved()
+                                    onDismiss()
+                                }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    toaster.show(
+                                        ctx.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                                        type = ToastType.Error,
+                                    )
+                                }
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.confirm))

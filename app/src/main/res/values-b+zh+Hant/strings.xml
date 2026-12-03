@@ -2547,6 +2547,8 @@
     <string name="backup_page_backup_success_partial_credentials">備份成功，但有 %1$d 筆憑證在本機無法解密，未寫入備份包。</string>
     <string name="backup_page_database_only_hint">只勾資料庫時，憑證庫/SSH 金鑰仍是本機密文，換機無法還原；請勾選按域項目或使用遷移包。</string>
     <string name="backup_page_logical_apply_failed">部分遷移資料寫回失敗，將在下次啟動重試；詳情請見日誌。</string>
+
+    <string name="backup_page_logical_apply_undecryptable">遷移資料無法解密（應用程式金鑰庫已變更）。檔案已保留而未丟棄，請重新匯入一次備份。</string>
     <string name="backup_page_advanced_options">高階選項</string>
     <string name="backup_page_advanced_options_hint">可選項目：大檔案類別與按域項目（提供商、憑證庫、SSH 主機、排程任務），預設不勾。按域項目需開啟備份加密。</string>
     <string name="backup_page_select_config">配置</string>
@@ -4751,6 +4753,10 @@
     <string name="workspace_global_agents_export">匯出</string>
     <string name="workspace_global_agents_saved">已儲存全域 AGENTS.md</string>
     <string name="workspace_global_agents_too_large">內容超過 64 KB 上限，請精簡後再儲存。</string>
+
+    <string name="workspace_global_agents_load_failed">讀取 AGENTS.md 失敗。為避免覆蓋或誤刪原檔，已暫停儲存；請重試或改用匯入。</string>
+
+    <string name="workspace_global_agents_io_failed">檔案操作失敗：%1$s</string>
     <string name="workspace_detail_agents_remote_note">遠端工作區僅讀取全域 AGENTS.md（忽略遠端主機同名檔案）。</string>
     <string name="workspace_detail_agents_local_note">同時合併全域 AGENTS.md 與工作區內 /workspace/AGENTS.md。</string>
 

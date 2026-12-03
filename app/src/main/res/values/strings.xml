@@ -298,6 +298,8 @@
   <string name="backup_page_backup_success_partial_credentials">Backup succeeded, but %1$d credential(s) could not be decrypted on this device and were not included.</string>
   <string name="backup_page_database_only_hint">Database-only backups keep vault/SSH secrets encrypted with this device\'s key — they can\'t be restored on another device. Add the per-domain items or use a migration package.</string>
   <string name="backup_page_logical_apply_failed">Some migrated data could not be written back. It will be retried next launch; see logs for details.</string>
+
+  <string name="backup_page_logical_apply_undecryptable">Migrated data could not be decrypted (the app keystore has changed). The file was kept instead of discarded; please re-import the backup.</string>
   <string name="backup_page_advanced_options">Advanced options</string>
   <string name="backup_page_advanced_options_hint">Optional categories: large file groups and per-domain items (providers, vault, SSH hosts, scheduled jobs), off by default. Per-domain items require backup encryption.</string>
   <string name="backup_page_select_config">Profile</string>
@@ -4752,6 +4754,10 @@
     <string name="workspace_global_agents_export">Export</string>
     <string name="workspace_global_agents_saved">Global AGENTS.md saved</string>
     <string name="workspace_global_agents_too_large">Exceeds 64 KB limit; please shorten before saving.</string>
+
+    <string name="workspace_global_agents_load_failed">Failed to read AGENTS.md. Saving is paused to avoid overwriting or deleting the original file — retry or use Import.</string>
+
+    <string name="workspace_global_agents_io_failed">File operation failed: %1$s</string>
     <string name="workspace_detail_agents_remote_note">Remote workspace uses Global AGENTS.md only (remote host files ignored).</string>
     <string name="workspace_detail_agents_local_note">Merges Global AGENTS.md with /workspace/AGENTS.md.</string>
 

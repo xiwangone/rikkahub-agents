@@ -70,8 +70,8 @@ object PendingLogicalApply {
         AppLog.i(TAG, "stage: ${payloadEntries.size} section(s)")
     }
 
-    /** 启动写回结果：区分「没有待写回」与「写回失败（暂存仍在，下次重试）」。 */
-    enum class Outcome { NONE, APPLIED, FAILED }
+    /** 启动写回结果：区分「没有待写回」「写回失败（暂存仍在，下次重试）」与「解不开（已归档保留）」。 */
+    enum class Outcome { NONE, APPLIED, FAILED, UNDECRYPTABLE }
 
     /** Application 启动时调用（Room 已打开）：重新加密写回，成功后清理暂存。 */
     suspend fun applyPending(
@@ -89,9 +89,20 @@ object PendingLogicalApply {
                 .getOrNull()
                 ?.let { plain -> runCatching { json.decodeFromString<PendingLogicalPayload>(plain) }.getOrNull() }
         if (payload == null) {
-            AppLog.w(TAG, "applyPending: cannot decrypt staged payload (Keystore lost?); discarding")
-            dir.deleteRecursively()
-            return Outcome.FAILED
+            // 解不开不等于可以丢：暂存是逻辑域恢复的唯一副本。改名归档保留（不删），
+            // 并单独返回 UNDECRYPTABLE，让上层提示"已保留，请重新导入"，
+            // 而不是弹"下次启动重试"（那份文件已经没了，不可能再重试）。
+            val archive = File(dir, "payload.undecryptable-${System.currentTimeMillis()}.enc")
+            val moved = runCatching { file.renameTo(archive) }.getOrDefault(false)
+            AppLog.w(
+                TAG,
+                if (moved) {
+                    "applyPending: cannot decrypt staged payload (Keystore lost?); kept at ${archive.name}"
+                } else {
+                    "applyPending: cannot decrypt staged payload (Keystore lost?); kept at ${file.name}"
+                },
+            )
+            return Outcome.UNDECRYPTABLE
         }
         val result =
             runCatching {

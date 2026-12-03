@@ -2381,6 +2381,8 @@
   <string name="backup_page_backup_success_partial_credentials">Резервная копия создана, но %1$d учётных данных не удалось расшифровать на этом устройстве, и они не попали в архив.</string>
   <string name="backup_page_database_only_hint">Копия только с базой данных хранит секреты хранилища и SSH в зашифрованном этим устройством виде — на другом устройстве их не восстановить. Выберите элементы по доменам или используйте пакет миграции.</string>
   <string name="backup_page_logical_apply_failed">Часть перенесённых данных не удалось записать. Повторим при следующем запуске; подробности в логе.</string>
+
+  <string name="backup_page_logical_apply_undecryptable">Не удалось расшифровать перенесённые данные (хранилище ключей приложения изменилось). Файл сохранён, а не удалён — импортируйте резервную копию заново.</string>
   <string name="backup_page_advanced_options">Дополнительные параметры</string>
   <string name="backup_page_advanced_options_hint">Дополнительные категории: крупные группы файлов и элементы по доменам (провайдеры, хранилище, SSH-хосты, задачи). По умолчанию сняты; для элементов по доменам требуется шифрование.</string>
   <string name="backup_page_select_config">Профиль</string>
@@ -4750,6 +4752,10 @@
     <string name="workspace_global_agents_export">Экспорт</string>
     <string name="workspace_global_agents_saved">Глобальный AGENTS.md сохранён</string>
     <string name="workspace_global_agents_too_large">Превышен лимит 64 КБ; сократите текст перед сохранением.</string>
+
+    <string name="workspace_global_agents_load_failed">Не удалось прочитать AGENTS.md. Сохранение приостановлено, чтобы не перезаписать или не удалить исходный файл — повторите попытку или используйте импорт.</string>
+
+    <string name="workspace_global_agents_io_failed">Ошибка файловой операции: %1$s</string>
     <string name="workspace_detail_agents_remote_note">Удалённое пространство использует только глобальный AGENTS.md.</string>
     <string name="workspace_detail_agents_local_note">Объединяет глобальный AGENTS.md и /workspace/AGENTS.md.</string>
 

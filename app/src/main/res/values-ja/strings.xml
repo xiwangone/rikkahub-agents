@@ -2386,6 +2386,8 @@
   <string name="backup_page_backup_success_partial_credentials">バックアップは成功しましたが、%1$d 件の資格情報がこの端末で復号できず、アーカイブに含まれませんでした。</string>
   <string name="backup_page_database_only_hint">データベースのみのバックアップでは、資格情報ストア/SSH の秘密はこの端末の鍵で暗号化されたままで、別端末では復元できません。ドメイン別項目を選ぶか、移行パッケージを使用してください。</string>
   <string name="backup_page_logical_apply_failed">一部の移行データを書き戻せませんでした。次回起動時に再試行します。詳細はログを確認してください。</string>
+
+  <string name="backup_page_logical_apply_undecryptable">移行データを復号できませんでした（アプリのキーストアが変更されています）。ファイルは破棄せず保持しています。バックアップを再インポートしてください。</string>
   <string name="backup_page_advanced_options">詳細オプション</string>
   <string name="backup_page_advanced_options_hint">任意項目：大容量カテゴリとドメイン別項目（プロバイダー、資格情報ストア、SSH ホスト、ジョブ）。既定で未選択で、ドメイン別項目はバックアップ暗号化が必要です。</string>
   <string name="backup_page_select_config">構成</string>
@@ -4746,6 +4748,10 @@
     <string name="workspace_global_agents_export">エクスポート</string>
     <string name="workspace_global_agents_saved">グローバル AGENTS.md を保存しました</string>
     <string name="workspace_global_agents_too_large">64 KB 上限を超えています。短くしてから保存してください。</string>
+
+    <string name="workspace_global_agents_load_failed">AGENTS.md の読み込みに失敗しました。元ファイルの上書き・削除を避けるため保存を停止しました。再試行するかインポートを使用してください。</string>
+
+    <string name="workspace_global_agents_io_failed">ファイル操作に失敗しました: %1$s</string>
     <string name="workspace_detail_agents_remote_note">リモートワークスペースはグローバル AGENTS.md のみ使用します。</string>
     <string name="workspace_detail_agents_local_note">グローバル AGENTS.md と /workspace/AGENTS.md を統合します。</string>
 

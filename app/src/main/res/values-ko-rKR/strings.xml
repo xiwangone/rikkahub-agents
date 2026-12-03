@@ -2386,6 +2386,8 @@
   <string name="backup_page_backup_success_partial_credentials">백업은 완료되었지만 %1$d개의 자격 증명을 이 기기에서 복호화하지 못해 백업 파일에 포함되지 않았습니다.</string>
   <string name="backup_page_database_only_hint">데이터베이스만 백업하면 자격 증명 보관소/SSH 비밀은 이 기기 키로 암호화된 상태라 다른 기기에서 복원할 수 없습니다. 도메인별 항목을 선택하거나 마이그레이션 패키지를 사용하세요.</string>
   <string name="backup_page_logical_apply_failed">일부 마이그레이션 데이터를 기록하지 못했습니다. 다음 실행 시 다시 시도합니다. 자세한 내용은 로그를 확인하세요.</string>
+
+  <string name="backup_page_logical_apply_undecryptable">마이그레이션 데이터를 복호화하지 못했습니다(앱 키스토어가 변경됨). 파일을 삭제하지 않고 보관했습니다. 백업을 다시 가져오세요.</string>
   <string name="backup_page_advanced_options">고급 옵션</string>
   <string name="backup_page_advanced_options_hint">선택 항목: 대용량 범주 및 도메인별 항목(프로바이더, 자격 증명 보관소, SSH 호스트, 작업). 기본 미선택이며 도메인별 항목은 백업 암호화가 필요합니다.</string>
   <string name="backup_page_select_config">구성</string>
@@ -4746,6 +4748,10 @@
     <string name="workspace_global_agents_export">내보내기</string>
     <string name="workspace_global_agents_saved">전역 AGENTS.md가 저장되었습니다</string>
     <string name="workspace_global_agents_too_large">64 KB 제한을 초과했습니다. 줄인 후 저장하세요.</string>
+
+    <string name="workspace_global_agents_load_failed">AGENTS.md를 읽지 못했습니다. 원본 파일 덮어쓰기/삭제를 방지하기 위해 저장을 중단했습니다. 다시 시도하거나 가져오기를 사용하세요.</string>
+
+    <string name="workspace_global_agents_io_failed">파일 작업 실패: %1$s</string>
     <string name="workspace_detail_agents_remote_note">원격 작업 공간은 전역 AGENTS.md만 사용합니다.</string>
     <string name="workspace_detail_agents_local_note">전역 AGENTS.md와 /workspace/AGENTS.md를 함께 적용합니다.</string>
 

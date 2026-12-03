@@ -487,6 +487,16 @@ class RikkaHubApp : Application() {
                     get<me.rerere.rikkahub.service.CronJobScheduler>().scheduleAllEnabled()
                 }
                 // 写回失败时暂存仍在（下次启动重试），但要明确告知用户，不能静默
+                // 解不开的暂存已归档保留：必须单独告知，不能说"下次重试"
+                if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.UNDECRYPTABLE) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(
+                            this@RikkaHubApp,
+                            getString(me.rerere.rikkahub.R.string.backup_page_logical_apply_undecryptable),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
                 if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.FAILED) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         android.widget.Toast.makeText(

@@ -1900,6 +1900,8 @@
   <string name="backup_page_backup_success_partial_credentials">نجحت النسخة الاحتياطية، لكن %1$d من بيانات الاعتماد لم يمكن فكّها على هذا الجهاز ولم تُضمَّن في الحزمة.</string>
   <string name="backup_page_database_only_hint">النسخة التي تضم قاعدة البيانات فقط تُبقي أسرار المخزن وSSH مشفّرة بمفتاح هذا الجهاز — لا يمكن استعادتها على جهاز آخر. اختر العناصر حسب النطاق أو استخدم حزمة الترحيل.</string>
   <string name="backup_page_logical_apply_failed">تعذّر كتابة بعض بيانات الترحيل. ستُعاد المحاولة عند التشغيل التالي؛ راجع السجل للتفاصيل.</string>
+
+  <string name="backup_page_logical_apply_undecryptable">تعذّر فك تشفير البيانات المنقولة (تغيّر مخزن مفاتيح التطبيق). أُبقي الملف بدل حذفه — أعد استيراد النسخة الاحتياطية.</string>
   <string name="backup_page_advanced_options">خيارات متقدمة</string>
   <string name="backup_page_advanced_options_hint">فئات اختيارية: مجموعات الملفات الكبيرة وعناصر حسب النطاق (المزودون، المخزن، مضيفو SSH، المهام). غير محددة افتراضيًا، وتتطلب عناصر النطاق تشفير النسخة الاحتياطية.</string>
   <string name="backup_page_select_config">الإعداد</string>
@@ -4753,6 +4755,10 @@
     <string name="workspace_global_agents_export">تصدير</string>
     <string name="workspace_global_agents_saved">تم حفظ ملف AGENTS.md العام</string>
     <string name="workspace_global_agents_too_large">يتجاوز حد 64 كيلوبايت؛ يرجى الاختصار قبل الحفظ.</string>
+
+    <string name="workspace_global_agents_load_failed">تعذّرت قراءة AGENTS.md. أوقفنا الحفظ مؤقتًا لتجنّب استبدال الملف الأصلي أو حذفه — أعد المحاولة أو استخدم الاستيراد.</string>
+
+    <string name="workspace_global_agents_io_failed">فشل إجراء على الملف: %1$s</string>
     <string name="workspace_detail_agents_remote_note">مساحة العمل البعيدة تستخدم ملف AGENTS.md العام فقط.</string>
     <string name="workspace_detail_agents_local_note">يدمج ملف AGENTS.md العام مع /workspace/AGENTS.md.</string>
 
