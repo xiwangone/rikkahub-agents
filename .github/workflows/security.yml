@@ -23,11 +23,11 @@ on:
     - cron: '0 20 * * 0'
   workflow_dispatch:
 
-# 连续 push 时取消上一次未跑完的扫描，避免多个 40 分钟的 lint job 并行堆积；
-# group 带 event_name：每周定时跑不再与 push 跑同组、互相取消
+# 全量 lint 约 40 分钟：push 不取消在跑的扫描，否则连续推送会把上一次的验证中途掐掉，
+# 永远拿不到结论；PR 仍取消（迭代中只保留最新）。group 带 event_name：定时与 push 不互相取消
 concurrency:
   group: security-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -272,6 +272,18 @@ jobs:
       # 复用统一构建环境：JDK / Android SDK 均带多源回退
       - name: 准备构建环境
         uses: ./.github/actions/setup-build-env
+
+      # 依赖与 lint 中间产物缓存：首次之后的构建跳过下载与部分任务，缩短单次耗时
+      - name: 缓存 Gradle 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-lint-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-lint-
 
       # 基线（app/lint-baseline.xml）只登记既有问题：本作业只对「新增」问题报失败
       - name: Run lint
