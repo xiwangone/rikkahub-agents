@@ -84,17 +84,19 @@ class ModelCapabilityOverrides(
     /**
      * 导入本机表：**先校验可解析**（非法则整体拒绝、不落盘），再写入 App 私有目录并重载。
      *
-     * `models` 里有条目、却一条都没解析出来（如 `{"models":[{},{}]}`）也拒绝：
-     * 否则会把本机表写成一张空表，用户看到的是「导入成功」而覆盖全丢。
+     * `models` 槽位与实际解析出的条目数**逐一对账**：只要有一条非法（如
+     * `{"models":[{},{"match":"ok"}]}`）就整体拒绝，不静默丢弃——静默丢条目会把
+     * 用户的导入意图悄悄改写成残缺版本。整表非法（非 JSON / 结构不对）同样拒绝。
+     *
      * `{"models":[]}` 是明确的清空意图，接受（等价于 [clearLocal]）。
      *
-     * @return 是否导入成功；失败时调用方应提示用户检查 JSON 格式。
+     * @return 是否导入成功；失败时调用方应提示用户检查 JSON 格式与条目完整性。
      */
     fun importLocal(text: String): Boolean {
         val entries = parseOverrideTable(text, "import") ?: return false
         val slots = modelSlotCount(text) ?: 0
-        if (entries.isEmpty() && slots > 0) {
-            AppLog.w(TAG, "import local overrides rejected: 0 valid entries in $slots slots")
+        if (entries.size != slots) {
+            AppLog.w(TAG, "import local overrides rejected: ${slots - entries.size} invalid of $slots entries")
             return false
         }
         return runCatching {

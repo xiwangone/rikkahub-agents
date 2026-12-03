@@ -116,7 +116,13 @@ private class Votes {
         if ("image" in model.modalities.output) imageOutput += 1
         if (model.toolCall) tool += 1
         if (model.reasoning) reasoning += 1
-        model.limit?.context?.takeIf { it > 0 }?.let { contexts.merge(it, 1, Int::plus) }
+        // models.dev 上游把 "1M" 档位记作 1000000（十进制口径）；基线覆盖表里同批
+        // "1M" 型号用的是 1048576（2^20），两条链路对同一型号会给出不同的上下文值。
+        // 归一化放在解码咽喉（Votes.add）：上游同步刷新数据后口径仍然一致，
+        // 不必逐条手改数据文件。
+        model.limit?.context?.takeIf { it > 0 }
+            ?.let { if (it == 1_000_000) 1_048_576 else it }
+            ?.let { contexts.merge(it, 1, Int::plus) }
     }
 
     // 各家数据出错多是漏标能力，所以票数持平时算支持

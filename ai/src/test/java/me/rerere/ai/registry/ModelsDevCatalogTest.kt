@@ -136,9 +136,10 @@ class ModelsDevCatalogTest {
 
     @Test
     fun canonicalIdJoinsVotes() {
-        // openrouter 的记录 canonical 指向 claude-sonnet-4-5，两票的上下文长度持平时取较大值
-        assertEquals(1_000_000, catalog.find("claude-sonnet-4-5")!!.contextLength)
-        assertEquals(1_000_000, catalog.find("anthropic/claude-sonnet-4-5")!!.contextLength)
+        // openrouter 的记录 canonical 指向 claude-sonnet-4-5，两票的上下文长度持平时取较大值。
+        // 上游 1000000 解码时归一为 1048576（2^20，与基线覆盖表口径一致）
+        assertEquals(1_048_576, catalog.find("claude-sonnet-4-5")!!.contextLength)
+        assertEquals(1_048_576, catalog.find("anthropic/claude-sonnet-4-5")!!.contextLength)
     }
 
     @Test
@@ -167,7 +168,8 @@ class ModelsDevCatalogTest {
         val decoded = ModelsDevCatalog.decode(encoded.byteInputStream())
         assertEquals(catalog.size, decoded.size)
         assertEquals(visionInput, decoded.find("kimi-k3")!!.inputModalities)
-        assertEquals(1_000_000, decoded.find("claude-sonnet-4-5")!!.contextLength)
+        // 1000000 解码时归一为 1048576（与基线覆盖表口径一致）
+        assertEquals(1_048_576, decoded.find("claude-sonnet-4-5")!!.contextLength)
         assertEquals(visionInput, decoded.find("gemini-2.5-flash-image")!!.outputModalities)
     }
 
@@ -177,7 +179,7 @@ class ModelsDevCatalogTest {
             ModelRegistry.installCatalog(catalog)
             // models.dev 只补能力：本地 token 规则标记的图像能力不会被远端的 text-only 记录删掉。
             assertEquals(visionInput.toList(), ModelRegistry.MODEL_INPUT_MODALITIES.getData("o3-mini"))
-            assertEquals(1_000_000, ModelRegistry.MODEL_CONTEXT_LENGTH.getData("claude-sonnet-4-5"))
+            assertEquals(1_048_576, ModelRegistry.MODEL_CONTEXT_LENGTH.getData("claude-sonnet-4-5"))
             assertEquals(
                 listOf(Modality.TEXT, Modality.IMAGE),
                 ModelRegistry.MODEL_OUTPUT_MODALITIES.getData("gemini-2.5-flash-image")

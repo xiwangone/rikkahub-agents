@@ -346,6 +346,23 @@ class ModelCapabilityResolverTest {
     }
 
     @Test
+    fun importRejectsTableWithPartiallyInvalidEntries() {
+        // 槽位逐一对账：只要有一条非法就整体拒绝，不能静默丢一半——
+        // {"models":[{},{"match":"ok"}]} 若放行，写盘后只剩 1 条，用户导入意图被改写
+        assertTrue(
+            overrides.upsertLocal(
+                ModelCapabilityOverrides.Entry(match = "keep-me", contextLength = 4096),
+            ),
+        )
+        overrides.load()
+        val rejected = overrides.importLocal("""{"version":1,"models":[{},{"match":"ok"}]}""")
+        assertTrue(!rejected)
+        assertEquals(1, overrides.localEntryCount())
+        assertEquals("keep-me", overrides.localEntries().single().match)
+        assertEquals(4096, overrides.contextLength("keep-me"))
+    }
+
+    @Test
     fun importAcceptsExplicitEmptyTable() {
         // 显式空表是明确的“清空”意图，应当接受（等价于 clearLocal）。
         assertTrue(
