@@ -7,6 +7,8 @@ buildscript {
             "org.bouncycastle:bcpg-jdk18on:1.87",
             "org.bouncycastle:bcpkix-jdk18on:1.87",
             "org.bouncycastle:bcutil-jdk18on:1.87",
+            // 插件 classpath 带入的 guava 命中 GHSA-xxph-c9ww-hj94，同样强制到修复版
+            "com.google.guava:guava:33.7.2-jre",
         )
     }
 }
