@@ -149,7 +149,10 @@
     android:theme="@style/Theme.Rikkahub"
     android:usesCleartextTraffic="true"
     tools:targetApi="33">
-    <!-- 明文流量：端点由用户配置，多为可信网络上的局域网/尾网服务。 -->
+    <!-- 明文不限：端点由用户自带配置，多为自建 / 局域网 / 尾网服务；
+         经公网访问的服务请走 https。 -->
+    <!-- 注：res/xml 下原有一份 network_security_config，因只按域名匹配、无法放行私网
+         IP 段，挂上会砍掉局域网与尾网 http 用法，故不启用并已移除。 -->
     <!--
       Game Mode preferences. Declares to the OEM Game Mode framework (Pixel, Samsung,
       Asus, Nothing, Xiaomi, etc.) that this app accepts PERFORMANCE and BATTERY mode

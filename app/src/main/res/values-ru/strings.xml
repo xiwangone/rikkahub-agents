@@ -3090,7 +3090,7 @@
   <string name="setting_model_page_auto_compress_mode_token">Режим расхода токенов</string>
   <string name="setting_model_page_auto_compress_base">База (K)</string>
   <string name="setting_model_page_auto_compress_m_unit">Единица K: 1K = 1 000 токенов</string>
-  <string name="setting_model_page_auto_compress_threshold">Порог срабатывания (% контекста, 50–95)</string>
+  <string name="setting_model_page_auto_compress_threshold">Порог срабатывания (в процентах от контекста, 50–95)</string>
   <string name="setting_model_page_auto_compress_token_limit">Расход токенов (K)</string>
   <string name="setting_model_page_auto_compress_token_limit_desc">Автосжатие при превышении накопленного расхода токенов (0 = выкл.)</string>
   <string name="auto_compress_confirm_title">Подтвердить сжатие?</string>
@@ -4247,7 +4247,7 @@
   <string name="suixiang_provider_description">Надёжный и эффективный API-релей для Claude, Codex, Gemini и др. Конфиденциальность: без перепродажи данных, без разбавления моделей. Пополнение 1:1, оплата по использованию. Избыточные линии, межрегиональный резерв, автоматическое переключение; длинные SSE-соединения не прерываются.\n</string>
   <string name="suixiang_provider_website">Сайт:</string>
   <string name="suixiang_provider_short_description">Релей Claude, Codex, Gemini и др. — пополнение 1:1</string>
-  <string name="ackai_provider_description">Все крупные AI-модели доступны! Без VPN, цена — 50% от официальной!\nСайт:</string>
+  <string name="ackai_provider_description">Все крупные AI-модели доступны! Без VPN, цена — 50 процентов от официальной!\nСайт:</string>
   <string name="unifyllm_provider_description">Комплексный сайт-источник платформ-релеев LLM API\nСайт:</string>
   <string name="search_detail_tavily_include_answer">Включать ответ</string>
   <string name="search_detail_tavily_include_answer_desc">Позволяет Tavily создавать краткий ответ вместе с результатами поиска</string>
@@ -4827,4 +4827,14 @@
   <string name="setting_ssh_deploy_verify_failed">Ключ записан, но повторная проверка входа ключом не удалась: %1$s</string>
   <string name="setting_app_icon_hint">Применяется после возврата на главный экран. Если на главном экране или в боковой панели остался старый значок, удалите его и добавьте приложение заново.</string>
   <string name="setting_ssh_deploy_auth_failed_hint">Не удаётся войти с текущими учётными данными: только что созданный ключ ещё не на сервере и не может развернуть сам себя. Укажите пароль или выберите ключ, который уже работает, и повторите.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">Выключите и снова включите "RikkaHub Phone Use" в настройках специальных возможностей</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">Система остановила службу специальных возможностей, хотя в настройках она по-прежнему отображается как включённая (на некоторых телефонах так бывает после смахивания приложения из недавних). Выключите и снова включите этот переключатель, чтобы открыть настройки, затем выключите и включите "RikkaHub Phone Use" там. Закрепление RikkaHub в недавних приложениях и разрешение автозапуска предотвращают повторение.</string>
+  <string name="safe_mode_export">Экспорт архива для восстановления данных</string>
+  <string name="safe_mode_exporting">Экспорт…</string>
+  <string name="safe_mode_export_success">Архив для восстановления экспортирован</string>
+  <string name="safe_mode_export_failed">Не удалось экспортировать: %s</string>
+  <string name="safe_mode_import">Импорт архива для восстановления данных</string>
+  <string name="safe_mode_importing">Импорт…</string>
+  <string name="safe_mode_import_failed">Не удалось импортировать: %s</string>
+  <string name="safe_mode_import_staged">Архив для восстановления подготовлен; применится при следующем запуске приложения</string>
 </resources>

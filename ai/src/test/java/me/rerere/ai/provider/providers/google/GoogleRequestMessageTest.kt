@@ -482,7 +482,8 @@ class GoogleRequestMessageTest {
             ReasoningLevel.LOW to "LOW",
             ReasoningLevel.MEDIUM to "MEDIUM",
             ReasoningLevel.HIGH to "HIGH",
-            ReasoningLevel.XHIGH to "HIGH",
+            // xhigh 档此前被塌缩成 HIGH（官方 6e709e04a 修复）；值用官方取值的小写
+            ReasoningLevel.XHIGH to "xhigh",
         )
 
         for ((level, thinkingLevel) in expected) {

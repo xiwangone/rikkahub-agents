@@ -106,6 +106,7 @@ import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
+import me.rerere.rikkahub.phoneuse.isPhoneUseServiceEnabledInSettings
 import org.koin.core.context.GlobalContext
 
 
@@ -193,6 +194,7 @@ class LocalTools(
             ownPackageName = context.packageName,
             manager = PhoneUseManager,
             isFloatingWindowOn = { isFloatingChatWindowOn(context, settingsStore.settingsFlow.value) },
+            isCheckedInSystem = { isPhoneUseServiceEnabledInSettings(context) },
             saveScreenshot = { bytes ->
                 // FilesManager 不在构造函数里注入：参数表已由 detekt 基线按完整签名登记，
                 // 加参数会失配；工具首次使用时再从 Koin 取单例。

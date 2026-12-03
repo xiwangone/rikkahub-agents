@@ -674,6 +674,7 @@ object FileFolders {
     const val TOOL_OUTPUTS = "tool_outputs"
     const val IMAGES = "images"
     const val MEDIA_CREATION = "media_creation"
+    const val CHAT_DRAFTS = "chat_drafts"
 }
 
 suspend fun FilesManager.saveUploadFromUri(

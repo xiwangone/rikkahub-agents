@@ -128,7 +128,12 @@ class InteractionsApiTest {
         assertNull(thinkingLevel("gemini-3.8-flash", ReasoningLevel.AUTO))
         assertEquals("minimal", thinkingLevel("gemini-3-flash-preview", ReasoningLevel.OFF))
         assertEquals("low", thinkingLevel("gemini-2.5-flash", ReasoningLevel.OFF))
-        assertEquals("high", thinkingLevel("gemini-2.5-pro", ReasoningLevel.XHIGH))
+        assertEquals("low", thinkingLevel("gemini-4-neon", ReasoningLevel.LOW))
+        assertEquals("medium", thinkingLevel("gemini-4-neon", ReasoningLevel.MEDIUM))
+        assertEquals("high", thinkingLevel("gemini-4-neon", ReasoningLevel.HIGH))
+        // xhigh 档此前被塌缩成 high（官方 6e709e04a）
+        assertEquals("xhigh", thinkingLevel("gemini-4-neon", ReasoningLevel.XHIGH))
+        assertEquals("xhigh", thinkingLevel("gemini-4-neon", ReasoningLevel.MAX))
     }
 
     @Test

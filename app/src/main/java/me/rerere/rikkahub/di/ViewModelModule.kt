@@ -47,6 +47,8 @@ val viewModelModule =
                 updateChecker = get(),
                 filesManager = get(),
                 favoriteRepository = get(),
+                draftStore = get(),
+                appScope = get(),
             )
         }
         viewModelOf(::ChatDrawerVM)

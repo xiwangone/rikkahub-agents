@@ -62,6 +62,7 @@ import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.log.AppLog
@@ -261,6 +262,7 @@ class ChatService(
     internal val workspaceRepository: WorkspaceRepository,
     internal val folderRepository: FolderRepository,
     internal val compressedArchiveDao: me.rerere.rikkahub.data.db.dao.CompressedArchiveDao,
+    internal val draftStore: ChatDraftStore,
 ) {
     // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
     internal val workspaceReminderTransformer = WorkspaceReminderTransformer(workspaceRepository, context.filesDir)
@@ -614,7 +616,17 @@ class ChatService(
             }
         dropSession(conversationId)
         conversationRepo.getConversationById(conversationId)?.let { conversationRepo.deleteConversation(it) }
+        draftStore.discard(conversationId)
+        _conversationDeletedFlow.emit(conversationId)
     }
+
+    // 会话被删除后发出，还开着这个会话的页面据此清空输入框（草稿和附件已经删掉了）
+    private val _conversationDeletedFlow = MutableSharedFlow<Uuid>(extraBufferCapacity = 16)
+    val conversationDeletedFlow: SharedFlow<Uuid> = _conversationDeletedFlow.asSharedFlow()
+
+    /** 会话是否已经落库；内存里没有这个会话时按已落库处理 */
+    fun isConversationPersisted(conversationId: Uuid): Boolean =
+        sessions[conversationId]?.isInitialized?.let { true } ?: true
 
     // ---- 引用管理 ----
 

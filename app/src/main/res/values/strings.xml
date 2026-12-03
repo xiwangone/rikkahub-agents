@@ -810,6 +810,14 @@
   <string name="safe_mode_quarantined_clear_text">This field failed to load and is already using its default. Clearing removes the damaged stored value permanently.</string>
   <string name="safe_mode_oversized_size">%1$.1f million characters</string>
   <string name="safe_mode_switch_assistant">Switch Assistant</string>
+  <string name="safe_mode_export">Export data rescue archive</string>
+  <string name="safe_mode_exporting">Exporting…</string>
+  <string name="safe_mode_export_success">Rescue archive exported</string>
+  <string name="safe_mode_export_failed">Export failed: %s</string>
+  <string name="safe_mode_import">Import data rescue archive</string>
+  <string name="safe_mode_importing">Importing…</string>
+  <string name="safe_mode_import_staged">Rescue archive staged; it applies on next app start</string>
+  <string name="safe_mode_import_failed">Import failed: %s</string>
   <string name="safe_mode_title">Safe Mode</string>
   <string name="search_ability_scrape">Scrape</string>
   <string name="search_ability_search">Search</string>
@@ -1663,7 +1671,7 @@
   <string name="setting_model_page_auto_compress_mode_token">Token consumption mode</string>
   <string name="setting_model_page_auto_compress_base">Base (K)</string>
   <string name="setting_model_page_auto_compress_m_unit">Unit K: 1K = 1,000 tokens</string>
-  <string name="setting_model_page_auto_compress_threshold">Trigger threshold (% of context, 50-95)</string>
+  <string name="setting_model_page_auto_compress_threshold">Trigger threshold (percent of context, 50-95)</string>
   <string name="setting_model_page_auto_compress_token_limit">Token usage (K)</string>
   <string name="setting_model_page_auto_compress_token_limit_desc">Auto compress when accumulated token consumption exceeds this value (0 = disabled)</string>
   <string name="auto_compress_confirm_title">Compress context?</string>
@@ -1913,6 +1921,8 @@
   <string name="assistant_page_local_tools_phone_use_desc">Let the AI read the screen and operate other apps on this phone</string>
   <string name="assistant_page_local_tools_phone_use_service_off">The accessibility service is off. Turn this switch off and on again to open the settings. If the system greys the option out, allow restricted settings for this app in App info first.</string>
   <string name="assistant_page_local_tools_phone_use_enable_service">Turn on \"RikkaHub Phone Use\" in the accessibility settings</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">The system has stopped the accessibility service, although the system settings still show it as on (some phones do this after the app is swiped away from recent apps). Turn this switch off and on again to open the settings, then turn "RikkaHub Phone Use" off and on there. Locking RikkaHub in recent apps and allowing auto-start keeps it from happening again.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">Turn "RikkaHub Phone Use" off and on again in the accessibility settings</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">Turn on the background floating window first</string>
   <string name="phone_use_accessibility_description">Lets the AI assistant read the screen and perform taps, swipes and text input for you when you enable the Phone Use tool. Nothing is done unless the assistant is running a task you asked for.</string>
   <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>

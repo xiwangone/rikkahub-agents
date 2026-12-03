@@ -4823,4 +4823,14 @@
   <string name="setting_ssh_deploy_verify_failed">鍵は書き込まれましたが、鍵でのログイン再確認に失敗しました: %1$s</string>
   <string name="setting_app_icon_hint">ホーム画面に戻ると反映されます。ホーム画面やサイドバーに古いアイコンが残る場合は、削除して追加し直してください。</string>
   <string name="setting_ssh_deploy_auth_failed_hint">現在の認証情報ではログインできません。生成したばかりの鍵はサーバー上にまだ無いため、自分自身を配布できません。パスワードを入力するか、既にログインできる鍵を選んでから再実行してください。</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">アクセシビリティ設定で "RikkaHub Phone Use" をオフにしてから再度オンにしてください</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">システムがアクセシビリティサービスを停止しましたが、システム設定ではオンと表示されています（一部の端末では、最近のアプリからアプリをスワイプして閉じるとこの状態になります）。このスイッチをオフにしてから再度オンにして設定を開き、"RikkaHub Phone Use" をオフにしてから再度オンにしてください。最近のアプリで RikkaHub をロックし、自動起動を許可すると再発を防げます。</string>
+  <string name="safe_mode_export">データ救済アーカイブをエクスポート</string>
+  <string name="safe_mode_exporting">エクスポート中…</string>
+  <string name="safe_mode_export_success">救済アーカイブをエクスポートしました</string>
+  <string name="safe_mode_export_failed">エクスポートに失敗しました: %s</string>
+  <string name="safe_mode_import">データ救済アーカイブをインポート</string>
+  <string name="safe_mode_importing">インポート中…</string>
+  <string name="safe_mode_import_failed">インポートに失敗しました: %s</string>
+  <string name="safe_mode_import_staged">救済アーカイブをステージしました。次回アプリ起動時に適用されます</string>
 </resources>

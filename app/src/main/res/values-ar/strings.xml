@@ -4830,4 +4830,14 @@
   <string name="setting_ssh_deploy_verify_failed">تمت كتابة المفتاح لكن فشل التحقق من الدخول به: %1$s</string>
   <string name="setting_app_icon_hint">يُطبَّق بعد العودة إلى الشاشة الرئيسية. إذا بقي رمز قديم على الشاشة الرئيسية أو الشريط الجانبي فاحذفه وأضف التطبيق من جديد.</string>
   <string name="setting_ssh_deploy_auth_failed_hint">لا يمكن الدخول بهذه البيانات: المفتاح المنشأ حديثاً ليس على الخادم بعد ولا يمكنه نشر نفسه. أدخل كلمة المرور أو اختر مفتاحاً يعمل بالفعل ثم أعد النشر.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">أوقف "RikkaHub Phone Use" ثم شغّله مرة أخرى من إعدادات إمكانية الوصول</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">أوقفت النظام خدمة إمكانية الوصول، رغم أن الإعدادات لا تزال تُظهرها قيد التشغيل (بعض الهواتف تفعل ذلك بعد إزالة التطبيق من التطبيقات الأخيرة). أوقف هذا المفتاح ثم شغّله مرة أخرى لفتح الإعدادات، ثم أوقف "RikkaHub Phone Use" وشغّله هناك. تثبيت RikkaHub في التطبيقات الأخيرة والسماح بالتشغيل التلقائي يمنع تكرار ذلك.</string>
+  <string name="safe_mode_export">تصدير حزمة إنقاذ البيانات</string>
+  <string name="safe_mode_exporting">جارٍ التصدير…</string>
+  <string name="safe_mode_export_success">تم تصدير حزمة الإنقاذ</string>
+  <string name="safe_mode_export_failed">فشل التصدير: %s</string>
+  <string name="safe_mode_import">استيراد حزمة إنقاذ البيانات</string>
+  <string name="safe_mode_importing">جارٍ الاستيراد…</string>
+  <string name="safe_mode_import_failed">فشل الاستيراد: %s</string>
+  <string name="safe_mode_import_staged">تم تجهيز حزمة الإنقاذ؛ ستُطبَّق عند بدء التطبيق في المرة القادمة</string>
 </resources>

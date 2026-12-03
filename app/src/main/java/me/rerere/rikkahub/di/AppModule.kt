@@ -403,6 +403,7 @@ val appModule =
                 workspaceRepository = get(),
                 folderRepository = get(),
                 compressedArchiveDao = get(),
+                draftStore = get(),
             )
         }
 

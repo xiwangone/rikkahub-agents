@@ -5,10 +5,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,19 +55,25 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.datastore.QuarantinedField
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.sync.SafeModeBackup
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
 import org.koin.android.ext.android.inject
 import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlin.uuid.Uuid
 
 class SafeModeActivity : ComponentActivity() {
@@ -90,6 +99,70 @@ class SafeModeActivity : ComponentActivity() {
                 var fieldToClearQuarantined by remember { mutableStateOf<QuarantinedField?>(null) }
                 val scope = rememberCoroutineScope()
                 val context = LocalContext.current
+                // 崩溃后进不去主界面时的兜底：导出/导入救援包（库快照 + 设置），导入走暂存下次启动生效
+                var exporting by remember { mutableStateOf(false) }
+                var importing by remember { mutableStateOf(false) }
+                val busy = exporting || importing
+                val exportLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument("application/zip")
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    exporting = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                contentResolver.openOutputStream(uri)?.use { output ->
+                                    SafeModeBackup.export(this@SafeModeActivity, output)
+                                } ?: error("Cannot open the selected file")
+                            }
+                            Toast.makeText(
+                                this@SafeModeActivity,
+                                getString(R.string.safe_mode_export_success),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                this@SafeModeActivity,
+                                getString(R.string.safe_mode_export_failed, e.message ?: ""),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } finally {
+                            exporting = false
+                        }
+                    }
+                }
+                val importLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    importing = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                contentResolver.openInputStream(uri)?.use { input ->
+                                    SafeModeBackup.import(this@SafeModeActivity, input)
+                                } ?: error("Cannot open the selected file")
+                            }
+                            Toast.makeText(
+                                this@SafeModeActivity,
+                                getString(R.string.safe_mode_import_staged),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                this@SafeModeActivity,
+                                getString(R.string.safe_mode_import_failed, e.message ?: ""),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } finally {
+                            importing = false
+                        }
+                    }
+                }
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -137,8 +210,37 @@ class SafeModeActivity : ComponentActivity() {
                         OutlinedButton(
                             onClick = { showAssistantPicker = true },
                             modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
                         ) {
                             Text(stringResource(R.string.safe_mode_switch_assistant))
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                exportLauncher.launch(
+                                    "rikkahub-safe-backup-" +
+                                        LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) +
+                                        ".zip"
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
+                        ) {
+                            Text(
+                                if (exporting) stringResource(R.string.safe_mode_exporting)
+                                else stringResource(R.string.safe_mode_export)
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/zip")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
+                        ) {
+                            Text(
+                                if (importing) stringResource(R.string.safe_mode_importing)
+                                else stringResource(R.string.safe_mode_import)
+                            )
                         }
 
                         if (largeFields.isNotEmpty()) {

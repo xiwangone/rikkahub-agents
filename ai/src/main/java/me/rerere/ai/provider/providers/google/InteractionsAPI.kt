@@ -314,7 +314,9 @@ internal class InteractionsAPI(
         }
         ReasoningLevel.LOW -> "low"
         ReasoningLevel.MEDIUM -> "medium"
-        else -> "high" // HIGH, XHIGH, MAX
+        ReasoningLevel.HIGH -> "high"
+        // xhigh 档此前落入 else 被塌缩成 high（官方 6e709e04a）
+        ReasoningLevel.XHIGH, ReasoningLevel.MAX -> "xhigh"
     }
 
     internal fun buildInput(messages: List<UIMessage>): JsonArray = buildJsonArray {

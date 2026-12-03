@@ -794,6 +794,14 @@
   <string name="safe_mode_default_assistant">默认助手</string>
   <string name="safe_mode_description">应用上次启动时崩溃了。</string>
   <string name="safe_mode_switch_assistant">切换助手</string>
+  <string name="safe_mode_export">导出数据救援包</string>
+  <string name="safe_mode_exporting">正在导出…</string>
+  <string name="safe_mode_export_success">救援包已导出</string>
+  <string name="safe_mode_export_failed">导出失败：%s</string>
+  <string name="safe_mode_import">导入数据救援包</string>
+  <string name="safe_mode_importing">正在导入…</string>
+  <string name="safe_mode_import_staged">救援包已暂存，重启应用后生效</string>
+  <string name="safe_mode_import_failed">导入失败：%s</string>
   <string name="safe_mode_title">安全模式</string>
   <string name="search_ability_scrape">抓取</string>
   <string name="search_ability_search">搜索</string>
@@ -1734,6 +1742,8 @@
   <string name="assistant_page_local_tools_phone_use_desc">允许 AI 读取屏幕并操作此手机上的其他应用</string>
   <string name="assistant_page_local_tools_phone_use_service_off">无障碍服务已关闭。请将此开关关闭再打开，以进入设置。若该选项在系统中呈灰色不可用，请先在\"应用信息\"中为此应用允许受限设置。</string>
   <string name="assistant_page_local_tools_phone_use_enable_service">在无障碍设置中开启 \"RikkaHub Phone Use\"</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">无障碍服务已被系统停止，但系统设置里仍显示开启（部分手机在最近任务中划掉应用后会这样）。请将此开关关闭再打开以进入设置，然后把 "RikkaHub Phone Use" 关闭再重新打开。在最近任务中锁定 RikkaHub 并允许自启动，可以避免再次发生。</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">请在无障碍设置中将 "RikkaHub Phone Use" 关闭再重新打开</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">请先开启后台悬浮窗</string>
   <string name="phone_use_accessibility_description">启用 Phone Use 工具后，允许 AI 助手读取屏幕并为您执行点按、滑动和文本输入。除非助手正在运行您请求的任务，否则不会执行任何操作。</string>
   <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>

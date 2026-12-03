@@ -82,6 +82,7 @@ val MediaGenerationProviderSetting.typeName: String
             is MediaGenerationProviderSetting.Volcengine -> stringResource(R.string.media_provider_type_volcengine)
             is MediaGenerationProviderSetting.MiniMax -> "MiniMax"
             is MediaGenerationProviderSetting.OpenRouter -> "OpenRouter"
+        is MediaGenerationProviderSetting.ApiMart -> "APIMart"
         }
 
 val MediaKind.label: String
@@ -98,6 +99,7 @@ private fun MediaGenerationProviderSetting.defaultBaseUrl(): String =
         is MediaGenerationProviderSetting.Volcengine -> MediaGenerationProviderSetting.Volcengine().baseUrl
         is MediaGenerationProviderSetting.MiniMax -> MediaGenerationProviderSetting.MiniMax().baseUrl
         is MediaGenerationProviderSetting.OpenRouter -> MediaGenerationProviderSetting.OpenRouter().baseUrl
+        is MediaGenerationProviderSetting.ApiMart -> MediaGenerationProviderSetting.ApiMart().baseUrl
     }
 
 @Composable
@@ -638,6 +640,13 @@ internal fun presetMediaModelsFor(setting: MediaGenerationProviderSetting): List
                 MediaGenerationModel("klingai/kling-v2.1-master", MediaKind.VIDEO, "Kling V2.1 Master"),
                 MediaGenerationModel("minimax/hailuo-02", MediaKind.VIDEO, "MiniMax Hailuo 02"),
                 MediaGenerationModel("luma/ray-2", MediaKind.VIDEO, "Luma Ray 2"),
+            )
+
+        is MediaGenerationProviderSetting.ApiMart ->
+            listOf(
+                MediaGenerationModel("gpt-image-2.6-flare", MediaKind.IMAGE, "GPT Image 2.6 Flare"),
+                MediaGenerationModel("gpt-image-2.6-sunburst", MediaKind.IMAGE, "GPT Image 2.6 Sunburst"),
+                MediaGenerationModel("MiniMax-H3", MediaKind.VIDEO, "MiniMax H3"),
             )
     }
 

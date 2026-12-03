@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FileFolders
 import java.io.File
 import kotlinx.coroutines.SupervisorJob
@@ -143,6 +145,9 @@ class RikkaHubApp : Application() {
 
         // AI 调试接口（实验性，默认关）：构造即拉起 DataStore collector，enabled 时自动恢复服务
         get<DebugApiManager>()
+
+        // 清理回不去的新会话留下的输入草稿
+        pruneChatDrafts()
 
         verifyDatabaseOnStartup(this, pendingRestoreInstalled)
 
@@ -833,6 +838,21 @@ private fun verifyDatabaseOnStartup(context: Context, pendingRestoreInstalled: B
         throw t
     }
     PendingDatabaseRestore.confirmStartup(context)
+}
+
+/**
+ * 清理回不去的新会话留下的输入草稿。
+ * 放在文件级（同 [verifyDatabaseOnStartup]）：类内函数数已达 detekt 阈值。
+ */
+private fun pruneChatDrafts() {
+    GlobalContext.get().get<AppScope>().launch(Dispatchers.IO) {
+        runCatching {
+            val conversationRepo = GlobalContext.get().get<ConversationRepository>()
+            GlobalContext.get().get<ChatDraftStore>().pruneUnsaved { conversationRepo.existsConversationById(it) }
+        }.onFailure {
+            AppLog.e("RikkaHubApp", "pruneChatDrafts failed", it)
+        }
+    }
 }
 
 /**

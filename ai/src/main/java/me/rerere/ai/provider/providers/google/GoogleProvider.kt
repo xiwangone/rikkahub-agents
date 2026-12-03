@@ -589,7 +589,10 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                                 when (params.reasoningLevel) {
                                     ReasoningLevel.LOW -> put("thinkingLevel", "LOW")
                                     ReasoningLevel.MEDIUM -> put("thinkingLevel", "MEDIUM")
-                                    else -> put("thinkingLevel", "HIGH") // HIGH, XHIGH, MAX
+                                    ReasoningLevel.HIGH -> put("thinkingLevel", "HIGH")
+                                    // xhigh 档此前落入 else 被塌缩成 HIGH，模型实际收不到更高档
+                                    // （官方 6e709e04a，#2382 同期修复）；值用官方取值的小写
+                                    ReasoningLevel.XHIGH, ReasoningLevel.MAX -> put("thinkingLevel", "xhigh")
                                 }
                             } else {
                                 put("thinkingBudget", params.reasoningLevel.budgetTokens)
@@ -928,7 +931,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                             val inlineData = googlePart["inlineData"]!!.jsonObject
 
                             add(buildJsonObject {
-                                // 重新组装 inlineData，并在内部注入 displayName
+                                // 重新组装 inlineData，并在其中注入 displayName
                                 put("inlineData", buildJsonObject {
                                     // 复制原有的 mimeType 和 data
                                     inlineData.forEach { (k, v) -> put(k, v) }

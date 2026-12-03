@@ -96,6 +96,22 @@ internal object DatabaseBackup {
         }
     }
 
+    /**
+     * 不经过 Room，直接从库文件拍快照：Room 打不开库（迁移失败、装了更旧的版本）时也能导出。
+     * 快照保留盘上原来的 schema 版本，恢复时再走迁移。只读打开，不会改动库文件（日志模式、android_metadata 都不碰）。
+     * 安全模式导出备份。
+     */
+    fun createFileSnapshot(databaseFile: File, destination: File) {
+        check(!destination.exists()) { "Backup snapshot already exists" }
+        require(databaseFile.isFile) { "Database file not found" }
+        val db = AndroidSQLiteDatabase.openDatabase(databaseFile.absolutePath, null, AndroidSQLiteDatabase.OPEN_READONLY)
+        try {
+            db.execSQL("VACUUM main INTO ?", arrayOf(destination.absolutePath))
+        } finally {
+            db.close()
+        }
+    }
+
     /** Validates only a staged file, never the live database. */
     fun validate(file: File) {
         require(file.isFile && file.length() in 1..MAX_DATABASE_BYTES) { "Missing, empty or oversized backup database" }

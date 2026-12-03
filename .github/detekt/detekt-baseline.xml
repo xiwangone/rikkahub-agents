@@ -18,7 +18,6 @@
     <ID>ComplexCondition:ScheduledJobSummaries.kt$dom == "*" &amp;&amp; month == "*" &amp;&amp; minute.toIntOrNull() in 0..59 &amp;&amp; hour.toIntOrNull() in 0..23</ID>
     <ID>ComplexCondition:ScheduledJobSummaries.kt$hour == "*" &amp;&amp; dom == "*" &amp;&amp; month == "*" &amp;&amp; dow == "*" &amp;&amp; minute.matches(Regex("\\*/\\d+"))</ID>
     <ID>ComplexCondition:ScheduledJobSummaries.kt$minute == "0" &amp;&amp; dom == "*" &amp;&amp; month == "*" &amp;&amp; dow == "*" &amp;&amp; hour.matches(Regex("\\*/\\d+"))</ID>
-    <ID>ComplexCondition:SettingSshHostsPage.kt$nameV.isBlank() || hostV.isBlank() || portV == null || portV !in 1..65535 || userV.isBlank()</ID>
     <ID>ComplexCondition:SkillUrlImporter.kt$SkillUrlImporter$sniff.startsWith("&lt;!doctype") || sniff.startsWith("&lt;html") || sniff.startsWith("&lt;head") || sniff.startsWith("&lt;body") || sniff.startsWith("&lt;?xml")</ID>
     <ID>ComplexCondition:SshHostsTool.kt$e.contains("auth") || e.contains("authentication") || e.contains("host key") || e.contains("hostkey") || e.contains("userauth") || e.contains("permission denied")</ID>
     <ID>ComplexCondition:SwipeTool.kt$sx == null || sy == null || ex == null || ey == null</ID>
@@ -27,7 +26,6 @@
     <ID>ComplexCondition:WebDavSync.kt$WebDavSync$wsRoot.isBlank() || wsRoot == "." || wsRoot == ".." || wsRoot.contains('\\')</ID>
     <ID>ComplexCondition:WebView.kt$url.isNotEmpty() &amp;&amp; (currentWebViewUrl.isNullOrBlank() || url != currentWebViewUrl || state.forceReload)</ID>
     <ID>CyclomaticComplexMethod:AICoreProvider.kt$AICoreProvider$override suspend fun streamText( providerSetting: ProviderSetting.AICore, messages: List&lt;UIMessage&gt;, params: TextGenerationParams, ): Flow&lt;StreamChunk&gt;</ID>
-    <ID>CyclomaticComplexMethod:AIIconMatcher.kt$fun computeAIIconByName(name: String): String?</ID>
     <ID>CyclomaticComplexMethod:AppLauncherTool.kt$fun listInstalledAppsTool(context: Context): Tool</ID>
     <ID>CyclomaticComplexMethod:ArchiveTools.kt$fun unzipFileTool(context: Context): Tool</ID>
     <ID>CyclomaticComplexMethod:ArchiveTools.kt$fun zipFilesTool(context: Context): Tool</ID>
@@ -61,19 +59,18 @@
     <ID>CyclomaticComplexMethod:GoogleStreamDecoder.kt$GoogleStreamDecoder.GoogleStreamState$fun append(message: UIMessage, responseId: String): List&lt;StreamChunk&gt;</ID>
     <ID>CyclomaticComplexMethod:LocalToolCatalog.kt$LocalToolCatalog$fun labelRes(tool: LocalToolOption): Int</ID>
     <ID>CyclomaticComplexMethod:LocationTool.kt$fun locationTool(context: Context): Tool</ID>
-    <ID>CyclomaticComplexMethod:MarkdownNewInline.kt$private fun AnnotatedString.Builder.appendHtmlInlineElement( element: Element, colorScheme: androidx.compose.material3.ColorScheme, inlineContents: MutableMap&lt;String, InlineTextContent&gt;, density: Density, style: TextStyle, enableLatexRendering: Boolean, onClickCitation: (String) -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:McpControlTools.kt$internal fun classifyMcpError(message: String): Pair&lt;String, String&gt;</ID>
     <ID>CyclomaticComplexMethod:OpenRouterRequestBuilder.kt$fun buildProviderObject(routing: OpenRouterRouting, hasToolsOrSchema: Boolean): JsonObject?</ID>
     <ID>CyclomaticComplexMethod:PromptInjectionTransformer.kt$internal fun applyInjections( messages: List&lt;UIMessage&gt;, byPosition: Map&lt;InjectionPosition, List&lt;PromptInjection&gt;&gt; ): List&lt;UIMessage&gt;</ID>
     <ID>CyclomaticComplexMethod:ProviderConfigure.kt$internal fun ProviderSetting.defaultBaseUrlForReset(): String</ID>
     <ID>CyclomaticComplexMethod:Request.kt$private fun sanitizeGeminiSchemaNode( root: JsonElement, node: JsonElement, depth: Int, refPath: Set&lt;String&gt;, ): JsonElement</ID>
     <ID>CyclomaticComplexMethod:ResponseAPI.kt$ResponseAPI$internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult</ID>
-    <ID>CyclomaticComplexMethod:ResponseAPI.kt$ResponseAPI$private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, supportInputModalities: List&lt;Modality&gt;)</ID>
     <ID>CyclomaticComplexMethod:ResponseApiStreamDecoder.kt$ResponseApiStreamDecoder$private fun parseEvent(payload: JsonObject): List&lt;StreamChunk&gt;</ID>
     <ID>CyclomaticComplexMethod:RootfsInstaller.kt$RootfsInstaller$internal fun extractTar( archive: File, targetDir: File, format: ArchiveFormat = ArchiveFormat.fromFile(archive), onProgress: (RootfsInstallProgress) -&gt; Unit, ): ExtractTarResult</ID>
     <ID>CyclomaticComplexMethod:RootfsInstaller.kt$RootfsInstaller$private fun overlayDirectory( sourceDir: File, targetDir: File, stagingRoot: File, extractedEntries: Int, overlaidCount: IntArray, onProgress: (RootfsInstallProgress) -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:RunJsTool.kt$fun runJsTool( context: Context, skillManager: SkillManager, runner: JsSkillRunner, secretsStore: SkillSecretsStore, ): Tool</ID>
     <ID>CyclomaticComplexMethod:S3Client.kt$S3Client$private fun parseListObjectsResponse(xml: String): S3ListResult</ID>
+    <ID>CyclomaticComplexMethod:SafeModeActivity.kt$SafeModeActivity$@OptIn(ExperimentalMaterial3Api::class) override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>CyclomaticComplexMethod:ScheduledJobSummaries.kt$private fun prettyCron(expr: String): String?</ID>
     <ID>CyclomaticComplexMethod:SimpleHtmlBlock.kt$private fun parseColor(colorString: String): Color?</ID>
     <ID>CyclomaticComplexMethod:SkillManager.kt$SkillManager$fun seedDefaultSkillsIfNeeded()</ID>
@@ -102,8 +99,6 @@
     <ID>CyclomaticComplexMethod:WorkflowJson.kt$WorkflowJson$private fun sanityCheckCondition(c: ConditionSpec): ParseResult.Err?</ID>
     <ID>CyclomaticComplexMethod:WorkflowJson.kt$WorkflowJson$private fun sanityCheckTrigger(t: TriggerSpec): ParseResult.Err?</ID>
     <ID>CyclomaticComplexMethod:WorkflowsScreen.kt$internal fun oneLineTriggerSummary(def: WorkflowDefinition): String</ID>
-    <ID>CyclomaticComplexMethod:WorkspaceTools.kt$private fun createReadFileTool( workspaceId: String, layout: WorkspaceLayout, needsApproval: (String) -&gt; Boolean, workspaceRepository: WorkspaceRepository, )</ID>
-    <ID>CyclomaticComplexMethod:WorkspaceTools.kt$private fun createShellTool( workspaceId: String, layout: WorkspaceLayout, needsApproval: (String) -&gt; Boolean, workspaceRepository: WorkspaceRepository, defaultCwd: String? = null, )</ID>
     <ID>CyclomaticComplexMethod:WriteFileTool.kt$fun writeTextFileTool(context: Context): Tool</ID>
     <ID>EmptyElseBlock:FileLogSink.kt$FileLogSink$if (to.exists()) to.delete()</ID>
     <ID>EmptyFunctionBlock:AppLifecycleRecorder.kt$AppLifecycleRecorder.&lt;no name provided&gt;${}</ID>
@@ -125,6 +120,7 @@
     <ID>InstanceOfCheckForException:ImgGenVM.kt$ImgGenVM$e is CancellationException</ID>
     <ID>InstanceOfCheckForException:SubAgentEngine.kt$SubAgentEngine$t is kotlinx.coroutines.CancellationException</ID>
     <ID>LargeClass:ChatCompletionsAPI.kt$ChatCompletionsAPI : OpenAIImpl</ID>
+    <ID>LargeClass:ChatVM.kt$ChatVM : ViewModel</ID>
     <ID>LargeClass:ChatboxImporter.kt$ChatboxImporter</ID>
     <ID>LargeClass:DoctorChecks.kt$DoctorChecks</ID>
     <ID>LargeClass:GoogleProvider.kt$GoogleProvider : Provider</ID>
@@ -140,8 +136,8 @@
     <ID>LongMethod:DoctorChecks.kt$DoctorChecks$private suspend fun databaseChecks(enabled: Set&lt;LocalToolOption&gt;): List&lt;DoctorCheck&gt;</ID>
     <ID>LongMethod:LocationTool.kt$fun locationTool(context: Context): Tool</ID>
     <ID>LongMethod:Mermaid.kt$private fun buildMermaidHtml( code: String, colorScheme: ColorScheme, ): String</ID>
-    <ID>LongMethod:ResponseAPI.kt$ResponseAPI$private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, supportInputModalities: List&lt;Modality&gt;)</ID>
     <ID>LongMethod:ResponseApiStreamDecoder.kt$ResponseApiStreamDecoder$private fun parseEvent(payload: JsonObject): List&lt;StreamChunk&gt;</ID>
+    <ID>LongMethod:SafeModeActivity.kt$SafeModeActivity$@OptIn(ExperimentalMaterial3Api::class) override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>LongMethod:SettingsRoutes.kt$fun Route.settingsRoutes( settingsStore: SettingsStore )</ID>
     <ID>LongMethod:SkillsTools.kt$fun createSkillTools( enabledSkills: Set&lt;String&gt;, allSkills: List&lt;SkillMetadata&gt;, /** * Optional disk helper: supplies the mtime-aware read cache the per-turn auto-load * path uses, and backs the read-only `skill_get_content` tool. Everything needed for * correctness already lives on [SkillMetadata], so when this is absent the files are * read straight from the skill's own directory. Same result, just uncached, and the * content tool is not offered. */ skillManager: SkillManager? = null, ): List&lt;Tool&gt;</ID>
     <ID>LongMethod:TelegramBotService.kt$TelegramBotService$private suspend fun pollLoop()</ID>
@@ -153,8 +149,8 @@
     <ID>LongMethod:WorkflowEngine.kt$WorkflowEngine$private suspend fun fireLocked(workflowId: String): FireOutcome</ID>
     <ID>LongMethod:WorkflowJson.kt$WorkflowJson$fun parse( rawJson: String, knownToolNames: Set&lt;String&gt;, ): ParseResult</ID>
     <ID>LongMethod:WriteFileTool.kt$fun writeTextFileTool(context: Context): Tool</ID>
-    <ID>LongParameterList:ChatService.kt$ChatService$( internal val context: Application, internal val appScope: AppScope, internal val appEventBus: AppEventBus, internal val settingsStore: SettingsStore, internal val conversationRepo: ConversationRepository, internal val memoryRepository: MemoryRepository, internal val generationLoop: GenerationLoop, internal val chatToolFactory: ChatToolFactory, internal val templateTransformer: TemplateTransformer, internal val providerManager: ProviderManager, internal val localTools: LocalTools, val mcpManager: McpManager, internal val filesManager: FilesManager, internal val skillManager: SkillManager, internal val toolApprovalPreferences: me.rerere.rikkahub.data.preferences.ToolApprovalPreferences, internal val workspaceRepository: WorkspaceRepository, internal val folderRepository: FolderRepository, internal val compressedArchiveDao: me.rerere.rikkahub.data.db.dao.CompressedArchiveDao, )</ID>
-    <ID>LongParameterList:ChatVM.kt$ChatVM$( id: String, private val context: Application, private val settingsStore: SettingsStore, private val conversationRepo: ConversationRepository, private val chatService: ChatService, val updateChecker: UpdateChecker, private val filesManager: FilesManager, private val favoriteRepository: FavoriteRepository, )</ID>
+    <ID>LongParameterList:ChatService.kt$ChatService$( internal val context: Application, internal val appScope: AppScope, internal val appEventBus: AppEventBus, internal val settingsStore: SettingsStore, internal val conversationRepo: ConversationRepository, internal val memoryRepository: MemoryRepository, internal val generationLoop: GenerationLoop, internal val chatToolFactory: ChatToolFactory, internal val templateTransformer: TemplateTransformer, internal val providerManager: ProviderManager, internal val localTools: LocalTools, val mcpManager: McpManager, internal val filesManager: FilesManager, internal val skillManager: SkillManager, internal val toolApprovalPreferences: me.rerere.rikkahub.data.preferences.ToolApprovalPreferences, internal val workspaceRepository: WorkspaceRepository, internal val folderRepository: FolderRepository, internal val compressedArchiveDao: me.rerere.rikkahub.data.db.dao.CompressedArchiveDao, internal val draftStore: ChatDraftStore, )</ID>
+    <ID>LongParameterList:ChatVM.kt$ChatVM$( id: String, private val context: Application, private val settingsStore: SettingsStore, private val conversationRepo: ConversationRepository, private val chatService: ChatService, val updateChecker: UpdateChecker, private val filesManager: FilesManager, private val favoriteRepository: FavoriteRepository, private val draftStore: ChatDraftStore, private val appScope: AppScope, )</ID>
     <ID>LongParameterList:DoctorChecks.kt$DoctorChecks$( internal val context: Context, internal val settingsStore: SettingsStore, internal val telegramPrefs: TelegramBotPreferences, internal val workflowRepository: WorkflowRepository, internal val scheduledJobRepository: ScheduledJobRepository, internal val scheduledJobRunRepository: ScheduledJobRunRepository, internal val conversationRepository: ConversationRepository, internal val database: AppDatabase, // Pass 3: per-tool browser toggle store. Used by the browser write-tools-enabled INFO // row so the user can spot-check which side-effecting tools are currently switched on. // Optional + nullable so callers that don't construct this DoctorChecks via the DI // graph (a few legacy tests) keep compiling — the row is silently skipped when null. internal val browserPreferences: BrowserPreferences? = null, // Phase 25 — SAF tree-grant store, backs the "granted directories" Doctor row. // Nullable + defaulted so legacy test paths that don't build the full DI graph compile. internal val storageVolumeGrantStore: me.rerere.rikkahub.data.storage.StorageVolumeGrantStore? = null, // Surface the persisted LiteRT accelerator decision so the user can see whether their // local models actually engaged GPU/NPU or silently fell back to CPU. // Nullable + defaulted same as the others above for legacy test path compatibility. internal val localRuntimePreferences: me.rerere.locallm.LocalRuntimePreferences? = null, )</ID>
     <ID>LongParameterList:ExternalAutomationDispatcher.kt$ExternalAutomationDispatcher$( private val context: Context, private val config: ExternalAutomationConfig, private val chatService: ChatService, private val conversationRepo: ConversationRepository, private val settingsStore: SettingsStore, private val appScope: AppScope, /** * Phase 24 — unified AgentRun ledger writer. Every external-automation RUN_TASK is an * autonomous run that survives only as long as the process: writing it to the ledger * means a kill mid-run is reconciled to `process_lost` on next start. No DI-cycle risk. */ private val agentRunRepo: AgentRunRepository, )</ID>
     <ID>LongParameterList:GenerationLoop.kt$GenerationLoop$( private val context: Context, private val providerManager: ProviderManager, private val json: Json, private val memoryRepo: MemoryRepository, private val conversationRepo: ConversationRepository, private val aiLoggingManager: AILoggingManager, private val systemPromptBuilder: SystemPromptBuilder, )</ID>
@@ -178,11 +174,12 @@
     <ID>NestedBlockDepth:PromptInjectionTransformer.kt$internal fun applyInjections( messages: List&lt;UIMessage&gt;, byPosition: Map&lt;InjectionPosition, List&lt;PromptInjection&gt;&gt; ): List&lt;UIMessage&gt;</ID>
     <ID>NestedBlockDepth:Request.kt$private fun sanitizeGeminiSchemaNode( root: JsonElement, node: JsonElement, depth: Int, refPath: Set&lt;String&gt;, ): JsonElement</ID>
     <ID>NestedBlockDepth:ResponseAPI.kt$ResponseAPI$internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult</ID>
-    <ID>NestedBlockDepth:ResponseAPI.kt$ResponseAPI$private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, supportInputModalities: List&lt;Modality&gt;)</ID>
     <ID>NestedBlockDepth:RootfsInstaller.kt$RootfsInstaller$internal fun extractTar( archive: File, targetDir: File, format: ArchiveFormat = ArchiveFormat.fromFile(archive), onProgress: (RootfsInstallProgress) -&gt; Unit, ): ExtractTarResult</ID>
     <ID>NestedBlockDepth:RootfsInstaller.kt$RootfsInstaller$private fun downloadOnce( url: String, target: File, resumeFrom: Long, onProgress: (RootfsInstallProgress) -&gt; Unit, ): DownloadResult</ID>
     <ID>NestedBlockDepth:S3Client.kt$S3Client$private fun parseListObjectsResponse(xml: String): S3ListResult</ID>
     <ID>NestedBlockDepth:SSE.kt$SSEEventSource$fun processResponse(response: Response)</ID>
+    <ID>NestedBlockDepth:SafeModeBackup.kt$SafeModeBackup$fun export(context: Context, output: OutputStream)</ID>
+    <ID>NestedBlockDepth:SafeModeBackup.kt$SafeModeBackup$fun import(context: Context, input: InputStream)</ID>
     <ID>NestedBlockDepth:SimpleDictManager.kt$SimpleDictManager$private fun copyAssetDir(context: Context, assetPath: String, destDir: File)</ID>
     <ID>NestedBlockDepth:SimpleHtmlBlock.kt$@Composable private fun RenderNode( node: Node, onLinkClick: (String) -&gt; Unit, )</ID>
     <ID>NestedBlockDepth:SimpleHtmlBlock.kt$private fun processElementNodes( element: Element, builder: AnnotatedString.Builder, onLinkClick: (String) -&gt; Unit, )</ID>
@@ -197,9 +194,6 @@
     <ID>NestedBlockDepth:WebDavClient.kt$WebDavClient$private fun parsePropfindResponse(xml: String, baseUrl: String): List&lt;WebDavResourceInfo&gt;</ID>
     <ID>NestedBlockDepth:WorkspaceChangeDiff.kt$WorkspaceChangeDiff$suspend fun takeSnapshot( listFiles: suspend (path: String) -&gt; List&lt;me.rerere.workspace.WorkspaceFileEntry&gt;, readText: suspend (path: String) -&gt; String?, rootPath: String = "", maxDepth: Int = WorkspaceChangePolicy.MAX_DEPTH, ): WorkspaceSnapshot</ID>
     <ID>NestedBlockDepth:WorkspaceIgnoreMatcher.kt$private fun String.toGitignoreRegex(): Regex</ID>
-    <ID>PrintStackTrace:AssistantImporter.kt$exception</ID>
-    <ID>PrintStackTrace:DatabaseUtil.kt$DatabaseUtil$e</ID>
-    <ID>PrintStackTrace:Export.kt$e</ID>
     <ID>RethrowCaughtException:S3Sync.kt$S3Sync$throw e</ID>
     <ID>RethrowCaughtException:WebDavSync.kt$WebDavSync$throw e</ID>
     <ID>SpreadOperator:WebDavClient.kt$WebDavClient$( path.takeIf { it.isNotBlank() }?.trim('/'), *segments.map { it.trim('/') }.toTypedArray() )</ID>
@@ -210,7 +204,6 @@
     <ID>SwallowedException:CameraPhotoTool.kt$e: Throwable</ID>
     <ID>SwallowedException:KeystoreTools.kt$e: IllegalArgumentException</ID>
     <ID>SwallowedException:ScreenState.kt$t: Throwable</ID>
-    <ID>SwallowedException:SettingPage.kt$e: ActivityNotFoundException</ID>
     <ID>SwallowedException:SshKeyGenerator.kt$SshKeyGenerator$e: Exception</ID>
     <ID>SwallowedException:TermuxTool.kt$t: SecurityException</ID>
     <ID>SwallowedException:WebExtractTool.kt$e: java.io.InterruptedIOException</ID>
@@ -284,6 +277,8 @@
     <ID>TooGenericExceptionCaught:RikkaNotificationListenerService.kt$RikkaNotificationListenerService$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:S3Sync.kt$S3Sync$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SSE.kt$SSEEventSource$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SafeModeActivity.kt$SafeModeActivity$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SafeModeBackup.kt$SafeModeBackup$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ScreenState.kt$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:ScreenshotTool.kt$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:SetWallpaperTool.kt$e: Throwable</ID>
@@ -350,7 +345,6 @@
     <ID>TooManyFunctions:ChatService.kt$ChatService</ID>
     <ID>TooManyFunctions:ChatVM.kt$ChatVM : ViewModel</ID>
     <ID>TooManyFunctions:ChatboxImporter.kt$ChatboxImporter</ID>
-    <ID>TooManyFunctions:ContextCompactionPlanner.kt$ContextCompactionPlanner</ID>
     <ID>TooManyFunctions:ConversationDAO.kt$ConversationDAO</ID>
     <ID>TooManyFunctions:ConversationRepository.kt$ConversationRepository</ID>
     <ID>TooManyFunctions:FilesManager.kt$FilesManager</ID>

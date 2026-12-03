@@ -89,8 +89,9 @@ fun createConversationTools(
             val query = it.jsonObject.optString("query")
                 ?: error("query is required")
             val limit = (it.jsonObject.optInt("limit") ?: 15).coerceIn(1, 50)
+            // 和 recent_chats 一样只查当前助手的对话，否则会搜到其他助手的私人聊天（官方 #2372）
             val results = conversationRepo
-                .searchMessages(query, MessageSearchSort.RELEVANCE)
+                .searchMessages(query, MessageSearchSort.RELEVANCE, assistantId)
                 .take(limit)
             val payload = buildJsonArray {
                 results.forEach { result ->
