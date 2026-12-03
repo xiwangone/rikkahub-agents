@@ -142,8 +142,8 @@ fixowner_quick() {
     [ -d "$files_src" ] || return 0
     appuid=$(stat -c %u "$ROOTFS/../.." 2>/dev/null) || return 0
     [ -n "$appuid" ] || return 0
-    [ -n "$(find -P "$files_src" -user 0 -print -quit 2>/dev/null)" ] || return 0
-    find -P "$files_src" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
+    [ -n "$(find "$files_src" -user 0 -print -quit 2>/dev/null)" ] || return 0
+    find "$files_src" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
     return 0
 }
 
@@ -181,15 +181,43 @@ has_residual_mounts() {
 # 不校验总数：可选 bind（skills / tool_outputs / upload / mnt/shared / app-databases /
 # app-shared-prefs）随源目录存在与否增减，写死条数会误报；缺必备项才是真异常
 # （典型成因：挂载被路径别名漏判、或静默失败）。
+# mountinfo 里同一目录可能写作 /data/user/0、/data/data、/data_mirror/data_ce/null/0
+# 三种形式（取决于挂载当时用的路径）。只拿字面量 $ROOTFS 比较会全量误报，
+# 与 has_residual_mounts 保持一致：先把相对后缀拿出来，再拼三种前缀逐一比对。
 verify_mounts() {
-    local missing="" m
-    for m in proc sys dev dev/pts tmp workspace; do
-        awk -v base="$ROOTFS" -v rel="$m" '
-            BEGIN { want = base "/" rel }
-            $5 == want { found = 1; exit }
-            END { exit(found ? 0 : 1) }
-        ' /proc/self/mountinfo 2>/dev/null || missing="$missing $m"
-    done
+    local missing="" sub="" alt1 alt2 alt3
+    case "$ROOTFS" in
+        /data/user/0/*)                sub="${ROOTFS#/data/user/0/}" ;;
+        /data/data/*)                  sub="${ROOTFS#/data/data/}" ;;
+        /data_mirror/data_ce/null/0/*) sub="${ROOTFS#/data_mirror/data_ce/null/0/}" ;;
+    esac
+    if [ -n "$sub" ]; then
+        alt1="/data/user/0/$sub"
+        alt2="/data/data/$sub"
+        alt3="/data_mirror/data_ce/null/0/$sub"
+    else
+        alt1="$ROOTFS"; alt2="$ROOTFS"; alt3="$ROOTFS"
+    fi
+    # 只读一次 mountinfo、只起一次 awk：原先 6 个必备点各起一次 awk 全量扫一遍
+    # （宿主命名空间 1800+ 行），6 次扫描是会话启动里最明显的一笔开销。
+    # 集齐 6 个即可提前退出。
+    missing=$(awk -v a="$alt1" -v b="$alt2" -v c="$alt3" '
+        BEGIN { n = split("proc sys dev dev/pts tmp workspace", req, " ") }
+        {
+            p = $5
+            for (i = 1; i <= n; i++) {
+                if (p == a "/" req[i] || p == b "/" req[i] || p == c "/" req[i]) {
+                    if (!seen[req[i]]) { seen[req[i]] = 1; got++ }
+                }
+            }
+            if (got >= n) exit
+        }
+        END {
+            out = ""
+            for (i = 1; i <= n; i++) if (!seen[req[i]]) out = out " " req[i]
+            print out
+        }
+    ' /proc/self/mountinfo 2>/dev/null)
     [ -n "$missing" ] && echo "WARN: required mounts missing:${missing} (commands may misbehave)" >&2
     return 0
 }
@@ -378,11 +406,11 @@ case "$1" in
         n=0
         for area in "$ROOTFS/root" "$files_src"; do
             [ -d "$area" ] || continue
-            before=$(find -P "$area" -user 0 2>/dev/null | wc -l)
+            before=$(find "$area" -user 0 2>/dev/null | wc -l)
             if [ "$before" -gt 0 ]; then
-                find -P "$area" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
+                find "$area" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
             fi
-            after=$(find -P "$area" -user 0 2>/dev/null | wc -l)
+            after=$(find "$area" -user 0 2>/dev/null | wc -l)
             n=$((n + before - after))
             [ "$after" -gt 0 ] && echo "WARN: $area still has $after zero-owner files" >&2
         done
