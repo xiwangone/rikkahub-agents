@@ -95,7 +95,7 @@ Bring your own LLM provider (OpenAI-compatible or on-device): **conversations an
 <details>
 <summary><b>🛠️ Build from Source (Optional)</b></summary>
 
-Prerequisites: **JDK 17+**, Android SDK (**API 37**), and Android NDK (**28.2.13676358**; `llama-cpp` builds C++ via CMake using AGP 9.3's default NDK).
+Prerequisites: **JDK 17+**, Android SDK (**API 37**), and Android NDK (**28.2.13676358**; `llama-cpp` builds C++ via CMake; the repo does not pin `ndkVersion`, so AGP 9.3's default NDK is used).
 
 ```bash
 git clone https://github.com/xiwangone/rikkahub-agents.git
