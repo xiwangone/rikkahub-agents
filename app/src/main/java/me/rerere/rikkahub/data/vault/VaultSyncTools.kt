@@ -225,18 +225,62 @@ fun vaultCredentialMergeTool(
 /**
  * 目标名已被占用时，能否把它当成“上次改名部分同步留下的副本”继续做完。
  *
- * 只比对 `value_fp`（设备密钥 HMAC，见 [CredentialMeta]）与类型，不解密、不比对明文：
- * - 指纹相同 → 同一份值，续做安全（引用同步幂等，改完再删旧条目）；
- * - 指纹缺失或不同 → 目标可能是另一条无关凭证，一律不续做（覆盖会直接丢别人的密钥）。
+ * 判定顺序（尽量不解密）：
+ * 1. 两边都已是具体类型且不同 → false：这是两条用途不同的凭证，覆盖会把 SSH 私钥当 API key 用。
+ *    只有一边是空类型时不算冲突——空只是“未分类”（历史数据或副本还没回填），不代表另一种用途。
+ * 2. 两边 `value_fp`（设备密钥 HMAC，见 [CredentialMeta]）相同 → true，同一份值，不解密。
+ * 3. 其余解一次明文：值相同且非空 → true；空值、取不到、不同 → false。
+ *    空值证明不了“同一条”（两条空占位会被误并），一律不续做。
  */
-internal fun resumableRenameTarget(
+internal suspend fun resumableRenameTarget(
     source: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
     target: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+    decrypt: suspend (me.rerere.rikkahub.data.db.entity.VaultCredentialEntity) -> String?,
 ): Boolean {
-    if (source.type != target.type) return false
-    val sourceFp = CredentialMeta.decode(source.metaJson)["value_fp"] ?: return false
-    val targetFp = CredentialMeta.decode(target.metaJson)["value_fp"] ?: return false
-    return sourceFp == targetFp
+    if (hasTypeConflict(source, target)) return false
+    val sourceFp = CredentialMeta.decode(source.metaJson)["value_fp"]
+    val targetFp = CredentialMeta.decode(target.metaJson)["value_fp"]
+    if (sourceFp != null && sourceFp == targetFp) return true
+    val sourceValue = readValueOrNull(source, decrypt) ?: return false
+    val targetValue = readValueOrNull(target, decrypt) ?: return false
+    if (sourceValue.isEmpty() || targetValue.isEmpty()) return false
+    return sourceValue == targetValue
+}
+
+/** 两边都已是具体类型且不同 = 用途冲突；空类型只是“未分类”，不算冲突。 */
+internal fun hasTypeConflict(
+    source: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+    target: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+): Boolean = source.type.isNotBlank() && target.type.isNotBlank() && source.type != target.type
+
+/**
+ * 拒绝续做时给调用方一个能照着做的原因；[resumableRenameTarget] 通过（或只是值不同）时返回 null。
+ *
+ * 类型冲突和“值不同”得分开说：前者能靠对齐类型解决，后者只能换名字——混成一句
+ * “another credential” 用户和模型都不知道下一步该做什么。
+ */
+internal fun renameResumeBlockReason(
+    source: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+    target: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+): String? =
+    if (hasTypeConflict(source, target)) {
+        "the target name is held by a credential of a different type (${source.type} vs ${target.type}); align the types or pick another name"
+    } else {
+        null
+    }
+
+/** 解密单个条目；解密失败返回 null，取消照常上抛（不能被当成“取不到值”吞掉）。 */
+private suspend fun readValueOrNull(
+    entry: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+    decrypt: suspend (me.rerere.rikkahub.data.db.entity.VaultCredentialEntity) -> String?,
+): String? {
+    val result = runCatching { decrypt(entry) }
+    val error = result.exceptionOrNull()
+    if (error is kotlinx.coroutines.CancellationException) throw error
+    if (error != null) {
+        AppLog.w("VaultTools", "Cannot read a credential value while checking rename resume", error)
+    }
+    return result.getOrNull()
 }
 
 /**
@@ -261,8 +305,10 @@ suspend fun renameCredentialWithRefs(
     // 目标名已被占用：只有确认是上次部分同步留下的同值副本才续做。
     // 下面用 save 写入，对已存在的名字是覆盖——不判密文指纹就可能抹掉另一条无关凭证。
     repository.getByName(newName)?.let { occupied ->
-        check(resumableRenameTarget(existing, occupied)) {
-            "Target credential already exists with different content: $newName"
+        val resumable = resumableRenameTarget(existing, occupied) { repository.decryptValue(it) }
+        check(resumable) {
+            "Target credential already exists: " +
+                (renameResumeBlockReason(existing, occupied) ?: "the stored value differs or cannot be compared") + ": $newName"
         }
     }
     val value = repository.decryptValue(existing) ?: return 0
@@ -318,8 +364,9 @@ private suspend fun occupiedTargetFailure(
     val occupiedTarget = repository.getByName(new) ?: return null
     val sourceEntry = repository.getByName(old)
         ?: return "$old → $new: source credential no longer exists"
-    if (!resumableRenameTarget(sourceEntry, occupiedTarget)) {
-        return "$old → $new: the target name is already used by a different credential; nothing was changed"
+    if (!resumableRenameTarget(sourceEntry, occupiedTarget) { repository.decryptValue(it) }) {
+        val reason = renameResumeBlockReason(sourceEntry, occupiedTarget) ?: "the stored value differs or cannot be compared"
+        return "$old → $new: $reason; nothing was changed"
     }
     return null
 }

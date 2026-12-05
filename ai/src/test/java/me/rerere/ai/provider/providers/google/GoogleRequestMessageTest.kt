@@ -508,6 +508,29 @@ class GoogleRequestMessageTest {
     }
 
     @Test
+    fun `Gemini 4 neon and hydrogen send LOW instead of MINIMAL when reasoning is off`() {
+        // Both models reject `minimal`; their lowest thinking level is `low`.
+        for (modelId in listOf("gemini-4-neon", "gemini-4-hydrogen")) {
+            val params = TextGenerationParams(
+                model = Model(
+                    modelId = modelId,
+                    abilities = listOf(ModelAbility.REASONING)
+                ),
+                reasoningLevel = ReasoningLevel.OFF,
+            )
+
+            val request = invokeBuildCompletionRequestBody(listOf(UIMessage.user("hello")), params)
+            val thinkingConfig = request["generationConfig"]!!.jsonObject["thinkingConfig"]!!.jsonObject
+
+            assertEquals(
+                "$modelId rejects MINIMAL; the lowest level is LOW",
+                "LOW",
+                thinkingConfig["thinkingLevel"]?.jsonPrimitive?.content
+            )
+        }
+    }
+
+    @Test
     fun `AUTO reasoning level omits thinkingLevel for Gemini 3 series models`() {
         val messages = listOf(UIMessage.user("hello"))
         val params = TextGenerationParams(

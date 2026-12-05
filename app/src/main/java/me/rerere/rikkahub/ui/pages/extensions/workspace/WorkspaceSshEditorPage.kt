@@ -274,7 +274,12 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                         value = draft.passphraseRef,
                         onValueChange = vm::setPassphraseRef,
                         label = stringResource(R.string.workspace_ssh_passphrase_ref),
-                        description = credentialDesc,
+                        // 留空是“沿用”而不是“清除”：清空后正好在这个位置说明，避免保存后又变回原引用的困惑
+                        description = if (draft.passphraseRef.isBlank()) {
+                            credentialDesc + "\n" + stringResource(R.string.workspace_ssh_passphrase_keep_hint)
+                        } else {
+                            credentialDesc
+                        },
                         nameHint = "SSH_PASSPHRASE",
                         typeHint = CredentialType.BASIC_AUTH,
                         singleLine = true,

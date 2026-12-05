@@ -308,9 +308,11 @@ internal class InteractionsAPI(
     private fun thinkingLevel(params: TextGenerationParams): String? = when (params.reasoningLevel) {
         ReasoningLevel.AUTO -> null
         ReasoningLevel.OFF -> {
-            val supportsMinimal = ModelRegistry.GEMINI_3_SERIES.match(modelId = params.model.modelId) ||
+            // 只有支持 thinkingLevel 的型号（3 系 / 4 系）能表达最低档；
+            // 4.x 的 neon/hydrogen 不接受 `minimal`，见 [minimalThinkingLevel]。
+            val usesThinkingLevel = ModelRegistry.GEMINI_3_SERIES.match(modelId = params.model.modelId) ||
                 ModelRegistry.GEMINI_4.match(modelId = params.model.modelId)
-            if (supportsMinimal) "minimal" else "low"
+            if (usesThinkingLevel) minimalThinkingLevel(params.model.modelId) else "low"
         }
         ReasoningLevel.LOW -> "low"
         ReasoningLevel.MEDIUM -> "medium"

@@ -45,6 +45,8 @@ fun vaultCredentialUpdateTool(
             "providers / global proxy / MCP headers / Telegram token and proxy / backup and upload S3 / " +
             "WebDAV / Web Bridge path and password / Web Server password / local MCP token / saved SSH hosts) " +
             "so they do not break silently. " +
+            "If an earlier rename stopped after its reference sync failed, retry with the same new_name: " +
+            "a same-value copy already sitting at the target name is resumed instead of rejected. " +
             "Pass only the fields you want to change; omitted fields stay unchanged.",
     parameters = {
         InputSchema.Obj(
@@ -112,8 +114,12 @@ fun vaultCredentialUpdateTool(
                     val changed = mutableListOf<String>()
                     val targetName = newName ?: name
                     if (newName != null && newName != name) {
-                        if (repository.getByName(newName) != null) {
-                            return@Tool listOf(UIMessagePart.Text("❌ Target name already exists: $newName (rename conflict, please pick another name)"))
+                        // 目标名已存在：上次改名“部分同步”留下的同值副本可续做（与批量/规范化/页面同口径），
+                        // 值不同或用途类型冲突才拒绝——否则下面 save 到同名会覆盖另一条无关凭证。
+                        val occupied = repository.getByName(newName)
+                        if (occupied != null && !resumableRenameTarget(existing, occupied) { repository.decryptValue(it) }) {
+                            val reason = renameResumeBlockReason(existing, occupied) ?: "the stored value differs or cannot be compared"
+                            return@Tool listOf(UIMessagePart.Text("❌ Target name already exists and cannot be resumed: $reason ($newName)"))
                         }
                         // 改名目标同样受白名单约束：否则把白名单外的凭证改名成白名单内的
                         // 名字，就能绕过名字过滤去使用它（与批量更新同一口径）。
@@ -130,6 +136,17 @@ fun vaultCredentialUpdateTool(
                     if (changed.isEmpty()) {
                         listOf(UIMessagePart.Text("ℹ️ No fields to update (already up to date)"))
                     } else {
+                        // 二次校验：预检到写入之间目标名可能被另一个调用或页面占用，
+                        // save 对同名是覆盖，必须再确认一次（同值副本才续做，否则什么都不动）。
+                        if (targetName != name) {
+                            val occupiedNow = repository.getByName(targetName)
+                            if (occupiedNow != null &&
+                                !resumableRenameTarget(existing, occupiedNow) { repository.decryptValue(it) }
+                            ) {
+                                val reason = renameResumeBlockReason(existing, occupiedNow) ?: "the stored value differs or cannot be compared"
+                                return@Tool listOf(UIMessagePart.Text("❌ Target name was taken just before the write and cannot be resumed: $reason; nothing was changed ($targetName)"))
+                            }
+                        }
                         val value = repository.decryptValue(existing)
                             ?: return@Tool listOf(UIMessagePart.Text("❌ Decryption failed; update aborted to avoid overwriting the credential with empty values (the key may be temporarily unavailable, please retry later)"))
                         repository.save(
@@ -342,8 +359,11 @@ fun vaultCredentialBulkUpdateTool(
                             // 上次改名“部分同步”留下的同值副本可续做；值不同一律拦，
                             // 否则下面 save 到同名会覆盖另一条无关凭证。
                             val occupied = targetLookup.getOrNull()
-                            if (occupied != null && !resumableRenameTarget(existing, occupied)) {
-                                preflightErrors += "Item ${index + 1}: target name already exists with different content: $targetName"
+                            if (occupied != null &&
+                                !resumableRenameTarget(existing, occupied) { repository.decryptValue(it) }
+                            ) {
+                                val reason = renameResumeBlockReason(existing, occupied) ?: "the stored value differs or cannot be compared"
+                                preflightErrors += "Item ${index + 1}: target name already exists and cannot be resumed ($reason): $targetName"
                             }
                         }
                     }
@@ -420,9 +440,12 @@ fun vaultCredentialBulkUpdateTool(
                                 // 同值副本（上次部分同步留下的）可续做：insertNew 是 insert-only，
                                 // 目标已存在时不会覆盖；值不同才拦，避免占位的另一条凭证被当成目标。
                                 val occupied = repository.getByName(update.targetName)
-                                if (occupied != null && !resumableRenameTarget(current, occupied)) {
+                                if (occupied != null &&
+                                    !resumableRenameTarget(current, occupied) { repository.decryptValue(it) }
+                                ) {
+                                    val reason = renameResumeBlockReason(current, occupied) ?: "the stored value differs or cannot be compared"
                                     failed++
-                                    lines += "❌ ${update.name} → ${update.targetName}: the target name is already used by a different credential"
+                                    lines += "❌ ${update.name} → ${update.targetName}: $reason"
                                     continue
                                 }
                             }

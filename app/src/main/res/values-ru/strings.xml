@@ -2110,6 +2110,7 @@
   <string name="workspace_ssh_private_key_ref">Запись с закрытым ключом</string>
   <string name="workspace_ssh_passphrase_ref">Запись с кодовой фразой (необязательно)</string>
   <string name="workspace_ssh_credential_desc">Укажите имя записи хранилища ($$NAME) или введите значение напрямую — прямой ввод действует только в этом сеансе и не сохраняется</string>
+  <string name="workspace_ssh_passphrase_keep_hint">Оставьте пустым, чтобы сохранить ранее сохранённую ссылку (если она есть). Введённое здесь значение — одноразовая парольная фраза только для этого сеанса.</string>
   <string name="workspace_ssh_remote_dir">Удалённый каталог</string>
   <string name="workspace_ssh_remote_dir_desc">Абсолютный путь на сервере; если оставить пустым, будет использован домашний каталог</string>
   <string name="workspace_ssh_host_key_trusted">Доверенный ключ хоста: %1$s %2$s</string>
@@ -4002,6 +4003,8 @@
   <string name="tool_ui_edit_memory">Редактировать память</string>
   <string name="vault_rename_sync_failed">Синхронизация ссылок не завершилась. Сохранены обе записи — старая и новая, — так как часть ссылок могла уже указывать на новое имя. Проверьте ссылки и повторите переименование.%1$s</string>
   <string name="vault_rename_target_exists">Учётные данные с таким именем уже существуют. Целевые данные не были перезаписаны, а исходные не были удалены.</string>
+  <string name="vault_credential_name_taken">Учётные данные с именем %1$s уже существуют. Ничего не перезаписано — выберите другое имя или сначала удалите старую запись.</string>
+  <string name="vault_rename_target_type_conflict">Имя занято учётными данными другого типа (%1$s / %2$s). Приведите типы к одному или выберите другое имя. Ничего не изменено.</string>
   <string name="tool_status_needs_approval">Требуется подтверждение</string>
   <string name="tool_status_interrupted">Прервано</string>
   <string name="tool_ui_skill_title">Навык: %1$s</string>

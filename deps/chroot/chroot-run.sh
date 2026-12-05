@@ -144,6 +144,9 @@ fixowner_quick() {
     [ -n "$appuid" ] || return 0
     for area in "$ROOTFS/root" "$files_src"; do
         [ -d "$area" ] || continue
+        # 目录自身先修：chroot 内 root 写过之后 /root 目录本身属主就是 0，
+        # 不先改掉的话探测每次都命中，“没有 root 文件就立刻返回”的快路径永远走不到。
+        chown -h "$appuid:$appuid" "$area" 2>/dev/null
         [ -n "$(find "$area" -user 0 -print -quit 2>/dev/null)" ] || continue
         find "$area" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
     done

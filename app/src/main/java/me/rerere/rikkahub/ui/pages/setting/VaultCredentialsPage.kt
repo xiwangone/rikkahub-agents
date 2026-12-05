@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalResources
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
+import me.rerere.rikkahub.data.vault.renameResumeBlockReason
 import me.rerere.rikkahub.data.vault.resumableRenameTarget
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
@@ -364,12 +365,27 @@ fun VaultCredentialsPage() {
                             val occupied = repository.getByName(name)
                             if (occupied != null) {
                                 val source = repository.getByName(oldName)
-                                if (source == null || !resumableRenameTarget(source, occupied)) {
+                                if (source == null) {
                                     android.widget.Toast.makeText(
                                         context,
                                         resources.getString(R.string.vault_rename_target_exists),
                                         android.widget.Toast.LENGTH_LONG,
                                     ).show()
+                                    return@launch
+                                }
+                                if (!resumableRenameTarget(source, occupied) { repository.decryptValue(it) }) {
+                                    // 类型冲突能靠对齐类型解决，值不同只能换名字——分开说，别让用户猜
+                                    val typeConflict = renameResumeBlockReason(source, occupied)
+                                    val message = if (typeConflict != null) {
+                                        resources.getString(
+                                            R.string.vault_rename_target_type_conflict,
+                                            source.type,
+                                            occupied.type,
+                                        )
+                                    } else {
+                                        resources.getString(R.string.vault_rename_target_exists)
+                                    }
+                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                     return@launch
                                 }
                             }
@@ -407,6 +423,16 @@ fun VaultCredentialsPage() {
                             repository.logAccess(oldName, "manual", "rename_from")
                             repository.logAccess(name, "manual", "rename_to")
                         } else {
+                            // 新建时同名条目会被 save 的 upsert 静默覆盖（值/描述/类型全丢）；
+                            // 只在“确实是新建”时拦，编辑未改名（oldName == name）是正常保存自己。
+                            if (oldName == null && repository.getByName(name) != null) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    resources.getString(R.string.vault_credential_name_taken, name),
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                                return@launch
+                            }
                             repository.save(
                                 name = name,
                                 value = value,

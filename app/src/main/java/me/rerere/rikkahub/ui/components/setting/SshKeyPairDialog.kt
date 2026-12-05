@@ -243,6 +243,8 @@ fun SshKeyPairDialog(
             }
         },
         confirmButton = {
+            // 模板在组合期取出，回调里只做格式化——协程里不能调 stringResource
+            val nameTakenTemplate = stringResource(R.string.vault_credential_name_taken)
             if (savedName == null) {
                 TextButton(
                     enabled = !generating && name.isNotBlank(),
@@ -257,6 +259,12 @@ fun SshKeyPairDialog(
                                 try {
                                     // 统一走命名规范化：用户输入小写/空格/连字符也能存进去
                                     val finalName = CredentialVaultRepository.normalizeName(name)
+                                    // 同名会被 save 的 upsert 覆盖成新私钥（旧私钥直接丢失）→ 写入前拦下，也不白生成密钥
+                                    if (repository.getByName(finalName) != null) {
+                                        error = String.format(nameTakenTemplate, finalName)
+                                        generating = false
+                                        return@launch
+                                    }
                                     repository.save(
                                         name = finalName,
                                         value = pair.privateText,

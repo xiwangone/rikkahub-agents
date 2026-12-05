@@ -126,6 +126,15 @@ internal fun supportsXHighThinking(modelId: String): Boolean {
     return "neon" in id || "hydrogen" in id
 }
 
+/**
+ * 关思考（OFF）时只能发最低一档：4.x 的 neon/hydrogen 不接受 `minimal`，最小档是 `low`
+ *（与 [supportsXHighThinking] 同一批型号）；其余支持 thinkingLevel 的型号仍发 `minimal`。
+ *
+ * 返回小写；generateContent 侧发的是 proto 枚举名，调用方自行转大写。
+ */
+internal fun minimalThinkingLevel(modelId: String): String =
+    if (supportsXHighThinking(modelId)) "low" else "minimal"
+
 class GoogleProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Google> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
     private val serviceAccountTokenProvider by lazy {
@@ -586,7 +595,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
                         ReasoningLevel.OFF -> {
                             if (useThinkingLevel) {
-                                put("thinkingLevel", "MINIMAL")
+                                put("thinkingLevel", minimalThinkingLevel(params.model.modelId).uppercase())
                             } else if (!isGeminiPro) {
                                 put("thinkingBudget", 0)
                                 put("includeThoughts", false)
