@@ -25,4 +25,5 @@ internal val APP_DATABASE_MIGRATIONS: Array<Migration> = arrayOf(
     Migration_35_36,
     Migration_44_45,
     Migration_45_46,
+    Migration_50_51,
 )

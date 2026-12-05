@@ -204,6 +204,15 @@ private fun chrootShellRunnerOf(context: Context): ChrootShellRunner? {
     val dir = File(context.filesDir, "chroot").apply { mkdirs() }
     for (name in listOf("chroot-run.sh", "chroot-probe.sh")) {
         val target = File(dir, name)
+        // 本地覆盖：同目录的 <name>.local 存在时优先用它，asset 不再覆盖它。
+        // 不加 UI 开关：能写 files/chroot 的只有 root / adb / App 自身，本来就能执行任意命令，
+        // 加开关只是形式；用日志留痕即可（排查/热修时不用每次装包重放）。
+        val override = File(dir, "$name.local")
+        if (override.isFile && override.length() > 0) {
+            AppLog.w("Workspace", "chroot script uses local override: ${override.name}")
+            override.setExecutable(true, false)
+            continue
+        }
         val bytes =
             runCatching {
                 context.assets.open("chroot/$name").use { it.readBytes() }
@@ -234,8 +243,10 @@ private fun chrootShellRunnerOf(context: Context): ChrootShellRunner? {
         target.setExecutable(true, false)
     }
     AppLog.i("Workspace", "chroot runner ready: scripts unpacked (S1 branch A/B/C probe enabled)")
+    val runScript = File(dir, "chroot-run.sh")
+    val probeScript = File(dir, "chroot-probe.sh")
     return ChrootShellRunner(
-        scriptFile = File(dir, "chroot-run.sh"),
-        probeFile = File(dir, "chroot-probe.sh"),
+        scriptFile = File(dir, "chroot-run.sh.local").takeIf { it.isFile && it.length() > 0 } ?: runScript,
+        probeFile = File(dir, "chroot-probe.sh.local").takeIf { it.isFile && it.length() > 0 } ?: probeScript,
     )
 }

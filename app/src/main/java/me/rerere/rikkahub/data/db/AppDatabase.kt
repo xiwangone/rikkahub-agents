@@ -161,7 +161,9 @@ import me.rerere.rikkahub.workflow.db.WorkflowRunEntity
         AutoMigration(from = 49, to = 50),
         // v51: message_node 补 (conversation_id, node_index) 复合唯一索引——同会话同
         // nodeIndex 至多一行，DAO 的 REPLACE 插入因此按节点去重（深挖-B1）
-        AutoMigration(from = 50, to = 51),
+        // v51 手写 Migration_50_51（不用 AutoMigration）：存量可能已有重复行，
+        // 先去重再建唯一索引；自动迁移没有建索引前的去重步骤，直接建索引会在
+        // 重复行上失败、库打不开。
     ]
 )
 @TypeConverters(TokenUsageConverter::class)

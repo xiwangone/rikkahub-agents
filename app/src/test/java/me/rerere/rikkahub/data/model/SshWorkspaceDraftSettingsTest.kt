@@ -1,0 +1,145 @@
+package me.rerere.rikkahub.data.model
+
+import me.rerere.rikkahub.data.repository.toSettings
+import me.rerere.workspace.ssh.SshAuthType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/**
+ * 表单转持久化配置的凭据分支：编辑已有的一次性工作区留空沿用、私钥明文 + 口令引用的混合模式。
+ */
+class SshWorkspaceDraftSettingsTest {
+
+    private fun previousInline(
+        authType: SshAuthType = SshAuthType.PASSWORD,
+        passphraseRef: String? = null,
+    ) = SshWorkspaceSettings(
+        host = "example.com",
+        username = "user",
+        authType = authType,
+        remoteDir = "/home/user",
+        passphraseRef = passphraseRef,
+        inlineCredential = true,
+    )
+
+    private fun previousVaultRef(authType: SshAuthType = SshAuthType.PASSWORD) = SshWorkspaceSettings(
+        host = "example.com",
+        username = "user",
+        authType = authType,
+        remoteDir = "/home/user",
+        passwordRef = "\$\$MY_PASS",
+        privateKeyRef = "\$\$MY_KEY",
+        inlineCredential = false,
+    )
+
+    private fun draft(
+        authType: SshAuthType,
+        password: String = "",
+        privateKey: String = "",
+        passphrase: String = "",
+    ) = SshWorkspaceDraft(
+        name = "ws",
+        host = "example.com",
+        username = "user",
+        authType = authType,
+        passwordRef = password,
+        privateKeyRef = privateKey,
+        passphraseRef = passphrase,
+        remoteDir = "/home/user",
+    )
+
+    @Test
+    fun `editing an inline workspace with a blank password keeps inline mode`() {
+        val settings = draft(SshAuthType.PASSWORD).toSettings(previousInline())
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.passwordRef)
+    }
+
+    @Test
+    fun `editing an inline key workspace with blank fields keeps inline mode`() {
+        val settings = draft(SshAuthType.PRIVATE_KEY).toSettings(previousInline(SshAuthType.PRIVATE_KEY))
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.privateKeyRef)
+    }
+
+    @Test
+    fun `editing an inline workspace with a new password stays inline`() {
+        val settings = draft(SshAuthType.PASSWORD, password = "newpw").toSettings(previousInline())
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.passwordRef)
+    }
+
+    @Test
+    fun `switching auth type on an inline workspace still requires credentials`() {
+        try {
+            draft(SshAuthType.PRIVATE_KEY).toSettings(previousInline(SshAuthType.PASSWORD))
+            fail("expected credential requirement")
+        } catch (e: IllegalArgumentException) {
+            assertEquals("Private key credential is required", e.message)
+        }
+    }
+
+    @Test
+    fun `new workspace with a blank password still requires credentials`() {
+        try {
+            draft(SshAuthType.PASSWORD).toSettings(null)
+            fail("expected credential requirement")
+        } catch (e: IllegalArgumentException) {
+            assertEquals("Password credential is required", e.message)
+        }
+    }
+
+    @Test
+    fun `editing a vault-ref workspace with a blank password keeps the saved ref`() {
+        val settings = draft(SshAuthType.PASSWORD).toSettings(previousVaultRef())
+        assertTrue(!settings.inlineCredential)
+        assertEquals("\$\$MY_PASS", settings.passwordRef)
+    }
+
+    @Test
+    fun `inline private key with a vault passphrase reference keeps the reference`() {
+        val settings = draft(
+            SshAuthType.PRIVATE_KEY,
+            privateKey = "test-key-body",
+            passphrase = "\$\$MY_PP",
+        ).toSettings(null)
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.privateKeyRef)
+        assertEquals("\$\$MY_PP", settings.passphraseRef)
+    }
+
+    @Test
+    fun `inline private key with a literal passphrase keeps it out of refs`() {
+        val settings = draft(
+            SshAuthType.PRIVATE_KEY,
+            privateKey = "test-key-body",
+            passphrase = "plainpp",
+        ).toSettings(null)
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.passphraseRef)
+    }
+
+    @Test
+    fun `ref private key with a ref passphrase stays fully referenced`() {
+        val settings = draft(
+            SshAuthType.PRIVATE_KEY,
+            privateKey = "\$\$MY_KEY",
+            passphrase = "\$\$MY_PP",
+        ).toSettings(null)
+        assertTrue(!settings.inlineCredential)
+        assertEquals("\$\$MY_KEY", settings.privateKeyRef)
+        assertEquals("\$\$MY_PP", settings.passphraseRef)
+    }
+
+    @Test
+    fun `blank passphrase on an inline key workspace keeps the saved passphrase ref`() {
+        val settings = draft(SshAuthType.PRIVATE_KEY).toSettings(
+            previousInline(SshAuthType.PRIVATE_KEY, passphraseRef = "\$\$MY_PP"),
+        )
+        assertTrue(settings.inlineCredential)
+        assertEquals("\$\$MY_PP", settings.passphraseRef)
+    }
+}

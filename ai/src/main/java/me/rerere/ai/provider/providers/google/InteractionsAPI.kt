@@ -315,8 +315,9 @@ internal class InteractionsAPI(
         ReasoningLevel.LOW -> "low"
         ReasoningLevel.MEDIUM -> "medium"
         ReasoningLevel.HIGH -> "high"
-        // xhigh 档此前落入 else 被塌缩成 high（官方 6e709e04a）
-        ReasoningLevel.XHIGH, ReasoningLevel.MAX -> "xhigh"
+        // xhigh 仅 neon/hydrogen 支持；其余仍发 high（全系发 xhigh 会 400）
+        ReasoningLevel.XHIGH, ReasoningLevel.MAX ->
+            if (supportsXHighThinking(params.model.modelId)) "xhigh" else "high"
     }
 
     internal fun buildInput(messages: List<UIMessage>): JsonArray = buildJsonArray {

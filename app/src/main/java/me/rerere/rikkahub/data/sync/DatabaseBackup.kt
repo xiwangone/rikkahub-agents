@@ -101,15 +101,66 @@ internal object DatabaseBackup {
      * 快照保留盘上原来的 schema 版本，恢复时再走迁移。只读打开，不会改动库文件（日志模式、android_metadata 都不碰）。
      * 安全模式导出备份。
      */
+    /** `VACUUM INTO` 不可用（老 SQLite）才回退；I/O 与磁盘满必须原样抛出。 */
+    private fun isVacuumIntoUnavailable(message: String): Boolean {
+        val m = message.lowercase()
+        return m.contains("syntax") || m.contains("not supported") ||
+            m.contains("near \"into\"") || m.contains("unknown")
+    }
+
+    /**
+     * 拷贝主库与 `-wal`：老版本 SQLite 不支持 `VACUUM INTO` 时的回退。
+     * 调用前要确认 WAL 已合并、或明确接受丢失最近写入。
+     */
+    internal fun copyDatabaseFileWithWal(databaseFile: File, destination: File) {
+        val parent = requireNotNull(destination.parentFile)
+        check(parent.isDirectory || parent.mkdirs()) { "Cannot create snapshot directory" }
+        java.io.FileInputStream(databaseFile).use { input ->
+            java.io.FileOutputStream(destination).use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+            }
+        }
+        val wal = File(databaseFile.absolutePath + "-wal")
+        if (wal.isFile) {
+            java.io.FileInputStream(wal).use { input ->
+                java.io.FileOutputStream(destination.absolutePath + "-wal").use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+        }
+    }
+
     fun createFileSnapshot(databaseFile: File, destination: File) {
         check(!destination.exists()) { "Backup snapshot already exists" }
         require(databaseFile.isFile) { "Database file not found" }
         val db = AndroidSQLiteDatabase.openDatabase(databaseFile.absolutePath, null, AndroidSQLiteDatabase.OPEN_READONLY)
         try {
-            db.execSQL("VACUUM main INTO ?", arrayOf(destination.absolutePath))
+            try {
+                db.execSQL("VACUUM main INTO ?", arrayOf(destination.absolutePath))
+                return
+            } catch (vacuumFailure: Exception) {
+                destination.delete()
+                // 只吞“不认 VACUUM INTO”类错误（API 26–29 的 SQLite 是 3.18/3.19，需要 3.27+）；
+                // I/O 与磁盘满必须原样抛出，不能落到更弱的拷贝策略上。
+                if (!isVacuumIntoUnavailable(vacuumFailure.message.orEmpty())) {
+                    throw vacuumFailure
+                }
+            }
         } finally {
             db.close()
         }
+
+        // 回退：直接拷主库文件。一致性前提是 WAL 已合并；只读打开无法 checkpoint，
+        // 所以 WAL 里还有数据时宁可报错，也不导一份漏了最近写入的快照。
+        val wal = File(databaseFile.absolutePath + "-wal")
+        require(!wal.isFile || wal.length() == 0L) {
+            "This Android version cannot take an online snapshot and the write-ahead log is not empty; " +
+                "close the app normally and retry the export"
+        }
+        copyDatabaseFileWithWal(databaseFile, destination)
+        validate(destination)
     }
 
     /** Validates only a staged file, never the live database. */

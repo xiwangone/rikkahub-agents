@@ -423,7 +423,11 @@ private fun ChatPageContent(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize(),
     ) {
-        AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
+        AssistantBackground(
+            setting = setting,
+            modifier = Modifier.hazeSource(hazeState),
+            assistantId = conversation.assistantId,
+        )
         Scaffold(
             topBar = {
                 TopBar(

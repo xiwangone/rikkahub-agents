@@ -8,7 +8,6 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.platform.app.InstrumentationRegistry
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.db.AppDatabase_AutoMigration_50_51_Impl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -19,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Migration test for the 50 -> 51 auto-migration (深挖-B1).
+ * Migration test for the hand-written 50 -> 51 migration (深挖-B1).
  *
  * Version 51 adds a composite UNIQUE index on `message_node (conversation_id, node_index)`:
  * at most one node per (conversation, nodeIndex). Before this, different node ids could
@@ -27,6 +26,11 @@ import org.robolectric.annotation.Config
  * at the same position. The DAO already inserts with OnConflictStrategy.REPLACE, so with
  * the unique index in place a re-insert of the same (conversation, nodeIndex) dedups
  * per-node instead of duplicating.
+ *
+ * Stock rows may already carry duplicated (conversation_id, node_index) pairs
+ * (before v51 only `conversation_id` was indexed). The migration deletes the
+ * duplicates first — keeping the most recently inserted row per pair — so
+ * creating the unique index cannot fail on stock data.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, application = Application::class)
@@ -64,7 +68,7 @@ class Migration_50_51Test {
 
         // runMigrationsAndValidate also checks the resulting schema against 51.json.
         val db = helper.runMigrationsAndValidate(
-            testDbName, 51, true, AppDatabase_AutoMigration_50_51_Impl()
+            testDbName, 51, true, Migration_50_51
         )
 
         val indexSql = db.query(
@@ -99,7 +103,7 @@ class Migration_50_51Test {
         }
 
         val db = helper.runMigrationsAndValidate(
-            testDbName, 51, true, AppDatabase_AutoMigration_50_51_Impl()
+            testDbName, 51, true, Migration_50_51
         )
 
         // Same (conversation_id, node_index), different node id: the unique index
@@ -122,5 +126,51 @@ class Migration_50_51Test {
         }
         db.close()
         assertEquals("one pre-migration node plus the nodeIndex=1 node", 2, count)
+    }
+
+    @Test
+    fun migrate50To51_deduplicatesDuplicateNodeIndex() {
+        helper.createDatabase(testDbName, 50).apply {
+            insert("ConversationEntity", SQLiteDatabase.CONFLICT_NONE, conversationValues("conv-1"))
+            // Two different node ids sharing (conv-1, nodeIndex=0): legal at v50,
+            // where only conversation_id was indexed.
+            insert(
+                "message_node",
+                SQLiteDatabase.CONFLICT_NONE,
+                nodeValues("node-1", "conv-1", 0),
+            )
+            insert(
+                "message_node",
+                SQLiteDatabase.CONFLICT_NONE,
+                nodeValues("node-2", "conv-1", 0),
+            )
+            insert(
+                "message_node",
+                SQLiteDatabase.CONFLICT_NONE,
+                nodeValues("node-3", "conv-1", 1),
+            )
+            close()
+        }
+
+        // Must not throw: the migration dedups before creating the unique index.
+        val db = helper.runMigrationsAndValidate(
+            testDbName, 51, true, Migration_50_51
+        )
+
+        // One row per (conversation_id, node_index); the most recently inserted
+        // duplicate survives.
+        val surviving = db.query(
+            "SELECT id FROM message_node WHERE conversation_id = 'conv-1' AND node_index = 0"
+        ).use { cursor ->
+            assertTrue("one node should survive for nodeIndex=0", cursor.moveToFirst())
+            cursor.getString(0)
+        }
+        assertEquals("latest inserted duplicate survives", "node-2", surviving)
+        val count = db.query("SELECT COUNT(*) FROM message_node").use { cursor ->
+            cursor.moveToFirst()
+            cursor.getInt(0)
+        }
+        db.close()
+        assertEquals("two distinct nodeIndex values remain", 2, count)
     }
 }

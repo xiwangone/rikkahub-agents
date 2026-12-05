@@ -62,6 +62,13 @@ internal abstract class BaseBroadcastTriggerFamily(
                     ctx: Context?,
                     intent: Intent?,
                 ) {
+                    // Registering replays the last sticky broadcast (headset plug state
+                    // and Wi-Fi network state are both sticky in AOSP) as an initial
+                    // delivery: it describes state that already existed, not a
+                    // transition that just happened. Acting on it would fire workflows
+                    // for a plug/unplug or connect/disconnect from before this process
+                    // started. Non-sticky broadcasts are unaffected (always false here).
+                    if (isInitialStickyBroadcast()) return
                     val event = intent ?: return
                     val matches =
                         runCatching { matchEvent(event, matchingSnapshot) }.getOrElse {
@@ -131,6 +138,12 @@ internal class WifiTriggerFamily(
     override fun matchEvent(intent: Intent, workflows: List<WorkflowDefinition>): List<Pair<String, TriggerSpec>> {
         val networkInfo = intent.getParcelableExtra<android.net.NetworkInfo>(WifiManager.EXTRA_NETWORK_INFO)
         val isConnected = networkInfo?.isConnected == true
+        // Only a terminal DISCONNECTED state counts as a disconnect. The broadcast
+        // also fires for intermediate states (CONNECTING, AUTHENTICATING,
+        // OBTAINING_IPADDR, DISCONNECTING, ...), none of which is a disconnect:
+        // treating them as one fires wifi_disconnected workflows mid-handshake.
+        val isDisconnected =
+            networkInfo?.detailedState == android.net.NetworkInfo.DetailedState.DISCONNECTED
         val ssid = if (isConnected) currentSsid() else null
         if (isConnected && ssid != null) lastConnectedSsid = ssid
         val matches = mutableListOf<Pair<String, TriggerSpec>>()
@@ -143,7 +156,7 @@ internal class WifiTriggerFamily(
                     }
                 }
 
-                !isConnected && t is TriggerSpec.WifiDisconnected -> {
+                isDisconnected && t is TriggerSpec.WifiDisconnected -> {
                     if (t.ssid.isNullOrBlank() ||
                         lastConnectedSsid?.equals(t.ssid, ignoreCase = true) == true
                     ) {
@@ -154,7 +167,7 @@ internal class WifiTriggerFamily(
         }
         // One disconnect per connection: clear the remembered SSID so a spurious repeat
         // of the disconnect broadcast doesn't re-fire ssid-filtered workflows.
-        if (!isConnected) lastConnectedSsid = null
+        if (isDisconnected) lastConnectedSsid = null
         return matches
     }
 

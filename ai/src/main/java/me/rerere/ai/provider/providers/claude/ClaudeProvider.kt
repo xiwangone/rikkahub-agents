@@ -620,29 +620,37 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 })
             }
 
-            // 处理 thinking
-            // Anthropic 新 API: adaptive 模式 + output_config.effort 控制强度
-            // 旧的 type=enabled + budget_tokens 在 Opus 4.7+ 上已不支持
+            // 处理 thinking：模式按模型代际选。Adaptive thinking
+            // (`type: "adaptive"` + `output_config.effort`) 只在 Claude 4.6 及之后
+            // 的模型上可用；更早的推理模型只接受手动模式
+            // (`type: "enabled"` + `budget_tokens`)，发 adaptive 会返回 400。
             if (params.model.abilities.contains(ModelAbility.REASONING)) {
                 when (params.reasoningLevel) {
                     ReasoningLevel.OFF -> {
                         put("thinking", buildJsonObject { put("type", "disabled") })
                     }
 
-                    ReasoningLevel.AUTO -> {
+                    else -> if (claudeSupportsAdaptiveThinking(params.model.modelId)) {
                         put("thinking", buildJsonObject {
                             put("type", "adaptive")
                             put("display", "summarized")
                         })
-                    }
-
-                    else -> {
+                        if (params.reasoningLevel != ReasoningLevel.AUTO) {
+                            put("output_config", buildJsonObject {
+                                put("effort", params.reasoningLevel.effort)
+                            })
+                        }
+                    } else {
+                        val maxTokens = params.maxTokens ?: 64_000
+                        // 手动模式没有 AUTO 档：用 HIGH 的预算；budget_tokens 至少
+                        // 1024 且必须小于 max_tokens。
+                        val budget = when (params.reasoningLevel) {
+                            ReasoningLevel.AUTO -> ReasoningLevel.HIGH.budgetTokens
+                            else -> params.reasoningLevel.budgetTokens
+                        }.coerceIn(1_024, maxOf(1_024, maxTokens - 1_024))
                         put("thinking", buildJsonObject {
-                            put("type", "adaptive")
-                            put("display", "summarized")
-                        })
-                        put("output_config", buildJsonObject {
-                            put("effort", params.reasoningLevel.effort)
+                            put("type", "enabled")
+                            put("budget_tokens", budget)
                         })
                     }
                 }
@@ -912,10 +920,30 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             }
         }
 
-        is UIMessagePart.Reasoning -> buildJsonObject {
-            put("type", "thinking")
-            put("thinking", reasoning)
-            metadataAs<ClaudeReasoningMetadata>()?.signature?.let { put("signature", it) }
+        is UIMessagePart.Reasoning -> {
+            val metadata = metadataAs<ClaudeReasoningMetadata>()
+            val redactedData = metadata?.redactedData
+            if (redactedData != null) {
+                // Redacted thinking 按原样回放：加密的 `data` 以独立的块类型
+                // 发回，绝不能当成思考文本。
+                buildJsonObject {
+                    put("type", "redacted_thinking")
+                    put("data", redactedData)
+                }
+            } else {
+                val signature = metadata?.signature
+                if (signature == null) {
+                    // 没有签名的思考块无法回放：API 会拒绝未签名的思考块，
+                    // 直接丢掉该块，而不是发出注定失败的请求。
+                    null
+                } else {
+                    buildJsonObject {
+                        put("type", "thinking")
+                        put("thinking", reasoning)
+                        put("signature", signature)
+                    }
+                }
+            }
         }
 
         else -> null
@@ -979,6 +1007,19 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                     } else {
                         AppLogger.d(TAG, "redacted_thinking: ${data?.length ?: 0} chars")
                     }
+                    // The encrypted blob must survive the round-trip: keep it as a
+                    // reasoning part whose metadata carries the data, so the next
+                    // request replays it as a redacted_thinking block.
+                    if (data != null) {
+                        parts.add(
+                            UIMessagePart.Reasoning(
+                                reasoning = "",
+                                createdAt = Clock.System.now(),
+                                finishedAt = null,
+                                metadata = ClaudeReasoningMetadata(redactedData = data).toMetadata(),
+                            )
+                        )
+                    }
                 }
 
                 "tool_use" -> {
@@ -995,68 +1036,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                     )
                 }
 
-                else -> if (type.isClaudeServerToolUseType()) {
-                    val id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
-                    serverToolIndexes[id] = parts.size
-                    parts.add(
-                        UIMessagePart.ServerTool(
-                            toolCallId = id,
-                            toolName = block["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                            input = block["input"],
-                            status = ServerToolStatus.IN_PROGRESS,
-                            metadata = ServerToolMetadata(
-                                protocol = ServerToolProtocol.ANTHROPIC_MESSAGES,
-                                call = block,
-                                callIndex = blockIndex,
-                            ).toMetadata(),
-                        )
-                    )
-                } else if (type == "input_json_delta") {
-                    val input = block["partial_json"]?.jsonPrimitive?.contentOrNull
-                    parts.add(
-                        UIMessagePart.Tool(
-                            toolCallId = "",
-                            toolName = "",
-                            input = input ?: "",
-                            output = emptyList()
-                        )
-                    )
-                } else if (type.isClaudeServerToolResultType()) {
-                    val id = block["tool_use_id"]?.jsonPrimitive?.contentOrNull ?: ""
-                    val output = block["content"]
-                    val status = if (output.isClaudeServerToolError()) {
-                        ServerToolStatus.FAILED
-                    } else {
-                        ServerToolStatus.COMPLETED
-                    }
-                    val index = serverToolIndexes[id]
-                    if (index == null || parts.getOrNull(index) !is UIMessagePart.ServerTool) {
-                        parts.add(UIMessagePart.ServerTool(
-                            toolCallId = id,
-                            toolName = type?.removeSuffix("_tool_result") ?: "",
-                            output = output,
-                            status = status,
-                            metadata = ServerToolMetadata(
-                                protocol = ServerToolProtocol.ANTHROPIC_MESSAGES,
-                                result = block,
-                                resultIndex = blockIndex,
-                            ).toMetadata(),
-                        ))
-                    } else {
-                        val tool = parts[index] as UIMessagePart.ServerTool
-                        parts[index] = tool.copy(
-                            output = output,
-                            status = status,
-                            metadata = ServerToolMetadata(
-                                protocol = ServerToolProtocol.ANTHROPIC_MESSAGES,
-                                call = tool.metadataAs<ServerToolMetadata>()?.call,
-                                callIndex = tool.metadataAs<ServerToolMetadata>()?.callIndex,
-                                result = block,
-                                resultIndex = blockIndex,
-                            ).toMetadata(),
-                        )
-                    }
-                }
+                else -> parseServerToolBlock(block, type, blockIndex, parts, serverToolIndexes)
             }
         }
 
@@ -1064,6 +1044,77 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             role = MessageRole.ASSISTANT,
             parts = parts
         )
+    }
+
+    private fun parseServerToolBlock(
+        block: JsonObject,
+        type: String?,
+        blockIndex: Int,
+        parts: MutableList<UIMessagePart>,
+        serverToolIndexes: MutableMap<String, Int>,
+    ) {
+        if (type.isClaudeServerToolUseType()) {
+            val id = block["id"]?.jsonPrimitive?.contentOrNull ?: ""
+            serverToolIndexes[id] = parts.size
+            parts.add(
+                UIMessagePart.ServerTool(
+                    toolCallId = id,
+                    toolName = block["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                    input = block["input"],
+                    status = ServerToolStatus.IN_PROGRESS,
+                    metadata = ServerToolMetadata(
+                        protocol = ServerToolProtocol.ANTHROPIC_MESSAGES,
+                        call = block,
+                        callIndex = blockIndex,
+                    ).toMetadata(),
+                )
+            )
+        } else if (type == "input_json_delta") {
+            val input = block["partial_json"]?.jsonPrimitive?.contentOrNull
+            parts.add(
+                UIMessagePart.Tool(
+                    toolCallId = "",
+                    toolName = "",
+                    input = input ?: "",
+                    output = emptyList()
+                )
+            )
+        } else if (type.isClaudeServerToolResultType()) {
+            val id = block["tool_use_id"]?.jsonPrimitive?.contentOrNull ?: ""
+            val output = block["content"]
+            val status = if (output.isClaudeServerToolError()) {
+                ServerToolStatus.FAILED
+            } else {
+                ServerToolStatus.COMPLETED
+            }
+            val index = serverToolIndexes[id]
+            if (index == null || parts.getOrNull(index) !is UIMessagePart.ServerTool) {
+                parts.add(UIMessagePart.ServerTool(
+                    toolCallId = id,
+                    toolName = type?.removeSuffix("_tool_result") ?: "",
+                    output = output,
+                    status = status,
+                    metadata = ServerToolMetadata(
+                        protocol = ServerToolProtocol.ANTHROPIC_MESSAGES,
+                        result = block,
+                        resultIndex = blockIndex,
+                    ).toMetadata(),
+                ))
+            } else {
+                val tool = parts[index] as UIMessagePart.ServerTool
+                parts[index] = tool.copy(
+                    output = output,
+                    status = status,
+                    metadata = ServerToolMetadata(
+                        protocol = ServerToolProtocol.ANTHROPIC_MESSAGES,
+                        call = tool.metadataAs<ServerToolMetadata>()?.call,
+                        callIndex = tool.metadataAs<ServerToolMetadata>()?.callIndex,
+                        result = block,
+                        resultIndex = blockIndex,
+                    ).toMetadata(),
+                )
+            }
+        }
     }
 
     private fun parseTokenUsage(bodyJson: JsonObject?): TokenUsage? {
@@ -1097,3 +1148,24 @@ internal fun JsonElement?.isClaudeServerToolError(): Boolean {
     val content = this as? JsonObject ?: return false
     return content["type"]?.jsonPrimitive?.contentOrNull?.endsWith("_error") == true
 }
+
+/**
+ * 该模型是否支持 adaptive thinking（Claude 4.6 及之后）。
+ *
+ * 更早的推理模型（4.5 及之前、3.7）只支持手动模式，`type: "adaptive"` 会
+ * 返回 400。模型 id 可能带提供商前缀（`anthropic/claude-sonnet-4-5`）或
+ * 日期后缀（`claude-haiku-4-5-20251001`），先归一化再比对代际；无法识别
+ * 的 id 按手动模式处理。主副版本号之间两种写法都存在（`claude-opus-4-6`
+ * 与 `anthropic/claude-sonnet-4.5`），分隔符按 `-` 或 `.` 都接受。
+ */
+internal fun claudeSupportsAdaptiveThinking(modelId: String): Boolean {
+    val id = modelId.substringAfter("/").lowercase()
+    if ("mythos" in id) return true
+    val match = CLAUDE_ADAPTIVE_MODEL_ID.find(id) ?: return false
+    val major = match.groupValues[1].toIntOrNull() ?: return false
+    val minor = match.groupValues[2].toIntOrNull() ?: 0
+    return major > 4 || (major == 4 && minor >= 6)
+}
+
+private val CLAUDE_ADAPTIVE_MODEL_ID =
+    Regex("""claude-(?:opus|sonnet|haiku|fable)-(\d+)(?:[.-](\d+))?""")

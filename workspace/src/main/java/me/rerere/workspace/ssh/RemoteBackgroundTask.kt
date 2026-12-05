@@ -144,6 +144,9 @@ fun buildLaunchCommand(
     fieldMinLen: Int = REMOTE_BG_FIELD_MIN_LEN,
 ): String {
     val filter = "awk \"\$@\" -v MIN=$secretMinLen -v FMIN=$fieldMinLen ${REMOTE_BG_MASK_AWK.bgShellQuote()}"
+    // 预检不能带 "$@"：本命令是通过 `sh -c '<脚本>' rikkahub <envFile> <cwd> <cmd>` 跑的，
+    // 位置参数不为空时 awk 会把第一个参数当成程序名，预检永远失败（BG_LAUNCH=AWK_FILTER_FAILED）。
+    val probeFilter = "awk -v MIN=$secretMinLen -v FMIN=$fieldMinLen ${REMOTE_BG_MASK_AWK.bgShellQuote()}"
     // mawk（Debian/Ubuntu 的默认 awk）读管道时要攒满整块缓冲才处理，fflush 管不到输入侧：
     // 命令输出慢时日志会长时间空着、被杀时缓冲里的行直接丢。只对 mawk 加 -W interactive
     // （行缓冲读、无缓冲写）；gawk / busybox / BSD awk 读管道本就按到达即处理，且不认这个选项。
@@ -152,7 +155,7 @@ fun buildLaunchCommand(
         "{ (\n$command\n); echo \$? > ${exitPath.bgShellQuote()}; } 2>&1 | $filter >> ${logPath.bgShellQuote()}"
     return "command -v awk >/dev/null 2>&1 || " +
         "{ echo 'BG_LAUNCH=AWK_MISSING'; echo 'BG_LAUNCH=AWK_MISSING' >&2; exit 1; } && " +
-        "printf '' | $filter >/dev/null 2>&1 || " +
+        "printf '' | $probeFilter >/dev/null 2>&1 || " +
         "{ echo 'BG_LAUNCH=AWK_FILTER_FAILED'; echo 'BG_LAUNCH=AWK_FILTER_FAILED' >&2; exit 1; } && " +
         "mkdir -p -- ${taskDir.bgShellQuote()} && " +
         "(umask 077; : > ${logPath.bgShellQuote()}) && " +

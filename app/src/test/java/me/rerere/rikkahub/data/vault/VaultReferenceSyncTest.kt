@@ -4,11 +4,16 @@ import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.datastore.NetworkSetting
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.model.SshWorkspaceSettings
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.data.telegram.TelegramBotConfig
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.search.SearchServiceOptions
 import me.rerere.tts.provider.TTSProviderSetting
+import me.rerere.workspace.WorkspaceType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -166,5 +171,71 @@ class VaultReferenceSyncTest {
         assertEquals(0, literalChanged)
         assertEquals("synthetic-literal-token", literal.token)
         assertEquals("synthetic-literal-password", literal.proxyPassword)
+    }
+
+    // ---------- SSH 工作区 ssh_config：改名同步必须覆盖它 ----------
+
+    private fun sshWorkspace(
+        passwordRef: String? = null,
+        privateKeyRef: String? = null,
+        passphraseRef: String? = null,
+    ): WorkspaceEntity {
+        val settings = SshWorkspaceSettings(
+            host = "example.com",
+            username = "user",
+            remoteDir = "/home/user",
+            passwordRef = passwordRef,
+            privateKeyRef = privateKeyRef,
+            passphraseRef = passphraseRef,
+        )
+        return WorkspaceEntity(
+            id = "ws-1",
+            name = "ws",
+            root = "ws-1",
+            createdAt = 0L,
+            updatedAt = 0L,
+            type = WorkspaceType.SSH.name,
+            sshConfig = JsonInstant.encodeToString(settings),
+        )
+    }
+
+    @Test
+    fun `rename rewrites workspace ssh_config references`() {
+        val (renamed, changed) = VaultReferenceSync.renameWorkspaceSshReferences(
+            sshWorkspace(passwordRef = "\$\$OLD_NAME", privateKeyRef = "\$\$OLD_NAME"),
+            "OLD_NAME",
+            "NEW_NAME",
+        )
+        assertEquals(2, changed)
+        val settings = renamed.sshSettings()
+        assertEquals("\$\$NEW_NAME", settings?.passwordRef)
+        assertEquals("\$\$NEW_NAME", settings?.privateKeyRef)
+        assertNull(settings?.passphraseRef)
+        // 其余字段原样保留
+        assertEquals("example.com", settings?.host)
+    }
+
+    @Test
+    fun `rename leaves a workspace without references untouched`() {
+        val original = sshWorkspace(passwordRef = "\$\$OTHER")
+        val (renamed, changed) = VaultReferenceSync.renameWorkspaceSshReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(0, changed)
+        assertEquals(original.sshConfig, renamed.sshConfig)
+    }
+
+    @Test
+    fun `rename skips local workspaces without ssh_config`() {
+        val local = WorkspaceEntity(
+            id = "ws-local",
+            name = "local",
+            root = "ws-local",
+            createdAt = 0L,
+            updatedAt = 0L,
+            type = WorkspaceType.LOCAL.name,
+            sshConfig = null,
+        )
+        val (renamed, changed) = VaultReferenceSync.renameWorkspaceSshReferences(local, "OLD_NAME", "NEW_NAME")
+        assertEquals(0, changed)
+        assertEquals(local, renamed)
     }
 }

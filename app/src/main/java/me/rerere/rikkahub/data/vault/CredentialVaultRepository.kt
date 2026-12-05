@@ -39,6 +39,10 @@ data class QuickImportResult(
     val type: String,
     val renamedFrom: String? = null,
     val endpointStored: Boolean = false,
+    /** 同值重导时描述了变化（值未动）；供 UI 区分“只是补了描述”与“原样复用”。 */
+    val descriptionUpdated: Boolean = false,
+    /** 新建时因同名已存在而加了 `_2` 类后缀；供 UI 说明“另存为新条目”而不是静默多出一条。 */
+    val nameSuffixed: Boolean = false,
 )
 
 /**
@@ -226,23 +230,33 @@ class CredentialVaultRepository(
         if (sameName != null) {
             val existing = dao.getByName(sameName)
             var endpointStored = false
-            // 重导带新端点时并入已有条目的元数据（不改值；与旧键合并，不丢旧元数据）
-            if (endpointMeta != null && existing != null) {
-                val mergedMeta = CredentialMeta.encode(
-                    CredentialMeta.decode(existing.metaJson) + ("endpoint" to endpointMeta),
-                )
-                if (mergedMeta != existing.metaJson) {
+            var descriptionUpdated = false
+            // 同值重导：值不动，只让元信息跟上 —— 端点并入已有键，描述改成这次的。
+            // 描述里带提供商名与端点，是随配置/版本变化的信息，需要能被重导修正。
+            if (existing != null) {
+                val mergedMeta = if (endpointMeta != null) {
+                    CredentialMeta.encode(
+                        CredentialMeta.decode(existing.metaJson) + ("endpoint" to endpointMeta),
+                    )
+                } else {
+                    existing.metaJson
+                }
+                val nextDescription = description.ifBlank { existing.description }
+                val metaChanged = mergedMeta != existing.metaJson
+                val descChanged = nextDescription != existing.description
+                if (metaChanged || descChanged) {
                     save(
                         name = sameName,
                         value = "",
-                        description = existing.description,
+                        description = nextDescription,
                         group = existing.grp,
                         publicKey = existing.publicKey,
                         type = existing.type,
                         metaJson = mergedMeta,
                     )
                 }
-                endpointStored = true
+                endpointStored = endpointMeta != null
+                descriptionUpdated = descChanged
             }
             // 退化名不静默复用：同值已存在、但名字是 CRED 这类兜底产物，且新名字不同时改名。
             // （旧行为直接复用旧名，于是"改拼音重导还是 CRED"，只能手动删了重导才生效。）
@@ -278,6 +292,7 @@ class CredentialVaultRepository(
                 reusedExisting = true,
                 type = existing?.type.orEmpty(),
                 endpointStored = endpointStored,
+                descriptionUpdated = descriptionUpdated,
             )
         }
 
@@ -291,6 +306,7 @@ class CredentialVaultRepository(
             reusedExisting = false,
             type = dao.getByName(name)?.type.orEmpty(),
             endpointStored = endpointMeta != null,
+            nameSuffixed = name != desiredBase,
         )
     }
 

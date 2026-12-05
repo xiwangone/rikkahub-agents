@@ -29,6 +29,8 @@ internal object SafeModeBackup {
         try {
             ZipOutputStream(temp.outputStream().buffered()).use { zip ->
                 val snapshot = File(context.cacheDir, "safe-mode-${DatabaseBackup.ARCHIVE_DATABASE}")
+                // 上次导出中被杀会留下同名快照（createFileSnapshot 要求目标不存在），先清掉
+                snapshot.delete()
                 try {
                     DatabaseBackup.createFileSnapshot(context.getDatabasePath("rikka_hub"), snapshot)
                     zip.putNextEntry(ZipEntry(DatabaseBackup.ARCHIVE_DATABASE))

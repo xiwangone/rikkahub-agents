@@ -68,9 +68,9 @@ class ChrootShellRunner(
     override fun start(context: WorkspaceShellContext): Process {
         // 后台任务必须真的执行 command：早前这里只传 "shell"，在 chroot 下会起一个等 stdin 的
         // 交互 bash——命令从未执行，且该进程 hasAlive 恒真，5 个就把每工作区名额占满。
-        val cmdFile = writeCommandFile(context)
+        val (builder, cmdFile) = startProcessBuilder(context)
         return try {
-            newSuProcess(context.linuxDir, execCommandFor(cmdFile), context.dnsServers, chrootWorkdirFor(context.cwd)).also { process ->
+            builder.start().also { process ->
                 // 只删自己的命令文件：同字符串服务的并发任务共用同一前缀，
                 // 用通配符清理会互删对方尚未读取的文件。
                 Thread {
@@ -83,6 +83,24 @@ class ChrootShellRunner(
             AppLogger.e(TAG, "start failed: su not accessible", e)
             throw IllegalStateException("chroot backend requires root: su not accessible (${e.message})", e)
         }
+    }
+
+    /**
+     * Build the background-task process and its command file. Split from [start]
+     * so the environment wiring (notably the shared-storage mounts) is
+     * unit-testable without a root device.
+     */
+    internal fun startProcessBuilder(context: WorkspaceShellContext): Pair<ProcessBuilder, File> {
+        val cmdFile = writeCommandFile(context)
+        val builder =
+            suProcessBuilder(
+                context.linuxDir,
+                execCommandFor(cmdFile),
+                context.dnsServers,
+                chrootWorkdirFor(context.cwd),
+                context.workspaceMounts,
+            )
+        return builder to cmdFile
     }
 
     /** 探测 root/chroot 能力（独立脚本 chroot-probe.sh，输出 summary 行）；失败或输出不完整返回 null。 */
@@ -253,7 +271,16 @@ class ChrootShellRunner(
         dnsServers: List<String> = emptyList(),
         workdir: String? = null,
         workspaceMounts: List<me.rerere.workspace.WorkspaceBindMount> = emptyList(),
-    ): Process {
+    ): Process = suProcessBuilder(linuxDir, inner, dnsServers, workdir, workspaceMounts).start()
+
+    /** Build the `su -c` process without starting it (see [startProcessBuilder]). */
+    internal fun suProcessBuilder(
+        linuxDir: File,
+        inner: String,
+        dnsServers: List<String> = emptyList(),
+        workdir: String? = null,
+        workspaceMounts: List<me.rerere.workspace.WorkspaceBindMount> = emptyList(),
+    ): ProcessBuilder {
         val validDns = ShellDnsConfig.parseServers(dnsServers.joinToString(" "))
         return ProcessBuilder("su", "-c", suCommand(linuxDir, inner, validDns))
             .apply {
@@ -279,7 +306,7 @@ class ChrootShellRunner(
                 } else {
                     environment().remove("CHROOT_WORKDIR")
                 }
-            }.start()
+            }
     }
 
     private fun requireSafePath(file: File) {

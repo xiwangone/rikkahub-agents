@@ -11,14 +11,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.datastore.resolveAssistantFor
+import kotlin.uuid.Uuid
 
+/**
+ * 会话背景：用会话所属助手的背景，和生成链路、联网开关同一口径。未传助手时
+ * 回退全局当前助手（resolveAssistantFor 的默认行为）。
+ */
 @Composable
 fun AssistantBackground(
     setting: Settings,
     modifier: Modifier,
+    assistantId: Uuid? = null,
 ) {
-    val assistant = setting.getCurrentAssistant()
+    val assistant = setting.resolveAssistantFor(assistantId)
     if (assistant.useGradientBackground) {
         MeshGradientBackground(modifier = modifier)
         return

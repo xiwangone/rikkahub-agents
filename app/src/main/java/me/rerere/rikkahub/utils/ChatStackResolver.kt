@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.utils
 
+import kotlin.uuid.Uuid
+
 /**
  * Resolves the ordered conversation ids for RouteActivity's initial chat back stack.
  *
@@ -12,6 +14,8 @@ package me.rerere.rikkahub.utils
  * `lastConversationId` default behavior.
  *
  * @param deepLinkConversationId the `conversationId` launch intent extra, if any.
+ *   External input: only a well-formed id is honoured, anything else is dropped
+ *   (an arbitrary string would crash `Uuid.parse` when the chat entry composes).
  * @param createNewOnStart the `create_new_conversation_on_start` preference.
  * @param lastConversationId the persisted `lastConversationId` preference, if any.
  * @param newId generates a fresh conversation id (e.g. `Uuid.random().toString()`).
@@ -24,8 +28,9 @@ fun resolveInitialChatStack(
     newId: () -> String,
 ): List<String> {
     val defaultId = if (createNewOnStart) newId() else lastConversationId ?: newId()
-    return if (deepLinkConversationId != null && deepLinkConversationId != defaultId) {
-        listOf(defaultId, deepLinkConversationId)
+    val deepLinkId = deepLinkConversationId?.takeIf { Uuid.parseOrNull(it) != null }
+    return if (deepLinkId != null && deepLinkId != defaultId) {
+        listOf(defaultId, deepLinkId)
     } else {
         listOf(defaultId)
     }

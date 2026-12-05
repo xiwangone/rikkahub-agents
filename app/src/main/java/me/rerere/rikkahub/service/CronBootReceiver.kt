@@ -48,6 +48,13 @@ class CronBootReceiver :
             return
         }
         val pending = goAsync()
+        // Boot workflows only fire on a real boot. MY_PACKAGE_REPLACED is an app
+        // update, not a boot: firing boot workflows there would run them on every
+        // update. Some devices also deliver BOOT_COMPLETED and QUICKBOOT_POWERON
+        // for the same boot, so a second onBoot inside the dedup window is dropped.
+        val fireBootWorkflows =
+            shouldFireBootWorkflows(action, System.currentTimeMillis(), lastBootWorkflowsFiredMs)
+        if (fireBootWorkflows) lastBootWorkflowsFiredMs = System.currentTimeMillis()
         scope.launch {
             try {
                 sweepStrandedRunRows(context)
@@ -83,9 +90,11 @@ class CronBootReceiver :
                 // Phase 12 — fire any boot-completed workflows. The dispatcher reads the
                 // boot trigger family which has been bound to current matching workflows
                 // by TriggerRegistry.start().
-                runCatching {
-                    me.rerere.rikkahub.workflow.trigger.WorkflowBootDispatcher
-                        .onBoot()
+                if (fireBootWorkflows) {
+                    runCatching {
+                        me.rerere.rikkahub.workflow.trigger.WorkflowBootDispatcher
+                            .onBoot()
+                    }
                 }
             } finally {
                 pending.finish()
@@ -213,6 +222,38 @@ class CronBootReceiver :
 
             // Schedule the next REGULAR fire (does not interfere with catchups above).
             scheduler.schedule(job)
+        }
+    }
+
+    companion object {
+        /**
+         * Window inside which a second boot broadcast for the same boot is ignored.
+         * Some devices deliver both BOOT_COMPLETED and QUICKBOOT_POWERON; a genuine
+         * second boot is always further apart than a reboot cycle.
+         */
+        internal const val BOOT_WORKFLOW_DEDUP_WINDOW_MS = 60_000L
+
+        @Volatile private var lastBootWorkflowsFiredMs = 0L
+
+        /**
+         * Whether this broadcast should fire boot-completed workflows: only a real
+         * boot action, and only if no boot workflows fired recently in this process.
+         * MY_PACKAGE_REPLACED (app update) must not fire them.
+         */
+        internal fun shouldFireBootWorkflows(
+            action: String?,
+            nowMs: Long,
+            lastFiredMs: Long,
+        ): Boolean {
+            if (action != Intent.ACTION_BOOT_COMPLETED &&
+                action != "android.intent.action.QUICKBOOT_POWERON"
+            ) {
+                return false
+            }
+            // 0 是"从未触发过"的初始值：第一次开机必然触发，不受去重窗口限制。
+            // 不加这支，nowMs 小于窗口时（例如单元测试用小时间）首次开机也会被误拦。
+            if (lastFiredMs == 0L) return true
+            return nowMs - lastFiredMs >= BOOT_WORKFLOW_DEDUP_WINDOW_MS
         }
     }
 }

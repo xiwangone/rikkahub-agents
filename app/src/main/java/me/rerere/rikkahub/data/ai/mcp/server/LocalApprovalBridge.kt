@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -77,15 +78,47 @@ class LocalApprovalBridge(
      *  2. 其余工具：YOLO 开或在持久“总是允许”里 → 直接执行；
      *  3. 否则按工具声明 `needsApproval(input)` 决定是否通知。
      */
-    suspend fun requireApproval(tool: Tool, input: JsonElement, requestId: String): Boolean {
+    suspend fun requireApproval(
+        tool: Tool,
+        input: JsonElement,
+        requestId: String,
+        /** 调用方地址（MCP 服务端传来的 remoteHost）：审批通知里展示，供用户分辨来源。 */
+        remoteHost: String? = null,
+    ): Boolean {
         if (isDirectlyExecutable(tool, input)) return true
         ensureReceiverRegistered()
         val deferred = CompletableDeferred<Boolean>()
-        synchronized(lock) { pending[requestId] = deferred }
+        // 同 id 并发调用各占一条登记：后到的加后缀，避免互相覆盖导致先到的
+        // 调用永远等不到决策。
+        val effectiveId = synchronized(lock) {
+            var candidate = requestId
+            var suffix = 2
+            while (pending.containsKey(candidate)) {
+                candidate = "$requestId-$suffix"
+                suffix++
+            }
+            pending[candidate] = deferred
+            candidate
+        }
         // 先登记再发通知，避免用户极快点击时 onReceive 先于登记执行而丢失决策。
-        postApprovalNotification(tool, input, requestId)
-        return withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { deferred.await() } ?: false
+        postApprovalNotification(tool, input, effectiveId, remoteHost)
+        try {
+            val approved = withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { deferred.await() }
+            if (approved == null) {
+                // 超时视为拒绝；通知已无决策意义，随登记一起清理。
+                NotificationManagerCompat.from(context).cancel(effectiveId.hashCode())
+            }
+            return approved ?: false
+        } finally {
+            // 超时/取消时也从登记里移除，否则未完成的 deferred 常驻 map；
+            // onReceive 已移除时按值比对，不误删后到的同 id 登记。
+            synchronized(lock) { pending.remove(effectiveId, deferred) }
+        }
     }
+
+    /** 待决策登记数（仅测试用：超时/取消后登记须清零）。 */
+    @VisibleForTesting
+    internal fun pendingCount(): Int = synchronized(lock) { pending.size }
 
     private suspend fun isDirectlyExecutable(tool: Tool, input: JsonElement): Boolean {
         // NO_ALWAYS_ALLOW：YOLO / 持久授权越不过，入站又没有会话级 💬 → 一律通知确认。
@@ -117,16 +150,21 @@ class LocalApprovalBridge(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                context.getString(R.string.mcp_approval_channel_name),
+                context.resources.getString(R.string.mcp_approval_channel_name),
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = context.getString(R.string.mcp_approval_channel_desc)
+                description = context.resources.getString(R.string.mcp_approval_channel_desc)
             }
             nm.createNotificationChannel(channel)
         }
     }
 
-    private fun postApprovalNotification(tool: Tool, input: JsonElement, requestId: String) {
+    private fun postApprovalNotification(
+        tool: Tool,
+        input: JsonElement,
+        requestId: String,
+        remoteHost: String? = null,
+    ) {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -138,7 +176,7 @@ class LocalApprovalBridge(
             return
         }
         ensureNotificationChannel()
-        val summary = summarizeInput(tool, input)
+        val summary = summarizeInput(tool, input, remoteHost)
         val approveIntent = Intent(ACTION_APPROVE).apply {
             setPackage(context.packageName)
             putExtra(EXTRA_REQUEST_ID, requestId)
@@ -165,7 +203,7 @@ class LocalApprovalBridge(
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(me.rerere.rikkahub.utils.AppIconManager.currentStatIconRes)
-            .setContentTitle(context.getString(R.string.mcp_approval_title, tool.name))
+            .setContentTitle(context.resources.getString(R.string.mcp_approval_title, tool.name))
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -175,8 +213,8 @@ class LocalApprovalBridge(
             // “锁屏隐藏敏感内容”遮蔽；全仓唯一需要改的 PUBLIC，另一处是仅含
             // 标题/艺人的媒体播放通知（良性）。
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .addAction(0, context.getString(R.string.approve), approvePi)
-            .addAction(0, context.getString(R.string.deny), denyPi)
+            .addAction(0, context.resources.getString(R.string.approve), approvePi)
+            .addAction(0, context.resources.getString(R.string.deny), denyPi)
             .build()
         runCatching {
             // 通知 id 按 requestId：同工具并发审批各占一条通知，互不覆盖；
@@ -187,7 +225,7 @@ class LocalApprovalBridge(
         }
     }
 
-    private fun summarizeInput(tool: Tool, input: JsonElement): String {
+    private fun summarizeInput(tool: Tool, input: JsonElement, remoteHost: String? = null): String {
         val args = try {
             (input as? JsonObject)?.entries?.take(4)?.joinToString(", ") { (k, v) ->
                 val raw = v.jsonPrimitive.contentOrNull ?: v.toString()
@@ -197,6 +235,11 @@ class LocalApprovalBridge(
             // jsonPrimitive 对非 JsonPrimitive 元素抛 IllegalArgumentException，是 try 块唯一异常源
             input.toString().take(200)
         }
-        return context.getString(R.string.mcp_approval_body, tool.name, args)
+        val body = context.resources.getString(R.string.mcp_approval_body, tool.name, args)
+        return if (remoteHost.isNullOrBlank()) {
+            body
+        } else {
+            body + "\n" + context.resources.getString(R.string.mcp_approval_caller, remoteHost)
+        }
     }
 }

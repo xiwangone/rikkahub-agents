@@ -234,6 +234,9 @@ class Migration_47_48Test {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
+            // 50→51 是手写迁移，不在 autoMigrations 里；不加它 Room 拼不出 48→51
+            // 的路径。共用生产与导入回归同一份清单，日后新增迁移不用两边改。
+            .addMigrations(*APP_DATABASE_MIGRATIONS)
             .build()
         try {
             runBlocking {

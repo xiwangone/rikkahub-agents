@@ -59,6 +59,12 @@ internal fun LocalMcpProfileModal(
     var listenScope by remember { mutableStateOf(initial?.listenScope ?: "loopback") }
     var allowedNetworks by remember { mutableStateOf(initial?.allowedNetworks ?: "") }
     var authTokenRef by remember { mutableStateOf(initial?.authTokenRef ?: "") }
+    // 对外监听无令牌时不许确认：须配令牌或改回仅本机（与 LocalMcpServerManager
+    // requiresAuthToken 同一条规则）。
+    val needsToken =
+        (listenScope.equals("lan", ignoreCase = true) ||
+            listenScope.equals("any", ignoreCase = true)) &&
+            authTokenRef.isBlank()
     val context = LocalContext.current
     val unnamedText = stringResource(R.string.mcp_page_unnamed)
     AlertDialog(
@@ -106,6 +112,14 @@ internal fun LocalMcpProfileModal(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (needsToken) {
+                    Text(
+                        text = stringResource(R.string.mcp_profile_token_required),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -184,6 +198,7 @@ internal fun LocalMcpProfileModal(
         confirmButton = {
             TextButton(
                 onClick = {
+                    if (needsToken) return@TextButton
                     val base = initial ?: LocalMcpProfile(id = "local-mcp-${System.currentTimeMillis()}", name = "")
                     onConfirm(
                         base.copy(

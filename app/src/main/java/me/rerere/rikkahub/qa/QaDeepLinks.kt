@@ -2,6 +2,7 @@ package me.rerere.rikkahub.qa
 
 import android.net.Uri
 import me.rerere.rikkahub.Screen
+import kotlin.uuid.Uuid
 
 /**
  * 统一页面直达链接解析器：`rikkahub://open/<route>`。
@@ -40,7 +41,13 @@ object QaDeepLinks {
             "providers", "provider" -> Screen.SettingProvider
             "assistants", "assistant" -> Screen.Assistant
             "local_tools", "local-tools" -> {
-                val targetId = query["id"]?.takeIf { it.isNotBlank() } ?: activeAssistantId
+                // The id comes from an external link (BROWSABLE) and reaches
+                // Uuid.parse in the detail view model: an arbitrary string would
+                // throw there. Only a well-formed id is honoured; anything else
+                // falls back to the active assistant, same as an absent id.
+                val targetId =
+                    query["id"]?.takeIf { it.isNotBlank() && Uuid.parseOrNull(it) != null }
+                        ?: activeAssistantId
                 Screen.AssistantLocalTool(targetId)
             }
             "workspace", "workspaces" -> Screen.Workspaces()

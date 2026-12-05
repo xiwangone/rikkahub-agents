@@ -109,13 +109,33 @@ object PendingLogicalApply {
                 apply(payload, settingsStore, vaultRepository, sshHostRepository, scheduledJobRepository)
             }
                 .onFailure { if (it is CancellationException) throw it }
-        // apply() 返回 Boolean：部分段写回失败时它返回 false 而不是抛异常，
-        // 只看 isSuccess 会把这种情况当成成功并把暂存删掉（数据丢一次就没了）。
-        return if (result.isSuccess && result.getOrNull() == true) {
-            // 只有全部写回成功才删暂存；失败时保留，下次启动再试（各段都是幂等 upsert）
-            dir.deleteRecursively()
-            AppLog.i(TAG, "applyPending: applied ${payload.entries.size} section(s)")
-            Outcome.APPLIED
+        // apply() returns the section keys that failed (empty = all applied).
+        // A partial failure used to keep the whole payload, so every launch
+        // re-applied the successful sections too: providers were reset to the
+        // backup snapshot and deleted SSH hosts / scheduled jobs came back.
+        // Only the failed sections are kept now; the applied ones stay applied.
+        val failedKeys = result.getOrNull()
+        return if (result.isSuccess && failedKeys != null) {
+            if (failedKeys.isEmpty()) {
+                // 只有全部写回成功才删暂存；失败时保留，下次启动再试（各段都是幂等 upsert）
+                dir.deleteRecursively()
+                AppLog.i(TAG, "applyPending: applied ${payload.entries.size} section(s)")
+                Outcome.APPLIED
+            } else {
+                val narrowed = rewriteFailedOnly(dir, file, payload, failedKeys)
+                // Partial failure is a normal path (sections report failure by
+                // returning their keys, not by throwing), so no throwable is logged.
+                AppLog.w(
+                    TAG,
+                    "applyPending: ${failedKeys.size} section(s) failed, " +
+                        if (narrowed) {
+                            "keeping only failed sections for next launch"
+                        } else {
+                            "keeping staged payload for next launch"
+                        },
+                )
+                Outcome.FAILED
+            }
         } else {
             AppLog.w(
                 TAG,
@@ -129,7 +149,34 @@ object PendingLogicalApply {
     }
 
     /**
-     * 逐段写回；单段失败只记日志并让整体返回 false（暂存保留以便重试），
+     * Rewrite the staged payload so it contains only the failed sections. The
+     * replacement is written to a temp file first and renamed over the original,
+     * so a failure mid-write leaves the original payload intact.
+     */
+    private fun rewriteFailedOnly(
+        dir: File,
+        file: File,
+        payload: PendingLogicalPayload,
+        failedKeys: Set<String>,
+    ): Boolean {
+        val remaining = payload.entries.filterKeys { it in failedKeys }
+        if (remaining.isEmpty()) return false
+        return runCatching {
+            val encrypted =
+                ProviderCredentialCipher.encrypt(
+                    json.encodeToString(payload.copy(entries = remaining)),
+                )
+            val temp = File(dir, "payload.tmp")
+            temp.writeText(encrypted)
+            check(temp.renameTo(file)) { "Cannot rewrite staged payload" }
+            true
+        }.onFailure {
+            AppLog.w(TAG, "applyPending: failed to narrow staged payload to failed sections", it)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 逐段写回；返回写回失败的段 key（空集 = 全部成功）。单段失败只记日志，
      * 不让一条坏数据把其余三段的有效数据一起丢掉。
      */
     private suspend fun apply(
@@ -138,20 +185,21 @@ object PendingLogicalApply {
         vaultRepository: CredentialVaultRepository,
         sshHostRepository: SshHostRepository,
         scheduledJobRepository: ScheduledJobRepository,
-    ): Boolean {
-        var allOk = true
+    ): Set<String> {
+        val failedKeys = mutableSetOf<String>()
 
         // best-effort：单段失败不应中断整包恢复（其余段照常应用），所以这里**有意**宽 catch。
         // CancellationException 已由上一个 catch 重抛，不会把取消吞掉。
         @Suppress("TooGenericExceptionCaught")
         suspend fun section(name: String, block: suspend (String) -> Unit) {
-            val raw = payload.entries["${MigrationPackage.DIR}/$name"] ?: return
+            val key = "${MigrationPackage.DIR}/$name"
+            val raw = payload.entries[key] ?: return
             try {
                 block(raw)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                allOk = false
+                failedKeys += key
                 AppLog.w(TAG, "apply section $name failed", e)
             }
         }
@@ -180,6 +228,6 @@ object PendingLogicalApply {
             AppLog.i(TAG, "scheduled jobs: restored ${jobs.size}")
         }
 
-        return allOk
+        return failedKeys
     }
 }

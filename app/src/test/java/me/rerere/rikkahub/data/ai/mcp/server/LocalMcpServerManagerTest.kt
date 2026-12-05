@@ -125,6 +125,49 @@ class LocalMcpServerManagerTest {
     }
 
     @Test
+    fun requiresAuthToken_lanWithoutToken() {
+        assertTrue(LocalMcpServerManager.requiresAuthToken(profile(listenScope = "lan")))
+    }
+
+    @Test
+    fun requiresAuthToken_anyWithoutToken() {
+        assertTrue(LocalMcpServerManager.requiresAuthToken(profile(listenScope = "any")))
+    }
+
+    @Test
+    fun requiresAuthToken_lanWithToken() {
+        assertFalse(
+            LocalMcpServerManager.requiresAuthToken(
+                profile(listenScope = "lan", authTokenRef = "MCP_AUTH_TOKEN"),
+            ),
+        )
+    }
+
+    @Test
+    fun requiresAuthToken_loopbackWithoutToken() {
+        assertFalse(LocalMcpServerManager.requiresAuthToken(profile(listenScope = "loopback")))
+    }
+
+    @Test
+    fun requiresAuthToken_blankTokenCountsAsMissing() {
+        assertTrue(
+            LocalMcpServerManager.requiresAuthToken(
+                profile(listenScope = "lan", authTokenRef = "   "),
+            ),
+        )
+        assertFalse(
+            LocalMcpServerManager.requiresAuthToken(
+                profile(listenScope = "loopback", authTokenRef = "   "),
+            ),
+        )
+    }
+
+    @Test
+    fun requiresAuthToken_unknownScopeStaysLoopback() {
+        assertFalse(LocalMcpServerManager.requiresAuthToken(profile(listenScope = "bogus")))
+    }
+
+    @Test
     fun mcpExposedIsNonEmptySafeSubset() {
         val exposed = LocalToolCatalog.mcpExposed
         assertTrue(exposed.isNotEmpty())

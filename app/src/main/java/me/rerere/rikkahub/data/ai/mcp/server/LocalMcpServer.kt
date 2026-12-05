@@ -1,16 +1,21 @@
 package me.rerere.rikkahub.data.ai.mcp.server
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.charset
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.request.receiveText
+import io.ktor.server.request.contentType
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -25,7 +30,34 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.utils.isBindAvailable
 import me.rerere.rikkahub.utils.isRemoteHostAllowed
+import java.io.ByteArrayOutputStream
+import java.nio.charset.Charset
 import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * MCP 请求体上限：1 MB（1 * 1024 * 1024 字节）。JSON-RPC 单请求超过该值
+ * 直接拒绝，避免无界读体占用内存。
+ */
+internal const val MCP_MAX_REQUEST_BODY_BYTES = 1L * 1024 * 1024
+
+/**
+ * 按上限读完通道并解码：累计超过 [maxBytes] 返回 null（调用方回 413），
+ * 不把整段读进内存。
+ */
+internal suspend fun readCappedText(channel: ByteReadChannel, charset: Charset, maxBytes: Long): String? {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var totalBytes = 0L
+    while (true) {
+        val read = channel.readAvailable(buffer, 0, buffer.size)
+        if (read <= 0) break
+        totalBytes += read
+        if (totalBytes > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return String(output.toByteArray(), charset)
+}
 
 /**
  * 本地 MCP Server（Streamable HTTP，单 POST 端点）。
@@ -77,7 +109,9 @@ class LocalMcpServer(
         routing {
             post("/") {
                 // 0) 网段白名单：allowedNetworks 为空 = 不限制
+                // 双栈下 IPv4 来源可能带 ::ffff: 前缀，展示与判定统一归一为 IPv4。
                 val remoteHost = call.request.local.remoteHost
+                    .removePrefix("::ffff:").removePrefix("::FFFF:")
                 if (!isRemoteHostAllowed(remoteHost, allowedNetworks)) {
                     call.respondText(
                         "network not allowed: $remoteHost",
@@ -114,8 +148,28 @@ class LocalMcpServer(
                         return@post
                     }
                 }
-                val raw = call.receiveText()
-                val (responseBody, sessionId) = dispatch(raw)
+                // 2) 请求体上限：先看 Content-Length 快速拒绝，再按上限流式读；
+                //    无 Content-Length 的分块体同样受限，超限返回 413。
+                val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                if (contentLength != null && contentLength > MCP_MAX_REQUEST_BODY_BYTES) {
+                    call.respondText(
+                        "request body too large",
+                        ContentType.Text.Plain,
+                        HttpStatusCode.PayloadTooLarge,
+                    )
+                    return@post
+                }
+                val charset = call.request.contentType().charset() ?: Charsets.UTF_8
+                val raw = readCappedText(call.receiveChannel(), charset, MCP_MAX_REQUEST_BODY_BYTES)
+                if (raw == null) {
+                    call.respondText(
+                        "request body too large",
+                        ContentType.Text.Plain,
+                        HttpStatusCode.PayloadTooLarge,
+                    )
+                    return@post
+                }
+                val (responseBody, sessionId) = dispatch(raw, remoteHost)
                 if (responseBody == null) {
                     call.respond(HttpStatusCode.NoContent)
                 } else {
@@ -128,7 +182,7 @@ class LocalMcpServer(
         }
     }
 
-    private suspend fun dispatch(raw: String): Pair<String?, String?> {
+    private suspend fun dispatch(raw: String, remoteHost: String): Pair<String?, String?> {
         val request = runCatching {
             McpJson.json.decodeFromString<McpJsonRpcRequest>(raw)
         }.getOrNull()
@@ -172,7 +226,10 @@ class LocalMcpServer(
                         error = McpError(McpErrorCodes.METHOD_NOT_FOUND, "Unknown tool: $toolName"),
                     ) to null
                 } else {
-                    respond(id, executeCall(tool, arguments, id?.toString() ?: "mcp-call")) to null
+                    // 请求 id 缺省时生成唯一 id：审批登记按 id 索引，固定缺省值会让
+                    // 并发调用互相覆盖。
+                    val requestId = id?.toString() ?: "mcp-call-${UUID.randomUUID()}"
+                    respond(id, executeCall(tool, arguments, requestId, remoteHost)) to null
                 }
             }
             else -> {
@@ -184,8 +241,13 @@ class LocalMcpServer(
         }
     }
 
-    private suspend fun executeCall(tool: Tool, arguments: JsonObject, requestId: String): JsonObject {
-        val approved = approvalBridge.requireApproval(tool, arguments, requestId)
+    private suspend fun executeCall(
+        tool: Tool,
+        arguments: JsonObject,
+        requestId: String,
+        remoteHost: String,
+    ): JsonObject {
+        val approved = approvalBridge.requireApproval(tool, arguments, requestId, remoteHost)
         if (!approved) {
             return errorContent("tool rejected by user (approval not granted)")
         }

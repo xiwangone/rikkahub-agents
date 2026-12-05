@@ -284,7 +284,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
     private fun parseAnnotations(array: JsonArray): List<UIMessageAnnotation> = array.mapNotNull { element ->
         val annotation = element.jsonObjectOrNull ?: return@mapNotNull null
-        val type = annotation["type"]?.jsonPrimitive?.contentOrNull ?: error("type is null")
+        val type = annotation["type"]?.jsonPrimitive?.contentOrNull
         when (type) {
             "url_citation" -> UIMessageAnnotation.UrlCitation(
                 title = annotation["url_citation"]?.jsonObjectOrNull
@@ -292,7 +292,13 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                 url = annotation["url_citation"]?.jsonObjectOrNull
                     ?.get("url")?.jsonPrimitive?.contentOrNull ?: "",
             )
-            else -> error("unknown annotation type: $type")
+            // Unknown annotation types (e.g. a relay forwarding a newer provider
+            // type) must not fail the whole chunk: skip the annotation and keep
+            // the text / reasoning / tool deltas in the same message.
+            else -> {
+                AppLogger.w(TAG, "skipping unknown annotation type: $type")
+                null
+            }
         }
     }
 

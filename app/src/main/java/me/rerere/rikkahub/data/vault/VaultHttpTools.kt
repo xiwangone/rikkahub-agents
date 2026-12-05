@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import android.content.Context
@@ -79,6 +80,16 @@ fun vaultHttpExecTool(
                     put("type", "integer")
                     put("description", "Timeout in seconds (default 30, max 120)")
                 })
+                put("insecure_http", buildJsonObject {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "Only for plain http:// to a private/LAN host. Sending a credential over plain http " +
+                            "exposes it on the link, so the first call to such a host must set this to true to " +
+                            "acknowledge that. Once acknowledged the host stays allowed until the app process " +
+                            "restarts. Public hosts always require https://."
+                    )
+                })
             },
             required = listOf("url", "credential_name"),
         )
@@ -110,14 +121,27 @@ private suspend fun runVaultHttpExec(
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
         return fail("url must start with http(s)://")
     }
-    // 凭据会以 Authorization 头随请求发出：明文 http 会把密钥泄露在链路上 → 仅允许环回地址走 http
+    // 明文 http：环回放行；私网首次需 insecure_http=true（之后记住该 host，重启清零）；
+    // 公网拒绝 —— 凭证会裸发到互联网。私有网放行的理由见 [VaultHttpInsecureAllow]。
     if (url.startsWith("http://")) {
-        val host = runCatching { java.net.URI(url).host }.getOrNull()
-        val loopback = host != null && (
-            host == "localhost" || host == "127.0.0.1" || host == "::1" || host.startsWith("127.")
+        val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()
+        if (host.isNullOrBlank()) return fail("http:// URL must include a host")
+        if (!VaultHttpInsecureAllow.isPrivateHost(host)) {
+            return fail(
+                "Plain http:// is only allowed for loopback / private (LAN) hosts; " +
+                    "use https:// for public endpoints (host=$host)"
             )
-        if (!loopback) {
-            return fail("Requests carrying credentials must use https:// (http:// is only allowed for loopback addresses)")
+        }
+        // 环回是本机：凭证不出主机，无需额外确认（与“私网”分开判）
+        if (!VaultHttpInsecureAllow.isLoopbackHost(host) && !VaultHttpInsecureAllow.isAllowed(host)) {
+            if (o.optBoolean("insecure_http") != true) {
+                return fail(
+                    "Plain http:// to private host $host exposes the credential header on the link. " +
+                        "Re-send with insecure_http=true to acknowledge (the approval prompt shows the target). " +
+                        "Once acknowledged this host stays allowed until the app process restarts."
+                )
+            }
+            VaultHttpInsecureAllow.allow(host)
         }
     }
     val credName = o.optString("credential_name") ?: return fail("credential_name is required")

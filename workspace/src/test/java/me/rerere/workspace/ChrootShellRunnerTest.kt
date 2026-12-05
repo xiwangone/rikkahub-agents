@@ -1,6 +1,7 @@
 package me.rerere.workspace
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -131,5 +132,47 @@ class ChrootShellRunnerTest {
         assertEquals("/workspace", runner.chrootWorkdirFor(""))
         assertEquals("/workspace", runner.chrootWorkdirFor("/"))
         assertEquals("/workspace/subdir", runner.chrootWorkdirFor("subdir"))
+    }
+
+    /**
+     * C3 regression: `start()` did not pass `context.workspaceMounts`, so
+     * background tasks lost the shared-storage mounts the foreground path had
+     * (CHROOT_MOUNTS was removed from the child environment). The builder
+     * `start()` itself uses is asserted here — `su` does not exist on the
+     * test host, so the process is built but never started.
+     */
+    @Test
+    fun `start wires workspace mounts into the chroot process environment`() {
+        val runner = newRunner()
+        val linux = tmp.newFolder("linux-start-mounts")
+        val ctx =
+            newContext(linux).copy(
+                workspaceMounts =
+                    listOf(
+                        WorkspaceBindMount(source = File("/sdcard/shared"), target = "/shared"),
+                        WorkspaceBindMount(source = File("/sdcard/docs"), target = "/docs/"),
+                    ),
+            )
+        val (builder, cmdFile) = runner.startProcessBuilder(ctx)
+        try {
+            assertEquals(
+                "/sdcard/shared|/shared\n/sdcard/docs|/docs",
+                builder.environment()["CHROOT_MOUNTS"],
+            )
+        } finally {
+            cmdFile.delete()
+        }
+    }
+
+    @Test
+    fun `start without mounts leaves CHROOT_MOUNTS unset`() {
+        val runner = newRunner()
+        val linux = tmp.newFolder("linux-start-no-mounts")
+        val (builder, cmdFile) = runner.startProcessBuilder(newContext(linux))
+        try {
+            assertNull(builder.environment()["CHROOT_MOUNTS"])
+        } finally {
+            cmdFile.delete()
+        }
     }
 }

@@ -229,7 +229,18 @@ internal object PendingDatabaseRestore {
         if (File(transaction, "COMMITTED").isFile) {
             check(transaction.deleteRecursively())
             File(root, "pending").deleteRecursively()
-        } else rollback(context, transaction)
+        } else {
+            rollback(context, transaction)
+            // 回滚后暂存区已失效：留下 `pending/` 会让下次启动再读 manifest、
+            // 去校验一份已经不存在的库，而这个路径在 attachBaseContext 里 —— 抛异常就是启动即崩。
+            // 改名保留数据（可人工取回），但不再参与启动逻辑。
+            val pending = File(root, "pending")
+            if (pending.exists() &&
+                !pending.renameTo(File(root, "pending.failed-${System.currentTimeMillis()}"))
+            ) {
+                pending.deleteRecursively()
+            }
+        }
     }
 
     private fun rollback(context: Context, transaction: File) {

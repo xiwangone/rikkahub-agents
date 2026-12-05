@@ -83,9 +83,17 @@ import me.rerere.rikkahub.utils.UpdateChecker
 import java.util.Calendar
 import java.util.Locale
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.flow.combine
+import me.rerere.rikkahub.data.datastore.resolveAssistantFor
 
 private const val TAG = "ChatVM"
 private const val DRAFT_SAVE_DEBOUNCE_MS = 300L
+
+/**
+ * 会话的联网搜索开关读会话自己的助手（与开关写入侧同口径），不是全局当前助手。
+ */
+internal fun webSearchEnabledFor(settings: Settings, conversation: Conversation): Boolean =
+    settings.resolveAssistantFor(conversation.assistantId).enableWebSearch
 
 class ChatVM(
     id: String,
@@ -290,13 +298,13 @@ class ChatVM(
     private fun flushDraft() {
         if (!draftRestored.isCompleted) return
         val draft = inputState.toDraft()
-        // 没落库的新会话只有“启动时打开上次的会话”才回得去
-        val reachable = chatService.isConversationPersisted(_conversationId) ||
-            (
-                !context.readBooleanPreference("create_new_conversation_on_start", true) &&
-                    context.readStringPreference("lastConversationId") == _conversationId.toString()
-                )
         appScope.launch {
+            // 没落库的新会话只有“启动时打开上次的会话”才回得去
+            val reachable = chatService.isConversationPersisted(_conversationId) ||
+                (
+                    !context.readBooleanPreference("create_new_conversation_on_start", true) &&
+                        context.readStringPreference("lastConversationId") == _conversationId.toString()
+                    )
             if (reachable) {
                 saveDraft(draft)
             } else {
@@ -310,15 +318,15 @@ class ChatVM(
     val settings: StateFlow<Settings> = settingsStore.settingsFlow
 
     // 网络搜索(每个助手独立)
+    // 网络搜索(每个助手独立)：读会话所属助手，和开关写入侧同一口径
     val enableWebSearch =
-        settings
-            .map {
-                it.getCurrentAssistant().enableWebSearch
-            }.stateIn(
-                viewModelScope,
-                SharingStarted.Eagerly,
-                settingsStore.settingsFlow.value.getCurrentAssistant().enableWebSearch,
-            )
+        combine(settingsStore.settingsFlow, conversation) { current, conv ->
+            webSearchEnabledFor(current, conv)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            webSearchEnabledFor(settingsStore.settingsFlow.value, conversation.value),
+        )
 
     // 当前模型
     val currentChatModel =

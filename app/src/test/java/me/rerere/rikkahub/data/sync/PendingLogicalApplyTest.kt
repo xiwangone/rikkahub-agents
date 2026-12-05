@@ -1,0 +1,171 @@
+package me.rerere.rikkahub.data.sync
+
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import java.io.File
+import java.security.Security
+import javax.crypto.KeyGenerator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.SyntheticSettingsKeyStore
+import me.rerere.rikkahub.data.datastore.SyntheticSettingsSecurityProvider
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.repository.ScheduledJobRepository
+import me.rerere.rikkahub.data.repository.SshHostRepository
+import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.data.vault.VaultPreferences
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * C4 regression: when one logical section fails permanently, the whole staged
+ * payload used to be kept, so every startup re-applied the sections that had
+ * already succeeded — providers were reset to the backup snapshot and deleted
+ * SSH hosts / scheduled jobs came back. Only the failed sections are kept now.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, application = Application::class)
+class PendingLogicalApplyTest {
+
+    private lateinit var securityProvider: SyntheticSettingsSecurityProvider
+    private lateinit var workers: CoroutineScope
+    private lateinit var dataStoreScope: CoroutineScope
+    private lateinit var settingsStore: SettingsStore
+    private lateinit var db: AppDatabase
+    private lateinit var settingsFile: File
+
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    @Before
+    fun setUp() {
+        workers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        securityProvider = SyntheticSettingsSecurityProvider()
+        Security.insertProviderAt(securityProvider, 1)
+        SyntheticSettingsKeyStore.key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        SyntheticSettingsKeyStore.unavailable = false
+        ProviderCredentialCipher.clearDegradedStateForTest()
+        settingsFile = File(context.filesDir, "datastore/pending_logical_test_${System.nanoTime()}.preferences_pb")
+        dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val dataStore = PreferenceDataStoreFactory.create(scope = dataStoreScope, produceFile = { settingsFile })
+        settingsStore = SettingsStore(context, AppScope(), dataStore)
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    @After
+    fun tearDown() {
+        runBlocking { dataStoreScope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin() }
+        workers.cancel()
+        db.close()
+        ProviderCredentialCipher.clearDegradedStateForTest()
+        SyntheticSettingsKeyStore.key = null
+        SyntheticSettingsKeyStore.unavailable = false
+        Security.removeProvider(securityProvider.name)
+        if (settingsFile.exists()) settingsFile.delete()
+        File(context.noBackupFilesDir, "pending-logical-apply").deleteRecursively()
+    }
+
+    private fun <T> perform(block: suspend () -> T): T {
+        val task = workers.async { block() }
+        val deadline = System.nanoTime() + 30_000_000_000L
+        while (!task.isCompleted && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        check(task.isCompleted) { "PendingLogicalApply test operation timed out" }
+        return runBlocking { task.await() }
+    }
+
+    private fun vaultRepository(): CredentialVaultRepository =
+        CredentialVaultRepository(
+            db.vaultCredentialDao(),
+            db.vaultAuditLogDao(),
+            VaultPreferences(context),
+        )
+
+    private fun stagedPayloadText(): String {
+        val file = File(context.noBackupFilesDir, "pending-logical-apply/payload.enc")
+        assertTrue("staged payload must still exist", file.isFile)
+        return ProviderCredentialCipher.decrypt(file.readText())
+            ?: error("staged payload must decrypt")
+    }
+
+    @Test
+    fun `partial failure keeps only the failed section`() {
+        // Providers apply cleanly; ssh_hosts is undecodable and fails every time.
+        val entries = mapOf(
+            "migration/providers.json" to "[]",
+            "migration/ssh_hosts.json" to "this is not json",
+        )
+        PendingLogicalApply.stage(context, entries)
+
+        val outcome = perform {
+            PendingLogicalApply.applyPending(
+                context,
+                settingsStore,
+                vaultRepository(),
+                SshHostRepository(db.sshHostDao()),
+                ScheduledJobRepository(db.scheduledJobDao()),
+            )
+        }
+        assertEquals(PendingLogicalApply.Outcome.FAILED, outcome)
+
+        // The successful providers section was applied (backup state took effect)...
+        assertTrue(perform { settingsStore.settingsFlow.value.providers }.isEmpty())
+        // ...and is no longer staged: only the failed ssh_hosts section is kept.
+        val remaining = stagedPayloadText()
+        assertTrue(remaining.contains("ssh_hosts"))
+        assertFalse(remaining.contains("providers"))
+
+        // The next launch retries just the failed section instead of replaying
+        // the whole payload.
+        val retry = perform {
+            PendingLogicalApply.applyPending(
+                context,
+                settingsStore,
+                vaultRepository(),
+                SshHostRepository(db.sshHostDao()),
+                ScheduledJobRepository(db.scheduledJobDao()),
+            )
+        }
+        assertEquals(PendingLogicalApply.Outcome.FAILED, retry)
+        assertTrue(stagedPayloadText().contains("ssh_hosts"))
+    }
+
+    @Test
+    fun `all sections applied clears the staging`() {
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        val outcome = perform {
+            PendingLogicalApply.applyPending(
+                context,
+                settingsStore,
+                vaultRepository(),
+                SshHostRepository(db.sshHostDao()),
+                ScheduledJobRepository(db.scheduledJobDao()),
+            )
+        }
+        assertEquals(PendingLogicalApply.Outcome.APPLIED, outcome)
+        assertFalse(File(context.noBackupFilesDir, "pending-logical-apply/payload.enc").exists())
+    }
+}

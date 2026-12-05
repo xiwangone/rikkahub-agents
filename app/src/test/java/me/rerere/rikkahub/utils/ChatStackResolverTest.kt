@@ -5,26 +5,44 @@ import org.junit.Test
 
 class ChatStackResolverTest {
 
+    private val deepLinkId = "11111111-1111-4111-8111-111111111111"
+    private val defaultId = "22222222-2222-4222-8222-222222222222"
+    private val sameId = "33333333-3333-4333-8333-333333333333"
+
     @Test
     fun `deep link present and differs from default pushes deep link on top`() {
         val result = resolveInitialChatStack(
-            deepLinkConversationId = "deep-link-id",
+            deepLinkConversationId = deepLinkId,
             createNewOnStart = true,
             lastConversationId = null,
-            newId = { "default-id" },
+            newId = { defaultId },
         )
-        assertEquals(listOf("default-id", "deep-link-id"), result)
+        assertEquals(listOf(defaultId, deepLinkId), result)
     }
 
     @Test
     fun `deep link present but equal to default does not duplicate`() {
         val result = resolveInitialChatStack(
-            deepLinkConversationId = "same-id",
+            deepLinkConversationId = sameId,
             createNewOnStart = false,
-            lastConversationId = "same-id",
+            lastConversationId = sameId,
             newId = { "unused" },
         )
-        assertEquals(listOf("same-id"), result)
+        assertEquals(listOf(sameId), result)
+    }
+
+    @Test
+    fun `malformed deep link id is dropped instead of crashing Uuid parse`() {
+        // C8: the id comes from an external intent extra; an arbitrary string
+        // used to reach Uuid.parse when the chat entry composed (and the same
+        // intent is re-delivered on recreation, so the crash repeated).
+        val result = resolveInitialChatStack(
+            deepLinkConversationId = "not-a-uuid",
+            createNewOnStart = true,
+            lastConversationId = null,
+            newId = { defaultId },
+        )
+        assertEquals(listOf(defaultId), result)
     }
 
     @Test

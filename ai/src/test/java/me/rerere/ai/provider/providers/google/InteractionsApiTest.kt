@@ -134,6 +134,9 @@ class InteractionsApiTest {
         // xhigh 档此前被塌缩成 high（官方 6e709e04a）
         assertEquals("xhigh", thinkingLevel("gemini-4-neon", ReasoningLevel.XHIGH))
         assertEquals("xhigh", thinkingLevel("gemini-4-neon", ReasoningLevel.MAX))
+        // 其余模型不支持 xhigh，回落 high
+        assertEquals("high", thinkingLevel("gemini-2.5-pro", ReasoningLevel.XHIGH))
+        assertEquals("high", thinkingLevel("gemini-3-pro-preview", ReasoningLevel.MAX))
     }
 
     @Test

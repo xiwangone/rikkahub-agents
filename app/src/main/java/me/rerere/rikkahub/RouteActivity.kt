@@ -244,7 +244,7 @@ class RouteActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> QaDeepLinks.resolve(
                 uri = intent.data,
                 activeAssistantId = settingsStore.settingsFlow.value.assistantId.toString(),
-            ) ?: intent.getStringExtra("conversationId")?.let { Screen.Chat(it) }
+            ) ?: validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
             Intent.ACTION_SEND -> Screen.ShareHandler(
                 text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
                 streamUri = intent.resolveSharedStreamUri(),
@@ -252,12 +252,21 @@ class RouteActivity : ComponentActivity() {
             Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
             )
-            else -> intent.getStringExtra("conversationId")?.let { Screen.Chat(it) }
+            else -> validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
             backStack.add(destination)
         }
     }
+
+    /**
+     * External conversation ids (intent extras / deep links) are untrusted input:
+     * only a well-formed id may open a chat. Anything else is ignored instead of
+     * crashing `Uuid.parse` when the chat entry composes — and, because the same
+     * intent is re-delivered on recreation, crashing there would repeat forever.
+     */
+    private fun validConversationIdOrNull(raw: String?): String? =
+        raw?.takeIf { Uuid.parseOrNull(it) != null }
 
     // 标准分享传的是 Uri Parcelable 而非 String；内部快捷方式链路传 String，两种都接受。
     private fun Intent.resolveSharedStreamUri(): String? {
@@ -426,10 +435,14 @@ class RouteActivity : ComponentActivity() {
                                         + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
                                 ChatPage(
-                                    id = Uuid.parse(key.id),
+                                    // Last line of defence for ids that reach the back
+                                    // stack unchecked (e.g. restored from a saved stack
+                                    // written before validation): open a fresh chat
+                                    // instead of crashing on Uuid.parse.
+                                    id = Uuid.parseOrNull(key.id) ?: Uuid.random(),
                                     text = key.text,
                                     files = key.files.map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) }
+                                    nodeId = key.nodeId?.let { Uuid.parseOrNull(it) }
                                 )
                             }
 

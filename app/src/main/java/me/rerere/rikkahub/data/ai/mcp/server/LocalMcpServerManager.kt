@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.LocalMcpProfile
 import me.rerere.rikkahub.data.ai.tools.LocalToolCatalog
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
@@ -51,6 +52,16 @@ class LocalMcpServerManager(
             tools.filter { it in LocalToolCatalog.mcpExposed }
 
         /**
+         * 对外监听是否必须配访问令牌：监听范围为 lan/any 且令牌引用为空时，
+         * 服务端对局域网无任何鉴权。未知监听范围按本机处理（见 start(profile)），
+         * 不触发。
+         */
+        fun requiresAuthToken(profile: LocalMcpProfile): Boolean =
+            (profile.listenScope.equals("lan", ignoreCase = true) ||
+                profile.listenScope.equals("any", ignoreCase = true)) &&
+                profile.authTokenRef.isBlank()
+
+        /**
          * 新旧 profile 是否需要重启服务才生效。
          *
          * 只有绑定参数变化才需重启（端口/监听范围/令牌引用/白名单）；仅工具集变化
@@ -96,6 +107,20 @@ class LocalMcpServerManager(
         val exposed = clampExposedTools(tools)
         registry.sync(exposed)
         val toolCount = registry.size()
+        // Fail safe: 对外监听无令牌时拒绝启动（已保存的旧 profile 也拦住）；
+        // 只认绑定地址，与 requiresAuthToken 同一条规则。
+        if (host != "127.0.0.1" && host != "::1" && authTokenProvider == null) {
+            AppLog.e(TAG, "Refusing to start MCP server on $host without an access token")
+            _state.value = LocalMcpServerState(
+                isRunning = false,
+                toolCount = toolCount,
+                exposedTools = registry.syncedOptions,
+                port = port,
+                host = host,
+                error = context.resources.getString(R.string.mcp_profile_token_required),
+            )
+            return
+        }
         val candidate =
             LocalMcpServer(
                 port = port,

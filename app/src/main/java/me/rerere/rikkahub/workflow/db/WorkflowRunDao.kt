@@ -27,6 +27,10 @@ interface WorkflowRunDao {
      * Trim the rows for [workflowId] to the most recent [keep]. Called at the end of every
      * fire to keep history bounded. Implementation: delete every rowId older than the
      * top-[keep] cutoff. Reuses the same idiom as ScheduledJobRunDao.trim().
+     *
+     * The most recent SUCCESS/FAILED row is always kept on top of [keep]: the cooldown
+     * gate reads it through [lastActualFireAtMs], and a long run of SKIPPED_* rows
+     * would otherwise push it out of the window and make the gate see "never fired".
      */
     @Query(
         """
@@ -37,6 +41,12 @@ interface WorkflowRunDao {
             WHERE workflowId = :workflowId
             ORDER BY firedAtMs DESC
             LIMIT :keep
+          )
+          AND rowId NOT IN (
+            SELECT rowId FROM workflow_runs
+            WHERE workflowId = :workflowId AND status IN ('SUCCESS', 'FAILED')
+            ORDER BY firedAtMs DESC
+            LIMIT 1
           )
     """,
     )

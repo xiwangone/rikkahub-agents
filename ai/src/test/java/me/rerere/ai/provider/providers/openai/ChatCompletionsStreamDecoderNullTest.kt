@@ -24,4 +24,22 @@ class ChatCompletionsStreamDecoderNullTest {
         assertEquals("Hi", chunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
         assertEquals(1, chunks.filterIsInstance<StreamChunk.Annotations>().single().annotations.size)
     }
+
+    @Test
+    fun `unknown annotation type is skipped without losing the chunk`() {
+        val decoder = ChatCompletionsStreamDecoder()
+        val lines = listOf(
+            """{"id":"r1","choices":[{"index":0,"delta":{"content":"Hello","annotations":[{"type":"file_citation","file_citation":{"file_id":"f1"}},{"type":"url_citation","url_citation":{"title":"t","url":"https://example.com"}}]},"finish_reason":null}],"usage":null}""",
+            """{"id":"r1","choices":[{"index":0,"delta":{"content":" world","annotations":[{"type":null},{"url":"https://example.com"}]},"finish_reason":null}],"usage":null}""",
+        )
+        val chunks = lines.flatMap { decoder.accept(SseEvent(data = it)).chunks }
+
+        // Both text deltas survive even though the chunks carry unknown / typeless
+        // annotations; only the known url_citation is kept.
+        assertEquals(
+            "Hello world",
+            chunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text },
+        )
+        assertEquals(1, chunks.filterIsInstance<StreamChunk.Annotations>().single().annotations.size)
+    }
 }

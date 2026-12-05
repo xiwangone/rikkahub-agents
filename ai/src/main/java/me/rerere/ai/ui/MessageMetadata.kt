@@ -27,6 +27,9 @@ sealed interface PartMetadata
 @Serializable
 data class ClaudeReasoningMetadata(
     val signature: String? = null,
+    /** Encrypted `redacted_thinking` payload, replayed verbatim as its own block type. */
+    @SerialName("redacted_data")
+    val redactedData: String? = null,
 ) : PartMetadata
 
 /**

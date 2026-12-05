@@ -125,6 +125,27 @@ internal fun forkConversationTitle(sourceTitle: String, existingTitles: Set<Stri
     return generateSequence(start) { it + 1 }.map { "$baseTitle($it)" }.first { it !in existingTitles }
 }
 
+/**
+ * 会话落库记录（[ChatService.isConversationPersisted] 的依据）。
+ *
+ * 只记「库里有没有这一行」，不复用 ConversationSession.isInitialized：
+ * 新建会话初始化时也会被 markInitialized()，拿它判断永远返回 true，
+ * 没发消息就离开的新会话草稿清不掉。
+ */
+internal class PersistedConversationTracker {
+    private val ids: MutableSet<Uuid> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    fun markPersisted(id: Uuid) {
+        ids.add(id)
+    }
+
+    fun markNotPersisted(id: Uuid) {
+        ids.remove(id)
+    }
+
+    fun isPersisted(id: Uuid): Boolean = ids.contains(id)
+}
+
 internal fun createForkConversation(
     source: Conversation,
     messageNodes: List<MessageNode>,
@@ -624,9 +645,23 @@ class ChatService(
     private val _conversationDeletedFlow = MutableSharedFlow<Uuid>(extraBufferCapacity = 16)
     val conversationDeletedFlow: SharedFlow<Uuid> = _conversationDeletedFlow.asSharedFlow()
 
-    /** 会话是否已经落库；内存里没有这个会话时按已落库处理 */
-    fun isConversationPersisted(conversationId: Uuid): Boolean =
-        sessions[conversationId]?.isInitialized?.let { true } ?: true
+    /**
+     * 会话是否已经落库（真查库）。
+     *
+     * 不能用 `isInitialized`：新建会话也会随状态变化置位，判断会恒真，
+     * 于是「新建未发消息就离开」的草稿和附件永远清不掉。
+     */
+    /**
+     * 会话是否已经落库。
+     *
+     * 先看进程内记录（落库成功的点会 mark），未命中再查库 —— 两层都要，
+     * 单靠 isInitialized 会把新建未发消息的会话也算成已落库。
+     */
+    suspend fun isConversationPersisted(conversationId: Uuid): Boolean =
+        persistedConversations.isPersisted(conversationId) ||
+            conversationRepo.existsConversationById(conversationId)
+
+    private val persistedConversations = PersistedConversationTracker()
 
     // ---- 引用管理 ----
 

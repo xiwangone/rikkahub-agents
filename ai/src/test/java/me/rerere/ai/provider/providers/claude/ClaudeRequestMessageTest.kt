@@ -15,6 +15,7 @@ import me.rerere.ai.ui.ServerToolProtocol
 import me.rerere.ai.ui.ServerToolStatus
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.metadataAs
 import me.rerere.ai.ui.toMetadata
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -162,7 +163,10 @@ class ClaudeRequestMessageTest {
         val assistantMessage = UIMessage(
             role = MessageRole.ASSISTANT,
             parts = listOf(
-                UIMessagePart.Reasoning(reasoning = "Let me think about this..."),
+                UIMessagePart.Reasoning(
+                    reasoning = "Let me think about this...",
+                    metadata = ClaudeReasoningMetadata(signature = "sig_1").toMetadata(),
+                ),
                 UIMessagePart.Text("Here is my response")
             )
         )
@@ -196,6 +200,99 @@ class ClaudeRequestMessageTest {
         }?.jsonObject
         assertEquals("Let me think about this...",
             thinkingBlock?.get("thinking")?.jsonPrimitive?.content)
+        assertEquals("sig_1", thinkingBlock?.get("signature")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `unsigned thinking blocks are dropped on replay`() {
+        // A thinking block without its signature cannot be replayed: the API
+        // rejects unsigned thinking blocks, so the block is dropped instead of
+        // failing the whole request.
+        val assistantMessage = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(reasoning = "Unsigned thinking"),
+                UIMessagePart.Text("Here is my response")
+            )
+        )
+
+        val result = invokeBuildMessages(listOf(UIMessage.user("Question"), assistantMessage))
+
+        val assistantMsg = result.find {
+            it.jsonObject["role"]?.jsonPrimitive?.content == "assistant"
+        }?.jsonObject
+        val content = assistantMsg!!["content"]?.jsonArray
+        assertTrue(
+            "Unsigned thinking must not be replayed",
+            content!!.none { it.jsonObject["type"]?.jsonPrimitive?.content == "thinking" },
+        )
+        assertTrue(
+            "The text block must still be replayed",
+            content.any { it.jsonObject["type"]?.jsonPrimitive?.content == "text" },
+        )
+    }
+
+    @Test
+    fun `redacted thinking is replayed as redacted_thinking block`() {
+        val assistantMessage = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(
+                    reasoning = "",
+                    metadata = ClaudeReasoningMetadata(redactedData = "encrypted-blob").toMetadata(),
+                ),
+                UIMessagePart.Text("Here is my response")
+            )
+        )
+
+        val result = invokeBuildMessages(listOf(UIMessage.user("Question"), assistantMessage))
+
+        val assistantMsg = result.find {
+            it.jsonObject["role"]?.jsonPrimitive?.content == "assistant"
+        }?.jsonObject
+        val content = assistantMsg!!["content"]?.jsonArray
+        val redactedBlock = content!!.find {
+            it.jsonObject["type"]?.jsonPrimitive?.content == "redacted_thinking"
+        }?.jsonObject
+        assertTrue("Should have redacted_thinking block", redactedBlock != null)
+        assertEquals("encrypted-blob", redactedBlock?.get("data")?.jsonPrimitive?.content)
+        assertTrue(
+            "Redacted thinking must not also be sent as a thinking block",
+            content.none { it.jsonObject["type"]?.jsonPrimitive?.content == "thinking" },
+        )
+    }
+
+    @Test
+    fun `parseMessage keeps redacted_thinking data for replay`() {
+        val content = buildJsonArray {
+            add(buildJsonObject {
+                put("type", "redacted_thinking")
+                put("data", "encrypted-blob")
+            })
+            add(buildJsonObject {
+                put("type", "text")
+                put("text", "Here is my response")
+            })
+        }
+
+        val message = provider.parseMessage(content)
+        val reasoning = message.parts.filterIsInstance<UIMessagePart.Reasoning>().single()
+        assertEquals(
+            "encrypted-blob",
+            reasoning.metadataAs<ClaudeReasoningMetadata>()?.redactedData,
+        )
+
+        // The preserved part replays as a redacted_thinking block.
+        val result = invokeBuildMessages(listOf(UIMessage.user("Question"), message))
+        val assistantContent = result.find {
+            it.jsonObject["role"]?.jsonPrimitive?.content == "assistant"
+        }?.jsonObject?.get("content")?.jsonArray
+        assertEquals(
+            "encrypted-blob",
+            assistantContent?.find {
+                it.jsonObject["type"]?.jsonPrimitive?.content == "redacted_thinking"
+            }?.jsonObject?.get("data")?.jsonPrimitive?.content,
+        )
     }
 
     @Test

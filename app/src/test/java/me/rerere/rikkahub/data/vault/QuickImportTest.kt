@@ -205,6 +205,37 @@ class QuickImportTest {
     }
 
     @Test
+    fun `reimport same value updates the description but keeps the value`() {
+        val dao = FakeVaultDao()
+        val repo = repository(dao)
+        perform { repo.quickImport("sk-same", preferredName = "七牛云", description = "API 密钥") }
+        val reused = perform {
+            repo.quickImport(
+                "sk-same",
+                preferredName = "七牛云",
+                description = "七牛云 · API 密钥 · https://api.qiniu.com/v1",
+            )
+        }
+        assertTrue(reused.reusedExisting)
+        assertTrue(reused.descriptionUpdated)
+        val stored = entry(dao, "QI_NIU_YUN")!!
+        assertEquals("七牛云 · API 密钥 · https://api.qiniu.com/v1", stored.description)
+        assertEquals("sk-same", repo.decryptValue(stored))
+    }
+
+    @Test
+    fun `reimport with an unchanged description reports no update`() {
+        val dao = FakeVaultDao()
+        val repo = repository(dao)
+        perform { repo.quickImport("sk-same", preferredName = "七牛云", description = "API 密钥") }
+        val reused = perform {
+            repo.quickImport("sk-same", preferredName = "七牛云", description = "API 密钥")
+        }
+        assertTrue(reused.reusedExisting)
+        assertFalse(reused.descriptionUpdated)
+    }
+
+    @Test
     fun `reimport with a new name renames a degenerate entry`() {
         val dao = FakeVaultDao()
         val repo = repository(dao)

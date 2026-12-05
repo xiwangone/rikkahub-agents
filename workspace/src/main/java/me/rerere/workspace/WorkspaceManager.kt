@@ -724,13 +724,32 @@ class WorkspaceManager(
         for (dir in roots) {
             val root = dir.name
             if (!root.matches(ROOT_NAME_REGEX)) continue
-            // PRoot temp files
+            // PRoot temp files：整个目录删（下次使用会自动重建）
             tempDir(root).let { if (it.exists()) deleteRecursivelyNoFollow(it) }
-            // Rootfs /tmp and /var/tmp
-            File(linuxDir(root), "tmp").let { if (it.exists()) deleteRecursivelyNoFollow(it) }
-            File(linuxDir(root), "var/tmp").let { if (it.exists()) deleteRecursivelyNoFollow(it) }
+            // Rootfs 的 /tmp 与 /var/tmp：只清内容、**保留目录本身**。
+            // 删目录会让容器里这两个路径消失（要等下一次 RootfsPatcher 才重建），
+            // 期间依赖它们的程序（包管理器、编辑器备份文件）当场报错。
+            clearContentsNoFollow(File(linuxDir(root), "tmp"))
+            clearContentsNoFollow(File(linuxDir(root), "var/tmp"))
         }
     }
+
+    /** 清空目录内容但保留目录本身（含权限/粘滞位）；不跟随符号链接。 */
+    private fun clearContentsNoFollow(dir: File) {
+        if (!dir.isDirectory) return
+        dir.listFiles()?.forEach { deleteRecursivelyNoFollow(it) }
+    }
+
+    /**
+     * 列出没有对应记录的 Workspace 目录（孤儿）。
+     *
+     * 成因：创建流程先建目录再写库，写库失败会留下目录；恢复旧数据库后也会出现。
+     * 这些目录在 UI 里看不到，只能靠这个入口发现与清理。
+     */
+    fun listOrphanWorkspaceDirs(knownRoots: Set<String>): List<File> =
+        baseDir.listFiles()
+            ?.filter { it.isDirectory && it.name.matches(ROOT_NAME_REGEX) && it.name !in knownRoots }
+            ?: emptyList()
 
     companion object {
         private const val TAG = "WorkspaceManager"

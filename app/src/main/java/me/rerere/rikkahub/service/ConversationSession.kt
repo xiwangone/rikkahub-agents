@@ -38,6 +38,15 @@ class ConversationSession(
         isInitialized = true
     }
 
+    /**
+     * 已初始化会话的内存快照；未初始化时返回 null。
+     *
+     * 会话刚创建时状态还是新建的空壳（未从库里水合），不能当编辑基准——生成中切换模型/助手
+     * 若取了空壳，会用空状态覆盖库里的真实内容；反之已初始化的会话内存态领先落库（流式落库
+     * 8 秒节流），取内存才能保住未落盘的节点与附件。
+     */
+    fun initializedSnapshot(): Conversation? = takeIf { isInitialized }?.state?.value
+
     // 原子引用计数
     private val refCount = AtomicInteger(0)
 
