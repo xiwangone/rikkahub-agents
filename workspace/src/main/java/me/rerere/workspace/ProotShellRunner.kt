@@ -182,6 +182,16 @@ class ProotShellRunner(
             }
         }
 
+        // /dev/shm：Android 的 /dev 里没有 shm，透传 /dev 也拿不到（chroot 侧靠 mkdir+chmod 自建）。
+        // proot 无 root 挂不了 tmpfs → 用 tempDir 下的普通目录 bind 进去；
+        // Python multiprocessing 只需要一个可写的 POSIX 共享内存目录，不要求真 tmpfs。
+        val shmDir = File(context.tempDir, "shm")
+        if (shmDir.mkdirs() || shmDir.isDirectory) {
+            runCatching { ProcessBuilder("chmod", "1777", shmDir.absolutePath).start().waitFor() }
+            command += "-b"
+            command += "${shmDir.absolutePath}:/dev/shm"
+        }
+
         command +=
             listOf(
                 "/usr/bin/env",

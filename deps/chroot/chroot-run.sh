@@ -268,29 +268,46 @@ do_mounts() {
         bind_extra "$app_dir" shared_prefs /workspace/app-shared-prefs
     fi
     # 工作区自己的挂载（用户在详情页配的共享存储目录）：由 Kotlin 侧经 CHROOT_MOUNTS 传入，
-    # 一行一个 "source|target"。chroot 跑在宿主 root 下，能直接 bind，因此这里不需要"降级提示"。
-    # 语义与 proot 侧对齐：源不是目录 → 直接失败（不静默落回 rootfs 自身，否则写入会写错地方）。
+    # 一行一个 "source|target"，chroot 跑在宿主 root 下可直接 bind。
+    # 失败策略（本版改动）：降级而不是拒绝启动。源被删/盘被拔/配置写错都不该让整个工作区从此打不开，
+    # 但也不能放任不管 —— 没挂上的目标点仍在 rootfs 内，写入会静默落到数据分区，
+    # 因此失败的目标点会盖一层只读 tmpfs（root 写入也 EROFS），把"写错地方"变成"立刻报错"。
+    # 需要旧行为（失败即拒绝启动）时设 CHROOT_MOUNTS_STRICT=1。
     if [ -n "${CHROOT_MOUNTS:-}" ]; then
         # ⚠ 用 here-doc 而不是管道：管道会把 while 放进子 shell，失败状态传不回来。
         ws_failed=0
         while IFS='|' read -r ws_src ws_dst; do
             [ -n "$ws_src" ] || continue
-            if [ ! -d "$ws_src" ]; then
-                echo "ERR: workspace mount source missing: $ws_src (target ${ws_dst:-?})" >&2
-                ws_failed=1
-                continue
-            fi
+            [ -n "$ws_dst" ] || { echo "WARN: workspace mount skipped (no target): $ws_src" >&2; continue; }
             mkdir -p "$ROOTFS$ws_dst" 2>/dev/null
-            if ! mount --bind "$ws_src" "$ROOTFS$ws_dst" 2>/dev/null; then
-                echo "ERR: bind workspace mount failed: $ws_src -> $ws_dst" >&2
-                ws_failed=1
+            ws_reason=""
+            if [ ! -d "$ws_src" ]; then
+                ws_reason="source missing"
+            elif ! mount --bind "$ws_src" "$ROOTFS$ws_dst" 2>/dev/null; then
+                ws_reason="bind failed"
+            fi
+            if [ -n "$ws_reason" ]; then
+                # 降级而不是直接拒绝启动：用户把 U 盘拔了、SD 卡换路径、或详情页里填了个已删除的目录，
+                # 不值得让整个工作区从此打不开（那样只能在 App 里到处翻配置才能自救）。
+                # 但也不能放着不管：没挂上的目标点仍位于 rootfs 内，写入会静默落到数据分区。
+                # 所以盖一层只读 tmpfs —— 即使 root 写入也会 EROFS，不会静默写错地方。
+                if mount -t tmpfs -o ro tmpfs "$ROOTFS$ws_dst" 2>/dev/null; then
+                    echo "WARN: workspace mount degraded ($ws_reason): $ws_src -> $ws_dst (target made read-only)" >&2
+                else
+                    # 只读保护没盖上也必须说出来：目标点仍在 rootfs 内，写入会静默落进数据分区。
+                    echo "ERR: workspace mount degraded ($ws_reason): $ws_src -> $ws_dst (READ-ONLY GUARD FAILED: target still writable inside rootfs)" >&2
+                fi
+                ws_failed=$((ws_failed + 1))
             fi
         done <<CHROOT_MOUNTS_EOF
 $CHROOT_MOUNTS
 CHROOT_MOUNTS_EOF
         if [ "$ws_failed" -ne 0 ]; then
-            echo "ERR: workspace mount(s) failed; refusing to continue (writes would land in Rootfs instead)" >&2
-            return 1
+            if [ "${CHROOT_MOUNTS_STRICT:-0}" = "1" ]; then
+                echo "ERR: $ws_failed workspace mount(s) failed and CHROOT_MOUNTS_STRICT=1; refusing to continue" >&2
+                return 1
+            fi
+            echo "WARN: $ws_failed workspace mount(s) degraded; writes to those targets will fail with EROFS" >&2
         fi
     fi
     # proot 侧 bindMounts 必建这两个挂载点；chroot 侧源目录不存在时 bind_extra 直接 return，

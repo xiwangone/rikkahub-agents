@@ -3,7 +3,10 @@ package me.rerere.rikkahub.data.log
 import android.content.Context
 import android.util.Log
 import me.rerere.rikkahub.utils.LogRedactor
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -375,8 +378,18 @@ object AppLog {
     }
 
     private fun formatLine(entry: Entry): String {
-        val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(entry.timestamp)
+        // 两侧都带日期：本地给人读，UTC 用来对齐 /proc、dropbox 这类 UTC 来源。
+        // UTC 只写时分会在跨天时差一天（本地 12-05 00:10 会显示成 (UTC16:10)）。
+        val instant = Instant.ofEpochMilli(entry.timestamp)
+        val local = LOCAL_TIME_FORMAT.format(instant.atZone(ZoneId.systemDefault()))
+        val utc = UTC_TIME_FORMAT.format(instant.atZone(ZoneOffset.UTC))
         val repeatSuffix = if (entry.repeat > 1) " (×${entry.repeat})" else ""
-        return "$time ${entry.level} ${entry.tag}: ${entry.message}$repeatSuffix"
+        return "$local(UTC$utc) ${entry.level} ${entry.tag}: ${entry.message}$repeatSuffix"
     }
+
+    // 线程安全且不可变：日志每个写盘都要格式化，不能用非线程安全的 SimpleDateFormat
+    private val LOCAL_TIME_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS", Locale.getDefault())
+    private val UTC_TIME_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.ROOT)
 }

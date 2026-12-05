@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -199,8 +200,11 @@ private fun ReasoningContent(
         if (loading) {
             reasoningContent()
         } else {
-            SelectionContainer {
-                reasoningContent()
+            // 内容变化时重建选择容器，避免旧 selection 区间越界（与 ChatMessage.kt 正文同处理）
+            key(reasoning.reasoning) {
+                SelectionContainer {
+                    reasoningContent()
+                }
             }
         }
     }

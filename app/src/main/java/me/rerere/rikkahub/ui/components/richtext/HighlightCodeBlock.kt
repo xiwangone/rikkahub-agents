@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -219,14 +220,18 @@ fun HighlightCodeBlock(
                     // 如果显示行号且自动换行，需要逐行渲染以保持对齐
                     when {
                         showLineNumbers && autoWrap -> {
-                            CodeBlockWithLineNumbersWrapped(
-                                highlightCode = highlightCode,
-                                visibleLineCount = displayLines.size,
-                                language = language,
-                                textStyle = textStyle,
-                                colorPalette = colorPalette,
-                                cacheWrite = cacheWrite,
-                            )
+                            // 多行代码块是多个 Text：内容或行数一变，选择区间就指向旧偏移，
+                            // 绘制阶段 getPathForRange 会越界（与聊天正文选择同因）。
+                            key(highlightCode, displayLines.size) {
+                                CodeBlockWithLineNumbersWrapped(
+                                    highlightCode = highlightCode,
+                                    visibleLineCount = displayLines.size,
+                                    language = language,
+                                    textStyle = textStyle,
+                                    colorPalette = colorPalette,
+                                    cacheWrite = cacheWrite,
+                                )
+                            }
                         }
 
                         else -> {

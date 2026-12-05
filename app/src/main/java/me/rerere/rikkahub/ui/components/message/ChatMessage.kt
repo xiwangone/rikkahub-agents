@@ -518,8 +518,13 @@ private fun MessagePartsBlock(
                                 if (loading) {
                                     textContent()
                                 } else {
-                                    SelectionContainer {
-                                        textContent()
+                                    // 内容一变就重建 SelectionContainer：否则选择区间仍指向旧文本偏移，
+                                    // 绘制阶段 getPathForRange 会抛 "Start(x) or End(y) is out of range"。
+                                    // 纯拖动（内容不变）不重建，避免手柄移动时选择状态被反复清掉。
+                                    key(renderedText) {
+                                        SelectionContainer {
+                                            textContent()
+                                        }
                                     }
                                 }
                             }
