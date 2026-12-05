@@ -135,15 +135,18 @@ purge_stale_exec_files() {
 # chroot 内以 root 写的文件在宿主上属主是 0:0；切回 proot 后 app uid 无法覆盖/删除它们。
 # 旧实现只在“切换后端”时跑 fixowner，App 被杀/重启/直接停用后这些文件就永久留着
 # 这些文件会一直留着，直到手工 chown 才恢复。
-# 开销控制：先 find -print -quit 探一下，没有 root 文件就立刻返回（空跑通常 <20ms）。
+# 范围只碰数据区（HOME=/root 与 /workspace），rootfs 系统目录本就该是 0:0，不动。
+# 开销控制：每区先 find -print -quit 探一下，没有 root 文件就立刻返回（空跑通常 <20ms）。
 fixowner_quick() {
     [ "${CHROOT_FIXOWNER_ON_EXIT:-1}" = "1" ] || return 0
     files_src="${CHROOT_FILES_SRC:-$ROOTFS/../files}"
-    [ -d "$files_src" ] || return 0
     appuid=$(stat -c %u "$ROOTFS/../.." 2>/dev/null) || return 0
     [ -n "$appuid" ] || return 0
-    [ -n "$(find "$files_src" -user 0 -print -quit 2>/dev/null)" ] || return 0
-    find "$files_src" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
+    for area in "$ROOTFS/root" "$files_src"; do
+        [ -d "$area" ] || continue
+        [ -n "$(find "$area" -user 0 -print -quit 2>/dev/null)" ] || continue
+        find "$area" -user 0 -exec chown -h "$appuid:$appuid" {} + 2>/dev/null
+    done
     return 0
 }
 

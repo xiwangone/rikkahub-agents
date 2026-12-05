@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.network.NetworkScope
+import me.rerere.rikkahub.data.repository.SshCredentialUnavailableException
 import me.rerere.rikkahub.data.network.proxyShellEnvVars
 import me.rerere.rikkahub.data.network.resolveProxyPasswordForAuth
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -52,6 +53,21 @@ class WorkspaceTerminalSessionManager internal constructor(
         workspaceStates
             .map { states -> states[root] ?: WorkspaceTerminalTabsState() }
             .distinctUntilChanged()
+
+    /**
+     * 一次性消费凭据错误标记。
+     *
+     * `credentialErrorAt` 只应由"某一次连接失败"触发一次；页面弹过输入框后不来清，
+     * 标记就会一直留着，凭据补好、重新进终端页仍会再弹一次（时间戳只用于去重，
+     * 没有时效含义，所以不能靠时间判断）。
+     */
+    internal fun acknowledgeCredentialError(root: String) {
+        workspaceStates.update { states ->
+            val state = states[root] ?: return@update states
+            if (state.credentialErrorAt == null) states
+            else states + (root to state.copy(credentialErrorAt = null))
+        }
+    }
 
     internal fun ensureSession(workspace: WorkspaceEntity) {
         launchCreateTab(workspace = workspace, onlyIfEmpty = true)
@@ -185,7 +201,14 @@ class WorkspaceTerminalSessionManager internal constructor(
                     transport = ShellTerminalTransport(
                         address = "${settings.username}@${settings.host}:${settings.port}",
                     ) { columns, rows ->
-                        workspaceRepository.openSshShell(workspace, columns, rows)
+                        runCatching { workspaceRepository.openSshShell(workspace, columns, rows) }
+                            .onFailure { failure ->
+                                // 终端里的失败被库吞成一行文本，用户没法重输：这里把“需要凭据”传给页面
+                                if (needsCredentialPrompt(failure, settings.inlineCredential)) {
+                                    updateState(root) { it.copy(credentialErrorAt = System.currentTimeMillis()) }
+                                }
+                            }
+                            .getOrThrow()
                     },
                     root = root,
                     client = client,
@@ -215,6 +238,8 @@ class WorkspaceTerminalSessionManager internal constructor(
                                 R.string.workspace_terminal_mounts_unavailable,
                                 error.targets.joinToString(),
                             )
+                        is SshCredentialUnavailableException ->
+                            appContext.getString(R.string.workspace_credential_missing_error)
                         else -> error?.message ?: appContext.getString(R.string.workspace_terminal_start_failed)
                     },
                 )
@@ -228,15 +253,31 @@ class WorkspaceTerminalSessionManager internal constructor(
             session = session,
             client = client,
         )
+        val removedTabs = addSuccessfulTab(root, tab)
+        finishRemovedTabs(removedTabs)
+    }
+
+    /**
+     * 新会话建出后的状态更新：已结束的旧标签不再占位，返回被移除的旧标签（调用方再停掉其 shell）。
+     * 抽成函数是为了不让 createTab 越过复杂度阈值。
+     */
+    private fun addSuccessfulTab(root: String, tab: WorkspaceTerminalTab): List<WorkspaceTerminalTab> {
+        var removedTabs: List<WorkspaceTerminalTab> = emptyList()
         updateState(root) { state ->
-            state.copy(
-                tabs = state.tabs + tab,
-                selectedTabId = tab.id,
-                readiness = WorkspaceTerminalReadiness.Ready,
-                isCreating = false,
-                errorMessage = null,
-                nextTabNumber = tabNumber + 1,
-            )
+            removedTabs = state.tabs.filter { it.finished }
+            state.withSuccessfulTab(tab)
+        }
+        return removedTabs
+    }
+
+    /**
+     * 已结束的旧标签已不在可见状态里，解绑 TerminalView 并停掉其 shell（与 closeTab 同样的顺序：
+     * 先拿掉再停，避免 finish 回调在 view 释放期间又把它放回界面）。
+     */
+    private fun finishRemovedTabs(tabs: List<WorkspaceTerminalTab>) {
+        tabs.forEach { oldTab ->
+            oldTab.client.terminalView = null
+            oldTab.session.finishIfRunning()
         }
     }
 
@@ -299,6 +340,13 @@ class WorkspaceTerminalSessionManager internal constructor(
     }
 }
 
+/**
+ * 终端侧的失败是否该请用户重输凭据：一次性凭据缺失，或认证失败（密码输错）。
+ * 抽成函数是为了不让 [WorkspaceTerminalSessionManager] 的建会话逻辑越过复杂度阈值。
+ */
+private fun needsCredentialPrompt(failure: Throwable, inlineCredential: Boolean): Boolean =
+    failure is SshCredentialUnavailableException || shouldRepromptInlineCredential(failure, inlineCredential)
+
 internal data class WorkspaceTerminalTabsState(
     val tabs: List<WorkspaceTerminalTab> = emptyList(),
     val selectedTabId: Long? = null,
@@ -307,7 +355,23 @@ internal data class WorkspaceTerminalTabsState(
     val nextTabNumber: Int = 1,
     /** 上次建会话失败的原因, 成功建出会话或开始重试时清掉 */
     val errorMessage: String? = null,
-)
+    /** 认证失败/凭据缺失的时间戳：页面据此弹输入框（终端里只有一行英文，用户没地方重输） */
+    val credentialErrorAt: Long? = null,
+) {
+    /**
+     * 新会话建出后的状态：已结束的旧标签不再占位（认证失败重试会反复建标签，不清会越攒越多）。
+     * 被移除的旧标签由调用方解绑 TerminalView 并停掉其 shell。
+     */
+    fun withSuccessfulTab(tab: WorkspaceTerminalTab): WorkspaceTerminalTabsState =
+        copy(
+            tabs = tabs.filterNot { it.finished } + tab,
+            selectedTabId = tab.id,
+            readiness = WorkspaceTerminalReadiness.Ready,
+            isCreating = false,
+            errorMessage = null,
+            nextTabNumber = tab.number + 1,
+        )
+}
 
 internal data class WorkspaceTerminalTab(
     val id: Long,

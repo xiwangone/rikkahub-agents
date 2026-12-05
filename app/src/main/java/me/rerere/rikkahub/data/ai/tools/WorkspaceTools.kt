@@ -12,15 +12,19 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.DiffMetadata
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
+import me.rerere.common.log.AppLogger
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.inject.BackgroundInjectedSecrets
 import me.rerere.rikkahub.data.ai.tools.inject.maskInjectedValues
+import me.rerere.rikkahub.data.repository.SshCredentialUnavailableException
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceManager
 import org.koin.java.KoinJavaComponent.getKoin
 import java.util.Base64
+
+private const val TAG = "WorkspaceTools"
 
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_read_file" to false,
@@ -547,10 +551,27 @@ private fun createShellTool(
         val injectedEnv = envWithSecretKeyNames(resolvedEnv.env, resolvedEnv.secrets)
 
         val beforeSnapshot = takeWorkspaceChangeSnapshot(workspaceRepository, targetWorkspaceId, cwd)
-        val result = workspaceRepository.executeCommand(
-            workspaceId, command, cwd, timeoutMillis,
-            targetId = targetWorkspaceId, env = injectedEnv,
-        )
+        // 一次性凭据随进程失效：直接给模型一句能转告用户的指引，而不是英文异常原文；
+        // 用户在终端重输后可重试，盲目立即重试只会再报一次。
+        val result = try {
+            workspaceRepository.executeCommand(
+                workspaceId, command, cwd, timeoutMillis,
+                targetId = targetWorkspaceId, env = injectedEnv,
+            )
+        } catch (e: SshCredentialUnavailableException) {
+            // 凭据缺失不是静默跳过：记一条日志再给模型可转告的指引，
+            // 否则调用方在日志里看不到这次失败的原因。
+            AppLogger.w(TAG, "workspace command skipped: credential unavailable", e)
+            return@Tool listOf(
+                UIMessagePart.Text(
+                    ToolErrors.envelopeFor(
+                        error = "credential_missing",
+                        message = workspaceToolMessage(R.string.workspace_tool_credential_missing),
+                        recovery = ToolErrors.RECOVERY_ABORT,
+                    ).toString(),
+                ),
+            )
+        }
         val afterSnapshot = takeWorkspaceChangeSnapshot(workspaceRepository, targetWorkspaceId, cwd)
         val diffSkipped = beforeSnapshot.skipped || afterSnapshot.skipped
         val changes = if (diffSkipped) emptyList() else WorkspaceChangeDiff.compare(beforeSnapshot, afterSnapshot)
@@ -809,17 +830,56 @@ private fun createListTool(
     description = buildString {
         append("List all available workspaces with their id, name, type (local or ssh), workspaceDir, backgroundShell support, and shell status. ")
         append("Use a workspace name (or id) as the 'workspace' parameter of workspace_shell / workspace_read_file / workspace_write_file / workspace_edit_file ")
-        append("to run commands or access files in that workspace instead of the current one. Prefer the name.")
+        append("to run commands or access files in that workspace instead of the current one. Prefer the name. ")
+        append("Set include_orphans to also list directories under the workspace root that have no database record ")
+        append("(left over by a failed create or a restored database; invisible in the UI). ")
+        append("Pass delete_orphans with names reported by include_orphans to remove them.")
     },
     parameters = {
         InputSchema.Obj(
-            properties = buildJsonObject {},
+            properties = buildJsonObject {
+                put("include_orphans", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Also report orphan directories (no database record), as root + bytes.")
+                })
+                put("delete_orphans", buildJsonObject {
+                    put("type", "array")
+                    put("description", "Orphan root names to delete. Names that are not currently orphans are refused, so a real workspace cannot be removed this way.")
+                    put("items", buildJsonObject { put("type", "string") })
+                })
+            },
             required = emptyList(),
         )
     },
-    needsApproval = { false },
-    execute = {
+    // 删除是破坏性动作：只有带 delete_orphans 时才要审批，纯列举仍免审批
+    needsApproval = { params ->
+        (params.jsonObject["delete_orphans"] as? JsonArray)?.isNotEmpty() == true
+    },
+    execute = { params ->
+        val json = params.jsonObject
         val workspaces = workspaceRepository.getAll()
+        val includeOrphans = (json["include_orphans"] as? JsonPrimitive)?.content?.toBoolean() == true
+        val wanted =
+            (json["delete_orphans"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.content }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+
+        val deleted = mutableListOf<String>()
+        val refused = mutableListOf<String>()
+        if (wanted.isNotEmpty()) {
+            val current = workspaceRepository.listOrphanWorkspaces().map { it.first }.toSet()
+            wanted.forEach { root ->
+                if (root in current && workspaceRepository.deleteOrphanWorkspace(root)) {
+                    deleted += root
+                } else {
+                    refused += root
+                }
+            }
+        }
+        val orphans =
+            if (includeOrphans || wanted.isNotEmpty()) workspaceRepository.listOrphanWorkspaces() else emptyList()
+
         listOf(
             UIMessagePart.Text(
                 buildJsonObject {
@@ -838,6 +898,22 @@ private fun createListTool(
                             )
                         }
                     })
+                    if (includeOrphans || wanted.isNotEmpty()) {
+                        put("orphans", buildJsonArray {
+                            orphans.forEach { (root, bytes) ->
+                                add(buildJsonObject {
+                                    put("root", root)
+                                    put("bytes", bytes)
+                                })
+                            }
+                        })
+                    }
+                    if (deleted.isNotEmpty()) {
+                        put("deleted", buildJsonArray { deleted.forEach { add(JsonPrimitive(it)) } })
+                    }
+                    if (refused.isNotEmpty()) {
+                        put("refused", buildJsonArray { refused.forEach { add(JsonPrimitive(it)) } })
+                    }
                 }.toString()
             )
         )

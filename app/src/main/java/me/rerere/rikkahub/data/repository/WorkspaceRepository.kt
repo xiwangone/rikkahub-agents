@@ -20,7 +20,9 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.model.SshInlineCredentials
 import me.rerere.rikkahub.data.model.SshWorkspaceDraft
+import me.rerere.rikkahub.data.vault.VAULT_REF_PREFIX
 import me.rerere.rikkahub.data.model.WorkspaceStorageMount
 import me.rerere.rikkahub.data.model.normalizeStorageMountPath
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
@@ -378,6 +380,9 @@ class WorkspaceRepository(
     fun requestWorkspaceStats(id: String) {
         statsScope.launch {
             restoreJob?.join()
+            // 远程工作区没有本地目录可扫：直接跳过，不采、不记 ERROR
+            // （采集是页面自动触发的，抛异常只会刷日志）。
+            if (dao.getById(id)?.capabilities()?.rootfs != true) return@launch
             val cachedAt = parseCache(settingsStore.settingsFlow.first().workspaceStatsCache)[id]?.at ?: 0L
             if (_statsById.value.containsKey(id) && System.currentTimeMillis() - cachedAt < STATS_TTL_MS) {
                 return@launch
@@ -401,6 +406,7 @@ class WorkspaceRepository(
     /** 强制重采（详情页手动刷新用），无视 TTL。失败原因进 [statsRefreshFailure] 供 UI 提示。 */
     fun refreshWorkspaceStats(id: String) {
         statsScope.launch {
+            if (dao.getById(id)?.capabilities()?.rootfs != true) return@launch
             runCatching { workspaceStats(id) }
                 .onSuccess { stats ->
                     _statsById.value = _statsById.value + (id to stats)
@@ -502,7 +508,18 @@ class WorkspaceRepository(
             lastAccessAt = null,
         )
         manager.ensureWorkspace(workspace.root)
-        dao.upsert(workspace)
+        try {
+            dao.upsert(workspace)
+        } catch (e: CancellationException) {
+            // 取消不是写库失败：upsert 可能已经提交，删目录反而会造出"记录在、目录没了"。
+            // 取消时把目录留着，最坏是孤儿（workspace_list 可列出并清理）。
+            throw e
+        } catch (e: Throwable) {
+            // 目录先建、DB 后写：写库失败就把刚建的目录删掉。
+            // 否则目录还在、记录没了 → UI 只列 DB，那个目录既看不见也删不掉（成孤儿）。
+            runCatching { manager.deleteWorkspace(workspace.root) }
+            throw e
+        }
         return workspace
     }
 
@@ -892,7 +909,13 @@ class WorkspaceRepository(
      */
     suspend fun readDistroInfo(id: String): WorkspaceDistroInfo? {
         val workspace = dao.getById(id) ?: return null
-        if (workspace.isSsh()) return readRemoteDistroInfo(workspace)
+        if (workspace.isSsh()) {
+            // 凭据缺失（如一次性凭据在进程重启后失效）、主机不可达都算“读不到”：
+            // 这一路会被界面加载直接调用，抛异常会冒到主线程崩溃；真正需要凭据时由执行路径报错。
+            return runCatching { readRemoteDistroInfo(workspace) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        }
         if (!workspace.capabilities().rootfs) return null
         return withContext(Dispatchers.IO) {
             runCatching { manager.readDistroInfo(workspace.root) }
@@ -1060,6 +1083,57 @@ class WorkspaceRepository(
         return withContext(Dispatchers.IO) { manager.killBackground(workspace.root, taskId) }
     }
 
+    /**
+     * 列出没有数据库记录的工作区目录（孤儿）。
+     *
+     * 成因：创建流程先建目录再写库，写库失败会留下目录；恢复旧备份后也可能出现。
+     * 这些目录在 UI 里看不到，只能靠这里发现与清理。返回（目录名，字节数）。
+     */
+    suspend fun listOrphanWorkspaces(): List<Pair<String, Long>> = withContext(Dispatchers.IO) {
+        val knownRoots = getAll().map { it.root }.toSet()
+        manager.listOrphanWorkspaceDirs(knownRoots).map { dir ->
+            dir.name to dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
+    }
+
+    /** 删除孤儿目录：只接受确实没有记录的名字，避免误删真实工作区。 */
+    suspend fun deleteOrphanWorkspace(root: String): Boolean = withContext(Dispatchers.IO) {
+        if (getAll().any { it.root == root }) return@withContext false
+        manager.deleteWorkspace(root)
+    }
+
+    /**
+     * 把所有 SSH 工作区里指向 [oldName] 的凭据引用改成 [newName]（含 `$$old.endpoint` 形式）。
+     *
+     * 工作区的 `ssh_config` 存的是 `$$条目名` 文本；凭证改名不同步这里，引用会静默悬空，
+     * 直到连接时才报「凭据不可用」。返回改动的条目数。
+     */
+    suspend fun renameCredentialReferences(oldName: String, newName: String): Int {
+        if (oldName.isBlank() || newName.isBlank() || oldName == newName) return 0
+        var changed = 0
+        dao.getAll().forEach { workspace ->
+            if (!workspace.isSsh()) return@forEach
+            val settings = workspace.sshSettings() ?: return@forEach
+            fun swap(ref: String?): String? {
+                val text = ref?.trim().orEmpty()
+                if (text.isEmpty()) return ref
+                val suffix = if (text.endsWith(".endpoint")) ".endpoint" else ""
+                val name = text.removePrefix(VAULT_REF_PREFIX).removeSuffix(".endpoint")
+                return if (name == oldName) "$VAULT_REF_PREFIX$newName$suffix" else ref
+            }
+            val updated = settings.copy(
+                passwordRef = swap(settings.passwordRef),
+                privateKeyRef = swap(settings.privateKeyRef),
+                passphraseRef = swap(settings.passphraseRef),
+            )
+            if (updated == settings) return@forEach
+            dao.upsert(workspace.copy(sshConfig = JsonInstant.encodeToString(updated)))
+            sshPool.close(workspace.id)
+            changed++
+        }
+        return changed
+    }
+
     suspend fun delete(id: String): Boolean {
         val workspace = dao.getById(id) ?: return false
         sshPool.close(id)
@@ -1087,6 +1161,9 @@ class WorkspaceRepository(
             if (!fileDeleted) return false
         }
         dao.deleteById(id)
+        // 一次性凭据的明文只在这个工作区的生命周期内有意义：删工作区就同步清掉，
+        // 避免内存里残留已删工作区的密码/私钥（否则要等进程结束才消失）。
+        SshInlineCredentials.remove(id)
         cleanupAssistantReferences(id)
         return true
     }

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
@@ -63,8 +64,9 @@ import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 
 /**
- * 新建 / 编辑 SSH 工作区。凭证位只填**凭证库条目引用**（`$$NAME` 或从选择器挑一条），
- * 明文不落这张表、也不落库；首次连接确认主机密钥指纹，指纹变了会拒绝并要求重新确认。
+ * 新建 / 编辑 SSH 工作区。凭证位填**凭证库条目引用**（`$$NAME` 或从选择器挑一条）
+ * 或一次性明文（与库里已有条目同名的裸名按引用算），明文不落这张表、也不落库；
+ * 首次连接确认主机密钥指纹，指纹变了会拒绝并要求重新确认。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,8 +111,8 @@ fun WorkspaceSshEditorPage(id: String? = null) {
     val clipboard = LocalClipboardManager.current
     var showSaveAnyway by remember { mutableStateOf(false) }
     val nameDuplicate = draft.name.isNotBlank() && draft.name.trim() in state.knownNames
-    val canSubmit = vm.canSubmit()
     val blockers = vm.submitBlockers()
+    val canSubmit = blockers.isEmpty()
 
     LaunchedEffect(state.saved) {
         if (state.saved) {
@@ -344,6 +346,13 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                         Icon(
                             imageVector = HugeIcons.Copy01,
                             contentDescription = stringResource(R.string.workspace_ssh_host_key_copy),
+                        )
+                    }
+                    // 换机/重装后想重新确认指纹：直接清掉已信任的那条
+                    IconButton(onClick = vm::clearHostKey) {
+                        Icon(
+                            imageVector = HugeIcons.Cancel01,
+                            contentDescription = stringResource(R.string.workspace_ssh_host_key_clear),
                         )
                     }
                 }

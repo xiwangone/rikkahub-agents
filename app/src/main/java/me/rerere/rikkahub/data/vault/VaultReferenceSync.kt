@@ -222,6 +222,31 @@ object VaultReferenceSync {
      *
      * @return 发生改动的位置数（0 = 没有任何配置引用它）
      */
+    /**
+     * 把 SSH 工作区配置里指向 [oldName] 的引用改成 [newName]（含 `$$old.endpoint`）。
+     * 返回（新实体，改动字段数）；无改动时原样返回。
+     */
+    internal fun renameWorkspaceSshReferences(
+        workspace: me.rerere.rikkahub.data.db.entity.WorkspaceEntity,
+        oldName: String,
+        newName: String,
+    ): Pair<me.rerere.rikkahub.data.db.entity.WorkspaceEntity, Int> {
+        val settings = workspace.sshSettings() ?: return workspace to 0
+        val renamed = settings.copy(
+            passwordRef = settings.passwordRef?.let { renameInText(it, oldName, newName) },
+            privateKeyRef = settings.privateKeyRef?.let { renameInText(it, oldName, newName) },
+            passphraseRef = settings.passphraseRef?.let { renameInText(it, oldName, newName) },
+        )
+        if (renamed == settings) return workspace to 0
+        var changed = 0
+        if (settings.passwordRef != renamed.passwordRef) changed++
+        if (settings.privateKeyRef != renamed.privateKeyRef) changed++
+        if (settings.passphraseRef != renamed.passphraseRef) changed++
+        return workspace.copy(
+            sshConfig = me.rerere.rikkahub.utils.JsonInstant.encodeToString(renamed),
+        ) to changed
+    }
+
     suspend fun renameEverywhere(
         settingsStore: SettingsStore,
         sshHostRepository: SshHostRepository,
@@ -333,6 +358,15 @@ object VaultReferenceSync {
                 changed += changedFields
             }
         }
+
+        // 7) SSH 工作区凭据引用（`workspaces.ssh_config` 里的 `$$NAME` 文本）
+        val workspaceRefChanges = runCatching {
+            org.koin.core.context.GlobalContext.getOrNull()
+                ?.getOrNull<me.rerere.rikkahub.data.repository.WorkspaceRepository>()
+                ?.renameCredentialReferences(oldName, newName)
+                ?: 0
+        }.getOrDefault(0)
+        changed += workspaceRefChanges
 
         return changed
     }

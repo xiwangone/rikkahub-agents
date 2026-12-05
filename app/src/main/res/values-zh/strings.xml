@@ -1294,6 +1294,7 @@
   <string name="mcp_profile_listen_scope">监听范围（本地 MCP）</string>
   <string name="mcp_auth_token_ref">访问令牌凭证名</string>
   <string name="mcp_auth_token_ref_desc">非空则要求请求携带 Authorization: Bearer 头（取该凭证的值）；凭证在「安全凭证库」中管理。</string>
+  <string name="mcp_profile_token_required">监听局域网或所有接口时须配置访问令牌，或改回仅本机。</string>
   <string name="setting_page_web_server_mdns_address">mDNS地址</string>
   <string name="setting_page_web_server_password">访问密码</string>
   <string name="setting_page_web_server_password_desc">网页界面访问所需的密码</string>
@@ -1317,6 +1318,7 @@
   <string name="setting_provider_page_api_base_url">API Base Url</string>
   <string name="setting_provider_page_api_base_url_resolved">实际地址：%1$s</string>
   <string name="setting_provider_page_api_base_url_unresolved">引用未解析：凭证不存在或没有 endpoint 字段</string>
+  <string name="setting_provider_page_api_base_url_save_failed">端点保存到凭证库失败</string>
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_path">API 路径</string>
   <string name="setting_provider_page_tool_name_prefix">工具名前缀（连 OpenClaw 填 rh_）</string>
@@ -2308,6 +2310,7 @@
   <string name="skills_page_search_empty">没有匹配的技能。</string>
   <string name="workspace_detail_title">工作区详情</string>
   <string name="workspace_detail_tab_basic">基本</string>
+  <string name="workspace_detail_reenter_credential">重新输入凭据</string>
   <string name="workspace_detail_tab_files">文件</string>
   <string name="workspace_detail_terminal">终端</string>
   <string name="workspace_detail_import_file">导入文件</string>
@@ -2470,10 +2473,18 @@
   <string name="workspace_ssh_password_ref">密码凭证</string>
   <string name="workspace_ssh_private_key_ref">私钥凭证</string>
   <string name="workspace_ssh_passphrase_ref">私钥口令凭证（可选）</string>
-  <string name="workspace_ssh_credential_desc">仅保存凭证库条目名，不保存明文</string>
+  <string name="workspace_ssh_credential_desc">填凭证库条目名（$$NAME），或直接填入内容；直接输入只在本次运行有效，不写数据库与备份</string>
   <string name="workspace_ssh_remote_dir">远程目录</string>
   <string name="workspace_ssh_remote_dir_desc">服务器上的绝对路径；留空则使用登录主目录</string>
   <string name="workspace_ssh_host_key_trusted">已信任的主机密钥：%1$s %2$s</string>
+  <string name="workspace_credential_prompt_title">输入凭据</string>
+  <string name="workspace_credential_prompt_message">该工作区使用一次性凭据，只保存在内存中；App 重启后需要重新输入。不会写入数据库或备份。</string>
+  <string name="workspace_credential_prompt_password">密码</string>
+  <string name="workspace_credential_prompt_private_key">私钥</string>
+  <string name="workspace_credential_prompt_passphrase">私钥口令（可选）</string>
+  <string name="workspace_credential_prompt_connect">连接</string>
+  <string name="workspace_credential_missing_error">需要重新输入凭据，请重新打开终端</string>
+  <string name="workspace_ssh_host_key_clear">清除已信任的主机密钥</string>
   <string name="workspace_ssh_host_key_missing">尚未确认主机密钥 - 首次连接时需核对指纹</string>
   <string name="workspace_ssh_host_key_column">主机密钥</string>
   <string name="workspace_ssh_test">测试连接</string>
@@ -2781,6 +2792,13 @@
   <string name="vault_ref_clear">清除引用</string>
   <string name="vault_ref_hint">也可写 $$名字 引用凭证库条目（入库后可随凭证库导出、在新机恢复）</string>
   <string name="vault_ref_missing">引用不存在：%1$s（可能已删除或改名）</string>
+  <string name="vault_ref_notice_failed">失败：%1$s</string>
+  <string name="vault_import_reused">已存在相同值：%1$s</string>
+  <string name="vault_import_reused_updated">已存在相同值，已更新描述：%1$s</string>
+  <string name="vault_import_created">已新建：%1$s</string>
+  <string name="vault_import_created_suffixed">同名已存在，已另存为：%1$s</string>
+  <string name="vault_import_pending_save">尚未引用，保存后生效</string>
+  <string name="vault_ref_edit">编辑凭证</string>
   <string name="vault_ref_store">存入凭证库</string>
   <string name="vault_show">显示</string>
   <string name="vault_keyexport_action">导出私钥</string>
@@ -3795,6 +3813,7 @@
   <string name="mcp_approval_channel_desc">Backend 通过本地 MCP 调用设备工具时的批准/拒绝</string>
   <string name="mcp_approval_title">设备工具待批准：%1$s</string>
   <string name="mcp_approval_body">Backend 请求调用设备工具 %1$s。\n参数：%2$s\n\n批准后将在本机执行。</string>
+  <string name="mcp_approval_caller">调用方：%1$s</string>
   <string name="web_bridge_start_failed">Web 服务启动失败: %1$s</string>
   <string name="web_bridge_keyfile_missing">私钥文件不存在: %1$s（请点「生成 SSH 密钥」自动填写路径）</string>
   <string name="web_bridge_keyfile_empty">私钥文件为空: %1$s（请重新生成 SSH 密钥）</string>
@@ -4078,7 +4097,7 @@
   <string name="accessibility_export_theme">导出主题</string>
   <string name="diff_view_render_capped">… 还有 %1$d 行（内容过长，无法展开）</string>
   <string name="tool_ui_edit_memory">编辑记忆</string>
-  <string name="vault_rename_sync_failed">引用同步失败。旧凭据和新凭据均被保留，但部分引用可能仅被部分更新。请在删除旧凭据前进行审查。%1$s</string>
+  <string name="vault_rename_sync_failed">引用同步未完成。新旧两条凭据都已保留：部分引用可能已指向新名称，请先核对引用，再重试改名。%1$s</string>
   <string name="vault_rename_target_exists">已存在同名凭据。目标未被覆盖，源凭据未被删除。</string>
   <string name="tool_status_needs_approval">待审批</string>
   <string name="tool_status_interrupted">已中断</string>
@@ -4614,6 +4633,7 @@
   <string name="workspace_detail_backend_root_chroot_desc">需 root 设备。真 root 与真挂载，性能最高，可装系统包、改文件属主；未授权时自动回退 proot。</string>
   <string name="workspace_detail_backend_disabled_desc">不启用沙箱 Shell：工作区命令会直接失败，适合只用文件工具的场景。</string>
   <string name="workspace_tool_preset_not_found">未找到 Shell 预设“%1$s”，预设文件：%2$s。</string>
+  <string name="workspace_tool_credential_missing">请打开该工作区终端重新输入凭据</string>
   <string name="workspace_tool_preset_empty">Shell 预设“%1$s”为空，请在 %2$s 里为它填一条非空命令。</string>
   <string name="workspace_tool_preset_file_corrupted">Shell 预设文件 %1$s 已损坏，无法读取。请先修复该文件的 JSON 内容，而不是新增预设。</string>
   <string name="workspace_tool_timeout_invalid">超时值“%1$s”无效：超时必须是 1 到 %2$s 秒之间的整数。</string>

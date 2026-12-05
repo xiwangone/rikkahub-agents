@@ -646,12 +646,6 @@ class ChatService(
     val conversationDeletedFlow: SharedFlow<Uuid> = _conversationDeletedFlow.asSharedFlow()
 
     /**
-     * 会话是否已经落库（真查库）。
-     *
-     * 不能用 `isInitialized`：新建会话也会随状态变化置位，判断会恒真，
-     * 于是「新建未发消息就离开」的草稿和附件永远清不掉。
-     */
-    /**
      * 会话是否已经落库。
      *
      * 先看进程内记录（落库成功的点会 mark），未命中再查库 —— 两层都要，

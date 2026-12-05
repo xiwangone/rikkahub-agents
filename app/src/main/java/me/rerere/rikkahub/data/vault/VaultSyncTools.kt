@@ -223,10 +223,29 @@ fun vaultCredentialMergeTool(
 
 
 /**
+ * 目标名已被占用时，能否把它当成“上次改名部分同步留下的副本”继续做完。
+ *
+ * 只比对 `value_fp`（设备密钥 HMAC，见 [CredentialMeta]）与类型，不解密、不比对明文：
+ * - 指纹相同 → 同一份值，续做安全（引用同步幂等，改完再删旧条目）；
+ * - 指纹缺失或不同 → 目标可能是另一条无关凭证，一律不续做（覆盖会直接丢别人的密钥）。
+ */
+internal fun resumableRenameTarget(
+    source: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+    target: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+): Boolean {
+    if (source.type != target.type) return false
+    val sourceFp = CredentialMeta.decode(source.metaJson)["value_fp"] ?: return false
+    val targetFp = CredentialMeta.decode(target.metaJson)["value_fp"] ?: return false
+    return sourceFp == targetFp
+}
+
+/**
  * 改名（含**引用同步**）的公共实现——被 update 工具与规范化助手共用。
  *
  * 顺序有意为之：先建新名（含原密文）→ 同步引用 → 再删旧名；
- * 任一步失败都不会让配置指向一个不存在的名字。
+ * 同步失败时**不删**新名（renameEverywhere 可能已改过一部分引用，删了会让它们悬空），
+ * 新旧两条都保留，由调用方按“部分同步”上报；源凭证一直保留，
+ * 引用没被改过的一律仍指向它。
  *
  * @return 同步更新的配置引用处数
  */
@@ -239,6 +258,13 @@ suspend fun renameCredentialWithRefs(
     newName: String,
 ): Int {
     val existing = repository.getByName(oldName) ?: return 0
+    // 目标名已被占用：只有确认是上次部分同步留下的同值副本才续做。
+    // 下面用 save 写入，对已存在的名字是覆盖——不判密文指纹就可能抹掉另一条无关凭证。
+    repository.getByName(newName)?.let { occupied ->
+        check(resumableRenameTarget(existing, occupied)) {
+            "Target credential already exists with different content: $newName"
+        }
+    }
     val value = repository.decryptValue(existing) ?: return 0
     repository.save(
         name = newName,
@@ -251,7 +277,17 @@ suspend fun renameCredentialWithRefs(
         // 引用处要用的，漏传 = 改个名字就把这条凭证的用法信息洗掉了
         metaJson = existing.metaJson,
     )
-    val synced = VaultReferenceSync.renameEverywhere(settingsStore, sshHostRepository, telegramBotPreferences, oldName, newName)
+    // 同步失败时不删新建的条目：renameEverywhere 先写 settings、再逐台改主机、最后改工作区，
+    // 中途失败时部分引用已指向新名，删掉新条目会让这些引用悬空。
+    // 新旧两条都留着，由调用方按“部分同步”上报（与 vault_credential_update 同口径）。
+    val synced =
+        VaultReferenceSync.renameEverywhere(
+            settingsStore,
+            sshHostRepository,
+            telegramBotPreferences,
+            oldName,
+            newName,
+        )
     repository.delete(existing)
     repository.logAccess(oldName, "ai-tool", "rename_from")
     repository.logAccess(newName, "ai-tool", "rename_to")
@@ -266,6 +302,26 @@ private suspend fun deniedRenameName(
 ): String? {
     if (sessionManager == null) return null
     return listOf(oldName, newName).firstOrNull { !sessionManager.hasActiveAuthorization(it) }
+}
+
+/**
+ * 目标名已被占用时的处理：返回 null 表示可以继续改名，否则返回失败原因。
+ *
+ * 目标名已存在时，只有确认是上次“部分同步”留下的同值副本才续做；源条目没了、
+ * 或目标是另一条无关凭证时都不能动，原因由调用方记 skipped，不静默。
+ */
+private suspend fun occupiedTargetFailure(
+    repository: CredentialVaultRepository,
+    old: String,
+    new: String,
+): String? {
+    val occupiedTarget = repository.getByName(new) ?: return null
+    val sourceEntry = repository.getByName(old)
+        ?: return "$old → $new: source credential no longer exists"
+    if (!resumableRenameTarget(sourceEntry, occupiedTarget)) {
+        return "$old → $new: the target name is already used by a different credential; nothing was changed"
+    }
+    return null
 }
 
 /**
@@ -352,8 +408,11 @@ fun vaultCredentialNormalizeTool(
                 failures += "${p.old} → ${p.new}: session is not authorized for credential $denied"
                 return@forEach
             }
-            if (repository.getByName(p.new) != null) {
+            // 目标名已存在：是上次“部分同步”留下的同值副本就续做（引用同步幂等，改完删旧条目），
+            // 否则明示占用原因——原来这里静默跳过，用户只看到 skipped 数字，不知道发生了什么。
+            occupiedTargetFailure(repository, p.old, p.new)?.let { reason ->
                 skipped++
+                failures += reason
                 return@forEach
             }
             try {
@@ -364,7 +423,7 @@ fun vaultCredentialNormalizeTool(
                 throw error
             } catch (error: Exception) {
                 skipped++
-                failures += "${p.old} → ${p.new}: sync failed (${error.message ?: error::class.simpleName}); source credential kept, references may be partially updated"
+                failures += "${p.old} → ${p.new}: sync failed (${error.message ?: error::class.simpleName}); both the old and the new entry are kept because references may be partially updated"
             }
         }
         listOf(
@@ -374,7 +433,7 @@ fun vaultCredentialNormalizeTool(
                     if (failures.isNotEmpty()) {
                         appendLine("\nFailed items:")
                         failures.forEach { appendLine("- $it") }
-                        append("The target entry may already be created; verify the references, then manually merge/clean up the source entry.")
+                        append("Failed renames kept both entries (the new name may already be referenced); check the references, then retry.")
                     }
                 },
             ),

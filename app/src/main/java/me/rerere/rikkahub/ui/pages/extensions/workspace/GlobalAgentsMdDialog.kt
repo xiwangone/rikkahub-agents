@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import java.io.File
 
@@ -42,6 +43,33 @@ private const val GLOBAL_AGENTS_FILE_NAME = "AGENTS.md"
 private const val MAX_GLOBAL_AGENTS_BYTES = 64 * 1024
 
 internal fun globalAgentsMdFile(context: Context): File = File(context.filesDir, GLOBAL_AGENTS_FILE_NAME)
+
+/** 已生成过模板的标记文件（存在即不再生成，用户删掉模板后不会被复活）。 */
+private const val AGENTS_TEMPLATE_MARKER = ".agents-template-seeded"
+
+/**
+ * 首次启动落一份 AGENTS.md 模板（内容见 assets/agents-template.md）。
+ *
+ * 用文件而不是固定注入文本：用户能编辑、能删，语义与后续手动维护一致。
+ * 两个跳过条件：已有内容（不覆盖用户写的）、标记文件存在（尊重用户故意删除）。
+ */
+internal fun seedGlobalAgentsTemplateIfNeeded(context: Context) {
+    val target = globalAgentsMdFile(context)
+    val marker = File(context.filesDir, AGENTS_TEMPLATE_MARKER)
+    if (marker.isFile) return
+    // 已有内容不再生成；但也要落标记 —— 否则用户之后清空/删除，启动时又会被重新种上
+    if (target.isFile && target.length() > 0) {
+        runCatching { marker.writeText("seeded") }
+        return
+    }
+    runCatching {
+        context.assets.open("agents-template.md").use { target.writeBytes(it.readBytes()) }
+        marker.writeText("seeded")
+        AppLog.i("Workspace", "AGENTS.md 默认模板已生成（可编辑或删除）")
+    }.onFailure {
+        AppLog.w("Workspace", "AGENTS.md 模板写入失败", it)
+    }
+}
 
 internal fun formatAgentsByteSize(bytes: Int): String =
     if (bytes < 1024) "$bytes B" else String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)

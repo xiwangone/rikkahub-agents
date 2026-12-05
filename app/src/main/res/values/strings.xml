@@ -1371,6 +1371,7 @@
   <string name="mcp_profile_listen_scope">Listen scope (local MCP)</string>
   <string name="mcp_auth_token_ref">Access token credential name</string>
   <string name="mcp_auth_token_ref_desc">When set, each request must carry an Authorization: Bearer header built from this credential. Manage it in Security Vault.</string>
+  <string name="mcp_profile_token_required">Listening on the LAN or all interfaces requires an access token. Configure one, or switch back to loopback only.</string>
   <string name="setting_page_web_server_mdns_address">mDNS Address</string>
   <string name="setting_page_web_server_password">Access password</string>
   <string name="setting_page_web_server_password_desc">Password required for web interface access</string>
@@ -1394,6 +1395,7 @@
   <string name="setting_provider_page_api_base_url">API Base Url</string>
   <string name="setting_provider_page_api_base_url_resolved">Resolved address: %1$s</string>
   <string name="setting_provider_page_api_base_url_unresolved">Unresolved reference: credential missing or has no endpoint field</string>
+  <string name="setting_provider_page_api_base_url_save_failed">Failed to save the endpoint to the vault</string>
   <string name="setting_provider_page_api_key">API Key</string>
   <string name="setting_provider_page_api_path">API Path</string>
   <string name="setting_provider_page_tool_name_prefix">Tool Name Prefix (e.g. rh_ for OpenClaw)</string>
@@ -2378,6 +2380,7 @@
   <string name="workspace_page_name">Name</string>
   <string name="workspace_detail_title">Workspace Details</string>
   <string name="workspace_detail_tab_basic">Basic</string>
+  <string name="workspace_detail_reenter_credential">Re-enter credentials</string>
   <string name="workspace_detail_tab_files">Files</string>
   <string name="workspace_detail_terminal">Terminal</string>
   <string name="workspace_detail_import_file">Import File</string>
@@ -2539,10 +2542,18 @@
   <string name="workspace_ssh_password_ref">Password credential</string>
   <string name="workspace_ssh_private_key_ref">Private key credential</string>
   <string name="workspace_ssh_passphrase_ref">Passphrase credential (optional)</string>
-  <string name="workspace_ssh_credential_desc">Saved as a vault entry name, never as plain text</string>
+  <string name="workspace_ssh_credential_desc">Use a vault entry name ($$NAME), or type the secret directly — direct input stays in memory for this session only and is never saved.</string>
   <string name="workspace_ssh_remote_dir">Remote directory</string>
   <string name="workspace_ssh_remote_dir_desc">Absolute path on the server; leave empty to use the login home directory</string>
   <string name="workspace_ssh_host_key_trusted">Trusted host key: %1$s %2$s</string>
+  <string name="workspace_credential_prompt_title">Enter credential</string>
+  <string name="workspace_credential_prompt_message">This workspace uses a one-time credential. It is kept in memory only — after the app restarts you must enter it again. Nothing is written to the database or backups.</string>
+  <string name="workspace_credential_prompt_password">Password</string>
+  <string name="workspace_credential_prompt_private_key">Private key</string>
+  <string name="workspace_credential_prompt_passphrase">Passphrase (optional)</string>
+  <string name="workspace_credential_prompt_connect">Connect</string>
+  <string name="workspace_credential_missing_error">Credential required — reopen the terminal and enter it</string>
+  <string name="workspace_ssh_host_key_clear">Clear trusted host key</string>
   <string name="workspace_ssh_host_key_missing">Host key not confirmed yet - you verify its fingerprint on first connect</string>
   <string name="workspace_ssh_host_key_column">Host key</string>
   <string name="workspace_ssh_test">Test connection</string>
@@ -2776,6 +2787,13 @@
   <string name="vault_ref_clear">Clear reference</string>
   <string name="vault_ref_hint">Or type $$NAME to use a vault entry (export the vault to restore it on a new device)</string>
   <string name="vault_ref_missing">Reference not found: %1$s (deleted or renamed)</string>
+  <string name="vault_ref_notice_failed">Failed: %1$s</string>
+  <string name="vault_import_reused">Reused existing entry: %1$s</string>
+  <string name="vault_import_reused_updated">Value already present — description updated: %1$s</string>
+  <string name="vault_import_created">Created: %1$s</string>
+  <string name="vault_import_created_suffixed">Name already taken — saved as: %1$s</string>
+  <string name="vault_import_pending_save">not referenced yet — save to apply</string>
+  <string name="vault_ref_edit">Edit credential</string>
   <string name="vault_ref_store">Store in Vault</string>
   <string name="vault_show">Show</string>
   <string name="vault_keyexport_action">Export private key</string>
@@ -3762,6 +3780,7 @@
   <string name="mcp_approval_channel_desc">Approve/deny device tool calls from Backend via local MCP</string>
   <string name="mcp_approval_title">Device tool awaiting approval: %1$s</string>
   <string name="mcp_approval_body">Backend requests to call device tool %1$s.\nArguments: %2$s\n\nIt will run on this device after approval.</string>
+  <string name="mcp_approval_caller">Caller: %1$s</string>
   <string name="web_bridge_start_failed">Web service failed to start: %1$s</string>
   <string name="web_bridge_keyfile_missing">Private key file not found: %1$s (tap \"Generate SSH key\" to fill the path automatically)</string>
   <string name="web_bridge_keyfile_empty">Private key file is empty: %1$s (please regenerate the SSH key)</string>
@@ -4057,7 +4076,7 @@
   <string name="vault_meta_custom_pub_archive">Public key archive</string>
     <string name="vault_type_filter_all">All</string>
     <string name="vault_rename_target_exists">A credential with this name already exists. The target was not overwritten and the source was not deleted.</string>
-    <string name="vault_rename_sync_failed">Reference sync failed. Both the old and the new credential are kept, but some references may be updated only partially. Please review before removing the old credential.%1$s</string>
+    <string name="vault_rename_sync_failed">Reference sync did not finish. Both the old and the new credential are kept because some references may already point to the new name. Check the references, then retry the rename.%1$s</string>
   <string name="setting_page_usage_stats">Usage Statistics</string>
   <string name="setting_page_usage_stats_desc">Usage and cost by provider and model</string>
   <string name="usage_stats_range_today">Today</string>
@@ -4614,6 +4633,7 @@
   <string name="workspace_detail_backend_root_chroot_desc">Requires a rooted device. True root and real mounts for maximum performance, system package installation, and ownership changes; automatically falls back to proot when unauthorized.</string>
   <string name="workspace_detail_backend_disabled_desc">Disables the sandbox shell: workspace commands fail immediately, suitable when only file tools are needed.</string>
   <string name="workspace_tool_preset_not_found">Shell preset \"%1$s\" was not found in %2$s.</string>
+  <string name="workspace_tool_credential_missing">Please open the terminal for this workspace and re-enter the credentials</string>
   <string name="workspace_tool_preset_empty">Shell preset \"%1$s\" is empty. Add a non-empty command for it in %2$s.</string>
   <string name="workspace_tool_preset_file_corrupted">The shell presets file %1$s is damaged and could not be read. Fix its JSON content instead of adding a new preset.</string>
   <string name="workspace_tool_timeout_invalid">Invalid timeout \"%1$s\": timeout must be an integer number of seconds between 1 and %2$s.</string>

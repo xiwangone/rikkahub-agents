@@ -54,6 +54,7 @@ import me.rerere.rikkahub.data.log.KoinAppLogLogger
 import me.rerere.rikkahub.data.sync.PendingDatabaseRestore
 import me.rerere.search.SearchService
 import okhttp3.OkHttpClient
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 
 private const val TAG = "RikkaHubApp"
 
@@ -89,6 +90,7 @@ class RikkaHubApp : Application() {
         // 启动期日志先进有上限的内存 buffer（重要 800 / 详细 2000），
         // FileLogSink.init 之前的不落盘（不引入无界队列，取舍见日志批 1 说明）。
         me.rerere.rikkahub.data.log.AppLog.startIfEnabled(this)
+        me.rerere.rikkahub.ui.pages.extensions.workspace.seedGlobalAgentsTemplateIfNeeded(this)
         me.rerere.rikkahub.utils.AppIconManager.registerLifecycleFlush(this)
         me.rerere.common.android.Logging.startIfEnabled(this)
         installAppLoggerBridge()
@@ -858,12 +860,29 @@ private fun pruneChatDrafts() {
     GlobalContext.get().get<AppScope>().launch(Dispatchers.IO) {
         runCatching {
             val conversationRepo = GlobalContext.get().get<ConversationRepository>()
-            GlobalContext.get().get<ChatDraftStore>().pruneUnsaved { conversationRepo.existsConversationById(it) }
+            // 启动时 restoreDraft 与 prune 并发：正在恢复的那个会话不能被当“未落库”清掉，
+            // 否则输入框里的附件会指向已删文件。
+            val keepId = runCatching {
+                GlobalContext.get().get<android.content.Context>().readStringPreference("lastConversationId")
+            }.getOrNull()
+            val lastConversationId = keepId?.let { runCatching { kotlin.uuid.Uuid.parse(it) }.getOrNull() }
+            GlobalContext.get().get<ChatDraftStore>().pruneUnsaved { id ->
+                isDraftPruneExempt(id, lastConversationId) || conversationRepo.existsConversationById(id)
+            }
         }.onFailure {
             AppLog.e("RikkaHubApp", "pruneChatDrafts failed", it)
         }
     }
 }
+
+/**
+ * 启动清理跳过上次打开的会话：它的草稿正由 ChatVM 恢复进输入框，清掉会连附件一起删。
+ * 其它会话仍按“未落库且超 7 天”清理。
+ */
+internal fun isDraftPruneExempt(
+    conversationId: kotlin.uuid.Uuid,
+    lastConversationId: kotlin.uuid.Uuid?,
+): Boolean = lastConversationId != null && conversationId == lastConversationId
 
 /**
  * SSH 拨号的域名解析复用 App 独立 DNS（HostOverrideDns：tailnet 域名合成 + 独立 DoH/DoT），

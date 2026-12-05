@@ -22,6 +22,8 @@ import me.rerere.rikkahub.data.datastore.SshHostProbeMode
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.SshWorkspaceDraft
+import me.rerere.rikkahub.data.model.SshInlineCredentials
+import me.rerere.rikkahub.data.model.inlineSecretOrNull
 import me.rerere.rikkahub.data.model.SshWorkspaceSettings
 import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.rikkahub.data.vault.CredentialPurpose
@@ -69,10 +71,64 @@ internal fun vaultSessionAuthCheck(): (suspend (String) -> Boolean)? =
 
 /** chroot 开启失败的原因：UI 按此取本地化文案（异常 message 保留英文供日志排障）。 */
 
+/**
+ * 表单里的裸条目名（不带 `$$`）若在凭证库真实存在，按引用处理。
+ *
+ * 不带前缀的内容默认是一次性明文；但库里已有的条目名与明文形态相同，只能靠
+ * 「库里有没有这条」区分——否则习惯直接填 `MY_SSH_PW` 的人会把名字当密码发出去。
+ */
+/**
+ * 裸条目名（不带 `$$`）与库里已有条目同名时改写成 `$$名字`，否则返回 null。
+ *
+ * 不 trim（首尾空格是合法的密码字符）；无前后空格的裸名查不到时再按归一化后的
+ * 名查一次，与解析时的「精确 → 归一」二次查找同口径。
+ */
+internal suspend fun bareVaultNameToRef(input: String, lookup: suspend (String) -> String?): String? {
+    if (input.isEmpty() || input.startsWith(VAULT_REF_PREFIX)) return null
+    lookup(input)?.let { return "$VAULT_REF_PREFIX$it" }
+    if (input == input.trim()) {
+        val normalized = CredentialVaultRepository.normalizeName(input)
+        if (normalized != input) {
+            lookup(normalized)?.let { return "$VAULT_REF_PREFIX$it" }
+        }
+    }
+    return null
+}
+
+private suspend fun WorkspaceRepository.adoptBareCredentialNames(draft: SshWorkspaceDraft): SshWorkspaceDraft {
+    if (draft.authType == SshAuthType.NONE) return draft
+
+    // 查库失败按「不是条目名」处理（原样保留、按一次性明文走），不让一次库读失败把保存拦下；
+    // 引用本身的存在性由后续 verifyCredentials 校验。
+    val lookup: suspend (String) -> String? = { name ->
+        runCatching { vaultRepository.getByName(name)?.name }.getOrNull()
+    }
+    val passwordRef = bareVaultNameToRef(draft.passwordRef, lookup) ?: draft.passwordRef
+    val privateKeyRef = bareVaultNameToRef(draft.privateKeyRef, lookup) ?: draft.privateKeyRef
+    val passphraseRef = bareVaultNameToRef(draft.passphraseRef, lookup) ?: draft.passphraseRef
+    if (passwordRef == draft.passwordRef && privateKeyRef == draft.privateKeyRef &&
+        passphraseRef == draft.passphraseRef
+    ) {
+        return draft
+    }
+    return draft.copy(
+        passwordRef = passwordRef,
+        privateKeyRef = privateKeyRef,
+        passphraseRef = passphraseRef,
+    )
+}
+
     /** 用一条临时连接测试 SSH 配置; [id] 不为空时, 表单里留空的凭证条目沿用该工作区已保存的 */
 internal suspend fun WorkspaceRepository.probeSshImpl(id: String?, draft: SshWorkspaceDraft): SshProbeResult {
         val previous = id?.let { dao.getById(it)?.sshSettings() }
-        val config = withContext(Dispatchers.IO) { toConnectionConfig(draft.toSettings(previous), audit = false) }
+        val effective = adoptBareCredentialNames(draft)
+        val config = withContext(Dispatchers.IO) {
+            toConnectionConfig(
+                effective.toSettings(previous),
+                audit = false,
+                inlineSecret = effective.inlineSecretOrNull(),
+            )
+        }
         // 设置为关闭时不跑探针（hostProbe 保持 null，不写缓存）；其余两档都走显式入口跑一次。
         val includeHostProbe = settingsStore.settingsFlow.value.sshHostProbe != SshHostProbeMode.OFF
         val result = runInterruptible(Dispatchers.IO) { sshPool.probe(config, includeHostProbe) }
@@ -110,7 +166,9 @@ internal suspend fun WorkspaceRepository.saveSshImpl(id: String?, draft: SshWork
         // 测试连接时远程目录可以留空（用登录主目录兜底），落库时不行：
         // 空目录会退化成 "/" 把整台机器的文件系统当工作区
         require(draft.remoteDir.isNotBlank()) { "Remote directory is required" }
-        val settings = draft.toSettings(existing?.sshSettings())
+        val effective = adoptBareCredentialNames(draft)
+        val settings = effective.toSettings(existing?.sshSettings())
+        val inlineSecret = effective.inlineSecretOrNull()
         // 保存前确认引用的凭证条目确实在库且能解密, 免得建好工作区才在首次连接时发现取不到
         verifyCredentials(settings)
         // 跳板机名写错或凭证不可用时也在这里拦下, 否则工作区建好也连不上
@@ -135,12 +193,26 @@ internal suspend fun WorkspaceRepository.saveSshImpl(id: String?, draft: SshWork
             )
         }
         dao.upsert(workspace)
+        // 一次性凭据的明文只进进程内存，随工作区 id 绑定；切换回凭证库引用或删除时清掉旧值
+        if (settings.inlineCredential && inlineSecret != null) {
+            SshInlineCredentials.put(workspace.id, inlineSecret)
+        } else if (!settings.inlineCredential) {
+            // 只在明确切回凭证库引用时清内存；沿用一次性模式但表单留空 = 保留原值
+            SshInlineCredentials.remove(workspace.id)
+        }
         // 配置变了, 池里的旧连接 (含已缓存的远程目录与 shell 探测结果) 立即作废
         sshPool.close(workspace.id)
         return workspace
     }
 
 internal suspend fun WorkspaceRepository.verifyCredentials(settings: SshWorkspaceSettings) = withContext(Dispatchers.IO) {
+        // 一次性凭据不查凭证库：明文在进程内存，是否已填写由表单校验拦；
+        // 这里再去查凭证库会把「不存凭据」重新变成硬依赖。
+        // 但混合模式（私钥走一次性明文、口令走凭证库引用）的口令引用仍要校验。
+        if (settings.inlineCredential) {
+            settings.passphraseRef?.let { requireCredential(it) }
+            return@withContext
+        }
         when (settings.authType) {
             SshAuthType.PASSWORD -> requireCredential(settings.passwordRef)
             SshAuthType.PRIVATE_KEY -> {
@@ -152,32 +224,54 @@ internal suspend fun WorkspaceRepository.verifyCredentials(settings: SshWorkspac
         }
     }
 
-    /** 表单转成持久化配置: 凭据栏留空表示沿用 [previous] 里已存的条目名 */
+    /**
+ * 表单里的凭据是「只用一次」还是「凭证库引用」。
+ *
+ * 填了非 `$$` 的内容 = 一次性明文；填了 `$$NAME` = 引用（显式切回凭证库）；
+ * 留空时沿用上一次的模式——已是一次性的工作区只改目录/端口不应报「缺少凭据」。
+ */
+private fun SshWorkspaceDraft.inlineCredentialOnly(previous: SshWorkspaceSettings?): Boolean {
+    if (inlineSecretOrNull() != null) return true
+    val refSupplied = when (authType) {
+        SshAuthType.PASSWORD -> passwordRef.trim().startsWith(VAULT_REF_PREFIX)
+        SshAuthType.PRIVATE_KEY -> privateKeyRef.trim().startsWith(VAULT_REF_PREFIX)
+        SshAuthType.NONE -> false
+    }
+    return !refSupplied && previous?.inlineCredential == true && previous.authType == authType
+}
+
+/** 表单转成持久化配置: 凭据栏留空表示沿用 [previous] 里已存的条目名 */
 internal fun SshWorkspaceDraft.toSettings(previous: SshWorkspaceSettings?): SshWorkspaceSettings {
         val remoteDir = remoteDir.trim().trimEnd('/').ifEmpty { "/" }
         require(remoteDir.startsWith("/")) { "Remote directory must be an absolute path" }
         require(host.isNotBlank()) { "Host is required" }
         require(username.isNotBlank()) { "Username is required" }
         require(port in 1..65535) { "Invalid port: $port" }
-        val passwordRef = when (authType) {
-            SshAuthType.PASSWORD -> vaultRefInput(passwordRef) { previous?.passwordRef }
-            SshAuthType.PRIVATE_KEY -> null
-            SshAuthType.NONE -> null
+        // 一次性凭据：表单直接填了非 `$$` 的内容 → 明文只进内存，DB 里只留标记；
+        // 留空时看上一次的模式（详见 [inlineCredentialOnly]）。
+        val inline = inlineCredentialOnly(previous)
+        val passwordRef = when {
+            inline -> null
+            authType == SshAuthType.PASSWORD -> vaultRefInput(passwordRef) { previous?.passwordRef }
+            else -> null
         }
-        val privateKeyRef = when (authType) {
-            SshAuthType.PRIVATE_KEY -> vaultRefInput(privateKeyRef) { previous?.privateKeyRef }
-            SshAuthType.PASSWORD -> null
-            SshAuthType.NONE -> null
+        val privateKeyRef = when {
+            inline -> null
+            authType == SshAuthType.PRIVATE_KEY -> vaultRefInput(privateKeyRef) { previous?.privateKeyRef }
+            else -> null
         }
-        val passphraseRef = when (authType) {
-            SshAuthType.PRIVATE_KEY -> vaultRefInput(passphraseRef) { previous?.passphraseRef }
-            SshAuthType.PASSWORD -> null
-            SshAuthType.NONE -> null
+        val passphraseRef = when {
+            // inline 时口令仍可能是 `$$NAME` 引用（私钥明文 + 口令走库）：保留它，不当字面量落内存。
+            // 前缀判定不做 trim，与 inlineSecretOrNull 同一口径（带前导空格的内容按字面量处理）。
+            // 留空时不进这一支，走下面的 vaultRefInput 沿用上次的引用（空输入返回 keep()）。
+            inline && passphraseRef.isNotEmpty() && !passphraseRef.startsWith(VAULT_REF_PREFIX) -> null
+            authType == SshAuthType.PRIVATE_KEY -> vaultRefInput(passphraseRef) { previous?.passphraseRef }
+            else -> null
         }
         // 必填的凭证位空着（新建、或编辑时被清空）= 连不上又不至于建出一个没有凭据的工作区
         when (authType) {
-            SshAuthType.PASSWORD -> require(passwordRef != null) { "Password credential is required" }
-            SshAuthType.PRIVATE_KEY -> require(privateKeyRef != null) { "Private key credential is required" }
+            SshAuthType.PASSWORD -> require(inline || passwordRef != null) { "Password credential is required" }
+            SshAuthType.PRIVATE_KEY -> require(inline || privateKeyRef != null) { "Private key credential is required" }
             // NONE 不需要任何凭证材料，此分支只为穷举。
             SshAuthType.NONE -> Unit
         }
@@ -192,25 +286,38 @@ internal fun SshWorkspaceDraft.toSettings(previous: SshWorkspaceSettings?): SshW
             passwordRef = passwordRef,
             privateKeyRef = privateKeyRef,
             passphraseRef = passphraseRef,
+            inlineCredential = inline,
             jumpHost = jumpHost.trim().ifEmpty { null },
             jumpHostKey = jumpHostKey,
         )
     }
 
     /**
-     * 校验并归一表单里的凭证条目: 填了就必须是凭证库引用 (可省略 `$$` 前缀),
-     * 这里只接受条目名, 明文密码/私钥一律拒绝落库。
+     * 校验并归一表单里的凭证条目。
+     *
+     * 带 `$$` 前缀的按条目名处理；不带前缀的**若与库内条目同名则按引用**
+     * （见 [adoptBareCredentialNames]），否则视为一次性凭据的明文。明文一律拒绝落库。
+     *
+     * 名字本身**不做归一化**：引用要能指向归一化之前入库的历史名（含空格/小写），
+     * 无条件改写成 `A-Z0-9_` 会让这类引用直接失效。名字是否存在由保存时的
+     * [verifyCredentials] 与解析时的「精确 → 归一」二次查找兜住。
      */
 internal fun vaultRefInput(input: String, keep: () -> String?): String? {
         val text = input.trim()
         if (text.isEmpty()) return keep()
-        val ref = if (isVaultReference(text)) text else "$VAULT_REF_PREFIX$text"
-        val name = ref.removePrefix(VAULT_REF_PREFIX)
-        require(CredentialVaultRepository.validateCredentialName(name)) {
-            "Credential name must be uppercase letters, digits and underscores: $name"
+        val name = text.removePrefix(VAULT_REF_PREFIX).trim()
+        require(name.isNotEmpty()) { "Credential name is required" }
+        require(name.length <= MAX_CREDENTIAL_NAME_LENGTH) {
+            "Credential name is too long: ${name.length}"
         }
-        return ref
+        require(name.none { it == '\n' || it == '\r' || it == '\u0000' }) {
+            "Credential name contains control characters"
+        }
+        return "$VAULT_REF_PREFIX$name"
     }
+
+    /** 凭证名长度上限：与归一化实现的截断长度保持一致。 */
+    private const val MAX_CREDENTIAL_NAME_LENGTH = 64
 
     /**
      * 解析凭证条目引用的用途: 只允许 `$$条目名` 形式, 取回明文供建连使用。
@@ -236,7 +343,28 @@ internal suspend fun WorkspaceRepository.requireCredential(ref: String?) {
         }
     }
 
-internal suspend fun WorkspaceRepository.toConnectionConfig(settings: SshWorkspaceSettings, audit: Boolean): SshConnectionConfig {
+/**
+ * 一次性 SSH 凭据不在进程内存里（App 重启后失效）。
+ *
+ * 单独成类是为了让界面按**类型**判断“需要重新输入凭据”，而不是匹配错误文案；
+ * 这与配置错误/网络不可达是不同性质的失败。
+ */
+class SshCredentialUnavailableException :
+    IOException(
+        "SSH credential unavailable: this workspace uses a one-time credential that expires after the app restarts. " +
+            "Ask the user to open this workspace's terminal and enter it again.",
+    )
+
+internal suspend fun WorkspaceRepository.toConnectionConfig(
+        settings: SshWorkspaceSettings,
+        audit: Boolean,
+        inlineSecret: SshInlineCredentials.Secret? = null,
+    ): SshConnectionConfig {
+        // 一次性凭据：不查凭证库，明文由调用方给（探测用表单值、连接用已存内存值）。
+        // 两者都拿不到时直接报错，不留一个“空凭据去连”的路径。
+        if (settings.inlineCredential && inlineSecret?.isEmpty != false) {
+            throw SshCredentialUnavailableException()
+        }
         // 建连时的凭证解析也要过会话授权门（同 requireCredential）。
         val resolver = CredentialResolver(vaultRepository, vaultSessionAuthCheck())
         suspend fun resolve(ref: String?): String? {
@@ -260,9 +388,9 @@ internal suspend fun WorkspaceRepository.toConnectionConfig(settings: SshWorkspa
             port = settings.port,
             username = settings.username,
             authType = settings.authType,
-            password = resolve(settings.passwordRef),
-            privateKey = resolve(settings.privateKeyRef)?.ensureTrailingNewline(),
-            passphrase = resolve(settings.passphraseRef),
+            password = resolve(settings.passwordRef) ?: inlineSecret?.password,
+            privateKey = (resolve(settings.privateKeyRef) ?: inlineSecret?.privateKey)?.ensureTrailingNewline(),
+            passphrase = resolve(settings.passphraseRef) ?: inlineSecret?.passphrase,
             remoteDir = settings.remoteDir,
             hostKey = settings.hostKey,
             platform = resolveSshPlatform(settings.host, settings.port, settings.platform),
@@ -554,6 +682,11 @@ internal var launchHostProbeSupplement: (suspend () -> Unit) -> Unit =
     }
 
 
+/**
+ * 读后端：`backendOf` 在 `runCatching` 之外，**会把 IOException（SSH 凭据不可用、
+ * 配置缺失）抛给调用方** —— 这里不吞异常是因为读取失败的原因要能被上层区分。
+ * 因此界面初始化/自动加载路径上调用必须自己捕获（参见 `readDistroInfo`）。
+ */
 internal suspend fun <T> WorkspaceRepository.readFromBackend(workspace: WorkspaceEntity, block: (WorkspaceBackend) -> T): T {
         // backendOf 是 suspend（可能需要解析 SSH 凭证），必须在协程体内取；
         // 后端方法本身都是阻塞调用，所以 block 不需要 suspend —— runInterruptible 的 lambda 是非 suspend 的。
@@ -573,7 +706,15 @@ internal suspend fun <T> WorkspaceRepository.withBackend(workspace: WorkspaceEnt
 internal suspend fun WorkspaceRepository.backendOf(workspace: WorkspaceEntity): WorkspaceBackend =
         if (workspace.isSsh()) {
             val settings = workspace.sshSettings() ?: error("SSH workspace config is missing: ${workspace.id}")
-            SshWorkspaceBackend(sshPool, workspace.id, toConnectionConfig(settings, audit = true))
+            SshWorkspaceBackend(
+                sshPool,
+                workspace.id,
+                toConnectionConfig(
+                    settings,
+                    audit = true,
+                    inlineSecret = SshInlineCredentials.get(workspace.id),
+                ),
+            )
         } else {
             manager.backend(workspace.root, workspace.shellCompatibilityMode, workspace.extraBindMounts())
         }

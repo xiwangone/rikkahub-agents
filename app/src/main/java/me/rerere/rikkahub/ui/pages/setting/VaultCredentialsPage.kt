@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalResources
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
+import me.rerere.rikkahub.data.vault.resumableRenameTarget
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
@@ -358,13 +359,19 @@ fun VaultCredentialsPage() {
                         if (oldName != null && oldName != name) {
                             // 改名：先建新名（沿用编辑框里的值）→ 同步配置引用 → 再删旧名
                             // （同步引用是必须的：配置里按名字引用，漏掉就会静默失效）
-                            if (repository.getByName(name) != null) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    resources.getString(R.string.vault_rename_target_exists),
-                                    android.widget.Toast.LENGTH_LONG,
-                                ).show()
-                                return@launch
+                            // 目标名已存在：只有是上次“部分同步”留下的同值副本才续做
+                            // （继续同步引用、再删旧名）；值不同则拦下，不能覆盖另一条凭证。
+                            val occupied = repository.getByName(name)
+                            if (occupied != null) {
+                                val source = repository.getByName(oldName)
+                                if (source == null || !resumableRenameTarget(source, occupied)) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        resources.getString(R.string.vault_rename_target_exists),
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
+                                }
                             }
                             repository.save(
                                 name = name,
@@ -384,6 +391,8 @@ fun VaultCredentialsPage() {
                             val syncError = syncResult.exceptionOrNull()
                             if (syncError != null) {
                                 if (syncError is kotlinx.coroutines.CancellationException) throw syncError
+                                // 同步失败时不删新条目：renameEverywhere 可能已经改过一部分引用，
+                                // 删掉新条目会让这些引用悬空。新旧两条都留着，提示用户核对后重试。
                                 android.widget.Toast.makeText(
                                     context,
                                     resources.getString(

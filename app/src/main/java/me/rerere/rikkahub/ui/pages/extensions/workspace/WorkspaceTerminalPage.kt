@@ -73,6 +73,8 @@ import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
+import me.rerere.rikkahub.data.model.SshInlineCredentials
+import me.rerere.workspace.ssh.SshAuthType
 
 @Composable
 fun WorkspaceTerminalPage(id: String) {
@@ -90,9 +92,41 @@ fun WorkspaceTerminalPage(id: String) {
     )
     var pendingCloseTabId by remember(root) { mutableStateOf<Long?>(null) }
     var showBackgroundTasks by remember { mutableStateOf(false) }
+    val needsCredential by vm.needsCredential.collectAsStateWithLifecycle()
+
+    // 终端侧认证失败/凭据缺失：终端里只有一行英文，无法重输 → 直接弹输入框。
+    // 弹过即消费：标记不清就会一直留着，凭据补好重进页面还会再弹一次。
+    // 真又失败（密码错等）会重新写入新时间戳，所以"每次失败弹一次"不丢提醒。
+    LaunchedEffect(terminalState.credentialErrorAt) {
+        if (terminalState.credentialErrorAt != null) {
+            vm.requestCredential()
+            root?.let(sessionManager::acknowledgeCredentialError)
+        }
+    }
 
     LaunchedEffect(state.workspace) {
-        state.workspace?.let { sessionManager.ensureSession(it) }
+        val workspace = state.workspace ?: return@LaunchedEffect
+        // 一次性凭据随进程消失：先让用户输，否则终端只会打一行英文错误
+        if (workspace.sshSettings()?.inlineCredential == true &&
+            SshInlineCredentials.get(workspace.id) == null
+        ) {
+            vm.requestCredential()
+            return@LaunchedEffect
+        }
+        sessionManager.ensureSession(workspace)
+    }
+
+    if (needsCredential) {
+        val authType = state.workspace?.sshSettings()?.authType ?: SshAuthType.PASSWORD
+        WorkspaceCredentialInputDialog(
+            authType = authType,
+            onDismiss = vm::dismissCredentialPrompt,
+            onSubmit = { password, privateKey, passphrase ->
+                vm.submitInlineCredential(authType, password, privateKey, passphrase)
+                // 用 createTab 而不是 ensureSession：失败的旧标签还占着位，ensureSession 不会重建
+                state.workspace?.let { sessionManager.createTab(it) }
+            },
+        )
     }
 
     RikkahubTheme(colorMode = ColorMode.DARK) {

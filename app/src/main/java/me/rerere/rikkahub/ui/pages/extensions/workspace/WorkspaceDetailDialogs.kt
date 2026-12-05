@@ -41,8 +41,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.unit.dp
+import me.rerere.hugeicons.stroke.View
+import me.rerere.hugeicons.stroke.ViewOff
+import me.rerere.workspace.ssh.SshAuthType
 import me.rerere.hugeicons.HugeIcons
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -281,6 +286,81 @@ internal fun TagEditDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
+    )
+}
+
+/**
+ * 一次性凭据重输框。
+ *
+ * 只在“凭据随进程结束失效”时弹出：输入只写进程内存，不落库、不进备份；
+ * 登录方式由工作区配置决定（密码 / 私钥），所以按 authType 分叉而不是让用户选。
+ */
+@Composable
+internal fun WorkspaceCredentialInputDialog(
+    authType: SshAuthType,
+    onDismiss: () -> Unit,
+    onSubmit: (password: String, privateKey: String, passphrase: String) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var privateKey by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    val isKey = authType == SshAuthType.PRIVATE_KEY
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.workspace_credential_prompt_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.workspace_credential_prompt_message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (isKey) {
+                    OutlinedTextField(
+                        value = privateKey,
+                        onValueChange = { privateKey = it },
+                        label = { Text(stringResource(R.string.workspace_credential_prompt_private_key)) },
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = passphrase,
+                        onValueChange = { passphrase = it },
+                        label = { Text(stringResource(R.string.workspace_credential_prompt_passphrase)) },
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(stringResource(R.string.workspace_credential_prompt_password)) },
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                IconButton(onClick = { visible = !visible }) {
+                    Icon(
+                        imageVector = if (visible) HugeIcons.ViewOff else HugeIcons.View,
+                        contentDescription = null,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSubmit(password, privateKey, passphrase) },
+                enabled = if (isKey) privateKey.isNotBlank() else password.isNotBlank(),
+            ) { Text(stringResource(R.string.workspace_credential_prompt_connect)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.vault_cancel)) }
         },
     )
 }

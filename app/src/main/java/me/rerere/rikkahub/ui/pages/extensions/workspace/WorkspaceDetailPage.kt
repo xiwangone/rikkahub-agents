@@ -50,6 +50,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.rikkahub.R
@@ -63,6 +64,7 @@ import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.workspace.WorkspaceFileEntry
+import me.rerere.workspace.ssh.SshAuthType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -100,6 +102,18 @@ fun WorkspaceDetailPage(id: String) {
     val chrootEnabled by vm.chrootEnabled.collectAsStateWithLifecycle()
     val chrootBackendReady = vm.chrootBackendReady
     val stats by vm.stats.collectAsStateWithLifecycle()
+    val needsCredential by vm.needsCredential.collectAsStateWithLifecycle()
+    // 一次性凭据随进程失效：直接请用户重输，不把异常文案塞进文件页
+    if (needsCredential) {
+        val authType = state.workspace?.sshSettings()?.authType ?: SshAuthType.PASSWORD
+        WorkspaceCredentialInputDialog(
+            authType = authType,
+            onDismiss = vm::dismissCredentialPrompt,
+            onSubmit = { password, privateKey, passphrase ->
+                vm.submitInlineCredential(authType, password, privateKey, passphrase)
+            },
+        )
+    }
     val pagerState = rememberPagerState { WorkspaceDetailTab.entries.size }
     var deleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var renameTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
@@ -347,6 +361,15 @@ fun WorkspaceDetailPage(id: String) {
                             HugeIcons.Refresh01,
                             contentDescription = stringResource(R.string.accessibility_refresh_workspace),
                         )
+                    }
+                    // 一次性凭据工作区常驻重输入口：输错密码后不靠报错文案也能重新输入
+                    if (state.workspace?.sshSettings()?.inlineCredential == true) {
+                        IconButton(onClick = vm::requestCredential) {
+                            Icon(
+                                HugeIcons.Key01,
+                                contentDescription = stringResource(R.string.workspace_detail_reenter_credential),
+                            )
+                        }
                     }
                     if (state.workspace?.supportsTerminal() == true) {
                         IconButton(onClick = { navController.navigate(Screen.WorkspaceTerminal(id)) }) {

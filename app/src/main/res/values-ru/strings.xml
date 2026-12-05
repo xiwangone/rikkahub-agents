@@ -1076,6 +1076,7 @@
   <string name="mcp_profile_listen_scope">Область прослушивания (локальный MCP)</string>
   <string name="mcp_auth_token_ref">Имя учётных данных токена доступа</string>
   <string name="mcp_auth_token_ref_desc">Если задано, каждый запрос должен содержать заголовок Authorization: Bearer из этих учётных данных. Управляется в хранилище учётных данных.</string>
+  <string name="mcp_profile_token_required">Для прослушивания в локальной сети или на всех интерфейсах требуется токен доступа: настройте его или вернитесь к локальному интерфейсу.</string>
   <string name="setting_page_web_server_mdns_address">Адрес mDNS</string>
   <string name="setting_page_web_server_password">Пароль доступа</string>
   <string name="setting_page_web_server_password_desc">Пароль для доступа к веб-интерфейсу</string>
@@ -1098,6 +1099,7 @@
   <string name="setting_provider_page_api_base_url">Базовый URL API</string>
   <string name="setting_provider_page_api_base_url_resolved">Фактический адрес: %1$s</string>
   <string name="setting_provider_page_api_base_url_unresolved">Ссылка не разрешена: запись отсутствует или у неё нет поля endpoint</string>
+  <string name="setting_provider_page_api_base_url_save_failed">Не удалось сохранить эндпоинт в хранилище</string>
   <string name="setting_provider_page_api_key">Ключ API</string>
   <string name="setting_provider_page_api_path">Путь API</string>
   <string name="setting_provider_page_avaliable_models">Доступные модели</string>
@@ -1965,6 +1967,7 @@
   <string name="skills_page_search_empty">Нет навыков, соответствующих запросу.</string>
   <string name="workspace_detail_title">Детали рабочего пространства</string>
   <string name="workspace_detail_tab_basic">Основные</string>
+  <string name="workspace_detail_reenter_credential">Повторно ввести учётные данные</string>
   <string name="workspace_detail_tab_files">Файлы</string>
   <string name="workspace_detail_import_file">Импортировать файл</string>
   <string name="workspace_detail_rootfs_install_failed">Сбой установки Rootfs</string>
@@ -2106,10 +2109,18 @@
   <string name="workspace_ssh_password_ref">Запись с паролем</string>
   <string name="workspace_ssh_private_key_ref">Запись с закрытым ключом</string>
   <string name="workspace_ssh_passphrase_ref">Запись с кодовой фразой (необязательно)</string>
-  <string name="workspace_ssh_credential_desc">Сохраняется как имя записи хранилища, открытый текст не сохраняется</string>
+  <string name="workspace_ssh_credential_desc">Укажите имя записи хранилища ($$NAME) или введите значение напрямую — прямой ввод действует только в этом сеансе и не сохраняется</string>
   <string name="workspace_ssh_remote_dir">Удалённый каталог</string>
   <string name="workspace_ssh_remote_dir_desc">Абсолютный путь на сервере; если оставить пустым, будет использован домашний каталог</string>
   <string name="workspace_ssh_host_key_trusted">Доверенный ключ хоста: %1$s %2$s</string>
+  <string name="workspace_credential_prompt_title">Введите учётные данные</string>
+  <string name="workspace_credential_prompt_message">Это рабочее пространство использует одноразовые учётные данные. Они хранятся только в памяти и после перезапуска приложения их нужно ввести заново. В базу данных и резервные копии ничего не записывается.</string>
+  <string name="workspace_credential_prompt_password">Пароль</string>
+  <string name="workspace_credential_prompt_private_key">Закрытый ключ</string>
+  <string name="workspace_credential_prompt_passphrase">Парольная фраза (необязательно)</string>
+  <string name="workspace_credential_prompt_connect">Подключить</string>
+  <string name="workspace_credential_missing_error">Требуется повторный ввод учётных данных — откройте терминал заново</string>
+  <string name="workspace_ssh_host_key_clear">Удалить доверенный ключ хоста</string>
   <string name="workspace_ssh_host_key_missing">Ключ хоста ещё не подтверждён - при первом подключении нужно проверить отпечаток</string>
   <string name="workspace_ssh_host_key_column">Ключ хоста</string>
   <string name="workspace_ssh_test">Проверить подключение</string>
@@ -3081,6 +3092,7 @@
   <string name="mcp_approval_channel_desc">Одобрение или отклонение вызовов инструментов устройства через локальный MCP</string>
   <string name="mcp_approval_title">Ожидает одобрения инструмента устройства: %1$s</string>
   <string name="mcp_approval_body">Бэкенд запрашивает вызов инструмента устройства %1$s.\nПараметры: %2$s\n\nПосле одобрения выполнится на этом устройстве.</string>
+  <string name="mcp_approval_caller">Источник вызова: %1$s</string>
   <string name="web_bridge_start_failed">Не удалось запустить веб-службу: %1$s</string>
   <string name="setting_tts_page_temperature_description">Управляет случайностью речи (0.0–1.0, выше — выразительнее)</string>
   <string name="setting_tts_page_fish_audio_speed_description">Скорость речи (0.5–2.0, 1.0 — норма)</string>
@@ -3234,6 +3246,13 @@
   <string name="vault_ref_clear">Очистить ссылку</string>
   <string name="vault_ref_hint">Или укажите $$ИМЯ для ссылки на запись хранилища (экспорт хранилища позволит восстановить её на новом устройстве)</string>
   <string name="vault_ref_missing">Ссылка не найдена: %1$s (удалена или переименована)</string>
+  <string name="vault_ref_notice_failed">Ошибка: %1$s</string>
+  <string name="vault_import_reused">Такое значение уже есть: %1$s</string>
+  <string name="vault_import_reused_updated">Такое значение уже есть — описание обновлено: %1$s</string>
+  <string name="vault_import_created">Создано: %1$s</string>
+  <string name="vault_import_created_suffixed">Имя занято — сохранено как: %1$s</string>
+  <string name="vault_import_pending_save">ещё не используется — сохраните, чтобы применить</string>
+  <string name="vault_ref_edit">Изменить учётные данные</string>
   <string name="vault_ref_store">Сохранить в Vault</string>
   <string name="vault_show">Показать</string>
   <string name="vault_keyexport_action">Экспорт закрытого ключа</string>
@@ -3981,7 +4000,7 @@
   <string name="accessibility_export_theme">Экспортировать тему</string>
   <string name="diff_view_render_capped">… ещё %1$d строк (содержимое слишком длинное для разворачивания)</string>
   <string name="tool_ui_edit_memory">Редактировать память</string>
-  <string name="vault_rename_sync_failed">Не удалось синхронизировать ссылки. И старые, и новые учётные данные сохранены, но некоторые ссылки могут быть обновлены лишь частично. Пожалуйста, проверьте перед удалением старых учётных данных.%1$s</string>
+  <string name="vault_rename_sync_failed">Синхронизация ссылок не завершилась. Сохранены обе записи — старая и новая, — так как часть ссылок могла уже указывать на новое имя. Проверьте ссылки и повторите переименование.%1$s</string>
   <string name="vault_rename_target_exists">Учётные данные с таким именем уже существуют. Целевые данные не были перезаписаны, а исходные не были удалены.</string>
   <string name="tool_status_needs_approval">Требуется подтверждение</string>
   <string name="tool_status_interrupted">Прервано</string>
@@ -4610,6 +4629,7 @@
   <string name="workspace_tool_preset_empty">Shell-предустановка «%1$s» пуста. Добавьте для неё непустую команду в %2$s.</string>
   <string name="workspace_tool_preset_file_corrupted">Файл Shell-предустановок %1$s повреждён и не может быть прочитан. Исправьте его содержимое JSON, а не добавляйте новую предустановку.</string>
   <string name="workspace_tool_preset_not_found">Shell-предустановка «%1$s» не найдена в %2$s.</string>
+  <string name="workspace_tool_credential_missing">Откройте терминал этой рабочей области и введите учётные данные повторно</string>
   <string name="workspace_tool_timeout_invalid">Неверный тайм-аут «%1$s»: тайм-аут должен быть целым числом секунд от 1 до %2$s.</string>
   <string name="workspace_ssh_jump_host">Промежуточный хост</string>
   <string name="workspace_ssh_jump_host_desc">Имя сохранённого SSH-хоста, через который подключаться сначала (ProxyJump). Оставьте пустым для прямого подключения.</string>

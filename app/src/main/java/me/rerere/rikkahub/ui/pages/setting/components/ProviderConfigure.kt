@@ -12,6 +12,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dokar.sonner.ToastType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import me.rerere.ai.provider.OpenRouterRouting
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -30,17 +33,22 @@ import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.rikkahub.data.datastore.ProviderDescriptors
+import me.rerere.rikkahub.data.vault.CredentialMeta
 import me.rerere.rikkahub.data.vault.CredentialType
+import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.components.vault.BaseUrlRefState
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.baseUrlRefState
 import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.LocalToaster
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.koin.compose.koinInject
 
 @Composable
 fun ProviderConfigure(
@@ -370,6 +378,17 @@ private fun String.normalizePath(): String {
  */
 internal fun String.isValidBaseUrl(): Boolean = startsWith("\$\$") || this.toHttpUrlOrNull() != null
 
+/**
+ * 端点写回凭证库的守门条件：空值、未改动、非法地址一律不写。
+ *
+ * 端点只存在凭证库里，写成非法值之后没有第二份可回滚，所以宁可跳过这次写回、
+ * 让输入框继续标红，等改成合法地址再写。
+ */
+internal fun shouldWriteBackEndpoint(draft: String, original: String): Boolean {
+    val next = draft.trim()
+    return next.isNotEmpty() && next != original && next.isValidBaseUrl()
+}
+
 private const val OPENAI_OFFICIAL_HOST = "api.openai.com"
 private const val GOOGLE_OFFICIAL_HOST = "generativelanguage.googleapis.com"
 private const val CLAUDE_OFFICIAL_HOST = "api.anthropic.com"
@@ -419,6 +438,13 @@ private fun ProviderConfigureOpenAI(
                 onValueChange = { onEdit(provider.copy(apiKey = it.trim())) },
                 label = stringResource(R.string.setting_provider_page_api_key),
                 nameHint = provider.name,
+                // 描述带上来源：提供商名 + 端点（有值时）。库里只看得到描述，
+                // 多条都写“API 密钥”时无法分辨是哪家、连的是哪个地址。
+                description = listOfNotNull(
+                    provider.name.takeIf { it.isNotBlank() },
+                    stringResource(R.string.setting_provider_page_api_key),
+                    provider.baseUrl.takeIf { it.isNotBlank() },
+                ).joinToString(" · "),
                 groupHint = "AI",
                 importType = CredentialType.API_KEY,
                 // 自定义端点才入库：默认地址不需要存引用（重置后就是它）
@@ -433,12 +459,60 @@ private fun ProviderConfigureOpenAI(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
         ) {
+            // 端点入库后配置里存的是 `$$名字.endpoint`：主字段显示真实地址且可编辑，
+            // 引用名放到下面作存储位置；编辑结果写回该凭证的 endpoint 元数据，
+            // key 与端点仍成对存放（换 key / 恢复备份时一起走）。
+            val baseUrlRef = baseUrlRefState(provider.baseUrl)
+            val baseUrlRefName = when (baseUrlRef) {
+                null -> null
+                else -> provider.baseUrl.removePrefix("\$\$").removeSuffix(".endpoint")
+            }
+            val resolvedUrl = (baseUrlRef as? BaseUrlRefState.Resolved)?.url
+            var baseUrlDraft by remember(provider.baseUrl) {
+                mutableStateOf(resolvedUrl ?: provider.baseUrl)
+            }
+            val vaultRepository: CredentialVaultRepository = koinInject()
+            val baseUrlSaveFailedMsg = stringResource(R.string.setting_provider_page_api_base_url_save_failed)
+            LaunchedEffect(baseUrlDraft, baseUrlRefName) {
+                val name = baseUrlRefName ?: return@LaunchedEffect
+                val original = resolvedUrl ?: return@LaunchedEffect
+                if (!shouldWriteBackEndpoint(baseUrlDraft, original)) return@LaunchedEffect
+                val next = baseUrlDraft.trim()
+                delay(600)
+                runCatching {
+                    val entry = vaultRepository.getByName(name) ?: return@runCatching
+                    val meta = CredentialMeta.decode(entry.metaJson) + ("endpoint" to next)
+                    vaultRepository.save(
+                        name = name,
+                        value = "",
+                        description = entry.description,
+                        group = entry.grp,
+                        publicKey = entry.publicKey,
+                        type = entry.type,
+                        metaJson = CredentialMeta.encode(meta),
+                    )
+                }.onFailure { e ->
+                    // 写回失败必须可见：否则用户以为改了地址，实际库里还是旧的
+                    if (e is CancellationException) throw e
+                    toaster.show(message = baseUrlSaveFailedMsg, type = ToastType.Error)
+                }
+            }
             SettingTextField(
-                value = provider.baseUrl,
-                onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
+                value = baseUrlDraft,
+                onValueChange = { input ->
+                    baseUrlDraft = input
+                    // 非引用态、或引用已失效（解析不到）时直接写配置，避免改动被悄悄丢掉
+                    if (baseUrlRefName == null || baseUrlRef is BaseUrlRefState.Unresolved) {
+                        onEdit(provider.copy(baseUrl = input.trim()))
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
-                isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
-                supportingText = baseUrlRefSupportingText(provider.baseUrl),
+                isError = baseUrlDraft.isNotBlank() && !baseUrlDraft.isValidBaseUrl(),
+                supportingText = if (baseUrlRefName != null) {
+                    { Text("\$\$$baseUrlRefName.endpoint") }
+                } else {
+                    baseUrlRefSupportingText(provider.baseUrl)
+                },
                 trailingIcon =
                     resetBaseUrlButton(provider) {
                         onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))

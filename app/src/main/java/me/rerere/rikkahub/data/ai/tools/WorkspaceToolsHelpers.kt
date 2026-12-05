@@ -73,6 +73,7 @@ private val WORKSPACE_TOOL_MESSAGE_FALLBACKS: Map<Int, String> = mapOf(
     R.string.workspace_tool_preset_empty to "Shell preset \"%1\$s\" is empty. Add a non-empty command for it in %2\$s.",
     R.string.workspace_tool_preset_file_corrupted to "The shell presets file %1\$s is damaged and could not be read. Fix its JSON content instead of adding a new preset.",
     R.string.workspace_tool_timeout_invalid to "Invalid timeout \"%1\$s\": timeout must be an integer number of seconds between 1 and %2\$s.",
+    R.string.workspace_tool_credential_missing to "Please open the terminal for this workspace and re-enter the credentials.",
 )
 
 /** Resolve a workspace tool message from string resources, with an English fallback. */

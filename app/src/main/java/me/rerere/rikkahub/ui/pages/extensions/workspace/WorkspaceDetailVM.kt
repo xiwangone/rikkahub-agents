@@ -12,8 +12,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.model.SshInlineCredentials
 import me.rerere.rikkahub.data.model.WorkspaceStorageMount
 import me.rerere.rikkahub.data.repository.SettingsError
+import me.rerere.rikkahub.data.repository.SshCredentialUnavailableException
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstallStage
@@ -24,6 +26,7 @@ import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceShellBackend
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.workspace.WorkspaceStats
+import me.rerere.workspace.ssh.SshAuthType
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -50,6 +53,10 @@ class WorkspaceDetailVM(
 ) : ViewModel() {
     private val _state = MutableStateFlow(WorkspaceDetailState())
     val state = _state.asStateFlow()
+
+    /** 一次性凭据在进程重启后失效：置真时弹输入框，而不是把异常文案塞进文件页。 */
+    private val _needsCredential = MutableStateFlow(false)
+    val needsCredential = _needsCredential.asStateFlow()
 
     private val _terminalState = MutableStateFlow(WorkspaceTerminalState())
     val terminalState = _terminalState.asStateFlow()
@@ -266,6 +273,38 @@ class WorkspaceDetailVM(
         repository.refreshWorkspaceStats(id)
     }
 
+    fun dismissCredentialPrompt() {
+        _needsCredential.value = false
+    }
+
+    /** 请求用户重输一次性凭据（终端等入口在出发前主动调）。 */
+    fun requestCredential() {
+        _needsCredential.value = true
+    }
+
+    /**
+     * 一次性凭据重输：写内存是**同步**的（提交后立即可用），加载在后台重试。
+     * 不同入口（详情页/终端页）的 authType 由调用方给，避免再次读库。
+     */
+    fun submitInlineCredential(
+        authType: SshAuthType,
+        password: String,
+        privateKey: String,
+        passphrase: String,
+    ) {
+        val secret = when (authType) {
+            SshAuthType.PASSWORD -> SshInlineCredentials.Secret(password = password)
+            SshAuthType.PRIVATE_KEY -> SshInlineCredentials.Secret(
+                privateKey = privateKey.trim(),
+                passphrase = passphrase.trim().ifEmpty { null },
+            )
+            SshAuthType.NONE -> return
+        }
+        SshInlineCredentials.put(id, secret)
+        _needsCredential.value = false
+        viewModelScope.launch { refresh() }
+    }
+
     fun refresh() {
         viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
@@ -286,14 +325,27 @@ class WorkspaceDetailVM(
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                _state.update {
-                    it.copy(
-                        entries = emptyList(),
-                        truncated = false,
-                        totalCount = 0,
-                        loading = false,
-                        error = error.message ?: context.getString(me.rerere.rikkahub.R.string.workspace_err_load),
-                    )
+                val inlineCredential = state.value.workspace?.sshSettings()?.inlineCredential == true
+                // 一次性凭据失效、或一次性凭据模式下认证失败（密码输错）→ 重新弹框让用户重输。
+                // 只对一次性凭据生效：凭证库引用失败重输密码没用。
+                if (error is SshCredentialUnavailableException ||
+                    shouldRepromptInlineCredential(error, inlineCredential)
+                ) {
+                    // 一次性凭据随进程结束失效：请教用户重输，不当成文件加载失败
+                    _state.update {
+                        it.copy(entries = emptyList(), truncated = false, totalCount = 0, loading = false)
+                    }
+                    _needsCredential.value = true
+                } else {
+                    _state.update {
+                        it.copy(
+                            entries = emptyList(),
+                            truncated = false,
+                            totalCount = 0,
+                            loading = false,
+                            error = error.message ?: context.getString(me.rerere.rikkahub.R.string.workspace_err_load),
+                        )
+                    }
                 }
             }
         }
@@ -1009,6 +1061,15 @@ class WorkspaceDetailVM(
             _state.update { it.copy(distro = distro) }
         }
     }
+}
+
+/** 一次性凭据工作区里“认证失败”才重新弹框；其它错误（网络/主机不可达）不弹。 */
+internal fun shouldRepromptInlineCredential(error: Throwable, inlineCredential: Boolean): Boolean {
+    if (!inlineCredential) return false
+    // 服务端可能报 "auth fail" / "authentication failed" / "Too many authentication failures"，
+    // 统一按片段包含判（不要写死单一种写法）
+    val message = error.message?.lowercase().orEmpty()
+    return "auth fail" in message || "authentication fail" in message
 }
 
 data class WorkspaceDetailState(

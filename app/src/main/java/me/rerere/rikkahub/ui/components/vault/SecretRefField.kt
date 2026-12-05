@@ -31,6 +31,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Key01
+import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
@@ -42,6 +43,8 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
 import me.rerere.rikkahub.ui.components.setting.bringIntoViewOnFocus
+import me.rerere.rikkahub.ui.pages.setting.CredentialEditorDialog
+import me.rerere.rikkahub.ui.pages.setting.EditorMode
 import org.koin.compose.koinInject
 
 /** 引用前缀：与运行时解析层（provider 密钥解析）保持一致。 */
@@ -99,6 +102,16 @@ fun SecretRefField(
      */
     onEndpointStored: ((apiKeyRef: String, endpointRef: String) -> Unit)? = null,
 ) {
+    // 导入结果提示模板：在组合期取好（本地化），回调里只做格式化 ——
+    // 回调不在组合上下文，不能直接调 stringResource。
+    val reusedTpl = stringResource(R.string.vault_import_reused)
+    val reusedUpdatedTpl = stringResource(R.string.vault_import_reused_updated)
+    val createdTpl = stringResource(R.string.vault_import_created)
+    val createdSuffixedTpl = stringResource(R.string.vault_import_created_suffixed)
+    val targetExistsTpl = stringResource(R.string.vault_rename_target_exists)
+    val noticeFailedTpl = stringResource(R.string.vault_ref_notice_failed)
+    // 入库只写凭证库，配置里的引用要等页面保存才落库；这半句把“尚未引用”说清楚。
+    val pendingSaveTpl = stringResource(R.string.vault_import_pending_save)
     val repository: CredentialVaultRepository = koinInject()
     val settingsStore: SettingsStore = koinInject()
     val sshHostRepository: SshHostRepository = koinInject()
@@ -110,6 +123,73 @@ fun SecretRefField(
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(false) }
+    // 引用态可直接打开凭证编辑弹窗：改描述/元数据/分组，值不动（不会误清空已生效的引用）。
+    var editingEntry by remember { mutableStateOf<VaultCredentialEntity?>(null) }
+
+    editingEntry?.let { entry ->
+        CredentialEditorDialog(
+            mode = EditorMode.Edit(entry),
+            existingGroups = (entries.map { it.grp } + "Other").distinct().sorted(),
+            onDismiss = { editingEntry = null },
+            onSave = { oldName, newName, newValue, newDescription, newGroup, newPublicKey, newType, newMeta ->
+                scope.launch {
+                    var failure: String? = null
+                    var createdNew = false
+                    var syncDone = false
+                    runCatching {
+                        // 改名要先建新名、同步其余配置里的旧引用，再删旧名；否则引用会静默失效
+                        if (oldName != null && oldName != newName) {
+                            if (repository.getByName(newName) != null) {
+                                failure = targetExistsTpl
+                                return@runCatching
+                            }
+                            repository.save(
+                                name = newName,
+                                value = newValue,
+                                description = newDescription,
+                                group = newGroup,
+                                publicKey = newPublicKey,
+                                type = newType,
+                                metaJson = newMeta,
+                            )
+                            createdNew = true
+                            VaultReferenceSync.renameEverywhere(
+                                settingsStore,
+                                sshHostRepository,
+                                telegramBotPreferences,
+                                oldName,
+                                newName,
+                            )
+                            syncDone = true
+                            repository.getByName(oldName)?.let { repository.delete(it) }
+                            onValueChange(REF_PREFIX + newName)
+                        } else {
+                            repository.save(
+                                name = newName,
+                                value = newValue,
+                                description = newDescription,
+                                group = newGroup,
+                                publicKey = newPublicKey,
+                                type = newType,
+                                metaJson = newMeta,
+                            )
+                        }
+                    }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        failure = e.message ?: ""
+                    }
+                    // 改名失败时回滚：删掉刚建的新条目，不留重复条目；源凭证一直保留。
+                    // 只有同步失败才回滚：同步成功后删旧条目失败时引用已指向新名，再删新条目反而悬空。
+                    if (failure != null && createdNew && !syncDone) {
+                        runCatching { repository.getByName(newName)?.let { repository.delete(it) } }
+                    }
+                    notice = if (failure == null) "✅ $newName" else noticeFailedTpl.format(failure)
+                    entries = runCatching { repository.getAll() }.getOrDefault(entries)
+                    editingEntry = null
+                }
+            },
+        )
+    }
 
     LaunchedEffect(showPicker) {
         entries = runCatching { repository.getAll() }.getOrDefault(entries)
@@ -152,6 +232,13 @@ fun SecretRefField(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                IconButton(onClick = {
+                    scope.launch {
+                        editingEntry = runCatching { repository.getByName(refName) }.getOrNull()
+                    }
+                }) {
+                    Icon(HugeIcons.PencilEdit01, contentDescription = stringResource(R.string.vault_ref_edit))
                 }
                 IconButton(onClick = { showPicker = true }) {
                     Icon(HugeIcons.Key01, contentDescription = stringResource(R.string.vault_ref_replace))
@@ -263,10 +350,13 @@ fun SecretRefField(
                                         }
                                     }
                                     notice = when {
-                                        syncFailed != null -> "❌ $syncFailed"
-                                        r.renamedFrom != null -> "♻ ${r.renamedFrom} → ${r.name}"
-                                        r.reusedExisting -> "♻ ${r.name}"
-                                        else -> "✅ ${r.name}"
+                                        syncFailed != null -> noticeFailedTpl.format(syncFailed)
+                                        r.renamedFrom != null -> "♻ ${r.renamedFrom} → ${r.name} · $pendingSaveTpl"
+                                        r.reusedExisting && r.descriptionUpdated ->
+                                            "${reusedUpdatedTpl.format(r.name)} · $pendingSaveTpl"
+                                        r.reusedExisting -> "${reusedTpl.format(r.name)} · $pendingSaveTpl"
+                                        r.nameSuffixed -> "${createdSuffixedTpl.format(r.name)} · $pendingSaveTpl"
+                                        else -> "${createdTpl.format(r.name)} · $pendingSaveTpl"
                                     }
                                     if (r.endpointStored) {
                                         onEndpointStored?.invoke(
@@ -277,7 +367,7 @@ fun SecretRefField(
                                     entries = runCatching { repository.getAll() }.getOrDefault(entries)
                                 }.onFailure { e ->
                                     if (e is CancellationException) throw e
-                                    notice = "❌ ${e.message ?: ""}"
+                                    notice = noticeFailedTpl.format(e.message ?: "")
                                 }
                                 busy = false
                             }

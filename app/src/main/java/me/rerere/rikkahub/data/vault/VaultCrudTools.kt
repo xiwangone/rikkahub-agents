@@ -23,6 +23,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/** 批量改名失败时是否属于“部分同步”：新条目已建、源条目还在才可能是同步中途失败；源条目已不在时删新条目会把凭证整个丢掉，宁可保留待人工核查。 */
+internal fun shouldRollbackRename(targetCreated: Boolean, sourceRemains: Boolean, targetRemains: Boolean): Boolean =
+    targetCreated && sourceRemains && targetRemains
+
 /** 更新凭证条目的元数据（名称/描述/分组），值不可被 AI 修改。改名=复制 value 密文到新名后删旧条目。 */
 @Suppress("LongMethod", "CyclomaticComplexMethod", "TooGenericExceptionCaught") // Schema保持集中；跨DataStore/Room的失败边界保留源凭证并显式重抛取消。
 fun vaultCredentialUpdateTool(
@@ -139,7 +143,7 @@ fun vaultCredentialUpdateTool(
                         )
                         var syncedRefs = 0
                         if (targetName != name) {
-                            // 保留源凭证直到 DataStore 与所有 SSH 主机引用同步成功。
+                            // 改名失败时先不删新条目：renameEverywhere 可能已经改过一部分引用（见下方 catch）
                             syncedRefs =
                                 try {
                                     VaultReferenceSync.renameEverywhere(
@@ -152,9 +156,14 @@ fun vaultCredentialUpdateTool(
                                 } catch (error: kotlinx.coroutines.CancellationException) {
                                     throw error
                                 } catch (error: Exception) {
+                                    // 改名不是原子操作：renameEverywhere 先写 settings、再逐台改主机、最后改工作区，
+                                    // 中途失败时 settings 里已经指向新名。此时删新条目会让这些引用悬空，
+                                    // 所以保留两条、如实报“部分同步”（与批量路径同口径）。
                                     return@Tool listOf(
                                         UIMessagePart.Text(
-                                            "⚠️ Reference sync failed; source credential \"$name\" is kept, and target \"$targetName\" was already created, so references may be partially updated. Please verify the references before merging or cleaning up. Reason: ${error.message ?: error::class.simpleName}",
+                                            "⚠️ Reference sync partially failed; both \"$name\" and \"$targetName\" are kept. " +
+                                                "Some references may still point to the new name — retry the rename or check them manually. " +
+                                                "Reason: ${error.message ?: error::class.simpleName}",
                                         ),
                                     )
                                 }
@@ -196,8 +205,8 @@ fun vaultCredentialBulkUpdateTool(
     description =
         "Batch-update metadata (group / description / new_name / type) for MULTIPLE credentials in ONE call. " +
             "Same semantics as vault_credential_update, applied to every item of `updates`. " +
-            "All items are validated before any write. The secret VALUE is never returned; a rename keeps the old entry until reference synchronization succeeds. " +
-            "Returns a per-item result summary; if sync fails, both names are retained and the item is reported incomplete. " +
+            "All items are validated before any write. The secret VALUE is never returned; a rename keeps the old entry until reference synchronization succeeds, and if sync fails both names are kept so already-renamed references never dangle — verify the references before retrying. " +
+            "Returns a per-item result summary; if sync fails, the item is reported incomplete. " +
             "Use this instead of calling vault_credential_update N times (e.g. re-grouping 30 entries).",
     parameters = {
         InputSchema.Obj(
@@ -329,8 +338,13 @@ fun vaultCredentialBulkUpdateTool(
                         val targetLookup = runCatching { repository.getByName(targetName) }
                         if (targetLookup.isFailure) {
                             preflightErrors += "Item ${index + 1}: cannot check whether the target name is available: $targetName"
-                        } else if (targetLookup.getOrNull() != null) {
-                            preflightErrors += "Item ${index + 1}: target name already exists: $targetName"
+                        } else {
+                            // 上次改名“部分同步”留下的同值副本可续做；值不同一律拦，
+                            // 否则下面 save 到同名会覆盖另一条无关凭证。
+                            val occupied = targetLookup.getOrNull()
+                            if (occupied != null && !resumableRenameTarget(existing, occupied)) {
+                                preflightErrors += "Item ${index + 1}: target name already exists with different content: $targetName"
+                            }
                         }
                     }
 
@@ -394,6 +408,7 @@ fun vaultCredentialBulkUpdateTool(
                             continue
                         }
                         var targetCreated = false
+                        var syncDone = false
                         try {
                             val current = repository.getByName(update.name)
                             if (current == null || current.updatedAt != update.expectedUpdatedAt) {
@@ -401,10 +416,15 @@ fun vaultCredentialBulkUpdateTool(
                                 lines += "❌ ${update.name} changed after the pre-check, please re-read and retry"
                                 continue
                             }
-                            if (update.targetName != update.name && repository.getByName(update.targetName) != null) {
-                                failed++
-                                lines += "❌ ${update.name} → ${update.targetName}: the target name was taken just before execution"
-                                continue
+                            if (update.targetName != update.name) {
+                                // 同值副本（上次部分同步留下的）可续做：insertNew 是 insert-only，
+                                // 目标已存在时不会覆盖；值不同才拦，避免占位的另一条凭证被当成目标。
+                                val occupied = repository.getByName(update.targetName)
+                                if (occupied != null && !resumableRenameTarget(current, occupied)) {
+                                    failed++
+                                    lines += "❌ ${update.name} → ${update.targetName}: the target name is already used by a different credential"
+                                    continue
+                                }
                             }
                             if (update.targetName != update.name) {
                                 repository.insertNew(
@@ -418,7 +438,8 @@ fun vaultCredentialBulkUpdateTool(
                                     createdAt = current.createdAt,
                                 )
                                 targetCreated = true
-                                // 保留源凭证，直到所有引用同步成功；失败/进程中断时至少旧、新引用均仍可解析。
+                                // 同步失败时不删刚建的新条目：renameEverywhere 可能已改过一部分引用，
+                                // 删掉新条目会让这些引用悬空；两条都留着，由下面 catch 按“部分同步”上报。
                                 VaultReferenceSync.renameEverywhere(
                                     settingsStore = settingsStore,
                                     sshHostRepository = sshHostRepository,
@@ -426,6 +447,7 @@ fun vaultCredentialBulkUpdateTool(
                                     oldName = update.name,
                                     newName = update.targetName,
                                 )
+                                syncDone = true
                                 repository.delete(current)
                                 repository.logAccess(update.name, "ai-tool", "bulk_rename_from")
                                 repository.logAccess(update.targetName, "ai-tool", "bulk_rename_to")
@@ -449,8 +471,14 @@ fun vaultCredentialBulkUpdateTool(
                             failed++
                             val sourceRemains = runCatching { repository.getByName(update.name) }.getOrNull() != null
                             val targetRemains = runCatching { repository.getByName(update.targetName) }.getOrNull() != null
-                            lines += if (targetCreated && sourceRemains && targetRemains) {
-                                "⚠️ ${update.name} → ${update.targetName} not completed: both old and new entries are kept and references may be partially synced; verify the references first, then manually clean up the old entry once they match."
+                            // 同步失败时不能删新条目：renameEverywhere 先写 settings、再逐台改主机、
+                            // 最后改工作区，中途失败时部分引用已指向新名（与单条路径同口径），
+                            // 删掉新条目会让这些引用悬空。两条都留着，如实报“部分同步”。
+                            // 同步成功后删旧条目失败属于另一种情况（引用已全指向新名），走下面的分支。
+                            val partialSync =
+                                !syncDone && shouldRollbackRename(targetCreated, sourceRemains, targetRemains)
+                            lines += if (partialSync) {
+                                "⚠️ ${update.name} → ${update.targetName} not completed: both entries are kept because reference sync may have partially succeeded; verify the references, then retry the rename."
                             } else if (targetCreated && targetRemains) {
                                 "⚠️ ${update.name} → ${update.targetName}: the target entry exists and the source entry state needs verification; check the references and the Vault before proceeding."
                             } else {

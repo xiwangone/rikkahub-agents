@@ -22,6 +22,13 @@ private val absentInstructionsNotified: MutableSet<String> =
     Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
 /**
+ * 「工作区级与全局 AGENTS.md 同时存在」的去重（每进程一次）。
+ * 两份都注入时先后顺序决定冲突裁决，值得让人看到而不是靠猜。
+ */
+private val bothPresentNotified: MutableSet<String> =
+    Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+/**
  * Workspace 系统提示注入转换器
  *
  * 根据 workspace 状态向系统提示注入不同内容, 让模型"认知"到 workspace 并能在需要时指导用户:
@@ -164,11 +171,13 @@ class WorkspaceReminderTransformer(
             seenContents.add(content)
         }
         if (instructions.isEmpty()) return ""
+        val orderNote = instructionOrderNote(instructions, appSide?.first, workspaceId)
         return buildString {
             appendLine()
             appendLine()
             appendLine("<workspace_instructions>")
             appendLine("Follow the AGENTS.md instructions below.")
+            if (orderNote.isNotEmpty()) appendLine(orderNote)
             instructions.forEach { (path, content) ->
                 appendLine()
                 appendLine("AGENTS.md source: $path")
@@ -181,6 +190,35 @@ class WorkspaceReminderTransformer(
     private companion object {
         const val MAX_AGENTS_BYTES = 64L * 1024
         const val AGENTS_FILE_NAME = "AGENTS.md"
+    }
+
+    /**
+     * 多份指令文件共存时的先后说明。
+     *
+     * 为什么需要：两份同时注入且写法不同时，模型会同时收到矛盾指令。显式告知“靠前的更具体、
+     * 冲突时以它为准”，比让模型自己猜靠谱；同时每进程记一次日志，让“两份都在”这件事可见。
+     */
+    private fun instructionOrderNote(
+        instructions: List<Pair<String, String>>,
+        appSidePath: String?,
+        workspaceId: String,
+    ): String {
+        if (appSidePath != null) {
+            val workspacePaths = instructions.map { it.first }.filterNot { it == appSidePath }
+            if (workspacePaths.isNotEmpty() && bothPresentNotified.add(workspaceId)) {
+                AppLog.i(
+                    "WorkspaceReminder",
+                    "both workspace and global AGENTS.md present: $workspacePaths + $appSidePath",
+                )
+            }
+        }
+        return if (instructions.size > 1) {
+            "Multiple instruction files below: when they conflict, prefer the most specific one " +
+                "(working directory > workspace directory > workspace home); the application-level file " +
+                "applies to every workspace."
+        } else {
+            ""
+        }
     }
 }
 

@@ -21,8 +21,9 @@ import me.rerere.workspace.ssh.SshUnknownHostKeyException
 /**
  * 新建 / 编辑 SSH 工作区。
  *
- * 凭证栏一律是**凭证库条目引用**（`$$NAME`）：页面只搬条目名，明文在连接测试与保存的瞬间
- * 由 Repository 现取现用，不进数据库、不进日志、也不回显到界面。
+ * 凭证栏填凭证库条目引用（`$$NAME`，或与库里已有条目同名的裸名）或一次性明文：
+ * 引用只搬条目名，明文在连接测试与保存的瞬间由 Repository 现取现用，不进数据库、
+ * 不进日志、也不回显到界面。
  */
 @Suppress("TooGenericExceptionCaught")
 // 测试连接要覆盖所有失败形态（网络 / JSch / 认证 / 超时）并统一转成界面提示。
@@ -83,6 +84,10 @@ class WorkspaceSshEditorVM(
         val saveError: String? = null,
         val pendingHostKey: PendingHostKey? = null,
         val saved: Boolean = false,
+        /** 编辑前该工作区是否用一次性凭据（留空沿用时不要求重填，见 [isInlineCredentialKept]）。 */
+        val previousInlineCredential: Boolean = false,
+        /** 编辑前该工作区的认证方式（留空沿用只认同一种认证方式）。 */
+        val previousAuthType: SshAuthType? = null,
     )
 
     private val _state = MutableStateFlow(State())
@@ -120,6 +125,8 @@ class WorkspaceSshEditorVM(
                 it.copy(
                     draft = draft,
                     portInput = draft.port.toString(),
+                    previousInlineCredential = settings?.inlineCredential == true,
+                    previousAuthType = settings?.authType,
                     knownNames = repository.getAll()
                         .filter { entity -> entity.id != id }
                         .map { entity -> entity.name.trim() }
@@ -139,6 +146,9 @@ class WorkspaceSshEditorVM(
     fun setName(value: String) = updateDraft { it.copy(name = value) }
 
     fun setUsername(value: String) = updateDropProbe { it.copy(username = value) }
+
+    /** 清除已信任的主机密钥：下次探测重新弹确认框（换机/重装后常用）。 */
+    fun clearHostKey() = updateDropProbe { it.copy(hostKey = null) }
 
     fun setHost(value: String) = updateDropProbe {
         // 主机名改回已信任过的值时恢复密钥；换到新主机则清空，重新确认。
@@ -186,17 +196,18 @@ class WorkspaceSshEditorVM(
         if (draft.username.isBlank()) blockers += SubmitBlocker.USERNAME_BLANK
         if (state.portInput.toIntOrNull()?.let { it in 1..65535 } != true) blockers += SubmitBlocker.PORT_INVALID
         val credentialOk = when (draft.authType) {
-            SshAuthType.PASSWORD -> draft.passwordRef.isNotBlank()
-            SshAuthType.PRIVATE_KEY -> draft.privateKeyRef.isNotBlank()
+            // 编辑已有的一次性工作区时凭据栏留空不算缺失（只改主机密钥等字段不用重打密码）；
+            // 认证方式换了仍要重填，见 isInlineCredentialKept。
+            SshAuthType.PASSWORD -> draft.passwordRef.isNotBlank() ||
+                isInlineCredentialKept(state.previousInlineCredential, state.previousAuthType, draft.authType)
+            SshAuthType.PRIVATE_KEY -> draft.privateKeyRef.isNotBlank() ||
+                isInlineCredentialKept(state.previousInlineCredential, state.previousAuthType, draft.authType)
             // NONE 不需要任何凭证材料（编辑页不提供该选项，此分支只为穷举）。
             SshAuthType.NONE -> true
         }
         if (!credentialOk) blockers += SubmitBlocker.CREDENTIAL_MISSING
         return blockers
     }
-
-    /** 表单是否可提交：地址、用户、凭证齐备，端口合法 */
-    fun canSubmit(): Boolean = submitBlockers().isEmpty()
 
     fun testConnection() = runProbe(saveAfter = false)
 
@@ -326,3 +337,13 @@ class WorkspaceSshEditorVM(
         private const val DEFAULT_PORT = 22
     }
 }
+
+/**
+ * 编辑已有的一次性工作区时，凭据栏留空是否算「已提供凭据」。
+ * 只认同一种认证方式：密码工作区切到私钥（或反过来）时，旧的一次性凭据不能沿用，必须重填。
+ */
+internal fun isInlineCredentialKept(
+    previousInlineCredential: Boolean,
+    previousAuthType: SshAuthType?,
+    currentAuthType: SshAuthType,
+): Boolean = previousInlineCredential && previousAuthType == currentAuthType
