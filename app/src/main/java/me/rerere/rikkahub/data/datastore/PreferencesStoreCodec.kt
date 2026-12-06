@@ -80,6 +80,9 @@ import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUB_AGENT_DEFAU
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUB_AGENT_FOREGROUND_RECEIPT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUGGESTION_MODEL
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUGGESTION_PROMPT
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.TERMINAL_CUSTOM_KEYS
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.TERMINAL_QUICK_COMMANDS_BY_WORKSPACE
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.TERMINAL_QUICK_COMMANDS_DEFAULT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.THEME_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.TITLE_MODEL
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.TITLE_PROMPT
@@ -509,6 +512,30 @@ internal suspend fun persistSettingsTo(
         preferences[AI_LOG_LEVEL] = settings.aiLogLevel.preferenceName
         preferences[DEFAULT_SSH_PLATFORM] = settings.defaultSshPlatform.preferenceName
         preferences[SSH_HOST_PROBE] = settings.sshHostProbe.preferenceName
+        preferences.putJsonIfChanged(
+            TERMINAL_QUICK_COMMANDS_DEFAULT,
+            previous,
+            previous?.terminalQuickCommandsDefault,
+            settings.terminalQuickCommandsDefault,
+        ) {
+            JsonInstant.encodeToString(it)
+        }
+        preferences.putJsonIfChanged(
+            TERMINAL_QUICK_COMMANDS_BY_WORKSPACE,
+            previous,
+            previous?.terminalQuickCommandsByWorkspace,
+            settings.terminalQuickCommandsByWorkspace,
+        ) {
+            JsonInstant.encodeToString(it)
+        }
+        preferences.putJsonIfChanged(
+            TERMINAL_CUSTOM_KEYS,
+            previous,
+            previous?.terminalCustomKeys,
+            settings.terminalCustomKeys,
+        ) {
+            JsonInstant.encodeToString(it)
+        }
         preferences.putJsonIfChanged(
             BACKUP_REMINDER_CONFIG,
             previous,

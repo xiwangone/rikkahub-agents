@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,39 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 /** 「全部」筛选项：与类型标识一样用语言中立写法，避免为每种语言新增翻译。 */
 private const val FILTER_ALL = "all"
 
+/** 部署用的公钥类型前缀：与凭证库 picker 的 entries 过滤同口径。 */
+internal val DEPLOY_PUBLIC_KEY_PREFIXES = listOf("ssh-", "ecdsa-", "sk-")
+
+/**
+ * 直接粘贴公钥的校验结果：有效时带 trim 后的完整公钥（注释段原样保留）。
+ *
+ * 只做轻校验（前缀 + 有体）：不校验 base64，避免误拦合法密钥。
+ */
+internal sealed interface DeployPublicKeyCheck {
+    data class Ok(val publicKey: String) : DeployPublicKeyCheck
+    /** 空白输入：不显示红字，只禁用部署按钮。 */
+    data object Empty : DeployPublicKeyCheck
+    /** 类型前缀不对（如私钥头、普通文本）。 */
+    data object BadPrefix : DeployPublicKeyCheck
+    /** 只有类型、没有密钥体。 */
+    data object MissingKeyBody : DeployPublicKeyCheck
+    /** 含行内换行：换行会把 authorized_keys 的一行截断，部署后密钥不可用。 */
+    data object Multiline : DeployPublicKeyCheck
+}
+
+/** 直接粘贴的公钥校验：首尾空白先 trim；注释段（第三段起）原样保留。 */
+internal fun checkDeployPublicKey(raw: String): DeployPublicKeyCheck {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return DeployPublicKeyCheck.Empty
+    if (trimmed.contains('\n') || trimmed.contains('\r')) return DeployPublicKeyCheck.Multiline
+    val segments = trimmed.split(Regex("\\s+"))
+    if (DEPLOY_PUBLIC_KEY_PREFIXES.none { segments[0].startsWith(it) }) {
+        return DeployPublicKeyCheck.BadPrefix
+    }
+    if (segments.size < 2) return DeployPublicKeyCheck.MissingKeyBody
+    return DeployPublicKeyCheck.Ok(trimmed)
+}
+
 /**
  * 凭证选择器：**搜索 + 按分组 / 按类型筛选**（Material 3 Expressive 分段卡片样式）。
  *
@@ -70,6 +105,12 @@ fun VaultCredentialPickerDialog(
     initialTypeFilter: String? = null,
     /** 标题文案：不同场景含义不同（选连接私钥 / 选待部署公钥），默认沿用私钥选择。 */
     titleRes: Int = R.string.setting_ssh_pick_vault_key,
+    /**
+     * 直接粘贴公钥部署：非 null 时在列表末尾加粘贴区（多行输入 + 行内校验 +
+     * 部署按钮），部署时回调收到的就是 trim 后校验通过的完整公钥。
+     * null = 不显示，调用方行为不变。
+     */
+    onPickCustomPublicKey: ((String) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var groupFilter by remember { mutableStateOf(FILTER_ALL) }
@@ -223,10 +264,76 @@ fun VaultCredentialPickerDialog(
                         }
                     }
                 }
+
+                // 直接粘贴公钥：与凭证库选择并列的另一条部署路。只在调用方传了
+                // onPickCustomPublicKey 时出现，其他调用方看不到这一区。
+                if (onPickCustomPublicKey != null) {
+                    item(key = "custom_key") {
+                        DeployCustomPublicKeySection(onDeploy = onPickCustomPublicKey)
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.vault_cancel)) }
         },
     )
+}
+
+/**
+ * 直接粘贴公钥部署区：多行输入 + 行内校验 + 部署按钮。
+ *
+ * 校验不通过显示红字、部署按钮禁用；私钥头、普通文本都拦在这里，
+ * 不会发进终端执行。只做一次性部署，不写凭证库。
+ */
+@Composable
+private fun DeployCustomPublicKeySection(
+    onDeploy: (String) -> Unit,
+) {
+    var pasted by remember { mutableStateOf("") }
+    val check = checkDeployPublicKey(pasted)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+            text = stringResource(R.string.setting_ssh_deploy_custom_key_title),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        OutlinedTextField(
+            value = pasted,
+            onValueChange = { pasted = it },
+            placeholder = { Text(stringResource(R.string.setting_ssh_deploy_custom_key_hint)) },
+            minLines = 3,
+            maxLines = 5,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val errorRes = when (check) {
+            DeployPublicKeyCheck.BadPrefix -> R.string.setting_ssh_deploy_custom_key_invalid_prefix
+            DeployPublicKeyCheck.MissingKeyBody -> R.string.setting_ssh_deploy_custom_key_missing_body
+            DeployPublicKeyCheck.Multiline -> R.string.setting_ssh_deploy_custom_key_invalid_format
+            else -> null
+        }
+        if (errorRes != null) {
+            Text(
+                text = stringResource(errorRes),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Button(
+            onClick = {
+                val ok = check as? DeployPublicKeyCheck.Ok ?: return@Button
+                onDeploy(ok.publicKey)
+            },
+            enabled = check is DeployPublicKeyCheck.Ok,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.setting_ssh_deploy_button))
+        }
+    }
 }

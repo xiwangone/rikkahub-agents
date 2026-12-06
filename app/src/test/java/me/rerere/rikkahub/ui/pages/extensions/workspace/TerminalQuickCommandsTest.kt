@@ -1,0 +1,194 @@
+package me.rerere.rikkahub.ui.pages.extensions.workspace
+
+import me.rerere.rikkahub.data.datastore.decodePrefOrDefault
+import me.rerere.rikkahub.data.model.TerminalQuickCommand
+import me.rerere.rikkahub.utils.JsonInstant
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 快捷命令的纯逻辑：平台预设、生效套决议、平台标志映射、上下换位、存储编解码。
+ *
+ * 生效套的“键在不在”是关键语义：专属套键在、哪怕是空表，也是用户清掉后的
+ * 结果，不再回落；全局默认 null 表示“从未改过”，回落到系统预设。
+ */
+class TerminalQuickCommandsTest {
+
+    private val posixPreset = TerminalQuickCommand("ls -la", "ls -la")
+    private val windowsPreset = TerminalQuickCommand("Get-ComputerInfo", "Get-ComputerInfo")
+    private val custom = TerminalQuickCommand("top", "top")
+    private val global = TerminalQuickCommand("htop", "htop")
+
+    @Test
+    fun `windows platform selects windows presets`() {
+        val result = defaultTerminalQuickCommands(true)
+
+        assertEquals(TERMINAL_QUICK_COMMANDS_WINDOWS, result)
+        assertEquals("Get-ComputerInfo", result.first().label)
+        assertEquals(SYSINFO_WINDOWS, result.last().command)
+    }
+
+    @Test
+    fun `linux platform selects posix presets`() {
+        val result = defaultTerminalQuickCommands(false)
+
+        assertEquals(TERMINAL_QUICK_COMMANDS_POSIX, result)
+        assertEquals("ls -la", result.first().label)
+        assertEquals(SYSINFO_POSIX, result.last().command)
+    }
+
+    @Test
+    fun `undetermined platform falls back to posix presets`() {
+        assertEquals(TERMINAL_QUICK_COMMANDS_POSIX, defaultTerminalQuickCommands(null))
+    }
+
+    @Test
+    fun `workspace custom set wins over global default`() {
+        val result = effectiveTerminalQuickCommands(
+            workspaceId = "ws-1",
+            byWorkspace = mapOf("ws-1" to listOf(custom)),
+            globalDefault = listOf(global),
+            isWindows = false,
+        )
+
+        assertEquals(listOf(custom), result)
+    }
+
+    @Test
+    fun `empty workspace custom set does not fall back`() {
+        val result = effectiveTerminalQuickCommands(
+            workspaceId = "ws-1",
+            byWorkspace = mapOf("ws-1" to emptyList()),
+            globalDefault = listOf(global),
+            isWindows = false,
+        )
+
+        assertEquals(emptyList<TerminalQuickCommand>(), result)
+    }
+
+    @Test
+    fun `missing workspace set falls back to global default`() {
+        val result = effectiveTerminalQuickCommands(
+            workspaceId = "ws-1",
+            byWorkspace = mapOf("ws-2" to listOf(custom)),
+            globalDefault = listOf(global),
+            isWindows = false,
+        )
+
+        assertEquals(listOf(global), result)
+    }
+
+    @Test
+    fun `missing workspace set and null global default fall back to posix presets`() {
+        val result = effectiveTerminalQuickCommands(
+            workspaceId = "ws-1",
+            byWorkspace = emptyMap(),
+            globalDefault = null,
+            isWindows = false,
+        )
+
+        assertEquals(TERMINAL_QUICK_COMMANDS_POSIX, result)
+    }
+
+    @Test
+    fun `missing workspace set and null global default fall back to windows presets on windows`() {
+        val result = effectiveTerminalQuickCommands(
+            workspaceId = "ws-1",
+            byWorkspace = emptyMap(),
+            globalDefault = null,
+            isWindows = true,
+        )
+
+        assertEquals(TERMINAL_QUICK_COMMANDS_WINDOWS, result)
+    }
+
+    @Test
+    fun `empty global default does not fall back to presets`() {
+        val result = effectiveTerminalQuickCommands(
+            workspaceId = "ws-1",
+            byWorkspace = emptyMap(),
+            globalDefault = emptyList(),
+            isWindows = false,
+        )
+
+        assertEquals(emptyList<TerminalQuickCommand>(), result)
+    }
+
+    @Test
+    fun `platform flag maps resolved strings`() {
+        assertEquals(true, terminalPlatformFlag("WINDOWS"))
+        assertEquals(false, terminalPlatformFlag("LINUX"))
+        assertNull(terminalPlatformFlag("AUTO"))
+        assertNull(terminalPlatformFlag(null))
+        assertNull(terminalPlatformFlag(""))
+        // 后端存的是大写全称，小写不命中，调用方按未判定处理。
+        assertNull(terminalPlatformFlag("windows"))
+    }
+
+    @Test
+    fun `swap adjacent exchanges neighbours and keeps the original list`() {
+        val source = listOf(posixPreset, windowsPreset, custom)
+
+        assertEquals(listOf(windowsPreset, posixPreset, custom), source.swapAdjacent(0, 1))
+        assertEquals(listOf(posixPreset, custom, windowsPreset), source.swapAdjacent(1, 2))
+        assertEquals(source, source.swapAdjacent(0, 3))
+        assertEquals(source, source.swapAdjacent(3, 0))
+        assertEquals(source, source)
+    }
+
+    @Test
+    fun `swap adjacent on single element list is a no-op`() {
+        val source = listOf(custom)
+
+        assertEquals(source, source.swapAdjacent(0, 1))
+    }
+
+    @Test
+    fun `by workspace map survives json round trip`() {
+        val raw = JsonInstant.encodeToString(
+            mapOf("ws-1" to listOf(custom), "ws-2" to emptyList<TerminalQuickCommand>()),
+        )
+
+        val decoded = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(raw, emptyMap())
+
+        assertEquals(mapOf("ws-1" to listOf(custom), "ws-2" to emptyList<TerminalQuickCommand>()), decoded)
+    }
+
+    @Test
+    fun `null global default survives json round trip`() {
+        val raw = JsonInstant.encodeToString<List<TerminalQuickCommand>?>(null)
+
+        val decoded = decodePrefOrDefault<List<TerminalQuickCommand>?>(raw, emptyList())
+
+        assertNull(decoded)
+    }
+
+    @Test
+    fun `global default list survives json round trip`() {
+        val raw = JsonInstant.encodeToString(listOf(global, custom))
+
+        val decoded = decodePrefOrDefault<List<TerminalQuickCommand>?>(raw, null)
+
+        assertEquals(listOf(global, custom), decoded)
+    }
+
+    @Test
+    fun `missing stored value returns the supplied default`() {
+        assertEquals(
+            emptyMap<String, List<TerminalQuickCommand>>(),
+            decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(null, emptyMap()),
+        )
+        assertNull(decodePrefOrDefault<List<TerminalQuickCommand>?>(null, null))
+    }
+
+    @Test
+    fun `malformed stored value propagates instead of silently resetting`() {
+        val failure = runCatching {
+            decodePrefOrDefault<List<TerminalQuickCommand>>("not json", emptyList())
+        }
+
+        assertTrue(failure.isFailure)
+    }
+}

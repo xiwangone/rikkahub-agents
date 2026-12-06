@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,13 +15,26 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.model.TerminalCustomKey
 
 /** 键栏页数：主区 / 符号·次要 / F 键。 */
 internal const val TERMINAL_KEYS_PAGE_COUNT = 3
@@ -136,12 +151,42 @@ internal fun stepTerminalKeysPage(current: Int, forward: Boolean, pageCount: Int
     (current + if (forward) 1 else -1).coerceIn(0, pageCount - 1)
 
 /**
+ * 键标签字号：按标签长度分档（7 列等宽芯片，标签越长字越小）。
+ *
+ * 11sp 是 labelSmall 的默认字号；8sp 是下限，再小就看不清了，超长标签
+ * 靠省略号兜底（见 [TerminalExtraKey]）。分档只看字符数：键标签全是
+ * 短词/符号，最长的是自定义键的任意文本，9 字以内都能完整显示。
+ */
+internal fun terminalKeyLabelFontSize(label: String): TextUnit =
+    when (label.length) {
+        in 0..2 -> 11.sp
+        in 3..4 -> 10.sp
+        in 5..6 -> 9.sp
+        else -> 8.sp
+    }
+
+/**
+ * 键栏切页签时恢复的页码：存的页码夹取到当前总页数内（自定义键删光/隐藏后
+ * 总页数回落，存的页码可能越界）；没存过的页签从第 1 页开始。
+ */
+internal fun terminalKeyBarRestorePage(savedPage: Int, totalPages: Int): Int =
+    savedPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+
+/**
  * 终端扩展键栏，工作区终端与 SSH 主机终端共用。
  *
  * 两页的键位与行为完全一致，只有底色不同：工作区页的栏在 surfaceContainerLow
  * 的通栏上，SSH 页直接落在页面底色上——底色由调用方经 [modifier] 传入。
  * 三页左滑切换（左滑进下一页、右滑回上一页），圆点只指示当前页；粘滞修饰键
  * （CTRL/ALT/SHIFT）的状态在调用方，切页时保持。
+ *
+ * 自定义键在内置三页之后另起页：可见自定义键每 14 个一页，没有可见键时
+ * 只有内置三页（不留空白页）；圆点随总页数变。自定义键与内置键同一样式，
+ * 按键即发：组合键发转义序列（不带换行），文本键原样加换行执行。
+ * 圆点行右端的 + 号进自定义键管理页——常驻入口，零自定义键时也进得去。
+ *
+ * 页码按页签记（[tabId]）：工作区终端切页签时，回来恢复该页签上次的页码；
+ * 不传页签 id（SSH 单会话）则不记，只在总页数回落时拉回最后一页。
  *
  * 手势不冲突：键栏是终端视图下方的独立区域，左滑只在键栏内生效；终端视图的
  * 点按聚焦、长按选择、滚动回滚在各自区域内，不经过键栏。
@@ -155,15 +200,46 @@ internal fun TerminalExtraKeysBar(
     onAltToggle: () -> Unit,
     onShiftToggle: () -> Unit,
     onSendText: (String) -> Unit,
+    customKeys: List<TerminalCustomKey> = emptyList(),
+    onManageCustomKeys: () -> Unit = {},
+    tabId: Long? = null,
     modifier: Modifier = Modifier,
 ) {
-    val pagerState = rememberPagerState { TERMINAL_KEYS_PAGE_COUNT }
+    val visibleCustomKeys = visibleTerminalCustomKeys(customKeys)
+    val customPageCount = terminalCustomKeysPageCount(visibleCustomKeys.size)
+    val totalPages = TERMINAL_KEYS_PAGE_COUNT + customPageCount
+    // 自定义页的键位表：可见键每 14 个一页、每页两行每行 7 列，与内置页同格。
+    val customPages: List<List<List<TerminalExtraKeyDef>>> =
+        visibleCustomKeys.chunked(TERMINAL_CUSTOM_KEYS_PER_PAGE).map { pageKeys ->
+            pageKeys.chunked(7).map { rowKeys ->
+                rowKeys.map { key ->
+                    textKey(key.label, terminalCustomKeySendText(key) ?: "")
+                }
+            }
+        }
+    val pagerState = rememberPagerState { totalPages }
+    // 页码按页签记：切页签时恢复该页签上次的页码；总页数回落（自定义键删光/隐藏）
+    // 时存的页码可能越界，夹取到最后一页。没有页签记忆时（SSH 单会话）保持
+    // 当前页，只在越界时拉回最后一页。
+    val pageByTab = remember { mutableStateMapOf<Long, Int>() }
+    LaunchedEffect(tabId, totalPages) {
+        val target = if (tabId == null) {
+            pagerState.currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+        } else {
+            terminalKeyBarRestorePage(pageByTab[tabId] ?: 0, totalPages)
+        }
+        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+    }
+    // 用户翻页后把页码记到当前页签名下，下次切回来恢复。
+    LaunchedEffect(pagerState.currentPage) {
+        tabId?.let { pageByTab[it] = pagerState.currentPage }
+    }
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .then(modifier)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         HorizontalPager(
@@ -173,10 +249,16 @@ internal fun TerminalExtraKeysBar(
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                TERMINAL_KEYS_PAGES[page].forEach { row ->
+                val rows =
+                    if (page < TERMINAL_KEYS_PAGE_COUNT) {
+                        TERMINAL_KEYS_PAGES[page]
+                    } else {
+                        customPages[page - TERMINAL_KEYS_PAGE_COUNT]
+                    }
+                rows.forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         row.forEach { key ->
@@ -199,30 +281,52 @@ internal fun TerminalExtraKeysBar(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        // 自定义页末行不满 7 个时用空白占位补齐：键宽与内置行一致，
+                        // 不会因键少而被拉宽；内置行恒为 7 个，补 0 个。
+                        repeat((7 - row.size).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
         }
-        // 页指示圆点：只指示当前页，不可点，翻页只走左滑/右滑。
-        Row(
+        // 页指示圆点：只指示当前页，不可点，翻页只走左滑/右滑；右端 + 号进管理页。
+        Box(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            repeat(TERMINAL_KEYS_PAGE_COUNT) { index ->
-                Box(
-                    modifier =
-                        Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(6.dp)
-                            .background(
-                                color = if (index == pagerState.currentPage) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                },
-                                shape = CircleShape,
-                            ),
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(totalPages) { index ->
+                    Box(
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 3.dp)
+                                .size(6.dp)
+                                .background(
+                                    color = if (index == pagerState.currentPage) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    shape = CircleShape,
+                                ),
+                    )
+                }
+            }
+            IconButton(
+                onClick = onManageCustomKeys,
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(28.dp),
+            ) {
+                Icon(
+                    HugeIcons.Add01,
+                    contentDescription = stringResource(R.string.terminal_custom_keys_add_title),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -242,17 +346,25 @@ private fun TerminalExtraKey(
         label = {
             Text(
                 def.label,
-                // 7 列下长标签（SHIFT）在窄屏上会顶格：5 字及以上再小一号，防裁字。
-                style = if (def.label.length >= 5) {
-                    MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
-                } else {
-                    MaterialTheme.typography.labelSmall
-                },
+                // 标签按长度分档缩小（见 terminalKeyLabelFontSize），再加居中与省略号兜底。
+                // 芯片默认的标签侧边距是 contentPadding（8dp）+ 排列间距（8dp）共 16dp，
+                // 7 列等宽芯片只剩约 15dp 给标签，3 字标签都会被切；改成 2dp + 0dp 后
+                // 标签有约 46dp，SHIFT（5 字）与 gitstatus（9 字）都能完整显示。
+                // 标签在芯片内居中：默认是左对齐，超长时只切右沿，居中 + 省略号
+                // 才不会出现半个字贴在芯片边上的样子。
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = terminalKeyLabelFontSize(def.label),
+                ),
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp),
         colors = if (def.highlighted) {
             // 箭头 4 键成组：容器色用 secondaryContainer，在亮/暗主题下都可读。
             FilterChipDefaults.filterChipColors(

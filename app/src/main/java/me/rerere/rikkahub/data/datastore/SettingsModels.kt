@@ -27,6 +27,8 @@ import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.model.TerminalCustomKey
+import me.rerere.rikkahub.data.model.TerminalQuickCommand
 import me.rerere.rikkahub.data.network.NetworkRoutingSettings
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
@@ -241,6 +243,21 @@ data class Settings(
     val launchCount: Int = 0,
     /** 用量统计的自定义价格（模型单价 / 峰谷价 / 提供商额度与用量 / 货币与积分）。 */
     val usagePricing: UsagePricingSettings = UsagePricingSettings(),
+    /**
+     * 终端快捷命令的全局默认套：null = 从未改过，用系统预设（按平台取 POSIX/Windows）；
+     * 非 null（含空表）即按设定走。改全局默认不影响已有专属套的连接。
+     */
+    val terminalQuickCommandsDefault: List<TerminalQuickCommand>? = null,
+    /**
+     * 终端快捷命令的连接专属套（工作区 id -> 命令表）：键在即自定义过（含空表），
+     * 键不在回落到全局默认。工作区删掉时由仓库层同步清掉对应键，不留孤儿数据。
+     */
+    val terminalQuickCommandsByWorkspace: Map<String, List<TerminalQuickCommand>> = emptyMap(),
+    /**
+     * 终端自定义键（全局一套，所有终端通用，不按连接）：
+     * 空 = 没自定义过，键栏不显示自定义区；与快捷命令分开存，互不影响。
+     */
+    val terminalCustomKeys: List<TerminalCustomKey> = emptyList(),
 ) {
     /**
      * 当前生效的 WebDAV 配置：

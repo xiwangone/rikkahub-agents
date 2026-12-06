@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -28,8 +29,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,8 +71,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Key01
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.HostAuthResolution
 import me.rerere.rikkahub.data.ai.tools.local.ProcessProxyCommand
@@ -86,11 +92,13 @@ import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.sync.replaceFilePreservingTarget
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VAULT_REF_PREFIX
 import me.rerere.rikkahub.data.vault.isVaultReference
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
@@ -101,6 +109,10 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.ShellTerminalTransport
 import me.rerere.rikkahub.ui.pages.extensions.workspace.SshTerminalExitRow
 import me.rerere.rikkahub.ui.pages.extensions.workspace.TerminalExtraKeysBar
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalViewClient
+import me.rerere.rikkahub.ui.pages.extensions.workspace.defaultTerminalQuickCommands
+import me.rerere.rikkahub.ui.pages.extensions.workspace.findTerminalMatches
+import me.rerere.rikkahub.ui.pages.extensions.workspace.jumpToTerminalMatch
+import me.rerere.rikkahub.ui.pages.extensions.workspace.stepSearchIndex
 import me.rerere.rikkahub.ui.pages.extensions.workspace.writeText
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
@@ -109,43 +121,6 @@ import org.koin.compose.koinInject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
-
-/** 终端快捷命令：label 是 chip 上的短名，command 是实际写进会话的命令。 */
-private data class QuickCommand(val label: String, val command: String)
-
-/** 环境规格速查：分节输出，一条命令看全 OS/CPU/MEM/DISK/虚拟化。 */
-private const val SYSINFO_POSIX =
-    "echo '=== OS ==='; grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null; uname -m; uname -r; " +
-        "echo '=== CPU ==='; nproc; grep -m1 'model name' /proc/cpuinfo 2>/dev/null || lscpu | grep -m1 'Model name'; " +
-        "echo '=== MEM ==='; free -h | head -2; " +
-        "echo '=== DISK ==='; df -h /; " +
-        "echo '=== VIRT ==='; systemd-detect-virt 2>/dev/null || echo n/a"
-
-private const val SYSINFO_WINDOWS =
-    "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version; " +
-        "Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores; " +
-        "Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory; " +
-        "Get-PSDrive -PSProvider FileSystem"
-
-private val SSH_QUICK_COMMANDS_POSIX =
-    listOf(
-        QuickCommand("ls -la", "ls -la"),
-        QuickCommand("pwd", "pwd"),
-        QuickCommand("df -h", "df -h"),
-        QuickCommand("free -m", "free -m"),
-        QuickCommand("uname -a", "uname -a"),
-        QuickCommand("sysinfo", SYSINFO_POSIX),
-    )
-
-private val SSH_QUICK_COMMANDS_WINDOWS =
-    listOf(
-        QuickCommand("Get-ComputerInfo", "Get-ComputerInfo"),
-        QuickCommand("Get-PSDrive", "Get-PSDrive"),
-        QuickCommand("Get-Process", "Get-Process"),
-        QuickCommand("Get-Service", "Get-Service"),
-        QuickCommand("Get-Date", "Get-Date"),
-        QuickCommand("sysinfo", SYSINFO_WINDOWS),
-    )
 
 /**
  * 无凭证报错里显示的引用名：优先取实际在用的 `$$` 引用名。
@@ -181,6 +156,7 @@ fun SshTerminalPage(hostName: String) {
     val vaultRepo: CredentialVaultRepository = koinInject()
     val settingsStore: SettingsStore = koinInject()
     val appContext = LocalContext.current
+    val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
 
     var connected by remember { mutableStateOf(false) }
@@ -216,6 +192,28 @@ fun SshTerminalPage(hostName: String) {
     viewClient.controlDown = controlDown
     viewClient.altDown = altDown
     viewClient.shiftDown = shiftDown
+    // 查找输出：与工作区终端同一套匹配/跳转逻辑（忽略大小写，回滚 2000 行全扫）；
+    // 输出一直在涨，输入变化与上下翻时重算。会话已退出时会话对象已清掉，无内容可查。
+    var searchVisible by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchMatches by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var searchIndex by remember { mutableStateOf(0) }
+
+    fun refreshSearchMatches() {
+        val session = terminalSession ?: return
+        searchMatches = findTerminalMatches(session, searchQuery)
+        searchIndex = 0
+        searchMatches.firstOrNull()?.let { jumpToTerminalMatch(viewClient.terminalView, session, it) }
+    }
+
+    fun stepSearchMatch(step: Int) {
+        val session = terminalSession ?: return
+        searchMatches = findTerminalMatches(session, searchQuery)
+        if (searchMatches.isEmpty()) return
+        searchIndex = stepSearchIndex(searchIndex, step, searchMatches.size)
+        jumpToTerminalMatch(viewClient.terminalView, session, searchMatches[searchIndex])
+    }
+
     var textSizeSpOverride by remember { mutableStateOf<Int?>(null) }
     val effectiveTextSizeSp = (textSizeSpOverride ?: LocalSettings.current.displaySetting.terminalTextSize).coerceIn(7, 24)
     val terminalTextSizePx = with(LocalDensity.current) {
@@ -581,7 +579,9 @@ fun SshTerminalPage(hostName: String) {
                                         .clickable(enabled = effectiveTextSizeSp > 7) {
                                             textSizeSpOverride = (effectiveTextSizeSp - 2).coerceAtLeast(7)
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        // 字号钮横向内边距 10dp→6dp：给标题多留 16dp；
+                                        // 与工作区终端的字号钮同尺寸。
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -608,7 +608,7 @@ fun SshTerminalPage(hostName: String) {
                                         .clickable(enabled = effectiveTextSizeSp < 24) {
                                             textSizeSpOverride = (effectiveTextSizeSp + 2).coerceAtMost(24)
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -623,6 +623,18 @@ fun SshTerminalPage(hostName: String) {
                                 )
                             }
                         }
+                    }
+                    // 查找输出开关：只在有会话时可用（已退出时会话已清掉，无内容可查）。
+                    val searchHint = stringResource(R.string.workspace_terminal_search_hint)
+                    IconButton(
+                        onClick = { searchVisible = !searchVisible },
+                        enabled = terminalSession != null,
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Search01,
+                            contentDescription = searchHint,
+                            tint = if (searchVisible) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
                     }
                     if (connected) {
                         IconButton(
@@ -753,6 +765,73 @@ fun SshTerminalPage(hostName: String) {
                 }
             }
 
+            // 查找栏：输入即搜，上下翻在匹配间跳转（循环），关掉即清空（与工作区终端同口径）。
+            if (searchVisible && terminalSession != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { newQuery ->
+                            searchQuery = newQuery
+                            refreshSearchMatches()
+                        },
+                        placeholder = { Text(stringResource(R.string.workspace_terminal_search_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (searchQuery.isNotBlank()) {
+                        Text(
+                            text = if (searchMatches.isEmpty()) {
+                                "0/0"
+                            } else {
+                                "${searchIndex + 1}/${searchMatches.size}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = { stepSearchMatch(-1) },
+                        enabled = searchMatches.isNotEmpty(),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.ArrowUp01,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { stepSearchMatch(1) },
+                        enabled = searchMatches.isNotEmpty(),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.ArrowDown01,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            searchVisible = false
+                            searchQuery = ""
+                            searchMatches = emptyList()
+                        },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Cancel01,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
             Surface(
                 modifier =
                     Modifier
@@ -845,9 +924,8 @@ fun SshTerminalPage(hostName: String) {
                     }
                 }
                 // 快捷命令现在是往终端里发文本（带回车），不再按条执行：交互问答
-                // 与全屏程序都能继续用。
-                val quickCommands =
-                    if (isWindowsEffective == true) SSH_QUICK_COMMANDS_WINDOWS else SSH_QUICK_COMMANDS_POSIX
+                // 与全屏程序都能继续用。预设与工作区终端共用同一份。
+                val quickCommands = defaultTerminalQuickCommands(isWindowsEffective)
                 Row(
                     modifier =
                         Modifier
@@ -876,6 +954,8 @@ fun SshTerminalPage(hostName: String) {
                     onAltToggle = { altDown = !altDown },
                     onShiftToggle = { shiftDown = !shiftDown },
                     onSendText = { terminalSession?.writeText(it) },
+                    customKeys = LocalSettings.current.terminalCustomKeys,
+                    onManageCustomKeys = { navController.navigate(Screen.TerminalCustomKeys) },
                 )
             }
         }
@@ -891,6 +971,12 @@ fun SshTerminalPage(hostName: String) {
                 if (pub.isNotEmpty()) {
                     terminalSession?.writeText(deployCommandFor(pub, isWindowsEffective == true) + "\n")
                 }
+            },
+            // 直接粘贴公钥：与凭证库路径同一机制（命令写进当前 shell 直接执行）；
+            // 公钥已在对话框里校验过，这里不再重复校验。
+            onPickCustomPublicKey = { pub ->
+                showDeploySheet = false
+                terminalSession?.writeText(deployCommandFor(pub, isWindowsEffective == true) + "\n")
             },
             onDismiss = { showDeploySheet = false },
             initialTypeFilter = "ssh-key",

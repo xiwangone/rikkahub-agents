@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -167,6 +168,60 @@ class TerminalExtraKeysBarTest {
         assertEquals("\u001B[3~", sequences.getValue("DEL"))
         assertEquals("\u001A", sequences.getValue("⌃Z"))
         assertEquals("\u000C", sequences.getValue("⌃L"))
+    }
+
+    // 键标签字号按长度分档：越长越小，8sp 是下限。
+    @Test
+    fun `one or two char labels keep default size`() {
+        assertEquals(11.sp, terminalKeyLabelFontSize("↑"))
+        assertEquals(11.sp, terminalKeyLabelFontSize("F1"))
+        assertEquals(11.sp, terminalKeyLabelFontSize("⌃C"))
+    }
+
+    @Test
+    fun `three or four char labels shrink one step`() {
+        assertEquals(10.sp, terminalKeyLabelFontSize("ESC"))
+        assertEquals(10.sp, terminalKeyLabelFontSize("CTRL"))
+        assertEquals(10.sp, terminalKeyLabelFontSize("F10"))
+        assertEquals(10.sp, terminalKeyLabelFontSize("PgUp"))
+    }
+
+    @Test
+    fun `five or six char labels shrink two steps`() {
+        assertEquals(9.sp, terminalKeyLabelFontSize("SHIFT"))
+        assertEquals(9.sp, terminalKeyLabelFontSize("CADel"))
+    }
+
+    @Test
+    fun `seven or more char labels bottom out at 8sp`() {
+        assertEquals(8.sp, terminalKeyLabelFontSize("gitstatus"))
+        assertEquals(8.sp, terminalKeyLabelFontSize("a-very-long-custom-label"))
+    }
+
+    @Test
+    fun `every built-in key label stays within the size tiers`() {
+        allLabels().forEach { label ->
+            val size = terminalKeyLabelFontSize(label)
+            assertTrue("label $label size $size out of range", size.value in 8f..11f)
+        }
+    }
+
+    // 切页签恢复页码：存的页码夹取到当前总页数内，防自定义键删光后越界。
+    @Test
+    fun `restore page keeps saved page when in range`() {
+        assertEquals(2, terminalKeyBarRestorePage(savedPage = 2, totalPages = 5))
+        assertEquals(0, terminalKeyBarRestorePage(savedPage = 0, totalPages = 3))
+    }
+
+    @Test
+    fun `restore page clamps saved page to last page`() {
+        assertEquals(2, terminalKeyBarRestorePage(savedPage = 4, totalPages = 3))
+        assertEquals(3, terminalKeyBarRestorePage(savedPage = 10, totalPages = 4))
+    }
+
+    @Test
+    fun `restore page clamps negative saved page to first page`() {
+        assertEquals(0, terminalKeyBarRestorePage(savedPage = -1, totalPages = 4))
     }
 
     private fun findKey(page: Int, label: String): Pair<Int, Int>? {

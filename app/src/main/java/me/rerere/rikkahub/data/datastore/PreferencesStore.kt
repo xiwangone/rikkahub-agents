@@ -56,6 +56,8 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
+import me.rerere.rikkahub.data.model.TerminalCustomKey
+import me.rerere.rikkahub.data.model.TerminalQuickCommand
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.PresetThemes
 import me.rerere.rikkahub.utils.JsonInstant
@@ -267,6 +269,15 @@ class SettingsStore(
 
         // SSH 主机探针触发模式
         val SSH_HOST_PROBE = stringPreferencesKey("ssh_host_probe")
+
+        // 终端快捷命令：全局默认套（JSON：List<TerminalQuickCommand>?，null = 未改过用预设）
+        val TERMINAL_QUICK_COMMANDS_DEFAULT = stringPreferencesKey("terminal_quick_commands_default")
+
+        // 终端快捷命令：连接专属套（JSON：Map<工作区 id, List<TerminalQuickCommand>>）
+        val TERMINAL_QUICK_COMMANDS_BY_WORKSPACE = stringPreferencesKey("terminal_quick_commands_by_workspace")
+
+        // 终端自定义键（JSON：List<TerminalCustomKey>，全局一套）
+        val TERMINAL_CUSTOM_KEYS = stringPreferencesKey("terminal_custom_keys")
 
         // 提示词注入
         val MODE_INJECTIONS = stringPreferencesKey("mode_injections")
@@ -496,6 +507,9 @@ class SettingsStore(
                     aiLogLevel = AiLogLevel.fromPreference(prefs[AI_LOG_LEVEL]),
                     defaultSshPlatform = SshPlatform.fromPreference(prefs[DEFAULT_SSH_PLATFORM]),
                     sshHostProbe = SshHostProbeMode.fromPreference(prefs[SSH_HOST_PROBE]),
+                    terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),
+                    terminalQuickCommandsByWorkspace = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(prefs[TERMINAL_QUICK_COMMANDS_BY_WORKSPACE], emptyMap()),
+                    terminalCustomKeys = decodePrefOrDefault<List<TerminalCustomKey>>(prefs[TERMINAL_CUSTOM_KEYS], emptyList()),
                     backupReminderConfig = decodePrefOrDefault(prefs[BACKUP_REMINDER_CONFIG], BackupReminderConfig()),
                     backupEncryptionEnabled = prefs[BACKUP_ENCRYPTION_ENABLED] ?: false,
                     backupEncryptionPasswordEnc = prefs[BACKUP_ENCRYPTION_PASSWORD_ENC] ?: "",

@@ -99,6 +99,8 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceFileEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
+import me.rerere.rikkahub.ui.pages.extensions.workspace.TerminalCustomKeysPage
+import me.rerere.rikkahub.ui.pages.extensions.workspace.TerminalQuickCommandsPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
@@ -761,6 +763,17 @@ class RouteActivity : ComponentActivity() {
                                 WorkspaceTerminalPage(key.id)
                             }
 
+                            entry<Screen.TerminalQuickCommands> { key ->
+                                TerminalQuickCommandsPage(
+                                    workspaceId = key.workspaceId,
+                                    isWindows = key.isWindows,
+                                )
+                            }
+
+                            entry<Screen.TerminalCustomKeys> {
+                                TerminalCustomKeysPage()
+                            }
+
                             entry<Screen.WorkspaceFileEditor> { key ->
                                 WorkspaceFileEditorPage(
                                     id = key.id,
@@ -1037,6 +1050,17 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class WorkspaceTerminal(val id: String) : Screen
+
+    /** 终端快捷命令管理页：workspaceId 决定改哪一套，isWindows 决定未自定义时的预设。 */
+    @Serializable
+    data class TerminalQuickCommands(
+        val workspaceId: String,
+        val isWindows: Boolean?,
+    ) : Screen
+
+    /** 终端自定义键管理页：全局一套，无参数。 */
+    @Serializable
+    data object TerminalCustomKeys : Screen
 
     @Serializable
     data class WorkspaceFileEditor(val id: String, val area: String, val path: String) : Screen

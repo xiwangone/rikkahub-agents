@@ -2,6 +2,8 @@ package me.rerere.rikkahub.ui.pages.extensions.workspace
 
 import android.graphics.Typeface
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +18,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,18 +69,31 @@ import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Clock02
 import me.rerere.hugeicons.stroke.ComputerTerminal01
+import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.local.deployCommandFor
+import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
+import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.model.TerminalCustomKey
+import me.rerere.rikkahub.data.model.TerminalQuickCommand
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.repository.resolveSshPlatform
+import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.ColorMode
+import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import me.rerere.rikkahub.data.model.SshInlineCredentials
 import me.rerere.workspace.ssh.SshAuthType
+import java.io.File
 
 @Composable
 fun WorkspaceTerminalPage(id: String) {
@@ -132,8 +151,7 @@ fun WorkspaceTerminalPage(id: String) {
     RikkahubTheme(colorMode = ColorMode.DARK) {
         Scaffold { innerPadding ->
             WorkspaceTerminalContent(
-                root = root,
-                workspaceName = state.workspace?.name,
+                workspace = state.workspace,
                 state = terminalState,
                 contentPadding = innerPadding,
                 onCreateTab = { state.workspace?.let { sessionManager.createTab(it) } },
@@ -196,11 +214,32 @@ fun WorkspaceTerminalPage(id: String) {
     }
 }
 
+/**
+ * 页签标题：工作区名 + “终端”，多页签时序号放最前面。
+ *
+ * 序号放前面是为截断服务的：顶栏一排按钮挤占后页签只剩约 130dp，标题一定会被
+ * 截；序号在末尾时末尾省略会先把序号切掉，两个页签看起来一模一样，
+ * 序号在前面时末尾省略只切掉相同的“终端”二字，序号与工作区名都留得住。
+ * 工作区名未加载时回落到 shell 标题或“终端 N”（序号已在回落文案里）。
+ */
+internal fun workspaceTerminalTabTitle(
+    workspaceName: String?,
+    shellTitle: String?,
+    tabNumber: Int,
+    terminalWord: String,
+    fallbackDescription: String,
+): String {
+    val name = workspaceName?.takeIf { it.isNotBlank() }
+    if (name != null) {
+        return if (tabNumber > 1) "$tabNumber · $name $terminalWord" else "$name $terminalWord"
+    }
+    return shellTitle?.takeIf { it.isNotBlank() } ?: fallbackDescription
+}
+
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun WorkspaceTerminalContent(
-    root: String?,
-    workspaceName: String?,
+    workspace: WorkspaceEntity?,
     state: WorkspaceTerminalTabsState,
     contentPadding: PaddingValues,
     onCreateTab: () -> Unit,
@@ -210,6 +249,57 @@ private fun WorkspaceTerminalContent(
     onRestartTab: (Long) -> Unit,
     onGoInstall: () -> Unit,
 ) {
+    val root = workspace?.root
+    val workspaceName = workspace?.name
+    val workspaceRepository: WorkspaceRepository = koinInject()
+    val vaultRepo: CredentialVaultRepository = koinInject()
+    val navController = LocalNavController.current
+    val settings = LocalSettings.current
+    // 部署公钥：只走「已连接的终端」这条路（与 SSH 主机终端同口径）：命令写进当前页签的
+    // shell，写入结果由终端直接回显；不需要「用哪把凭据登录」这个前置条件。
+    var showDeploySheet by remember(workspace?.id) { mutableStateOf(false) }
+    var sshKeyEntries by remember(workspace?.id) { mutableStateOf<List<VaultCredentialEntity>>(emptyList()) }
+    LaunchedEffect(workspace?.id) {
+        sshKeyEntries =
+            runCatching { vaultRepo.getAll() }.getOrDefault(emptyList())
+                .filter { it.publicKey.trim().let { pk -> listOf("ssh-", "ecdsa-", "sk-").any(pk::startsWith) } }
+    }
+    // 字号覆盖：仅本页会话内生效（与 SSH 主机终端同口径，不写回设置）；整页各页签共用，
+    // 字号是页级观感不是会话属性，切页签不换字号。范围与 SSH 侧对齐到 7-24sp。
+    var textSizeSpOverride by remember(workspace?.id) { mutableStateOf<Int?>(null) }
+    val effectiveTextSizeSp = (textSizeSpOverride ?: settings.displaySetting.terminalTextSize).coerceIn(7, 24)
+    // 远端是否 Windows：与仓库层建连用同一条决议链（工作区显式 > 已保存主机 >
+    // 探针缓存 > 全局默认），快捷命令栏与后端实际连的平台一致；本机 proot 一律 Linux。
+    // null 表示尚未判定（AUTO 全落空），栏回退到 POSIX 套并给手动切换。
+    var isWindowsRemote by remember(workspace?.id) { mutableStateOf<Boolean?>(null) }
+    // 平台未判定时用户在页内手动选一次：快捷命令栏按手动值走（与 SSH 主机终端同口径）。
+    var platformOverride by remember(workspace?.id) { mutableStateOf<Boolean?>(null) }
+    val isWindowsEffective = platformOverride ?: isWindowsRemote
+    LaunchedEffect(workspace?.id) {
+        val current = workspace ?: return@LaunchedEffect
+        isWindowsRemote = if (!current.isSsh()) {
+            false
+        } else {
+            val sshSettings = current.sshSettings() ?: return@LaunchedEffect
+            terminalPlatformFlag(
+                workspaceRepository.resolveSshPlatform(
+                    sshSettings.host,
+                    sshSettings.port,
+                    sshSettings.platform,
+                    sshSettings.username,
+                ),
+            )
+        }
+    }
+    // 当前连接生效的快捷命令：专属套 > 全局默认 > 系统预设；切页签不换工作区，
+    // 同一工作区的各页签共用同一套。
+    val effectiveQuickCommands =
+        effectiveTerminalQuickCommands(
+            workspaceId = workspace?.id.orEmpty(),
+            byWorkspace = settings.terminalQuickCommandsByWorkspace,
+            globalDefault = settings.terminalQuickCommandsDefault,
+            isWindows = isWindowsEffective,
+        )
     val selectedIndex =
         state.tabs
             .indexOfFirst { it.id == state.selectedTabId }
@@ -226,18 +316,18 @@ private fun WorkspaceTerminalContent(
 
     fun refreshSearchMatches() {
         val tab = selectedTab ?: return
-        searchMatches = findTerminalMatches(tab, searchQuery)
+        searchMatches = findTerminalMatches(tab.session, searchQuery)
         searchIndex = 0
-        searchMatches.firstOrNull()?.let { jumpToTerminalMatch(tab, it) }
+        searchMatches.firstOrNull()?.let { jumpToTerminalMatch(tab.client.terminalView, tab.session, it) }
     }
 
     fun stepSearchMatch(step: Int) {
         val tab = selectedTab ?: return
         // 翻页前重算一次：输出一直在涨，旧的匹配表会过期。
-        searchMatches = findTerminalMatches(tab, searchQuery)
+        searchMatches = findTerminalMatches(tab.session, searchQuery)
         if (searchMatches.isEmpty()) return
-        searchIndex = ((searchIndex + step) % searchMatches.size + searchMatches.size) % searchMatches.size
-        jumpToTerminalMatch(tab, searchMatches[searchIndex])
+        searchIndex = stepSearchIndex(searchIndex, step, searchMatches.size)
+        jumpToTerminalMatch(tab.client.terminalView, tab.session, searchMatches[searchIndex])
     }
 
     // 外层不用黑色：终端卡片是黑色圆角，底色必须是主题 surface 卡片边缘才看得出来
@@ -282,12 +372,16 @@ private fun WorkspaceTerminalContent(
                                         R.string.workspace_terminal_tab,
                                         tab.number,
                                     )
-                                // 页签标题显示工作区名：第一签"<工作区名> 终端"，多签加序号"<工作区名> 终端 2"；
+                                // 页签标题显示工作区名：第一签"<工作区名> 终端"，多签序号放前面
+                                //（"2 · <工作区名> 终端"，见 workspaceTerminalTabTitle）；
                                 // 工作区名未加载时回落到 shell 标题或"终端 N"。
-                                val tabTitle = workspaceName?.takeIf { it.isNotBlank() }?.let { name ->
-                                    val terminalWord = stringResource(R.string.workspace_terminal_title)
-                                    if (tab.number > 1) "$name $terminalWord ${tab.number}" else "$name $terminalWord"
-                                } ?: tab.title?.takeIf { it.isNotBlank() } ?: tabDescription
+                                val tabTitle = workspaceTerminalTabTitle(
+                                    workspaceName = workspaceName,
+                                    shellTitle = tab.title,
+                                    tabNumber = tab.number,
+                                    terminalWord = stringResource(R.string.workspace_terminal_title),
+                                    fallbackDescription = tabDescription,
+                                )
                                 val isSelected = selectedTab.id == tab.id
                                 Tab(
                                     selected = isSelected,
@@ -295,7 +389,11 @@ private fun WorkspaceTerminalContent(
                                     modifier =
                                         Modifier
                                             .height(52.dp)
-                                            .widthIn(min = 96.dp, max = 220.dp)
+                                            // 页签最宽 132dp：顶栏一排按钮（返回/时钟/查找/部署/A-/A+/新建）
+                                            // 挤占后页签只剩约 130dp，220dp 的页签会被可滚动页签行居中裁掉
+                                            // 两头（图标与关闭按钮一起没，连标题自己的省略都来不及生效）。
+                                            // 132dp 内标题用末尾省略截断，图标与关闭按钮始终可见。
+                                            .widthIn(min = 96.dp, max = 132.dp)
                                             .semantics {
                                                 contentDescription = tabTitle
                                             },
@@ -304,9 +402,9 @@ private fun WorkspaceTerminalContent(
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 6.dp),
+                                                .padding(start = 8.dp, end = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
                                             imageVector = HugeIcons.ComputerTerminal01,
@@ -321,13 +419,15 @@ private fun WorkspaceTerminalContent(
                                         )
                                         // 不使用无限循环的 basicMarquee：它不仅把 "root@localhost:/workspace"
                                         // 截成 "rkspace   root@local" 影响辨识，还会在终端打开期间持续产生 60fps UI 重绘。
+                                        // 末尾省略：序号与工作区名在前（见 workspaceTerminalTabTitle），
+                                        // 切掉的只是各页签都相同的“终端”二字。
                                         Text(
                                             text = tabTitle,
                                             modifier = Modifier.weight(1f),
                                             maxLines = 1,
                                             softWrap = false,
-                                            overflow = TextOverflow.MiddleEllipsis,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                                             fontFamily = FontFamily.Monospace,
                                         )
                                         val closeDescription =
@@ -389,6 +489,80 @@ private fun WorkspaceTerminalContent(
                         modifier = Modifier.size(20.dp),
                         tint = if (searchVisible) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                     )
+                }
+                // 部署公钥：仅远程 SSH 工作区、且当前页签会话未退出时显示（本机 proot 无远端可部署）。
+                val deployDescription = stringResource(R.string.setting_ssh_deploy_button)
+                if (workspace?.isSsh() == true && selectedTab != null && !selectedTab.finished) {
+                    IconButton(
+                        onClick = { showDeploySheet = true },
+                        modifier =
+                            Modifier
+                                .size(40.dp)
+                                .semantics { contentDescription = deployDescription },
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Key01,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                // 字号 A-/A+：与 SSH 主机终端同口径（步进 2，范围 7-24，到限禁用）；整页共用。
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clickable(enabled = effectiveTextSizeSp > 7) {
+                                        textSizeSpOverride = (effectiveTextSizeSp - 2).coerceAtLeast(7)
+                                    }
+                                    // 字号钮横向内边距 10dp→6dp：给页签行多留 16dp，标题少截一点；
+                                    // 与 SSH 主机终端的字号钮同尺寸。
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "A-",
+                                style = MaterialTheme.typography.labelLarge,
+                                color =
+                                    if (effectiveTextSizeSp > 7) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
+                            )
+                        }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clickable(enabled = effectiveTextSizeSp < 24) {
+                                        textSizeSpOverride = (effectiveTextSizeSp + 2).coerceAtMost(24)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "A+",
+                                style = MaterialTheme.typography.labelLarge,
+                                color =
+                                    if (effectiveTextSizeSp < 24) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
+                            )
+                        }
+                    }
                 }
                 IconButton(
                     onClick = onCreateTab,
@@ -482,6 +656,24 @@ private fun WorkspaceTerminalContent(
             if (selectedTab != null) {
                 WorkspaceTerminalTabContent(
                     tab = selectedTab,
+                    textSizeSp = effectiveTextSizeSp,
+                    quickCommands = effectiveQuickCommands,
+                    customKeys = LocalSettings.current.terminalCustomKeys,
+                    isWindowsRemote = isWindowsRemote,
+                    platformOverride = platformOverride,
+                    onPlatformOverride = { platformOverride = it },
+                    onManageQuickCommands = {
+                        val workspaceId = workspace?.id ?: return@WorkspaceTerminalTabContent
+                        navController.navigate(
+                            Screen.TerminalQuickCommands(
+                                workspaceId = workspaceId,
+                                isWindows = isWindowsEffective,
+                            ),
+                        )
+                    },
+                    onManageCustomKeys = {
+                        navController.navigate(Screen.TerminalCustomKeys)
+                    },
                     onRestart = { onRestartTab(selectedTab.id) },
                     modifier =
                         Modifier
@@ -529,21 +721,73 @@ private fun WorkspaceTerminalContent(
             }
         }
     }
+
+    if (showDeploySheet) {
+        // 只走「已连接的终端」这条路：命令写进当前页签的 shell，写入结果由终端直接回显。
+        // Vault 为空时 picker 只显示 0 / 0，不崩不白屏；点选瞬间再守一次 finished，
+        // 防状态翻转的瞬间把命令写进刚退出的会话。
+        VaultCredentialPickerDialog(
+            entries = sshKeyEntries,
+            onPick = { entry ->
+                showDeploySheet = false
+                val pub = entry.publicKey.trim()
+                if (pub.isNotEmpty()) {
+                    val tab = selectedTab
+                    if (tab != null && !tab.finished) {
+                        tab.session.writeText(deployCommandFor(pub, isWindowsEffective == true) + "\n")
+                    }
+                }
+            },
+            // 直接粘贴公钥：与凭证库路径同一机制（命令写进当前页签直接执行），
+            // 会话守卫与上面一致；公钥已在对话框里校验过，这里不再重复校验。
+            onPickCustomPublicKey = { pub ->
+                showDeploySheet = false
+                val tab = selectedTab
+                if (tab != null && !tab.finished) {
+                    tab.session.writeText(deployCommandFor(pub, isWindowsEffective == true) + "\n")
+                }
+            },
+            onDismiss = { showDeploySheet = false },
+            initialTypeFilter = "ssh-key",
+            titleRes = R.string.setting_ssh_pick_deploy_public_key,
+        )
+    }
 }
 
 @Composable
 private fun WorkspaceTerminalTabContent(
     tab: WorkspaceTerminalTab,
+    textSizeSp: Int,
+    quickCommands: List<TerminalQuickCommand>,
+    customKeys: List<TerminalCustomKey>,
+    isWindowsRemote: Boolean?,
+    platformOverride: Boolean?,
+    onPlatformOverride: (Boolean) -> Unit,
+    onManageQuickCommands: () -> Unit,
+    onManageCustomKeys: () -> Unit,
     onRestart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val terminalTextSizePx = with(LocalDensity.current) {
-        LocalSettings.current.displaySetting.terminalTextSize.coerceIn(10, 24).sp.roundToPx()
+        textSizeSp.sp.roundToPx()
     }
+    // 终端字体独立于聊天字体：选中条目可用就用它，否则回退内置等宽（与 SSH 主机终端同口径）。
+    // 字体只在会话挂载时应用：设置里改字体后，已打开的页签下次重开才换字体；字号改动立即生效。
+    val terminalFontSetting = LocalSettings.current.displaySetting
+    val activeTerminalFontPath =
+        terminalFontSetting.terminalFonts
+            .firstOrNull { it.id == terminalFontSetting.activeTerminalFontId }
+            ?.relativePath
     val terminalTypeface =
-        remember(context) {
-            ResourcesCompat.getFont(context, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
+        remember(context, activeTerminalFontPath) {
+            activeTerminalFontPath
+                ?.takeIf { it.isNotBlank() }
+                ?.let { rel ->
+                    runCatching { Typeface.createFromFile(File(context.filesDir, rel)) }.getOrNull()
+                }
+                ?: ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+                ?: Typeface.MONOSPACE
         }
     var controlDown by remember(tab.id) { mutableStateOf(false) }
     // 上次已应用到 terminalView 的字号（px）：字号是可变状态而非会话初始化参数，
@@ -629,6 +873,71 @@ private fun WorkspaceTerminalTabContent(
                 }
             }
         }
+        if (!tab.finished) {
+            // 平台未判定时默认给 Linux 命令，连 Windows 主机点了也没用，
+            // 页内又没地方改：给一个小的 Linux/Windows 切换（与 SSH 主机终端同口径）。
+            if (isWindowsRemote == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ssh_terminal_platform_unknown),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = platformOverride == false,
+                        onClick = { onPlatformOverride(false) },
+                        label = { Text(stringResource(R.string.setting_ssh_platform_linux)) },
+                    )
+                    FilterChip(
+                        selected = platformOverride == true,
+                        onClick = { onPlatformOverride(true) },
+                        label = { Text(stringResource(R.string.setting_ssh_platform_windows)) },
+                    )
+                }
+            }
+            // 快捷命令是往当前页签的会话里发文本（带回车），不再按条执行：交互问答
+            // 与全屏程序都能继续用。命令原样发送，不转义、不拆分。
+            // 会话已退出时整栏不显示，点不到已死的会话；点击里仍守一次 finished，
+            // 防状态翻转的瞬间把命令写进刚退出的会话。
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                quickCommands.forEach { preset ->
+                    AssistChip(
+                        onClick = {
+                            if (!tab.finished) tab.session.writeText(preset.command + "\n")
+                        },
+                        label = {
+                            Text(
+                                text = preset.label,
+                                fontFamily = JetbrainsMono,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
+                val manageDescription = stringResource(R.string.terminal_quick_commands_title)
+                AssistChip(
+                    onClick = onManageQuickCommands,
+                    label = { Text("+") },
+                    modifier =
+                        Modifier.semantics {
+                            contentDescription = manageDescription
+                        },
+                )
+            }
+        }
         TerminalExtraKeysBar(
             controlDown = controlDown,
             altDown = altDown,
@@ -637,33 +946,11 @@ private fun WorkspaceTerminalTabContent(
             onAltToggle = { altDown = !altDown },
             onShiftToggle = { shiftDown = !shiftDown },
             onSendText = { tab.session.writeText(it) },
+            customKeys = customKeys,
+            onManageCustomKeys = onManageCustomKeys,
+            // 键栏页码按页签记：切走再回来恢复该页签的页码。
+            tabId = tab.id,
             modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow),
         )
     }
-}
-
-/**
- * 在终端回滚记录 + 当前屏里找 query（忽略大小写），返回匹配行的绝对行号（从上到下）：
- * 负数 = 回滚区，0..屏高 = 当前屏。读整段文本按行切（不拼折行，行号才对得上），
- * 回滚上限 2000 行，一次全扫在毫秒级。
- */
-private fun findTerminalMatches(tab: WorkspaceTerminalTab, query: String): List<Int> {
-    if (query.isBlank()) return emptyList()
-    val screen = runCatching { tab.session.emulator.screen }.getOrNull() ?: return emptyList()
-    val transcriptRows = screen.activeTranscriptRows
-    val screenRows = screen.activeRows - transcriptRows
-    val text = runCatching {
-        screen.getSelectedText(0, -transcriptRows, Int.MAX_VALUE, screenRows, false)
-    }.getOrNull() ?: return emptyList()
-    val needle = query.lowercase()
-    return text.split("\n").mapIndexedNotNull { index, line ->
-        if (line.lowercase().contains(needle)) -transcriptRows + index else null
-    }
-}
-
-/** 把视图滚到指定绝对行：setTopRow 与回滚行号同一坐标系（负数 = 回滚区，0 = 当前屏底）。 */
-private fun jumpToTerminalMatch(tab: WorkspaceTerminalTab, row: Int) {
-    val view = tab.client.terminalView ?: return
-    val transcriptRows = runCatching { tab.session.emulator.screen.activeTranscriptRows }.getOrNull() ?: 0
-    view.setTopRow(row.coerceIn(-transcriptRows, 0))
 }

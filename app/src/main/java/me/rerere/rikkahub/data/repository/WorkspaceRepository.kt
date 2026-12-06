@@ -1164,6 +1164,18 @@ class WorkspaceRepository(
         // 一次性凭据的明文只在这个工作区的生命周期内有意义：删工作区就同步清掉，
         // 避免内存里残留已删工作区的密码/私钥（否则要等进程结束才消失）。
         SshInlineCredentials.remove(id)
+        // 终端快捷命令的连接专属套同理：删工作区就清掉它的键，不留孤儿数据；
+        // 清理失败只记日志，不阻断删除（下次打开终端时按 id 找不到仍会回落默认）。
+        runCatching {
+            settingsStore.update { settings ->
+                settings.copy(
+                    terminalQuickCommandsByWorkspace = settings.terminalQuickCommandsByWorkspace - id,
+                )
+            }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            AppLog.w("WorkspaceRepository", "delete: terminal quick commands cleanup failed for $id: ${it.message}")
+        }
         cleanupAssistantReferences(id)
         return true
     }
