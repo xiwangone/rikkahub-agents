@@ -1169,6 +1169,8 @@
   <string name="setting_provider_page_response_api_warning">Response API는 OpenAI의 차세대 API입니다. 대부분의 제공업체에서 지원하지 않습니다. 이것이 무엇인지 모르는 경우 활성화하지 마세요.</string>
   <string name="setting_provider_page_save">저장</string>
   <string name="setting_provider_page_save_success">저장 성공</string>
+  <string name="setting_provider_page_name_required">제공자 이름을 입력하세요</string>
+  <string name="setting_provider_page_invalid_base_url">Base URL이 올바르지 않습니다</string>
   <string name="setting_provider_icon_pick_title">아이콘 선택</string>
   <string name="setting_provider_icon_pick_search">아이콘 검색</string>
   <string name="setting_provider_icon_pick_reset">자동으로 복원</string>
@@ -1178,6 +1180,8 @@
   <string name="setting_provider_page_search_providers">공급자 검색</string>
   <string name="setting_provider_page_empty">아직 공급자가 없습니다</string>
   <string name="setting_provider_page_empty_search">일치하는 공급자가 없습니다</string>
+  <string name="setting_provider_page_empty_enabled_only">활성화된 공급자가 없습니다</string>
+  <string name="setting_provider_page_show_enabled_only">활성화된 항목만</string>
   <string name="setting_provider_page_search_models">모델 검색</string>
   <string name="setting_provider_page_empty_search_models">일치하는 모델이 없습니다</string>
   <string name="setting_provider_page_recommend">추천 공급자</string>
@@ -2218,6 +2222,10 @@
   <string name="codex_refresh_failed">계정을 새로 고치지 못했습니다</string>
   <string name="codex_remove_account_title">Codex 계정을 삭제할까요?</string>
   <string name="codex_remove_account_message">이 계정을 다시 사용하려면 다시 로그인해야 합니다.</string>
+  <string name="chatgpt_provider_description">ChatGPT 계정 OAuth 및 Responses API를 사용합니다. 이 통합은 ChatGPT 서비스 호환성에 따라 달라집니다.</string>
+  <string name="chatgpt_enable">ChatGPT 사용</string>
+  <string name="chatgpt_no_accounts">로그인된 ChatGPT 계정이 없습니다.</string>
+  <string name="chatgpt_remove_account_title">ChatGPT 계정을 삭제할까요?</string>
   <string name="codex_remove">삭제</string>
   <string name="codex_token_available">토큰 사용 가능</string>
   <string name="codex_token_expired">토큰 만료됨</string>

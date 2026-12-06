@@ -81,7 +81,10 @@ object VaultReferenceLocator {
         return if (headers.isBlank()) base else "$base $headers"
     }
 
-    fun mediaSecrets(provider: MediaGenerationProviderSetting): String = provider.apiKey
+    fun mediaSecrets(provider: MediaGenerationProviderSetting): String {
+        val headers = provider.customHeaders.joinToString(" ") { it.value }
+        return if (headers.isBlank()) provider.apiKey else "${provider.apiKey} $headers"
+    }
 
     @Suppress("CyclomaticComplexMethod")  // 凭证/重试链路本质是分支枚举，拆分反而打散可读性；复杂度优化列入后续专项
     fun searchSecrets(options: SearchServiceOptions): String = when (options) {

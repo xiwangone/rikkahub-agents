@@ -1,0 +1,208 @@
+package me.rerere.rikkahub.ui.pages.setting.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dokar.sonner.ToastType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.codex.CodexAccountRepository
+import me.rerere.rikkahub.data.codex.CodexOAuthManager
+import me.rerere.rikkahub.data.codex.CodexOAuthStatus
+import me.rerere.rikkahub.ui.context.LocalToaster
+import org.koin.compose.koinInject
+
+/**
+ * ChatGPT subscription detail page. It shares the Codex backend and the same
+ * ChatGPT account OAuth login as the Codex provider, so the account card and
+ * the model merge logic are reused from
+ * [CodexProviderConfigure]; this page only differs in copy and in telling
+ * the OAuth manager to deep-link back to this provider after login.
+ */
+@Composable
+fun ChatGPTProviderConfigure(
+    provider: ProviderSetting.ChatGPT,
+    onEdit: (ProviderSetting.ChatGPT) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repository: CodexAccountRepository = koinInject()
+    val oauthManager: CodexOAuthManager = koinInject()
+    val providerManager: ProviderManager = koinInject()
+    val toaster = LocalToaster.current
+    val accounts by repository.accounts.collectAsStateWithLifecycle()
+    val oauthStatus by oauthManager.status.collectAsStateWithLifecycle()
+    val canEnable = accounts.any { it.enabled }
+
+    LaunchedEffect(oauthStatus) {
+        when (val status = oauthStatus) {
+            is CodexOAuthStatus.Success -> {
+                val models = runCatching {
+                    providerManager.getProviderByType(provider).listModels(provider)
+                }.getOrElse {
+                    if (it is CancellationException) throw it
+                    emptyList()
+                }
+                val merged = mergeCodexModels(provider.models, models)
+                onEdit(provider.copy(enabled = true, models = merged))
+                oauthManager.consumeResult()
+            }
+
+            is CodexOAuthStatus.Error -> {
+                toaster.show(status.message, type = ToastType.Error)
+                oauthManager.consumeResult()
+            }
+
+            CodexOAuthStatus.Waiting, CodexOAuthStatus.Idle -> Unit
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors =
+                CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.chatgpt_provider_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = { oauthManager.startLogin(provider.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.codex_sign_in))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.chatgpt_enable),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text =
+                        if (canEnable) {
+                            stringResource(R.string.codex_round_robin_description)
+                        } else {
+                            stringResource(R.string.codex_sign_in_required)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = provider.enabled,
+                onCheckedChange = { onEdit(provider.copy(enabled = it)) },
+                enabled = provider.enabled || canEnable,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.codex_accounts_count, accounts.size),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        repository.refreshAll()
+                    }
+                },
+                enabled = accounts.isNotEmpty(),
+            ) {
+                Text(stringResource(R.string.codex_check_status))
+            }
+        }
+
+        if (accounts.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors =
+                    CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.chatgpt_no_accounts),
+                    modifier = Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            accounts.forEach { account ->
+                CodexAccountCard(
+                    account = account,
+                    removeTitle = stringResource(R.string.chatgpt_remove_account_title),
+                    onEnabledChange = { enabled ->
+                        scope.launch { repository.setEnabled(account.id, enabled) }
+                    },
+                    onRefresh = {
+                        scope.launch {
+                            runCatching { repository.refreshAccount(account.id) }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    toaster.show(
+                                        it.message ?: context.getString(
+                                            R.string.codex_refresh_failed,
+                                        ),
+                                        type = ToastType.Error,
+                                    )
+                                }
+                        }
+                    },
+                    onReauthenticate = { oauthManager.startLogin(provider.id) },
+                    onDelete = {
+                        scope.launch {
+                            repository.delete(account.id)
+                            if (repository.accounts.value.isEmpty() && provider.enabled) {
+                                onEdit(provider.copy(enabled = false))
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

@@ -19,6 +19,7 @@ internal fun MediaGenerationProviderSetting.withResolvedVaultCredentials(
     resolve: (String) -> String? = { VaultProviderKeyRefs.resolveOrNull(it) },
 ): MediaGenerationProviderSetting = copyProvider(
     apiKey = resolveVaultCredentialValue(apiKey, resolve),
+    customHeaders = customHeaders.map { it.copy(value = resolveVaultCredentialValue(it.value, resolve)) },
 )
 
 internal fun ASRProviderSetting.withResolvedVaultCredentials(

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -48,6 +49,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.provider.CustomHeader
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Delete01
@@ -56,6 +58,7 @@ import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.mediagen.model.MediaGenerationModel
 import me.rerere.mediagen.model.MediaKind
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
@@ -202,8 +205,23 @@ fun MediaGenerationProviderBasicConfigure(
                 }
             }
         }
+
+        CustomHeaders(
+            headers = setting.customHeaders.map { it.toChatCustomHeader() },
+            onUpdate = { headers ->
+                onValueChange(setting.copyProvider(customHeaders = headers.map { it.toMediaCustomHeader() }))
+            },
+        )
     }
 }
+
+// The media header type mirrors the chat one; the editor works with the chat type,
+// so the mapping lives at this boundary and nowhere else.
+private fun MediaGenerationCustomHeader.toChatCustomHeader(): CustomHeader =
+    CustomHeader(name = name, value = value)
+
+private fun CustomHeader.toMediaCustomHeader(): MediaGenerationCustomHeader =
+    MediaGenerationCustomHeader(name = name, value = value)
 
 @Composable
 fun MediaGenerationProviderModelsConfigure(
@@ -699,6 +717,9 @@ private suspend fun fetchRemoteMediaModels(
             val reqBuilder = Request.Builder().url("$resolvedBase/models").get()
             if (resolvedKey.isNotBlank()) {
                 reqBuilder.addHeader("Authorization", "Bearer $resolvedKey")
+            }
+            setting.customHeaders.filter { it.name.isNotBlank() }.forEach { header ->
+                reqBuilder.header(header.name, VaultProviderKeyRefs.resolveValue(header.value))
             }
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()

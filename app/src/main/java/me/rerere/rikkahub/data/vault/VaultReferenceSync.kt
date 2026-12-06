@@ -105,7 +105,12 @@ object VaultReferenceSync {
     ): Pair<Settings, Int> {
         var changed = 0
         val mediaProviders = settings.mediaGenerationProviders.map { provider ->
-            provider.copyProvider(apiKey = renameInText(provider.apiKey, oldName, newName)).also {
+            provider.copyProvider(
+                apiKey = renameInText(provider.apiKey, oldName, newName),
+                customHeaders = provider.customHeaders.map { header ->
+                    header.copy(value = renameInText(header.value, oldName, newName))
+                },
+            ).also {
                 if (it != provider) changed++
             }
         }

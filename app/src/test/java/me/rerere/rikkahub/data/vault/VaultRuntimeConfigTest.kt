@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
 import me.rerere.asr.ASRProviderSetting
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.search.SearchServiceOptions
 import me.rerere.tts.provider.TTSProviderSetting
@@ -27,6 +28,24 @@ class VaultRuntimeConfigTest {
         assertEquals(configured.name, runtime.name)
         assertNotSame(configured, runtime)
         assertEquals("legacy-synthetic-key", resolveVaultCredentialValue("legacy-synthetic-key", resolve))
+    }
+
+    @Test
+    fun mediaProviderCustomHeaderValuesResolveLikeApiKey() {
+        val configured = MediaGenerationProviderSetting.OpenAI(
+            apiKey = "\$\$SYNTHETIC_PROVIDER_KEY",
+            customHeaders = listOf(
+                MediaGenerationCustomHeader("X-Proxy-Token", "\$\$SYNTHETIC_PROVIDER_KEY"),
+                MediaGenerationCustomHeader("X-Tenant", "plain-tenant"),
+                MediaGenerationCustomHeader("X-Missing", "\$\$MISSING_SYNTHETIC_KEY"),
+            ),
+        )
+        val runtime = configured.withResolvedVaultCredentials(resolve)
+
+        assertEquals("synthetic-resolved-key", runtime.customHeaders[0].value)
+        assertEquals("plain-tenant", runtime.customHeaders[1].value)
+        assertEquals("", runtime.customHeaders[2].value)
+        assertEquals("\$\$SYNTHETIC_PROVIDER_KEY", configured.customHeaders[0].value)
     }
 
     @Test

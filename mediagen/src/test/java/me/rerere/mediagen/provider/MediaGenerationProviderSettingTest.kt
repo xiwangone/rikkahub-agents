@@ -3,6 +3,7 @@ package me.rerere.mediagen.provider
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import me.rerere.mediagen.model.MediaGenerationModel
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.model.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,77 @@ class MediaGenerationProviderSettingTest {
         assertEquals(listOf(MediaKind.VIDEO, MediaKind.IMAGE), decoded.models.map { it.kind })
         // supportedKinds 描述的是适配器，不随配置保存
         assertFalse("supportedKinds" in Json.parseToJsonElement(encoded).jsonObject)
+    }
+
+    @Test
+    fun customHeadersSurviveSerializationRoundTrip() {
+        val setting: MediaGenerationProviderSetting = MediaGenerationProviderSetting.OpenAI(
+            customHeaders = listOf(
+                MediaGenerationCustomHeader("X-Tenant", "acme"),
+                MediaGenerationCustomHeader("Authorization", "Bearer custom"),
+            ),
+        )
+
+        val encoded = Json.encodeToString(MediaGenerationProviderSetting.serializer(), setting)
+        val decoded = Json.decodeFromString(MediaGenerationProviderSetting.serializer(), encoded)
+
+        assertEquals(setting, decoded)
+        assertEquals(
+            listOf("X-Tenant", "Authorization"),
+            decoded.customHeaders.map { it.name },
+        )
+    }
+
+    @Test
+    fun customHeadersDefaultToEmptyForOldStoredJson() {
+        val oldJson = """{"type":"openai","id":"00000000-0000-0000-0000-000000000000","name":"OpenAI","apiKey":"sk-test","baseUrl":"https://api.openai.com/v1","models":[]}"""
+
+        val decoded = Json.decodeFromString(MediaGenerationProviderSetting.serializer(), oldJson)
+
+        assertEquals(emptyList<MediaGenerationCustomHeader>(), decoded.customHeaders)
+    }
+
+    @Test
+    fun copyProviderReplacesCustomHeadersAndKeepsOthers() {
+        val setting = MediaGenerationProviderSetting.OpenAI(apiKey = "sk-test")
+        val headers = listOf(MediaGenerationCustomHeader("X-Tenant", "acme"))
+
+        val copy = setting.copyProvider(customHeaders = headers)
+
+        assertEquals(headers, copy.customHeaders)
+        assertEquals("sk-test", copy.apiKey)
+        assertEquals(setting.id, copy.id)
+        assertEquals(setting.models, copy.models)
+    }
+
+    @Test
+    fun downloadHeadersSendCustomHeadersOnlyToSameOrigin() {
+        val setting = MediaGenerationProviderSetting.OpenAI(
+            apiKey = "sk-test",
+            customHeaders = listOf(MediaGenerationCustomHeader("X-Tenant", "acme")),
+        )
+
+        assertEquals(
+            mapOf("Authorization" to "Bearer sk-test", "X-Tenant" to "acme"),
+            setting.downloadHeaders("https://api.openai.com/v1/videos/abc/content"),
+        )
+        assertEquals(
+            emptyMap<String, String>(),
+            setting.downloadHeaders("https://cdn.example.com/out.mp4"),
+        )
+    }
+
+    @Test
+    fun downloadHeadersCustomAuthorizationOverridesBearer() {
+        val setting = MediaGenerationProviderSetting.OpenAI(
+            apiKey = "sk-test",
+            customHeaders = listOf(MediaGenerationCustomHeader("Authorization", "Bearer custom")),
+        )
+
+        assertEquals(
+            mapOf("Authorization" to "Bearer custom"),
+            setting.downloadHeaders("https://api.openai.com/v1/videos/abc/content"),
+        )
     }
 
     @Test

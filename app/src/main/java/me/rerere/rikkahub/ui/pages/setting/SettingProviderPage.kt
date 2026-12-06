@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.net.Uri
-import android.view.WindowManager
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -14,9 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -28,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -43,7 +40,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +53,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import me.rerere.ai.provider.ProviderSetting
@@ -87,9 +81,6 @@ import me.rerere.rikkahub.ui.components.ui.decodeProviderSetting
 import me.rerere.rikkahub.ui.components.ui.rememberReorderCommitState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.hooks.useEditState
-import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
-import me.rerere.rikkahub.ui.pages.setting.components.convertTo
 import androidx.compose.foundation.layout.Box
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderRequirement
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeSheet
@@ -120,12 +111,29 @@ internal fun ProviderSetting.matchesProviderQuery(
     return models.filterByKeywords(q).isNotEmpty()
 }
 
+/**
+ * 列表可见性：搜索词与「只看已启用」是与关系，禁用的提供商只在开关关着时出现。
+ * 纯函数，供单测直接覆盖；组合层只负责把状态传进来。
+ */
+internal fun List<ProviderSetting>.filterVisibleProviders(
+    query: String,
+    typeNames: Map<Uuid, String>,
+    showEnabledOnly: Boolean,
+): List<ProviderSetting> =
+    filter { provider ->
+        (!showEnabledOnly || provider.enabled) &&
+            provider.matchesProviderQuery(query, typeNames[provider.id].orEmpty())
+    }
+
 @Composable
 fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var searchQuery by remember { mutableStateOf("") }
+    // 只看已启用：视图过滤，跟搜索框同一口径——仅当次会话有效，跨启动不保留，
+    // 新开页面默认全量展示，禁用的提供商不会被静默藏起来。进详情页返回与旋转后仍在。
+    var showEnabledOnly by rememberSaveable { mutableStateOf(false) }
     val lazyListState = rememberLazyListState()
     var providerToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
     // 拖动只改本地顺序，停手后统一提交一次（每格都写设置会让整列重组、拖动明显卡顿）
@@ -134,7 +142,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
             items = settings.providers,
             key = { it.id },
             // 过滤态下列表下标与全量 providers 不一致（直接套用会移动错项）→ 仅未过滤时允许排序
-            enabled = searchQuery.isBlank(),
+            enabled = searchQuery.isBlank() && !showEnabledOnly,
             onCommit = { vm.updateSettings { current -> current.copy(providers = it) } },
         )
     val reorderableState =
@@ -146,13 +154,12 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     // 不能在 remember 的计算块里调 @Composable。
     val providerTypeNames = settings.providers.associate { it.id to providerTypeName(it.providerKey) }
     val providersByQuery =
-        remember(settings.providers, searchQuery, providerTypeNames) {
-            settings.providers.filter { provider ->
-                provider.matchesProviderQuery(searchQuery, providerTypeNames[provider.id].orEmpty())
-            }
+        remember(settings.providers, searchQuery, providerTypeNames, showEnabledOnly) {
+            settings.providers.filterVisibleProviders(searchQuery, providerTypeNames, showEnabledOnly)
         }
     // 非过滤态用拖动本地顺序（拖动即时反馈）；过滤态下标与全量不一致 → 不参与排序
-    val filteredProviders = if (searchQuery.isBlank()) reorderCommit.items else providersByQuery
+    val isFiltering = searchQuery.isNotBlank() || showEnabledOnly
+    val filteredProviders = if (isFiltering) providersByQuery else reorderCommit.items
 
     // 新增的提供商插在列表最前，用户若已滚到下面就看不见；搜索词还可能把它整个过滤掉。
     // 设置是异步写入的 → 先记下待滚的 id，等新项真的进了 filteredProviders 再滚，滚完即清。
@@ -164,6 +171,14 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
         if (index >= 0) {
             lazyListState.animateScrollToItem(index)
             pendingScrollId = null
+        }
+    }
+    // 新建详情页保存后回列表：滚动请求经进程内 holder 跨页传一次，用完即清。
+    val newProviderScrollId by NewProviderScrollRequest.providerId.collectAsStateWithLifecycle()
+    LaunchedEffect(newProviderScrollId) {
+        newProviderScrollId?.let {
+            pendingScrollId = it
+            NewProviderScrollRequest.consume()
         }
     }
 
@@ -232,6 +247,21 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 shape = CircleShape,
             )
 
+            // 只看已启用：常驻一行，不过滤时它就是个未选中的 chip，不随有无禁用项出现消失。
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = showEnabledOnly,
+                    onClick = { showEnabledOnly = !showEnabledOnly },
+                    label = { Text(stringResource(R.string.setting_provider_page_show_enabled_only)) },
+                )
+            }
+
             // 搜不到/一个没有时以前整页空白：给空态文案，新建/导入入口本来就在顶栏。
             if (filteredProviders.isEmpty()) {
                 Box(
@@ -244,10 +274,10 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     Text(
                         text =
                             stringResource(
-                                if (searchQuery.isBlank()) {
-                                    R.string.setting_provider_page_empty
-                                } else {
-                                    R.string.setting_provider_page_empty_search
+                                when {
+                                    searchQuery.isNotBlank() -> R.string.setting_provider_page_empty_search
+                                    showEnabledOnly -> R.string.setting_provider_page_empty_enabled_only
+                                    else -> R.string.setting_provider_page_empty
                                 },
                                 ),
                             style = MaterialTheme.typography.bodyMedium,
@@ -573,24 +603,6 @@ private fun handleImageQRCode(
     }
 }
 
-// 对话框窗口默认走 adjustPan：键盘弹起时整个窗口平移，imePadding 收不到 inset，
-// 按钮行会被键盘盖住。改成 adjustResize 后窗口在键盘上方重新布局，按钮行随之顶到键盘之上。
-// 只改这一个对话框的窗口，退出时恢复原模式。
-@Composable
-private fun DialogAdjustResizeEffect() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val window = (view.parent as? DialogWindowProvider)?.window
-        val oldMode = window?.attributes?.softInputMode
-        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose {
-            if (window != null && oldMode != null) {
-                window.setSoftInputMode(oldMode)
-            }
-        }
-    }
-}
-
 // Add sheet entries: the convertible types in Types order, then the subscription
 // providers, with the backend service last. AICore is not here: it is a singleton
 // built-in and cannot be added twice. The import entry stays a separate top-bar
@@ -602,6 +614,7 @@ private val AddProviderSheetTypes: List<String> =
         "claude",
         "deepseek",
         "codex",
+        "chatgpt",
         "grok",
         "gemini_oauth",
         "backend",
@@ -609,11 +622,7 @@ private val AddProviderSheetTypes: List<String> =
 
 @Composable
 private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
-    val dialogState =
-        useEditState<ProviderSetting> {
-            onAdd(it.copyProvider(name = it.name.trim()))
-        }
-
+    val navController = LocalNavController.current
     var showTypeSheet by remember { mutableStateOf(false) }
     IconButton(
         onClick = {
@@ -634,63 +643,15 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
                     // Subscription providers have no apiKey/baseUrl form: add them
                     // directly, the user signs in from the detail page.
                     "codex" -> onAdd(ProviderSetting.Codex())
+                    "chatgpt" -> onAdd(ProviderSetting.ChatGPT())
                     "grok" -> onAdd(ProviderSetting.Grok())
                     "gemini_oauth" -> onAdd(ProviderSetting.GeminiOAuth())
-                    // Fresh DeepSeek ships with its two curated models; convertTo
-                    // would clear them (correct for a type switch, wrong for an add).
-                    "deepseek" -> dialogState.open(ProviderSetting.DeepSeek())
-                    else -> dialogState.open(ProviderSetting.OpenAI().convertTo(type))
+                    // Anything else opens the detail page with an empty form;
+                    // the draft lives only in memory until Save.
+                    else -> navController.navigate(Screen.SettingProviderDetailNew(providerKey = type))
                 }
             },
             onDismiss = { showTypeSheet = false },
-        )
-    }
-
-    if (dialogState.isEditing) {
-        AlertDialog(
-            onDismissRequest = {
-                dialogState.dismiss()
-            },
-            title = {
-                Text(stringResource(R.string.setting_provider_page_add_provider))
-            },
-            text = {
-                DialogAdjustResizeEffect()
-                dialogState.currentState?.let {
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 520.dp)
-                                .imePadding()
-                                .verticalScroll(rememberScrollState()),
-                    ) {
-                        ProviderConfigure(it, showTypeSwitcher = false) { newState ->
-                            dialogState.currentState = newState
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        dialogState.confirm()
-                    },
-                    modifier = Modifier.imePadding(),
-                ) {
-                    Text(stringResource(R.string.setting_provider_page_add))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        dialogState.dismiss()
-                    },
-                    modifier = Modifier.imePadding(),
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
         )
     }
 }

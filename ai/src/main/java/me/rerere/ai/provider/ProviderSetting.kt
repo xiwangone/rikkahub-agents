@@ -55,6 +55,7 @@ val ProviderSetting.supportsBuiltInSearch: Boolean
         is ProviderSetting.LlamaCppLocal -> false
         is ProviderSetting.Codex -> false
         is ProviderSetting.Grok -> false
+        is ProviderSetting.ChatGPT -> false
         is ProviderSetting.DeepSeek -> false
         is ProviderSetting.Backend -> false
     }
@@ -474,6 +475,55 @@ sealed class ProviderSetting {
         @Transient override val builtIn: Boolean = true,
     ) : ProviderSetting() {
         override val providerKey = "codex"
+
+        override fun addModel(model: Model): ProviderSetting = copy(models = models + model)
+
+        override fun editModel(model: Model): ProviderSetting =
+            copy(models = models.map { if (it.id == model.id) model.copy() else it })
+
+        override fun delModel(model: Model): ProviderSetting =
+            copy(models = models.filter { it.id != model.id })
+
+        override fun moveMove(from: Int, to: Int): ProviderSetting {
+            return copy(models = models.toMutableList().apply {
+                val model = removeAt(from)
+                add(to, model)
+            })
+        }
+
+        override fun copyProvider(
+            id: Uuid,
+            enabled: Boolean,
+            name: String,
+            models: List<Model>,
+            balanceOption: BalanceOption,
+            customHeaders: List<CustomHeader>,
+            builtIn: Boolean,
+        ): ProviderSetting {
+            return copy(
+                id = id,
+                enabled = enabled,
+                name = name,
+                models = models,
+                balanceOption = balanceOption,
+                builtIn = builtIn,
+                customHeaders = customHeaders,
+            )
+        }
+    }
+
+    @Serializable
+    @SerialName("chatgpt")
+    data class ChatGPT(
+        override var id: Uuid = Uuid.random(),
+        override var enabled: Boolean = false,
+        override var name: String = "ChatGPT",
+        override var models: List<Model> = emptyList(),
+        override val balanceOption: BalanceOption = BalanceOption(),
+        override val customHeaders: List<CustomHeader> = emptyList(),
+        @Transient override val builtIn: Boolean = true,
+    ) : ProviderSetting() {
+        override val providerKey = "chatgpt"
 
         override fun addModel(model: Model): ProviderSetting = copy(models = models + model)
 

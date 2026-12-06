@@ -632,6 +632,10 @@ class SettingsStore(
                             models = provider.models.distinctBy { model -> model.id }
                         )
 
+                        is ProviderSetting.ChatGPT -> provider.copy(
+                            models = provider.models.distinctBy { model -> model.id }
+                        )
+
                         is ProviderSetting.Backend -> provider.copy(
                             models = provider.models.distinctBy { model -> model.id }
                         )

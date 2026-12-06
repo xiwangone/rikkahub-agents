@@ -1388,6 +1388,8 @@
   <string name="setting_provider_page_response_api_warning">Response API是OpenAI新一代API，大部分提供商并不支持，如果你不知道这是什么，不要开启</string>
   <string name="setting_provider_page_save">保存</string>
   <string name="setting_provider_page_save_success">保存成功</string>
+  <string name="setting_provider_page_name_required">提供商名称不能为空</string>
+  <string name="setting_provider_page_invalid_base_url">Base URL 无效</string>
   <string name="setting_provider_icon_pick_title">选择图标</string>
   <string name="setting_provider_icon_pick_search">搜索图标</string>
   <string name="setting_provider_icon_pick_reset">恢复自动</string>
@@ -1397,6 +1399,8 @@
   <string name="setting_provider_page_search_providers">搜索提供商</string>
   <string name="setting_provider_page_empty">还没有供应商</string>
   <string name="setting_provider_page_empty_search">没有匹配的供应商</string>
+  <string name="setting_provider_page_empty_enabled_only">没有已启用的提供商</string>
+  <string name="setting_provider_page_show_enabled_only">只看已启用</string>
   <string name="setting_provider_page_search_models">搜索模型</string>
   <string name="setting_provider_page_empty_search_models">没有匹配的模型</string>
   <string name="setting_provider_page_recommend">推荐提供商</string>
@@ -2585,6 +2589,10 @@
   <string name="codex_refresh_failed">刷新账号失败</string>
   <string name="codex_remove_account_title">移除 Codex 账号？</string>
   <string name="codex_remove_account_message">若要再次使用此账号，需要重新登录。</string>
+  <string name="chatgpt_provider_description">使用 ChatGPT 账号 OAuth 和 Responses API。此集成依赖 ChatGPT 服务兼容性。</string>
+  <string name="chatgpt_enable">启用 ChatGPT</string>
+  <string name="chatgpt_no_accounts">尚未登录 ChatGPT 账号。</string>
+  <string name="chatgpt_remove_account_title">移除 ChatGPT 账号？</string>
   <string name="codex_remove">移除</string>
   <string name="codex_token_available">令牌可用</string>
   <string name="codex_token_expired">令牌已过期</string>

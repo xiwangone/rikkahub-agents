@@ -144,6 +144,31 @@ class ProviderConfigureConvertToTest {
     }
 
     @Test
+    fun `chatgpt has no baseUrl to reset`() {
+        val chatgpt = ProviderSetting.ChatGPT()
+        assertEquals("", chatgpt.defaultBaseUrlForReset())
+        assertTrue(chatgpt.isUsingDefaultBaseUrl())
+        assertSame(chatgpt, chatgpt.resetBaseUrlToDefault())
+    }
+
+    @Test
+    fun `convertTo from chatgpt keeps id and name, clears models and credentials`() {
+        val original = ProviderSetting.ChatGPT(
+            id = Uuid.random(),
+            enabled = true,
+            name = "My ChatGPT",
+            models = listOf(Model(id = Uuid.random(), modelId = "gpt-5")),
+        )
+
+        val converted = original.convertTo("openai") as ProviderSetting.OpenAI
+        assertEquals(original.id, converted.id)
+        assertEquals(original.name, converted.name)
+        assertEquals(emptyList<Model>(), converted.models)
+        assertEquals("", converted.apiKey)
+        assertEquals("", converted.baseUrl)
+    }
+
+    @Test
     fun `convertTo should switch openai to deepseek keeping key and endpoint`() {
         val original = ProviderSetting.OpenAI(
             name = "My DeepSeek",

@@ -1169,6 +1169,8 @@
   <string name="setting_provider_page_response_api_warning">Response APIはOpenAIの次世代APIです。ほとんどのプロバイダーはサポートしていません。これが何かわからない場合は、有効にしないでください。</string>
   <string name="setting_provider_page_save">保存</string>
   <string name="setting_provider_page_save_success">保存に成功しました</string>
+  <string name="setting_provider_page_name_required">プロバイダー名を入力してください</string>
+  <string name="setting_provider_page_invalid_base_url">Base URL が無効です</string>
   <string name="setting_provider_icon_pick_title">アイコンを選択</string>
   <string name="setting_provider_icon_pick_search">アイコンを検索</string>
   <string name="setting_provider_icon_pick_reset">自動に戻す</string>
@@ -1178,6 +1180,8 @@
   <string name="setting_provider_page_search_providers">プロバイダーを検索</string>
   <string name="setting_provider_page_empty">プロバイダーがまだありません</string>
   <string name="setting_provider_page_empty_search">一致するプロバイダーがありません</string>
+  <string name="setting_provider_page_empty_enabled_only">有効なプロバイダーがありません</string>
+  <string name="setting_provider_page_show_enabled_only">有効のみ</string>
   <string name="setting_provider_page_search_models">モデルを検索</string>
   <string name="setting_provider_page_empty_search_models">一致するモデルがありません</string>
   <string name="setting_provider_page_recommend">おすすめのプロバイダー</string>
@@ -2221,6 +2225,10 @@
   <string name="codex_refresh_failed">アカウントの更新に失敗しました</string>
   <string name="codex_remove_account_title">Codex アカウントを削除しますか？</string>
   <string name="codex_remove_account_message">このアカウントを再度使用するには、もう一度サインインする必要があります。</string>
+  <string name="chatgpt_provider_description">ChatGPT アカウントの OAuth と Responses API を使用します。この連携は ChatGPT サービスとの互換性に依存します。</string>
+  <string name="chatgpt_enable">ChatGPT を有効にする</string>
+  <string name="chatgpt_no_accounts">ChatGPT アカウントにサインインしていません。</string>
+  <string name="chatgpt_remove_account_title">ChatGPT アカウントを削除しますか？</string>
   <string name="codex_remove">削除</string>
   <string name="codex_token_available">トークンは利用可能です</string>
   <string name="codex_token_expired">トークンの有効期限が切れています</string>

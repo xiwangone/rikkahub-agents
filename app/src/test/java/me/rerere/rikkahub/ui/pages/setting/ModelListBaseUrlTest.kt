@@ -43,6 +43,7 @@ class ModelListBaseUrlTest {
         assertEquals("", ProviderSetting.LiteRtLocal().modelListBaseUrl())
         assertEquals("", ProviderSetting.LlamaCppLocal().modelListBaseUrl())
         assertEquals("", ProviderSetting.Codex().modelListBaseUrl())
+        assertEquals("", ProviderSetting.ChatGPT().modelListBaseUrl())
         assertEquals("", ProviderSetting.Grok().modelListBaseUrl())
         assertEquals("", ProviderSetting.GeminiOAuth().modelListBaseUrl())
     }

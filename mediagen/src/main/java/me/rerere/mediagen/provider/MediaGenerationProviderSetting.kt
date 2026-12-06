@@ -7,6 +7,13 @@ import me.rerere.mediagen.model.MediaKind
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.uuid.Uuid
 
+// 用户配置的单个请求头：名与值都按原样发送。
+@Serializable
+data class MediaGenerationCustomHeader(
+    val name: String,
+    val value: String,
+)
+
 /**
  * 厂商级配置：只保存凭据和该厂商下的模型列表，同一份配置可以同时提供图像和视频模型。
  */
@@ -21,11 +28,23 @@ sealed class MediaGenerationProviderSetting {
     // What our adapter implements, not every API offered by this vendor.
     abstract val supportedKinds: Set<MediaKind>
 
+    // 用户配置的请求头，同名时覆盖内置请求头（包括 Authorization）。
+    abstract val customHeaders: List<MediaGenerationCustomHeader>
+
     /**
      * 下载产出地址 [url] 时要带上的请求头。多数厂商给的是带签名的地址，不需要额外的头；
      * OpenRouter 的视频、以及部分 MiniMax 中转站的结果要凭 API Key 从它自己的接口取。
+     * 用户配置的请求头只发给与 [baseUrl] 同源的地址，不会跟到 CDN 这类第三方地址上。
      */
-    open fun downloadHeaders(url: String): Map<String, String> = emptyMap()
+    open fun downloadHeaders(url: String): Map<String, String> = sameOriginCustomHeaders(url)
+
+    // 与 baseUrl 同源时才带上用户配置的请求头；跨源地址不带，避免把可能含凭证的头送给第三方。
+    protected fun sameOriginCustomHeaders(url: String): Map<String, String> {
+        val target = url.toHttpUrlOrNull() ?: return emptyMap()
+        val base = baseUrl.toHttpUrlOrNull() ?: return emptyMap()
+        if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return emptyMap()
+        return customHeaders.filter { it.name.isNotBlank() }.associate { it.name to it.value }
+    }
 
     // 密钥只发给 baseUrl 所在的站点，结果地址指向别处时原样下载
     protected fun sameOriginBearer(url: String): Map<String, String> {
@@ -41,6 +60,7 @@ sealed class MediaGenerationProviderSetting {
         apiKey: String = this.apiKey,
         baseUrl: String = this.baseUrl,
         models: List<MediaGenerationModel> = this.models,
+        customHeaders: List<MediaGenerationCustomHeader> = this.customHeaders,
     ): MediaGenerationProviderSetting
 
     @Serializable
@@ -50,7 +70,8 @@ sealed class MediaGenerationProviderSetting {
         override val name: String = "OpenAI",
         override val apiKey: String = "",
         override val baseUrl: String = "https://api.openai.com/v1",
-        override val models: List<MediaGenerationModel> = listOf(
+
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "gpt-image-2", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "sora-2", kind = MediaKind.VIDEO),
             MediaGenerationModel(modelId = "sora-2-pro", kind = MediaKind.VIDEO),
@@ -60,7 +81,8 @@ sealed class MediaGenerationProviderSetting {
             get() = setOf(MediaKind.IMAGE, MediaKind.VIDEO)
 
         // 视频完成态地址是同源的 /videos/{id}/content，下载时要带 API Key
-        override fun downloadHeaders(url: String): Map<String, String> = sameOriginBearer(url)
+        override fun downloadHeaders(url: String): Map<String, String> =
+            sameOriginBearer(url) + sameOriginCustomHeaders(url)
 
         override fun copyProvider(
             id: Uuid,
@@ -68,6 +90,7 @@ sealed class MediaGenerationProviderSetting {
             apiKey: String,
             baseUrl: String,
             models: List<MediaGenerationModel>,
+            customHeaders: List<MediaGenerationCustomHeader>,
         ): MediaGenerationProviderSetting {
             return this.copy(
                 id = id,
@@ -75,6 +98,7 @@ sealed class MediaGenerationProviderSetting {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 models = models,
+                customHeaders = customHeaders,
             )
         }
     }
@@ -91,7 +115,8 @@ sealed class MediaGenerationProviderSetting {
         override val apiKey: String = "",
         val workspaceId: String = "",
         override val baseUrl: String = "https://$WORKSPACE_PLACEHOLDER.cn-beijing.maas.aliyuncs.com/api/v1",
-        override val models: List<MediaGenerationModel> = listOf(
+
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "wan2.7-image-pro", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "wan3.0-video", kind = MediaKind.VIDEO),
         ),
@@ -105,6 +130,7 @@ sealed class MediaGenerationProviderSetting {
             apiKey: String,
             baseUrl: String,
             models: List<MediaGenerationModel>,
+            customHeaders: List<MediaGenerationCustomHeader>,
         ): MediaGenerationProviderSetting {
             return this.copy(
                 id = id,
@@ -112,6 +138,7 @@ sealed class MediaGenerationProviderSetting {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 models = models,
+                customHeaders = customHeaders,
             )
         }
 
@@ -128,7 +155,8 @@ sealed class MediaGenerationProviderSetting {
         override val name: String = "APIMart",
         override val apiKey: String = "",
         override val baseUrl: String = "https://api.apimart.ai/v1",
-        override val models: List<MediaGenerationModel> = listOf(
+
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "gpt-image-2.6-flare", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "gpt-image-2.6-sunburst", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "MiniMax-H3", kind = MediaKind.VIDEO),
@@ -143,6 +171,7 @@ sealed class MediaGenerationProviderSetting {
             apiKey: String,
             baseUrl: String,
             models: List<MediaGenerationModel>,
+            customHeaders: List<MediaGenerationCustomHeader>,
         ): MediaGenerationProviderSetting {
             return this.copy(
                 id = id,
@@ -150,6 +179,7 @@ sealed class MediaGenerationProviderSetting {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 models = models,
+                customHeaders = customHeaders,
             )
         }
     }
@@ -161,7 +191,8 @@ sealed class MediaGenerationProviderSetting {
         override val name: String = "Volcengine",
         override val apiKey: String = "",
         override val baseUrl: String = "https://ark.cn-beijing.volces.com/api/v3",
-        override val models: List<MediaGenerationModel> = listOf(
+
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "doubao-seedream-5-0-pro-260628", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "doubao-seedance-2-0-260128", kind = MediaKind.VIDEO),
         ),
@@ -175,6 +206,7 @@ sealed class MediaGenerationProviderSetting {
             apiKey: String,
             baseUrl: String,
             models: List<MediaGenerationModel>,
+            customHeaders: List<MediaGenerationCustomHeader>,
         ): MediaGenerationProviderSetting {
             return this.copy(
                 id = id,
@@ -182,6 +214,7 @@ sealed class MediaGenerationProviderSetting {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 models = models,
+                customHeaders = customHeaders,
             )
         }
     }
@@ -193,7 +226,8 @@ sealed class MediaGenerationProviderSetting {
         override val name: String = "MiniMax",
         override val apiKey: String = "",
         override val baseUrl: String = "https://api.minimaxi.com/v2",
-        override val models: List<MediaGenerationModel> = listOf(
+
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "MiniMax-H3", kind = MediaKind.VIDEO),
         ),
     ) : MediaGenerationProviderSetting() {
@@ -201,7 +235,8 @@ sealed class MediaGenerationProviderSetting {
             get() = setOf(MediaKind.VIDEO)
 
         // 官方结果是带签名的直链（不同源），中转站可能把视频放在自己需要鉴权的接口后面
-        override fun downloadHeaders(url: String): Map<String, String> = sameOriginBearer(url)
+        override fun downloadHeaders(url: String): Map<String, String> =
+            sameOriginBearer(url) + sameOriginCustomHeaders(url)
 
         override fun copyProvider(
             id: Uuid,
@@ -209,6 +244,7 @@ sealed class MediaGenerationProviderSetting {
             apiKey: String,
             baseUrl: String,
             models: List<MediaGenerationModel>,
+            customHeaders: List<MediaGenerationCustomHeader>,
         ): MediaGenerationProviderSetting {
             return this.copy(
                 id = id,
@@ -216,6 +252,7 @@ sealed class MediaGenerationProviderSetting {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 models = models,
+                customHeaders = customHeaders,
             )
         }
     }
@@ -227,7 +264,8 @@ sealed class MediaGenerationProviderSetting {
         override val name: String = "OpenRouter",
         override val apiKey: String = "",
         override val baseUrl: String = "https://openrouter.ai/api/v1",
-        override val models: List<MediaGenerationModel> = listOf(
+
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "openai/gpt-image-2", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "google/veo-3.1", kind = MediaKind.VIDEO),
         ),
@@ -235,7 +273,8 @@ sealed class MediaGenerationProviderSetting {
         override val supportedKinds: Set<MediaKind>
             get() = setOf(MediaKind.IMAGE, MediaKind.VIDEO)
 
-        override fun downloadHeaders(url: String): Map<String, String> = sameOriginBearer(url)
+        override fun downloadHeaders(url: String): Map<String, String> =
+            sameOriginBearer(url) + sameOriginCustomHeaders(url)
 
         override fun copyProvider(
             id: Uuid,
@@ -243,6 +282,7 @@ sealed class MediaGenerationProviderSetting {
             apiKey: String,
             baseUrl: String,
             models: List<MediaGenerationModel>,
+            customHeaders: List<MediaGenerationCustomHeader>,
         ): MediaGenerationProviderSetting {
             return this.copy(
                 id = id,
@@ -250,6 +290,7 @@ sealed class MediaGenerationProviderSetting {
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 models = models,
+                customHeaders = customHeaders,
             )
         }
     }

@@ -205,6 +205,7 @@ internal fun ProviderSetting.withEncryptedSecrets(ownerIdOverride: String? = nul
         is ProviderSetting.Codex -> copy(customHeaders = encHeaders, models = encModels)
         is ProviderSetting.Grok -> copy(customHeaders = encHeaders, models = encModels)
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = encHeaders, models = encModels)
+        is ProviderSetting.ChatGPT -> copy(customHeaders = encHeaders, models = encModels)
     }
 }
 
@@ -249,6 +250,7 @@ internal fun ProviderSetting.withDecryptedSecrets(ownerIdOverride: String? = nul
         is ProviderSetting.Codex -> copy(customHeaders = decHeaders, models = decModels)
         is ProviderSetting.Grok -> copy(customHeaders = decHeaders, models = decModels)
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = decHeaders, models = decModels)
+        is ProviderSetting.ChatGPT -> copy(customHeaders = decHeaders, models = decModels)
     }
 }
 
@@ -320,6 +322,7 @@ internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
         is ProviderSetting.Codex -> copy(customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.Grok -> copy(customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = cleanHeaders, models = cleanModels)
+        is ProviderSetting.ChatGPT -> copy(customHeaders = cleanHeaders, models = cleanModels)
     }
 }
 
@@ -383,6 +386,7 @@ private fun ProviderSetting.sanitizeSecretFieldsFromBackup(): ProviderSetting {
         is ProviderSetting.Codex -> copy(customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.Grok -> copy(customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = cleanHeaders, models = cleanModels)
+        is ProviderSetting.ChatGPT -> copy(customHeaders = cleanHeaders, models = cleanModels)
     }
 }
 

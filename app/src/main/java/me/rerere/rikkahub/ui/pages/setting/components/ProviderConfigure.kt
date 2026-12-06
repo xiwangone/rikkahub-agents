@@ -104,6 +104,10 @@ fun ProviderConfigure(
                 Unit
             }
 
+            is ProviderSetting.ChatGPT -> {
+                Unit
+            }
+
             is ProviderSetting.Grok -> {
                 Unit
             }
@@ -135,6 +139,7 @@ internal fun providerTypeName(typeKey: String): String =
         "deepseek" -> "DeepSeek"
         "backend" -> stringResource(R.string.backend_service)
         "codex" -> stringResource(R.string.setting_provider_page_type_subscription, "Codex")
+        "chatgpt" -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
         "grok" -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
         "gemini_oauth" -> stringResource(R.string.setting_provider_page_type_subscription, "Gemini")
         "aicore" -> "AICore"
@@ -293,6 +298,7 @@ internal fun ProviderSetting.defaultBaseUrlForReset(): String {
             is ProviderSetting.AICore -> return ""
             is ProviderSetting.LiteRtLocal -> return ""
             is ProviderSetting.Codex -> return ""
+            is ProviderSetting.ChatGPT -> return ""
             is ProviderSetting.Grok -> return ""
             is ProviderSetting.Backend -> return ""
             is ProviderSetting.GeminiOAuth -> return ""
@@ -307,6 +313,7 @@ internal fun ProviderSetting.defaultBaseUrlForReset(): String {
         is ProviderSetting.AICore -> ""
         is ProviderSetting.LiteRtLocal -> ""
         is ProviderSetting.Codex -> ""
+        is ProviderSetting.ChatGPT -> ""
         is ProviderSetting.Grok -> ""
         is ProviderSetting.Backend -> ProviderSetting.Backend().baseUrl
         is ProviderSetting.GeminiOAuth -> ""
@@ -324,6 +331,7 @@ internal fun ProviderSetting.resetBaseUrlToDefault(): ProviderSetting {
         is ProviderSetting.AICore -> this
         is ProviderSetting.LiteRtLocal -> this
         is ProviderSetting.Codex -> this
+        is ProviderSetting.ChatGPT -> this
         is ProviderSetting.Grok -> this
         is ProviderSetting.Backend -> this.copy(baseUrl = defaultBaseUrl)
         is ProviderSetting.GeminiOAuth -> this
@@ -341,6 +349,7 @@ internal fun ProviderSetting.isUsingDefaultBaseUrl(): Boolean {
             is ProviderSetting.AICore -> return true
             is ProviderSetting.LiteRtLocal -> return true
             is ProviderSetting.Codex -> return true
+            is ProviderSetting.ChatGPT -> return true
             is ProviderSetting.Grok -> return true
             is ProviderSetting.Backend -> this.baseUrl
             is ProviderSetting.GeminiOAuth -> return true
@@ -402,6 +411,29 @@ private fun String.normalizePath(): String {
  * 引用本身的合法性由运行时解析决定，这里不把它标红。
  */
 internal fun String.isValidBaseUrl(): Boolean = startsWith("\$\$") || this.toHttpUrlOrNull() != null
+
+/** 新建提供商保存前的校验：名字必填，baseUrl 填了就必须是合法地址。 */
+internal enum class NewProviderValidationError {
+    NAME_REQUIRED,
+    INVALID_BASE_URL,
+}
+
+internal fun ProviderSetting.validateForCreate(): NewProviderValidationError? {
+    // 基类没有 baseUrl 字段：按子类取原始值（不解析 $$ 引用，与字段级标红口径一致）。
+    val rawBaseUrl = when (this) {
+        is ProviderSetting.OpenAI -> baseUrl
+        is ProviderSetting.Google -> baseUrl
+        is ProviderSetting.Claude -> baseUrl
+        is ProviderSetting.DeepSeek -> baseUrl
+        is ProviderSetting.Backend -> baseUrl
+        else -> null
+    }
+    return when {
+        name.trim().isEmpty() -> NewProviderValidationError.NAME_REQUIRED
+        rawBaseUrl != null && rawBaseUrl.isNotBlank() && !rawBaseUrl.isValidBaseUrl() -> NewProviderValidationError.INVALID_BASE_URL
+        else -> null
+    }
+}
 
 /**
  * 端点写回凭证库的守门条件：空值、未改动、非法地址一律不写。

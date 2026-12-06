@@ -21,9 +21,32 @@ class ProviderSettingTest {
         assertFalse(ProviderSetting.LiteRtLocal().supportsBuiltInSearch)
         assertFalse(ProviderSetting.LlamaCppLocal().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Codex().supportsBuiltInSearch)
+        assertFalse(ProviderSetting.ChatGPT().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Grok().supportsBuiltInSearch)
         assertFalse(ProviderSetting.DeepSeek().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Backend().supportsBuiltInSearch)
+    }
+
+    @Test
+    fun `chatgpt is a subscription type without a default seed`() {
+        val chatgpt = ProviderSetting.ChatGPT()
+        assertEquals("chatgpt", chatgpt.providerKey)
+        assertEquals(emptyList<Model>(), chatgpt.models)
+        assertTrue(chatgpt.builtIn)
+        // Subscription types are added from the sheet, not from Types.
+        assertFalse(ProviderSetting.Types.contains("chatgpt"))
+    }
+
+    @Test
+    fun `chatgpt round-trips through polymorphic serialization`() {
+        val original = ProviderSetting.ChatGPT(
+            name = "ChatGPT",
+            enabled = true,
+        )
+        val json = Json.encodeToString(ProviderSetting.serializer(), original)
+        assertTrue(json.contains("\"chatgpt\""))
+        val decoded = Json.decodeFromString(ProviderSetting.serializer(), json)
+        assertEquals(original, decoded)
     }
 
     @Test

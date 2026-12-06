@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import me.rerere.common.http.await
+import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -63,10 +64,24 @@ internal fun truncateErrorSnippet(text: String): String =
     if (text.length <= MAX_ERROR_SNIPPET_CHARS) text
     else text.take(MAX_ERROR_SNIPPET_CHARS) + "... (truncated, ${text.length} chars total)"
 
+// 用户配置的请求头最后套上，同名（不区分大小写）时覆盖内置请求头，包括 Authorization。
+// 空名头的条目跳过；没有配置时原请求直接发出。
+internal fun Request.withCustomHeaders(setting: MediaGenerationProviderSetting): Request {
+    val headers = setting.customHeaders.filter { it.name.isNotBlank() }
+    if (headers.isEmpty()) return this
+    return newBuilder().apply {
+        headers.forEach { header(it.name, it.value) }
+    }.build()
+}
+
 // 响应体在 IO 线程读取，调用方可以直接从主线程协程发起请求
-internal suspend fun OkHttpClient.executeJson(request: Request, provider: String): JsonObject =
+internal suspend fun OkHttpClient.executeJson(
+    request: Request,
+    setting: MediaGenerationProviderSetting,
+    provider: String,
+): JsonObject =
     withContext(Dispatchers.IO) {
-        newCall(request).await().use { response ->
+        newCall(request.withCustomHeaders(setting)).await().use { response ->
             val text = boundedBody(response, MAX_JSON_BODY_BYTES)
             val body = runCatching { mediaGenerationJson.parseToJsonElement(text).jsonObject }
                 .getOrElse { JsonObject(emptyMap()) }

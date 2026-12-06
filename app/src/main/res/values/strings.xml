@@ -1466,6 +1466,8 @@
   <string name="setting_provider_page_response_api_warning">Response API is OpenAI\'s next-generation API. Most providers do not support it. If you don\'t know what this is, don\'t enable it.</string>
   <string name="setting_provider_page_save">Save</string>
   <string name="setting_provider_page_save_success">Save successful</string>
+  <string name="setting_provider_page_name_required">Provider name is required</string>
+  <string name="setting_provider_page_invalid_base_url">Invalid base URL</string>
   <string name="setting_provider_icon_pick_title">Choose icon</string>
   <string name="setting_provider_icon_pick_search">Search icons</string>
   <string name="setting_provider_icon_pick_reset">Use automatic</string>
@@ -1475,6 +1477,8 @@
   <string name="setting_provider_page_search_providers">Search providers</string>
   <string name="setting_provider_page_empty">No providers yet</string>
   <string name="setting_provider_page_empty_search">No matching providers</string>
+  <string name="setting_provider_page_empty_enabled_only">No enabled providers</string>
+  <string name="setting_provider_page_show_enabled_only">Enabled only</string>
   <string name="setting_provider_page_search_models">Search models</string>
   <string name="setting_provider_page_empty_search_models">No matching models</string>
   <string name="setting_provider_page_recommend">Recommended providers</string>
@@ -2653,6 +2657,10 @@
   <string name="codex_refresh_failed">Failed to refresh account</string>
   <string name="codex_remove_account_title">Remove Codex account?</string>
   <string name="codex_remove_account_message">You will need to sign in again to use this account.</string>
+  <string name="chatgpt_provider_description">Uses the ChatGPT account OAuth and Responses API flow. This integration depends on ChatGPT service compatibility.</string>
+  <string name="chatgpt_enable">Enable ChatGPT</string>
+  <string name="chatgpt_no_accounts">No ChatGPT accounts are signed in.</string>
+  <string name="chatgpt_remove_account_title">Remove ChatGPT account?</string>
   <string name="codex_remove">Remove</string>
   <string name="codex_token_available">Token available</string>
   <string name="codex_token_expired">Token expired</string>

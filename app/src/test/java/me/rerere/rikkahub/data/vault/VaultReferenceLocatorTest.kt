@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
 import me.rerere.asr.ASRProviderSetting
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.search.SearchServiceOptions
 import me.rerere.tts.provider.TTSProviderSetting
@@ -75,6 +76,15 @@ class VaultReferenceLocatorTest {
         val ref = "\$\$SYNTHETIC_KEY"
         assertTrue(VaultReferenceLocator.mentions(
             VaultReferenceLocator.mediaSecrets(MediaGenerationProviderSetting.OpenAI(apiKey = ref)),
+            "SYNTHETIC_KEY",
+        ))
+        assertTrue(VaultReferenceLocator.mentions(
+            VaultReferenceLocator.mediaSecrets(
+                MediaGenerationProviderSetting.OpenAI(
+                    apiKey = "plain-key",
+                    customHeaders = listOf(MediaGenerationCustomHeader("X-Proxy-Token", ref)),
+                ),
+            ),
             "SYNTHETIC_KEY",
         ))
         assertTrue(VaultReferenceLocator.mentions(

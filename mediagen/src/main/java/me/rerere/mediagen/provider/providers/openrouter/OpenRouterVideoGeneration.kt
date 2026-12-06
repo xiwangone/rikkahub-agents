@@ -36,7 +36,7 @@ internal class OpenRouterVideoGeneration(
         request: MediaGenerationRequest,
     ): MediaGenerationTask {
         val httpRequest = setting.request("/videos").postJson(buildCreateBody(model, request)).build()
-        return parseTask(setting, client.executeJson(httpRequest, id), model.modelId)
+        return parseTask(setting, client.executeJson(httpRequest, setting, id), model.modelId)
     }
 
     suspend fun query(
@@ -45,7 +45,7 @@ internal class OpenRouterVideoGeneration(
         taskId: String,
     ): MediaGenerationTask {
         val httpRequest = setting.request("/videos/$taskId").get().build()
-        return parseTask(setting, client.executeJson(httpRequest, id), model.modelId)
+        return parseTask(setting, client.executeJson(httpRequest, setting, id), model.modelId)
     }
 
     @Suppress("CyclomaticComplexMethod") // 各家视频接口的可选参数分支平铺构造，拆开会割裂与接口文档的对照

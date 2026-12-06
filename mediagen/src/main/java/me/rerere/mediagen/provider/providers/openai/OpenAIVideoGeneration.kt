@@ -38,7 +38,7 @@ internal class OpenAIVideoGeneration(
         val httpRequest = bearerRequest("$baseUrl/videos", setting.apiKey)
             .postJson(buildCreateBody(model, request))
             .build()
-        return parseTask(setting, client.executeJson(httpRequest, id), model.modelId)
+        return parseTask(setting, client.executeJson(httpRequest, setting, id), model.modelId)
     }
 
     suspend fun query(
@@ -48,7 +48,7 @@ internal class OpenAIVideoGeneration(
     ): MediaGenerationTask {
         val baseUrl = setting.baseUrl.trimEnd('/')
         val httpRequest = bearerRequest("$baseUrl/videos/$taskId", setting.apiKey).get().build()
-        return parseTask(setting, client.executeJson(httpRequest, id), model.modelId)
+        return parseTask(setting, client.executeJson(httpRequest, setting, id), model.modelId)
     }
 
     internal fun buildCreateBody(

@@ -87,13 +87,17 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import me.rerere.rikkahub.ui.pages.setting.components.BackendProviderConfigure
+import me.rerere.rikkahub.ui.pages.setting.components.ChatGPTProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.CodexProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.GrokProviderConfigure
+import me.rerere.rikkahub.ui.pages.setting.components.NewProviderValidationError
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTestDialog
 import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderBalanceOption
+import me.rerere.rikkahub.ui.pages.setting.components.convertTo
 import me.rerere.rikkahub.ui.pages.setting.components.isUsingDefaultBaseUrl
 import me.rerere.rikkahub.ui.pages.setting.components.resetBaseUrlToDefault
+import me.rerere.rikkahub.ui.pages.setting.components.validateForCreate
 import me.rerere.rikkahub.ui.theme.CustomColors
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -115,17 +119,48 @@ private enum class ProviderDetailTab(
         @Composable get() = stringResource(labelRes)
 }
 
+// OAuth 订阅类提供商与后端服务没有分享入口。
+private fun ProviderSetting.supportsShareSheet(): Boolean {
+    if (this is ProviderSetting.Codex) return false
+    if (this is ProviderSetting.ChatGPT) return false
+    if (this is ProviderSetting.Grok) return false
+    if (this is ProviderSetting.Backend) return false
+    return true
+}
+
+// 新建详情页的空表单模板：与原来新建对话框的初始草稿一致。
+// DeepSeek 直接用自带两个精选模型的模板；其他类型走 convertTo（会清空模型）。
+internal fun newProviderTemplate(typeKey: String): ProviderSetting =
+    if (typeKey == "deepseek") ProviderSetting.DeepSeek()
+    else ProviderSetting.OpenAI().convertTo(typeKey)
+
 @Composable
 fun SettingProviderDetailPage(
-    id: Uuid,
+    id: Uuid?,
     vm: SettingVM = koinViewModel(),
+    createType: String? = null,
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
-    val provider = settings.providers.find { it.id == id } ?: return
+    val isCreate = createType != null
+    // 新建模式：草稿只放内存，保存才落盘；返回即丢弃，列表里不留空壳。
+    var createDraft by remember(createType) {
+        mutableStateOf(createType?.let { newProviderTemplate(it) })
+    }
+    val savedProvider = id?.let { lookupId -> settings.providers.find { it.id == lookupId } }
+    // 显式写出非空类型：if 表达式的推断类型是可空的，只靠智能转型的话，
+    // 后面闭包里捕获的可变变量会丢掉转型直接报可空。
+    val provider: ProviderSetting =
+        if (isCreate) {
+            createDraft ?: return
+        } else {
+            savedProvider ?: return
+        }
     val pager = rememberPagerState { ProviderDetailTab.entries.size }
     val toaster = LocalToaster.current
     val saveSuccessText = stringResource(R.string.setting_provider_page_save_success)
+    val nameRequiredText = stringResource(R.string.setting_provider_page_name_required)
+    val invalidBaseUrlText = stringResource(R.string.setting_provider_page_invalid_base_url)
 
     // 图标手动覆盖：点顶部图标打开选择器，选完写覆盖表（渲染优先级：覆盖 > 品牌匹配 > 首字母）
     val settingsStore = koinInject<SettingsStore>()
@@ -156,6 +191,31 @@ fun SettingProviderDetailPage(
     val onDelete = {
         vm.updateSettings { current -> current.copy(providers = current.providers - provider) }
         navController.popBackStack()
+    }
+
+    // 新建模式的保存：校验不过只弹错、不落盘、不退页；通过才插到列表最前并回列表。
+    fun saveNewProvider(toSave: ProviderSetting) {
+        when (toSave.validateForCreate()) {
+            NewProviderValidationError.NAME_REQUIRED -> {
+                toaster.show(nameRequiredText, type = ToastType.Error)
+                return
+            }
+
+            NewProviderValidationError.INVALID_BASE_URL -> {
+                toaster.show(invalidBaseUrlText, type = ToastType.Error)
+                return
+            }
+
+            null -> {
+                val saved = toSave.copyProvider(name = toSave.name.trim())
+                vm.updateSettings { current ->
+                    current.copy(providers = listOf(saved) + current.providers)
+                }
+                NewProviderScrollRequest.request(saved.id.toString())
+                toaster.show(saveSuccessText, type = ToastType.Success)
+                navController.popBackStack()
+            }
+        }
     }
 
     var lastPageIsConfig by remember { mutableStateOf(true) }
@@ -204,7 +264,10 @@ fun SettingProviderDetailPage(
                     ) {
                         AutoAIIcon(
                             provider.name,
-                            modifier = Modifier.size(22.dp).clickable { showIconPicker = true },
+                            modifier =
+                                Modifier.size(22.dp).clickable(enabled = !isCreate) {
+                                    showIconPicker = true
+                                },
                             // 列表与详情必须同口径，否则会出现「列表有图标、点进去是首字母」
                             baseUrl = provider.baseUrlOrNull(),
                             iconOverride = settings.providerIconOverrides[provider.name],
@@ -242,11 +305,7 @@ fun SettingProviderDetailPage(
                         }) {
                             Icon(HugeIcons.Cancel01, null)
                         }
-                    } else if (
-                        provider !is ProviderSetting.Codex &&
-                        provider !is ProviderSetting.Grok &&
-                        provider !is ProviderSetting.Backend
-                    ) {
+                    } else if (!isCreate && provider.supportsShareSheet()) {
                         val shareSheetState = rememberShareSheetState()
                         ShareSheet(shareSheetState)
                         IconButton(
@@ -268,39 +327,56 @@ fun SettingProviderDetailPage(
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding),
         ) {
-            PagerTabs(
-                pagerState = pager,
-                tabs = ProviderDetailTab.entries,
-                modifier = Modifier.padding(vertical = 4.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-            )
+            if (isCreate) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                ) {
+                    SettingProviderConfigPage(
+                        provider = provider,
+                        draft = null,
+                        onDraftChange = { createDraft = it },
+                        onEdit = { saveNewProvider(it) },
+                        onDelete = { navController.popBackStack() },
+                        isCreate = true,
+                    )
+                }
+            } else {
+                PagerTabs(
+                    pagerState = pager,
+                    tabs = ProviderDetailTab.entries,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                )
 
-            HorizontalPager(
-                state = pager,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-            ) { page ->
-                when (ProviderDetailTab.entries[page]) {
-                    ProviderDetailTab.CONFIG -> {
-                        SettingProviderConfigPage(
-                            provider = provider,
-                            draft = configDraft,
-                            onDraftChange = { configDraft = it },
-                            onEdit = {
-                                onEdit(it)
-                                configDraft = null
-                                toaster.show(
-                                    saveSuccessText,
-                                    type = ToastType.Success,
-                                )
-                            },
-                            onDelete = {
-                                onDelete()
-                            },
-                        )
-                    }
+                HorizontalPager(
+                    state = pager,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                ) { page ->
+                    when (ProviderDetailTab.entries[page]) {
+                        ProviderDetailTab.CONFIG -> {
+                            SettingProviderConfigPage(
+                                provider = provider,
+                                draft = configDraft,
+                                onDraftChange = { configDraft = it },
+                                onEdit = {
+                                    onEdit(it)
+                                    configDraft = null
+                                    toaster.show(
+                                        saveSuccessText,
+                                        type = ToastType.Success,
+                                    )
+                                },
+                                onDelete = {
+                                    onDelete()
+                                },
+                            )
+                        }
 
                     ProviderDetailTab.MODELS -> {
                         SettingProviderModelPage(
@@ -322,6 +398,7 @@ fun SettingProviderDetailPage(
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -373,9 +450,17 @@ private fun SettingProviderConfigPage(
     onDraftChange: (ProviderSetting?) -> Unit,
     onEdit: (ProviderSetting) -> Unit,
     onDelete: () -> Unit,
+    isCreate: Boolean = false,
 ) {
     if (provider is ProviderSetting.Codex) {
         CodexProviderConfigure(
+            provider = provider,
+            onEdit = onEdit,
+        )
+        return
+    }
+    if (provider is ProviderSetting.ChatGPT) {
+        ChatGPTProviderConfigure(
             provider = provider,
             onEdit = onEdit,
         )
@@ -388,7 +473,7 @@ private fun SettingProviderConfigPage(
         )
         return
     }
-    if (provider is ProviderSetting.Backend) {
+    if (!isCreate && provider is ProviderSetting.Backend) {
         Column(
             modifier =
                 Modifier
@@ -472,7 +557,7 @@ private fun SettingProviderConfigPage(
                         Icon(HugeIcons.Connect, null)
                     }
 
-                    if (!internalProvider.builtIn) {
+                    if (!isCreate && !internalProvider.builtIn) {
                         IconButton(
                             onClick = {
                                 showDeleteDialog = true

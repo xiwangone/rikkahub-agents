@@ -31,6 +31,7 @@ import me.rerere.rikkahub.data.network.routingProxySelectorForScope
 import me.rerere.rikkahub.data.tunnel.TsnetSocketFactory
 import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
+import me.rerere.rikkahub.data.chatgpt.ChatGPTProvider
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexCredentialStore
 import me.rerere.rikkahub.data.codex.CodexOAuthManager
@@ -446,14 +447,22 @@ val dataSourceModule =
                         prefs = get(),
                     ),
                 )
+                // ChatGPT subscription shares the Codex backend and the same
+                // ChatGPT account OAuth login, so one CodexProvider instance
+                // backs both provider types.
+                val codexProvider = CodexProvider(
+                    client = get(named("codex")),
+                    repository = codexRepository,
+                    json = json,
+                    scope = get<AppScope>(),
+                )
                 pm.registerProvider(
                     "codex",
-                    CodexProvider(
-                        client = get(named("codex")),
-                        repository = codexRepository,
-                        json = json,
-                        scope = get<AppScope>(),
-                    ),
+                    codexProvider,
+                )
+                pm.registerProvider(
+                    "chatgpt",
+                    ChatGPTProvider(codexProvider),
                 )
                 pm.registerProvider(
                     "grok",

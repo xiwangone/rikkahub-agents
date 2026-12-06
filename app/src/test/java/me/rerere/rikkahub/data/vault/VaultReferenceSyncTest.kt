@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
 import me.rerere.asr.ASRProviderSetting
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.datastore.NetworkSetting
 import me.rerere.rikkahub.data.datastore.Settings
@@ -108,7 +109,12 @@ class VaultReferenceSyncTest {
     fun `rename updates every newly supported settings credential without touching unrelated fields`() {
         val reference = "Bearer \$\$OLD_NAME"
         val original = Settings().copy(
-            mediaGenerationProviders = listOf(MediaGenerationProviderSetting.OpenAI(apiKey = reference)),
+            mediaGenerationProviders = listOf(
+                MediaGenerationProviderSetting.OpenAI(
+                    apiKey = reference,
+                    customHeaders = listOf(MediaGenerationCustomHeader("X-Proxy-Token", reference)),
+                ),
+            ),
             searchServices = listOf(
                 SearchServiceOptions.TavilyOptions(apiKey = reference),
                 SearchServiceOptions.SearXNGOptions(password = reference),
@@ -133,6 +139,10 @@ class VaultReferenceSyncTest {
         assertEquals(12, changed)
         assertEquals(reference, original.mediaGenerationProviders.single().apiKey)
         assertEquals("Bearer \$\$NEW_NAME", updated.mediaGenerationProviders.single().apiKey)
+        assertEquals(
+            "Bearer \$\$NEW_NAME",
+            updated.mediaGenerationProviders.single().customHeaders.single().value,
+        )
         assertEquals("Bearer \$\$NEW_NAME", (updated.searchServices[0] as SearchServiceOptions.TavilyOptions).apiKey)
         assertEquals("Bearer \$\$NEW_NAME", (updated.searchServices[1] as SearchServiceOptions.SearXNGOptions).password)
         assertEquals("Bearer \$\$NEW_NAME", (updated.asrProviders.single() as ASRProviderSetting.Step).apiKey)

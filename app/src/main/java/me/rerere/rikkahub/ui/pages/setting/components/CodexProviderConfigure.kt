@@ -181,6 +181,7 @@ fun CodexProviderConfigure(
             accounts.forEach { account ->
                 CodexAccountCard(
                     account = account,
+                    removeTitle = stringResource(R.string.codex_remove_account_title),
                     onEnabledChange = { enabled ->
                         scope.launch { repository.setEnabled(account.id, enabled) }
                     },
@@ -232,20 +233,25 @@ internal fun mergeCodexModels(
     return merged + refreshed.filterNot { it.modelId in existingModelIds }
 }
 
+/**
+ * Shared by the Codex and ChatGPT subscription pages: both show the same
+ * ChatGPT account, so only the delete dialog title differs per provider.
+ */
 @Composable
-private fun CodexAccountCard(
+internal fun CodexAccountCard(
     account: CodexAccount,
     onEnabledChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onReauthenticate: () -> Unit,
     onDelete: () -> Unit,
+    removeTitle: String,
 ) {
     var showDeleteConfirmation by remember { mutableStateOf(false) }
 
     if (showDeleteConfirmation) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
-            title = { Text(stringResource(R.string.codex_remove_account_title)) },
+            title = { Text(removeTitle) },
             text = { Text(stringResource(R.string.codex_remove_account_message)) },
             confirmButton = {
                 TextButton(
@@ -353,7 +359,7 @@ private fun CodexAccountCard(
 }
 
 @Composable
-private fun CodexUsageRow(
+internal fun CodexUsageRow(
     window: CodexUsageWindow,
     fallbackName: String,
 ) {
@@ -395,7 +401,7 @@ private fun CodexUsageRow(
     }
 }
 
-private val RESET_FORMAT: DateTimeFormatter =
+internal val RESET_FORMAT: DateTimeFormatter =
     DateTimeFormatter
         .ofPattern("yyyy-MM-dd HH:mm")
         .withZone(ZoneId.systemDefault())

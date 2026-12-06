@@ -1,3 +1,4 @@
+// l10n-allow: OAuth 回调页是固定的 HTML 模板（品牌名 + 提供商名），由浏览器渲染而非 App UI
 package me.rerere.rikkahub.data.codex
 
 import android.content.Context
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.uuid.Uuid
 import me.rerere.common.http.await
 import me.rerere.rikkahub.R
 import okhttp3.FormBody
@@ -49,7 +51,12 @@ class CodexOAuthManager(
     private val _status = MutableStateFlow<CodexOAuthStatus>(CodexOAuthStatus.Idle)
     val status: StateFlow<CodexOAuthStatus> = _status.asStateFlow()
 
-    fun startLogin() {
+    /**
+     * Start the browser login. When the login is triggered from the ChatGPT
+     * provider detail page, [returnProviderId] carries that provider so the
+     * callback page deep-links back to it instead of the Codex detail page.
+     */
+    fun startLogin(returnProviderId: Uuid? = null) {
         val state = randomUrlSafe(32)
         try {
             val verifier = randomUrlSafe(64)
@@ -61,6 +68,7 @@ class CodexOAuthManager(
             sessions[state] = OAuthSession(
                 verifier = verifier,
                 redirectUri = redirect,
+                returnProviderId = returnProviderId,
             )
             _status.value = CodexOAuthStatus.Waiting
 
@@ -120,16 +128,16 @@ class CodexOAuthManager(
 
                                 !error.isNullOrBlank() -> {
                                     _status.value = CodexOAuthStatus.Error(error)
-                                    call.respondText(callbackPage(false), ContentType.Text.Html)
+                                    call.respondText(callbackPage(false, session.returnProviderId), ContentType.Text.Html)
                                 }
 
                                 code.isNullOrBlank() -> {
                                     _status.value = CodexOAuthStatus.Error("Missing authorization code")
-                                    call.respondText(callbackPage(false), ContentType.Text.Html)
+                                    call.respondText(callbackPage(false, session.returnProviderId), ContentType.Text.Html)
                                 }
 
                                 else -> {
-                                    call.respondText(callbackPage(true), ContentType.Text.Html)
+                                    call.respondText(callbackPage(true, session.returnProviderId), ContentType.Text.Html)
                                     scope.launch {
                                         try {
                                             awaitNetworkUnblocked()
@@ -211,9 +219,15 @@ class CodexOAuthManager(
         return repository.saveLogin(body)
     }
 
-    private fun callbackPage(success: Boolean): String {
+    private fun callbackPage(success: Boolean, returnProviderId: Uuid? = null): String {
         val status = if (success) "success" else "error"
-        val deepLink = "rikkahub://codex/oauth?status=${URLEncoder.encode(status, Charsets.UTF_8.name())}"
+        val deepLink =
+            if (returnProviderId != null) {
+                "rikkahub://chatgpt/oauth?status=${URLEncoder.encode(status, Charsets.UTF_8.name())}&provider=$returnProviderId"
+            } else {
+                "rikkahub://codex/oauth?status=${URLEncoder.encode(status, Charsets.UTF_8.name())}"
+            }
+        val title = if (returnProviderId != null) "Yao ChatGPT OAuth" else "Yao Codex OAuth"
         return """
             <!doctype html>
             <html>
@@ -221,7 +235,7 @@ class CodexOAuthManager(
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <meta http-equiv="refresh" content="0; url=$deepLink">
-                <title>Yao Codex OAuth</title>
+                <title>$title</title>
               </head>
               <body>
                 <p>${if (success) "Returning to Yao..." else "Sign-in failed."}</p>
@@ -256,6 +270,7 @@ class CodexOAuthManager(
 private data class OAuthSession(
     val verifier: String,
     val redirectUri: String,
+    val returnProviderId: Uuid? = null,
 )
 
 sealed interface CodexOAuthStatus {

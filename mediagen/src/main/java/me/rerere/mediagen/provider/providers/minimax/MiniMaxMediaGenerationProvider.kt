@@ -40,7 +40,7 @@ class MiniMaxMediaGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/video_generation",
         ).postJson(buildCreateBody(model, request)).build()
-        val root = client.executeJson(httpRequest, id)
+        val root = client.executeJson(httpRequest, setting, id)
         MediaGenerationTask(
             id = root.string("task_id") ?: error("MiniMax response does not contain task_id"),
             provider = id,
@@ -59,7 +59,7 @@ class MiniMaxMediaGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/query/video_generation/$taskId",
         ).get().build()
-        parseTask(client.executeJson(httpRequest, id))
+        parseTask(client.executeJson(httpRequest, setting, id))
     }
 
     @Suppress("CyclomaticComplexMethod") // 各家视频接口的可选参数分支平铺构造，拆开会割裂与接口文档的对照

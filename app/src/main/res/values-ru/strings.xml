@@ -1164,6 +1164,8 @@
   <string name="setting_provider_page_response_api_warning">Response API — это новое поколение API от OpenAI. Большинство поставщиков его не поддерживают. Если вы не знаете, что это такое, не включайте его.</string>
   <string name="setting_provider_page_save">Сохранить</string>
   <string name="setting_provider_page_save_success">Сохранено успешно</string>
+  <string name="setting_provider_page_name_required">Введите название провайдера</string>
+  <string name="setting_provider_page_invalid_base_url">Недействительный базовый URL</string>
   <string name="setting_provider_icon_pick_title">Выбрать значок</string>
   <string name="setting_provider_icon_pick_search">Поиск значков</string>
   <string name="setting_provider_icon_pick_reset">Автоматически</string>
@@ -1173,6 +1175,8 @@
   <string name="setting_provider_page_search_providers">Поиск поставщиков</string>
   <string name="setting_provider_page_empty">Пока нет поставщиков</string>
   <string name="setting_provider_page_empty_search">Нет подходящих поставщиков</string>
+  <string name="setting_provider_page_empty_enabled_only">Нет включённых провайдеров</string>
+  <string name="setting_provider_page_show_enabled_only">Только включённые</string>
   <string name="setting_provider_page_search_models">Поиск моделей</string>
   <string name="setting_provider_page_empty_search_models">Нет подходящих моделей</string>
   <string name="setting_provider_page_recommend">Рекомендуемые поставщики</string>
@@ -2216,6 +2220,10 @@
   <string name="codex_refresh_failed">Не удалось обновить аккаунт</string>
   <string name="codex_remove_account_title">Удалить аккаунт Codex?</string>
   <string name="codex_remove_account_message">Чтобы снова использовать этот аккаунт, потребуется повторный вход.</string>
+  <string name="chatgpt_provider_description">Использует OAuth аккаунта ChatGPT и Responses API. Интеграция зависит от совместимости с сервисом ChatGPT.</string>
+  <string name="chatgpt_enable">Включить ChatGPT</string>
+  <string name="chatgpt_no_accounts">Нет аккаунтов ChatGPT с выполненным входом.</string>
+  <string name="chatgpt_remove_account_title">Удалить аккаунт ChatGPT?</string>
   <string name="codex_remove">Удалить</string>
   <string name="codex_token_available">Токен доступен</string>
   <string name="codex_token_expired">Срок действия токена истёк</string>

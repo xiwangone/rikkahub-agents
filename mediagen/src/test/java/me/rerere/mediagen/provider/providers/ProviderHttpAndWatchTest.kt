@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.rerere.mediagen.model.MediaGenerationRequest
 import me.rerere.mediagen.provider.MediaGenerationManager
+import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import okhttp3.Request
 import org.junit.Assert.assertEquals
@@ -13,6 +14,8 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 
 class ProviderHttpErrorSnippetTest {
+    private val setting = MediaGenerationProviderSetting.Aliyun(apiKey = "key")
+
     @Test
     fun errorMessageTruncatesHugeBodyWithoutMessageField() = runBlocking {
         val hugeDetail = "y".repeat(5000)
@@ -20,7 +23,7 @@ class ProviderHttpErrorSnippetTest {
             jsonResponse(it, """{"code":"x","detail":"$hugeDetail"}""", code = 400)
         }
         val error = runCatching {
-            client.executeJson(Request.Builder().url("https://example.com/").build(), "test")
+            client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
         }.exceptionOrNull() as MediaGenerationApiException
         assertTrue(error.message.length < 2000)
         assertTrue(error.message.contains("truncated, "))
@@ -34,7 +37,7 @@ class ProviderHttpErrorSnippetTest {
             jsonResponse(it, """{"error":{"message":"$hugeMessage"}}""", code = 500)
         }
         val error = runCatching {
-            client.executeJson(Request.Builder().url("https://example.com/").build(), "test")
+            client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
         }.exceptionOrNull() as MediaGenerationApiException
         assertTrue(error.message.length < 2000)
         assertTrue(error.message.contains("truncated, "))
@@ -46,9 +49,54 @@ class ProviderHttpErrorSnippetTest {
             jsonResponse(it, """{"code":"InvalidParameter","message":"n must be 1"}""", code = 400)
         }
         val error = runCatching {
-            client.executeJson(Request.Builder().url("https://example.com/").build(), "test")
+            client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
         }.exceptionOrNull() as MediaGenerationApiException
         assertEquals("n must be 1", error.message)
+    }
+}
+
+class CustomHeadersTest {
+    @Test
+    fun withCustomHeadersOverridesBuiltinHeaders() {
+        val setting = MediaGenerationProviderSetting.Aliyun(
+            apiKey = "key",
+            customHeaders = listOf(
+                MediaGenerationCustomHeader("Authorization", "Bearer custom"),
+                MediaGenerationCustomHeader("X-Tenant", "acme"),
+                MediaGenerationCustomHeader("  ", "blank-name-is-skipped"),
+            ),
+        )
+        val request = Request.Builder()
+            .url("https://example.com/")
+            .addHeader("Authorization", "Bearer builtin")
+            .build()
+            .withCustomHeaders(setting)
+
+        assertEquals("Bearer custom", request.header("Authorization"))
+        assertEquals("acme", request.header("X-Tenant"))
+        assertEquals(1, request.headers("Authorization").size)
+    }
+
+    @Test
+    fun withCustomHeadersReturnsSameRequestWhenEmpty() {
+        val setting = MediaGenerationProviderSetting.Aliyun(apiKey = "key")
+        val request = Request.Builder().url("https://example.com/").build()
+        assertTrue(request.withCustomHeaders(setting) === request)
+    }
+
+    @Test
+    fun executeJsonSendsCustomHeaders() = runBlocking {
+        val seen = mutableListOf<Request>()
+        val client = fakeClient(seen) { request ->
+            jsonResponse(request, """{"ok":true}""")
+        }
+        val setting = MediaGenerationProviderSetting.MiniMax(
+            apiKey = "key",
+            customHeaders = listOf(MediaGenerationCustomHeader("X-Proxy-Token", "secret")),
+        )
+        client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
+
+        assertEquals("secret", seen.single().header("X-Proxy-Token"))
     }
 }
 

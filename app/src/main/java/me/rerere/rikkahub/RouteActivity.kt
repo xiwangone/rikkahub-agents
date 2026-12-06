@@ -158,6 +158,8 @@ private const val ACTION_IMAGE_GEN = "me.rerere.rikkahub.action.IMAGE_GEN"
 class RouteActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_CODEX_SETTINGS = "open_codex_settings"
+        const val EXTRA_OPEN_CHATGPT_SETTINGS = "open_chatgpt_settings"
+        const val EXTRA_CHATGPT_PROVIDER_ID = "chatgpt_provider_id"
         const val EXTRA_OPEN_GEMINI_SETTINGS = "open_gemini_settings"
 
         /** 保存/恢复导航栈中的会话 id，避免界面重建后落到新会话。 */
@@ -286,20 +288,28 @@ class RouteActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_CODEX_SETTINGS, false)) {
-            val destination = Screen.SettingProviderDetail(DEFAULT_CODEX_PROVIDER_ID.toString())
-            navStack?.let { stack ->
-                if (stack.lastOrNull() != destination) stack.add(destination)
-            }
+            openProviderDetail(DEFAULT_CODEX_PROVIDER_ID.toString())
             intent.removeExtra(EXTRA_OPEN_CODEX_SETTINGS)
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_CHATGPT_SETTINGS, false)) {
+            intent.getStringExtra(EXTRA_CHATGPT_PROVIDER_ID)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::openProviderDetail)
+            intent.removeExtra(EXTRA_OPEN_CHATGPT_SETTINGS)
+            intent.removeExtra(EXTRA_CHATGPT_PROVIDER_ID)
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_GEMINI_SETTINGS, false)) {
-            val destination = Screen.SettingProviderDetail(DEFAULT_GEMINI_OAUTH_PROVIDER_ID.toString())
-            navStack?.let { stack ->
-                if (stack.lastOrNull() != destination) stack.add(destination)
-            }
+            openProviderDetail(DEFAULT_GEMINI_OAUTH_PROVIDER_ID.toString())
             intent.removeExtra(EXTRA_OPEN_GEMINI_SETTINGS)
         }
         handleIntent(intent)
+    }
+
+    private fun openProviderDetail(providerId: String) {
+        val destination = Screen.SettingProviderDetail(providerId)
+        navStack?.let { stack ->
+            if (stack.lastOrNull() != destination) stack.add(destination)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -365,6 +375,15 @@ class RouteActivity : ComponentActivity() {
                 val destination = Screen.SettingProviderDetail(DEFAULT_CODEX_PROVIDER_ID.toString())
                 if (backStack.lastOrNull() != destination) backStack.add(destination)
                 intent.removeExtra(EXTRA_OPEN_CODEX_SETTINGS)
+            }
+            if (intent.getBooleanExtra(EXTRA_OPEN_CHATGPT_SETTINGS, false)) {
+                val providerId = intent.getStringExtra(EXTRA_CHATGPT_PROVIDER_ID)
+                if (!providerId.isNullOrBlank()) {
+                    val destination = Screen.SettingProviderDetail(providerId)
+                    if (backStack.lastOrNull() != destination) backStack.add(destination)
+                }
+                intent.removeExtra(EXTRA_OPEN_CHATGPT_SETTINGS)
+                intent.removeExtra(EXTRA_CHATGPT_PROVIDER_ID)
             }
             if (intent.getBooleanExtra(EXTRA_OPEN_GEMINI_SETTINGS, false)) {
                 val destination =
@@ -558,6 +577,10 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.SettingProviderDetail> { key ->
                                 val id = Uuid.parse(key.providerId)
                                 SettingProviderDetailPage(id = id)
+                            }
+
+                            entry<Screen.SettingProviderDetailNew> { key ->
+                                SettingProviderDetailPage(id = null, createType = key.providerKey)
                             }
 
                             entry<Screen.SettingModels> {
@@ -901,6 +924,10 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class SettingProviderDetail(val providerId: String) : Screen
+
+    // 新建提供商：只带类型名，空表单模板由详情页按类型现算，保存前不落盘。
+    @Serializable
+    data class SettingProviderDetailNew(val providerKey: String) : Screen
 
     @Serializable
     data object SettingModels : Screen

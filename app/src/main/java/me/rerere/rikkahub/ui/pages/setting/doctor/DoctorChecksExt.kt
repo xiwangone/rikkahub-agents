@@ -47,6 +47,9 @@ internal suspend fun DoctorChecks.networkChecks(): List<DoctorCheck> =
                             is me.rerere.ai.provider.ProviderSetting.Codex -> p.enabled
 
                             // OAuth, no API key
+                            is me.rerere.ai.provider.ProviderSetting.ChatGPT -> p.enabled
+
+                            // OAuth, no API key
                             is me.rerere.ai.provider.ProviderSetting.Grok -> p.enabled // OAuth, no API key
 
                             // Basic Auth / Bearer token, no API key

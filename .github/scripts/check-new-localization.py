@@ -197,7 +197,7 @@ def check_resource_zh(diff, head):
             if not re.search(r'<string name="' + re.escape(k) + r'"', zh)]
 
 
-def check_ui_literals(diff):
+def check_ui_literals(diff, head):
     """新增 Kotlin 行里的硬编码 UI 英文。
 
     输出必须带「文件:行号」：此前只打 `hardcoded UI text: <内容>`，96 条命中在报告里
@@ -207,6 +207,7 @@ def check_ui_literals(diff):
     missing = []
     current = None
     lineno = None
+    allower = {}
     for line in diff.splitlines():
         if line.startswith("+++ b/"):
             current = line[6:]
@@ -217,6 +218,10 @@ def check_ui_literals(diff):
             lineno = int(m.group(1)) if m else None
             continue
         if not line.startswith("+") or line.startswith("+++"):
+            continue
+        # 文件级豁免（品牌名 / 固定模板）：与 check_cjk_literals 同口径，
+        # 标记写在文件前 5 行；按文件缓存结果，避免逐行读盘。
+        if current and allower.setdefault(current, file_has_l10n_marker(current, head)):
             continue
         this_line = lineno
         if lineno is not None:
@@ -387,7 +392,7 @@ def main():
     kd = git_diff(
         base, head, ["*.kt", ":!*/src/test/*", ":!*/src/androidTest/*", ":!stale-tests/*"]
     )
-    missing += check_ui_literals(kd)
+    missing += check_ui_literals(kd, head)
     missing += check_cjk_literals(kd, head)
     if missing:
         print("\n".join(sorted(set(missing))))

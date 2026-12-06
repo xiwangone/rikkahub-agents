@@ -1207,6 +1207,8 @@
   <string name="setting_provider_page_response_api_warning">واجهة Response API هي واجهة OpenAI من الجيل التالي. معظم المزوّدين لا يدعمونها. إذا كنت لا تعرف ما هذا، فلا تُمكِّنه.</string>
   <string name="setting_provider_page_save">حفظ</string>
   <string name="setting_provider_page_save_success">نجح الحفظ</string>
+  <string name="setting_provider_page_name_required">اسم المزوّد مطلوب</string>
+  <string name="setting_provider_page_invalid_base_url">عنوان URL الأساسي غير صالح</string>
   <string name="setting_provider_icon_pick_title">اختيار الأيقونة</string>
   <string name="setting_provider_icon_pick_search">البحث عن أيقونات</string>
   <string name="setting_provider_icon_pick_reset">استخدام التلقائي</string>
@@ -1216,6 +1218,8 @@
   <string name="setting_provider_page_search_providers">البحث في المزوّدين</string>
   <string name="setting_provider_page_empty">لا يوجد موفّرون بعد</string>
   <string name="setting_provider_page_empty_search">لا يوجد موفّرون مطابقون</string>
+  <string name="setting_provider_page_empty_enabled_only">لا توجد موفّرات مفعّلة</string>
+  <string name="setting_provider_page_show_enabled_only">الممكّنة فقط</string>
   <string name="setting_provider_page_search_models">البحث في النماذج</string>
   <string name="setting_provider_page_empty_search_models">لا توجد نماذج مطابقة</string>
   <string name="setting_provider_page_select_all">تحديد الكل (%1$d)</string>
@@ -3651,6 +3655,10 @@
   <string name="codex_refresh_failed">فشل تحديث الحساب</string>
   <string name="codex_remove_account_title">إزالة حساب Codex؟</string>
   <string name="codex_remove_account_message">ستحتاج إلى تسجيل الدخول مجددًا لاستخدام هذا الحساب.</string>
+  <string name="chatgpt_provider_description">يستخدم OAuth لحساب ChatGPT وواجهة Responses API. يعتمد هذا التكامل على توافق خدمة ChatGPT.</string>
+  <string name="chatgpt_enable">تفعيل ChatGPT</string>
+  <string name="chatgpt_no_accounts">لم يتم تسجيل الدخول إلى أي حساب ChatGPT.</string>
+  <string name="chatgpt_remove_account_title">إزالة حساب ChatGPT؟</string>
   <string name="codex_remove">إزالة</string>
   <string name="codex_token_available">الرمز متاح</string>
   <string name="codex_token_expired">انتهت صلاحية الرمز</string>
