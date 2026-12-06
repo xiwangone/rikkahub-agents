@@ -1884,6 +1884,11 @@
   <string name="setting_provider_aicore_status_help">На устройстве. Требуется Pixel 8/9/10 с установленным приложением AICore И регистрация в программе раннего доступа GenAI Prompt-API (отдельное согласие). Если при первом запуске вы видите ErrorCode 606 / FEATURE_NOT_FOUND, у вас установлен AICore, но нет канала Prompt-API — запросите доступ через форму раннего доступа GenAI Prompt-API, затем перезагрузитесь. Вызов инструментов поддерживается через инженерию запросов — Gemini Nano выдаёт разметку &lt;tool_call&gt;, которую Yao разбирает и обрабатывает.</string>
   <string name="setting_provider_delete_body">Это навсегда удалит %1$s и все его настроенные модели. Вы сможете добавить его снова позже.</string>
   <string name="setting_provider_delete_cancel">Отмена</string>
+  <string name="setting_provider_page_pin_to_top">Закрепить сверху</string>
+  <string name="setting_provider_page_duplicate">Дублировать</string>
+  <string name="setting_provider_page_copy_suffix">копия</string>
+  <string name="setting_provider_page_not_logged_in">Нет входа</string>
+  <string name="setting_provider_page_type_openai_compatible">Совместимый с OpenAI</string>
   <string name="setting_provider_delete_confirm">Удалить</string>
   <string name="setting_provider_delete_title">Удалить провайдера?</string>
   <string name="share_sheet_title">Поделиться вашими моделями LLM</string>

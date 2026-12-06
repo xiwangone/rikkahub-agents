@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.setting
 import android.net.Uri
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +70,10 @@ import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.datastore.ProviderDescriptors
+import me.rerere.rikkahub.data.gemini.GeminiAccountRepository
+import me.rerere.rikkahub.data.grok.GrokAccountRepository
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
@@ -84,6 +88,7 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import androidx.compose.foundation.layout.Box
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderRequirement
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeSheet
+import me.rerere.rikkahub.ui.pages.setting.components.oauthAccountCountFor
 import me.rerere.rikkahub.ui.pages.setting.components.providerTypeName
 import me.rerere.rikkahub.ui.scanner.QRResult
 import me.rerere.rikkahub.ui.scanner.ScanQRCode
@@ -91,6 +96,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.ImageUtils
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.uuid.Uuid
@@ -125,9 +131,63 @@ internal fun List<ProviderSetting>.filterVisibleProviders(
             provider.matchesProviderQuery(query, typeNames[provider.id].orEmpty())
     }
 
+/**
+ * 手动置顶：把目标项移到列表第 0 位，其余项保持相对顺序；目标不在列表里时原样返回。
+ * 纯函数，供单测直接覆盖。
+ */
+internal fun List<ProviderSetting>.pinProviderToTop(targetId: Uuid): List<ProviderSetting> {
+    val target = firstOrNull { it.id == targetId } ?: return this
+    return listOf(target) + filter { it.id != targetId }
+}
+
+/**
+ * 克隆提供商：副本插在原条目后一位；目标不在列表里时追加到末尾。
+ * 副本对象由调用方用 copyProvider 造好（新 id、后缀名），这里只负责放位置。
+ * 纯函数，供单测直接覆盖。
+ */
+internal fun List<ProviderSetting>.withDuplicatedProvider(
+    target: ProviderSetting,
+    copy: ProviderSetting,
+): List<ProviderSetting> {
+    val updated = toMutableList()
+    val index = indexOfFirst { it.id == target.id }
+    if (index >= 0) updated.add(index + 1, copy) else updated.add(copy)
+    return updated
+}
+
+/** 克隆后的名字：原名 + 本地化后缀，中间一个空格（"OpenAI 副本"）。 */
+internal fun duplicateProviderName(name: String, copySuffix: String): String = "$name $copySuffix"
+
+/** 长按弹窗的置顶动作：抽出来是为避开弹窗里再套三层 lambda 的嵌套深度。 */
+private fun pinProviderToTop(vm: SettingVM, target: ProviderSetting) {
+    vm.updateSettings { current ->
+        current.copy(providers = current.providers.pinProviderToTop(target.id))
+    }
+}
+
+/** 长按弹窗的复制动作：新 id + 后缀名，插在原条目后一位。 */
+private fun duplicateProvider(vm: SettingVM, target: ProviderSetting, copySuffix: String) {
+    val copy =
+        target.copyProvider(
+            id = Uuid.random(),
+            name = duplicateProviderName(target.name, copySuffix),
+        )
+    vm.updateSettings { current ->
+        current.copy(providers = current.providers.withDuplicatedProvider(target, copy))
+    }
+}
+
 @Composable
 fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    // 订阅类提供商的账号数：每种 OAuth 类型全应用只有一个账号池
+    //（ChatGPT 与 Codex 共用同一层），列表卡片的"未登录"标签就读这三份数据。
+    val codexAccountRepository = koinInject<CodexAccountRepository>()
+    val geminiAccountRepository = koinInject<GeminiAccountRepository>()
+    val grokAccountRepository = koinInject<GrokAccountRepository>()
+    val codexAccounts by codexAccountRepository.accounts.collectAsStateWithLifecycle()
+    val geminiAccounts by geminiAccountRepository.accounts.collectAsStateWithLifecycle()
+    val grokAccounts by grokAccountRepository.accounts.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var searchQuery by remember { mutableStateOf("") }
@@ -136,6 +196,8 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     var showEnabledOnly by rememberSaveable { mutableStateOf(false) }
     val lazyListState = rememberLazyListState()
     var providerToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
+    // 长按打开的操作弹窗（置顶 / 复制 / 删除）；删除点确认后才走下面的删除确认弹窗。
+    var providerActions by remember { mutableStateOf<ProviderSetting?>(null) }
     // 拖动只改本地顺序，停手后统一提交一次（每格都写设置会让整列重组、拖动明显卡顿）
     val reorderCommit =
         rememberReorderCommitState(
@@ -310,6 +372,13 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                                             .fillMaxWidth(),
                                     provider = provider,
                                     iconOverride = settings.providerIconOverrides[provider.name],
+                                    oauthAccountCount =
+                                        oauthAccountCountFor(
+                                            provider.providerKey,
+                                            codexAccounts.size,
+                                            geminiAccounts.size,
+                                            grokAccounts.size,
+                                        ),
                                     dragHandle = {
                                         val haptic = LocalHapticFeedback.current
                                         IconButton(
@@ -341,13 +410,71 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                                         )
                                     },
                                     onLongClick = {
-                                        providerToDelete = provider
+                                        providerActions = provider
                                     },
                                 )
                         }
                     }
                 }
             }
+        }
+
+        // 长按操作弹窗：置顶 / 复制 / 删除。AlertDialog 只有确认/取消两个槽位，
+        // 四个动作塞不进底部一行按钮，就把操作列进正文；删除仍走二次确认弹窗。
+        providerActions?.let { target ->
+            val isAlreadyFirst = settings.providers.firstOrNull()?.id == target.id
+            val copySuffix = stringResource(R.string.setting_provider_page_copy_suffix)
+            AlertDialog(
+                onDismissRequest = { providerActions = null },
+                title = {
+                    Text(
+                        text = target.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                pinProviderToTop(vm, target)
+                                providerActions = null
+                            },
+                            enabled = !isAlreadyFirst,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.setting_provider_page_pin_to_top))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                duplicateProvider(vm, target, copySuffix)
+                                providerActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.setting_provider_page_duplicate))
+                        }
+                        TextButton(
+                            onClick = {
+                                providerToDelete = target
+                                providerActions = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.setting_provider_delete_confirm),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { providerActions = null }) {
+                        Text(stringResource(R.string.setting_provider_delete_cancel))
+                    }
+                },
+            )
         }
 
         providerToDelete?.let { target ->
@@ -610,6 +737,7 @@ private fun handleImageQRCode(
 private val AddProviderSheetTypes: List<String> =
     listOf(
         "openai",
+        "openai_compatible",
         "google",
         "claude",
         "deepseek",
@@ -665,7 +793,10 @@ private fun ProviderItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     iconOverride: String? = null,
+    oauthAccountCount: Int? = null,
 ) {
+    // 未登录标签的文案在组合层取本地化串，传给纯函数做条件判断。
+    val notLoggedInLabel = stringResource(R.string.setting_provider_page_not_logged_in)
     Surface(
         modifier =
             modifier.combinedClickable(
@@ -673,10 +804,22 @@ private fun ProviderItem(
                 onLongClick = onLongClick,
             ),
         shape = cardGroupItemShape(0, 1),
-        // Disabled providers previously got an errorContainer background, which
-        // reads as a broken/error state; the enabled/disabled tag below already
-        // carries the state, so all cards share one container color.
-        color = CustomColors.listItemColors.containerColor,
+        // Disabled cards keep the half-strength error-container tint and add a
+        // solid error-colored outline: the tint alone is nearly invisible
+        // against the page background in light theme, while a full-strength
+        // pink fill read as a broken/error state. The outline marks the card
+        // as disabled without repainting the whole card red.
+        color = if (provider.enabled) {
+            CustomColors.listItemColors.containerColor
+        } else {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+        },
+        border =
+            if (provider.enabled) {
+                null
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -724,7 +867,7 @@ private fun ProviderItem(
                             ),
                         )
                     }
-                    ProviderRequirement.from(provider).forEach { req ->
+                    ProviderRequirement.from(provider, oauthAccountCount, notLoggedInLabel).forEach { req ->
                         Tag(type = req.severity) {
                             Text(req.label)
                         }

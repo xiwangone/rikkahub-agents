@@ -1506,6 +1506,11 @@
   <string name="setting_provider_delete_body">سيؤدي هذا إلى إزالة %1$s وجميع نماذجه المُكوَّنة نهائيًا. يمكنك إعادة إضافته لاحقًا.</string>
   <string name="setting_provider_delete_confirm">إزالة</string>
   <string name="setting_provider_delete_cancel">إلغاء</string>
+  <string name="setting_provider_page_pin_to_top">تثبيت في الأعلى</string>
+  <string name="setting_provider_page_duplicate">تكرار</string>
+  <string name="setting_provider_page_copy_suffix">نسخة</string>
+  <string name="setting_provider_page_not_logged_in">غير مسجَّل الدخول</string>
+  <string name="setting_provider_page_type_openai_compatible">متوافق مع OpenAI</string>
   <string name="setting_provider_aicore_release_stage">مرحلة الإصدار</string>
   <string name="setting_provider_aicore_status_help">على الجهاز. يتطلب Pixel 8/9/10 مع تثبيت تطبيق AICore والتسجيل في برنامج الوصول المبكر لـ GenAI Prompt-API (موافقة منفصلة). إذا رأيت ErrorCode 606 / FEATURE_NOT_FOUND عند أول تشغيل، فلديك AICore مثبت لكن دون قناة Prompt-API — اطلب الوصول عبر نموذج الوصول المبكر لـ GenAI Prompt-API، ثم أعد التشغيل. استدعاء الأدوات مدعوم عبر هندسة التوجيهات — يُصدر Gemini Nano ترميز &lt;tool_call&gt; الذي يحلله Yao ويوزّعه.</string>
   <string name="setting_page_notifications">الإشعارات</string>

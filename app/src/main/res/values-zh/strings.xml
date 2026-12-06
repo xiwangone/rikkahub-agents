@@ -2228,6 +2228,11 @@
   <string name="setting_provider_aicore_status_help">在设备本地运行。需要安装了 AICore 应用的 Pixel 8/9/10，并且加入 GenAI Prompt-API 抢先体验计划（单独的选择加入）。如果你在首次运行时看到 ErrorCode 606 / FEATURE_NOT_FOUND，说明你安装了 AICore 但没有 Prompt-API 通道 — 通过 GenAI Prompt-API 抢先体验表单申请访问权限，然后重启。通过提示工程支持工具调用 — Gemini Nano 发出 &lt;tool_call&gt; 标记，由 Yao 解析并派发。</string>
   <string name="setting_provider_delete_body">这将永久移除 %1$s 及其所有已配置的模型。你可以稍后重新添加。</string>
   <string name="setting_provider_delete_cancel">取消</string>
+  <string name="setting_provider_page_pin_to_top">置顶</string>
+  <string name="setting_provider_page_duplicate">复制</string>
+  <string name="setting_provider_page_copy_suffix">副本</string>
+  <string name="setting_provider_page_not_logged_in">未登录</string>
+  <string name="setting_provider_page_type_openai_compatible">OpenAI 兼容</string>
   <string name="setting_provider_delete_confirm">移除</string>
   <string name="setting_provider_delete_title">移除服务商？</string>
   <string name="share_sheet_title">分享你的大模型</string>

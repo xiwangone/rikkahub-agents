@@ -265,12 +265,13 @@ fun CollapsibleTranslationText(
 
                 if (isTranslating) {
                     // Show loading animation for translation
+                    // 加载行整体居中：图标与文字是一组状态行，居中不拆散它们；译文出来后仍按正文左对齐。
                     Row(
                         modifier =
                             Modifier
                                 .padding(12.dp)
                                 .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(

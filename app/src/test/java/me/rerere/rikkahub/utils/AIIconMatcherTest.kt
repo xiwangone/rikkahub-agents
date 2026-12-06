@@ -310,6 +310,15 @@ class AIIconMatcherTest {
     }
 
     @Test
+    fun `on-device providers map to their vendor icons`() {
+        // AICore runs on-device Gemini Nano; LiteRT is Google's on-device runtime.
+        assertEquals("gemini-color.svg", resolve("AICore (on-device)"))
+        assertEquals("google-color.svg", resolve("Local · LiteRT"))
+        // llama.cpp has no dedicated asset; the llama family maps to Meta's mark.
+        assertEquals("meta-color.svg", resolve("Local · llama.cpp"))
+    }
+
+    @Test
     fun `existing brands unchanged`() {
         assertEquals("openai.svg", resolve("OpenAI"))
         assertEquals("deepseek-color.svg", resolve("DeepSeek"))

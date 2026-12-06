@@ -20,8 +20,18 @@ data class ProviderRequirement(
          * Returns the user-visible preconditions for the given provider. Empty list = nothing
          * special required (typical OpenAI / Google / Claude / custom-OpenAI-compatible
          * providers — everything is server-side, just an API key).
+         *
+         * Subscription providers (Codex / ChatGPT / Gemini OAuth / Grok) report a
+         * "not signed in" warning when [oauthAccountCount] is 0. The label is passed
+         * in from the composition layer so this stays a pure function: its text
+         * comes from strings, never hardcoded here. A null count means the caller
+         * does not know the account state, and no tag is shown.
          */
-        fun from(provider: ProviderSetting): List<ProviderRequirement> =
+        fun from(
+            provider: ProviderSetting,
+            oauthAccountCount: Int? = null,
+            notLoggedInLabel: String? = null,
+        ): List<ProviderRequirement> =
             when (provider) {
                 is ProviderSetting.AICore -> {
                     listOf(
@@ -54,9 +64,39 @@ data class ProviderRequirement(
                     )
                 }
 
+                is ProviderSetting.Codex,
+                is ProviderSetting.ChatGPT,
+                is ProviderSetting.GeminiOAuth,
+                is ProviderSetting.Grok -> {
+                    val label = notLoggedInLabel
+                    if (oauthAccountCount == 0 && !label.isNullOrEmpty()) {
+                        listOf(ProviderRequirement(label, TagType.WARNING))
+                    } else {
+                        emptyList()
+                    }
+                }
+
                 else -> {
                     emptyList()
                 }
             }
     }
 }
+
+/**
+ * Signed-in OAuth account count for a provider, from the per-type account
+ * repositories (each type keeps one app-wide pool: ChatGPT shares the Codex
+ * layer). Null for providers that do not sign in through OAuth.
+ */
+internal fun oauthAccountCountFor(
+    providerKey: String,
+    codexCount: Int,
+    geminiCount: Int,
+    grokCount: Int,
+): Int? =
+    when (providerKey) {
+        "codex", "chatgpt" -> codexCount
+        "gemini_oauth" -> geminiCount
+        "grok" -> grokCount
+        else -> null
+    }

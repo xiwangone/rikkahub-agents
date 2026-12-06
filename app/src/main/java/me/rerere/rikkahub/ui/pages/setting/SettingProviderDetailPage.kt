@@ -130,9 +130,25 @@ private fun ProviderSetting.supportsShareSheet(): Boolean {
 
 // 新建详情页的空表单模板：与原来新建对话框的初始草稿一致。
 // DeepSeek 直接用自带两个精选模型的模板；其他类型走 convertTo（会清空模型）。
-internal fun newProviderTemplate(typeKey: String): ProviderSetting =
-    if (typeKey == "deepseek") ProviderSetting.DeepSeek()
-    else ProviderSetting.OpenAI().convertTo(typeKey)
+// convertTo 保留原名，所以模板名要按类型重写：品牌名直接写英文；兼容入口与
+// 后端服务的默认名是本地化串，调用方在组合层解析后传进来。模板函数本身
+// 不是 @Composable，写死中文会被公开面检查拦，写死英文又与界面语言脱节。
+internal fun newProviderTemplate(
+    typeKey: String,
+    compatibleName: String = "OpenAI Compatible",
+    backendName: String = "Backend Service",
+): ProviderSetting {
+    val template =
+        if (typeKey == "deepseek") ProviderSetting.DeepSeek()
+        else ProviderSetting.OpenAI().convertTo(typeKey)
+    return when (typeKey) {
+        "openai_compatible" -> template.copyProvider(name = compatibleName)
+        "claude" -> template.copyProvider(name = "Claude")
+        "google" -> template.copyProvider(name = "Google")
+        "backend" -> template.copyProvider(name = backendName)
+        else -> template
+    }
+}
 
 @Composable
 fun SettingProviderDetailPage(
@@ -143,9 +159,11 @@ fun SettingProviderDetailPage(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val isCreate = createType != null
+    val compatibleName = stringResource(R.string.setting_provider_page_type_openai_compatible)
+    val backendName = stringResource(R.string.backend_service)
     // 新建模式：草稿只放内存，保存才落盘；返回即丢弃，列表里不留空壳。
     var createDraft by remember(createType) {
-        mutableStateOf(createType?.let { newProviderTemplate(it) })
+        mutableStateOf(createType?.let { newProviderTemplate(it, compatibleName, backendName) })
     }
     val savedProvider = id?.let { lookupId -> settings.providers.find { it.id == lookupId } }
     // 显式写出非空类型：if 表达式的推断类型是可空的，只靠智能转型的话，

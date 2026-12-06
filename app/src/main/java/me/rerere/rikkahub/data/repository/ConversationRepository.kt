@@ -586,7 +586,7 @@ internal fun conversationEntityToConversationImpl(
         createAt = Instant.ofEpochMilli(conversationEntity.createAt),
         updateAt = Instant.ofEpochMilli(conversationEntity.updateAt),
         assistantId = Uuid.parse(conversationEntity.assistantId),
-        chatSuggestions = JsonInstant.decodeFromString(conversationEntity.chatSuggestions),
+        chatSuggestions = decodeChatSuggestions(conversationEntity.id, conversationEntity.chatSuggestions),
         isPinned = conversationEntity.isPinned,
         customSystemPrompt = conversationEntity.customSystemPrompt.ifEmpty { null },
         modeInjectionIds = JsonInstant.decodeFromString(conversationEntity.modeInjectionIds),
@@ -643,3 +643,15 @@ internal fun encodeChatModelId(chatModelId: Uuid?): String = chatModelId?.toStri
  */
 internal fun decodeChatModelId(stored: String): Uuid? =
     stored.ifEmpty { null }?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+
+/**
+ * 解码会话建议列表；解析失败时回落空列表（调用方照常用空建议打开会话）。
+ *
+ * 旧版本写入的 chatSuggestions 行可能已坏（落单代理字符吞掉了 JSON 里的引号或反斜杠）：
+ * 解析失败说明该行已无法恢复；建议由模型在下一轮重新生成，丢掉它比让整个会话打不开好。
+ * 顶层函数：不依赖 Room，可被单测直接调用（与 [decodeChatModelId] 同一做法）。
+ */
+internal fun decodeChatSuggestions(conversationId: String, raw: String): List<String> =
+    runCatching { JsonInstant.decodeFromString<List<String>>(raw) }
+        .onFailure { AppLog.w(TAG, "decodeChatSuggestions: broken suggestions, fallback to empty, conv=$conversationId", it) }
+        .getOrDefault(emptyList())

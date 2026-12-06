@@ -1886,6 +1886,11 @@
   <string name="setting_provider_aicore_status_help">기기 내에서 실행. AICore 앱이 설치된 Pixel 8/9/10 과 GenAI Prompt-API 얼리 액세스 프로그램 등록(별도 옵트인)이 필요합니다. 첫 실행 시 ErrorCode 606 / FEATURE_NOT_FOUND가 표시되면, AICore는 설치되어 있지만 Prompt-API 채널이 없는 것입니다 — GenAI Prompt-API 얼리 액세스 양식으로 액세스를 요청한 다음 재부팅하세요. 도구 호출은 프롬프트 엔지니어링으로 지원됩니다 — Gemini Nano가 &lt;tool_call&gt; 마크업을 내보내면 Yao가 이를 구문 분석하여 디스패치합니다.</string>
   <string name="setting_provider_delete_body">%1$s 및 구성된 모든 모델이 영구적으로 제거됩니다. 나중에 다시 추가할 수 있습니다.</string>
   <string name="setting_provider_delete_cancel">취소</string>
+  <string name="setting_provider_page_pin_to_top">맨 위에 고정</string>
+  <string name="setting_provider_page_duplicate">복제</string>
+  <string name="setting_provider_page_copy_suffix">복사본</string>
+  <string name="setting_provider_page_not_logged_in">로그인 안 됨</string>
+  <string name="setting_provider_page_type_openai_compatible">OpenAI 호환</string>
   <string name="setting_provider_delete_confirm">제거</string>
   <string name="setting_provider_delete_title">제공자를 제거할까요?</string>
   <string name="share_sheet_title">LLM 모델 공유</string>

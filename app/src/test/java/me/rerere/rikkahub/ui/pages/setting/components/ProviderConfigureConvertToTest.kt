@@ -199,4 +199,32 @@ class ProviderConfigureConvertToTest {
         assertEquals("https://api.openai.com/v1", converted.baseUrl)
         assertEquals(emptyList<Model>(), converted.models)
     }
+
+    @Test
+    fun `convertTo openai_compatible clears the official endpoint`() {
+        val original = ProviderSetting.OpenAI(
+            name = "OpenAI",
+            apiKey = "sk-test",
+            baseUrl = "https://api.openai.com/v1",
+        )
+
+        val converted = original.convertTo("openai_compatible") as ProviderSetting.OpenAI
+        assertEquals(original.id, converted.id)
+        assertEquals(original.name, converted.name)
+        assertEquals(original.apiKey, converted.apiKey)
+        assertEquals("", converted.baseUrl)
+        assertEquals(emptyList<Model>(), converted.models)
+    }
+
+    @Test
+    fun `convertTo openai_compatible keeps a third-party endpoint`() {
+        val original = ProviderSetting.OpenAI(
+            name = "Proxy",
+            apiKey = "sk-test",
+            baseUrl = "https://gateway.example.com/api/v1",
+        )
+
+        val converted = original.convertTo("openai_compatible") as ProviderSetting.OpenAI
+        assertEquals("https://gateway.example.com/api/v1", converted.baseUrl)
+    }
 }

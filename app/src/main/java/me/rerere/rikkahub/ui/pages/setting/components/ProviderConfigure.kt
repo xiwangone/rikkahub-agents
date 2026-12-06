@@ -134,6 +134,7 @@ fun ProviderConfigure(
 internal fun providerTypeName(typeKey: String): String =
     when (typeKey) {
         "openai" -> "OpenAI"
+        "openai_compatible" -> stringResource(R.string.setting_provider_page_type_openai_compatible)
         "google" -> "Google"
         "claude" -> "Claude"
         "deepseek" -> "DeepSeek"
@@ -158,6 +159,9 @@ fun ProviderSetting.convertTo(typeKey: String): ProviderSetting {
     val targetDefaultBaseUrl =
         when (typeKey) {
             "openai" -> ProviderSetting.OpenAI().baseUrl
+            // 兼容入口没有默认端点：官方地址转过来要清空，逼用户填自己的；
+            // 第三方地址转过来则保留（见 convertToTargetBaseUrl，空目标不是合法 URL 时原样返回）。
+            "openai_compatible" -> ""
             "google" -> ProviderSetting.Google().baseUrl
             "claude" -> ProviderSetting.Claude().baseUrl
             "deepseek" -> ProviderSetting.DeepSeek().baseUrl
@@ -170,7 +174,8 @@ fun ProviderSetting.convertTo(typeKey: String): ProviderSetting {
     val convertedBaseUrl = sourceBaseUrl.convertToTargetBaseUrl(targetDefaultBaseUrl)
 
     return when (typeKey) {
-        "openai" -> {
+        // 官方与兼容是同一个类，只差默认 baseUrl（上面已按入口分开），构造完全一样。
+        "openai", "openai_compatible" -> {
             ProviderSetting.OpenAI(
                 id = this.id,
                 enabled = this.enabled,

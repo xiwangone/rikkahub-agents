@@ -184,6 +184,11 @@ private val ENGLISH_ALIASES: Map<String, String> = linkedMapOf(
     // 内置提供商用英文名（"Volcano Engine"），中文表覆盖不到，需在英文表登记
     "volcanoengine" to "volcengine",
     "alibabacloudbailian" to "bailian",
+    // 端侧内置提供商（库里没有专属图标，用同厂现成图标映射，不新增 SVG 文件）：
+    // AICore 跑的是端侧 Gemini Nano，归 gemini；LiteRT 是 Google 的端侧推理
+    // 运行时，归 google 品牌标。
+    "aicore" to "gemini",
+    "litert" to "google",
     "tencenthunyuan" to "hunyuan",
     "moonshotai" to "moonshot",
     // grok-* 走**模型家族表**（"grok" 不在本表里，否则自映射会短路掉 lookupIconFile 的回退）。

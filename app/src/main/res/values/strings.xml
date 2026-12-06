@@ -2008,6 +2008,11 @@
   <string name="setting_provider_delete_body">This will permanently remove %1$s and all its configured models. You can re-add it later.</string>
   <string name="setting_provider_delete_confirm">Remove</string>
   <string name="setting_provider_delete_cancel">Cancel</string>
+  <string name="setting_provider_page_pin_to_top">Pin to top</string>
+  <string name="setting_provider_page_duplicate">Duplicate</string>
+  <string name="setting_provider_page_copy_suffix">Copy</string>
+  <string name="setting_provider_page_not_logged_in">Not signed in</string>
+  <string name="setting_provider_page_type_openai_compatible">OpenAI Compatible</string>
   <string name="setting_provider_aicore_release_stage">Release stage</string>
   <string name="setting_provider_aicore_status_help">On-device. Requires Pixel 8/9/10 with the AICore app installed AND enrollment in the GenAI Prompt-API early-access program (separate opt-in). If you see ErrorCode 606 / FEATURE_NOT_FOUND on first run, you have AICore installed but not the Prompt-API channel — request access via the GenAI Prompt-API early-access form, then reboot. Tool calling is supported via prompt engineering — Gemini Nano emits &lt;tool_call&gt; markup which Yao parses and dispatches.</string>
   <string name="setting_page_notifications">Notifications</string>

@@ -87,6 +87,75 @@ internal val settingsCorruptionHandler = ReplaceFileCorruptionHandler<Preference
     emptyPreferences()
 }
 
+/**
+ * Inserts a missing built-in default into the merged list at its pinned position.
+ *
+ * On-device built-in providers (AICore, LiteRT, llama.cpp) are pinned to the top
+ * of the list in the order they appear in DEFAULT_PROVIDERS: AICore at 0, LiteRT
+ * right after AICore, llama.cpp right after LiteRT (or right after AICore when
+ * LiteRT is absent). Remote provider defaults append at the end so existing users
+ * see no reordering of their configured remote providers.
+ */
+private fun insertMissingDefault(
+    providers: MutableList<ProviderSetting>,
+    defaultProvider: ProviderSetting,
+) {
+    when (defaultProvider) {
+        is ProviderSetting.AICore -> providers.add(0, defaultProvider.copyProvider())
+        is ProviderSetting.LiteRtLocal -> {
+            // Insert right after AICore, or at 0 if AICore is absent.
+            // indexOfFirst returns -1 when absent; -1 + 1 = 0, so insert at 0.
+            val insertAt = providers.indexOfFirst { it is ProviderSetting.AICore } + 1
+            providers.add(insertAt, defaultProvider.copyProvider())
+        }
+        is ProviderSetting.LlamaCppLocal -> {
+            // Insert right after LiteRT, or right after AICore if LiteRT
+            // was deleted, or at 0 if both are absent.
+            val litertIndex = providers.indexOfFirst { it is ProviderSetting.LiteRtLocal }
+            val insertAt = if (litertIndex >= 0) {
+                litertIndex + 1
+            } else {
+                providers.indexOfFirst { it is ProviderSetting.AICore } + 1
+            }
+            providers.add(insertAt, defaultProvider.copyProvider())
+        }
+        else -> providers.add(defaultProvider.copyProvider())
+    }
+}
+
+/**
+ * Merges the stored provider list with the built-in defaults.
+ *
+ * The stored order is authoritative: dragging the list or adding a provider
+ * at the front is kept as-is, and loading settings never re-sorts it. Only
+ * missing built-ins are re-seeded — on-device providers are pinned at the
+ * top in default order, remote defaults are appended at the end — and
+ * providers the user deleted stay deleted. The builtIn flag is re-synced
+ * from the defaults.
+ */
+internal fun mergeStoredProviders(
+    stored: List<ProviderSetting>,
+    deletedDefaultIds: Set<Uuid>,
+): List<ProviderSetting> {
+    val providers = stored.ifEmpty {
+        DEFAULT_PROVIDERS.filter { p -> p.id !in deletedDefaultIds }
+    }.toMutableList()
+    DEFAULT_PROVIDERS.forEach { defaultProvider ->
+        if (defaultProvider.id in deletedDefaultIds) return@forEach
+        if (providers.none { it.id == defaultProvider.id }) {
+            insertMissingDefault(providers, defaultProvider)
+        }
+    }
+    return providers.map { provider ->
+        // 注册表（ProviderDescriptors）是描述文案的唯一来源，按 id 索引；
+        // 这里只同步 builtIn 标记，不再拷贝 description（ai 模块已去 Compose 化）
+        val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
+        if (defaultProvider != null) {
+            provider.copyProvider(builtIn = defaultProvider.builtIn)
+        } else provider
+    }
+}
+
 private val Context.settingsStore by preferencesDataStore(
     name = "settings",
     corruptionHandler = settingsCorruptionHandler,
@@ -520,55 +589,7 @@ class SettingsStore(
         }
         .map {
             val deletedDefaultIds = it.deletedBuiltInProviderIds
-            var providers = it.providers.ifEmpty {
-                DEFAULT_PROVIDERS.filter { p -> p.id !in deletedDefaultIds }
-            }.toMutableList()
-            // For existing installs that pre-date the on-device AICore provider being
-            // promoted to first-place, hoist it to the top so the user does not have to
-            // scroll past every legacy aggregator to find it.
-            val aicoreIndex = providers.indexOfFirst { it is ProviderSetting.AICore }
-            if (aicoreIndex > 0) {
-                val aicoreRow = providers.removeAt(aicoreIndex)
-                providers.add(0, aicoreRow)
-            }
-            DEFAULT_PROVIDERS.forEach { defaultProvider ->
-                if (defaultProvider.id in deletedDefaultIds) return@forEach
-                if (providers.none { it.id == defaultProvider.id }) {
-                    // On-device built-in providers (AICore, LiteRT, llama.cpp) are pinned
-                    // to the top of the list in the order they appear in DEFAULT_PROVIDERS.
-                    // Remote provider defaults continue to append at the end so existing
-                    // users see no reordering of their configured remote providers.
-                    when (defaultProvider) {
-                        is ProviderSetting.AICore -> providers.add(0, defaultProvider.copyProvider())
-                        is ProviderSetting.LiteRtLocal -> {
-                            // Insert right after AICore, or at 0 if AICore is absent.
-                            // indexOfFirst returns -1 when absent; -1 + 1 = 0, so insert at 0.
-                            val insertAt = providers.indexOfFirst { it is ProviderSetting.AICore } + 1
-                            providers.add(insertAt, defaultProvider.copyProvider())
-                        }
-                        is ProviderSetting.LlamaCppLocal -> {
-                            // Insert right after LiteRT, or right after AICore if LiteRT
-                            // was deleted, or at 0 if both are absent.
-                            val litertIndex = providers.indexOfFirst { it is ProviderSetting.LiteRtLocal }
-                            val insertAt = if (litertIndex >= 0) {
-                                litertIndex + 1
-                            } else {
-                                providers.indexOfFirst { it is ProviderSetting.AICore } + 1
-                            }
-                            providers.add(insertAt, defaultProvider.copyProvider())
-                        }
-                        else -> providers.add(defaultProvider.copyProvider())
-                    }
-                }
-            }
-            providers = providers.map { provider ->
-                // 注册表（ProviderDescriptors）是描述文案的唯一来源，按 id 索引；
-                // 这里只同步 builtIn 标记，不再拷贝 description（ai 模块已去 Compose 化）
-                val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
-                if (defaultProvider != null) {
-                    provider.copyProvider(builtIn = defaultProvider.builtIn)
-                } else provider
-            }.toMutableList()
+            val providers = mergeStoredProviders(it.providers, deletedDefaultIds)
             var assistants = it.assistants.ifEmpty { DEFAULT_ASSISTANTS }.toMutableList()
             DEFAULT_ASSISTANTS.forEach { defaultAssistant ->
                 if (assistants.none { it.id == defaultAssistant.id }) {
