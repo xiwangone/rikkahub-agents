@@ -531,4 +531,75 @@ class ModelInstallTest {
 
         assertTrue("expected Done, got ${events.last()}", events.last() is ModelInstall.Progress.Done)
     }
+
+    // Import regression: the first 64 header bytes must survive the copy --------
+    //
+    // The settings import flow used to probe the first 64 bytes for the magic check
+    // and then copy only the remainder, so the imported file lost its header and
+    // could never load while the UI still reported success. copyFromStream is the
+    // single copy path now: these tests pin that the probed header bytes land in
+    // the target file, byte for byte.
+
+    @Test fun `copyFromStream keeps the first 64 header bytes intact`() = runBlocking {
+        // Distinctive 64-byte header (GGUF magic + sequential filler) followed by a
+        // payload: any dropped prefix shows up immediately in the comparison.
+        val header = byteArrayOf(0x47, 0x47, 0x55, 0x46) + ByteArray(60) { it.toByte() }
+        val content = header + ByteArray(5000) { (it % 251).toByte() }
+        val target = File(tempFolder.newFolder(), "model.gguf")
+
+        val events = ModelInstall.copyFromStream(
+            input = ByteArrayInputStream(content),
+            target = target,
+            totalBytes = content.size.toLong(),
+            expectedExtension = "gguf",
+        ).toList()
+
+        assertTrue("expected Done, got ${events.last()}", events.last() is ModelInstall.Progress.Done)
+        assertArrayEquals(content, target.readBytes())
+    }
+
+    @Test fun `copyFromStream keeps the first 64 header bytes intact for litertlm`() = runBlocking {
+        val header = "LITERTLM".toByteArray(Charsets.US_ASCII) + ByteArray(56) { it.toByte() }
+        val content = header + ByteArray(5000) { (it % 251).toByte() }
+        val target = File(tempFolder.newFolder(), "model.litertlm")
+
+        val events = ModelInstall.copyFromStream(
+            input = ByteArrayInputStream(content),
+            target = target,
+            totalBytes = content.size.toLong(),
+            expectedExtension = "litertlm",
+        ).toList()
+
+        assertTrue("expected Done, got ${events.last()}", events.last() is ModelInstall.Progress.Done)
+        assertArrayEquals(content, target.readBytes())
+    }
+
+    // isValidModelFile (registration-time re-validation) ------------------------
+
+    @Test fun `isValidModelFile accepts a complete GGUF file on disk`() {
+        val file = File(tempFolder.newFolder(), "model.gguf")
+        file.writeBytes(ggufBytes(5000))
+        assertTrue(ModelInstall.isValidModelFile(file, "gguf"))
+    }
+
+    @Test fun `isValidModelFile rejects a GGUF file missing its first 64 bytes`() {
+        // Exactly what the old probe-then-copy import produced: header gone, payload
+        // intact. Registration must refuse it instead of enabling a model that cannot load.
+        val file = File(tempFolder.newFolder(), "model.gguf")
+        file.writeBytes(ggufBytes(5000).drop(64).toByteArray())
+        assertFalse(ModelInstall.isValidModelFile(file, "gguf"))
+    }
+
+    @Test fun `isValidModelFile accepts a complete litertlm file on disk`() {
+        val file = File(tempFolder.newFolder(), "model.litertlm")
+        file.writeBytes(litertlmBytes(5000))
+        assertTrue(ModelInstall.isValidModelFile(file, "litertlm"))
+    }
+
+    @Test fun `isValidModelFile rejects an empty file and a missing file`() {
+        val empty = File(tempFolder.newFolder(), "empty.gguf")
+        empty.writeBytes(ByteArray(0))
+        assertFalse(ModelInstall.isValidModelFile(empty, "gguf"))
+        assertFalse(ModelInstall.isValidModelFile(File(tempFolder.newFolder(), "nope.gguf"), "gguf"))
+    }
 }

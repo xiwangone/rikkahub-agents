@@ -676,6 +676,13 @@ internal class DeleteTreeVisitor : SimpleFileVisitor<Path>() {
     var failed = false
         private set
 
+    /**
+     * 已在 [visitFileFailed] 里重试过的目录。同一条目再次失败时不再重试：
+     * 放开权限管不了的情形（例如目标不属于本进程）会让重试一直失败，
+     * 若每次都重新 walkFileTree 就会沿同一路径无限递归直到栈溢出。
+     */
+    internal val retriedDirs = mutableSetOf<Path>()
+
     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
         runCatching { Files.delete(file) }.onFailure { failed = true }
         return FileVisitResult.CONTINUE
@@ -686,8 +693,13 @@ internal class DeleteTreeVisitor : SimpleFileVisitor<Path>() {
             if (Files.isDirectory(file)) {
                 // 目录打不开：先放开属主权限再重试一次该子树（重试走同一遍历器，
                 // 子树删完后外层不再重复调 postVisitDirectory，不会重复删除）。
-                file.makeAccessibleForOwner()
-                Files.walkFileTree(file, this)
+                // 已重试过仍失败就记账收手，不再递归。
+                if (!retriedDirs.add(file)) {
+                    failed = true
+                } else {
+                    file.makeAccessibleForOwner()
+                    Files.walkFileTree(file, this)
+                }
             } else {
                 Files.deleteIfExists(file)
             }

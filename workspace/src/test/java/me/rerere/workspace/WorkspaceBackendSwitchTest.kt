@@ -318,4 +318,31 @@ class WorkspaceBackendSwitchTest {
         ).firstOrNull { it.isFile } ?: throw AssertionError("assets copy of chroot-run.sh not found")
         assertTrue(deps.readBytes().contentEquals(assets.readBytes()))
     }
+
+    /**
+     * 回归：宿主 / 为 shared 且改不了传播属性时，命名空间内新建的挂载会传播回宕主、
+     * 命名空间销毁带不走；固定名单覆盖不到 CHROOT_MOUNTS 的任意目标，只能靠登记 +
+     * 退出时逆序卸载，并用 mountinfo 扫描兜底清旧版本遗留。
+     */
+    @Test
+    fun `chroot-run script records mounts and unmounts them on exit`() {
+        val candidates = listOf(
+            File("../deps/chroot/chroot-run.sh"),
+            File("deps/chroot/chroot-run.sh"),
+        )
+        val script = candidates.firstOrNull { it.isFile }
+            ?: throw AssertionError("chroot-run.sh not found: ${candidates.joinToString { it.path }}")
+        val codeLines = script.readLines().filterNot { it.trimStart().startsWith("#") }.joinToString("\n")
+        // 登记函数存在，且只登记 rootfs 内路径（防 umount 任意目录）
+        assertTrue(codeLines.contains("record_mount()"))
+        assertTrue(codeLines.contains("\"\$ROOTFS\"/*) echo \"\$1\" >> \"\$MOUNT_RECORD\""))
+        // 退出时按登记逆序卸载 + mountinfo 扫描兜底（子先父后靠深度降序）
+        assertTrue(codeLines.contains("line[NR] = \$0"))
+        assertTrue(codeLines.contains("sort -rn"))
+        // CHROOT_MOUNTS 的 bind 成功与降级路径都要登记
+        assertTrue(codeLines.contains("record_mount \"\$ROOTFS\$ws_dst\""))
+        // 诊断：不再声称依赖 slave 语义，shared 时明确告警
+        assertTrue(codeLines.contains("is shared and propagation cannot be made private"))
+        assertTrue(!codeLines.contains("relying on slave semantics"))
+    }
 }

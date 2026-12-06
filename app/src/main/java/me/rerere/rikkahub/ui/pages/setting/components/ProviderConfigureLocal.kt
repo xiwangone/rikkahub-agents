@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.Model
@@ -71,7 +72,6 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.setting.locallm.SettingLocalLlmViewModel
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
-import java.io.FileOutputStream
 
 
 @Composable
@@ -158,31 +158,17 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
             uri ?: return@rememberSafeLauncherForActivityResult
             scope.launch(Dispatchers.IO) {
                 val result = runCatching {
-                    val fileName = queryOpenDocumentName(context, uri) ?: "imported.litertlm"
-                    val ext = fileName.substringAfterLast('.', "").lowercase()
-                    val baseDir = ModelInstall.localModelsDir(context)
-                    val target = ModelInstall.targetFile(baseDir, LocalRuntime.LiteRT, fileName)
-                    val imported =
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            val buf = ByteArray(64)
-                            val n = input.read(buf)
-                            if (n <= 0 || !ModelInstall.isValidMagicForExtension(ext, buf.copyOf(n))) {
-                                false
-                            } else {
-                                target.parentFile?.mkdirs()
-                                FileOutputStream(target).use { output -> input.copyTo(output) }
-                                true
-                            }
-                        } ?: false
-                    Triple(imported, fileName, target)
+                    copyPickedModelFile(context, uri, LocalRuntime.LiteRT, "imported.litertlm")
                 }
                 withContext(Dispatchers.Main) {
                     result.fold(
-                        onSuccess = { (imported, fileName, target) ->
-                            if (imported) {
-                                vm.registerImportedModel(fileName, target.absolutePath)
+                        onSuccess = { outcome ->
+                            val registered =
+                                outcome.imported &&
+                                    vm.registerImportedModel(outcome.fileName, outcome.absolutePath)
+                            if (registered) {
                                 toaster.show(
-                                    importedToastFmt.format(fileName),
+                                    importedToastFmt.format(outcome.fileName),
                                     type = ToastType.Success,
                                 )
                             } else {
@@ -625,6 +611,68 @@ private fun InstalledModelRow(
     }
 }
 
+/** 从 OpenDocument 返回的 content uri 中解析文件大小（OpenableColumns.SIZE），解析失败返回 null。 */
+private fun queryOpenDocumentSize(
+    context: Context,
+    uri: Uri,
+): Long? =
+    context.contentResolver
+        .query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+        ?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0) cursor.getLong(index).takeIf { it >= 0 } else null
+            } else {
+                null
+            }
+        }
+
+/** 导入结果：文件是否可用，以及落盘位置（供注册与提示使用）。 */
+private class ModelImportOutcome(
+    val fileName: String,
+    val absolutePath: String,
+    val imported: Boolean,
+)
+
+/**
+ * 把 OpenDocument 选中的文件复制进模型目录。
+ *
+ * 复制走 [ModelInstall.copyFromStream]：边读边写并校验文件头，探过的头字节同样落盘
+ * （早期实现先读 64 字节校验再 copyTo，落盘文件丢了头）。魔数不符返回
+ * `imported = false`（调用方走「无效文件」提示）；其他失败抛出，走导入失败提示。
+ */
+private suspend fun copyPickedModelFile(
+    context: Context,
+    uri: Uri,
+    runtime: LocalRuntime,
+    fallbackFileName: String,
+): ModelImportOutcome {
+    val fileName = queryOpenDocumentName(context, uri) ?: fallbackFileName
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    val baseDir = ModelInstall.localModelsDir(context)
+    val target = ModelInstall.targetFile(baseDir, runtime, fileName)
+    var copyFailure: Throwable? = null
+    val copied =
+        context.contentResolver.openInputStream(uri)?.let { input ->
+            ModelInstall.copyFromStream(
+                input = input,
+                target = target,
+                totalBytes = queryOpenDocumentSize(context, uri),
+                expectedExtension = ext,
+            ).collect { progress ->
+                if (progress is ModelInstall.Progress.Failed) {
+                    copyFailure = progress.cause
+                }
+            }
+            copyFailure == null
+        } ?: false
+    if (copyFailure is IllegalArgumentException) {
+        return ModelImportOutcome(fileName, target.absolutePath, imported = false)
+    }
+    copyFailure?.let { throw it }
+    return ModelImportOutcome(fileName, target.absolutePath, imported = copied)
+}
+
 /** 从 OpenDocument 返回的 content uri 中解析文件名（DISPLAY_NAME），解析失败返回 null。 */
 private fun queryOpenDocumentName(
     context: Context,
@@ -669,31 +717,17 @@ internal fun ColumnScope.ProviderConfigureLlamaCpp(
             uri ?: return@rememberSafeLauncherForActivityResult
             scope.launch(Dispatchers.IO) {
                 val result = runCatching {
-                    val fileName = queryOpenDocumentName(context, uri) ?: "imported.gguf"
-                    val ext = fileName.substringAfterLast('.', "").lowercase()
-                    val baseDir = ModelInstall.localModelsDir(context)
-                    val target = ModelInstall.targetFile(baseDir, LocalRuntime.LlamaCpp, fileName)
-                    val imported =
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            val buf = ByteArray(64)
-                            val n = input.read(buf)
-                            if (n <= 0 || !ModelInstall.isValidMagicForExtension(ext, buf.copyOf(n))) {
-                                false
-                            } else {
-                                target.parentFile?.mkdirs()
-                                FileOutputStream(target).use { output -> input.copyTo(output) }
-                                true
-                            }
-                        } ?: false
-                    Triple(imported, fileName, target)
+                    copyPickedModelFile(context, uri, LocalRuntime.LlamaCpp, "imported.gguf")
                 }
                 withContext(Dispatchers.Main) {
                     result.fold(
-                        onSuccess = { (imported, fileName, target) ->
-                            if (imported) {
-                                vm.registerImportedModel(fileName, target.absolutePath)
+                        onSuccess = { outcome ->
+                            val registered =
+                                outcome.imported &&
+                                    vm.registerImportedModel(outcome.fileName, outcome.absolutePath)
+                            if (registered) {
                                 toaster.show(
-                                    importedToastFmt.format(fileName),
+                                    importedToastFmt.format(outcome.fileName),
                                     type = ToastType.Success,
                                 )
                             } else {

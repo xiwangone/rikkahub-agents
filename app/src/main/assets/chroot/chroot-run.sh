@@ -56,8 +56,25 @@ enter_private_ns() {
     # `-o remount,rprivate` 返回成功但 mountinfo 里的 master: 不变（静默无效）。
     # Android 的 / 本身是 slave 挂载（mountinfo 带 master:），只单向接收传播，unshare -m 内的挂载
     # 不会出现在宿主 /proc/self/mountinfo —— 隔离目的已成立，故不可设 private 时不中止挂载流程。
-    mount --make-rprivate / 2>/dev/null || mount --make-private / 2>/dev/null || \
-        echo "warn: mount propagation cannot be set private here, relying on slave semantics" >&2
+    mount --make-rprivate / 2>/dev/null || mount --make-private / 2>/dev/null || {
+        # toybox 0.8.9 的 mount 不支持传播位选项，只能继续；但"宿主 / 是 slave"只是常态、
+        # 不是保证：/ 为 shared 时本命名空间内新建的挂载会传播回宿主，命名空间销毁
+        # 带不走，故退出时靠登记名单逐项卸载（见 do_unmount_quiet），不依赖传播属性。
+        if awk '$5 == "/" && / shared:/ { found = 1 } END { exit(found ? 0 : 1) }' /proc/self/mountinfo 2>/dev/null; then
+            echo "warn: / is shared and propagation cannot be made private; mounts are unmounted on exit via the record list" >&2
+        fi
+    }
+}
+
+# 挂载登记：记录本会话建过的挂载点，退出时按逆序卸载。
+# 固定名单只能覆盖脚本自己建的挂载点；用户配的共享目录（CHROOT_MOUNTS）是任意
+# 路径，降级只读盖子也不在名单里，只能靠登记逐项卸载。
+MOUNT_RECORD="$ROOTFS/.chroot-mounts"
+
+record_mount() {
+    case "$1" in
+        "$ROOTFS"/*) echo "$1" >> "$MOUNT_RECORD" 2>/dev/null || true ;;
+    esac
 }
 
 do_unmount_quiet() {
@@ -91,6 +108,49 @@ do_unmount_quiet() {
         ( umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true ) &
     done
     wait
+    # 按登记逆序卸载：覆盖固定名单之外的目标（用户配的共享目录、降级只读盖子）。
+    # 登记顺序 = 挂载顺序（父先子后），逆序即子先父后；宿主 / 为 shared 时这些挂载
+    # 已传播到宿主命名空间，命名空间销毁带不走，必须显式卸。
+    if [ -f "$MOUNT_RECORD" ]; then
+        awk '{ line[NR] = $0 } END { for (i = NR; i >= 1; i--) print line[i] }' "$MOUNT_RECORD" 2>/dev/null \
+            | while IFS= read -r m; do
+                case "$m" in
+                    "$ROOTFS"/*) ( umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true ) & ;;
+                esac
+            done
+        wait
+        rm -f "$MOUNT_RECORD" 2>/dev/null || true
+    fi
+    # 兜底扫描：把本 rootfs 名下仍挂着的挂载点按深度逆序卸掉。
+    # 覆盖登记与固定名单都管不到的两类：①旧版本遗留的 CHROOT_MOUNTS 目标
+    #（它们从没有登记文件）②路径别名导致登记路径与实际挂载点写法不一致。
+    if [ -r /proc/self/mountinfo ]; then
+        case "$ROOTFS" in
+            /data/user/0/*) scan_sub="${ROOTFS#/data/user/0/}" ;;
+            /data/data/*) scan_sub="${ROOTFS#/data/data/}" ;;
+            /data_mirror/data_ce/null/0/*) scan_sub="${ROOTFS#/data_mirror/data_ce/null/0/}" ;;
+            *) scan_sub="" ;;
+        esac
+        if [ -n "$scan_sub" ]; then
+            scan_a="/data/user/0/$scan_sub"; scan_b="/data/data/$scan_sub"
+            scan_c="/data_mirror/data_ce/null/0/$scan_sub"
+        else
+            scan_a="$ROOTFS"; scan_b="$ROOTFS"; scan_c="$ROOTFS"
+        fi
+        awk -v a="$ROOTFS" -v b="$scan_a" -v c="$scan_b" -v d="$scan_c" '
+            { p = $5 }
+            p == a || p == b || p == c || p == d ||
+            index(p, a "/") == 1 || index(p, b "/") == 1 ||
+            index(p, c "/") == 1 || index(p, d "/") == 1 {
+                n = split(p, parts, "/")
+                print n "\t" p
+            }
+        ' /proc/self/mountinfo 2>/dev/null \
+            | sort -rn | cut -f2 \
+            | while IFS= read -r m; do
+                [ -n "$m" ] && ( umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true )
+            done
+    fi
     # 只清 .chroot-mounted：它有清理契约（切回 proot 后必须不残留，见 workspace 侧
     # WorkspaceBackendSwitchTest 的断言），也兼容旧版本留下的文件。
     # .chroot-fixed / .chroot-lock 历史上从无写入点（只在旧清理名单里挂着），已去掉。
@@ -111,7 +171,9 @@ BIND_GUARD_FAILED=0
 bind_extra() { # $1=app_dir $2=相对源 $3=chroot 内目标
     [ -d "$1/$2" ] || return 0
     mkdir -p "$ROOTFS$3" 2>/dev/null
-    mount --bind "$1/$2" "$ROOTFS$3" 2>/dev/null || {
+    if mount --bind "$1/$2" "$ROOTFS$3" 2>/dev/null; then
+        record_mount "$ROOTFS$3"
+    else
         echo "WARN: bind $3 failed" >&2
         BIND_FAILED=$((BIND_FAILED + 1))
         # 绑定失败的目标点仍是 rootfs 里的普通目录，写入会静默落进数据分区：
@@ -119,11 +181,12 @@ bind_extra() { # $1=app_dir $2=相对源 $3=chroot 内目标
         # 盖不上则记下来，do_mounts 末尾直接拒启。
         if mount -t tmpfs -o ro tmpfs "$ROOTFS$3" 2>/dev/null; then
             echo "WARN: bind $3 failed (target made read-only)" >&2
+            record_mount "$ROOTFS$3"
         else
             echo "ERR: bind $3 failed (READ-ONLY GUARD FAILED: target still writable inside rootfs)" >&2
             BIND_GUARD_FAILED=1
         fi
-    }
+    fi
     return 0
 }
 
@@ -244,32 +307,43 @@ do_mounts() {
     # 随后 mount -t proc 会因 EBUSY 退出，该工作区将无法再用，只能手工清理挂载后恢复。
     # 开挂前先看本 rootfs 名下是否已有挂载，有就先摘干净（路径写法不唯一，见 has_residual_mounts）。
     has_residual_mounts && do_unmount_quiet
+    # 本轮登记从空开始（上一轮的残留已由上面的 do_unmount_quiet 按旧登记卸掉）。
+    : > "$MOUNT_RECORD" 2>/dev/null || true
     mount -t proc proc "$ROOTFS/proc" 2>/dev/null || {
         # 兜底自愈：路径别名或检测遗漏时，挂载失败也要先清残留再重试一次，别直接放弃。
         do_unmount_quiet
         mount -t proc proc "$ROOTFS/proc" || { echo "ERR: mount $ROOTFS/proc failed" >&2; return 1; }
     }
+    record_mount "$ROOTFS/proc"
     mount -t sysfs sysfs "$ROOTFS/sys" 2>/dev/null \
         || mount -t sysfs sys "$ROOTFS/sys" \
         || { echo "ERR: mount $ROOTFS/sys failed" >&2; return 1; }
+    record_mount "$ROOTFS/sys"
     mount --bind /dev "$ROOTFS/dev" || { echo "ERR: mount $ROOTFS/dev failed" >&2; return 1; }
+    record_mount "$ROOTFS/dev"
     mkdir -p "$ROOTFS/dev/pts"
     mount -t devpts devpts "$ROOTFS/dev/pts" 2>/dev/null \
         || mount --bind /dev/pts "$ROOTFS/dev/pts" 2>/dev/null \
         || { echo "ERR: mount $ROOTFS/dev/pts failed" >&2; return 1; }
+    record_mount "$ROOTFS/dev/pts"
     mount -t tmpfs tmpfs "$ROOTFS/tmp" || { echo "ERR: mount $ROOTFS/tmp failed" >&2; return 1; }
+    record_mount "$ROOTFS/tmp"
     # /dev/shm：Android 的 /dev 里没有 shm，而 python multiprocessing(POSIX 信号量)、
     # JVM、PostgreSQL/Redis 隐形依赖它，缺失时报的是难定位的 "No such file or directory"。
     # 独立 tmpfs（1777）顺带把共享内存和 /tmp 隔开，避免 /tmp 被大文件占满后 shm 一起炸。
     mkdir -p -m 1777 "$ROOTFS/dev/shm" 2>/dev/null
     chmod 1777 "$ROOTFS/dev/shm" 2>/dev/null   # 已存在的旧目录 mkdir -p 不改 mode，这里强制校正
-    mount -t tmpfs -o mode=1777,size=256m tmpfs "$ROOTFS/dev/shm" 2>/dev/null \
-        || echo "WARN: mount $ROOTFS/dev/shm failed (python multiprocessing / JVM may break)" >&2
+    if mount -t tmpfs -o mode=1777,size=256m tmpfs "$ROOTFS/dev/shm" 2>/dev/null; then
+        record_mount "$ROOTFS/dev/shm"
+    else
+        echo "WARN: mount $ROOTFS/dev/shm failed (python multiprocessing / JVM may break)" >&2
+    fi
     if [ -d "$ROOTFS/../files" ]; then
         mount --bind "$ROOTFS/../files" "$ROOTFS/workspace" || {
             echo "ERR: mount $ROOTFS/workspace failed" >&2
             return 1
         }
+        record_mount "$ROOTFS/workspace"
     else
         # files 目录是工作区的根本（建工作区时由 ensureWorkspace 建好）；
         # 它不在时 /workspace 只剩 rootfs 里的空目录，写入会静默落进数据分区，
@@ -317,12 +391,16 @@ do_mounts() {
                 # 所以盖一层只读 tmpfs —— 即使 root 写入也会 EROFS，不会静默写错地方。
                 if mount -t tmpfs -o ro tmpfs "$ROOTFS$ws_dst" 2>/dev/null; then
                     echo "WARN: workspace mount degraded ($ws_reason): $ws_src -> $ws_dst (target made read-only)" >&2
+                    record_mount "$ROOTFS$ws_dst"
                 else
                     # 只读保护没盖上也必须说出来：目标点仍在 rootfs 内，写入会静默落进数据分区。
                     echo "ERR: workspace mount degraded ($ws_reason): $ws_src -> $ws_dst (READ-ONLY GUARD FAILED: target still writable inside rootfs)" >&2
                     ws_guard_failed=1
                 fi
                 ws_failed=$((ws_failed + 1))
+            else
+                # bind 成功：登记，退出时按名单卸载（用户配的目标不在固定名单里）。
+                record_mount "$ROOTFS$ws_dst"
             fi
         done <<CHROOT_MOUNTS_EOF
 $CHROOT_MOUNTS

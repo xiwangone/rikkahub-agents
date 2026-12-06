@@ -474,26 +474,36 @@ class SettingLocalLlmViewModel(
      * import UI) with the runtime preferences and the LiteRT provider, then refresh the
      * installed-model list. Mirrors the registration done after a successful download
      * (see [collectDownloadProgress]).
+     *
+     * The on-disk file is re-validated by header magic before anything is registered:
+     * the copy step validates before renaming, but registration must not trust that
+     * alone. Returns false (and records [errorMessage]) when the file fails validation,
+     * so the caller never reports a success for a file that cannot load.
      */
-    fun registerImportedModel(
+    suspend fun registerImportedModel(
         fileName: String,
         absolutePath: String,
-    ) {
-        viewModelScope.launch {
-            prefs.addInstalledModel(runtime, fileName, absolutePath)
-            val caps = deriveLocalModelCapabilities(runtime, fileName)
-            val model =
-                Model(
-                    modelId = fileName,
-                    displayName = fileName,
-                    inputModalities = caps.inputModalities,
-                    abilities = caps.abilities,
-                )
-            updateMyProvider { provider -> registerInstalledModel(provider, model) }
-            // Enable the provider automatically after a successful import, same as a download.
-            updateMyProvider { provider -> enableAfterFirstDownload(provider) }
-            refreshFromDisk()
+    ): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (!ModelInstall.isValidModelFile(java.io.File(absolutePath), ext)) {
+            AppLog.w("LocalLlmVM", "Imported model failed header validation, not registering: $absolutePath")
+            _errorMessage.value = "Imported file is not a valid .$ext model: $fileName"
+            return false
         }
+        prefs.addInstalledModel(runtime, fileName, absolutePath)
+        val caps = deriveLocalModelCapabilities(runtime, fileName)
+        val model =
+            Model(
+                modelId = fileName,
+                displayName = fileName,
+                inputModalities = caps.inputModalities,
+                abilities = caps.abilities,
+            )
+        updateMyProvider { provider -> registerInstalledModel(provider, model) }
+        // Enable the provider automatically after a successful import, same as a download.
+        updateMyProvider { provider -> enableAfterFirstDownload(provider) }
+        refreshFromDisk()
+        return true
     }
 
     /**

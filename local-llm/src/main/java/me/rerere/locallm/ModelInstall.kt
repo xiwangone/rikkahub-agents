@@ -165,6 +165,23 @@ object ModelInstall {
     }
 
     /**
+     * Re-validates an already-imported model file on disk by its header magic bytes.
+     * The import copy validates before renaming into place, but registration is a
+     * separate step that must not trust the copy alone: a file replaced or truncated
+     * between copy and registration must fail here instead of being registered and
+     * auto-enabled as a working model.
+     */
+    fun isValidModelFile(file: File, extension: String): Boolean {
+        if (!file.isFile) return false
+        val firstBytes = ByteArray(16)
+        val bytesRead = runCatching {
+            file.inputStream().use { it.read(firstBytes) }
+        }.getOrDefault(-1)
+        if (bytesRead <= 0) return false
+        return isValidMagicForExtension(extension, firstBytes.copyOf(bytesRead))
+    }
+
+    /**
      * Download [url] into [target], emitting progress as it goes. Atomic rename to
      * [target] only on success after a magic-byte integrity check.
      *

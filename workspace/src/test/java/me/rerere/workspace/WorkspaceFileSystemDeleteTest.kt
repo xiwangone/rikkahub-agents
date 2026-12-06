@@ -89,6 +89,22 @@ class WorkspaceFileSystemDeleteTest {
     }
 
     @Test
+    fun `visitFileFailed does not retry the same directory twice`() {
+        // 重试也删不掉的目录：第二次访问只记账，不再递归重试（否则同一路径会一直递归）。
+        val dir = tempFolder.newFolder("retried")
+        File(dir, "child.txt").writeText("x")
+        val visitor = DeleteTreeVisitor()
+        visitor.retriedDirs.add(dir.toPath())
+
+        val result = visitor.visitFileFailed(dir.toPath(), IOException("simulated access failure"))
+
+        assertEquals(FileVisitResult.CONTINUE, result)
+        assertTrue(visitor.failed)
+        // 没有再次重试：子树原样留在磁盘上
+        assertTrue(File(dir, "child.txt").exists())
+    }
+
+    @Test
     fun `postVisitDirectory records failure and continues on non-empty directory`() {
         val dir = tempFolder.newFolder("busy")
         File(dir, "child.txt").writeText("x")
