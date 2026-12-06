@@ -178,8 +178,22 @@ class FilesManager(
     fun getFile(entity: ManagedFileEntity): File =
         File(context.filesDir, entity.relativePath)
 
-    fun createChatFilesByContents(uris: List<Uri>): List<Uri> {
+/**
+ * 附件落盘结果：成功落盘的本地副本与复制失败的源地址分开返回。
+ * 复制失败不能只记日志就丢掉——调用方必须拿 failed 向用户交代（Toast 提示等），
+ * 否则分享多附件时个别失败会悄悄少附件。
+ */
+data class ChatFilesCopyResult(
+    val saved: List<Uri>,
+    val failed: List<Uri>,
+)
+
+    fun createChatFilesByContents(uris: List<Uri>): List<Uri> =
+        createChatFilesByContentsWithResult(uris).saved
+
+    fun createChatFilesByContentsWithResult(uris: List<Uri>): ChatFilesCopyResult {
         val newUris = mutableListOf<Uri>()
+        val failedUris = mutableListOf<Uri>()
         val dir = context.filesDir.resolve(FileFolders.UPLOAD)
         if (!dir.exists()) {
             dir.mkdirs()
@@ -252,6 +266,7 @@ class FilesManager(
                     TAG,
                     "createChatFilesByContents: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
                 )
+                failedUris.add(uri)
             }
         }
         AppLog.i(
@@ -259,7 +274,7 @@ class FilesManager(
             "createChatFilesByContents: saved ${newUris.size}/${uris.size} files " +
                 "($compressedCount compressed, $keptCount kept as-is, ${totalBytes / 1024}KB)",
         )
-        return newUris
+        return ChatFilesCopyResult(saved = newUris, failed = failedUris)
     }
 
     fun createChatFilesByByteArrays(

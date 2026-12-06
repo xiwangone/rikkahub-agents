@@ -131,6 +131,17 @@ internal fun ChatFilesPickerSheet(
     var showCompressDialog by remember { mutableStateOf(false) }
     var showAutoCompressDialog by remember { mutableStateOf(false) }
 
+    // 附件落盘失败逐个报文件名，不能让选中的附件悄悄少了
+    fun showCopyFailedToasts(failed: List<Uri>) {
+        failed.forEach { uri ->
+            val name = filesManager.getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
+            toaster.show(
+                context.getString(R.string.chat_input_file_read_failed, name),
+                type = ToastType.Error,
+            )
+        }
+    }
+
     fun dismissAll() {
         showInjectionSheet = false
         showCompressDialog = false
@@ -146,7 +157,9 @@ internal fun ChatFilesPickerSheet(
     val (_, launchCameraCrop) =
         useCropLauncher(
             onCroppedImageReady = { croppedUri ->
-                inputState.addImages(filesManager.createChatFilesByContents(listOf(croppedUri)))
+                val result = filesManager.createChatFilesByContentsWithResult(listOf(croppedUri))
+                showCopyFailedToasts(result.failed)
+                inputState.addImages(result.saved)
                 dismissAll()
             },
             onCleanup = {
@@ -158,14 +171,17 @@ internal fun ChatFilesPickerSheet(
     val cameraLauncher =
         rememberSafeLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captureSuccessful ->
             if (captureSuccessful && cameraOutputUri != null) {
+                val uri = requireNotNull(cameraOutputUri) { "camera capture succeeded but output Uri is null" }
                 if (setting.displaySetting.skipCropImage) {
-                    inputState.addImages(filesManager.createChatFilesByContents(listOf(cameraOutputUri!!)))
+                    val result = filesManager.createChatFilesByContentsWithResult(listOf(uri))
+                    showCopyFailedToasts(result.failed)
+                    inputState.addImages(result.saved)
                     cameraOutputFile?.delete()
                     cameraOutputFile = null
                     cameraOutputUri = null
                     dismissAll()
                 } else {
-                    launchCameraCrop(cameraOutputUri!!)
+                    launchCameraCrop(uri)
                 }
             } else {
                 cameraOutputFile?.delete()
@@ -194,8 +210,9 @@ internal fun ChatFilesPickerSheet(
         useCropLauncher(
             onCroppedImageReady = { croppedUri ->
                 ioScope.launch {
-                    val uris = withContext(Dispatchers.IO) { filesManager.createChatFilesByContents(listOf(croppedUri)) }
-                    inputState.addImages(uris)
+                    val result = withContext(Dispatchers.IO) { filesManager.createChatFilesByContentsWithResult(listOf(croppedUri)) }
+                    showCopyFailedToasts(result.failed)
+                    inputState.addImages(result.saved)
                     dismissAll()
                 }
             },
@@ -210,8 +227,9 @@ internal fun ChatFilesPickerSheet(
                 AppLog.d("ImagePickButton", "Selected URIs: $selectedUris")
                 if (setting.displaySetting.skipCropImage) {
                     ioScope.launch {
-                        val uris = withContext(Dispatchers.IO) { filesManager.createChatFilesByContents(selectedUris) }
-                        inputState.addImages(uris)
+                        val result = withContext(Dispatchers.IO) { filesManager.createChatFilesByContentsWithResult(selectedUris) }
+                        showCopyFailedToasts(result.failed)
+                        inputState.addImages(result.saved)
                         dismissAll()
                     }
                 } else if (selectedUris.size == 1) {
@@ -240,8 +258,9 @@ internal fun ChatFilesPickerSheet(
                     }
                 } else {
                     ioScope.launch {
-                        val uris = withContext(Dispatchers.IO) { filesManager.createChatFilesByContents(selectedUris) }
-                        inputState.addImages(uris)
+                        val result = withContext(Dispatchers.IO) { filesManager.createChatFilesByContentsWithResult(selectedUris) }
+                        showCopyFailedToasts(result.failed)
+                        inputState.addImages(result.saved)
                         dismissAll()
                     }
                 }
@@ -253,7 +272,9 @@ internal fun ChatFilesPickerSheet(
     val videoPickerLauncher =
         rememberSafeLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedUris ->
             if (selectedUris.isNotEmpty()) {
-                inputState.addVideos(filesManager.createChatFilesByContents(selectedUris))
+                val result = filesManager.createChatFilesByContentsWithResult(selectedUris)
+                showCopyFailedToasts(result.failed)
+                inputState.addVideos(result.saved)
                 dismissAll()
             }
         }
@@ -261,7 +282,9 @@ internal fun ChatFilesPickerSheet(
     val audioPickerLauncher =
         rememberSafeLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedUris ->
             if (selectedUris.isNotEmpty()) {
-                inputState.addAudios(filesManager.createChatFilesByContents(selectedUris))
+                val result = filesManager.createChatFilesByContentsWithResult(selectedUris)
+                showCopyFailedToasts(result.failed)
+                inputState.addAudios(result.saved)
                 dismissAll()
             }
         }

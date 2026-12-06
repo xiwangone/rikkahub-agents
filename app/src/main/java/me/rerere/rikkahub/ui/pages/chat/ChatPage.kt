@@ -262,6 +262,23 @@ fun ChatPage(
             vm.consumeCompressCacheResetNotice()
         }
     }
+    // 分享带进来的附件有复制失败 / 类型不支持：逐个报文件名，不能让附件悄悄少了
+    LaunchedEffect(vm.incomingFilesNotice) {
+        val notice = vm.incomingFilesNotice ?: return@LaunchedEffect
+        notice.failedNames.forEach { name ->
+            toaster.show(
+                context.getString(R.string.chat_input_file_read_failed, name),
+                type = ToastType.Error,
+            )
+        }
+        notice.unsupportedNames.forEach { name ->
+            toaster.show(
+                context.getString(R.string.chat_input_unsupported_file_type, name),
+                type = ToastType.Error,
+            )
+        }
+        vm.consumeIncomingFilesNotice()
+    }
     if (vm.pendingAutoCompressConfirm) {
         AlertDialog(
             onDismissRequest = { vm.cancelAutoCompress() },

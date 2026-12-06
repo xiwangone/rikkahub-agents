@@ -28,13 +28,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.dokar.sonner.ToastType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
 
 @Composable
@@ -45,6 +48,8 @@ fun BackgroundPicker(
     onUpdate: (String?) -> Unit,
 ) {
     val filesManager: FilesManager = koinInject()
+    val toaster = LocalToaster.current
+    val context = LocalContext.current
     var showPickOption by remember { mutableStateOf(false) }
     var showUrlInput by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf("") }
@@ -54,9 +59,16 @@ fun BackgroundPicker(
             contract = ActivityResultContracts.GetContent(),
         ) { uri: Uri? ->
             uri?.let {
-                val localUris = filesManager.createChatFilesByContents(listOf(it))
-                localUris.firstOrNull()?.let { localUri ->
+                val result = filesManager.createChatFilesByContentsWithResult(listOf(it))
+                result.saved.firstOrNull()?.let { localUri ->
                     onUpdate(localUri.toString())
+                }
+                if (result.failed.isNotEmpty()) {
+                    val name = filesManager.getFileNameFromUri(it) ?: it.lastPathSegment ?: "file"
+                    toaster.show(
+                        context.getString(R.string.chat_input_file_read_failed, name),
+                        type = ToastType.Error,
+                    )
                 }
             }
         }

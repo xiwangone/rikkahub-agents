@@ -634,6 +634,9 @@ private fun TextInputRow(
     // 在组合作用域预先取好文案：粘贴回调不是 composable，在回调里取资源会踩
     // LocalContextGetResourceValueCall（只有 CI 的 Android Lint 能抓到）。
     val pasteLongTextAsFileMsg = stringResource(R.string.chat_input_paste_long_text_as_file)
+    // 同上：附件落盘失败的提示模板先取好，回调里再把文件名 format 进去
+    //（chat_input_file_read_failed 在七语言里都只有一个 %s 占位符）。
+    val fileReadFailedTemplate = stringResource(R.string.chat_input_file_read_failed, "%s")
 
     val filesManager: FilesManager = koinInject()
     val assistant = settings.getCurrentAssistant()
@@ -683,11 +686,16 @@ private fun TextInputRow(
                             transferableContent.consume { item ->
                                 val uri = item.uri
                                 if (uri != null) {
-                                    state.addImages(
-                                        filesManager.createChatFilesByContents(
-                                            listOf(uri),
-                                        ),
-                                    )
+                                    val result = filesManager.createChatFilesByContentsWithResult(listOf(uri))
+                                    if (result.failed.isNotEmpty()) {
+                                        val name = filesManager.getFileNameFromUri(uri)
+                                            ?: uri.lastPathSegment ?: "file"
+                                        toaster.show(
+                                            message = fileReadFailedTemplate.format(name),
+                                            type = ToastType.Error,
+                                        )
+                                    }
+                                    state.addImages(result.saved)
                                 }
                                 uri != null
                             }

@@ -271,25 +271,51 @@ class ChatVM(
         viewModelScope.launch {
             if (draftRestored.await()) return@launch
             if (files.isNotEmpty()) {
-                inputState.messageContent = withContext(Dispatchers.IO) { createIncomingParts(files) }
+                val (parts, notice) = withContext(Dispatchers.IO) { createIncomingParts(files) }
+                notice?.let { incomingFilesNotice = it }
+                inputState.messageContent = parts
             }
             if (!text.isNullOrEmpty()) inputState.setMessageText(text)
         }
     }
 
-    private fun createIncomingParts(files: List<Uri>): List<UIMessagePart> {
-        val localFiles = filesManager.createChatFilesByContents(files)
-        val contentTypes = files.mapNotNull { file -> filesManager.getFileMimeType(file) }
-        return buildList {
-            localFiles.forEachIndexed { index, file ->
-                val type = contentTypes.getOrNull(index)
-                when {
-                    type?.startsWith("image/") == true -> add(UIMessagePart.Image(url = file.toString()))
-                    type?.startsWith("video/") == true -> add(UIMessagePart.Video(url = file.toString()))
-                    type?.startsWith("audio/") == true -> add(UIMessagePart.Audio(url = file.toString()))
-                }
-            }
+    /** 一次性通知：分享带进来的附件有复制失败 / 类型不支持（由 ChatPage 消费后清空） */
+    var incomingFilesNotice by mutableStateOf<IncomingFilesNotice?>(null)
+        private set
+
+    fun consumeIncomingFilesNotice() {
+        incomingFilesNotice = null
+    }
+
+    /**
+     * 分享带进来的附件：先落盘，再按成功顺序组装部件。
+     *
+     * 成功列表与原列表按顺序对齐取 mime/文件名——复制失败会让成功列表变短，
+     * 按原列表下标取会把后一个附件判成前一个的类型。复制失败与类型不支持的
+     * 文件名随通知返回，由 ChatPage 向用户提示，不许静默丢掉。
+     */
+    private fun createIncomingParts(files: List<Uri>): Pair<List<UIMessagePart>, IncomingFilesNotice?> {
+        val result = filesManager.createChatFilesByContentsWithResult(files)
+        val failedNames = result.failed.map { filesManager.getFileNameFromUri(it) ?: it.lastPathSegment ?: "file" }
+        val failedSet = result.failed.toSet()
+        val successfulSources = files.filter { it !in failedSet }
+        val attachments = result.saved.mapIndexed { index, local ->
+            val source = successfulSources.getOrNull(index)
+            IncomingAttachment(
+                localUrl = local.toString(),
+                mimeType = source?.let { filesManager.getFileMimeType(it) },
+                displayName = source?.let { filesManager.getFileNameFromUri(it) }
+                    ?: local.lastPathSegment ?: "file",
+            )
         }
+        val mapped = buildIncomingParts(attachments)
+        val notice =
+            if (failedNames.isNotEmpty() || mapped.unsupportedNames.isNotEmpty()) {
+                IncomingFilesNotice(failedNames = failedNames, unsupportedNames = mapped.unsupportedNames)
+            } else {
+                null
+            }
+        return mapped.parts to notice
     }
 
     // viewModelScope 已经取消，防抖中还没写盘的改动放到 appScope 里写
