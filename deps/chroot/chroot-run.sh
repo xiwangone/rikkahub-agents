@@ -107,12 +107,22 @@ do_unmount() {
 # 额外绑定（与 proot 侧 bindMounts 对齐）：源不存在就跳过，失败只告警不阻断。
 # 失败计数由 do_mounts 汇总打印，缺失的绑定目录会让后续命令以难定位的方式失败。
 BIND_FAILED=0
+BIND_GUARD_FAILED=0
 bind_extra() { # $1=app_dir $2=相对源 $3=chroot 内目标
     [ -d "$1/$2" ] || return 0
     mkdir -p "$ROOTFS$3" 2>/dev/null
     mount --bind "$1/$2" "$ROOTFS$3" 2>/dev/null || {
         echo "WARN: bind $3 failed" >&2
         BIND_FAILED=$((BIND_FAILED + 1))
+        # 绑定失败的目标点仍是 rootfs 里的普通目录，写入会静默落进数据分区：
+        # 与工作区挂载同口径，盖一层只读 tmpfs 让写操作立刻报 EROFS；
+        # 盖不上则记下来，do_mounts 末尾直接拒启。
+        if mount -t tmpfs -o ro tmpfs "$ROOTFS$3" 2>/dev/null; then
+            echo "WARN: bind $3 failed (target made read-only)" >&2
+        else
+            echo "ERR: bind $3 failed (READ-ONLY GUARD FAILED: target still writable inside rootfs)" >&2
+            BIND_GUARD_FAILED=1
+        fi
     }
     return 0
 }
@@ -260,6 +270,12 @@ do_mounts() {
             echo "ERR: mount $ROOTFS/workspace failed" >&2
             return 1
         }
+    else
+        # files 目录是工作区的根本（建工作区时由 ensureWorkspace 建好）；
+        # 它不在时 /workspace 只剩 rootfs 里的空目录，写入会静默落进数据分区，
+        # 与只读保护盖不上的情形同类：直接拒启，不继续。
+        echo "ERR: workspace files dir missing: $ROOTFS/../files" >&2
+        return 1
     fi
     # 与 proot 侧 bindMounts 对齐：这些路径在 proot 下是 bind 进来的，
     # chroot 侧缺失就会"切过去功能少一块"（技能库/上传/工具输出/共享目录/App 数据库）。
@@ -278,10 +294,12 @@ do_mounts() {
     # 失败策略（本版改动）：降级而不是拒绝启动。源被删/盘被拔/配置写错都不该让整个工作区从此打不开，
     # 但也不能放任不管 —— 没挂上的目标点仍在 rootfs 内，写入会静默落到数据分区，
     # 因此失败的目标点会盖一层只读 tmpfs（root 写入也 EROFS），把"写错地方"变成"立刻报错"。
-    # 需要旧行为（失败即拒绝启动）时设 CHROOT_MOUNTS_STRICT=1。
+    # 只读保护盖不上时直接拒绝启动（不看 CHROOT_MOUNTS_STRICT）；
+    # 其余失败仍降级，需要旧行为（任何失败即拒绝启动）时设 CHROOT_MOUNTS_STRICT=1。
     if [ -n "${CHROOT_MOUNTS:-}" ]; then
         # ⚠ 用 here-doc 而不是管道：管道会把 while 放进子 shell，失败状态传不回来。
         ws_failed=0
+        ws_guard_failed=0
         while IFS='|' read -r ws_src ws_dst; do
             [ -n "$ws_src" ] || continue
             [ -n "$ws_dst" ] || { echo "WARN: workspace mount skipped (no target): $ws_src" >&2; continue; }
@@ -302,12 +320,19 @@ do_mounts() {
                 else
                     # 只读保护没盖上也必须说出来：目标点仍在 rootfs 内，写入会静默落进数据分区。
                     echo "ERR: workspace mount degraded ($ws_reason): $ws_src -> $ws_dst (READ-ONLY GUARD FAILED: target still writable inside rootfs)" >&2
+                    ws_guard_failed=1
                 fi
                 ws_failed=$((ws_failed + 1))
             fi
         done <<CHROOT_MOUNTS_EOF
 $CHROOT_MOUNTS
 CHROOT_MOUNTS_EOF
+        # 只读保护盖不上时必须拒绝启动：目标点仍可写，写入会静默落进数据分区，
+        # 而不是像盖上的目标那样写时报 EROFS；不看 CHROOT_MOUNTS_STRICT。
+        if [ "$ws_guard_failed" -ne 0 ]; then
+            echo "ERR: read-only guard failed for workspace mount(s); refusing to continue" >&2
+            return 1
+        fi
         if [ "$ws_failed" -ne 0 ]; then
             if [ "${CHROOT_MOUNTS_STRICT:-0}" = "1" ]; then
                 echo "ERR: $ws_failed workspace mount(s) failed and CHROOT_MOUNTS_STRICT=1; refusing to continue" >&2
@@ -319,6 +344,11 @@ CHROOT_MOUNTS_EOF
     # proot 侧 bindMounts 必建这两个挂载点；chroot 侧源目录不存在时 bind_extra 直接 return，
     # 于是 /workspace/app-databases 这类路径在两侧行为不一致（探针/脚本会报缺失）。补空目录对齐。
     mkdir -p "$ROOTFS/workspace/app-databases" "$ROOTFS/workspace/app-shared-prefs" 2>/dev/null
+    # 可选绑定的只读保护盖不上时同样拒启：目标点仍可写，写入会静默落进数据分区。
+    if [ "$BIND_GUARD_FAILED" -ne 0 ]; then
+        echo "ERR: read-only guard failed for optional bind mount(s); refusing to continue" >&2
+        return 1
+    fi
     if [ "$BIND_FAILED" -gt 0 ]; then
         echo "WARN: $BIND_FAILED optional bind mount(s) failed (see WARN lines above)" >&2
     fi

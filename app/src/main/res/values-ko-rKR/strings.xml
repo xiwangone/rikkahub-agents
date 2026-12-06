@@ -1923,6 +1923,7 @@
   <string name="workspace_page_rename">작업공간 이름 변경</string>
   <string name="workspace_page_delete">워크스페이스 삭제</string>
   <string name="workspace_page_delete_confirm">이 작업은 워크스페이스 메타데이터 및 로컬 파일을 삭제하고, 이를 참조하는 모든 어시스턴트 바인딩을 해제합니다.</string>
+  <string name="workspace_page_delete_failed">워크스페이스 \"%1$s\" 삭제에 실패했습니다. 다시 시도해 주세요.</string>
   <string name="workspace_page_empty">아직 워크스페이스가 없습니다</string>
   <string name="workspace_page_empty_desc">파일 도구와 샌드박스 환경을 사용하려면 워크스페이스를 생성하세요.</string>
   <string name="workspace_page_name">이름</string>

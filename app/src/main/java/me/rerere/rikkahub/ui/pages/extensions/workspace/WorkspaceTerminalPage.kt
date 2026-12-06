@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -255,6 +257,22 @@ private fun WorkspaceTerminalContent(
     val vaultRepo: CredentialVaultRepository = koinInject()
     val navController = LocalNavController.current
     val settings = LocalSettings.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    // 离开终端页就收键盘：键盘是 TerminalView 直调 IMM 弹起的
+    //（WorkspaceTerminalSession.kt:346 focusAndShowKeyboard），导航不会自己收；
+    // 目标页（快捷命令/自定义键管理页、设置页）都不消费 IME inset，键盘留着会
+    // 盖住底部 FAB 与列表末行。两行都要：clearFocus 管 Compose 侧的查找输入框，
+    // hide 管 TerminalView 的焦点（ChatPage.kt:131-132 同款双保险）。
+    // 返回键/系统返回同样走 onDispose，比逐个导航点更兜底；导航点那次是立即收，
+    // 不等转场跑完才落下。
+    fun hideTerminalKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+    DisposableEffect(Unit) {
+        onDispose { hideTerminalKeyboard() }
+    }
     // 部署公钥：只走「已连接的终端」这条路（与 SSH 主机终端同口径）：命令写进当前页签的
     // shell，写入结果由终端直接回显；不需要「用哪把凭据登录」这个前置条件。
     var showDeploySheet by remember(workspace?.id) { mutableStateOf(false) }
@@ -663,6 +681,7 @@ private fun WorkspaceTerminalContent(
                     platformOverride = platformOverride,
                     onPlatformOverride = { platformOverride = it },
                     onManageQuickCommands = {
+                        hideTerminalKeyboard()
                         val workspaceId = workspace?.id ?: return@WorkspaceTerminalTabContent
                         navController.navigate(
                             Screen.TerminalQuickCommands(
@@ -672,6 +691,7 @@ private fun WorkspaceTerminalContent(
                         )
                     },
                     onManageCustomKeys = {
+                        hideTerminalKeyboard()
                         navController.navigate(Screen.TerminalCustomKeys)
                     },
                     onRestart = { onRestartTab(selectedTab.id) },

@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dokar.sonner.ToastType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Delete01
@@ -55,6 +57,7 @@ import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -78,6 +81,18 @@ fun WorkspacePage(
     val globalAgentsBytes = remember(globalAgentsRefreshKey) {
         val f = globalAgentsMdFile(ctx)
         if (f.isFile) f.length().toInt() else 0
+    }
+
+    val toaster = LocalToaster.current
+    val deleteFailure by vm.deleteFailure.collectAsStateWithLifecycle()
+    LaunchedEffect(deleteFailure) {
+        deleteFailure?.let {
+            toaster.show(
+                message = ctx.getString(R.string.workspace_page_delete_failed, it.workspaceName),
+                type = ToastType.Error,
+            )
+            vm.dismissDeleteFailure()
+        }
     }
 
     Scaffold(

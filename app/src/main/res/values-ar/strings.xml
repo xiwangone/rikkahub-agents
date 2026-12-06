@@ -3379,6 +3379,7 @@
   <string name="workspace_page_rename">إعادة تسمية مساحة العمل</string>
   <string name="workspace_page_delete">حذف مساحة العمل</string>
   <string name="workspace_page_delete_confirm">سيؤدي هذا إلى حذف بيانات مساحة العمل وملفاتها المحلية وإزالة ارتباط كل المساعدين بها.</string>
+  <string name="workspace_page_delete_failed">تعذّر حذف مساحة العمل \"%1$s\". يُرجى المحاولة مرة أخرى.</string>
   <string name="workspace_page_empty">لا توجد مساحات عمل</string>
   <string name="workspace_page_empty_desc">أنشئ واحدة لاستخدام أدوات الملفات والبيئة المعزولة</string>
   <string name="workspace_page_name">الاسم</string>

@@ -265,7 +265,8 @@ class WorkspaceBackendSwitchTest {
             File("../deps/chroot/chroot-run.sh"),
             File("deps/chroot/chroot-run.sh"),
         )
-        val script = candidates.firstOrNull { it.isFile } ?: return
+        val script = candidates.firstOrNull { it.isFile }
+            ?: throw AssertionError("chroot-run.sh not found: ${candidates.joinToString { it.path }}")
         val codeLines = script.readLines().filterNot { it.trimStart().startsWith("#") }.joinToString("\n")
         assertTrue(codeLines.contains("unshare -m"))
         assertTrue(!codeLines.contains("--propagation"))
@@ -273,5 +274,48 @@ class WorkspaceBackendSwitchTest {
         assertTrue(content.contains("mount --make-rprivate /"))
         assertTrue(content.contains("trap 'do_unmount_quiet' EXIT INT TERM"))
         assertTrue(!content.contains("is_mounted()"))
+    }
+
+    /**
+     * 回归：只读保护盖不上时必须拒启，而不是打一行 ERR 继续跑。
+     * 盖子盖上的目标写时报 EROFS，盖不上的目标仍可写、写入会静默落进数据分区，
+     * 两者不能走同一条"降级继续"的路。
+     */
+    @Test
+    fun `chroot-run script refuses to start when a read-only guard fails`() {
+        val candidates = listOf(
+            File("../deps/chroot/chroot-run.sh"),
+            File("deps/chroot/chroot-run.sh"),
+        )
+        val script = candidates.firstOrNull { it.isFile }
+            ?: throw AssertionError("chroot-run.sh not found: ${candidates.joinToString { it.path }}")
+        val codeLines = script.readLines().filterNot { it.trimStart().startsWith("#") }.joinToString("\n")
+        // 工作区挂载：盖子盖不上时记标志，循环结束后先于 STRICT 判断拒启（不看 STRICT）。
+        assertTrue(codeLines.contains("ws_guard_failed=1"))
+        assertTrue(codeLines.contains("if [ \"\$ws_guard_failed\" -ne 0 ]"))
+        assertTrue(
+            codeLines.indexOf("ws_guard_failed\" -ne 0") < codeLines.indexOf("CHROOT_MOUNTS_STRICT:-0"),
+        )
+        // 可选绑定：绑定失败时盖只读 tmpfs，盖不上记标志，do_mounts 末尾拒启。
+        assertTrue(codeLines.contains("BIND_GUARD_FAILED=1"))
+        assertTrue(codeLines.contains("if [ \"\$BIND_GUARD_FAILED\" -ne 0 ]"))
+        // files 目录缺失时直接拒启，不让 /workspace 以 rootfs 里的空目录继续跑。
+        assertTrue(codeLines.contains("workspace files dir missing"))
+    }
+
+    /**
+     * 打包走 assets 那份，静态断言读 deps 那份：两份失同步时只改一处等于没改。
+     */
+    @Test
+    fun `chroot-run script copies in deps and assets stay identical`() {
+        val deps = listOf(
+            File("../deps/chroot/chroot-run.sh"),
+            File("deps/chroot/chroot-run.sh"),
+        ).firstOrNull { it.isFile } ?: throw AssertionError("deps copy of chroot-run.sh not found")
+        val assets = listOf(
+            File("../app/src/main/assets/chroot/chroot-run.sh"),
+            File("app/src/main/assets/chroot/chroot-run.sh"),
+        ).firstOrNull { it.isFile } ?: throw AssertionError("assets copy of chroot-run.sh not found")
+        assertTrue(deps.readBytes().contentEquals(assets.readBytes()))
     }
 }

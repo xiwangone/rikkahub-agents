@@ -1926,6 +1926,7 @@
   <string name="workspace_page_rename">ワークスペースの名前を変更</string>
   <string name="workspace_page_delete">ワークスペースを削除</string>
   <string name="workspace_page_delete_confirm">これにより、ワークスペースのメタデータとローカルファイルが削除され、それを参照するすべてのアシスタントバインディングがクリアされます。</string>
+  <string name="workspace_page_delete_failed">ワークスペース「%1$s」の削除に失敗しました。もう一度お試しください。</string>
   <string name="workspace_page_empty">ワークスペースはまだありません</string>
   <string name="workspace_page_empty_desc">ファイルツールとサンドボックス環境を利用するには、ワークスペースを作成してください</string>
   <string name="workspace_page_name">名前</string>

@@ -648,26 +648,65 @@ class WorkspaceFileSystem(
  * 一条指向他处的目录软链会在一次普通删除中连带删掉目标内容，故这里用默认不跟随
  * 链接的 walkFileTree 自行遍历：链接（文件或目录）按文件删，真实目录后序删除。
  * 与 WorkspaceStats.kt 里 dirSize 同一套遍历口径。
+ *
+ * 单个条目失败不夭折整棵树：访问失败（例如权限被收紧的目录打不开）时先放开属主
+ * 权限再重试一次该子树；仍失败则记下来继续遍历其余条目，最后返回 false，
+ * 调用方据此保留数据库记录，不留孤儿目录。
  */
 internal fun deleteRecursivelyNoFollow(file: File): Boolean {
     if (Files.isSymbolicLink(file.toPath())) return file.delete()
     if (!file.isDirectory) return file.delete()
+    val visitor = DeleteTreeVisitor()
     return runCatching {
-        Files.walkFileTree(
-            file.toPath(),
-            object : SimpleFileVisitor<Path>() {
-                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    Files.delete(file)
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                    if (exc != null) throw exc
-                    Files.delete(dir)
-                    return FileVisitResult.CONTINUE
-                }
-            },
-        )
-        true
+        Files.walkFileTree(file.toPath(), visitor)
+        !visitor.failed
     }.getOrDefault(false)
+}
+
+/**
+ * [deleteRecursivelyNoFollow] 的遍历器：单个条目失败记下来继续走，不抛异常；
+ * 失败的目录先放开属主权限（700）再重试一次该子树。
+ *
+ * 注意 walkFileTree 的约定：[visitFileFailed] 返回 CONTINUE 后，遍历器不再进入
+ * 该目录、也不再调它的 [postVisitDirectory]，所以重试必须在
+ * [visitFileFailed] 内自己重新遍历该子树，只改权限不重试会留下整棵子树。
+ */
+internal class DeleteTreeVisitor : SimpleFileVisitor<Path>() {
+    /** 遍历中有任何条目没删掉（失败已记下，遍历仍走完）。 */
+    var failed = false
+        private set
+
+    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+        runCatching { Files.delete(file) }.onFailure { failed = true }
+        return FileVisitResult.CONTINUE
+    }
+
+    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+        runCatching {
+            if (Files.isDirectory(file)) {
+                // 目录打不开：先放开属主权限再重试一次该子树（重试走同一遍历器，
+                // 子树删完后外层不再重复调 postVisitDirectory，不会重复删除）。
+                file.makeAccessibleForOwner()
+                Files.walkFileTree(file, this)
+            } else {
+                Files.deleteIfExists(file)
+            }
+        }.onFailure { failed = true }
+        return FileVisitResult.CONTINUE
+    }
+
+    override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+        if (exc != null) failed = true
+        runCatching { Files.deleteIfExists(dir) }.onFailure { failed = true }
+        return FileVisitResult.CONTINUE
+    }
+}
+
+/** 把路径的属主权限放开为读+写+执行（目录即 700），供删除重试前调用。 */
+private fun Path.makeAccessibleForOwner() {
+    toFile().apply {
+        setReadable(true, true)
+        setWritable(true, true)
+        setExecutable(true, true)
+    }
 }

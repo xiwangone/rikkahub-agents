@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -157,6 +159,15 @@ fun SshTerminalPage(hostName: String) {
     val settingsStore: SettingsStore = koinInject()
     val appContext = LocalContext.current
     val navController = LocalNavController.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    // 离开终端页就收键盘：与 WorkspaceTerminalPage.kt 的 hideTerminalKeyboard
+    // 同口径（见该文件注释：TerminalView 直调 IMM 弹键盘，导航不自己收；
+    // 管理页/设置页不消费 IME inset，键盘留着盖底部 FAB 与列表末行）。
+    fun hideTerminalKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
     val scope = rememberCoroutineScope()
 
     var connected by remember { mutableStateOf(false) }
@@ -280,6 +291,8 @@ fun SshTerminalPage(hostName: String) {
 
     DisposableEffect(hostName) {
         onDispose {
+            // 离开终端页就收键盘：前进导航与返回都会走到这里。
+            hideTerminalKeyboard()
             finishTerminalSession()
             viewClient.terminalView = null
             runCatching { sessionRef.getAndSet(null)?.disconnect() }
@@ -955,7 +968,10 @@ fun SshTerminalPage(hostName: String) {
                     onShiftToggle = { shiftDown = !shiftDown },
                     onSendText = { terminalSession?.writeText(it) },
                     customKeys = LocalSettings.current.terminalCustomKeys,
-                    onManageCustomKeys = { navController.navigate(Screen.TerminalCustomKeys) },
+                    onManageCustomKeys = {
+                        hideTerminalKeyboard()
+                        navController.navigate(Screen.TerminalCustomKeys)
+                    },
                 )
             }
         }
