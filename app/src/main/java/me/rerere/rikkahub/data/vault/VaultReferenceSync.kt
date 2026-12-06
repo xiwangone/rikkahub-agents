@@ -57,6 +57,10 @@ object VaultReferenceSync {
                 apiKey = renameInText(provider.apiKey, oldName, newName),
                 baseUrl = renameInText(provider.baseUrl, oldName, newName),
             )
+            is ProviderSetting.DeepSeek -> provider.copy(
+                apiKey = renameInText(provider.apiKey, oldName, newName),
+                baseUrl = renameInText(provider.baseUrl, oldName, newName),
+            )
             is ProviderSetting.Backend ->
                 provider.copy(
                     token = renameInText(provider.token, oldName, newName),

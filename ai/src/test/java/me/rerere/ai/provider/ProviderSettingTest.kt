@@ -1,5 +1,7 @@
 package me.rerere.ai.provider
 
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +22,33 @@ class ProviderSettingTest {
         assertFalse(ProviderSetting.LlamaCppLocal().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Codex().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Grok().supportsBuiltInSearch)
+        assertFalse(ProviderSetting.DeepSeek().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Backend().supportsBuiltInSearch)
+    }
+
+    @Test
+    fun `deepseek ships with chat and reasoner models`() {
+        val deepseek = ProviderSetting.DeepSeek()
+        assertEquals("deepseek", deepseek.providerKey)
+        assertEquals("https://api.deepseek.com/v1", deepseek.baseUrl)
+        assertEquals("/chat/completions", deepseek.chatCompletionsPath)
+        assertEquals(
+            listOf("deepseek-chat", "deepseek-reasoner"),
+            deepseek.models.map { it.modelId },
+        )
+        assertTrue(ProviderSetting.Types.contains("deepseek"))
+    }
+
+    @Test
+    fun `deepseek round-trips through polymorphic serialization`() {
+        val original = ProviderSetting.DeepSeek(
+            name = "DeepSeek",
+            apiKey = "sk-test",
+            baseUrl = "https://api.deepseek.com/v1",
+        )
+        val json = Json.encodeToString(ProviderSetting.serializer(), original)
+        assertTrue(json.contains("\"deepseek\""))
+        val decoded = Json.decodeFromString(ProviderSetting.serializer(), json)
+        assertEquals(original, decoded)
     }
 }

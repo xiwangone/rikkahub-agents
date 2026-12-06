@@ -612,6 +612,10 @@ class SettingsStore(
                             models = provider.models.distinctBy { model -> model.id }
                         )
 
+                        is ProviderSetting.DeepSeek -> provider.copy(
+                            models = provider.models.distinctBy { model -> model.id }
+                        )
+
                         is ProviderSetting.AICore -> provider.copy(
                             models = provider.models.distinctBy { model -> model.id }
                         )

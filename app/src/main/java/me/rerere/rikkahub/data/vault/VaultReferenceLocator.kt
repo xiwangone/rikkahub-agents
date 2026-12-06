@@ -71,6 +71,7 @@ object VaultReferenceLocator {
         val base = when (provider) {
             is ProviderSetting.OpenAI -> provider.apiKey
             is ProviderSetting.Claude -> provider.apiKey
+            is ProviderSetting.DeepSeek -> provider.apiKey
             is ProviderSetting.Google -> "${provider.apiKey} ${provider.privateKey}"
             is ProviderSetting.Backend -> "${provider.token} ${provider.password} ${provider.webBridgePassword}"
             else -> ""

@@ -102,6 +102,7 @@ fun ProviderSetting.baseUrlOrNull(): String? = when (this) {
     is ProviderSetting.OpenAI -> VaultProviderKeyRefs.resolveValue(baseUrl)
     is ProviderSetting.Google -> VaultProviderKeyRefs.resolveValue(baseUrl)
     is ProviderSetting.Claude -> VaultProviderKeyRefs.resolveValue(baseUrl)
+    is ProviderSetting.DeepSeek -> VaultProviderKeyRefs.resolveValue(baseUrl)
     is ProviderSetting.Backend -> VaultProviderKeyRefs.resolveValue(baseUrl)
     else -> null
 }

@@ -142,4 +142,36 @@ class ProviderConfigureConvertToTest {
         assertEquals(emptyList<CustomHeader>(), converted.customHeaders)
         assertEquals(litert.customHeaders, converted.customHeaders)
     }
+
+    @Test
+    fun `convertTo should switch openai to deepseek keeping key and endpoint`() {
+        val original = ProviderSetting.OpenAI(
+            name = "My DeepSeek",
+            apiKey = "sk-deepseek",
+            baseUrl = "https://api.deepseek.com/v1",
+            models = listOf(Model(id = Uuid.random(), modelId = "gpt-4o", displayName = "GPT-4o")),
+        )
+
+        val converted = original.convertTo("deepseek") as ProviderSetting.DeepSeek
+        assertEquals(original.id, converted.id)
+        assertEquals(original.name, converted.name)
+        assertEquals(original.apiKey, converted.apiKey)
+        assertEquals("https://api.deepseek.com/v1", converted.baseUrl)
+        assertEquals(emptyList<Model>(), converted.models)
+    }
+
+    @Test
+    fun `convertTo should switch deepseek to openai resetting official endpoint`() {
+        val original = ProviderSetting.DeepSeek(
+            name = "DeepSeek",
+            apiKey = "sk-deepseek",
+            baseUrl = "https://api.deepseek.com/v1",
+        )
+
+        val converted = original.convertTo("openai") as ProviderSetting.OpenAI
+        assertEquals(original.id, converted.id)
+        assertEquals(original.apiKey, converted.apiKey)
+        assertEquals("https://api.openai.com/v1", converted.baseUrl)
+        assertEquals(emptyList<Model>(), converted.models)
+    }
 }

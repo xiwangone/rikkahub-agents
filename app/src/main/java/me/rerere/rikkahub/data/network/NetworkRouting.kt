@@ -159,6 +159,7 @@ fun providerEndpointHosts(provider: ProviderSetting): List<String> = when (provi
         ".googleapis.com",
     )
     is ProviderSetting.Claude -> listOfNotNull(VaultProviderKeyRefs.resolveValue(provider.baseUrl).toHostOrNull())
+    is ProviderSetting.DeepSeek -> listOfNotNull(VaultProviderKeyRefs.resolveValue(provider.baseUrl).toHostOrNull())
     is ProviderSetting.Backend -> listOfNotNull(VaultProviderKeyRefs.resolveValue(provider.baseUrl).toHostOrNull())
     // Account-based providers use fixed SaaS domains (no user-configurable baseUrl).
     is ProviderSetting.Codex -> listOf("chatgpt.com", "api.openai.com")

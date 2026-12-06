@@ -3,6 +3,7 @@ package me.rerere.ai.provider
 import android.content.Context
 import me.rerere.ai.provider.providers.AICoreProvider
 import me.rerere.ai.provider.providers.claude.ClaudeProvider
+import me.rerere.ai.provider.providers.deepseek.DeepSeekProvider
 import me.rerere.ai.provider.providers.google.GoogleProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.provider.providers.backend.CliCommandExecutor
@@ -22,9 +23,12 @@ class ProviderManager(
 
     init {
         // 注册默认Provider
-        registerProvider("openai", OpenAIProvider(client, context))
+        val openAIProvider = OpenAIProvider(client, context)
+        registerProvider("openai", openAIProvider)
         registerProvider("google", GoogleProvider(client, context))
         registerProvider("claude", ClaudeProvider(client, context))
+        // DeepSeek uses the OpenAI wire format; the adapter only translates settings.
+        registerProvider("deepseek", DeepSeekProvider(openAIProvider))
         registerProvider("aicore", AICoreProvider(context))
         registerProvider("backend", BackendProvider(client, cliExecutor))
     }

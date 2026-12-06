@@ -23,12 +23,13 @@ class ModelListBaseUrlTest {
     }
 
     @Test
-    fun `google claude backend return their baseUrl`() {
+    fun `google claude deepseek backend return their baseUrl`() {
         assertEquals(
             "https://generativelanguage.googleapis.com/v1beta",
             ProviderSetting.Google().modelListBaseUrl(),
         )
         assertEquals("https://api.anthropic.com/v1", ProviderSetting.Claude().modelListBaseUrl())
+        assertEquals("https://api.deepseek.com/v1", ProviderSetting.DeepSeek().modelListBaseUrl())
         assertEquals(
             "https://backend.example.com",
             ProviderSetting.Backend(baseUrl = "https://backend.example.com").modelListBaseUrl(),

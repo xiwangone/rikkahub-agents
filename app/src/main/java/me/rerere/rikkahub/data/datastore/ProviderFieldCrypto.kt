@@ -101,6 +101,7 @@ private fun ProviderSetting.plainSecretValues(): List<String> = buildList {
             addIfPlain(privateKey)
         }
         is ProviderSetting.Claude -> addIfPlain(apiKey)
+        is ProviderSetting.DeepSeek -> addIfPlain(apiKey)
         is ProviderSetting.Backend -> {
             addIfPlain(password)
             addIfPlain(token)
@@ -144,6 +145,7 @@ private fun recordUndecryptableSlotsOf(provider: ProviderSetting, ownerId: Strin
             checkSlot("privateKey", provider.privateKey)
         }
         is ProviderSetting.Claude -> checkSlot("apiKey", provider.apiKey)
+        is ProviderSetting.DeepSeek -> checkSlot("apiKey", provider.apiKey)
         is ProviderSetting.Backend -> {
             checkSlot("password", provider.password)
             checkSlot("token", provider.token)
@@ -185,6 +187,11 @@ internal fun ProviderSetting.withEncryptedSecrets(ownerIdOverride: String? = nul
             customHeaders = encHeaders,
             models = encModels,
         )
+        is ProviderSetting.DeepSeek -> copy(
+            apiKey = ProviderCredentialCipher.encryptField(apiKey, ownerId, "apiKey"),
+            customHeaders = encHeaders,
+            models = encModels,
+        )
         is ProviderSetting.Backend -> copy(
             password = ProviderCredentialCipher.encryptField(password, ownerId, "password"),
             token = ProviderCredentialCipher.encryptField(token, ownerId, "token"),
@@ -220,6 +227,11 @@ internal fun ProviderSetting.withDecryptedSecrets(ownerIdOverride: String? = nul
             models = decModels,
         )
         is ProviderSetting.Claude -> copy(
+            apiKey = ProviderCredentialCipher.decryptField(apiKey, ownerId, "apiKey"),
+            customHeaders = decHeaders,
+            models = decModels,
+        )
+        is ProviderSetting.DeepSeek -> copy(
             apiKey = ProviderCredentialCipher.decryptField(apiKey, ownerId, "apiKey"),
             customHeaders = decHeaders,
             models = decModels,
@@ -294,6 +306,7 @@ internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
             models = cleanModels,
         )
         is ProviderSetting.Claude -> copy(apiKey = redact(apiKey), customHeaders = cleanHeaders, models = cleanModels)
+        is ProviderSetting.DeepSeek -> copy(apiKey = redact(apiKey), customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.Backend -> copy(
             password = redact(password),
             token = redact(token),
@@ -356,6 +369,7 @@ private fun ProviderSetting.sanitizeSecretFieldsFromBackup(): ProviderSetting {
             models = cleanModels,
         )
         is ProviderSetting.Claude -> copy(apiKey = sanitize(apiKey), customHeaders = cleanHeaders, models = cleanModels)
+        is ProviderSetting.DeepSeek -> copy(apiKey = sanitize(apiKey), customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.Backend -> copy(
             password = sanitize(password),
             token = sanitize(token),
@@ -376,6 +390,7 @@ private fun ProviderSetting.isEnabledRemoteProviderMissingKey(): Boolean {
     if (!enabled) return false
     return when (this) {
         is ProviderSetting.OpenAI -> apiKey.isBlank() && customHeaders.none { it.value.isNotBlank() }
+        is ProviderSetting.DeepSeek -> apiKey.isBlank() && customHeaders.none { it.value.isNotBlank() }
         is ProviderSetting.Google ->
             if (vertexAI && useServiceAccount) privateKey.isBlank() else apiKey.isBlank()
         is ProviderSetting.Claude -> apiKey.isBlank() && customHeaders.none { it.value.isNotBlank() }

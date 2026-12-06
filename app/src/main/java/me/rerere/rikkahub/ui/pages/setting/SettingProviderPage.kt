@@ -91,9 +91,8 @@ import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.convertTo
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderRequirement
+import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeSheet
 import me.rerere.rikkahub.ui.pages.setting.components.providerTypeName
 import me.rerere.rikkahub.ui.scanner.QRResult
 import me.rerere.rikkahub.ui.scanner.ScanQRCode
@@ -592,6 +591,22 @@ private fun DialogAdjustResizeEffect() {
     }
 }
 
+// Add sheet entries: the convertible types in Types order, then the subscription
+// providers, with the backend service last. AICore is not here: it is a singleton
+// built-in and cannot be added twice. The import entry stays a separate top-bar
+// button, it is not a sheet row.
+private val AddProviderSheetTypes: List<String> =
+    listOf(
+        "openai",
+        "google",
+        "claude",
+        "deepseek",
+        "codex",
+        "grok",
+        "gemini_oauth",
+        "backend",
+    )
+
 @Composable
 private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
     val dialogState =
@@ -599,30 +614,36 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             onAdd(it.copyProvider(name = it.name.trim()))
         }
 
-    var showTypeMenu by remember { mutableStateOf(false) }
-    Box {
-        IconButton(
-            onClick = {
-                showTypeMenu = true
+    var showTypeSheet by remember { mutableStateOf(false) }
+    IconButton(
+        onClick = {
+            showTypeSheet = true
+        },
+    ) {
+        Icon(HugeIcons.Add01, "Add")
+    }
+
+    if (showTypeSheet) {
+        ProviderTypeSheet(
+            title = stringResource(R.string.setting_provider_page_add_provider),
+            types = AddProviderSheetTypes,
+            typeName = { providerTypeName(it) },
+            onSelect = { type ->
+                showTypeSheet = false
+                when (type) {
+                    // Subscription providers have no apiKey/baseUrl form: add them
+                    // directly, the user signs in from the detail page.
+                    "codex" -> onAdd(ProviderSetting.Codex())
+                    "grok" -> onAdd(ProviderSetting.Grok())
+                    "gemini_oauth" -> onAdd(ProviderSetting.GeminiOAuth())
+                    // Fresh DeepSeek ships with its two curated models; convertTo
+                    // would clear them (correct for a type switch, wrong for an add).
+                    "deepseek" -> dialogState.open(ProviderSetting.DeepSeek())
+                    else -> dialogState.open(ProviderSetting.OpenAI().convertTo(type))
+                }
             },
-        ) {
-            Icon(HugeIcons.Add01, "Add")
-        }
-        DropdownMenu(
-            expanded = showTypeMenu,
-            onDismissRequest = { showTypeMenu = false },
-        ) {
-            ProviderSetting.Types.forEach { type ->
-                DropdownMenuItem(
-                    text = {
-                        Text(providerTypeName(type))
-                    },
-                    onClick = {
-                        showTypeMenu = false
-                        dialogState.open(ProviderSetting.OpenAI().convertTo(type))
-                    },
-                )
-            }        }
+            onDismiss = { showTypeSheet = false },
+        )
     }
 
     if (dialogState.isEditing) {
@@ -691,12 +712,10 @@ private fun ProviderItem(
                 onLongClick = onLongClick,
             ),
         shape = cardGroupItemShape(0, 1),
-        color =
-            if (provider.enabled) {
-                CustomColors.listItemColors.containerColor
-            } else {
-                MaterialTheme.colorScheme.errorContainer
-            },
+        // Disabled providers previously got an errorContainer background, which
+        // reads as a broken/error state; the enabled/disabled tag below already
+        // carries the state, so all cards share one container color.
+        color = CustomColors.listItemColors.containerColor,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

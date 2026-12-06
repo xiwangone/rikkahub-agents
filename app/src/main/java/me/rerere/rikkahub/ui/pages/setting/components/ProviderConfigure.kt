@@ -88,6 +88,10 @@ fun ProviderConfigure(
                 ProviderConfigureClaude(provider, onEdit)
             }
 
+            is ProviderSetting.DeepSeek -> {
+                ProviderConfigureDeepSeek(provider, onEdit)
+            }
+
             is ProviderSetting.AICore -> {
                 ProviderConfigureAICore(provider, onEdit)
             }
@@ -128,6 +132,7 @@ internal fun providerTypeName(typeKey: String): String =
         "openai" -> "OpenAI"
         "google" -> "Google"
         "claude" -> "Claude"
+        "deepseek" -> "DeepSeek"
         "backend" -> stringResource(R.string.backend_service)
         "codex" -> stringResource(R.string.setting_provider_page_type_subscription, "Codex")
         "grok" -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
@@ -150,6 +155,7 @@ fun ProviderSetting.convertTo(typeKey: String): ProviderSetting {
             "openai" -> ProviderSetting.OpenAI().baseUrl
             "google" -> ProviderSetting.Google().baseUrl
             "claude" -> ProviderSetting.Claude().baseUrl
+            "deepseek" -> ProviderSetting.DeepSeek().baseUrl
             "aicore" -> ""
             "local_litert" -> ""
             "local_llamacpp" -> ""
@@ -189,6 +195,20 @@ fun ProviderSetting.convertTo(typeKey: String): ProviderSetting {
 
         "claude" -> {
             ProviderSetting.Claude(
+                id = this.id,
+                enabled = this.enabled,
+                name = this.name,
+                models = emptyList(),
+                balanceOption = this.balanceOption,
+                customHeaders = this.customHeaders,
+                builtIn = this.builtIn,
+                apiKey = apiKey,
+                baseUrl = convertedBaseUrl,
+            )
+        }
+
+        "deepseek" -> {
+            ProviderSetting.DeepSeek(
                 id = this.id,
                 enabled = this.enabled,
                 name = this.name,
@@ -258,6 +278,7 @@ private fun ProviderSetting.sourceApiKeyAndBaseUrl(): Pair<String, String> =
         is ProviderSetting.OpenAI -> apiKey to baseUrl
         is ProviderSetting.Google -> apiKey to baseUrl
         is ProviderSetting.Claude -> apiKey to baseUrl
+        is ProviderSetting.DeepSeek -> apiKey to baseUrl
         else -> "" to ""
     }
 
@@ -268,6 +289,7 @@ internal fun ProviderSetting.defaultBaseUrlForReset(): String {
             is ProviderSetting.OpenAI -> if (defaultProvider is ProviderSetting.OpenAI) return defaultProvider.baseUrl
             is ProviderSetting.Google -> if (defaultProvider is ProviderSetting.Google) return defaultProvider.baseUrl
             is ProviderSetting.Claude -> if (defaultProvider is ProviderSetting.Claude) return defaultProvider.baseUrl
+            is ProviderSetting.DeepSeek -> if (defaultProvider is ProviderSetting.DeepSeek) return defaultProvider.baseUrl
             is ProviderSetting.AICore -> return ""
             is ProviderSetting.LiteRtLocal -> return ""
             is ProviderSetting.Codex -> return ""
@@ -281,6 +303,7 @@ internal fun ProviderSetting.defaultBaseUrlForReset(): String {
         is ProviderSetting.OpenAI -> ProviderSetting.OpenAI().baseUrl
         is ProviderSetting.Google -> ProviderSetting.Google().baseUrl
         is ProviderSetting.Claude -> ProviderSetting.Claude().baseUrl
+        is ProviderSetting.DeepSeek -> ProviderSetting.DeepSeek().baseUrl
         is ProviderSetting.AICore -> ""
         is ProviderSetting.LiteRtLocal -> ""
         is ProviderSetting.Codex -> ""
@@ -297,6 +320,7 @@ internal fun ProviderSetting.resetBaseUrlToDefault(): ProviderSetting {
         is ProviderSetting.OpenAI -> this.copy(baseUrl = defaultBaseUrl)
         is ProviderSetting.Google -> this.copy(baseUrl = defaultBaseUrl)
         is ProviderSetting.Claude -> this.copy(baseUrl = defaultBaseUrl)
+        is ProviderSetting.DeepSeek -> this.copy(baseUrl = defaultBaseUrl)
         is ProviderSetting.AICore -> this
         is ProviderSetting.LiteRtLocal -> this
         is ProviderSetting.Codex -> this
@@ -313,6 +337,7 @@ internal fun ProviderSetting.isUsingDefaultBaseUrl(): Boolean {
             is ProviderSetting.OpenAI -> this.baseUrl
             is ProviderSetting.Google -> this.baseUrl
             is ProviderSetting.Claude -> this.baseUrl
+            is ProviderSetting.DeepSeek -> this.baseUrl
             is ProviderSetting.AICore -> return true
             is ProviderSetting.LiteRtLocal -> return true
             is ProviderSetting.Codex -> return true
@@ -392,6 +417,7 @@ internal fun shouldWriteBackEndpoint(draft: String, original: String): Boolean {
 private const val OPENAI_OFFICIAL_HOST = "api.openai.com"
 private const val GOOGLE_OFFICIAL_HOST = "generativelanguage.googleapis.com"
 private const val CLAUDE_OFFICIAL_HOST = "api.anthropic.com"
+private const val DEEPSEEK_OFFICIAL_HOST = "api.deepseek.com"
 private const val V1_SUFFIX = "/v1"
 private const val V1_BETA_SUFFIX = "/v1beta"
 private val OFFICIAL_PROVIDER_HOSTS =
@@ -399,6 +425,7 @@ private val OFFICIAL_PROVIDER_HOSTS =
         OPENAI_OFFICIAL_HOST,
         GOOGLE_OFFICIAL_HOST,
         CLAUDE_OFFICIAL_HOST,
+        DEEPSEEK_OFFICIAL_HOST,
     )
 
 @Composable
@@ -569,6 +596,124 @@ private fun ProviderConfigureOpenAI(
             routing = provider.routing,
             onChange = { onEdit(provider.copy(routing = it)) },
         )
+    }
+}
+
+@Composable
+private fun ProviderConfigureDeepSeek(
+    provider: ProviderSetting.DeepSeek,
+    onEdit: (provider: ProviderSetting.DeepSeek) -> Unit,
+) {
+    val toaster = LocalToaster.current
+
+    CardGroup {
+        switchItem(
+            checked = provider.enabled,
+            onCheckedChange = { onEdit(provider.copy(enabled = it)) },
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_enable)) },
+        )
+    }
+
+    CardGroup {
+        formItem(
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_name)) },
+        ) {
+            SettingTextField(
+                value = provider.name,
+                onValueChange = { onEdit(provider.copy(name = it)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+        }
+        formItem {
+            SecretRefField(
+                value = provider.apiKey,
+                onValueChange = { onEdit(provider.copy(apiKey = it.trim())) },
+                label = stringResource(R.string.setting_provider_page_api_key),
+                nameHint = provider.name,
+                description = listOfNotNull(
+                    provider.name.takeIf { it.isNotBlank() },
+                    stringResource(R.string.setting_provider_page_api_key),
+                    provider.baseUrl.takeIf { it.isNotBlank() },
+                ).joinToString(" · "),
+                groupHint = "AI",
+                importType = CredentialType.API_KEY,
+                endpointHint = provider.baseUrl.takeIf {
+                    it.isNotBlank() && it != provider.defaultBaseUrlForReset()
+                },
+                onEndpointStored = { apiKeyRef, endpointRef ->
+                    onEdit(provider.copy(apiKey = apiKeyRef, baseUrl = endpointRef))
+                },
+            )
+        }
+        formItem(
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
+        ) {
+            val baseUrlRef = baseUrlRefState(provider.baseUrl)
+            val baseUrlRefName = when (baseUrlRef) {
+                null -> null
+                else -> provider.baseUrl.removePrefix("\$\$").removeSuffix(".endpoint")
+            }
+            val resolvedUrl = (baseUrlRef as? BaseUrlRefState.Resolved)?.url
+            var baseUrlDraft by remember(provider.baseUrl) {
+                mutableStateOf(resolvedUrl ?: provider.baseUrl)
+            }
+            val vaultRepository: CredentialVaultRepository = koinInject()
+            val baseUrlSaveFailedMsg = stringResource(R.string.setting_provider_page_api_base_url_save_failed)
+            LaunchedEffect(baseUrlDraft, baseUrlRefName) {
+                val name = baseUrlRefName ?: return@LaunchedEffect
+                val original = resolvedUrl ?: return@LaunchedEffect
+                if (!shouldWriteBackEndpoint(baseUrlDraft, original)) return@LaunchedEffect
+                val next = baseUrlDraft.trim()
+                delay(600)
+                runCatching {
+                    val entry = vaultRepository.getByName(name) ?: return@runCatching
+                    val meta = CredentialMeta.decode(entry.metaJson) + ("endpoint" to next)
+                    vaultRepository.save(
+                        name = name,
+                        value = "",
+                        description = entry.description,
+                        group = entry.grp,
+                        publicKey = entry.publicKey,
+                        type = entry.type,
+                        metaJson = CredentialMeta.encode(meta),
+                    )
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    toaster.show(message = baseUrlSaveFailedMsg, type = ToastType.Error)
+                }
+            }
+            SettingTextField(
+                value = baseUrlDraft,
+                onValueChange = { input ->
+                    baseUrlDraft = input
+                    if (baseUrlRefName == null || baseUrlRef is BaseUrlRefState.Unresolved) {
+                        onEdit(provider.copy(baseUrl = input.trim()))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                isError = baseUrlDraft.isNotBlank() && !baseUrlDraft.isValidBaseUrl(),
+                supportingText = if (baseUrlRefName != null) {
+                    { Text("\$\$$baseUrlRefName.endpoint") }
+                } else {
+                    baseUrlRefSupportingText(provider.baseUrl)
+                },
+                trailingIcon =
+                    resetBaseUrlButton(provider) {
+                        onEdit(provider.copy(baseUrl = provider.defaultBaseUrlForReset()))
+                    },
+            )
+        }
+        formItem(
+            headlineContent = { Text(stringResource(R.string.setting_provider_page_api_path)) },
+        ) {
+            SettingTextField(
+                value = provider.chatCompletionsPath,
+                onValueChange = { onEdit(provider.copy(chatCompletionsPath = it.trim())) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !provider.builtIn,
+            )
+        }
     }
 }
 

@@ -55,6 +55,7 @@ val ProviderSetting.supportsBuiltInSearch: Boolean
         is ProviderSetting.LlamaCppLocal -> false
         is ProviderSetting.Codex -> false
         is ProviderSetting.Grok -> false
+        is ProviderSetting.DeepSeek -> false
         is ProviderSetting.Backend -> false
     }
 
@@ -273,6 +274,65 @@ sealed class ProviderSetting {
                 models = models,
                 balanceOption = balanceOption,
                 builtIn = builtIn,
+                customHeaders = customHeaders,
+            )
+        }
+    }
+
+    @Serializable
+    @SerialName("deepseek")
+    data class DeepSeek(
+        override var id: Uuid = Uuid.random(),
+        override var enabled: Boolean = true,
+        override var name: String = "DeepSeek",
+        override var models: List<Model> = DEEPSEEK_DEFAULT_MODELS,
+        override val balanceOption: BalanceOption = BalanceOption(),
+        override val customHeaders: List<CustomHeader> = emptyList(),
+        @Transient override val builtIn: Boolean = false,
+        var apiKey: String = "",
+        var baseUrl: String = "https://api.deepseek.com/v1",
+        var chatCompletionsPath: String = "/chat/completions",
+    ) : ProviderSetting() {
+        override val providerKey = "deepseek"
+
+        override fun addModel(model: Model): ProviderSetting {
+            return copy(models = models + model)
+        }
+
+        override fun editModel(model: Model): ProviderSetting {
+            return copy(models = models.map { if (it.id == model.id) model.copy() else it })
+        }
+
+        override fun delModel(model: Model): ProviderSetting {
+            return copy(models = models.filter { it.id != model.id })
+        }
+
+        override fun moveMove(
+            from: Int,
+            to: Int
+        ): ProviderSetting {
+            return copy(models = models.toMutableList().apply {
+                val model = removeAt(from)
+                add(to, model)
+            })
+        }
+
+        override fun copyProvider(
+            id: Uuid,
+            enabled: Boolean,
+            name: String,
+            models: List<Model>,
+            balanceOption: BalanceOption,
+            customHeaders: List<CustomHeader>,
+            builtIn: Boolean,
+        ): ProviderSetting {
+            return this.copy(
+                id = id,
+                enabled = enabled,
+                name = name,
+                models = models,
+                builtIn = builtIn,
+                balanceOption = balanceOption,
                 customHeaders = customHeaders,
             )
         }
@@ -628,12 +688,17 @@ sealed class ProviderSetting {
     }
 
     companion object {
-        // Types presented to the user when adding / converting a provider. AICore is
-        // intentionally NOT in this list: it is a singleton built-in (one per device,
-        // synthesized from the AICore system app), so the "type segmented row" inside
-        // the Add-Provider dialog and ProviderConfigure should not offer it as a choice.
+        // Types presented to the user when converting a provider (the type segmented
+        // row in ProviderConfigure) and, together with the subscription entries,
+        // in the add-provider sheet. AICore is intentionally NOT in this list: it
+        // is a singleton built-in (one per device, synthesized from the AICore
+        // system app), so the "type segmented row" inside the Add-Provider dialog
+        // and ProviderConfigure should not offer it as a choice.
         // Including it overflowed the dialog width and wrapped the OpenAI / Google labels
         // onto two lines on a Pixel 10 Pro.
+        // The subscription types (codex / grok / gemini_oauth) are NOT in this list
+        // either: convertTo cannot build them from an apiKey/baseUrl pair, so the
+        // sheet constructs them directly instead of going through convertTo.
         // 元素是 providerKey 字符串（= 各子类 @SerialName 字面量，与子类里 `override val providerKey`
         // 一致）：KClass 相等匹配在 R8 优化后的 release 包里不可靠，查找/显示一律用该稳定字符串。
         val Types by lazy {
@@ -641,6 +706,7 @@ sealed class ProviderSetting {
                 "openai",
                 "google",
                 "claude",
+                "deepseek",
                 "backend",
             )
         }
@@ -674,6 +740,26 @@ val AICORE_NANO_FULL_MODEL: Model = Model(
 
 val AICORE_DEFAULT_MODELS: List<Model> = listOf(AICORE_NANO_FAST_MODEL, AICORE_NANO_FULL_MODEL)
 
+private val DEEPSEEK_CHAT_MODEL_ID: Uuid = Uuid.parse("dee95e01-1111-4000-8000-000000000001")
+private val DEEPSEEK_REASONER_MODEL_ID: Uuid = Uuid.parse("dee95e01-1111-4000-8000-000000000002")
+
+val DEEPSEEK_CHAT_MODEL: Model = Model(
+    id = DEEPSEEK_CHAT_MODEL_ID,
+    modelId = "deepseek-chat",
+    displayName = "DeepSeek Chat",
+    abilities = listOf(ModelAbility.TOOL),
+)
+
+// deepseek-reasoner has no tool calling; only reasoning output.
+val DEEPSEEK_REASONER_MODEL: Model = Model(
+    id = DEEPSEEK_REASONER_MODEL_ID,
+    modelId = "deepseek-reasoner",
+    displayName = "DeepSeek Reasoner",
+    abilities = listOf(ModelAbility.REASONING),
+)
+
+val DEEPSEEK_DEFAULT_MODELS: List<Model> = listOf(DEEPSEEK_CHAT_MODEL, DEEPSEEK_REASONER_MODEL)
+
 const val ENC_V1_SECRET_PREFIX = "enc:v1:"
 
 fun String.isDegradedEncryptedSecret(): Boolean =
@@ -699,6 +785,7 @@ fun ProviderSetting.degradedSecretFields(): List<String> = buildList {
             if (p.privateKey.isDegradedEncryptedSecret()) add("privateKey")
         }
         is ProviderSetting.Claude -> if (p.apiKey.isDegradedEncryptedSecret()) add("apiKey")
+        is ProviderSetting.DeepSeek -> if (p.apiKey.isDegradedEncryptedSecret()) add("apiKey")
         is ProviderSetting.Backend -> {
             if (p.password.isDegradedEncryptedSecret()) add("password")
             if (p.token.isDegradedEncryptedSecret()) add("token")

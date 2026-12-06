@@ -34,6 +34,8 @@ internal suspend fun DoctorChecks.networkChecks(): List<DoctorCheck> =
 
                             is me.rerere.ai.provider.ProviderSetting.Claude -> p.apiKey.isNotBlank()
 
+                            is me.rerere.ai.provider.ProviderSetting.DeepSeek -> p.apiKey.isNotBlank()
+
                             is me.rerere.ai.provider.ProviderSetting.AICore -> p.enabled
 
                             // on-device, no API key

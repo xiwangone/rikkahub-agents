@@ -651,6 +651,7 @@ internal fun ProviderSetting.modelListBaseUrl(): String =
         is ProviderSetting.OpenAI -> baseUrl
         is ProviderSetting.Google -> baseUrl
         is ProviderSetting.Claude -> baseUrl
+        is ProviderSetting.DeepSeek -> baseUrl
         is ProviderSetting.Backend -> baseUrl
         else -> ""
     }
