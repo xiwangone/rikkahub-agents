@@ -4,11 +4,11 @@ import android.content.Context
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -61,8 +61,6 @@ object FileLogSink {
 
     private val executor =
         Executors.newSingleThreadExecutor { r -> Thread(r, "file-log-sink").apply { isDaemon = true } }
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
 
     @Volatile
     private var logsDir: File? = null
@@ -76,7 +74,7 @@ object FileLogSink {
         logsDir = dir
         executor.execute {
             cleanupOldFiles()
-            val stamp = timeFormat.format(Date())
+            val stamp = formatLogTimestamp(Instant.now())
             appendLineSync("--", "== $stamp $header ==")
         }
     }
@@ -124,13 +122,13 @@ object FileLogSink {
         line: String,
     ) {
         val dir = logsDir ?: return
-        val file = File(dir, "${kind}-${dateFormat.format(Date())}.log")
+        val file = File(dir, "${kind}-${formatLogFileDate(Instant.now())}.log")
         if (file.exists() && file.length() > maxFileSizeOf(kind)) {
             rotateFiles(file, maxFilesOf(kind))
         }
         try {
             FileOutputStream(file, true).use { fos ->
-                val stamp = timeFormat.format(Date())
+                val stamp = formatLogTimestamp(Instant.now())
                 fos.write("$stamp $line\n".toByteArray(Charsets.UTF_8))
             }
         } catch (t: Throwable) {
@@ -164,6 +162,21 @@ object FileLogSink {
         }
     }
 }
+
+// 线程安全且不可变：两个格式化器由单例共享，写盘发生在多线程调用方，
+// 不能用非线程安全的 SimpleDateFormat（与 AppLog 的 LOCAL_TIME_FORMAT 同口径）。
+// 放文件级而不是 object 里：detekt 的 TooManyFunctions 限 object 内 11 个函数，
+// 格式化辅助放这里不占 object 的函数数。
+private val logDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US).withZone(ZoneId.systemDefault())
+private val logTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).withZone(ZoneId.systemDefault())
+
+/** 日志文件名里的日期（yyyy-MM-dd）；单测用它核对输出与旧实现逐字节一致。 */
+internal fun formatLogFileDate(instant: Instant): String = logDateFormatter.format(instant)
+
+/** 日志行首的时间戳（yyyy-MM-dd HH:mm:ss.SSS）；单测用它核对输出与旧实现逐字节一致。 */
+internal fun formatLogTimestamp(instant: Instant): String = logTimeFormatter.format(instant)
 
 private fun collectRecentLogLines(
     filesNewestFirst: List<File>,
