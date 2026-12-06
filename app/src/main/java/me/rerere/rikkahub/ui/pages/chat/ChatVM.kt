@@ -11,7 +11,6 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -29,7 +28,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.withTimeoutOrNull
@@ -569,20 +567,45 @@ class ChatVM(
         }
     }
 
+    /**
+     * 手动压缩上下文：后台进行，不等待结果。
+     *
+     * 确认后弹窗直接关闭，压缩在 ViewModel 作用域里跑完：成功时用
+     * [compressCacheResetNotice] 提示缓存前缀已重置，失败记到该对话的错误里。
+     * 生成中发起会与流式写入互相覆盖，先报“需先停下生成”并不发起压缩。
+     */
     fun handleCompressContext(
         additionalPrompt: String,
         targetTokens: Int,
         keepRecentMessages: Int,
-    ): Deferred<Result<Unit>> =
-        viewModelScope.async {
+    ) {
+        if (conversationJob.value != null) {
+            chatService.addError(
+                IllegalStateException(context.getString(R.string.chat_page_compress_blocked_generating)),
+                conversationId = _conversationId,
+                title = context.getString(R.string.error_title_compress_conversation),
+            )
+            return
+        }
+        viewModelScope.launch {
             chatService.compressConversation(
                 _conversationId,
                 conversation.value,
                 additionalPrompt,
                 targetTokens,
                 keepRecentMessages,
-            )
+            ).onSuccess {
+                // 压缩会重写历史，缓存前缀必然失效，提示用户下一条消息缓存将重置
+                compressCacheResetNotice = true
+            }.onFailure {
+                chatService.addError(
+                    it,
+                    conversationId = _conversationId,
+                    title = context.getString(R.string.error_title_compress_conversation),
+                )
+            }
         }
+    }
 
     suspend fun forkMessage(message: UIMessage): Conversation =
         chatService.forkConversationAtMessage(_conversationId, message.id)

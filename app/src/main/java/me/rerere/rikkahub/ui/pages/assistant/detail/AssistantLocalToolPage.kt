@@ -11,6 +11,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.platform.testTag
 import me.rerere.rikkahub.data.ai.tools.LocalToolPresets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -106,7 +107,9 @@ fun AssistantLocalToolPage(id: String) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         AssistantLocalToolContent(
-            modifier = Modifier.padding(innerPadding),
+            // 内边距先于滚动处理，让滚动区域只占顶栏和键盘之间的部分，
+            // 并标记已消费，避免后代布局重复应用同一份内边距
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
             assistant = assistant,
             onUpdate = { vm.update(it) },
             onUpdateAssistant = { transform -> vm.updateAssistant(transform) },

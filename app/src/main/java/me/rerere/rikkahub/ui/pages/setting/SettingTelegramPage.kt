@@ -422,9 +422,13 @@ fun SettingTelegramPage() {
  * Surfaces whether the app is whitelisted from Doze battery optimizations and offers a
  * one-tap deep-link to the system prompt. Re-checks state on every onResume so returning
  * from system settings updates the row instantly.
+ *
+ * @param descriptionRes supporting text explaining why the exemption matters in this context.
  */
 @Composable
-private fun BatteryOptimizationCard() {
+internal fun BatteryOptimizationCard(
+    descriptionRes: Int = R.string.setting_page_telegram_battery_desc,
+) {
     val ctx = LocalContext.current
     val resources = LocalResources.current
     val toaster = LocalToaster.current
@@ -494,7 +498,7 @@ private fun BatteryOptimizationCard() {
             },
             supportingContent = {
                 Text(
-                    text = stringResource(R.string.setting_page_telegram_battery_desc),
+                    text = stringResource(descriptionRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

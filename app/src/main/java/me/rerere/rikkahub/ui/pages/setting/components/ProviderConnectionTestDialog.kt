@@ -128,7 +128,6 @@ fun ProviderConnectionTestDialog(
                         // 点击时固化当前模型：三路测试是异步协程，期间切换模型不能影响已发出的请求。
                         val currentModel = model ?: return@TextButton
                         // 和聊天一致：模型设置了提供商重写时用重写后的配置（API Key、Base URL 等）发请求
-                        // （官方 1fb091529）
                         val testProviderSetting = currentModel.findProvider(listOf(internalProvider)) ?: internalProvider
                         val provider = providerManager.getProviderByType(testProviderSetting)
                         resetStates()

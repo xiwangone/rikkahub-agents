@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import me.rerere.ai.core.Tool
@@ -222,7 +223,42 @@ internal suspend fun ChatService.requireConversationUnchanged(conversationId: Uu
     }
 
 
+/**
+ * 长任务进行中在会话状态栏显示提示文案，结束（成功/失败/取消）后清除。
+ * 状态的 set/clear 必须成对出现：只在成功路径清、异常路径漏清会让提示一直挂在聊天页。
+ */
+internal suspend fun <T> withProcessingStatus(
+    status: MutableStateFlow<String?>,
+    text: String,
+    block: suspend () -> T,
+): T {
+    status.value = text
+    try {
+        return block()
+    } finally {
+        status.value = null
+    }
+}
+
 suspend fun ChatService.compressConversation(
+        conversationId: Uuid,
+        conversation: Conversation,
+        additionalPrompt: String,
+        targetTokens: Int,
+        keepRecentMessages: Int = 32,
+    ): Result<Unit> {
+        // 压缩是长任务：进行中在聊天页显示“压缩中”，手动/自动两路共用此入口，状态一并覆盖。
+        val session = getOrCreateSession(conversationId)
+        return withProcessingStatus(
+            session.processingStatus,
+            str(R.string.chat_page_compressing),
+        ) {
+            runCompression(conversationId, conversation, additionalPrompt, targetTokens, keepRecentMessages)
+        }
+    }
+
+/** 压缩本体：分块生成摘要并写回新对话（进行中提示由 [compressConversation] 负责）。 */
+private suspend fun ChatService.runCompression(
         conversationId: Uuid,
         conversation: Conversation,
         additionalPrompt: String,

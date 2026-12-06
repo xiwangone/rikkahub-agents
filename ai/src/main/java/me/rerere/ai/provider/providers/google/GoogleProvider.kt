@@ -435,7 +435,13 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 } catch (e: IllegalStateException) {
                     // Deliberate stream termination raised by the decoder itself
                     // (e.g. a prompt-feedback block reason), not a parse failure.
-                    AppLogger.e(TAG, "Stream terminated: $data", e)
+                    // The event payload carries model output verbatim: only log it
+                    // on debug builds; release builds get type + length.
+                    if (Logging.isDebugLoggingEnabled()) {
+                        AppLogger.e(TAG, "Stream terminated: type=$type, data=$data", e)
+                    } else {
+                        AppLogger.e(TAG, "Stream terminated: type=$type, len=${data.length}", e)
+                    }
                     close(e)
                 } catch (e: Throwable) {
                     // A single malformed/unparseable chunk must not escape this callback:

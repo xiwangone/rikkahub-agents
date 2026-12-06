@@ -74,7 +74,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -128,8 +127,6 @@ internal fun ChatFilesPickerSheet(
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val filesManager: FilesManager = koinInject()
-    // 压缩被生成阻塞时的提示：在 Composable 作用域内取好（context.getString 不随配置变化重建，Android Lint 会拦）
-    val compressBlockedGeneratingText = stringResource(R.string.chat_page_compress_blocked_generating)
     var showInjectionSheet by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
     var showAutoCompressDialog by remember { mutableStateOf(false) }
@@ -317,18 +314,7 @@ internal fun ChatFilesPickerSheet(
             assistant = assistant,
             mcpManager = vm.mcpManager,
             onCompressContext = { additionalPrompt, targetTokens, keepRecentMessages ->
-                if (vm.conversationJob.value != null) {
-                    // 生成中发起压缩会与流式写入互相覆盖：先停下生成再压缩
-                    CompletableDeferred(
-                        Result.failure(
-                            IllegalStateException(
-                                compressBlockedGeneratingText,
-                            ),
-                        ),
-                    )
-                } else {
-                    vm.handleCompressContext(additionalPrompt, targetTokens, keepRecentMessages)
-                }
+                vm.handleCompressContext(additionalPrompt, targetTokens, keepRecentMessages)
             },
             onUpdateAssistant = {
                 vm.updateSettings { current ->

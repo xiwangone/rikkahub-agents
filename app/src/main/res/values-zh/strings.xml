@@ -983,8 +983,10 @@
   <string name="setting_display_page_custom_font_not_imported">未导入自定义字体。支持 .ttf、.otf 和 .ttc 文件。</string>
   <string name="setting_display_page_custom_font_remove">移除自定义字体</string>
   <string name="setting_display_page_custom_font_title">自定义字体</string>
-  <string name="setting_display_page_enable_auto_scroll_desc">AI生成内容时自动滚动到底部</string>
-  <string name="setting_display_page_enable_auto_scroll_title">自动滚动</string>
+  <string name="setting_display_page_chat_scroll_mode_title">发送后</string>
+  <string name="setting_display_page_chat_scroll_mode_desc">将你的消息固定在顶部，或跟随回复一起滚动</string>
+  <string name="setting_display_page_chat_scroll_mode_pin">置顶我的消息</string>
+  <string name="setting_display_page_chat_scroll_mode_follow">跟随回复</string>
   <string name="setting_display_page_enable_blur_effect_desc">在聊天输入栏启用模糊效果</string>
   <string name="setting_display_page_enable_blur_effect_title">启用模糊效果</string>
   <string name="setting_display_page_enable_latex_rendering_desc">使用 LaTeX 语法渲染数学表达式和公式</string>
@@ -1585,6 +1587,7 @@
   <string name="setting_page_preferences_theme_desc">动态配色、主题、AMOLED深色模式</string>
   <string name="setting_page_preferences_notification">通知</string>
   <string name="setting_page_preferences_notification_desc">更新提醒、消息生成通知</string>
+  <string name="setting_page_preferences_notification_battery_desc">屏幕关闭时，激进的 OEM 系统（小米、OPPO、一加、Vivo）会切断非白名单应用的网络。通知可能会延迟到下一个维护窗口期才投递。点击将 Yao 加入白名单。</string>
   <string name="setting_language_title">语言</string>
   <string name="setting_language_system">跟随系统</string>
   <string name="setting_page_preferences_general">常规</string>

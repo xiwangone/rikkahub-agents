@@ -89,6 +89,7 @@ object VaultReferenceSync {
         is SearchServiceOptions.TinyfishOptions -> options.copy(apiKey = renameInText(options.apiKey, oldName, newName))
         is SearchServiceOptions.SerperOptions -> options.copy(apiKey = renameInText(options.apiKey, oldName, newName))
         is SearchServiceOptions.DeepSeekOptions -> options.copy(apiKey = renameInText(options.apiKey, oldName, newName))
+        is SearchServiceOptions.KimiOptions -> options.copy(apiKey = renameInText(options.apiKey, oldName, newName))
         else -> options
     }
 

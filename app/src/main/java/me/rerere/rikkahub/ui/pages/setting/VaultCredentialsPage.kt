@@ -56,6 +56,7 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
 import me.rerere.rikkahub.data.vault.renameResumeBlockReason
 import me.rerere.rikkahub.data.vault.resumableRenameTarget
+import me.rerere.rikkahub.data.vault.shouldBlockCreateForExistingName
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
@@ -425,7 +426,7 @@ fun VaultCredentialsPage() {
                         } else {
                             // 新建时同名条目会被 save 的 upsert 静默覆盖（值/描述/类型全丢）；
                             // 只在“确实是新建”时拦，编辑未改名（oldName == name）是正常保存自己。
-                            if (oldName == null && repository.getByName(name) != null) {
+                            if (shouldBlockCreateForExistingName(oldName, repository.getByName(name) != null)) {
                                 android.widget.Toast.makeText(
                                     context,
                                     resources.getString(R.string.vault_credential_name_taken, name),

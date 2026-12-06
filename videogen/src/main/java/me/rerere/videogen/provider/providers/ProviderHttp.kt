@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import me.rerere.common.http.await
+import me.rerere.videogen.provider.VideoGenerationProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -58,8 +59,22 @@ internal fun truncateErrorSnippet(text: String): String =
     if (text.length <= MAX_ERROR_SNIPPET_CHARS) text
     else text.take(MAX_ERROR_SNIPPET_CHARS) + "... (truncated, ${text.length} chars total)"
 
-internal suspend fun OkHttpClient.executeJson(request: Request, provider: String): JsonObject =
-    newCall(request).await().use { response ->
+// 用户配置的请求头最后套上，同名（不区分大小写）时覆盖内置请求头，包括 Authorization。
+// 空名头的条目跳过；没有配置时原请求直接发出。
+internal fun Request.withCustomHeaders(setting: VideoGenerationProviderSetting): Request {
+    val headers = setting.customHeaders.filter { it.name.isNotBlank() }
+    if (headers.isEmpty()) return this
+    return newBuilder().apply {
+        headers.forEach { header(it.name, it.value) }
+    }.build()
+}
+
+internal suspend fun OkHttpClient.executeJson(
+    request: Request,
+    setting: VideoGenerationProviderSetting,
+    provider: String,
+): JsonObject =
+    newCall(request.withCustomHeaders(setting)).await().use { response ->
         val text = boundedBody(response, MAX_JSON_BODY_BYTES)
         val body = runCatching { videoGenerationJson.parseToJsonElement(text).jsonObject }
             .getOrElse { JsonObject(emptyMap()) }

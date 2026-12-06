@@ -102,6 +102,7 @@ object VaultReferenceLocator {
         is SearchServiceOptions.TinyfishOptions -> options.apiKey
         is SearchServiceOptions.SerperOptions -> options.apiKey
         is SearchServiceOptions.DeepSeekOptions -> options.apiKey
+        is SearchServiceOptions.KimiOptions -> options.apiKey
         else -> ""
     }
 

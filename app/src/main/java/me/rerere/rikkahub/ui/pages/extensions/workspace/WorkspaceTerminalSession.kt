@@ -279,6 +279,7 @@ internal class WorkspaceTerminalViewClient(
     var terminalView: TerminalView? = null
     var controlDown: Boolean = false
     var altDown: Boolean = false
+    var shiftDown: Boolean = false
 
     override fun onScale(scale: Float): Float = scale.coerceIn(0.55f, 1.6f)
 
@@ -378,7 +379,7 @@ internal class WorkspaceTerminalViewClient(
 
     override fun readAltKey(): Boolean = altDown
 
-    override fun readShiftKey(): Boolean = false
+    override fun readShiftKey(): Boolean = shiftDown
 
     override fun readFnKey(): Boolean = false
 

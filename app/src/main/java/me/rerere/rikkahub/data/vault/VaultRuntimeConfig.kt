@@ -74,5 +74,6 @@ internal fun SearchServiceOptions.withResolvedVaultCredentials(
     is SearchServiceOptions.TinyfishOptions -> copy(apiKey = resolveVaultCredentialValue(apiKey, resolve))
     is SearchServiceOptions.SerperOptions -> copy(apiKey = resolveVaultCredentialValue(apiKey, resolve))
     is SearchServiceOptions.DeepSeekOptions -> copy(apiKey = resolveVaultCredentialValue(apiKey, resolve))
+    is SearchServiceOptions.KimiOptions -> copy(apiKey = resolveVaultCredentialValue(apiKey, resolve))
     is SearchServiceOptions.CustomJsOptions -> this
 }

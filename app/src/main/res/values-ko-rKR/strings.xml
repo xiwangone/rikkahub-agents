@@ -798,8 +798,10 @@
   <string name="setting_display_page_code_block_auto_wrap_title">코드 블록 자동 줄 바꿈</string>
   <string name="setting_display_page_create_new_conversation_on_start_desc">앱 시작 시 새 대화 생성</string>
   <string name="setting_display_page_create_new_conversation_on_start_title">앱 시작 시 새 채팅 생성</string>
-  <string name="setting_display_page_enable_auto_scroll_desc">AI가 콘텐츠를 생성할 때 자동으로 아래로 스크롤합니다</string>
-  <string name="setting_display_page_enable_auto_scroll_title">자동 스크롤</string>
+  <string name="setting_display_page_chat_scroll_mode_title">전송 후</string>
+  <string name="setting_display_page_chat_scroll_mode_desc">메시지를 상단에 유지하거나 답변과 함께 스크롤합니다</string>
+  <string name="setting_display_page_chat_scroll_mode_pin">내 메시지 고정</string>
+  <string name="setting_display_page_chat_scroll_mode_follow">응답 따라가기</string>
   <string name="setting_display_page_enable_blur_effect_desc">채팅 입력창에 블러 효과 활성화</string>
   <string name="setting_display_page_enable_blur_effect_title">흐림 효과 활성화</string>
   <string name="setting_display_page_enable_latex_rendering_desc">LaTeX 구문을 사용해 수식과 공식을 렌더링합니다</string>
@@ -1369,6 +1371,7 @@
   <string name="setting_page_preferences_theme_desc">다이나믹 색상, 테마, AMOLED 다크 모드</string>
   <string name="setting_page_preferences_notification">알림</string>
   <string name="setting_page_preferences_notification_desc">업데이트 알림, 메시지 생성 알림</string>
+  <string name="setting_page_preferences_notification_battery_desc">화면이 꺼지면 공격적인 OEM ROM(Xiaomi, OPPO, OnePlus, Vivo)은 등록되지 않은 앱의 네트워크를 차단합니다. 알림이 다음 유지 관리 시간까지 지연될 수 있습니다. 탭하여 Yao를 화이트리스트에 등록하세요.</string>
   <string name="setting_language_title">언어</string>
   <string name="setting_language_system">시스템 설정 따르기</string>
   <string name="setting_page_preferences_general">일반</string>

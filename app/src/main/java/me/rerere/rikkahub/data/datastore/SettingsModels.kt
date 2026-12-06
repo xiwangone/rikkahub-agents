@@ -369,6 +369,18 @@ enum class ChatFontFamily {
     CUSTOM,
 }
 
+// 发送消息后聊天列表怎么滚
+@Serializable
+enum class ChatScrollMode {
+    // 用户消息停在顶部，回复在下方展开
+    @SerialName("pin_message")
+    PIN_MESSAGE,
+
+    // 滚到底部并跟随回复输出
+    @SerialName("follow_reply")
+    FOLLOW_REPLY,
+}
+
 @Serializable
 data class NetworkSetting(
     val userAgent: String = "",
@@ -539,7 +551,7 @@ data class DisplaySetting(
      */
     val attachmentInlineThreshold: Int = 8000,
     val sendOnEnter: Boolean = false,
-    val enableAutoScroll: Boolean = true,
+    val chatScrollMode: ChatScrollMode = ChatScrollMode.FOLLOW_REPLY,
     val enableLatexRendering: Boolean = true,
     val enableQuoteHighlight: Boolean = false,
     val enableBlurEffect: Boolean = false,

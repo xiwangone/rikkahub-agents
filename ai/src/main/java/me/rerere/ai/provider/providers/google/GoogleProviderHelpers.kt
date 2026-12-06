@@ -22,6 +22,7 @@ import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.json
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+import me.rerere.common.android.Logging
 import me.rerere.common.log.AppLogger
 
 
@@ -56,7 +57,14 @@ internal fun parseGoogleMessage(message: JsonObject): UIMessage {
         val parts = parseMessageParts(content["parts"]?.jsonArray)
 
         val groundingMetadata = message["groundingMetadata"]?.jsonObject
-        AppLogger.i("GoogleProvider", "parseMessage: $groundingMetadata")
+        // Grounding metadata carries search-result snippets verbatim: only log
+        // it on debug builds; release builds get the citation count.
+        if (Logging.isDebugLoggingEnabled()) {
+            AppLogger.i("GoogleProvider", "parseMessage: $groundingMetadata")
+        } else {
+            val chunkCount = (groundingMetadata?.get("groundingChunks") as? JsonArray)?.size ?: 0
+            AppLogger.i("GoogleProvider", "parseMessage: $chunkCount grounding chunks")
+        }
         val annotations = parseSearchGroundingMetadata(groundingMetadata)
 
         return UIMessage(
@@ -99,7 +107,13 @@ internal fun parseSearchGroundingMetadata(jsonObject: JsonObject?): List<UIMessa
                 url = uri
             )
         }
-        AppLogger.i("GoogleProvider", "parseSearchGroundingMetadata: $chunks")
+        // Citation titles come from search results verbatim: only log them on
+        // debug builds; release builds get the count.
+        if (Logging.isDebugLoggingEnabled()) {
+            AppLogger.i("GoogleProvider", "parseSearchGroundingMetadata: $chunks")
+        } else {
+            AppLogger.i("GoogleProvider", "parseSearchGroundingMetadata: ${chunks.size} citations")
+        }
         return chunks
     }
 

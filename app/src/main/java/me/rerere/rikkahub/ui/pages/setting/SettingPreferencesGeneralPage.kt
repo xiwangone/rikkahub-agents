@@ -51,11 +51,14 @@ import me.rerere.rikkahub.R
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.utils.AppIconManager
 import me.rerere.rikkahub.utils.AppIconPreset
+import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.service.AgentOverlay
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -212,16 +215,24 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                             },
                         )
                     }
-                    switchItem(
-                        checked = displaySetting.enableAutoScroll,
-                        onCheckedChange = { updateDisplaySetting { s -> s.copy(enableAutoScroll = it) } },
-                        headlineContent = {
-                            Text(stringResource(R.string.setting_display_page_enable_auto_scroll_title))
-                        },
-                        supportingContent = {
-                            Text(stringResource(R.string.setting_display_page_enable_auto_scroll_desc))
-                        },
-                    )
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_chat_scroll_mode_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_chat_scroll_mode_desc)) },
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = ChatScrollMode.entries,
+                            selected = displaySetting.chatScrollMode,
+                            onSelect = { updateDisplaySetting { s -> s.copy(chatScrollMode = it) } },
+                        ) { mode, selected ->
+                            ConnectedChoiceLabel(
+                                text = when (mode) {
+                                    ChatScrollMode.PIN_MESSAGE -> stringResource(R.string.setting_display_page_chat_scroll_mode_pin)
+                                    ChatScrollMode.FOLLOW_REPLY -> stringResource(R.string.setting_display_page_chat_scroll_mode_follow)
+                                },
+                                selected = selected,
+                            )
+                        }
+                    }
                 }
             }
 

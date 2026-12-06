@@ -30,7 +30,7 @@ class VolcengineVideoGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/contents/generations/tasks",
         ).postJson(buildCreateBody(setting, request)).build()
-        parseTask(client.executeJson(httpRequest, id), setting.model)
+        parseTask(client.executeJson(httpRequest, setting, id), setting.model)
     }
 
     override suspend fun query(
@@ -41,7 +41,7 @@ class VolcengineVideoGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/contents/generations/tasks/$taskId",
         ).get().build()
-        parseTask(client.executeJson(httpRequest, id), setting.model)
+        parseTask(client.executeJson(httpRequest, setting, id), setting.model)
     }
 
     internal fun buildCreateBody(

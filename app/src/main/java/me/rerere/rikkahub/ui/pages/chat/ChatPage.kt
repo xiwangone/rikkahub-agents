@@ -49,6 +49,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findChatModelFor
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
@@ -156,6 +157,9 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
+    val chatScrollAnchor = remember(setting.displaySetting.chatScrollMode) {
+        ChatScrollAnchorState(followReply = setting.displaySetting.chatScrollMode == ChatScrollMode.FOLLOW_REPLY)
+    }
     LaunchedEffect(nodeId, conversation.messageNodes.size) {
         if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
             if (nodeId != null) {
@@ -193,6 +197,7 @@ fun ChatPage(
                     navController = navController,
                     vm = vm,
                     chatListState = chatListState,
+                    chatScrollAnchor = chatScrollAnchor,
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = true,
@@ -227,6 +232,7 @@ fun ChatPage(
                     navController = navController,
                     vm = vm,
                     chatListState = chatListState,
+                    chatScrollAnchor = chatScrollAnchor,
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = false,
@@ -288,6 +294,7 @@ private fun ChatPageContent(
     navController: Navigator,
     vm: ChatVM,
     chatListState: LazyListState,
+    chatScrollAnchor: ChatScrollAnchorState,
     enableWebSearch: Boolean,
     currentChatModel: Model?,
     errors: List<ChatError>,
@@ -518,10 +525,8 @@ private fun ChatPageContent(
                                     messageId = inputState.editingMessage!!,
                                 )
                             } else {
+                                chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
                                 vm.handleMessageSend(inputState.getContents())
-                                scope.launch {
-                                    chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
-                                }
                             }
                             inputState.clearInput()
                         },
@@ -532,10 +537,8 @@ private fun ChatPageContent(
                                     messageId = inputState.editingMessage!!,
                                 )
                             } else {
+                                chatScrollAnchor.anchorNextUserMessage(conversation.messageNodes)
                                 vm.handleMessageSend(content = inputState.getContents(), answer = false)
-                                scope.launch {
-                                    chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
-                                }
                             }
                             inputState.clearInput()
                         },
@@ -583,6 +586,7 @@ private fun ChatPageContent(
                 innerPadding = innerPadding,
                 conversation = conversation,
                 state = chatListState,
+                scrollAnchor = chatScrollAnchor,
                 loading = loadingJob != null,
                 processingStatus = processingStatus,
                 previewMode = previewMode,
@@ -593,6 +597,7 @@ private fun ChatPageContent(
                 onClearAllErrors = onClearAllErrors,
                 onRetryError = onRetryError,
                 onRegenerate = {
+                    chatScrollAnchor.anchorTurnOf(conversation.messageNodes, it.id)
                     vm.regenerateAtMessage(it)
                 },
                 onEdit = {

@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
@@ -109,6 +110,7 @@ fun ChatList(
     innerPadding: PaddingValues,
     conversation: Conversation,
     state: LazyListState,
+    scrollAnchor: ChatScrollAnchorState,
     loading: Boolean,
     processingStatus: String? = null,
     previewMode: Boolean,
@@ -161,6 +163,7 @@ fun ChatList(
                 innerPadding = innerPadding,
                 conversation = conversation,
                 state = state,
+                scrollAnchor = scrollAnchor,
                 loading = loading,
                 processingStatus = processingStatus,
                 settings = settings,
@@ -215,6 +218,7 @@ private fun ChatListNormal(
     innerPadding: PaddingValues,
     conversation: Conversation,
     state: LazyListState,
+    scrollAnchor: ChatScrollAnchorState,
     loading: Boolean,
     processingStatus: String? = null,
     settings: Settings,
@@ -257,18 +261,24 @@ private fun ChatListNormal(
     val onUpdateMessageUpdated by rememberUpdatedState(onUpdateMessage)
     val onToggleFavoriteUpdated by rememberUpdatedState(onToggleFavorite)
     val density = LocalDensity.current
-    val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
+    val activity = LocalActivity.current as? me.rerere.rikkahub.RouteActivity
+    // 监听器只注册一次，显示设置与内边距通过 rememberUpdatedState 实时读取，
+    // 避免首次组合时读到的旧值在整个会话里一直生效
+    val currentDisplaySetting by rememberUpdatedState(settings.displaySetting)
+    val currentInnerPadding by rememberUpdatedState(innerPadding)
 
     DisposableEffect(Unit) {
         val listener: (Boolean) -> Boolean = { isVolumeUp ->
-            if (settings.displaySetting.enableVolumeKeyScroll) {
+            val displaySetting = currentDisplaySetting
+            if (displaySetting.enableVolumeKeyScroll) {
+                val padding = currentInnerPadding
                 val bottomPaddingPx =
                     with(density) {
-                        (32.dp + innerPadding.calculateBottomPadding()).toPx()
+                        (32.dp + padding.calculateBottomPadding()).toPx()
                     }
                 val scrollAmount =
                     (state.layoutInfo.viewportSize.height - bottomPaddingPx) *
-                        settings.displaySetting.volumeKeyScrollRatio
+                        displaySetting.volumeKeyScrollRatio
                 scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
                 true
             } else {
@@ -296,7 +306,14 @@ private fun ChatListNormal(
     var showExportSheet by remember { mutableStateOf(false) }
 
     // 自动跟随键盘滚动
-    ImeLazyListAutoScroller(lazyListState = state)
+    ImeLazyListAutoScroller(lazyListState = state, canScroll = scrollAnchor::allowsImeScroll)
+
+    // 发送后用户消息置顶，最后一条消息把下面不够一屏的部分用空白补上
+    val lastNodeMinHeight = scrollAnchor.rememberLastNodeMinHeight(
+        listState = state,
+        nodes = conversation.messageNodes,
+        bottomKey = ScrollBottomKey,
+    )
 
     // 对话大小警告对话框
     val sizeInfo = rememberConversationSizeInfo(conversation)
@@ -325,16 +342,14 @@ private fun ChatListNormal(
             Modifier
                 .fillMaxSize(),
     ) {
-        // 自动滚动到底部
-        if (settings.displaySetting.enableAutoScroll) {
-            LaunchedEffect(state) {
-                snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
-                    // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
-                    if (!state.isScrollInProgress && loadingState) {
-                        if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
-                            // AppLog.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
-                        }
+        // 停在底部时跟随输出；有置顶的用户消息时回复在它下面展开，不跟随
+        LaunchedEffect(state) {
+            snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
+                // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
+                if (!state.isScrollInProgress && loadingState && scrollAnchor.nodeId == null) {
+                    if (visibleItemsInfo.isAtBottom()) {
+                        state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
+                        // AppLog.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
                     }
                 }
             }
@@ -381,9 +396,14 @@ private fun ChatListNormal(
                     items = conversation.messageNodes,
                     key = { index, item -> item.id },
                 ) { index, node ->
-                    Column(modifier = Modifier.widthIn(max = chatListMaxContentWidth)) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = chatListMaxContentWidth)
+                            .then(if (index == lastMessageIndex) Modifier.chatAnchorMinHeight(lastNodeMinHeight) else Modifier),
+                    ) {
                         ListSelectableItem(
                             key = node.id,
+                            modifier = if (node.id == scrollAnchor.nodeId) Modifier.chatAnchorMessage(scrollAnchor) else Modifier,
                             onSelectChange = {
                                 if (!selectedItems.contains(node.id)) {
                                     selectedItems.add(node.id)
@@ -479,6 +499,10 @@ private fun ChatListNormal(
                                 }
                             }
                         }
+                    // 加载行放在最后一条消息的 item 里，置顶补的空白才会在它下面，而不是把它挤到输入框上面
+                    if (loading && index == lastMessageIndex) {
+                        ChatLoadingIndicator(processingStatus = processingStatus)
+                    }
                     }
                 }
 
@@ -493,55 +517,10 @@ private fun ChatListNormal(
                     }
                 }
 
-                if (loading) {
+                // 还没有消息时没有地方放加载行，单独占一项
+                if (loading && conversation.messageNodes.isEmpty()) {
                     item(LoadingIndicatorKey) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RabbitLoadingIndicator(
-                                modifier = Modifier.size(28.dp),
-                            )
-                            AnimatedVisibility(
-                                visible = processingStatus != null,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = processingStatus ?: "",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    // 重试期间的状态行带着服务端原文（无法本地化）：给一个入口，
-                                    // 不必先停止生成、再从头找那段原文
-                                    val statusContext = LocalContext.current
-                                    val statusCopyLabel = stringResource(R.string.copy)
-                                    IconButton(
-                                        onClick = {
-                                            val clipboard =
-                                                statusContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            clipboard.setPrimaryClip(
-                                                ClipData.newPlainText(
-                                                    statusCopyLabel,
-                                                    processingStatus.orEmpty(),
-                                                )
-                                            )
-                                        },
-                                        modifier = Modifier.size(24.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = HugeIcons.Copy01,
-                                            contentDescription = stringResource(R.string.copy),
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        ChatLoadingIndicator(processingStatus = processingStatus)
                     }
                 }
 
@@ -686,6 +665,58 @@ private fun ChatListNormal(
                 scope = scope,
                 state = state,
             )
+        }
+    }
+}
+
+// 生成中 / 压缩时都用这一行，processingStatus 显示的是当前状态
+@Composable
+private fun ChatLoadingIndicator(processingStatus: String?, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RabbitLoadingIndicator(
+            modifier = Modifier.size(28.dp),
+        )
+        AnimatedVisibility(
+            visible = processingStatus != null,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = processingStatus ?: "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                // 重试期间的状态行带着服务端原文（无法本地化）：给一个入口，
+                // 不必先停止生成、再从头找那段原文
+                val statusContext = LocalContext.current
+                val statusCopyLabel = stringResource(R.string.copy)
+                IconButton(
+                    onClick = {
+                        val clipboard =
+                            statusContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(
+                            ClipData.newPlainText(
+                                statusCopyLabel,
+                                processingStatus.orEmpty(),
+                            )
+                        )
+                    },
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Copy01,
+                        contentDescription = stringResource(R.string.copy),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
     }
 }

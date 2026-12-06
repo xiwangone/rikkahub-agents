@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.SerializationException
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
@@ -27,6 +28,8 @@ import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.replaceLoneSurrogates
+import me.rerere.rikkahub.utils.splitSqliteMergedSurrogates
 import java.time.Instant
 import kotlin.uuid.Uuid
 
@@ -476,7 +479,7 @@ class ConversationRepository(
                 }
                 if (page.isEmpty()) break
                 page.forEach { entity ->
-                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages)
+                    val messages = decodeNodeMessages(entity.id, entity.messages) ?: return@forEach
                     val nodeId = Uuid.parse(entity.id)
                     nodes.add(
                         MessageNode(
@@ -521,7 +524,7 @@ class ConversationRepository(
                 id = node.id.toString(),
                 conversationId = conversationId,
                 nodeIndex = index,
-                messages = JsonInstant.encodeToString(node.messages),
+                messages = JsonInstant.encodeToString(node.messages).replaceLoneSurrogates(),
                 selectIndex = node.selectIndex
             )
         }
@@ -556,7 +559,7 @@ internal fun conversationToConversationEntityImpl(conversation: Conversation): C
         createAt = conversation.createAt.toEpochMilli(),
         updateAt = conversation.updateAt.toEpochMilli(),
         assistantId = conversation.assistantId.toString(),
-        chatSuggestions = JsonInstant.encodeToString(conversation.chatSuggestions),
+        chatSuggestions = JsonInstant.encodeToString(conversation.chatSuggestions).replaceLoneSurrogates(),
         isPinned = conversation.isPinned,
         customSystemPrompt = conversation.customSystemPrompt ?: "",
         modeInjectionIds = JsonInstant.encodeToString(conversation.modeInjectionIds),
@@ -600,6 +603,31 @@ internal fun conversationEntityToConversationImpl(
         isSubAgentRun = conversationEntity.isSubAgentRun,
         chatModelId = decodeChatModelId(conversationEntity.chatModelId),
     )
+}
+
+/**
+ * 解码一条消息节点的 JSON；解析失败时尝试修复，仍失败则返回 null（调用方跳过该节点）。
+ *
+ * 旧版本写入的落单代理字符可能吞掉了 JSON 里的引号或反斜杠：先按 [splitSqliteMergedSurrogates]
+ * 还原被吞掉的结构字符再试一次；仍解析失败说明该节点已无法恢复，跳过它比让整个会话打不开好。
+ * 顶层函数：不依赖 Room，可被单测直接调用（与 [conversationToConversationEntityImpl] 同一做法）。
+ */
+internal fun decodeNodeMessages(nodeId: String, raw: String): List<UIMessage>? {
+    try {
+        return JsonInstant.decodeFromString<List<UIMessage>>(raw)
+    } catch (e: SerializationException) {
+        val repaired = raw.splitSqliteMergedSurrogates()
+        if (repaired != raw) {
+            try {
+                return JsonInstant.decodeFromString<List<UIMessage>>(repaired).also {
+                    AppLog.w(TAG, "decodeNodeMessages: repaired node $nodeId", e)
+                }
+            } catch (_: SerializationException) {
+            }
+        }
+        AppLog.e(TAG, "decodeNodeMessages: skip broken node $nodeId", e)
+        return null
+    }
 }
 
 /**

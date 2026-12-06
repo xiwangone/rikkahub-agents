@@ -550,12 +550,14 @@ private fun WorkspaceTerminalTabContent(
     // 设置变化时即应用，不必等会话切换。
     var lastAppliedTextSizePx by remember(tab.id) { mutableStateOf(-1) }
     var altDown by remember(tab.id) { mutableStateOf(false) }
+    var shiftDown by remember(tab.id) { mutableStateOf(false) }
     val viewClient =
         remember(tab.id) {
             WorkspaceTerminalViewClient(context)
         }
     viewClient.controlDown = controlDown
     viewClient.altDown = altDown
+    viewClient.shiftDown = shiftDown
 
     DisposableEffect(tab.id, viewClient) {
         onDispose {
@@ -630,8 +632,10 @@ private fun WorkspaceTerminalTabContent(
         TerminalExtraKeysBar(
             controlDown = controlDown,
             altDown = altDown,
+            shiftDown = shiftDown,
             onControlToggle = { controlDown = !controlDown },
             onAltToggle = { altDown = !altDown },
+            onShiftToggle = { shiftDown = !shiftDown },
             onSendText = { tab.session.writeText(it) },
             modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow),
         )

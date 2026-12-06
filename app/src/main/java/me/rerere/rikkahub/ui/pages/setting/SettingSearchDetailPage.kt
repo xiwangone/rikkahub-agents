@@ -239,6 +239,9 @@ private fun SearchServiceOptionsEditor(
         is SearchServiceOptions.DeepSeekOptions -> {
             DeepSeekOptions(options) { onUpdateOptions(it) }
         }
+        is SearchServiceOptions.KimiOptions -> {
+            KimiOptions(options) { onUpdateOptions(it) }
+        }
 
         is SearchServiceOptions.CustomJsOptions -> {
             CustomJsOptions(options) { onUpdateOptions(it) }

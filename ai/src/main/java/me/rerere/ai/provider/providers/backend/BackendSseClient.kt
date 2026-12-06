@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import me.rerere.common.android.Logging
 import me.rerere.common.log.AppLogger
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -198,7 +199,14 @@ class BackendSseClient(
                             AppLogger.w("BackendSse", "SSE 缓冲已满，事件被丢弃（kind=" + event.kind + "）")
                         }
                     } catch (e: Exception) {
-                        AppLogger.e("BackendSse", "事件 JSON 解析失败，丢弃该事件：${data.take(200)}", e)
+                        // The event payload carries model output: only log a
+                        // snippet of it on debug builds; release builds get
+                        // the length.
+                        if (Logging.isDebugLoggingEnabled()) {
+                            AppLogger.e("BackendSse", "事件 JSON 解析失败，丢弃该事件：${data.take(200)}", e)
+                        } else {
+                            AppLogger.e("BackendSse", "事件 JSON 解析失败，丢弃该事件（len=${data.length}）", e)
+                        }
                     }
                 }
 

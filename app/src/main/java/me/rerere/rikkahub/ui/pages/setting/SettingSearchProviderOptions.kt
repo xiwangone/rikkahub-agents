@@ -21,6 +21,7 @@ import me.rerere.rikkahub.ui.components.ui.FormItem
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.search.KimiSearchService
 import me.rerere.search.SearchServiceOptions
 
 
@@ -326,6 +327,39 @@ internal fun DeepSeekOptions(
             modifier = Modifier.fillMaxWidth(),
             nameHint = "${options.typeKey.uppercase()}_APIKEY",
             singleLine = true,
+        )
+    }
+}
+
+@Composable
+internal fun KimiOptions(
+    options: SearchServiceOptions.KimiOptions,
+    onUpdateOptions: (SearchServiceOptions.KimiOptions) -> Unit,
+) {
+    FormItem(label = { Text(stringResource(R.string.search_detail_api_key)) }) {
+        SecretRefField(
+            value = options.apiKey,
+            onValueChange = { onUpdateOptions(options.copy(apiKey = it)) },
+            modifier = Modifier.fillMaxWidth(),
+            nameHint = "${options.typeKey.uppercase()}_APIKEY",
+            singleLine = true,
+        )
+    }
+
+    FormItem(label = { Text(stringResource(R.string.search_detail_api_url)) }) {
+        SettingTextField(
+            value = options.baseUrl,
+            singleLine = true,
+            onValueChange = {
+                onUpdateOptions(options.copy(baseUrl = it.trim()))
+            },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text(KimiSearchService.DEFAULT_BASE_URL)
+            },
+            supportingText = {
+                Text("${KimiSearchService.DEFAULT_BASE_URL} / ${KimiSearchService.GLOBAL_BASE_URL}")
+            },
         )
     }
 }

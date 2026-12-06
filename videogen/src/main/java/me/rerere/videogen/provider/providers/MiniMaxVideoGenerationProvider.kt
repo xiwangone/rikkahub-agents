@@ -31,7 +31,7 @@ class MiniMaxVideoGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/video_generation",
         ).postJson(buildCreateBody(setting, request)).build()
-        val root = client.executeJson(httpRequest, id)
+        val root = client.executeJson(httpRequest, setting, id)
         VideoGenerationTask(
             id = root.string("task_id") ?: error("MiniMax response does not contain task_id"),
             provider = id,
@@ -49,7 +49,7 @@ class MiniMaxVideoGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/query/video_generation/$taskId",
         ).get().build()
-        parseTask(client.executeJson(httpRequest, id))
+        parseTask(client.executeJson(httpRequest, setting, id))
     }
 
     internal fun buildCreateBody(

@@ -269,6 +269,16 @@ internal fun renameResumeBlockReason(
         null
     }
 
+/**
+ * 新建写入前的同名拦截判定。
+ *
+ * 目标名已存在时新建必须拦下，不能静默覆盖旧凭证的值/描述/类型；
+ * 同名编辑（只改同一条的值/描述/分组）不在此列，目标就是它自己。
+ * 改名到已存在的名字走改名分支的判定（见 [resumableRenameTarget]），不在这里。
+ */
+internal fun shouldBlockCreateForExistingName(oldName: String?, targetExists: Boolean): Boolean =
+    oldName == null && targetExists
+
 /** 解密单个条目；解密失败返回 null，取消照常上抛（不能被当成“取不到值”吞掉）。 */
 private suspend fun readValueOrNull(
     entry: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,

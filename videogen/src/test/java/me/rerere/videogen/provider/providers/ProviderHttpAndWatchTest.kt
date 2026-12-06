@@ -1,7 +1,9 @@
 package me.rerere.videogen.provider.providers
 
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import me.rerere.videogen.provider.VideoGenerationCustomHeader
 import me.rerere.videogen.provider.VideoGenerationManager
 import me.rerere.videogen.provider.VideoGenerationProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,6 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 private fun fakeClient(respond: (Request) -> Response): OkHttpClient =
     OkHttpClient.Builder()
@@ -31,6 +35,8 @@ private fun jsonResponse(request: Request, body: String, code: Int = 200): Respo
         .build()
 
 class ProviderHttpErrorSnippetTest {
+    private val setting = VideoGenerationProviderSetting.Aliyun(apiKey = "key")
+
     @Test
     fun errorMessageTruncatesHugeBodyWithoutMessageField() = runBlocking {
         val hugeDetail = "y".repeat(5000)
@@ -38,7 +44,7 @@ class ProviderHttpErrorSnippetTest {
             jsonResponse(it, """{"code":"x","detail":"$hugeDetail"}""", code = 400)
         }
         val error = runCatching {
-            client.executeJson(Request.Builder().url("https://example.com/").build(), "test")
+            client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
         }.exceptionOrNull() as VideoGenerationApiException
         assertTrue(error.message.length < 2000)
         assertTrue(error.message.contains("truncated, "))
@@ -51,9 +57,58 @@ class ProviderHttpErrorSnippetTest {
             jsonResponse(it, """{"code":"InvalidParameter","message":"n must be 1"}""", code = 400)
         }
         val error = runCatching {
-            client.executeJson(Request.Builder().url("https://example.com/").build(), "test")
+            client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
         }.exceptionOrNull() as VideoGenerationApiException
         assertEquals("n must be 1", error.message)
+    }
+}
+
+class CustomHeadersTest {
+    @Test
+    fun withCustomHeadersOverridesBuiltinHeaders() {
+        val setting = VideoGenerationProviderSetting.Aliyun(
+            apiKey = "key",
+            customHeaders = listOf(
+                VideoGenerationCustomHeader("Authorization", "Bearer custom"),
+                VideoGenerationCustomHeader("X-Tenant", "acme"),
+                VideoGenerationCustomHeader("  ", "blank-name-is-skipped"),
+            ),
+        )
+        val request = Request.Builder()
+            .url("https://example.com/")
+            .addHeader("Authorization", "Bearer key")
+            .build()
+            .withCustomHeaders(setting)
+
+        assertEquals("Bearer custom", request.header("Authorization"))
+        assertEquals("acme", request.header("X-Tenant"))
+        assertEquals(1, request.headers("Authorization").size)
+    }
+
+    @Test
+    fun withCustomHeadersReturnsSameRequestWhenEmpty() {
+        val setting = VideoGenerationProviderSetting.Aliyun(apiKey = "key")
+        val request = Request.Builder().url("https://example.com/").build()
+        assertTrue(request.withCustomHeaders(setting) === request)
+    }
+
+    @Test
+    fun executeJsonSendsCustomHeaders() = runBlocking {
+        val seen = mutableListOf<Request>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                seen += request
+                jsonResponse(request, """{"ok":true}""")
+            }
+            .build()
+        val setting = VideoGenerationProviderSetting.MiniMax(
+            apiKey = "key",
+            customHeaders = listOf(VideoGenerationCustomHeader("X-Proxy-Token", "secret")),
+        )
+        client.executeJson(Request.Builder().url("https://example.com/").build(), setting, "test")
+
+        assertEquals("secret", seen.single().header("X-Proxy-Token"))
     }
 }
 
@@ -103,5 +158,18 @@ class VideoGenerationManagerWatchTest {
             ).toList()
         }.exceptionOrNull() as IllegalStateException
         assertTrue(error.message!!.contains("after 3 attempts"))
+    }
+
+    @Test
+    fun watchDefaultIntervalIsFiveSeconds() = runBlocking {
+        val manager = VideoGenerationManager(fakeClient {
+            jsonResponse(it, """{"output":{"task_id":"t1","task_status":"RUNNING"}}""")
+        })
+        val started = TimeSource.Monotonic.markNow()
+        // 默认间隔下，第二次发出前会等待约 5 秒
+        manager.watch(setting, "t1").take(2).toList()
+        val elapsed = started.elapsedNow()
+        assertTrue("expected ~5s between polls, was $elapsed", elapsed >= 4500.milliseconds)
+        assertTrue("expected ~5s between polls, was $elapsed", elapsed < 20.seconds)
     }
 }

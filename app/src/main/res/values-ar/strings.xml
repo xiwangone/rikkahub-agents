@@ -855,8 +855,10 @@
   <string name="setting_display_page_code_block_auto_wrap_title">الالتفاف التلقائي لكتل الشيفرة</string>
   <string name="setting_display_page_create_new_conversation_on_start_desc">إنشاء محادثة جديدة عند بدء التطبيق</string>
   <string name="setting_display_page_create_new_conversation_on_start_title">دردشة جديدة عند التشغيل</string>
-  <string name="setting_display_page_enable_auto_scroll_desc">التمرير تلقائيًا إلى الأسفل عندما يولّد الذكاء الاصطناعي محتوى</string>
-  <string name="setting_display_page_enable_auto_scroll_title">التمرير التلقائي</string>
+  <string name="setting_display_page_chat_scroll_mode_title">بعد الإرسال</string>
+  <string name="setting_display_page_chat_scroll_mode_desc">أبقِ رسالتك في الأعلى، أو تابع الرد بالتمرير</string>
+  <string name="setting_display_page_chat_scroll_mode_pin">تثبيت رسالتي</string>
+  <string name="setting_display_page_chat_scroll_mode_follow">متابعة الرد</string>
   <string name="setting_display_page_enable_blur_effect_desc">تمكين تأثير الضبابية على شريط إدخال الدردشة</string>
   <string name="setting_display_page_enable_blur_effect_title">تمكين تأثير الضبابية</string>
   <string name="setting_display_page_enable_latex_rendering_desc">عرض التعبيرات والصيغ الرياضية باستخدام صيغة LaTeX</string>
@@ -3304,6 +3306,7 @@
   <string name="setting_page_preferences_theme_desc">الألوان الديناميكية والسمات ووضع AMOLED الداكن</string>
   <string name="setting_page_preferences_notification">الإشعارات</string>
   <string name="setting_page_preferences_notification_desc">تنبيهات التحديث وإشعارات إنشاء الرسائل</string>
+  <string name="setting_page_preferences_notification_battery_desc">عند إطفاء الشاشة، تقطع أنظمة OEM العدوانية (Xiaomi، OPPO، OnePlus، Vivo) الشبكة عن التطبيقات غير المدرجة في القائمة البيضاء. قد تتأخر الإشعارات حتى فترة الصيانة التالية. انقر لإضافة Yao إلى القائمة البيضاء.</string>
   <string name="setting_language_title">اللغة</string>
   <string name="setting_language_system">حسب النظام</string>
   <string name="setting_page_preferences_general">عام</string>

@@ -212,8 +212,10 @@ fun SshTerminalPage(hostName: String) {
     val viewClient = remember { WorkspaceTerminalViewClient(appContext) }
     var controlDown by remember { mutableStateOf(false) }
     var altDown by remember { mutableStateOf(false) }
+    var shiftDown by remember { mutableStateOf(false) }
     viewClient.controlDown = controlDown
     viewClient.altDown = altDown
+    viewClient.shiftDown = shiftDown
     var textSizeSpOverride by remember { mutableStateOf<Int?>(null) }
     val effectiveTextSizeSp = (textSizeSpOverride ?: LocalSettings.current.displaySetting.terminalTextSize).coerceIn(7, 24)
     val terminalTextSizePx = with(LocalDensity.current) {
@@ -869,8 +871,10 @@ fun SshTerminalPage(hostName: String) {
                 TerminalExtraKeysBar(
                     controlDown = controlDown,
                     altDown = altDown,
+                    shiftDown = shiftDown,
                     onControlToggle = { controlDown = !controlDown },
                     onAltToggle = { altDown = !altDown },
+                    onShiftToggle = { shiftDown = !shiftDown },
                     onSendText = { terminalSession?.writeText(it) },
                 )
             }

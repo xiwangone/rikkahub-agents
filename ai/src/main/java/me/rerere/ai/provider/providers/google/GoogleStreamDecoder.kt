@@ -44,7 +44,7 @@ internal class GoogleStreamDecoder(
         val jsonData = json.parseToJsonElement(event.data).jsonObject
         val blockedReason = jsonData["promptFeedback"]?.jsonObject
             ?.get("blockReason")?.jsonPrimitiveOrNull?.contentOrNull
-        if (blockedReason != null) error("Prompt feedback: $blockedReason")
+        if (blockedReason != null) error("Prompt feedback blocked")
 
         val chunks = buildList {
             parseUsage(jsonData["usageMetadata"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }

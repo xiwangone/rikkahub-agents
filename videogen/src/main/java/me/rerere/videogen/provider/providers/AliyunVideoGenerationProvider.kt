@@ -33,7 +33,7 @@ class AliyunVideoGenerationProvider(
         ).addHeader("X-DashScope-Async", "enable")
             .postJson(body)
             .build()
-        parseTask(client.executeJson(httpRequest, id), setting.model)
+        parseTask(client.executeJson(httpRequest, setting, id), setting.model)
     }
 
     override suspend fun query(
@@ -44,7 +44,7 @@ class AliyunVideoGenerationProvider(
             setting,
             "${setting.baseUrl.trimEnd('/')}/tasks/$taskId",
         ).get().build()
-        parseTask(client.executeJson(httpRequest, id), setting.model)
+        parseTask(client.executeJson(httpRequest, setting, id), setting.model)
     }
 
     internal fun buildCreateBody(

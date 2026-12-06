@@ -7,6 +7,7 @@ import me.rerere.videogen.model.VideoGenerationRequest
 import me.rerere.videogen.model.VideoGenerationStatus
 import me.rerere.videogen.model.VideoGenerationTask
 import me.rerere.videogen.provider.providers.AliyunVideoGenerationProvider
+import me.rerere.videogen.provider.providers.ApiMartVideoGenerationProvider
 import me.rerere.videogen.provider.providers.MiniMaxVideoGenerationProvider
 import me.rerere.videogen.provider.providers.VolcengineVideoGenerationProvider
 import okhttp3.OkHttpClient
@@ -21,6 +22,7 @@ class VideoGenerationManager(
     private val aliyun = AliyunVideoGenerationProvider(client)
     private val volcengine = VolcengineVideoGenerationProvider(client)
     private val miniMax = MiniMaxVideoGenerationProvider(client)
+    private val apiMart = ApiMartVideoGenerationProvider(client)
 
     suspend fun create(
         setting: VideoGenerationProviderSetting,
@@ -42,7 +44,7 @@ class VideoGenerationManager(
     fun watch(
         setting: VideoGenerationProviderSetting,
         taskId: String,
-        interval: Duration = 15.seconds,
+        interval: Duration = 5.seconds,
         timeout: Duration = DEFAULT_WATCH_TIMEOUT,
         maxAttempts: Int = maxWatchAttempts(timeout, interval),
     ): Flow<VideoGenerationTask> = flow {
@@ -95,6 +97,7 @@ class VideoGenerationManager(
             is VideoGenerationProviderSetting.Aliyun -> aliyun
             is VideoGenerationProviderSetting.Volcengine -> volcengine
             is VideoGenerationProviderSetting.MiniMax -> miniMax
+            is VideoGenerationProviderSetting.ApiMart -> apiMart
         }
 
     @Suppress("UNCHECKED_CAST")

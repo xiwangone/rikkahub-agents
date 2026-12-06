@@ -228,6 +228,12 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+
+            item {
+                BatteryOptimizationCard(
+                    descriptionRes = R.string.setting_page_preferences_notification_battery_desc,
+                )
+            }
         }
     }
 

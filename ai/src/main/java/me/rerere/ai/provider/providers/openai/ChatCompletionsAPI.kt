@@ -166,9 +166,6 @@ class ChatCompletionsAPI(
             AppLogger.i(TAG, "streamText: ${json.encodeToString(redactSecrets(requestBody))}")
         }
 
-        // just for debugging response body
-        // println(client.newCall(request).await().body.string())
-
         val decoder = ChatCompletionsStreamDecoder()
 
         // 诊断：区分「本地主动取消」与「网络/服务端断流」。okhttp 官方 EventSource 拿不到
