@@ -2463,6 +2463,7 @@
   <string name="vault_export_password_required">請輸入匯出口令</string>
   <string name="vault_export_cancelled">已取消（指紋驗證未通過）</string>
   <string name="vault_export_success">已匯出 %1$d 條憑證（%2$s 格式）</string>
+  <string name="vault_export_partial">已匯出 %1$d 條憑證為 %2$s 格式，%3$d 條無法解密已略過</string>
   <string name="vault_export_failed">匯出失敗: %1$s</string>
   <string name="vault_import_success">已匯入 %1$d 條憑證（共解析 %2$d 條）</string>
   <string name="vault_import_overwritten">%1$d 條同名但值不同，已被覆蓋</string>
@@ -2477,7 +2478,9 @@
   <string name="vault_backup_password_label">備份口令</string>
   <string name="vault_backup_password_required">請輸入備份口令</string>
   <string name="vault_backup_success">已備份 %1$d 條憑證到 .vault 套件</string>
+  <string name="vault_backup_partial">已備份 %1$d 條憑證到 .vault 套件，%2$d 條無法解密已略過</string>
   <string name="vault_backup_restore_success">已從 .vault 套件還原 %1$d 條憑證</string>
+  <string name="vault_backup_restore_partial">已從 .vault 套件還原 %1$d 條憑證，%2$d 條失敗</string>
   <string name="vault_backup_restore_failed">還原失敗: %1$s</string>
   <string name="vault_audit_title">金鑰呼叫記錄</string>
   <string name="vault_audit_desc">最近 %1$d 次金鑰呼叫（保留 500 條 / 30 天）</string>

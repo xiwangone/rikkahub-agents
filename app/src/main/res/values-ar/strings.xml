@@ -2885,6 +2885,7 @@
   <string name="vault_export_password_required">أدخل كلمة مرور التصدير</string>
   <string name="vault_export_cancelled">أُلغي (فشلت المصادقة بالبصمة)</string>
   <string name="vault_export_success">تم تصدير %1$d من البيانات السرية بصيغة %2$s</string>
+  <string name="vault_export_partial">تم تصدير %1$d من البيانات السرية بتنسيق %2$s، وتم تخطي %3$d إدخالات تعذّر فك تشفيرها</string>
   <string name="vault_export_failed">فشل التصدير: %1$s</string>
   <string name="vault_import_success">تم استيراد %1$d من البيانات السرية (حُلّل %2$d)</string>
   <string name="vault_import_overwritten">تم استبدال %1$d عنصر بالاسم نفسه بقيمة مختلفة</string>
@@ -2934,7 +2935,9 @@
   <string name="vault_backup_password_label">كلمة مرور النسخ الاحتياطي</string>
   <string name="vault_backup_password_required">أدخل كلمة مرور النسخ الاحتياطي</string>
   <string name="vault_backup_success">تم نسخ %1$d من البيانات السرية إلى حزمة .vault</string>
+  <string name="vault_backup_partial">تم نسخ %1$d من البيانات السرية إلى حزمة .vault، وتم تخطي %2$d إدخالات تعذّر فك تشفيرها</string>
   <string name="vault_backup_restore_success">تمت استعادة %1$d من البيانات السرية من حزمة .vault</string>
+  <string name="vault_backup_restore_partial">تمت استعادة %1$d من البيانات السرية من حزمة .vault، وفشل %2$d</string>
   <string name="vault_backup_restore_failed">فشلت الاستعادة: %1$s</string>
   <string name="vault_audit_title">سجل استدعاءات المفاتيح</string>
   <string name="vault_audit_desc">آخر %1$d استدعاء للمفاتيح (يُحفظ 500 سجل / 30 يومًا)</string>

@@ -199,6 +199,7 @@ fun VaultPage() {
                 val titleStr = context.getString(R.string.vault_biometric_export_title)
                 val cancelledStr = context.getString(R.string.vault_export_cancelled)
                 val successStr = context.getString(R.string.vault_backup_success)
+                val partialStr = context.getString(R.string.vault_backup_partial)
                 val failedStr = context.getString(R.string.vault_export_failed)
                 scope.launch {
                     runCatching {
@@ -223,7 +224,13 @@ fun VaultPage() {
                         plaintexts.forEach { q ->
                             repository.logAccess(q.name, "backup", "backup")
                         }
-                        backupResult = successStr.format(plaintexts.size)
+                        backupResult =
+                            formatVaultBackupResult(
+                                plaintexts.size,
+                                entries.size - plaintexts.size,
+                                successStr,
+                                partialStr,
+                            )
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         backupResult = failedStr.format(e.message ?: "")
@@ -236,6 +243,7 @@ fun VaultPage() {
         rememberSafeLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null && backupPassword.isNotBlank()) {
                 val restoreSuccessStr = context.getString(R.string.vault_backup_restore_success)
+                val restorePartialStr = context.getString(R.string.vault_backup_restore_partial)
                 val restoreFailedStr = context.getString(R.string.vault_backup_restore_failed)
                 scope.launch {
                     runCatching {
@@ -247,6 +255,8 @@ fun VaultPage() {
                                     } ?: ""
                                 VaultExporter.import(content, backupPassword)
                             }
+                        var succeeded = 0
+                        val failedNames = mutableListOf<String>()
                         restored.forEach { q ->
                             runCatching {
                                 repository.save(
@@ -258,9 +268,18 @@ fun VaultPage() {
                                     type = q.type,
                                     metaJson = q.metaJson,
                                 )
-                            }.onFailure { if (it is CancellationException) throw it }
+                            }.onSuccess { succeeded++ }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    failedNames += q.name
+                                }
                         }
-                        backupResult = restoreSuccessStr.format(restored.size)
+                        backupResult =
+                            formatVaultRestoreResult(
+                                VaultRestoreOutcome(succeeded, failedNames),
+                                restoreSuccessStr,
+                                restorePartialStr,
+                            )
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         backupResult = restoreFailedStr.format(e.message ?: "")
@@ -276,6 +295,7 @@ fun VaultPage() {
                 val titleStr = context.getString(R.string.vault_biometric_export_title)
                 val cancelledStr = context.getString(R.string.vault_export_cancelled)
                 val successStr = context.getString(R.string.vault_export_success)
+                val partialStr = context.getString(R.string.vault_export_partial)
                 val failedStr = context.getString(R.string.vault_export_failed)
                 scope.launch {
                     runCatching {
@@ -310,7 +330,14 @@ fun VaultPage() {
                         plaintexts.forEach { q ->
                             repository.logAccess(q.name, "export", "export-$exportFormat")
                         }
-                        exportResult = successStr.format(plaintexts.size, exportFormat)
+                        exportResult =
+                            formatVaultExportResult(
+                                plaintexts.size,
+                                exportFormat,
+                                entries.size - plaintexts.size,
+                                successStr,
+                                partialStr,
+                            )
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         exportResult = failedStr.format(e.message ?: "")
@@ -692,3 +719,51 @@ fun VaultPage() {
 }
 
 internal fun auditCountSuffix(count: Int): String = if (count > 1) " ×$count" else ""
+
+/** 凭证库备份恢复逐条保存的结果：成功数与失败条目名。 */
+internal data class VaultRestoreOutcome(
+    val succeeded: Int,
+    val failedNames: List<String>,
+) {
+    val total: Int get() = succeeded + failedNames.size
+    val hasFailures: Boolean get() = failedNames.isNotEmpty()
+}
+
+/**
+ * 恢复结果文案：全部成功沿用成功文案；有失败时报"恢复了 N 条，M 条失败"，并在下一行附
+ * 失败条目名（最多 [maxFailedNames] 个，超出以省略号收尾）。
+ */
+internal fun formatVaultRestoreResult(
+    outcome: VaultRestoreOutcome,
+    successTemplate: String,
+    partialTemplate: String,
+    maxFailedNames: Int = 5,
+): String {
+    if (!outcome.hasFailures) return successTemplate.format(outcome.total)
+    val shown = outcome.failedNames.take(maxFailedNames)
+    val names = shown.joinToString(", ") + if (outcome.failedNames.size > maxFailedNames) "…" else ""
+    return partialTemplate.format(outcome.succeeded, outcome.failedNames.size) + "\n" + names
+}
+
+/**
+ * 备份导出结果文案：全部可解密沿用成功文案；有条目无法解密时报"备份了 N 条，M 条无法解密已跳过"。
+ */
+internal fun formatVaultBackupResult(
+    exported: Int,
+    skipped: Int,
+    successTemplate: String,
+    partialTemplate: String,
+): String =
+    if (skipped == 0) successTemplate.format(exported) else partialTemplate.format(exported, skipped)
+
+/**
+ * 通用导出结果文案：与 [formatVaultBackupResult] 同口径，成功文案多一个格式参数。
+ */
+internal fun formatVaultExportResult(
+    exported: Int,
+    format: String,
+    skipped: Int,
+    successTemplate: String,
+    partialTemplate: String,
+): String =
+    if (skipped == 0) successTemplate.format(exported, format) else partialTemplate.format(exported, format, skipped)

@@ -91,6 +91,9 @@ class WorkspaceTerminalSessionManager internal constructor(
 
             closedTab = state.tabs[closedIndex]
             val remainingTabs = state.tabs.filterNot { it.id == tabId }
+            // 关掉当前页签后选谁：先接手原位置那一个（右侧邻居顶上），没有才回退到左边。
+            // 两个分支都基于"移除后"的下标，所以不会取到已移除的 tab；只剩空列表时给 null，
+            // UI 落回空态而不是停在一个不存在的 id 上。
             val selectedTabId = if (state.selectedTabId == tabId) {
                 remainingTabs.getOrNull(closedIndex)?.id
                     ?: remainingTabs.getOrNull(closedIndex - 1)?.id

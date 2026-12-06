@@ -3122,6 +3122,7 @@
   <string name="vault_export_password_required">请输入导出口令</string>
   <string name="vault_export_cancelled">已取消（指纹验证未通过）</string>
   <string name="vault_export_success">已导出 %1$d 条凭证（%2$s 格式）</string>
+  <string name="vault_export_partial">已导出 %1$d 条凭证为 %2$s 格式，%3$d 条无法解密已跳过</string>
   <string name="vault_export_failed">导出失败: %1$s</string>
   <string name="vault_import_success">已导入 %1$d 条凭证（共解析 %2$d 条）</string>
   <string name="vault_import_overwritten">%1$d 条同名但值不同，已被覆盖</string>
@@ -3171,7 +3172,9 @@
   <string name="vault_backup_password_label">备份口令</string>
   <string name="vault_backup_password_required">请输入备份口令</string>
   <string name="vault_backup_success">已备份 %1$d 条凭证到 .vault 包</string>
+  <string name="vault_backup_partial">已备份 %1$d 条凭证到 .vault 包，%2$d 条无法解密已跳过</string>
   <string name="vault_backup_restore_success">已从 .vault 包恢复 %1$d 条凭证</string>
+  <string name="vault_backup_restore_partial">已从 .vault 包恢复 %1$d 条凭证，%2$d 条失败</string>
   <string name="vault_backup_restore_failed">恢复失败: %1$s</string>
   <string name="vault_audit_title">密钥调用记录</string>
   <string name="vault_audit_desc">最近 %1$d 次密钥调用（保留 500 条 / 30 天）</string>

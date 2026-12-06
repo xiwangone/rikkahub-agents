@@ -332,6 +332,9 @@ private fun WorkspaceTerminalContent(
     var searchMatches by remember(state.selectedTabId) { mutableStateOf<List<Int>>(emptyList()) }
     var searchIndex by remember(state.selectedTabId) { mutableStateOf(0) }
 
+    // 同步扫全量回滚（上限 2000 行）是有意的：只在输入变化和翻页时跑，一次在毫秒级；
+    // 改成异步反而要处理"结果回来时页签/查询已经变了"的乱序。真要优化也是先加防抖，
+    // 别单独把它挪到 IO 线程。
     fun refreshSearchMatches() {
         val tab = selectedTab ?: return
         searchMatches = findTerminalMatches(tab.session, searchQuery)
@@ -586,6 +589,10 @@ private fun WorkspaceTerminalContent(
                     onClick = onCreateTab,
                     // 未装 rootfs 时新建标签是静默失败（createTab 里准备失败就直接回 NotInstalled），
                     // 这里直接禁用，原因由下方的未安装态 + 安装入口说明。
+                    // `root != null` 看着像会禁掉 SSH 工作区，其实不会：WorkspaceEntity.root 是非空
+                    // String，这里只防工作区还没加载完；SSH 工作区在 createTab 里靠
+                    // capabilities().rootfs == false 跳过 rootfs 准备，与这个判断无关，别按"修 SSH 建不了页签"
+                    // 的理由把它删掉。
                     enabled = root != null && !state.isCreating &&
                         state.readiness != WorkspaceTerminalReadiness.NotInstalled,
                     modifier =
@@ -965,6 +972,9 @@ private fun WorkspaceTerminalTabContent(
             onControlToggle = { controlDown = !controlDown },
             onAltToggle = { altDown = !altDown },
             onShiftToggle = { shiftDown = !shiftDown },
+            // 这里不判 tab.finished：会话退出后 TerminalSession.write 会在 !isRunning() 时直接
+            // return（TerminalSession.java:223），写不进死会话也不抛异常。上面快捷命令条要判，
+            // 是因为它拼了 "\n" 会显得像"执行了但没反应"，不是防崩溃。
             onSendText = { tab.session.writeText(it) },
             customKeys = customKeys,
             onManageCustomKeys = onManageCustomKeys,

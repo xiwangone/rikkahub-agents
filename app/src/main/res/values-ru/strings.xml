@@ -3407,6 +3407,7 @@
   <string name="vault_export_password_required">Введите пароль экспорта</string>
   <string name="vault_export_cancelled">Отменено (биометрия не пройдена)</string>
   <string name="vault_export_success">Экспортировано %1$d записей в формате %2$s</string>
+  <string name="vault_export_partial">Экспортировано %1$d записей в формате %2$s, пропущено %3$d записей, которые не удалось расшифровать</string>
   <string name="vault_export_failed">Ошибка экспорта: %1$s</string>
   <string name="vault_import_success">Импортировано %1$d записей (разобрано %2$d)</string>
   <string name="vault_import_overwritten">%1$d записей с тем же именем, но другим значением были перезаписаны</string>
@@ -3456,7 +3457,9 @@
   <string name="vault_backup_password_label">Пароль резервной копии</string>
   <string name="vault_backup_password_required">Введите пароль резервной копии</string>
   <string name="vault_backup_success">Создана копия %1$d записей в пакете .vault</string>
+  <string name="vault_backup_partial">Создана копия %1$d записей в пакете .vault, пропущено %2$d записей, которые не удалось расшифровать</string>
   <string name="vault_backup_restore_success">Восстановлено %1$d записей из пакета .vault</string>
+  <string name="vault_backup_restore_partial">Восстановлено %1$d записей из пакета .vault, не удалось восстановить: %2$d</string>
   <string name="vault_backup_restore_failed">Ошибка восстановления: %1$s</string>
   <string name="vault_audit_title">Журнал обращений к ключам</string>
   <string name="vault_audit_desc">Последние %1$d обращений (хранится 500 записей / 30 дней)</string>

@@ -3410,6 +3410,7 @@
   <string name="vault_export_password_required">エクスポートパスワードを入力してください</string>
   <string name="vault_export_cancelled">キャンセルしました（生体認証に失敗）</string>
   <string name="vault_export_success">%1$d 件の資格情報を %2$s 形式でエクスポートしました</string>
+  <string name="vault_export_partial">%1$d 件の資格情報を %2$s 形式でエクスポートしました。復号できなかった %3$d 件はスキップしました</string>
   <string name="vault_export_failed">エクスポートに失敗: %1$s</string>
   <string name="vault_import_success">%1$d 件の資格情報をインポートしました（解析 %2$d 件）</string>
   <string name="vault_import_overwritten">%1$d 件は同名で値が異なり、上書きされました</string>
@@ -3459,7 +3460,9 @@
   <string name="vault_backup_password_label">バックアップパスワード</string>
   <string name="vault_backup_password_required">バックアップパスワードを入力してください</string>
   <string name="vault_backup_success">%1$d 件の資格情報を .vault パッケージにバックアップしました</string>
+  <string name="vault_backup_partial">.vault パッケージに %1$d 件の資格情報をバックアップしました。復号できなかった %2$d 件はスキップしました</string>
   <string name="vault_backup_restore_success">.vault パッケージから %1$d 件の資格情報を復元しました</string>
+  <string name="vault_backup_restore_partial">.vault パッケージから %1$d 件の資格情報を復元しました。%2$d 件は失敗しました</string>
   <string name="vault_backup_restore_failed">復元に失敗: %1$s</string>
   <string name="vault_audit_title">鍵の呼び出し履歴</string>
   <string name="vault_audit_desc">直近 %1$d 件の鍵呼び出し（500 件 / 30 日保持）</string>

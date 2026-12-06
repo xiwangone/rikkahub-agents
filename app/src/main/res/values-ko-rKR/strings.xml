@@ -3410,6 +3410,7 @@
   <string name="vault_export_password_required">내보내기 암호를 입력하세요</string>
   <string name="vault_export_cancelled">취소되었습니다(지문 인증 실패)</string>
   <string name="vault_export_success">자격 증명 %1$d개를 %2$s 형식으로 내보냈습니다</string>
+  <string name="vault_export_partial">자격 증명 %1$d개를 %2$s 형식으로 내보냈습니다. 복호화할 수 없는 %3$d개는 건너뛰었습니다</string>
   <string name="vault_export_failed">내보내기 실패: %1$s</string>
   <string name="vault_import_success">자격 증명 %1$d개를 가져왔습니다(총 %2$d개 분석)</string>
   <string name="vault_import_overwritten">%1$d개 항목이 같은 이름에 다른 값으로 덮어쓰였습니다</string>
@@ -3459,7 +3460,9 @@
   <string name="vault_backup_password_label">백업 암호</string>
   <string name="vault_backup_password_required">백업 암호를 입력하세요</string>
   <string name="vault_backup_success">자격 증명 %1$d개를 .vault 패키지로 백업했습니다</string>
+  <string name="vault_backup_partial">자격 증명 %1$d개를 .vault 패키지로 백업했습니다. 복호화할 수 없는 %2$d개는 건너뛰었습니다</string>
   <string name="vault_backup_restore_success">.vault 패키지에서 자격 증명 %1$d개를 복원했습니다</string>
+  <string name="vault_backup_restore_partial">.vault 패키지에서 자격 증명 %1$d개를 복원했습니다. %2$d개 실패했습니다</string>
   <string name="vault_backup_restore_failed">복원 실패: %1$s</string>
   <string name="vault_audit_title">키 호출 기록</string>
   <string name="vault_audit_desc">최근 키 호출 %1$d건(500건/30일 보관)</string>

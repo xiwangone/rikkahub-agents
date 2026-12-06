@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import com.termux.terminal.TerminalBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,5 +71,27 @@ class TerminalSearchTest {
     fun `step on single match stays put`() {
         assertEquals(0, stepSearchIndex(0, 1, 1))
         assertEquals(0, stepSearchIndex(0, -1, 1))
+    }
+
+    /** 回归：右边界用 Int.MAX_VALUE 时底部一行会被溢出吞掉，查找永远搜不到最新一行。 */
+    @Test
+    fun `reads bottom screen row`() {
+        val buffer = TerminalBuffer(20, 30, 5)
+        for (column in 0 until 20) buffer.blockSet(column, 4, 1, 1, 'Z'.code, 0)
+
+        assertEquals("ZZZZZZZZZZZZZZZZZZZZ", readTerminalScreenText(buffer).split("\n").last())
+    }
+
+    /** 回滚区里的行也要读得到，且位置在屏内行之前。 */
+    @Test
+    fun `reads newest transcript row before screen rows`() {
+        val buffer = TerminalBuffer(20, 30, 5)
+        for (column in 0 until 20) buffer.blockSet(column, 0, 1, 1, 'Y'.code, 0)
+        buffer.scrollDownOneLine(0, 4, 0)
+        for (column in 0 until 20) buffer.blockSet(column, 4, 1, 1, 'Z'.code, 0)
+
+        val lines = readTerminalScreenText(buffer).split("\n")
+        assertEquals("YYYYYYYYYYYYYYYYYYYY", lines.first())
+        assertEquals("ZZZZZZZZZZZZZZZZZZZZ", lines.last())
     }
 }

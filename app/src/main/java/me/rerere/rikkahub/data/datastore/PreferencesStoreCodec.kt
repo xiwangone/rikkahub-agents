@@ -512,6 +512,9 @@ internal suspend fun persistSettingsTo(
         preferences[AI_LOG_LEVEL] = settings.aiLogLevel.preferenceName
         preferences[DEFAULT_SSH_PLATFORM] = settings.defaultSshPlatform.preferenceName
         preferences[SSH_HOST_PROBE] = settings.sshHostProbe.preferenceName
+        // null（"从未改过"）会被 encode 成字面量 `null` 落盘，重新解码仍是 null，语义不变；
+        // 所以"恢复默认"不需要删键，也不该改成删键——Settings 里 null 与空表含义不同：
+        // null = 回落到系统预设，空表 = 用户主动清空。
         preferences.putJsonIfChanged(
             TERMINAL_QUICK_COMMANDS_DEFAULT,
             previous,

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import com.termux.terminal.TerminalBuffer
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 
@@ -11,12 +12,22 @@ import com.termux.view.TerminalView
 internal fun findTerminalMatches(session: TerminalSession, query: String): List<Int> {
     if (query.isBlank()) return emptyList()
     val screen = runCatching { session.emulator.screen }.getOrNull() ?: return emptyList()
+    val text = runCatching { readTerminalScreenText(screen) }.getOrNull() ?: return emptyList()
+    return findMatchRows(text, query, screen.activeTranscriptRows)
+}
+
+/**
+ * 读回滚区 + 当前屏的整段文本（行内不折行，行号与 [findMatchRows] 对齐）。
+ *
+ * 右边界只能是 `Int.MAX_VALUE - 1`：TerminalBuffer.getSelectedText 内部要算 `x2 = selX2 + 1`，
+ * 传 `Int.MAX_VALUE` 会溢出成 `Int.MIN_VALUE`，最后一行被判成空选区，
+ * 于是"当前屏最底下一行"永远读不出来——那正是最新输出和命令行所在的行，
+ * 查找时最该命中的就是它。溢出后不抛异常，只静默少一行，所以只能靠这条注释和单测守住。
+ */
+internal fun readTerminalScreenText(screen: TerminalBuffer): String {
     val transcriptRows = screen.activeTranscriptRows
     val screenRows = screen.activeRows - transcriptRows
-    val text = runCatching {
-        screen.getSelectedText(0, -transcriptRows, Int.MAX_VALUE, screenRows, false)
-    }.getOrNull() ?: return emptyList()
-    return findMatchRows(text, query, transcriptRows)
+    return screen.getSelectedText(0, -transcriptRows, Int.MAX_VALUE - 1, screenRows, false)
 }
 
 /**
