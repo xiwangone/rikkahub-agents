@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -50,6 +51,9 @@ fun BackgroundPicker(
     val filesManager: FilesManager = koinInject()
     val toaster = LocalToaster.current
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：Composable 里直接用 context.getString 会被 lint 的
+    // LocalContextGetResourceValueCall 判为「配置变化后可能返回过期值」。
+    val resources = LocalResources.current
     var showPickOption by remember { mutableStateOf(false) }
     var showUrlInput by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf("") }
@@ -66,7 +70,7 @@ fun BackgroundPicker(
                 if (result.failed.isNotEmpty()) {
                     val name = filesManager.getFileNameFromUri(it) ?: it.lastPathSegment ?: "file"
                     toaster.show(
-                        context.getString(R.string.chat_input_file_read_failed, name),
+                        resources.getString(R.string.chat_input_file_read_failed, name),
                         type = ToastType.Error,
                     )
                 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -86,6 +87,8 @@ fun VaultPage() {
     val vaultPreferences: VaultPreferences = koinInject()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val passwordRequiredStr = stringResource(R.string.vault_export_password_required)
 
@@ -384,14 +387,14 @@ fun VaultPage() {
                             }
 
                             VaultImportOutcome.Unrecognized ->
-                                importResult = context.getString(R.string.vault_import_unrecognized)
+                                importResult = resources.getString(R.string.vault_import_unrecognized)
 
                             VaultImportOutcome.PasswordRequired ->
-                                importResult = context.getString(R.string.vault_export_password_required)
+                                importResult = resources.getString(R.string.vault_export_password_required)
                         }
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
-                        importResult = context.getString(R.string.vault_import_failed, e.message ?: "")
+                        importResult = resources.getString(R.string.vault_import_failed, e.message ?: "")
                     }
                     refreshCount()
                 }

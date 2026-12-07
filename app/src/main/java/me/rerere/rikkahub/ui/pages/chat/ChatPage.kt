@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -347,6 +348,8 @@ private fun ChatPageContent(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val workspaceRepository: WorkspaceRepository = koinInject()
     // Vault 授权（对话输入框 🔑）
     val vaultSessionManager: me.rerere.rikkahub.data.vault.VaultSessionManager = koinInject()
@@ -408,11 +411,11 @@ private fun ChatPageContent(
                     me.rerere.rikkahub.data.log.AppLog.d("VaultRevoke", "ws 为 null——未执行 deleteFile")
                 }
                 vaultAuthorized = false
-                vaultAuthMsg = context.getString(R.string.vault_authorize_revoked)
+                vaultAuthMsg = resources.getString(R.string.vault_authorize_revoked)
             }.onFailure { e ->
                 if (e is CancellationException) throw e
                 me.rerere.rikkahub.data.log.AppLog.d("VaultRevoke", "撤销失败: ${e.message}")
-                vaultAuthMsg = context.getString(R.string.chat_page_vault_revoke_failed, e.message)
+                vaultAuthMsg = resources.getString(R.string.chat_page_vault_revoke_failed, e.message)
             }
         }
     }
@@ -531,7 +534,7 @@ private fun ChatPageContent(
                                 setting.findChatModelFor(conversation.chatModelId, conversation.assistantId)
                             if (effectiveChatModel == null) {
                                 toaster.show(
-                                    context.getString(R.string.chat_select_model_first),
+                                    resources.getString(R.string.chat_select_model_first),
                                     type = ToastType.Error,
                                 )
                                 return@ChatInput

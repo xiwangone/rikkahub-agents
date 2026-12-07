@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +52,8 @@ fun ChatGPTProviderConfigure(
     onEdit: (ProviderSetting.ChatGPT) -> Unit,
 ) {
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val repository: CodexAccountRepository = koinInject()
     val oauthManager: CodexOAuthManager = koinInject()
@@ -195,7 +198,7 @@ fun ChatGPTProviderConfigure(
                                 .onFailure {
                                     if (it is CancellationException) throw it
                                     toaster.show(
-                                        it.message ?: context.getString(
+                                        it.message ?: resources.getString(
                                             R.string.codex_refresh_failed,
                                         ),
                                         type = ToastType.Error,

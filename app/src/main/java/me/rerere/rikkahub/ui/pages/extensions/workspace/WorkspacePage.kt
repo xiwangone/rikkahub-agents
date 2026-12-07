@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -78,6 +79,8 @@ fun WorkspacePage(
     var showGlobalAgentsDialog by remember { mutableStateOf(false) }
     var globalAgentsRefreshKey by remember { mutableStateOf(0) }
     val ctx = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val globalAgentsBytes = remember(globalAgentsRefreshKey) {
         val f = globalAgentsMdFile(ctx)
         if (f.isFile) f.length().toInt() else 0
@@ -88,7 +91,7 @@ fun WorkspacePage(
     LaunchedEffect(deleteFailure) {
         deleteFailure?.let {
             toaster.show(
-                message = ctx.getString(R.string.workspace_page_delete_failed, it.workspaceName),
+                message = resources.getString(R.string.workspace_page_delete_failed, it.workspaceName),
                 type = ToastType.Error,
             )
             vm.dismissDeleteFailure()

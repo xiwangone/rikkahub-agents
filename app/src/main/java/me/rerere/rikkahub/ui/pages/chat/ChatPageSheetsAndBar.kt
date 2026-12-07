@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -125,6 +126,8 @@ internal fun ChatFilesPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val toaster = LocalToaster.current
     val filesManager: FilesManager = koinInject()
     var showInjectionSheet by remember { mutableStateOf(false) }
@@ -136,7 +139,7 @@ internal fun ChatFilesPickerSheet(
         failed.forEach { uri ->
             val name = filesManager.getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
             toaster.show(
-                context.getString(R.string.chat_input_file_read_failed, name),
+                resources.getString(R.string.chat_input_file_read_failed, name),
                 type = ToastType.Error,
             )
         }
