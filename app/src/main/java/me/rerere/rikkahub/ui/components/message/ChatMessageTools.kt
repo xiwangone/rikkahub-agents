@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -72,6 +73,9 @@ import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.LogRedactor
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+
+/** Local approval debounce safety net: bound for a stuck in-flight flag (see belowTitle). */
+internal const val APPROVAL_INFLIGHT_RESET_MS = 30_000L
 
 // Per-tool icon/title/summary/preview rendering now lives in ToolUIRegistry
 // (see message/tools/BuiltinToolUIs.kt). This file only keeps the cross-cutting
@@ -336,6 +340,19 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     // and can race the persisted state mutation. Keyed on toolCallId so a
                     // recomposition for a different tool doesn't carry the flag.
                     var inFlight by remember(tool.toolCallId) { mutableStateOf(false) }
+                    // Safety net: the flag has no reset path of its own — a decision that
+                    // never lands (approval job cancelled before applying, resume lost)
+                    // leaves the tool pending with the buttons greyed forever. Reset
+                    // after a window comfortably above the 10 s prior-job join timeout
+                    // in handleToolApproval, so a stuck card becomes clickable again
+                    // and the user can retry; the normal apply finishes well inside
+                    // the window, and the card unmounts once the tool leaves Pending.
+                    LaunchedEffect(inFlight) {
+                        if (inFlight) {
+                            delay(APPROVAL_INFLIGHT_RESET_MS)
+                            inFlight = false
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val isScheduleJob =
                             tool.toolName in setOf("schedule_job", "schedule_job_direct", "schedule_job_llm")

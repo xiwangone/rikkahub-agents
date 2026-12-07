@@ -62,6 +62,37 @@ internal fun resolveAskSingleAnswer(
 ): String =
     if (allowCustomInput && !customText.isNullOrBlank()) customText else selectedOption.orEmpty()
 
+/**
+ * Submit is enabled only when every question has an answer.
+ *
+ * Single-choice answers live in [singleOptions] (the tapped chip), not in the
+ * custom-text map — checking only the custom text left single-choice questions
+ * unsubmittable after tapping an option (the button stayed disabled and the
+ * agent waited forever). Text questions fall through the same resolver (no
+ * option selected, so only the custom text counts).
+ */
+internal fun isAskSubmitEnabled(
+    questions: List<AskPromptQuestion>,
+    singleOptions: Map<String, String>,
+    multiAnswers: Map<String, Set<String>>,
+    customTexts: Map<String, String>,
+    answeredLabels: Map<String, String> = emptyMap(),
+): Boolean =
+    questions.isNotEmpty() &&
+        questions.all { q ->
+            when (q.selectionType) {
+                "multi" ->
+                    !multiAnswers[q.id].isNullOrEmpty() ||
+                        !customTexts[q.id].isNullOrBlank()
+                else ->
+                    resolveAskSingleAnswer(
+                        q.allowCustomInput,
+                        singleOptions[q.id] ?: answeredLabels[q.id],
+                        customTexts[q.id],
+                    ).isNotBlank()
+            }
+        }
+
 /** 作答提交方式：显式提交（选完点提交）或点选即答。 */
 internal enum class AskPromptSubmitMode { Explicit, Immediate }
 
@@ -199,15 +230,13 @@ internal fun AskPromptCard(
             FilledTonalButton(
                 onClick = { onAnswers?.invoke(collect()) },
                 enabled =
-                    questions.isNotEmpty() &&
-                        questions.all { q ->
-                            when (q.selectionType) {
-                                "multi" ->
-                                    !multiAnswers[q.id].isNullOrEmpty() ||
-                                        !answers[q.id].isNullOrBlank()
-                                else -> !answers[q.id].isNullOrBlank()
-                            }
-                        },
+                    isAskSubmitEnabled(
+                        questions = questions,
+                        singleOptions = singleOptions,
+                        multiAnswers = multiAnswers,
+                        customTexts = answers,
+                        answeredLabels = answeredLabels,
+                    ),
                 modifier = Modifier.align(Alignment.End),
             ) {
                 Icon(

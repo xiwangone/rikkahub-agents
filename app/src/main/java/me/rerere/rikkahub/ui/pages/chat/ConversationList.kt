@@ -166,15 +166,6 @@ fun ColumnScope.ConversationList(
             }
         }
 
-        when (conversations.loadState.append) {
-            is LoadState.Loading -> item(key = "append_loading") { PagingLoadingItem() }
-            is LoadState.Error ->
-                item(key = "append_error") {
-                    PagingRetryItem { conversations.retry() }
-                }
-            is LoadState.NotLoading -> Unit
-        }
-
         items(
             count = conversations.itemCount,
             key =
@@ -231,6 +222,17 @@ fun ColumnScope.ConversationList(
                     // Placeholder for loading state
                 }
             }
+        }
+
+        // 翻页（append）指示器必须放在会话项之后：LazyColumn 按声明顺序渲染，
+        // 放前面会出现在列表顶部，底部翻页出错时重试入口找不到。
+        when (conversations.loadState.append) {
+            is LoadState.Loading -> item(key = "append_loading") { PagingLoadingItem() }
+            is LoadState.Error ->
+                item(key = "append_error") {
+                    PagingRetryItem { conversations.retry() }
+                }
+            is LoadState.NotLoading -> Unit
         }
     }
 

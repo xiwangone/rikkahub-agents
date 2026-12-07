@@ -14,12 +14,104 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.SafeRequestLoggingInterceptor
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.concurrent.TimeUnit
 
+/**
+ * 重定向逐跳守门：只允许跟随到**同源**（scheme / host / port 全同）。
+ *
+ * 为什么需要：OkHttp 跨源重定向只剥 `Authorization` 一个头，而本工具的凭证头名由
+ * `header_name` 决定（`X-Api-Key` 等）。不守门时，首跳 `https://公网/` 放行后对端
+ * `302 → http://任意主机/`，凭证头原样跟过去——`insecure_http` 确认与「公网必须 https」
+ * 只守了首跳。同源重定向凭证不出源站，照常跟随。
+ *
+ * 实现约束：OkHttp 要求 network interceptor 恰好调用一次 `proceed()`，不能在跳与跳之间
+ * 短路；所以配 `followRedirects(false)` 关掉自动跟随，由本拦截器（application 级，
+ * 允许多次 `proceed`）逐跳手动跟随。方法/请求体的改写规则与 OkHttp 自带实现一致
+ * （301/302/303 改 GET 并去体，307/308 原样重发）。
+ */
+internal class SameOriginRedirectGuard(private val origin: HttpUrl) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        var request = chain.request()
+        var attempt = 0
+        while (true) {
+            val response = chain.proceed(request)
+            val location = response.header("Location")
+            val code = response.code
+            if (code !in REDIRECT_CODES || location == null) return response
+            val target = request.url.resolve(location)
+            if (target == null) {
+                response.close()
+                return blocked(request, location, "unresolvable Location")
+            }
+            if (!sameOrigin(target)) {
+                response.close()
+                return blocked(request, target.toString(), null)
+            }
+            if (++attempt > MAX_HOPS) {
+                response.close()
+                return blocked(request, target.toString(), "more than $MAX_HOPS redirects")
+            }
+            request = followUp(response, target)
+            response.close()
+        }
+    }
+
+    private fun sameOrigin(url: HttpUrl): Boolean =
+        url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
+
+    /** 与 OkHttp `buildRedirectRequest` 同规则：301/302/303 改 GET 并去掉请求体相关头，307/308 原样重发。 */
+    private fun followUp(response: Response, target: HttpUrl): Request {
+        val previous = response.request
+        val builder = previous.newBuilder().url(target)
+        if (redirectsToGet(previous.method, response.code)) {
+            builder.method("GET", null)
+            builder.removeHeader("Transfer-Encoding")
+            builder.removeHeader("Content-Length")
+            builder.removeHeader("Content-Type")
+        }
+        return builder.build()
+    }
+
+    /** OkHttp `internal.http.HttpMethod.redirectsToGet` 的同规则副本（internal API 跨模块不可引用）。 */
+    private fun redirectsToGet(method: String, code: Int): Boolean = when (code) {
+        303 -> method != "PROPFIND"
+        307, 308 -> false
+        else -> method != "PROPFIND" && method != "QUERY"
+    }
+
+    /** 合成响应而不是抛异常：普通 IOException 会被 OkHttp 判为可恢复错误，多路由时重发。 */
+    private fun blocked(request: Request, target: String, reason: String?): Response {
+        val why = if (reason == null) "different origin ($target)" else "$reason ($target)"
+        val text =
+            "vault_http_exec: redirect to $why was blocked because the credential header would be " +
+                "forwarded there. Call again with that URL if you really want to reach it; it then " +
+                "goes through the same scheme/host checks and approval."
+        return Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(BLOCKED_CODE)
+            .message("Redirect blocked")
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(text.toResponseBody("text/plain; charset=utf-8".toMediaType()))
+            .build()
+    }
+
+    private companion object {
+        const val BLOCKED_CODE = 403
+        const val MAX_HOPS = 10
+        val REDIRECT_CODES = listOf(300, 301, 302, 303, 307, 308)
+    }
+}
 
 /**
  * vault_http_exec — 带 Vault 凭证调用 HTTP(S) API（P1）。
@@ -180,12 +272,19 @@ private suspend fun runVaultHttpExec(
 
     return try {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            // 每跳都过同源守门：首跳 URL 已经过上面的明文/公网检查，但 OkHttp 跟随重定向时
+            // 不会替 header_name ≠ Authorization 的凭证头做任何保护（见 SameOriginRedirectGuard）
+            val httpUrl = url.toHttpUrl()
             val client = vaultHttpBaseClient.newBuilder()
                 .connectTimeout(timeout, TimeUnit.SECONDS)
                 .readTimeout(timeout, TimeUnit.SECONDS)
                 .callTimeout(timeout * 2, TimeUnit.SECONDS)
+                // 关掉自动跟随，由 SameOriginRedirectGuard 逐跳守门后再手动跟随
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor(SameOriginRedirectGuard(httpUrl))
                 .build()
-            val reqBuilder = Request.Builder().url(url)
+            val reqBuilder = Request.Builder().url(httpUrl)
             val headerValue = if (scheme == "raw") secret else "$scheme $secret"
             reqBuilder.header(headerName, headerValue)
             extraHeaders.forEach { (k, v) ->
