@@ -293,7 +293,7 @@ class RouteActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(EXTRA_OPEN_CHATGPT_SETTINGS, false)) {
             intent.getStringExtra(EXTRA_CHATGPT_PROVIDER_ID)
-                ?.takeIf { it.isNotBlank() }
+                ?.takeIf { Uuid.parseOrNull(it) != null }
                 ?.let(::openProviderDetail)
             intent.removeExtra(EXTRA_OPEN_CHATGPT_SETTINGS)
             intent.removeExtra(EXTRA_CHATGPT_PROVIDER_ID)
@@ -378,7 +378,7 @@ class RouteActivity : ComponentActivity() {
             }
             if (intent.getBooleanExtra(EXTRA_OPEN_CHATGPT_SETTINGS, false)) {
                 val providerId = intent.getStringExtra(EXTRA_CHATGPT_PROVIDER_ID)
-                if (!providerId.isNullOrBlank()) {
+                if (providerId != null && Uuid.parseOrNull(providerId) != null) {
                     val destination = Screen.SettingProviderDetail(providerId)
                     if (backStack.lastOrNull() != destination) backStack.add(destination)
                 }
@@ -540,7 +540,11 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.MediaCreationSessions> { MediaCreationSessionsPage() }
                             entry<Screen.MediaCreation> { key -> MediaCreationPage(key.id) }
                             entry<Screen.SettingMedia> { me.rerere.rikkahub.ui.pages.setting.SettingMediaPage() }
-                            entry<Screen.SettingMediaProviderDetail> { key -> me.rerere.rikkahub.ui.pages.setting.SettingMediaProviderDetailPage(Uuid.parse(key.providerId)) }
+                            entry<Screen.SettingMediaProviderDetail> { key ->
+                                val id = Uuid.parseOrNull(key.providerId)
+                                if (id == null) me.rerere.rikkahub.ui.pages.setting.SettingMediaPage()
+                                else me.rerere.rikkahub.ui.pages.setting.SettingMediaProviderDetailPage(id)
+                            }
 
                             entry<Screen.WebView> { key ->
                                 WebViewPage(key.url, key.contentId)
@@ -575,8 +579,11 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.SettingProviderDetail> { key ->
-                                val id = Uuid.parse(key.providerId)
-                                SettingProviderDetailPage(id = id)
+                                // providerId 可能来自导出的 OAuth 回调深链（任意应用/网页可构造）：
+                                // 非法值直接回落列表页，不能让 Uuid.parse 抛到主线程
+                                //（与会话 id 的 validConversationIdOrNull 同一教训）。
+                                val id = Uuid.parseOrNull(key.providerId)
+                                if (id == null) SettingProviderPage() else SettingProviderDetailPage(id)
                             }
 
                             entry<Screen.SettingProviderDetailNew> { key ->
