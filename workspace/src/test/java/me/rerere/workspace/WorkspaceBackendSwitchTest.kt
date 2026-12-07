@@ -272,7 +272,10 @@ class WorkspaceBackendSwitchTest {
         assertTrue(!codeLines.contains("--propagation"))
         val content = codeLines
         assertTrue(content.contains("mount --make-rprivate /"))
-        assertTrue(content.contains("trap 'do_unmount_quiet' EXIT INT TERM"))
+        // 退出与信号各挂一条 trap：INT/TERM 带退出码，避免被中断后仍继续跑
+        assertTrue(content.contains("trap 'do_unmount_quiet' EXIT"))
+        assertTrue(content.contains("trap 'do_unmount_quiet; exit 130' INT"))
+        assertTrue(content.contains("trap 'do_unmount_quiet; exit 143' TERM"))
         assertTrue(!content.contains("is_mounted()"))
     }
 
@@ -337,10 +340,11 @@ class WorkspaceBackendSwitchTest {
         assertTrue(codeLines.contains("record_mount()"))
         assertTrue(codeLines.contains("\"\$ROOTFS\"/*) echo \"\$1\" >> \"\$MOUNT_RECORD\""))
         // 退出时按登记逆序卸载 + mountinfo 扫描兜底（子先父后靠深度降序）
-        assertTrue(codeLines.contains("line[NR] = \$0"))
+        // 按路径深度降序（子先父后）后串行卸载，不再整表丢进后台并行
+        assertTrue(codeLines.contains("n = split(\$0, a, \"/\")"))
         assertTrue(codeLines.contains("sort -rn"))
         // CHROOT_MOUNTS 的 bind 成功与降级路径都要登记
-        assertTrue(codeLines.contains("record_mount \"\$ROOTFS\$ws_dst\""))
+        assertTrue(codeLines.contains("record_mount \"\$ROOTFS\$3\""))
         // 诊断：不再声称依赖 slave 语义，shared 时明确告警
         assertTrue(codeLines.contains("is shared and propagation cannot be made private"))
         assertTrue(!codeLines.contains("relying on slave semantics"))
