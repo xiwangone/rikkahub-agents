@@ -45,6 +45,15 @@ import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 
+/**
+ * 档位文字要不要播过渡动画。拖动中（手指按住滑块）返回 false：档位文字直接画静态
+ * 文本，随滑块值即时切换；松手后返回 true，恢复 AnimatedContent 过渡。
+ * 拖动中播过渡会让新旧两档文字同帧共存、旧文字溢出压到说明行（重影），见 PickerValueLabel。
+ * 真正的 AnimatedContent/静态分支是 Compose 渲染，纯函数测不到判定以外的接线，
+ * 接线正确性走模拟器复验（快拖无重影）。
+ */
+internal fun shouldAnimateLabel(isDragging: Boolean): Boolean = !isDragging
+
 // sheet 的头部：左侧标题与说明，右侧放操作
 @Composable
 internal fun PickerHeader(
@@ -92,6 +101,8 @@ internal fun <T : Comparable<T>> PickerValueHeader(
     hint: String,
     modifier: Modifier = Modifier,
     label: @Composable (T) -> String,
+    // 拖动期间档位文字不播过渡动画（见 PickerValueLabel）：调用方在拖动时传 false。
+    animateLabel: Boolean = true,
     hero: @Composable () -> Unit,
 ) {
     Row(
@@ -109,7 +120,7 @@ internal fun <T : Comparable<T>> PickerValueHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            PickerValueLabel(value = value, label = label)
+            PickerValueLabel(value = value, label = label, animate = animateLabel)
             Text(
                 text = hint,
                 modifier = Modifier.padding(top = 4.dp),
@@ -189,7 +200,15 @@ private fun <T : Comparable<T>> PickerValueLabel(
     value: T,
     modifier: Modifier = Modifier,
     label: @Composable (T) -> String,
+    // 为 false 时不播过渡动画，直接画静态文字。AnimatedContent 的 slide + fade 会让
+    // 新旧两档文字同帧共存，快拖时每跨一档就重启一次过渡，滑出的旧文字还会溢出压到
+    // 下面的说明行，看起来就是重影。拖动中文字随滑块值即时切换，不需要过渡。
+    animate: Boolean = true,
 ) {
+    if (!animate) {
+        PickerValueText(value = value, label = label, modifier = modifier)
+        return
+    }
     val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     AnimatedContent(
@@ -202,19 +221,29 @@ private fun <T : Comparable<T>> PickerValueLabel(
                 SizeTransform(clip = false)
         },
     ) {
-        Text(
-            text = label(it),
-            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 24.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            style =
-                MaterialTheme.typography.headlineSmallEmphasized.copy(
-                    fontWeight = FontWeight.Black,
-                    lineHeight = 1.2.em,
-                    lineBreak = LineBreak.Heading,
-                ),
-        )
+        PickerValueText(value = it, label = label)
     }
+}
+
+@Composable
+private fun <T : Comparable<T>> PickerValueText(
+    value: T,
+    modifier: Modifier = Modifier,
+    label: @Composable (T) -> String,
+) {
+    Text(
+        text = label(value),
+        modifier = modifier,
+        autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 24.sp),
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        style =
+            MaterialTheme.typography.headlineSmallEmphasized.copy(
+                fontWeight = FontWeight.Black,
+                lineHeight = 1.2.em,
+                lineBreak = LineBreak.Heading,
+            ),
+    )
 }
 
 // sheet 内子页面的头部：返回按钮加标题

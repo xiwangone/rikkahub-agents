@@ -8,12 +8,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 思考档位滑块同步的纯判定逻辑（[shouldSyncExternalLevel]、[levelToSubmit]）。
+ * 思考档位滑块同步的纯判定逻辑（[shouldSyncExternalLevel]、[levelToSubmit]、
+ * [shouldSkipSyncAwaitingParent]）。
  *
  * 覆盖 issue #32 的核心判定：快拖后松手，外部回写不能把滑块拉回已越过的中间档位；
- * 松手提交与拖动提交都要忽略回声更新。
- * 时序部分（回写等外部档位稳定 300ms 再同步、fling 动画）不在这里测，
- * 由交互层回归覆盖。
+ * 松手提交要忽略回声更新；提交后父级还没追上时外部回写要跳过（等父级追上）。
+ * 提交时机（拖动中不提交、松手提交一次最终档）是 Compose 接线，
+ * 由 [ReasoningPickerSubmitTest]（Robolectric + Compose 测试）覆盖。
  */
 class ReasoningPickerSyncTest {
 
@@ -71,5 +72,71 @@ class ReasoningPickerSyncTest {
         // 档位顺序 OFF(0) AUTO(1) LOW(2) MEDIUM(3) HIGH(4) XHIGH(5) MAX(6)。
         assertEquals(ReasoningLevel.HIGH, levelToSubmit(snappedIndex = 4, current = ReasoningLevel.LOW))
         assertEquals(ReasoningLevel.LOW, levelToSubmit(snappedIndex = 2, current = ReasoningLevel.HIGH))
+    }
+
+    // ---- shouldSkipSyncAwaitingParent ----
+
+    @Test
+    fun `skip sync while parent has not caught up with submitted level`() {
+        // 刚提交 HIGH(4)，父级仍是旧档 AUTO(1)：跳过，等父级追上。
+        assertTrue(
+            shouldSkipSyncAwaitingParent(
+                sliderIndex = 4,
+                externalIndex = 1,
+                submittedIndex = 4,
+                submittedFromIndex = 1,
+            )
+        )
+    }
+
+    @Test
+    fun `do not skip sync once parent converged to submitted level`() {
+        // 父级已追上 HIGH(4)：不再是窗口期（是否同步由 shouldSyncExternalLevel 定）。
+        assertFalse(
+            shouldSkipSyncAwaitingParent(
+                sliderIndex = 4,
+                externalIndex = 4,
+                submittedIndex = 4,
+                submittedFromIndex = 1,
+            )
+        )
+    }
+
+    @Test
+    fun `do not skip sync when parent moved to a third level externally`() {
+        // 父级变成 LOW(2)（既不是已提交的 HIGH 也不是旧档 AUTO）：外部改动优先，同步。
+        assertFalse(
+            shouldSkipSyncAwaitingParent(
+                sliderIndex = 4,
+                externalIndex = 2,
+                submittedIndex = 4,
+                submittedFromIndex = 1,
+            )
+        )
+    }
+
+    @Test
+    fun `do not skip sync when slider moved away from submitted level`() {
+        // 用户又拖走了，滑块已不在已提交档：窗口期已过。
+        assertFalse(
+            shouldSkipSyncAwaitingParent(
+                sliderIndex = 2,
+                externalIndex = 1,
+                submittedIndex = 4,
+                submittedFromIndex = 1,
+            )
+        )
+    }
+
+    @Test
+    fun `do not skip sync when nothing was submitted`() {
+        assertFalse(
+            shouldSkipSyncAwaitingParent(
+                sliderIndex = 4,
+                externalIndex = 1,
+                submittedIndex = null,
+                submittedFromIndex = null,
+            )
+        )
     }
 }

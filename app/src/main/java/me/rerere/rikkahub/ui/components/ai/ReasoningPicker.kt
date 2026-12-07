@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.hugeicons.HugeIcons
@@ -71,7 +70,7 @@ internal fun shouldSyncExternalLevel(
 /**
  * 给定一个整数档位，算出要不要向外提交、提交哪一档。
  * 档位与当前外部档位相同时返回 null（回声更新，直接忽略，不重复提交）。
- * 松手提交与拖动中按整数刻度提交共用这一判定。
+ * 只在松手时调用（onValueChangeFinished）：拖动中不提交，见 ReasoningPicker。
  */
 internal fun levelToSubmit(
     snappedIndex: Int,
@@ -80,6 +79,22 @@ internal fun levelToSubmit(
     val level = levels[snappedIndex.coerceIn(0, levelCount - 1)]
     return if (level != current) level else null
 }
+
+/**
+ * 外部回写要不要跳过（提交后父级还没追上时的窗口期）。
+ * 提交后、父级回写前：滑块值 == 已提交档、外部仍是提交前的旧档 → 跳过，等父级追上，
+ * 否则外部回写会把滑块拉回旧档（轻拖松手跳回原选项）。
+ * 父级变成第三个值（既不是已提交档也不是旧档）时不同跳过：那是外部改动，外部优先。
+ */
+internal fun shouldSkipSyncAwaitingParent(
+    sliderIndex: Int,
+    externalIndex: Int,
+    submittedIndex: Int?,
+    submittedFromIndex: Int?,
+): Boolean =
+    submittedIndex != null &&
+        sliderIndex == submittedIndex &&
+        externalIndex == submittedFromIndex
 
 @Composable
 fun ReasoningButton(
@@ -131,49 +146,79 @@ fun ReasoningPicker(
     onUpdateReasoningLevel: (ReasoningLevel) -> Unit,
 ) {
     val currentIndex = levels.indexOf(reasoningLevel).coerceAtLeast(0)
-    val sliderState =
-        remember {
-            SliderState(
-                value = currentIndex.toFloat(),
-                valueRange = 0f..(levelCount - 1).toFloat(),
-                steps = levelCount - 2,
-            )
-        }
+    // 滑块状态由本组件自持（Slider(state=...)），不用值驱动重载。值驱动的
+    // Slider 里点按（onPress）只改内部值、不调 onValueChange：点按后外部的
+    // 本地值还是旧档，onValueChangeFinished 读到旧档就判成回声、提交读空，
+    // 点按选档直接没反应（1.5.0-alpha26 的 SliderState 字节码：onValueChange
+    // 只在 dispatchRawDeltaInternal 里调，onPress 只写内部 valueState）。
+    // 自持 state 后，点按与拖动改的是同一个 state，onValueChangeFinished
+    // 读 state.value 就是落稳后的最终档。拖动中只更新本地值、不向外提交；
+    // 松手后 onValueChangeFinished 提交一次落稳后的最终档，一次手势最多触发
+    // 一次父级更新（助手配置 + DataStore 落库 + 聊天页重组），不再每跨一档
+    // 就提交一次：既省了拖动中的反复重组（卡顿），也去掉了旧实现里拖动中
+    // 按整数刻度提交那路的旧值闭包——那路 effect 以旧 SliderState 为 key、
+    // 从不重启，闭包里的 reasoningLevel 是组合时的旧值，回程拖动会被误判
+    // 成回声吞掉提交，松手后再被外部回写拉回原档。
+    val sliderState = remember {
+        // 位置参数（顺序：初值、steps、onValueChangeFinished、valueRange）：
+        // 构造器首参数名不是 initialValue，用位置参数最稳。
+        // onValueChangeFinished 不在这里传，下面每次组合重设，保证闭包最新。
+        SliderState(
+            currentIndex.toFloat(),
+            levelCount - 2,
+            null,
+            0f..(levelCount - 1).toFloat(),
+        )
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val hapticFeedback = LocalHapticFeedback.current
     val previewLevel = levels[sliderState.value.roundToInt().coerceIn(0, levelCount - 1)]
 
     // 拖动中不回写外部档位；松手后由档位变化自然同步。
-    // 此处刻意**不在** Release 回调里强行写 sliderState：那个回调闭包捕获的是组合时的
+    // 此处刻意**不在** Release 回调里强行写滑块值：那个回调闭包捕获的是组合时的
     // currentIndex，拖动期间已过期，强写会把滑块拉回旧档位。
     var isDragging by remember { mutableStateOf(false) }
+    // 最近一次提交的档位与提交时的外部档（见 shouldSkipSyncAwaitingParent）。
+    var submittedIndex by remember { mutableStateOf<Int?>(null) }
+    var submittedFromIndex by remember { mutableStateOf<Int?>(null) }
 
     // 外部档位回写要等档位稳定再同步：快拖时外部档位会连变多次（burst），
     // 若每次变化都立即回写，滑块会被拉回已越过的中间档位，表现为松手后还在跳。
     // LaunchedEffect 在 currentIndex 变化时重启并取消等待中的 delay，
     // 只有档位稳定 300ms 后才真正同步一次最终档；300ms 内 fling 已基本落稳，
     // 同步写的是最终档（fling 的落点），不会把滑块往回拉。
+    // delay 后的外部档、拖动状态、滑块值一律取最新值（latestReasoningLevel /
+    // sliderState.value / isDragging），不用组合时捕获的旧值。
+    val latestReasoningLevel by rememberUpdatedState(reasoningLevel)
     LaunchedEffect(currentIndex, isDragging) {
         delay(300)
-        if (shouldSyncExternalLevel(isDragging, sliderState.value.roundToInt(), currentIndex)) {
-            sliderState.value = currentIndex.toFloat()
+        val freshExternalIndex = levels.indexOf(latestReasoningLevel).coerceAtLeast(0)
+        val sliderIndex = sliderState.value.roundToInt()
+        val awaitingParent =
+            shouldSkipSyncAwaitingParent(
+                sliderIndex = sliderIndex,
+                externalIndex = freshExternalIndex,
+                submittedIndex = submittedIndex,
+                submittedFromIndex = submittedFromIndex,
+            )
+        if (!awaitingParent &&
+            shouldSyncExternalLevel(isDragging, sliderIndex, freshExternalIndex)
+        ) {
+            sliderState.value = freshExternalIndex.toFloat()
+        }
+        if (freshExternalIndex == submittedIndex) {
+            submittedIndex = null
+            submittedFromIndex = null
         }
     }
 
     // 用交互源跟踪拖动状态：拖动期间手上的位置是权威值，外部档位不得插回。
-    // 松手时按当前落点再提交一次最终档：快拖时整数去重提交可能漏掉 fling 越过的最终档位，
-    // 松手提交兜底，保证外部档位与手指落点一致。reasoningLevel 用 rememberUpdatedState 取
-    // 最新值，避免 Release 闭包捕获旧档位。
-    val latestReasoningLevel by rememberUpdatedState(reasoningLevel)
+    // 拖动状态同时控制档位文字是否播过渡动画（拖动中静态文字，松手后才播）。
     LaunchedEffect(interactionSource) {
         interactionSource.interactions.collect { interaction ->
             when (interaction) {
                 is PressInteraction.Press -> isDragging = true
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    isDragging = false
-                    levelToSubmit(sliderState.value.roundToInt(), latestReasoningLevel)
-                        ?.let { onUpdateReasoningLevel(it) }
-                }
+                is PressInteraction.Release, is PressInteraction.Cancel -> isDragging = false
             }
         }
     }
@@ -182,6 +227,19 @@ fun ReasoningPicker(
         snapshotFlow { sliderState.value.roundToInt() }
             .drop(1)
             .collect { hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentTick) }
+    }
+
+    // 松手提交：每次组合都重设 onValueChangeFinished，保证闭包里的外部档位
+    // 是最新的（remember 里的初始回调会捕获旧档位）。它在手势结束、落位动画
+    // 完成后才回调，读 state.value 就是落稳后的最终档，不是松手瞬间的中间值。
+    // 点按同样走这里（点按改 state.value，与拖动同一路），一次手势只提交一次。
+    sliderState.onValueChangeFinished = {
+        levelToSubmit(sliderState.value.roundToInt(), latestReasoningLevel)
+            ?.let { level ->
+                submittedFromIndex = levels.indexOf(latestReasoningLevel)
+                submittedIndex = levels.indexOf(level)
+                onUpdateReasoningLevel(level)
+            }
     }
 
     ModalBottomSheet(
@@ -205,6 +263,10 @@ fun ReasoningPicker(
                 value = previewLevel,
                 hint = stringResource(R.string.reasoning_picker_hint),
                 label = { it.label() },
+                // 拖动中档位文字不播过渡动画：AnimatedContent 的 slide + fade 会让新旧
+                // 两档文字同帧共存，快拖时每跨一档就重启一次过渡，旧文字滑出时溢出压到
+                // 说明行，看起来就是重影。静态文字随滑块值即时切换，无残影。
+                animateLabel = shouldAnimateLabel(isDragging),
             ) {
                 PickerHero(
                     shapes = levelShapes,
@@ -244,16 +306,6 @@ fun ReasoningPicker(
                 },
             )
         }
-    }
-
-    // 只在**跨过整数刻度**时提交：拖动中每帧写外部、随即被外部回写会把滑块拉回手指位置之外，
-    // 表现为「循环滑动 + 卡顿」。按整数位去重后，一次拖动最多提交档位数次。
-    LaunchedEffect(sliderState) {
-        snapshotFlow { sliderState.value.roundToInt() }
-            .distinctUntilChanged()
-            .collect { snapped ->
-                levelToSubmit(snapped, reasoningLevel)?.let { onUpdateReasoningLevel(it) }
-            }
     }
 }
 
