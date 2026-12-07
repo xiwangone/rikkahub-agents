@@ -126,7 +126,7 @@ internal fun ChatFilesPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    // 资源取值走 LocalResources（configuration-aware）：Composable 作用域内用 context.getString 会被 lint 判为配置变化后取到过期值。
     val resources = LocalResources.current
     val toaster = LocalToaster.current
     val filesManager: FilesManager = koinInject()

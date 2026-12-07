@@ -51,8 +51,7 @@ fun BackgroundPicker(
     val filesManager: FilesManager = koinInject()
     val toaster = LocalToaster.current
     val context = LocalContext.current
-    // 资源取值走 LocalResources（configuration-aware）：Composable 里直接用 context.getString 会被 lint 的
-    // LocalContextGetResourceValueCall 判为「配置变化后可能返回过期值」。
+    // 资源取值走 LocalResources（configuration-aware）：Composable 作用域内用 context.getString 会被 lint 判为配置变化后取到过期值。
     val resources = LocalResources.current
     var showPickOption by remember { mutableStateOf(false) }
     var showUrlInput by remember { mutableStateOf(false) }
