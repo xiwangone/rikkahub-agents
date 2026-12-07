@@ -100,8 +100,8 @@ fun TerminalQuickCommandsPage(
     val displayList = when (scopeMode) {
         TerminalQuickCommandsScope.CURRENT ->
             effectiveTerminalQuickCommands(workspaceId, byWorkspace, globalDefault, isWindows)
-        TerminalQuickCommandsScope.GLOBAL ->
-            globalDefault ?: defaultTerminalQuickCommands(isWindows)
+        // 全局默认从未设置时编辑起点固定 POSIX 预设，不随当前连接平台变（见 globalTerminalQuickCommandsEditBase）。
+        TerminalQuickCommandsScope.GLOBAL -> globalTerminalQuickCommandsEditBase(globalDefault)
     }
     val canReset = when (scopeMode) {
         TerminalQuickCommandsScope.CURRENT -> byWorkspace.containsKey(workspaceId)

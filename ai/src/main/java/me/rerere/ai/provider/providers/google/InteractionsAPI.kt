@@ -309,7 +309,7 @@ internal class InteractionsAPI(
         ReasoningLevel.AUTO -> null
         ReasoningLevel.OFF -> {
             // 只有支持 thinkingLevel 的型号（3 系 / 4 系）能表达最低档；
-            // 4.x 的 neon/hydrogen 不接受 `minimal`，见 [minimalThinkingLevel]。
+            // Gemini 4 全系与 gemini-3.8-flash 不接受 `minimal`，见 [minimalThinkingLevel]。
             val usesThinkingLevel = ModelRegistry.GEMINI_3_SERIES.match(modelId = params.model.modelId) ||
                 ModelRegistry.GEMINI_4.match(modelId = params.model.modelId)
             if (usesThinkingLevel) minimalThinkingLevel(params.model.modelId) else "low"

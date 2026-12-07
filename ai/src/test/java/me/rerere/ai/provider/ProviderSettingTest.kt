@@ -50,15 +50,30 @@ class ProviderSettingTest {
     }
 
     @Test
-    fun `deepseek ships with chat and reasoner models`() {
+    fun `deepseek ships with flash and v4 pro models`() {
         val deepseek = ProviderSetting.DeepSeek()
         assertEquals("deepseek", deepseek.providerKey)
         assertEquals("https://api.deepseek.com/v1", deepseek.baseUrl)
         assertEquals("/chat/completions", deepseek.chatCompletionsPath)
+        // 旧名 deepseek-chat / deepseek-reasoner 已停用
         assertEquals(
-            listOf("deepseek-chat", "deepseek-reasoner"),
+            listOf("deepseek-flash", "deepseek-v4-pro"),
             deepseek.models.map { it.modelId },
         )
+        // 固定 UUID 沿用旧默认模型，已有引用不失效
+        assertEquals(
+            listOf(
+                "dee95e01-1111-4000-8000-000000000001",
+                "dee95e01-1111-4000-8000-000000000002",
+            ),
+            deepseek.models.map { it.id.toString() },
+        )
+        val (flash, pro) = deepseek.models
+        assertTrue(flash.abilities.containsAll(listOf(ModelAbility.TOOL, ModelAbility.REASONING)))
+        assertTrue(pro.abilities.containsAll(listOf(ModelAbility.TOOL, ModelAbility.REASONING)))
+        // flash 支持视觉；v4-pro 官方不支持视觉
+        assertTrue(Modality.IMAGE in flash.inputModalities)
+        assertFalse(Modality.IMAGE in pro.inputModalities)
         assertTrue(ProviderSetting.Types.contains("deepseek"))
     }
 

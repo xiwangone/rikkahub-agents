@@ -296,7 +296,8 @@ class WorkspaceDetailVM(
             SshAuthType.PASSWORD -> SshInlineCredentials.Secret(password = password)
             SshAuthType.PRIVATE_KEY -> SshInlineCredentials.Secret(
                 privateKey = privateKey.trim(),
-                passphrase = passphrase.trim().ifEmpty { null },
+                // 口令不 trim（首尾空格是合法字符），与编辑页 inlineSecretOrNull 同一口径
+                passphrase = passphrase.ifEmpty { null },
             )
             SshAuthType.NONE -> return
         }

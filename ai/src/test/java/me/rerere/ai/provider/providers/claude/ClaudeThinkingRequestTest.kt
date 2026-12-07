@@ -171,4 +171,34 @@ class ClaudeThinkingRequestTest {
         assertFalse(claudeSupportsAdaptiveThinking("claude-opus-4"))
         assertFalse(claudeSupportsAdaptiveThinking("some-unknown-model"))
     }
+
+    @Test
+    fun `date suffix is not read as a minor or major version`() {
+        // 日期 20250514 不能被当成次版本号（否则 minor ≥ 6 误判为 adaptive）
+        assertFalse(claudeSupportsAdaptiveThinking("claude-sonnet-4-20250514"))
+        assertFalse(claudeSupportsAdaptiveThinking("claude-opus-4-20250514"))
+        assertFalse(claudeSupportsAdaptiveThinking("anthropic.claude-sonnet-4-20250514-v1:0"))
+        assertFalse(claudeSupportsAdaptiveThinking("claude-3-7-sonnet-20250219"))
+        assertFalse(claudeSupportsAdaptiveThinking("claude-haiku-4-5-20251001"))
+        assertTrue(claudeSupportsAdaptiveThinking("claude-opus-4-6-20260205"))
+        assertTrue(claudeSupportsAdaptiveThinking("claude-sonnet-4.6"))
+
+        val request = buildRequest("claude-sonnet-4-20250514", ReasoningLevel.MEDIUM)
+        assertEquals("enabled", request["thinking"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `manual thinking is omitted when max tokens leaves no valid budget`() {
+        // budget_tokens 必须 ≥1024 且 < max_tokens；max_tokens ≤ 1024 时无合法预算
+        for (maxTokens in listOf(1, 512, 1_024)) {
+            val request = buildRequest("claude-haiku-4-5", ReasoningLevel.HIGH, maxTokens = maxTokens)
+            assertNull("max_tokens=$maxTokens must not send thinking", request["thinking"])
+        }
+        // 刚好能放下最低预算
+        val ok = buildRequest("claude-haiku-4-5", ReasoningLevel.HIGH, maxTokens = 1_025)
+        val thinking = ok["thinking"]?.jsonObject
+        assertEquals("enabled", thinking?.get("type")?.jsonPrimitive?.content)
+        val budget = requireNotNull(thinking?.get("budget_tokens")?.jsonPrimitive?.content?.toInt())
+        assertTrue(budget in 1_024 until 1_025)
+    }
 }

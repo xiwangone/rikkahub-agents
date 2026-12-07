@@ -13,13 +13,18 @@ import org.junit.Test
 class NewProviderTemplateTest {
 
     @Test
-    fun `deepseek template keeps curated models`() {
+    fun `deepseek template keeps curated models with fresh ids`() {
         val template = newProviderTemplate("deepseek")
         assertTrue(template is ProviderSetting.DeepSeek)
         assertEquals("DeepSeek", template.name)
         assertEquals(ProviderSetting.DeepSeek().baseUrl, template.baseUrlOrNull())
-        assertEquals(ProviderSetting.DeepSeek().models, template.models)
+        val defaults = ProviderSetting.DeepSeek().models
+        // 模型内容不变（除 id），id 全部换新，避免与内置 DeepSeek 撞 id
+        assertEquals(defaults.map { it.modelId }, template.models.map { it.modelId })
+        assertEquals(defaults.map { it.displayName }, template.models.map { it.displayName })
         assertTrue(template.models.isNotEmpty())
+        assertTrue(template.models.none { m -> defaults.any { it.id == m.id } })
+        assertEquals(template.models.size, template.models.map { it.id }.toSet().size)
     }
 
     @Test

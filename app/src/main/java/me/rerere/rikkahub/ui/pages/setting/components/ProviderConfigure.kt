@@ -417,7 +417,10 @@ private fun String.normalizePath(): String {
  */
 internal fun String.isValidBaseUrl(): Boolean = startsWith("\$\$") || this.toHttpUrlOrNull() != null
 
-/** 新建提供商保存前的校验：名字必填，baseUrl 填了就必须是合法地址。 */
+/**
+ * 新建提供商保存前的校验：名字必填；baseUrl 必须是合法地址，
+ * OpenAI/Google/Claude/DeepSeek 留空也不行（空地址保存后所有请求都会失败），只有 Backend 允许留空。
+ */
 internal enum class NewProviderValidationError {
     NAME_REQUIRED,
     INVALID_BASE_URL,
@@ -435,7 +438,10 @@ internal fun ProviderSetting.validateForCreate(): NewProviderValidationError? {
     }
     return when {
         name.trim().isEmpty() -> NewProviderValidationError.NAME_REQUIRED
-        rawBaseUrl != null && rawBaseUrl.isNotBlank() && !rawBaseUrl.isValidBaseUrl() -> NewProviderValidationError.INVALID_BASE_URL
+        rawBaseUrl == null -> null
+        rawBaseUrl.isBlank() ->
+            if (this is ProviderSetting.Backend) null else NewProviderValidationError.INVALID_BASE_URL
+        !rawBaseUrl.isValidBaseUrl() -> NewProviderValidationError.INVALID_BASE_URL
         else -> null
     }
 }

@@ -54,6 +54,13 @@ sealed class MediaGenerationProviderSetting {
         return mapOf("Authorization" to "Bearer $apiKey")
     }
 
+    // 内置 Bearer + 用户请求头：同名（不区分大小写）时用户的覆盖内置的，避免发出两个 Authorization
+    protected fun sameOriginBearerWithCustomHeaders(url: String): Map<String, String> {
+        val custom = sameOriginCustomHeaders(url)
+        val customNames = custom.keys.map { it.lowercase() }.toSet()
+        return sameOriginBearer(url).filterKeys { it.lowercase() !in customNames } + custom
+    }
+
     abstract fun copyProvider(
         id: Uuid = this.id,
         name: String = this.name,
@@ -84,7 +91,7 @@ sealed class MediaGenerationProviderSetting {
 
         // 视频完成态地址是同源的 /videos/{id}/content，下载时要带 API Key
         override fun downloadHeaders(url: String): Map<String, String> =
-            sameOriginBearer(url) + sameOriginCustomHeaders(url)
+            sameOriginBearerWithCustomHeaders(url)
 
         override fun copyProvider(
             id: Uuid,
@@ -246,7 +253,7 @@ sealed class MediaGenerationProviderSetting {
 
         // 官方结果是带签名的直链（不同源），中转站可能把视频放在自己需要鉴权的接口后面
         override fun downloadHeaders(url: String): Map<String, String> =
-            sameOriginBearer(url) + sameOriginCustomHeaders(url)
+            sameOriginBearerWithCustomHeaders(url)
 
         override fun copyProvider(
             id: Uuid,
@@ -286,7 +293,7 @@ sealed class MediaGenerationProviderSetting {
             get() = setOf(MediaKind.IMAGE, MediaKind.VIDEO)
 
         override fun downloadHeaders(url: String): Map<String, String> =
-            sameOriginBearer(url) + sameOriginCustomHeaders(url)
+            sameOriginBearerWithCustomHeaders(url)
 
         override fun copyProvider(
             id: Uuid,

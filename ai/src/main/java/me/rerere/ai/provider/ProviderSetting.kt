@@ -790,25 +790,30 @@ val AICORE_NANO_FULL_MODEL: Model = Model(
 
 val AICORE_DEFAULT_MODELS: List<Model> = listOf(AICORE_NANO_FAST_MODEL, AICORE_NANO_FULL_MODEL)
 
-private val DEEPSEEK_CHAT_MODEL_ID: Uuid = Uuid.parse("dee95e01-1111-4000-8000-000000000001")
-private val DEEPSEEK_REASONER_MODEL_ID: Uuid = Uuid.parse("dee95e01-1111-4000-8000-000000000002")
+// 固定 UUID 沿用旧的 chat/reasoner 两个默认模型（…0001 / …0002），已有会话的引用不失效。
+// 旧名 deepseek-chat / deepseek-reasoner 已于 2026-07-24 停用，默认改为官方现行的两个模型名
+//（https://api-docs.deepseek.com/quick_start/pricing）。
+private val DEEPSEEK_FLASH_MODEL_ID: Uuid = Uuid.parse("dee95e01-1111-4000-8000-000000000001")
+private val DEEPSEEK_V4_PRO_MODEL_ID: Uuid = Uuid.parse("dee95e01-1111-4000-8000-000000000002")
 
-val DEEPSEEK_CHAT_MODEL: Model = Model(
-    id = DEEPSEEK_CHAT_MODEL_ID,
-    modelId = "deepseek-chat",
-    displayName = "DeepSeek Chat",
-    abilities = listOf(ModelAbility.TOOL),
+// deepseek-flash：思考 + 工具调用，官方支持视觉（图片输入）。
+val DEEPSEEK_FLASH_MODEL: Model = Model(
+    id = DEEPSEEK_FLASH_MODEL_ID,
+    modelId = "deepseek-flash",
+    displayName = "DeepSeek Flash",
+    inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+    abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
 )
 
-// deepseek-reasoner has no tool calling; only reasoning output.
-val DEEPSEEK_REASONER_MODEL: Model = Model(
-    id = DEEPSEEK_REASONER_MODEL_ID,
-    modelId = "deepseek-reasoner",
-    displayName = "DeepSeek Reasoner",
-    abilities = listOf(ModelAbility.REASONING),
+// deepseek-v4-pro：思考 + 工具调用；官方标注不支持视觉。
+val DEEPSEEK_V4_PRO_MODEL: Model = Model(
+    id = DEEPSEEK_V4_PRO_MODEL_ID,
+    modelId = "deepseek-v4-pro",
+    displayName = "DeepSeek V4 Pro",
+    abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
 )
 
-val DEEPSEEK_DEFAULT_MODELS: List<Model> = listOf(DEEPSEEK_CHAT_MODEL, DEEPSEEK_REASONER_MODEL)
+val DEEPSEEK_DEFAULT_MODELS: List<Model> = listOf(DEEPSEEK_FLASH_MODEL, DEEPSEEK_V4_PRO_MODEL)
 
 const val ENC_V1_SECRET_PREFIX = "enc:v1:"
 

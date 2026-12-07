@@ -176,7 +176,7 @@ internal fun loadWarmUiSettings(context: Context): Settings =
                     ?: dummy.customThemes,
             displaySetting =
                 prefs.getString(WARM_DISPLAY_SETTING, null)
-                    ?.let { runCatching { JsonInstant.decodeFromString<DisplaySetting>(it) }.getOrNull() }
+                    ?.let { runCatching { decodeDisplaySetting(it, dummy.displaySetting) }.getOrNull() }
                     ?: dummy.displaySetting,
             developerMode = prefs.getBoolean(WARM_DEVELOPER_MODE, dummy.developerMode),
             assistantId =
@@ -233,7 +233,7 @@ internal fun extractFastUiPreview(preferences: Preferences, base: Settings): Set
             dynamicColor = preferences[DYNAMIC_COLOR] != false,
             themeId = preferences[THEME_ID] ?: PresetThemes[0].id,
             customThemes = decodePrefOrDefault(preferences[CUSTOM_THEMES], base.customThemes),
-            displaySetting = decodePrefOrDefault(preferences[DISPLAY_SETTING], base.displaySetting),
+            displaySetting = decodeDisplaySetting(preferences[DISPLAY_SETTING], base.displaySetting),
             developerMode = preferences[DEVELOPER_MODE] == true,
             assistantId = parseUuidPrefOrNull(preferences[SELECT_ASSISTANT]) ?: base.assistantId,
             assistants = decodedAssistants,

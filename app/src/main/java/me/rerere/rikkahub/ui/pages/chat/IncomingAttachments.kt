@@ -14,10 +14,15 @@ data class IncomingAttachment(
     val displayName: String,
 )
 
-/** 分享带进来的附件处理结果：成功组装的部件 + 类型不支持而未组装的文件名。 */
+/**
+ * 分享带进来的附件处理结果：成功组装的部件 + 类型不支持而未组装的文件名。
+ * [unsupportedUrls] 是这些未组装附件已落盘的本地副本地址（与 [unsupportedNames] 一一对应），
+ * 没有消息会引用它们，调用方必须删掉，否则变成孤儿文件。
+ */
 data class IncomingPartsResult(
     val parts: List<UIMessagePart>,
     val unsupportedNames: List<String>,
+    val unsupportedUrls: List<String> = emptyList(),
 )
 
 /** 分享带进来的附件一次性通知：复制失败 / 类型不支持的文件名，由 ChatPage 消费后清空。 */
@@ -36,6 +41,7 @@ data class IncomingFilesNotice(
 fun buildIncomingParts(attachments: List<IncomingAttachment>): IncomingPartsResult {
     val parts = mutableListOf<UIMessagePart>()
     val unsupported = mutableListOf<String>()
+    val unsupportedUrls = mutableListOf<String>()
     attachments.forEach { attachment ->
         val type = attachment.mimeType
         when {
@@ -57,8 +63,11 @@ fun buildIncomingParts(attachments: List<IncomingAttachment>): IncomingPartsResu
                     )
                 )
 
-            else -> unsupported.add(attachment.displayName)
+            else -> {
+                unsupported.add(attachment.displayName)
+                unsupportedUrls.add(attachment.localUrl)
+            }
         }
     }
-    return IncomingPartsResult(parts = parts, unsupportedNames = unsupported)
+    return IncomingPartsResult(parts = parts, unsupportedNames = unsupported, unsupportedUrls = unsupportedUrls)
 }

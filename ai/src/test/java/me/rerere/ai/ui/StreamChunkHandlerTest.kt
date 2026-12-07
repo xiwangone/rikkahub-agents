@@ -132,6 +132,70 @@ class StreamChunkHandlerTest {
     }
 
     @Test
+    fun `non streaming claude thinking and redacted blocks should not be merged`() {
+        // pause_turn 折叠：初始空 ASSISTANT 消息 + 一次结果，thinking 与 redacted_thinking 相邻
+        val messages = listOf(
+            UIMessage.user("hi"),
+            UIMessage(role = MessageRole.ASSISTANT, parts = emptyList()),
+        )
+        val result = TextGenerationResult(
+            id = "resp-1",
+            model = model.modelId,
+            message = UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Reasoning(
+                        reasoning = "thought",
+                        metadata = ClaudeReasoningMetadata(signature = "sig-1").toMetadata(),
+                    ),
+                    UIMessagePart.Reasoning(
+                        reasoning = "",
+                        metadata = ClaudeReasoningMetadata(redactedData = "enc-1").toMetadata(),
+                    ),
+                    UIMessagePart.Reasoning(
+                        reasoning = "",
+                        metadata = ClaudeReasoningMetadata(redactedData = "enc-2").toMetadata(),
+                    ),
+                    UIMessagePart.Text("answer"),
+                ),
+            ),
+        )
+
+        val reasoning = messages.handleTextGenerationResult(result, model)
+            .last().parts.filterIsInstance<UIMessagePart.Reasoning>()
+
+        assertEquals(3, reasoning.size)
+        assertEquals("thought", reasoning[0].reasoning)
+        assertEquals("sig-1", reasoning[0].metadataAs<ClaudeReasoningMetadata>()?.signature)
+        assertEquals("enc-1", reasoning[1].metadataAs<ClaudeReasoningMetadata>()?.redactedData)
+        assertEquals("enc-2", reasoning[2].metadataAs<ClaudeReasoningMetadata>()?.redactedData)
+    }
+
+    @Test
+    fun `non streaming reasoning without claude metadata still merges`() {
+        val messages = listOf(
+            UIMessage.user("hi"),
+            UIMessage(role = MessageRole.ASSISTANT, parts = emptyList()),
+        )
+        val result = TextGenerationResult(
+            id = "resp-1",
+            model = model.modelId,
+            message = UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Reasoning(reasoning = "a"),
+                    UIMessagePart.Reasoning(reasoning = "b"),
+                ),
+            ),
+        )
+
+        val reasoning = messages.handleTextGenerationResult(result, model)
+            .last().parts.filterIsInstance<UIMessagePart.Reasoning>()
+
+        assertEquals(listOf("ab"), reasoning.map { it.reasoning })
+    }
+
+    @Test
     fun `non streaming result appended to assistant turn should not merge images`() {
         val messages = listOf(
             UIMessage.user("draw an image"),

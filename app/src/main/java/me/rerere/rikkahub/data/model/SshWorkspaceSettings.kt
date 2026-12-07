@@ -90,3 +90,35 @@ internal fun SshWorkspaceDraft.inlineSecretOrNull(): SshInlineCredentials.Secret
 
     SshAuthType.NONE -> null
 }
+
+/**
+ * 一次性私钥工作区「私钥栏留空、只在口令栏填新明文」：私钥要沿用内存里已有的，
+ * 新口令要和它合成一条新的 [SshInlineCredentials.Secret]（[inlineSecretOrNull] 私钥为空就整体返回 null，
+ * 口令会被一起丢掉）。前缀口径与 [inlineSecretOrNull] 相同：不 trim，`$$` 开头是库引用。
+ */
+internal fun SshWorkspaceDraft.isInlinePassphraseOnlyEdit(): Boolean =
+    authType == SshAuthType.PRIVATE_KEY &&
+        privateKeyRef.isEmpty() &&
+        passphraseRef.isNotEmpty() &&
+        !passphraseRef.startsWith(VAULT_REF_PREFIX)
+
+/**
+ * 测试连接 / 保存时实际使用的一次性凭据。
+ *
+ * - 表单填了明文：用表单的（[inlineSecretOrNull]）；
+ * - 不是一次性模式（[inline] 为 false）：null；
+ * - 私钥留空只改口令：内存已有私钥 + 新口令合成；内存里没有私钥时返回 null（编辑页会要求重填私钥）；
+ * - 其余留空沿用的情况：回退到内存里已有的 [stored]（只改端口/目录时测试连接不该失败）。
+ */
+internal fun SshWorkspaceDraft.effectiveInlineSecret(
+    inline: Boolean,
+    stored: SshInlineCredentials.Secret?,
+): SshInlineCredentials.Secret? {
+    inlineSecretOrNull()?.let { return it }
+    if (!inline) return null
+    if (isInlinePassphraseOnlyEdit()) {
+        val privateKey = stored?.privateKey?.takeIf { it.isNotEmpty() } ?: return null
+        return SshInlineCredentials.Secret(privateKey = privateKey, passphrase = passphraseRef)
+    }
+    return stored
+}

@@ -644,14 +644,18 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         val maxTokens = params.maxTokens ?: 64_000
                         // 手动模式没有 AUTO 档：用 HIGH 的预算；budget_tokens 至少
                         // 1024 且必须小于 max_tokens。
-                        val budget = when (params.reasoningLevel) {
-                            ReasoningLevel.AUTO -> ReasoningLevel.HIGH.budgetTokens
-                            else -> params.reasoningLevel.budgetTokens
-                        }.coerceIn(1_024, maxOf(1_024, maxTokens - 1_024))
-                        put("thinking", buildJsonObject {
-                            put("type", "enabled")
-                            put("budget_tokens", budget)
-                        })
+                        // max_tokens ≤ 1024 时不存在合法预算：不发 thinking（手动模式模型默认不思考），
+                        // 而不是擅自抬高用户设的输出上限。
+                        if (maxTokens > 1_024) {
+                            val budget = when (params.reasoningLevel) {
+                                ReasoningLevel.AUTO -> ReasoningLevel.HIGH.budgetTokens
+                                else -> params.reasoningLevel.budgetTokens
+                            }.coerceIn(1_024, maxOf(1_024, maxTokens - 1_024))
+                            put("thinking", buildJsonObject {
+                                put("type", "enabled")
+                                put("budget_tokens", budget)
+                            })
+                        }
                     }
                 }
             }
@@ -1167,5 +1171,7 @@ internal fun claudeSupportsAdaptiveThinking(modelId: String): Boolean {
     return major > 4 || (major == 4 && minor >= 6)
 }
 
+// 主/次版本号都只认 1～2 位数字：`claude-sonnet-4-20250514` 里的日期不是次版本号（按 0 处理），
+// 旧式 `claude-3-7-sonnet-20250219` 里型号名后的日期也不是主版本号（不匹配，按手动模式）。
 private val CLAUDE_ADAPTIVE_MODEL_ID =
-    Regex("""claude-(?:opus|sonnet|haiku|fable)-(\d+)(?:[.-](\d+))?""")
+    Regex("""claude-(?:opus|sonnet|haiku|fable)-(\d{1,2})(?!\d)(?:[.-](\d{1,2})(?!\d))?""")

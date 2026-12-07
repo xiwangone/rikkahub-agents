@@ -42,6 +42,9 @@ internal abstract class BaseBroadcastTriggerFamily(
         workflows: List<WorkflowDefinition>,
     ): List<Pair<String, TriggerSpec>>
 
+    /** 注册时重放的初始 sticky 广播：只用来预置家族内部状态，不触发任何工作流。默认不处理。 */
+    protected open fun onInitialStickyBroadcast(intent: Intent) {}
+
     override suspend fun sync(
         matching: List<WorkflowDefinition>,
         callback: TriggerFireCallback,
@@ -68,7 +71,16 @@ internal abstract class BaseBroadcastTriggerFamily(
                     // transition that just happened. Acting on it would fire workflows
                     // for a plug/unplug or connect/disconnect from before this process
                     // started. Non-sticky broadcasts are unaffected (always false here).
-                    if (isInitialStickyBroadcast()) return
+                    // 初始 sticky 广播不触发工作流，但仍用它预置状态（如 Wi-Fi 当前 SSID），
+                    // 否则注册时已连着的网络第一次断开时，按 SSID 过滤的 wifi_disconnected 匹配不上。
+                    if (isInitialStickyBroadcast()) {
+                        intent?.let { sticky ->
+                            runCatching { onInitialStickyBroadcast(sticky) }.onFailure {
+                                AppLog.w(logTag, "$name sticky seed failed", it)
+                            }
+                        }
+                        return
+                    }
                     val event = intent ?: return
                     val matches =
                         runCatching { matchEvent(event, matchingSnapshot) }.getOrElse {
@@ -133,6 +145,11 @@ internal class WifiTriggerFamily(
      * wifi_disconnected trigger can only be matched against this remembered value.
      */
     @Volatile private var lastConnectedSsid: String? = null
+
+    /** 注册时已连着的 Wi-Fi：只记住 SSID（空工作流列表 = 不产生任何触发），供之后的断开匹配。 */
+    override fun onInitialStickyBroadcast(intent: Intent) {
+        matchEvent(intent, emptyList())
+    }
 
     @Suppress("DEPRECATION") // NetworkInfo + connectionInfo are the only path that gives SSID here.
     override fun matchEvent(intent: Intent, workflows: List<WorkflowDefinition>): List<Pair<String, TriggerSpec>> {

@@ -3,8 +3,11 @@ package me.rerere.rikkahub.ui.pages.setting.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,6 +34,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexOAuthManager
 import me.rerere.rikkahub.data.codex.CodexOAuthStatus
+import me.rerere.rikkahub.data.codex.CodexTokenStatus
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
 
@@ -54,7 +58,8 @@ fun ChatGPTProviderConfigure(
     val toaster = LocalToaster.current
     val accounts by repository.accounts.collectAsStateWithLifecycle()
     val oauthStatus by oauthManager.status.collectAsStateWithLifecycle()
-    val canEnable = accounts.any { it.enabled }
+    // 与 Codex 页一致：token 已失效的账号不算可用
+    val canEnable = accounts.any { it.enabled && it.tokenStatus != CodexTokenStatus.INVALID }
 
     LaunchedEffect(oauthStatus) {
         when (val status = oauthStatus) {
@@ -79,7 +84,13 @@ fun ChatGPTProviderConfigure(
         }
     }
 
+    // 账号多了会超出一屏：根 Column 自己滚动并留边距（外层 pager 页不滚动、无 padding）
     Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Card(

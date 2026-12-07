@@ -471,7 +471,7 @@ class SettingsStore(
                     themeId = prefs[THEME_ID] ?: PresetThemes[0].id,
                     customThemes = decodePrefOrDefault(prefs[CUSTOM_THEMES], emptyList()),
                     developerMode = prefs[DEVELOPER_MODE] == true,
-                    displaySetting = decodePrefOrDefault(prefs[DISPLAY_SETTING], DisplaySetting()),
+                    displaySetting = decodeDisplaySetting(prefs[DISPLAY_SETTING], DisplaySetting()),
                     networkSetting = decodeEncryptedPrefOrDefault(prefs[NETWORK_SETTING], NetworkSetting()),
                     executionBackend = prefs[EXECUTION_BACKEND] ?: "local",
                     backendConnections = prefs[BACKEND_CONNECTIONS]?.let {

@@ -139,7 +139,8 @@ internal fun newProviderTemplate(
     backendName: String = "Backend Service",
 ): ProviderSetting {
     val template =
-        if (typeKey == "deepseek") ProviderSetting.DeepSeek()
+        // DeepSeek 模板的精选模型 id 是写死的（与内置 DeepSeek 相同），新建时必须换新 id
+        if (typeKey == "deepseek") ProviderSetting.DeepSeek().withFreshModelIds()
         else ProviderSetting.OpenAI().convertTo(typeKey)
     return when (typeKey) {
         "openai_compatible" -> template.copyProvider(name = compatibleName)

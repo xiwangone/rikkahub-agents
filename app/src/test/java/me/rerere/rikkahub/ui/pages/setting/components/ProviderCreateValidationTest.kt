@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * 新建提供商保存前的校验：名字必填，baseUrl 填了就必须是合法地址。
+ * 新建提供商保存前的校验：名字必填，baseUrl 必须是合法地址（只有 Backend 可留空）。
  * 校验不过只弹错、不落盘；这里只覆盖纯函数，弹错与否由详情页的保存路径负责。
  */
 class ProviderCreateValidationTest {
@@ -39,6 +39,30 @@ class ProviderCreateValidationTest {
     fun `blank baseUrl passes for cli backend`() {
         val provider = ProviderSetting.Backend(name = "Local", baseUrl = "", backendType = "cli")
         assertNull(provider.validateForCreate())
+    }
+
+    @Test
+    fun `blank baseUrl is rejected for openai compatible`() {
+        val provider = ProviderSetting.OpenAI(name = "Test", baseUrl = "")
+        assertEquals(NewProviderValidationError.INVALID_BASE_URL, provider.validateForCreate())
+        val spaces = ProviderSetting.OpenAI(name = "Test", baseUrl = "   ")
+        assertEquals(NewProviderValidationError.INVALID_BASE_URL, spaces.validateForCreate())
+    }
+
+    @Test
+    fun `blank baseUrl is rejected for google claude and deepseek`() {
+        assertEquals(
+            NewProviderValidationError.INVALID_BASE_URL,
+            ProviderSetting.Google(name = "G", baseUrl = "").validateForCreate(),
+        )
+        assertEquals(
+            NewProviderValidationError.INVALID_BASE_URL,
+            ProviderSetting.Claude(name = "C", baseUrl = "").validateForCreate(),
+        )
+        assertEquals(
+            NewProviderValidationError.INVALID_BASE_URL,
+            ProviderSetting.DeepSeek(name = "D", baseUrl = "").validateForCreate(),
+        )
     }
 
     @Test

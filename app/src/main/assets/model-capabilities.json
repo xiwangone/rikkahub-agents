@@ -44,7 +44,7 @@
     },
     {
       "match": "deepseek-flash",
-      "input": ["text"],
+      "input": ["text", "image"],
       "output": ["text"],
       "abilities": ["tool", "reasoning"],
       "contextLength": 1048576

@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
+import android.database.sqlite.SQLiteException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -37,6 +38,7 @@ import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.telegram.TelegramBotPreferences
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
@@ -46,9 +48,41 @@ import me.rerere.rikkahub.ui.components.setting.bringIntoViewOnFocus
 import me.rerere.rikkahub.ui.pages.setting.CredentialEditorDialog
 import me.rerere.rikkahub.ui.pages.setting.EditorMode
 import org.koin.compose.koinInject
+import java.io.IOException
 
 /** 引用前缀：与运行时解析层（provider 密钥解析）保持一致。 */
 private const val REF_PREFIX = "\$\$"
+
+private const val TAG = "SecretRefField"
+
+/**
+ * 改名同步中途失败时的回滚：renameEverywhere 不是原子的，settings 可能已经改成新名。
+ * 先把引用改回旧名（新名 → 旧名），成功了才删新条目；改回失败就保留新条目，避免已改的引用悬空。
+ * 返回是否删掉了新条目。
+ */
+internal suspend fun rollbackPartialRename(
+    revertReferences: suspend () -> Unit,
+    deleteNewEntry: suspend () -> Unit,
+): Boolean {
+    try {
+        revertReferences()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        // DataStore 读写失败：引用可能已部分改名，保留新条目避免悬空。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+        return false
+    } catch (e: SQLiteException) {
+        // Room 读写失败：同上。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+        return false
+    } catch (e: IllegalStateException) {
+        // DataStore/Room 未就绪或已关闭：同上。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+        return false
+    }
+    return runCatching { deleteNewEntry() }.isSuccess
+}
 
 /**
  * 密钥引用输入框 —— "引用已有 / 粘贴即入库"的统一入口。
@@ -178,10 +212,23 @@ fun SecretRefField(
                         if (e is CancellationException) throw e
                         failure = e.message ?: ""
                     }
-                    // 改名失败时回滚：删掉刚建的新条目，不留重复条目；源凭证一直保留。
+                    // 改名失败时回滚：先把可能已改成新名的引用改回旧名，再删刚建的新条目；源凭证一直保留。
+                    // 引用改不回去就保留新条目（两条都在），否则已改的引用会悬空。
                     // 只有同步失败才回滚：同步成功后删旧条目失败时引用已指向新名，再删新条目反而悬空。
-                    if (failure != null && createdNew && !syncDone) {
-                        runCatching { repository.getByName(newName)?.let { repository.delete(it) } }
+                    val needsRollback = failure != null && createdNew && !syncDone && oldName != null
+                    if (needsRollback) {
+                        rollbackPartialRename(
+                            revertReferences = {
+                                VaultReferenceSync.renameEverywhere(
+                                    settingsStore,
+                                    sshHostRepository,
+                                    telegramBotPreferences,
+                                    newName,
+                                    oldName,
+                                )
+                            },
+                            deleteNewEntry = { repository.getByName(newName)?.let { repository.delete(it) } },
+                        )
                     }
                     notice = if (failure == null) "✅ $newName" else noticeFailedTpl.format(failure)
                     entries = runCatching { repository.getAll() }.getOrDefault(entries)

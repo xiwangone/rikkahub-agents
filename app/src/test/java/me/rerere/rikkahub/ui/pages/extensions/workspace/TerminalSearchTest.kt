@@ -94,4 +94,19 @@ class TerminalSearchTest {
         assertEquals("YYYYYYYYYYYYYYYYYYYY", lines.first())
         assertEquals("ZZZZZZZZZZZZZZZZZZZZ", lines.last())
     }
+
+    /** 回归：软换行行不能被拼进下一行，否则折行以下的匹配行号整体偏小。 */
+    @Test
+    fun `soft wrapped rows keep one line per screen row`() {
+        val buffer = TerminalBuffer(10, 30, 5)
+        // 第 0 行写满并标记软换行（长输出折到第 1 行），匹配在第 3 行。
+        for (column in 0 until 10) buffer.blockSet(column, 0, 1, 1, 'L'.code, 0)
+        buffer.setLineWrap(0)
+        for (column in 0 until 4) buffer.blockSet(column, 1, 1, 1, 'W'.code, 0)
+        for ((column, ch) in "hit".withIndex()) buffer.blockSet(column, 3, 1, 1, ch.code, 0)
+
+        val text = readTerminalScreenText(buffer)
+        assertEquals(5, text.split("\n").size)
+        assertEquals(listOf(3), findMatchRows(text, "hit", buffer.activeTranscriptRows))
+    }
 }

@@ -57,6 +57,21 @@ class SettingProviderPageActionsTest {
     }
 
     @Test
+    fun `fresh model ids keep model content but replace every id`() {
+        val m1 = Model(id = Uuid.random(), modelId = "gpt-1", displayName = "GPT 1")
+        val m2 = Model(id = Uuid.random(), modelId = "gpt-2", displayName = "GPT 2")
+        val a = provider("A", listOf(m1, m2))
+        val copy = a.copyProvider(id = Uuid.random(), name = "A Copy").withFreshModelIds()
+        assertEquals(listOf("gpt-1", "gpt-2"), copy.models.map { it.modelId })
+        assertEquals(listOf("GPT 1", "GPT 2"), copy.models.map { it.displayName })
+        copy.models.zip(a.models).forEach { (new, old) -> assertNotEquals(old.id, new.id) }
+        assertEquals(2, copy.models.map { it.id }.toSet().size)
+        // 原提供商不受影响
+        assertEquals(listOf(m1, m2), a.models)
+        assertEquals("A Copy", copy.name)
+    }
+
+    @Test
     fun `duplicate name joins the original name and the suffix with a space`() {
         assertEquals("OpenAI Copy", duplicateProviderName("OpenAI", "Copy"))
     }

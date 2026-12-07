@@ -165,13 +165,21 @@ private fun pinProviderToTop(vm: SettingVM, target: ProviderSetting) {
     }
 }
 
-/** 长按弹窗的复制动作：新 id + 后缀名，插在原条目后一位。 */
+/**
+ * 给每个模型换新随机 id：复制提供商 / 从模板新建时用。
+ * 模型 id 全局按 id 查找（findProvider / 选择器 LazyColumn key），两个提供商共用同一批 id
+ * 会让选择器 key 冲突崩溃、选中的模型发到错误的提供商。
+ */
+internal fun ProviderSetting.withFreshModelIds(): ProviderSetting =
+    copyProvider(models = models.map { it.copy(id = Uuid.random()) })
+
+/** 长按弹窗的复制动作：新 id + 后缀名 + 模型新 id，插在原条目后一位。 */
 private fun duplicateProvider(vm: SettingVM, target: ProviderSetting, copySuffix: String) {
     val copy =
         target.copyProvider(
             id = Uuid.random(),
             name = duplicateProviderName(target.name, copySuffix),
-        )
+        ).withFreshModelIds()
     vm.updateSettings { current ->
         current.copy(providers = current.providers.withDuplicatedProvider(target, copy))
     }
@@ -244,10 +252,12 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
         }
     }
 
-    // 新建与导入走同一条路：清搜索词 → 记待滚 id → 插到列表最前
+    // 新建与导入走同一条路：清搜索词与启用过滤 → 记待滚 id → 插到列表最前
     // 本页只有「新建」与「导入」两个入口，统一走 addProvider
     fun addProvider(provider: ProviderSetting) {
         searchQuery = ""
+        // 订阅类等新项默认未启用：不关掉「只看已启用」会被过滤掉，待滚请求也一直挂着
+        showEnabledOnly = false
         pendingScrollId = provider.id.toString()
         vm.updateSettings { current ->
             current.copy(

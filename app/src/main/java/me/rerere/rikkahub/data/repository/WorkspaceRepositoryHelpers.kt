@@ -23,7 +23,9 @@ import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.SshWorkspaceDraft
 import me.rerere.rikkahub.data.model.SshInlineCredentials
+import me.rerere.rikkahub.data.model.effectiveInlineSecret
 import me.rerere.rikkahub.data.model.inlineSecretOrNull
+import me.rerere.rikkahub.data.model.isInlinePassphraseOnlyEdit
 import me.rerere.rikkahub.data.model.SshWorkspaceSettings
 import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.rikkahub.data.vault.CredentialPurpose
@@ -122,11 +124,18 @@ private suspend fun WorkspaceRepository.adoptBareCredentialNames(draft: SshWorks
 internal suspend fun WorkspaceRepository.probeSshImpl(id: String?, draft: SshWorkspaceDraft): SshProbeResult {
         val previous = id?.let { dao.getById(it)?.sshSettings() }
         val effective = adoptBareCredentialNames(draft)
+        val settings = effective.toSettings(previous)
+        // 一次性工作区凭据栏留空时回退到内存里已有的凭据（只改端口/目录也能测连）；
+        // 私钥留空只改口令时用内存私钥 + 新口令合成，见 effectiveInlineSecret。
+        val inlineSecret = effective.effectiveInlineSecret(
+            inline = settings.inlineCredential,
+            stored = id?.let(SshInlineCredentials::get),
+        )
         val config = withContext(Dispatchers.IO) {
             toConnectionConfig(
-                effective.toSettings(previous),
+                settings,
                 audit = false,
-                inlineSecret = effective.inlineSecretOrNull(),
+                inlineSecret = inlineSecret,
             )
         }
         // 设置为关闭时不跑探针（hostProbe 保持 null，不写缓存）；其余两档都走显式入口跑一次。
@@ -168,7 +177,15 @@ internal suspend fun WorkspaceRepository.saveSshImpl(id: String?, draft: SshWork
         require(draft.remoteDir.isNotBlank()) { "Remote directory is required" }
         val effective = adoptBareCredentialNames(draft)
         val settings = effective.toSettings(existing?.sshSettings())
-        val inlineSecret = effective.inlineSecretOrNull()
+        val inlineSecret = effective.effectiveInlineSecret(
+            inline = settings.inlineCredential,
+            stored = id?.let(SshInlineCredentials::get),
+        )
+        // 私钥留空只改口令却拿不到内存里的私钥：新口令无处安放，不能「保存成功」后静默丢掉
+        // （编辑页校验已拦，这里兜住其他入口）。
+        if (settings.inlineCredential && effective.isInlinePassphraseOnlyEdit() && inlineSecret == null) {
+            throw SshCredentialUnavailableException()
+        }
         // 保存前确认引用的凭证条目确实在库且能解密, 免得建好工作区才在首次连接时发现取不到
         verifyCredentials(settings)
         // 跳板机名写错或凭证不可用时也在这里拦下, 否则工作区建好也连不上
@@ -264,6 +281,9 @@ internal fun SshWorkspaceDraft.toSettings(previous: SshWorkspaceSettings?): SshW
             // inline 时口令仍可能是 `$$NAME` 引用（私钥明文 + 口令走库）：保留它，不当字面量落内存。
             // 前缀判定不做 trim，与 inlineSecretOrNull 同一口径（带前导空格的内容按字面量处理）。
             // 留空时不进这一支，走下面的 vaultRefInput 沿用上次的引用（空输入返回 keep()）。
+            // 私钥留空、只改口令（新口令与内存私钥合成后进内存）：不清掉上一次的 `$$` 口令引用。
+            // 连接时一次性模式下内存口令优先于引用（见 toConnectionConfig），新口令照样生效。
+            inline && isInlinePassphraseOnlyEdit() -> previous?.passphraseRef
             inline && passphraseRef.isNotEmpty() && !passphraseRef.startsWith(VAULT_REF_PREFIX) -> null
             authType == SshAuthType.PRIVATE_KEY -> vaultRefInput(passphraseRef) { previous?.passphraseRef }
             else -> null
@@ -390,7 +410,13 @@ internal suspend fun WorkspaceRepository.toConnectionConfig(
             authType = settings.authType,
             password = resolve(settings.passwordRef) ?: inlineSecret?.password,
             privateKey = (resolve(settings.privateKeyRef) ?: inlineSecret?.privateKey)?.ensureTrailingNewline(),
-            passphrase = resolve(settings.passphraseRef) ?: inlineSecret?.passphrase,
+            // 一次性模式下内存里的口令优先：私钥留空只改口令时库里的旧 `$$` 引用仍保留着，
+            // 引用优先会让新口令被静默忽略。内存口令为空时再按引用取（私钥明文 + 口令走库）。
+            passphrase = if (settings.inlineCredential) {
+                inlineSecret?.passphrase ?: resolve(settings.passphraseRef)
+            } else {
+                resolve(settings.passphraseRef) ?: inlineSecret?.passphrase
+            },
             remoteDir = settings.remoteDir,
             hostKey = settings.hostKey,
             platform = resolveSshPlatform(settings.host, settings.port, settings.platform),

@@ -370,12 +370,13 @@ object VaultReferenceSync {
         }
 
         // 7) SSH 工作区凭据引用（`workspaces.ssh_config` 里的 `$$NAME` 文本）
-        val workspaceRefChanges = runCatching {
+        // 只有“Koin 取不到仓库”按 0 处理；改引用本身的异常（含取消）照常抛出，
+        // 调用方据此保留新旧两条凭证，而不是把旧条目删掉让工作区引用悬空。
+        val workspaceRepository = runCatching {
             org.koin.core.context.GlobalContext.getOrNull()
                 ?.getOrNull<me.rerere.rikkahub.data.repository.WorkspaceRepository>()
-                ?.renameCredentialReferences(oldName, newName)
-                ?: 0
-        }.getOrDefault(0)
+        }.getOrNull()
+        val workspaceRefChanges = workspaceRepository?.renameCredentialReferences(oldName, newName) ?: 0
         changed += workspaceRefChanges
 
         return changed

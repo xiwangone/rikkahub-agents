@@ -130,6 +130,10 @@ class InteractionsApiTest {
         assertEquals("low", thinkingLevel("gemini-2.5-flash", ReasoningLevel.OFF))
         assertEquals("low", thinkingLevel("gemini-4-neon", ReasoningLevel.OFF))
         assertEquals("low", thinkingLevel("gemini-4-hydrogen", ReasoningLevel.OFF))
+        // minimal 不支持 Gemini 4 全系与 gemini-3.8-flash
+        assertEquals("low", thinkingLevel("gemini-4-carbon", ReasoningLevel.OFF))
+        assertEquals("low", thinkingLevel("gemini-4-argon", ReasoningLevel.OFF))
+        assertEquals("low", thinkingLevel("gemini-3.8-flash", ReasoningLevel.OFF))
         assertEquals("low", thinkingLevel("gemini-4-neon", ReasoningLevel.LOW))
         assertEquals("medium", thinkingLevel("gemini-4-neon", ReasoningLevel.MEDIUM))
         assertEquals("high", thinkingLevel("gemini-4-neon", ReasoningLevel.HIGH))

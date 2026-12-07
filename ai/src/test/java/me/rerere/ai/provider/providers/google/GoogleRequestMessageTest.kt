@@ -508,9 +508,9 @@ class GoogleRequestMessageTest {
     }
 
     @Test
-    fun `Gemini 4 neon and hydrogen send LOW instead of MINIMAL when reasoning is off`() {
-        // Both models reject `minimal`; their lowest thinking level is `low`.
-        for (modelId in listOf("gemini-4-neon", "gemini-4-hydrogen")) {
+    fun `Gemini 4 family and gemini-3_8-flash send LOW instead of MINIMAL when reasoning is off`() {
+        // Official thinking docs: `minimal` is not supported on Gemini 4 models or gemini-3.8-flash.
+        for (modelId in listOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash")) {
             val params = TextGenerationParams(
                 model = Model(
                     modelId = modelId,

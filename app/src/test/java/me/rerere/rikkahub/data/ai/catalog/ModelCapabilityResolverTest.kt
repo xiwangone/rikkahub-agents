@@ -87,7 +87,7 @@ class ModelCapabilityResolverTest {
         assertEquals(262144, lite.contextLength)
 
         val deepseek = ModelCapabilityResolver.resolve("deepseek-flash", overrides)
-        assertEquals(setOf(Modality.TEXT), deepseek.input)
+        assertEquals(setOf(Modality.TEXT, Modality.IMAGE), deepseek.input)
         assertEquals(CapabilitySource.BASELINE, deepseek.inputSource)
         assertEquals(setOf(ModelAbility.TOOL, ModelAbility.REASONING), deepseek.abilities)
         assertEquals(1048576, deepseek.contextLength)

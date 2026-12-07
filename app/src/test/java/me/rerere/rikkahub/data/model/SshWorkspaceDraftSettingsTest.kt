@@ -142,4 +142,24 @@ class SshWorkspaceDraftSettingsTest {
         assertTrue(settings.inlineCredential)
         assertEquals("\$\$MY_PP", settings.passphraseRef)
     }
+
+    @Test
+    fun `blank key with a new literal passphrase keeps inline mode and the saved passphrase ref`() {
+        // 私钥留空只改口令：新口令与内存私钥合成后进内存，库里原 $$ 口令引用不清掉
+        val settings = draft(SshAuthType.PRIVATE_KEY, passphrase = "newpp").toSettings(
+            previousInline(SshAuthType.PRIVATE_KEY, passphraseRef = "\$\$MY_PP"),
+        )
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.privateKeyRef)
+        assertEquals("\$\$MY_PP", settings.passphraseRef)
+    }
+
+    @Test
+    fun `blank key with a new literal passphrase and no saved ref stays without ref`() {
+        val settings = draft(SshAuthType.PRIVATE_KEY, passphrase = "newpp").toSettings(
+            previousInline(SshAuthType.PRIVATE_KEY),
+        )
+        assertTrue(settings.inlineCredential)
+        assertNull(settings.passphraseRef)
+    }
 }

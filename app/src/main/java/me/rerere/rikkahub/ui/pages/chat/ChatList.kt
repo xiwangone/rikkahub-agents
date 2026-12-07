@@ -252,6 +252,9 @@ private fun ChatListNormal(
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
+    // 手动压缩在后台跑时没有生成 Job（loading 为假），只有 processingStatus：加载行也要显示，
+    // 但不把 loading 本身置真——它还控制消息流式态、自动滚底和会话提示词按钮
+    val showLoadingRow = loading || processingStatus != null
     var isRecentScroll by remember { mutableStateOf(false) }
     val conversationUpdated by rememberUpdatedState(conversation)
     val onRegenerateUpdated by rememberUpdatedState(onRegenerate)
@@ -500,7 +503,7 @@ private fun ChatListNormal(
                             }
                         }
                     // 加载行放在最后一条消息的 item 里，置顶补的空白才会在它下面，而不是把它挤到输入框上面
-                    if (loading && index == lastMessageIndex) {
+                    if (showLoadingRow && index == lastMessageIndex) {
                         ChatLoadingIndicator(processingStatus = processingStatus)
                     }
                     }
@@ -518,7 +521,7 @@ private fun ChatListNormal(
                 }
 
                 // 还没有消息时没有地方放加载行，单独占一项
-                if (loading && conversation.messageNodes.isEmpty()) {
+                if (showLoadingRow && conversation.messageNodes.isEmpty()) {
                     item(LoadingIndicatorKey) {
                         ChatLoadingIndicator(processingStatus = processingStatus)
                     }

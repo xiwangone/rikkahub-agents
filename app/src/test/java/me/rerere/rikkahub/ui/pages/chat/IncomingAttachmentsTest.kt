@@ -77,6 +77,8 @@ class IncomingAttachmentsTest {
         )
         assertTrue(result.parts.isEmpty())
         assertEquals(listOf("f.bin"), result.unsupportedNames)
+        // 不支持的附件本地副本要交给调用方删除，不能留成孤儿文件
+        assertEquals(listOf("file:///f.bin"), result.unsupportedUrls)
     }
 
     @Test
@@ -126,6 +128,22 @@ class IncomingAttachmentsTest {
             result.parts,
         )
         assertEquals(listOf("f.bin"), result.unsupportedNames)
+        // 只有不支持的那份副本待删，已组装进部件的不能删
+        assertEquals(listOf("file:///f.bin"), result.unsupportedUrls)
+    }
+
+    @Test
+    fun `unsupported urls align with unsupported names`() {
+        val result = buildIncomingParts(
+            listOf(
+                attachment("file:///x.apk", "application/vnd.android.package-archive", "x.apk"),
+                attachment("file:///a.jpg", "image/jpeg", "a.jpg"),
+                attachment("file:///y.zip", "application/zip", "y.zip"),
+            )
+        )
+        assertEquals(listOf(UIMessagePart.Image(url = "file:///a.jpg")), result.parts)
+        assertEquals(listOf("x.apk", "y.zip"), result.unsupportedNames)
+        assertEquals(listOf("file:///x.apk", "file:///y.zip"), result.unsupportedUrls)
     }
 
     @Test
@@ -133,5 +151,6 @@ class IncomingAttachmentsTest {
         val result = buildIncomingParts(emptyList())
         assertTrue(result.parts.isEmpty())
         assertTrue(result.unsupportedNames.isEmpty())
+        assertTrue(result.unsupportedUrls.isEmpty())
     }
 }

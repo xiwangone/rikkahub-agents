@@ -127,13 +127,17 @@ internal fun supportsXHighThinking(modelId: String): Boolean {
 }
 
 /**
- * 关思考（OFF）时只能发最低一档：4.x 的 neon/hydrogen 不接受 `minimal`，最小档是 `low`
- *（与 [supportsXHighThinking] 同一批型号）；其余支持 thinkingLevel 的型号仍发 `minimal`。
+ * 关思考（OFF）时只能发最低一档：官方 Thinking 文档写明 `minimal`
+ * “Not supported on Gemini 4 models or gemini-3.8-flash”，这些型号最小档是 `low`
+ *（4 全系 carbon/argon/neon/hydrogen，加上 gemini-3.8-flash）；其余支持 thinkingLevel 的型号仍发 `minimal`。
+ * https://ai.google.dev/gemini-api/docs/thinking
  *
  * 返回小写；generateContent 侧发的是 proto 枚举名，调用方自行转大写。
  */
 internal fun minimalThinkingLevel(modelId: String): String =
-    if (supportsXHighThinking(modelId)) "low" else "minimal"
+    if (ModelRegistry.GEMINI_4.match(modelId) || GEMINI_3_8_FLASH_REGEX.containsMatchIn(modelId)) "low" else "minimal"
+
+private val GEMINI_3_8_FLASH_REGEX = Regex("gemini-3[.-]8-flash", RegexOption.IGNORE_CASE)
 
 class GoogleProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Google> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()

@@ -436,9 +436,9 @@ fun vaultCredentialBulkUpdateTool(
                                 lines += "❌ ${update.name} changed after the pre-check, please re-read and retry"
                                 continue
                             }
+                            var targetOccupied = false
                             if (update.targetName != update.name) {
-                                // 同值副本（上次部分同步留下的）可续做：insertNew 是 insert-only，
-                                // 目标已存在时不会覆盖；值不同才拦，避免占位的另一条凭证被当成目标。
+                                // 同值副本（上次部分同步留下的）可续做；值不同才拦，避免占位的另一条凭证被当成目标。
                                 val occupied = repository.getByName(update.targetName)
                                 if (occupied != null &&
                                     !resumableRenameTarget(current, occupied) { repository.decryptValue(it) }
@@ -448,18 +448,33 @@ fun vaultCredentialBulkUpdateTool(
                                     lines += "❌ ${update.name} → ${update.targetName}: $reason"
                                     continue
                                 }
+                                targetOccupied = occupied != null
                             }
                             if (update.targetName != update.name) {
-                                repository.insertNew(
-                                    name = update.targetName,
-                                    value = update.secretValue,
-                                    description = update.description,
-                                    group = update.group,
-                                    publicKey = update.publicKey,
-                                    type = update.type,
-                                    metaJson = update.metaJson,
-                                    createdAt = current.createdAt,
-                                )
+                                // 续做时目标行已存在：name 列没有唯一索引，insertNew 会再插一行同名记录，
+                                // 所以改用 save 更新那一行（同值副本，值相同，只刷新描述/分组/类型/元数据）。
+                                if (targetOccupied) {
+                                    repository.save(
+                                        name = update.targetName,
+                                        value = update.secretValue,
+                                        description = update.description,
+                                        group = update.group,
+                                        publicKey = update.publicKey,
+                                        type = update.type,
+                                        metaJson = update.metaJson,
+                                    )
+                                } else {
+                                    repository.insertNew(
+                                        name = update.targetName,
+                                        value = update.secretValue,
+                                        description = update.description,
+                                        group = update.group,
+                                        publicKey = update.publicKey,
+                                        type = update.type,
+                                        metaJson = update.metaJson,
+                                        createdAt = current.createdAt,
+                                    )
+                                }
                                 targetCreated = true
                                 // 同步失败时不删刚建的新条目：renameEverywhere 可能已改过一部分引用，
                                 // 删掉新条目会让这些引用悬空；两条都留着，由下面 catch 按“部分同步”上报。

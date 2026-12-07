@@ -102,6 +102,28 @@ class MediaGenerationProviderSettingTest {
     }
 
     @Test
+    fun downloadHeadersCustomAuthorizationOverridesBearerIgnoringCase() {
+        // 自定义头写成小写 authorization 时也要替换内置 Bearer，而不是发出两个 Authorization
+        val custom = listOf(MediaGenerationCustomHeader("authorization", "Bearer custom"))
+        val settings = listOf(
+            MediaGenerationProviderSetting.OpenAI(apiKey = "sk-test", customHeaders = custom) to
+                "https://api.openai.com/v1/videos/abc/content",
+            MediaGenerationProviderSetting.MiniMax(apiKey = "sk-test", customHeaders = custom) to
+                "https://api.minimaxi.com/v2/files/abc",
+            MediaGenerationProviderSetting.OpenRouter(apiKey = "sk-test", customHeaders = custom) to
+                "https://openrouter.ai/api/v1/videos/abc/content",
+        )
+
+        for ((setting, url) in settings) {
+            assertEquals(
+                setting.name,
+                mapOf("authorization" to "Bearer custom"),
+                setting.downloadHeaders(url),
+            )
+        }
+    }
+
+    @Test
     fun copyProviderReplacesModelsAndKeepsCredentials() {
         val setting = MediaGenerationProviderSetting.OpenAI(apiKey = "sk-test")
         val models = setting.models + MediaGenerationModel(modelId = "gpt-image-1", kind = MediaKind.IMAGE)

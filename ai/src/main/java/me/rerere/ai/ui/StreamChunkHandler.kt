@@ -395,6 +395,12 @@ fun List<UIMessage>.handleTextGenerationResult(
     }
 }
 
+/** 带 Claude thinking 签名或 redacted_thinking 加密数据的推理块（不可与相邻块合并）。 */
+private fun UIMessagePart.Reasoning.hasClaudeBlockMetadata(): Boolean {
+    val meta = metadataAs<ClaudeReasoningMetadata>() ?: return false
+    return meta.signature != null || meta.redactedData != null
+}
+
 private fun UIMessage.appendMessage(delta: UIMessage): UIMessage {
     var newParts = delta.parts.fold(parts) { acc, deltaPart ->
         when (deltaPart) {
@@ -420,15 +426,20 @@ private fun UIMessage.appendMessage(delta: UIMessage): UIMessage {
                     acc
                 } else {
                     val lastPart = acc.lastOrNull()
-                    if (lastPart is UIMessagePart.Reasoning &&
-                        lastPart.reasoningType == deltaPart.reasoningType
-                    ) {
+                    // Claude 的 thinking（带 signature）/ redacted_thinking（带 redactedData）
+                    // 是各自独立的块，必须原样回传；合并会让一侧的元数据被覆盖、回放时 400。
+                    val mergeableLast = (lastPart as? UIMessagePart.Reasoning)?.takeIf {
+                        it.reasoningType == deltaPart.reasoningType &&
+                            !it.hasClaudeBlockMetadata() &&
+                            !deltaPart.hasClaudeBlockMetadata()
+                    }
+                    if (mergeableLast != null) {
                         acc.dropLast(1) + UIMessagePart.Reasoning(
-                            reasoning = lastPart.reasoning + deltaPart.reasoning,
-                            createdAt = lastPart.createdAt,
+                            reasoning = mergeableLast.reasoning + deltaPart.reasoning,
+                            createdAt = mergeableLast.createdAt,
                             finishedAt = null,
-                            metadata = deltaPart.metadata ?: lastPart.metadata,
-                            reasoningType = lastPart.reasoningType,
+                            metadata = deltaPart.metadata ?: mergeableLast.metadata,
+                            reasoningType = mergeableLast.reasoningType,
                         )
                     } else {
                         acc + deltaPart

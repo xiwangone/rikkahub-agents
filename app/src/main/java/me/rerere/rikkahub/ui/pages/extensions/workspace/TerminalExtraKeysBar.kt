@@ -22,7 +22,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -143,6 +146,40 @@ internal val TERMINAL_KEYS_PAGES: List<List<List<TerminalExtraKeyDef>>> = listOf
 )
 
 /**
+ * 键栏内置键按粘滞修饰键改写后的序列（xterm 惯例，与 Termux KeyHandler 同口径）。
+ *
+ * 键栏的键是直接把固定序列写进会话的，不经过 TerminalView 的 KeyEvent 路径，
+ * TerminalView 读到的 SHIFT/CTRL/ALT 对它们不起作用，所以在这里自己拼：
+ * 修饰键参数 mod = 1 + shift + 2*alt + 4*ctrl（同 [terminalCustomKeySendText]），有修饰键时
+ * - 方向键/HOME/END（CSI <letter>）→ CSI 1;<mod><letter>，如 Shift+↑ = ESC[1;2A；
+ * - PgUp/PgDn/INS/DEL/F5–F12（CSI <n>~）→ CSI <n>;<mod>~；
+ * - F1–F4（SS3 <letter>）→ CSI 1;<mod><letter>（Termux/xterm 带修饰时改走 CSI）；
+ * - TAB：Shift → 反向制表 CSI Z，Alt → 前缀 ESC，Ctrl 不改。
+ * 其余键（ESC、⌃C/⌃D 等控制码、符号）原样发出，不受修饰键影响。
+ */
+internal fun terminalExtraKeyModifiedSequence(
+    sequence: String,
+    ctrl: Boolean,
+    alt: Boolean,
+    shift: Boolean,
+): String {
+    val mod = 1 + (if (shift) 1 else 0) + (if (alt) 2 else 0) + (if (ctrl) 4 else 0)
+    if (mod == 1) return sequence
+    if (sequence == "\t") {
+        val tab = if (shift) "\u001B[Z" else "\t"
+        return if (alt) "\u001B$tab" else tab
+    }
+    TERMINAL_CSI_LETTER_KEY.matchEntire(sequence)?.let { return "\u001B[1;$mod${it.groupValues[1]}" }
+    TERMINAL_CSI_TILDE_KEY.matchEntire(sequence)?.let { return "\u001B[${it.groupValues[1]};$mod~" }
+    TERMINAL_SS3_KEY.matchEntire(sequence)?.let { return "\u001B[1;$mod${it.groupValues[1]}" }
+    return sequence
+}
+
+private val TERMINAL_CSI_LETTER_KEY = Regex("\u001B\\[([ABCDHF])")
+private val TERMINAL_CSI_TILDE_KEY = Regex("\u001B\\[(\\d+)~")
+private val TERMINAL_SS3_KEY = Regex("\u001BO([PQRS])")
+
+/**
  * 页码步进的边界约定：左滑进下一页（forward=true）页码 +1，右滑回上一页页码 -1；
  * 到边界时夹取，不回绕。HorizontalPager 在手势层同样夹取；抽成纯函数是为单测
  * 覆盖边界，防后续换手势实现时丢边界。
@@ -171,6 +208,17 @@ internal fun terminalKeyLabelFontSize(label: String): TextUnit =
  */
 internal fun terminalKeyBarRestorePage(savedPage: Int, totalPages: Int): Int =
     savedPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+
+/** 页签 → 页码表的保存形式：按 [页签 id, 页码, 页签 id, 页码, …] 拍平成 Long 列表。 */
+private val TERMINAL_PAGE_BY_TAB_SAVER: Saver<SnapshotStateMap<Long, Int>, Any> =
+    listSaver(
+        save = { map -> map.flatMap { (tab, page) -> listOf(tab, page.toLong()) } },
+        restore = { flat ->
+            mutableStateMapOf<Long, Int>().apply {
+                flat.chunked(2).forEach { pair -> if (pair.size == 2) put(pair[0], pair[1].toInt()) }
+            }
+        },
+    )
 
 /**
  * 终端扩展键栏，工作区终端与 SSH 主机终端共用。
@@ -221,7 +269,9 @@ internal fun TerminalExtraKeysBar(
     // 页码按页签记：切页签时恢复该页签上次的页码；总页数回落（自定义键删光/隐藏）
     // 时存的页码可能越界，夹取到最后一页。没有页签记忆时（SSH 单会话）保持
     // 当前页，只在越界时拉回最后一页。
-    val pageByTab = remember { mutableStateMapOf<Long, Int>() }
+    // 用 rememberSaveable：进快捷命令/自定义键管理页再返回时 composition 会重建，
+    // 只用 remember 的话记录丢失，回来就被拉回第 1 页（pagerState 自己是能恢复的）。
+    val pageByTab = rememberSaveable(saver = TERMINAL_PAGE_BY_TAB_SAVER) { mutableStateMapOf<Long, Int>() }
     LaunchedEffect(tabId, totalPages) {
         val target = if (tabId == null) {
             pagerState.currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
@@ -275,7 +325,20 @@ internal fun TerminalExtraKeysBar(
                                         TerminalExtraKeyAction.CONTROL_TOGGLE -> onControlToggle()
                                         TerminalExtraKeyAction.ALT_TOGGLE -> onAltToggle()
                                         TerminalExtraKeyAction.SHIFT_TOGGLE -> onShiftToggle()
-                                        TerminalExtraKeyAction.TEXT -> onSendText(key.sequence)
+                                        // 内置键按粘滞修饰键改写（SHIFT+TAB、CTRL+↑ 等）；修饰键保持点亮，
+                                        // 与 CTRL/ALT 现有行为一致（再点一次才熄灭）。自定义键自带修饰组合，原样发。
+                                        TerminalExtraKeyAction.TEXT -> onSendText(
+                                            if (page < TERMINAL_KEYS_PAGE_COUNT) {
+                                                terminalExtraKeyModifiedSequence(
+                                                    key.sequence,
+                                                    ctrl = controlDown,
+                                                    alt = altDown,
+                                                    shift = shiftDown,
+                                                )
+                                            } else {
+                                                key.sequence
+                                            },
+                                        )
                                     }
                                 },
                                 modifier = Modifier.weight(1f),

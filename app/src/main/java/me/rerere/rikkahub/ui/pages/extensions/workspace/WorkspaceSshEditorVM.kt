@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.SshPlatform
+import me.rerere.rikkahub.data.model.SshInlineCredentials
 import me.rerere.rikkahub.data.model.SshWorkspaceDraft
+import me.rerere.rikkahub.data.model.isInlinePassphraseOnlyEdit
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.ssh.SshAuthType
@@ -200,8 +202,13 @@ class WorkspaceSshEditorVM(
             // 认证方式换了仍要重填，见 isInlineCredentialKept。
             SshAuthType.PASSWORD -> draft.passwordRef.isNotBlank() ||
                 isInlineCredentialKept(state.previousInlineCredential, state.previousAuthType, draft.authType)
+            // 私钥留空只改口令时，新口令要和内存里已有的私钥合成；内存里没有私钥（App 重启过）
+            // 就算缺失，要求重填私钥，免得保存显示成功、新口令却被丢掉。
             SshAuthType.PRIVATE_KEY -> draft.privateKeyRef.isNotBlank() ||
-                isInlineCredentialKept(state.previousInlineCredential, state.previousAuthType, draft.authType)
+                (
+                    isInlineCredentialKept(state.previousInlineCredential, state.previousAuthType, draft.authType) &&
+                        !isInlinePrivateKeyRequired(draft, id?.let(SshInlineCredentials::get)?.privateKey)
+                    )
             // NONE 不需要任何凭证材料（编辑页不提供该选项，此分支只为穷举）。
             SshAuthType.NONE -> true
         }
@@ -347,3 +354,10 @@ internal fun isInlineCredentialKept(
     previousAuthType: SshAuthType?,
     currentAuthType: SshAuthType,
 ): Boolean = previousInlineCredential && previousAuthType == currentAuthType
+
+/**
+ * 一次性私钥工作区私钥栏留空、只改口令时，是否必须重填私钥：
+ * 新口令要和内存里已有的私钥合成（见 effectiveInlineSecret），内存里没有私钥就合成不了。
+ */
+internal fun isInlinePrivateKeyRequired(draft: SshWorkspaceDraft, storedPrivateKey: String?): Boolean =
+    draft.isInlinePassphraseOnlyEdit() && storedPrivateKey.isNullOrEmpty()

@@ -309,6 +309,10 @@ class ChatVM(
             )
         }
         val mapped = buildIncomingParts(attachments)
+        // 类型不支持的附件已经复制进 upload 目录并登记，但不会被任何消息引用：立即删掉本地副本
+        if (mapped.unsupportedUrls.isNotEmpty()) {
+            filesManager.deleteChatFiles(mapped.unsupportedUrls.map { it.toUri() })
+        }
         val notice =
             if (failedNames.isNotEmpty() || mapped.unsupportedNames.isNotEmpty()) {
                 IncomingFilesNotice(failedNames = failedNames, unsupportedNames = mapped.unsupportedNames)
@@ -420,17 +424,42 @@ class ChatVM(
         viewModelScope.launch {
             // 新会话在发出第一条消息前还没落库（ChatService.getOrCreateSession 只建内存态），
             // 此时 getConversationById 返回 null —— 改取内存快照，否则这次切换会被静默丢弃
-            val conversationFull =
-                conversationRepo.getConversationById(conversationId)
-                    ?: chatService.getConversationFlow(conversationId).value
-            val updatedConversation = conversationFull.copy(chatModelId = modelId)
             // 当前会话走 ChatService（内存态一致），其它会话直接落库
             if (conversationId == _conversationId) {
-                chatService.saveConversation(_conversationId, updatedConversation)
+                saveCurrentConversationWith { it.copy(chatModelId = modelId) }
             } else {
-                conversationRepo.updateConversation(updatedConversation)
+                val conversationFull =
+                    conversationRepo.getConversationById(conversationId)
+                        ?: chatService.getConversationFlow(conversationId).value
+                conversationRepo.updateConversation(conversationFull.copy(chatModelId = modelId))
             }
         }
+    }
+
+    /**
+     * 改当前会话的元数据并落库：在内存态上改，再保存内存里的最新会话。
+     *
+     * 不能拿库副本改完再 saveConversation：生成中内存领先库（流式落盘有间隔），
+     * 用库副本覆盖内存会让 checkFilesDelete 把内存里还没落库的附件（如工具刚产出的图片）当成被删而物理删除。
+     * 内存为空（会话尚未从库加载，或新会话）时没有未落库附件，这时以库副本为底，
+     * 否则 saveConversation 的“空快照不覆盖非空库”保护会把这次修改拦掉。
+     *
+     * @return false 表示内存为空且库里也没有该会话（调用方按需放弃）
+     */
+    private suspend fun saveCurrentConversationWith(
+        requirePersisted: Boolean = false,
+        update: (Conversation) -> Conversation,
+    ): Boolean {
+        if (conversation.value.messageNodes.isEmpty()) {
+            val stored = conversationRepo.getConversationById(_conversationId)
+            if (stored == null && requirePersisted) return false
+            val base = stored ?: conversation.value
+            chatService.saveConversation(_conversationId, update(base))
+        } else {
+            chatService.updateConversationState(_conversationId, update)
+            chatService.saveConversation(_conversationId, conversation.value)
+        }
+        return true
     }
 
     // Update checker
@@ -593,6 +622,9 @@ class ChatVM(
         }
     }
 
+    // 正在进行的手动压缩；弹窗确认后即关闭，靠它拒绝重复发起
+    private var compressJob: Job? = null
+
     /**
      * 手动压缩上下文：后台进行，不等待结果。
      *
@@ -605,6 +637,9 @@ class ChatVM(
         targetTokens: Int,
         keepRecentMessages: Int,
     ) {
+        // 上一次压缩还在跑（聊天页显示“压缩中”加载行）：不再发起第二次，否则后一次必在
+        // requireConversationUnchanged 处失败
+        if (compressJob?.isActive == true) return
         if (conversationJob.value != null) {
             chatService.addError(
                 IllegalStateException(context.getString(R.string.chat_page_compress_blocked_generating)),
@@ -613,7 +648,7 @@ class ChatVM(
             )
             return
         }
-        viewModelScope.launch {
+        compressJob = viewModelScope.launch {
             chatService.compressConversation(
                 _conversationId,
                 conversation.value,
@@ -730,14 +765,21 @@ class ChatVM(
         targetAssistantId: Uuid,
     ) {
         viewModelScope.launch {
-            val conversationFull = conversationRepo.getConversationById(conversation.id) ?: return@launch
             // Folders are per-assistant groupings; after switching assistant the old folder is
             // not visible under the new one, so clear the assignment to avoid losing the chat.
-            val updatedConversation =
-                conversationFull.copy(
+            val move: (Conversation) -> Conversation = {
+                it.copy(
                     assistantId = targetAssistantId,
                     folderId = null,
                 )
+            }
+            // 非当前会话照旧读库副本；当前会话在内存态上改（见 saveCurrentConversationWith）
+            val conversationFull =
+                if (conversation.id == _conversationId) {
+                    null
+                } else {
+                    conversationRepo.getConversationById(conversation.id) ?: return@launch
+                }
             // Drop any "Allow for this chat" grants the user gave the previous assistant.
             // The grants apply to a tool surface the new assistant may use very differently
             // (different prompt, different tool list), and the user authorised them under
@@ -745,11 +787,12 @@ class ChatVM(
             // stay (they were granted globally) but ChatScope is reset.
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
                 .clearChat(conversation.id)
-            if (conversation.id == _conversationId) {
-                chatService.saveConversation(_conversationId, updatedConversation)
+            if (conversationFull == null) {
+                // 原逻辑：库里没有该会话就不移动；内存已有内容时则以内存为准
+                if (!saveCurrentConversationWith(requirePersisted = true, update = move)) return@launch
                 settingsStore.updateAssistant(targetAssistantId)
             } else {
-                conversationRepo.updateConversation(updatedConversation)
+                conversationRepo.updateConversation(move(conversationFull))
             }
         }
     }

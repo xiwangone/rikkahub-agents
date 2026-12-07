@@ -27,7 +27,10 @@ internal fun findTerminalMatches(session: TerminalSession, query: String): List<
 internal fun readTerminalScreenText(screen: TerminalBuffer): String {
     val transcriptRows = screen.activeTranscriptRows
     val screenRows = screen.activeRows - transcriptRows
-    return screen.getSelectedText(0, -transcriptRows, Int.MAX_VALUE - 1, screenRows, false)
+    // 必须调 6 参重载并显式传 joinBackLines = false：vendored TerminalBuffer 的 5 参重载
+    // 忽略 joinBackLines、固定按 true 转调，软换行行会被拼进下一行（中间不插 \n），
+    // 折行以下的行号整体偏小。5 参重载是 Termux 上游代码，不在那边改，免得影响其他调用方。
+    return screen.getSelectedText(0, -transcriptRows, Int.MAX_VALUE - 1, screenRows, false, false)
 }
 
 /**

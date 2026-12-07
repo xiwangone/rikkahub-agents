@@ -12,12 +12,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.workflow.model.TriggerSpec
 import me.rerere.rikkahub.workflow.model.WorkflowDefinition
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import me.rerere.rikkahub.data.log.AppLog
 
@@ -63,8 +65,11 @@ internal class TimeCronTriggerFamily(
         // Schedule added or changed
         for ((id, wf) in current) {
             val prev = previous[id]
-            if (prev == null ||
-                prev.trigger != wf.trigger ||
+            if (prev == null) {
+                // 冷启动首轮（或本进程内新加入）：lastSnapshot 只在内存里，prev 为空不代表定义变了。
+                // 同名任务仍在排队且定义指纹一致就跳过，否则 REPLACE 会把周期计时清零、推迟下一次触发。
+                if (!isAlreadyScheduled(wf)) scheduleWork(wf)
+            } else if (prev.trigger != wf.trigger ||
                 prev.updatedAtMs != wf.updatedAtMs ||
                 !prev.enabled
             ) {
@@ -79,6 +84,32 @@ internal class TimeCronTriggerFamily(
         lastSnapshot = emptyList()
         fireCallback = null
     }
+
+    /** 同名任务是否仍在排队/运行，且带着当前定义的指纹 tag。查询失败按“未排队”处理（照常重排）。 */
+    private suspend fun isAlreadyScheduled(wf: WorkflowDefinition): Boolean =
+        try {
+            val infos =
+                withContext(Dispatchers.IO) {
+                    WorkManager.getInstance(context).getWorkInfosForUniqueWork(workName(wf.id)).get()
+                }
+            alreadyScheduled(
+                pendingTags = infos.filter { !it.state.isFinished }.map { it.tags },
+                fingerprintTag = fingerprintTag(wf),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExecutionException) {
+            // WorkManager 内部查询失败：按未排队处理，照常重排。
+            AppLog.w(TAG, "time_cron: work info lookup failed for ${wf.id}", e)
+            false
+        } catch (e: InterruptedException) {
+            AppLog.w(TAG, "time_cron: work info lookup failed for ${wf.id}", e)
+            false
+        } catch (e: IllegalStateException) {
+            // WorkManager 未初始化，或查询 Future 已取消：按未排队处理。
+            AppLog.w(TAG, "time_cron: work info lookup failed for ${wf.id}", e)
+            false
+        }
 
     fun cancelWork(workflowId: String) {
         runCatching { WorkManager.getInstance(context).cancelUniqueWork(workName(workflowId)) }
@@ -102,6 +133,7 @@ internal class TimeCronTriggerFamily(
                     .setInitialDelay(delay, TimeUnit.MILLISECONDS)
                     .setInputData(workDataOf(KEY_WORKFLOW_ID to wf.id))
                     .setConstraints(Constraints.NONE)
+                    .addTag(fingerprintTag(wf))
                     .build()
             runCatching {
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -120,6 +152,7 @@ internal class TimeCronTriggerFamily(
             OneTimeWorkRequestBuilder<WorkflowTimeCronWorker>()
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS)
                 .setInputData(workDataOf(KEY_WORKFLOW_ID to wf.id))
+                .addTag(fingerprintTag(wf))
                 .build()
         runCatching {
             WorkManager.getInstance(context).enqueueUniqueWork(
@@ -188,6 +221,14 @@ internal class TimeCronTriggerFamily(
 
         fun workName(workflowId: String) = "wf_timecron_$workflowId"
 
+        /** 定义指纹（trigger + updatedAtMs），写进 WorkRequest 的 tag，冷启动时据此判断排队中的任务是否仍是当前定义。 */
+        fun fingerprintTag(wf: WorkflowDefinition): String =
+            "wf_timecron_fp:" + Integer.toHexString(wf.trigger.toString().hashCode()) + ":" + wf.updatedAtMs
+
+        /** [pendingTags]：同名任务中未结束（排队/运行/阻塞）的各条 tag 集合。 */
+        internal fun alreadyScheduled(pendingTags: List<Set<String>>, fingerprintTag: String): Boolean =
+            pendingTags.any { fingerprintTag in it }
+
         /**
          * Returns null for arbitrary cron (one-shot path) or the period in ms for the
          * supported subset. Daily HH:mm = 24h. @every Ns = N seconds. @hourly = 1h.
@@ -230,8 +271,11 @@ internal class TimeCronTriggerFamily(
             val now = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMs), zone)
             // 三段各自可返回 null（不支持 / 解析失败）→ 落到下一段，最后兜底。
             timeOfDayNextMs(spec, zone, now)?.let { return it }
+            // 共享解析器先算：@hourly/@daily/@midnight/@weekly 和 5 段 cron 都得到精确时刻（整点/零点/周日零点），
+            // 不再是“现在 + 一个周期”。@every 不走这里：解析器把它展开成对齐的 5 段式
+            // （如 @every 45m → */45，每小时 :00 和 :45），与按周期入队的语义不同，仍按 derivePeriodMs。
+            if (!isEveryAlias(spec.cron)) cronNextMs(spec.cron, now)?.let { return it }
             derivePeriodMs(spec)?.let { return nowMs + it }
-            cronNextMs(spec.cron, now)?.let { return it }
             // Fallback for unsupported cron — fire roughly hourly so the user gets
             // something useful even with an exotic schedule. Worker will re-evaluate.
             return nowMs + 60L * 60 * 1000
@@ -283,6 +327,8 @@ internal class TimeCronTriggerFamily(
                 ?.toInstant()
                 ?.toEpochMilli()
         }
+
+        private fun isEveryAlias(cron: String?): Boolean = cron?.trim()?.startsWith("@every") == true
 
         private fun isoDow(iso: Int): DayOfWeek =
             when (iso) {

@@ -64,6 +64,14 @@ internal fun effectiveTerminalQuickCommands(
 }
 
 /**
+ * 管理页「全局默认」套的显示与编辑起点：已设置过就用设置值；从未设置（null）时固定用
+ * POSIX 预设，不随当前连接的平台变——全局默认作用于所有工作区，在 Windows 工作区里
+ * 改一下就把 PowerShell 那套写成全局默认，会让所有没自定义过的 Linux 工作区换成 Windows 命令。
+ */
+internal fun globalTerminalQuickCommandsEditBase(globalDefault: List<TerminalQuickCommand>?): List<TerminalQuickCommand> =
+    globalDefault ?: TERMINAL_QUICK_COMMANDS_POSIX
+
+/**
  * 把仓库层决议出的平台字符串映射为 Windows 标志：WINDOWS → true，
  * LINUX → false，AUTO / 未知 → null（未判定，调用方给手动切换）。
  */
