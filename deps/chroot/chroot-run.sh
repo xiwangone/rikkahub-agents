@@ -19,6 +19,11 @@
 #   3. Non-destructive switching: rootfs (`<workspace>/linux`) and workspace files
 #      (`<workspace>/files`) are shared with proot without altering existing files or
 #      leaving `.chroot-*` state markers behind.
+#   4. Namespace identity is verified, not self-reported: `_CHROOT_IN_NS` 只是环境变量，
+#      上游一旦设过它，脚本会以为已在私有 ns 里而直接在宿主命名空间挂载；进入后按
+#      `/proc/self/ns/mnt` 与 `/proc/1/ns/mnt` 标识做事实校验，不匹配就拒挂。
+#   5. Exit-time unmount is ordered by mount depth and serial: 父子挂载点并行卸载会让
+#      父挂载点先走 EBUSY → `umount -l`，子挂载点被留在命名空间里。
 
 ROOTFS="$1"
 shift
@@ -31,6 +36,12 @@ case "$ROOTFS_CANON" in
     *) echo "ERR: rootfs dir outside workspace: $ROOTFS" >&2; exit 2 ;;
 esac
 [ "$(id -u)" = "0" ] || { echo "ERR: not root" >&2; exit 2; }
+# 挂载都做完了才发现没有 chroot 二进制，等于把一堆挂载建了再拆：先查一次。
+# 解析成绝对路径：run_in_chroot 的回退分支会把 PATH 临时换成 CHROOT_PATH 再调用，
+# 那套 PATH 里没有 /system/bin，`chroot` 会直接从宿主 PATH 里消失（Android 上 /
+# 没有 /usr、/sbin，只有 /system/bin）——必须先定死二进制位置再改 PATH。
+CHROOT_BIN=$(command -v chroot 2>/dev/null) || CHROOT_BIN=""
+[ -n "$CHROOT_BIN" ] || { echo "ERR: chroot binary not found (toybox chroot missing?)" >&2; exit 2; }
 
 CHROOT_PATH="/workspace/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 WORKDIR="${CHROOT_WORKDIR:-/workspace}"
@@ -42,6 +53,15 @@ HOST_SH="/system/bin/sh"
 # Enter an isolated mount namespace so all mounts self-destruct on process exit.
 # Toybox 0.8.9 `unshare` does not support `--propagation`, so we use `unshare -m`
 # followed by `mount --make-rprivate /` inside the new namespace.
+# _CHROOT_IN_NS 只是自报家门：Kotlin 侧把环境变量整个传给 su，上游一旦设过它，
+# 脚本就会以为已经在私有 ns 里，直接在宿主命名空间挂载（SIGKILL 还会漏卸载）。
+# 用 mount namespace 的标识做事实校验；readlink 不可用时按"无法判定"放行（与旧行为一致）。
+private_ns_established() {
+    cur=$(readlink /proc/self/ns/mnt 2>/dev/null) || return 0
+    init=$(readlink /proc/1/ns/mnt 2>/dev/null) || return 0
+    [ -n "$cur" ] && [ -n "$init" ] && [ "$cur" != "$init" ]
+}
+
 enter_private_ns() {
     if [ "${_CHROOT_IN_NS:-0}" != "1" ]; then
         # 无 unshare 时不得回退到宿主挂载命名空间挂载：挂载会漏进宿主，SIGKILL 还会漏卸载
@@ -51,6 +71,10 @@ enter_private_ns() {
         fi
         export _CHROOT_IN_NS=1
         exec unshare -m "$HOST_SH" "$0" "$ROOTFS" "$@"
+    fi
+    if ! private_ns_established; then
+        echo "ERR: _CHROOT_IN_NS=1 but mount namespace is still the init one; refusing to mount in host namespace" >&2
+        exit 1
     fi
     # toybox 0.8.9 的 mount 不支持传播位选项：--make-rprivate / --make-private 会报 bad /etc/fstab，
     # `-o remount,rprivate` 返回成功但 mountinfo 里的 master: 不变（静默无效）。
@@ -78,6 +102,25 @@ record_mount() {
 }
 
 do_unmount_quiet() {
+    # 先走登记表：它覆盖本会话建过的所有挂载点（proc/sys/dev/tmp/workspace/bind 都在里面），
+    # 且按路径深度逆序串行卸载。必须排在固定名单之前——固定名单里的 /mnt/shared 本身是
+    # bind 目标，用户再把共享目录挂到它下面时（/mnt/shared/a、/mnt/shared/a/b），
+    # 固定名单先卸父挂载点必然 EBUSY，再落到 umount -l 把父摘掉、子留在命名空间里。
+    # 固定名单保留为兜底：登记文件被 SIGKILL 打断后可能缺失。
+    if [ -f "$MOUNT_RECORD" ]; then
+        # 登记顺序是"父先子后"，逆序即"子先父后"；但旧实现把整张逆序表一次性丢进后台
+        # 并行跑，父子挂载点会同时收到 umount，"子先父后"这条保证名存实亡
+        # （父被 --make-rprivate 失败时的 lazy 规则先摘掉，子就留在命名空间里）。
+        # 改成按路径深度逆序、串行卸载：挂载点数量是个位数，几次 fork 的开销可忽略。
+        awk '{ n = split($0, a, "/"); print n "\t" $0 }' "$MOUNT_RECORD" 2>/dev/null \
+            | sort -rn | cut -f2 \
+            | while IFS= read -r m; do
+                case "$m" in
+                    "$ROOTFS"/*) umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true ;;
+                esac
+            done
+        rm -f "$MOUNT_RECORD" 2>/dev/null || true
+    fi
     # 按层级分批并行卸载：子挂载点必须先于父挂载点摘，同级可以并行。
     # ⚠ 以后新增挂载点必须放进对应层级的批次里（先子后父）：toybox 的 umount -l 对有
     #   子挂载的父挂载点仍会报 Invalid argument（dev / workspace 均如此）。
@@ -111,16 +154,6 @@ do_unmount_quiet() {
     # 按登记逆序卸载：覆盖固定名单之外的目标（用户配的共享目录、降级只读盖子）。
     # 登记顺序 = 挂载顺序（父先子后），逆序即子先父后；宿主 / 为 shared 时这些挂载
     # 已传播到宿主命名空间，命名空间销毁带不走，必须显式卸。
-    if [ -f "$MOUNT_RECORD" ]; then
-        awk '{ line[NR] = $0 } END { for (i = NR; i >= 1; i--) print line[i] }' "$MOUNT_RECORD" 2>/dev/null \
-            | while IFS= read -r m; do
-                case "$m" in
-                    "$ROOTFS"/*) ( umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true ) & ;;
-                esac
-            done
-        wait
-        rm -f "$MOUNT_RECORD" 2>/dev/null || true
-    fi
     # 兜底扫描：把本 rootfs 名下仍挂着的挂载点按深度逆序卸掉。
     # 覆盖登记与固定名单都管不到的两类：①旧版本遗留的 CHROOT_MOUNTS 目标
     #（它们从没有登记文件）②路径别名导致登记路径与实际挂载点写法不一致。
@@ -493,21 +526,25 @@ do_fixes() {
 
 run_in_chroot() {
     if [ -x "$ROOTFS/usr/bin/env" ]; then
-        chroot "$ROOTFS" /usr/bin/env -i \
+        "$CHROOT_BIN" "$ROOTFS" /usr/bin/env -i \
             HOME=/root \
             TERM="${TERM:-xterm-256color}" \
             PATH="$CHROOT_PATH" \
             "$@"
     else
+        # 注意这里的前缀赋值只影响被执行的 chroot 进程环境；chroot 本身用上面解析好的绝对路径，
+        # 不能写成裸命令（否则命令查找会用这条没有 /system/bin 的 PATH）。
         PATH="$CHROOT_PATH" HOME=/root TERM="${TERM:-xterm-256color}" \
-            chroot "$ROOTFS" "$@"
+            "$CHROOT_BIN" "$ROOTFS" "$@"
     fi
 }
 
 case "$1" in
     prepare)
         enter_private_ns prepare
-        trap 'do_unmount_quiet' EXIT INT TERM
+        trap 'do_unmount_quiet' EXIT
+        trap 'do_unmount_quiet; exit 130' INT
+        trap 'do_unmount_quiet; exit 143' TERM
         do_fixes || exit 1
         do_mounts || exit 1
         echo "ready: $ROOTFS"
@@ -549,7 +586,13 @@ case "$1" in
         ;;
     shell)
         enter_private_ns shell
-        trap 'do_unmount_quiet' EXIT INT TERM
+        # 交互期绝不能把 INT 挂到"卸挂载"上：终端里的 Ctrl-C 是发给前台进程组的，
+        # 宿主脚本会一起收到，旧写法会边跑 shell 边把 /workspace 卸掉，之后所有写入
+        # 静默落进 rootfs 数据分区。这里让宿主脚本忽略 INT（由 chroot 内的 bash 处理），
+        # TERM 仍然保留"清完即退"。
+        trap 'do_unmount_quiet' EXIT
+        trap '' INT
+        trap 'do_unmount_quiet; exit 143' TERM
         do_fixes || exit 1
         do_mounts || exit 1
         if [ -x "$ROOTFS/bin/bash" ]; then
@@ -563,8 +606,11 @@ case "$1" in
         ;;
     exec)
         shift
+        [ $# -gt 0 ] || { echo "ERR: exec needs a command" >&2; exit 2; }
         enter_private_ns exec "$@"
-        trap 'do_unmount_quiet' EXIT INT TERM
+        trap 'do_unmount_quiet' EXIT
+        trap 'do_unmount_quiet; exit 130' INT
+        trap 'do_unmount_quiet; exit 143' TERM
         do_fixes || exit 1
         do_mounts || exit 1
         purge_stale_exec_files

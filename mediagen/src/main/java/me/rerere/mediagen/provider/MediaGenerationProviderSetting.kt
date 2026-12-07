@@ -71,7 +71,9 @@ sealed class MediaGenerationProviderSetting {
         override val apiKey: String = "",
         override val baseUrl: String = "https://api.openai.com/v1",
 
-        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),
+
+        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "gpt-image-2", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "sora-2", kind = MediaKind.VIDEO),
             MediaGenerationModel(modelId = "sora-2-pro", kind = MediaKind.VIDEO),
@@ -116,7 +118,9 @@ sealed class MediaGenerationProviderSetting {
         val workspaceId: String = "",
         override val baseUrl: String = "https://$WORKSPACE_PLACEHOLDER.cn-beijing.maas.aliyuncs.com/api/v1",
 
-        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),
+
+        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "wan2.7-image-pro", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "wan3.0-video", kind = MediaKind.VIDEO),
         ),
@@ -156,7 +160,9 @@ sealed class MediaGenerationProviderSetting {
         override val apiKey: String = "",
         override val baseUrl: String = "https://api.apimart.ai/v1",
 
-        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),
+
+        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "gpt-image-2.6-flare", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "gpt-image-2.6-sunburst", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "MiniMax-H3", kind = MediaKind.VIDEO),
@@ -192,7 +198,9 @@ sealed class MediaGenerationProviderSetting {
         override val apiKey: String = "",
         override val baseUrl: String = "https://ark.cn-beijing.volces.com/api/v3",
 
-        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),
+
+        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "doubao-seedream-5-0-pro-260628", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "doubao-seedance-2-0-260128", kind = MediaKind.VIDEO),
         ),
@@ -227,7 +235,9 @@ sealed class MediaGenerationProviderSetting {
         override val apiKey: String = "",
         override val baseUrl: String = "https://api.minimaxi.com/v2",
 
-        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),
+
+        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "MiniMax-H3", kind = MediaKind.VIDEO),
         ),
     ) : MediaGenerationProviderSetting() {
@@ -265,7 +275,9 @@ sealed class MediaGenerationProviderSetting {
         override val apiKey: String = "",
         override val baseUrl: String = "https://openrouter.ai/api/v1",
 
-        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),        override val models: List<MediaGenerationModel> = listOf(
+        override val customHeaders: List<MediaGenerationCustomHeader> = emptyList(),
+
+        override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "openai/gpt-image-2", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "google/veo-3.1", kind = MediaKind.VIDEO),
         ),
