@@ -804,6 +804,11 @@
   <string name="setting_display_page_chat_scroll_mode_desc">메시지를 상단에 유지하거나 답변과 함께 스크롤합니다</string>
   <string name="setting_display_page_chat_scroll_mode_pin">내 메시지 고정</string>
   <string name="setting_display_page_chat_scroll_mode_follow">응답 따라가기</string>
+  <string name="setting_display_page_chain_of_thought_style_title">사고 과정 스타일</string>
+  <string name="setting_display_page_chain_of_thought_style_card">카드</string>
+  <string name="setting_display_page_chain_of_thought_style_text">텍스트</string>
+  <string name="chain_of_thought_summary_tools">도구 %1$d개 사용</string>
+  <string name="chain_of_thought_summary_steps">%1$d단계</string>
   <string name="setting_display_page_enable_blur_effect_desc">채팅 입력창에 블러 효과 활성화</string>
   <string name="setting_display_page_enable_blur_effect_title">흐림 효과 활성화</string>
   <string name="setting_display_page_enable_latex_rendering_desc">LaTeX 구문을 사용해 수식과 공식을 렌더링합니다</string>

@@ -78,6 +78,7 @@ import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.costguards.TokenBudgetTracker
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
@@ -393,14 +394,38 @@ private fun MessagePartsBlock(
                                         (it.tool.toolName == "ask_user" && !it.tool.isExecuted)
                                 )
                         }
+                    // 文本样式默认整组收成一行摘要，只露出等待审批的步骤（与上面 forceExpanded 用同一判定）
+                    val firstPendingIndex =
+                        block.steps.indexOfFirst {
+                            it is ThinkingStep.ToolStep &&
+                                (
+                                    it.tool.approvalState is ToolApprovalState.Pending ||
+                                        (it.tool.toolName == "ask_user" && !it.tool.isExecuted)
+                                )
+                        }
+                    val pendingStepCount = if (firstPendingIndex == -1) 0 else block.steps.size - firstPendingIndex
+                    val chainOfThoughtStyle = settings.displaySetting.chainOfThoughtStyle
+                    // 只有一个步骤时摘要和步骤本身说的是同一件事，直接显示步骤，省得点两次
+                    val isSingleStep = block.steps.size == 1
+                    val collapsedVisibleCount = when (chainOfThoughtStyle) {
+                        ChainOfThoughtStyle.CARD -> 2
+                        ChainOfThoughtStyle.TEXT -> if (isSingleStep) 1 else pendingStepCount
+                    }
                     key(block.startIndex) {
                         ChainOfThought(
                             modifier = Modifier.animateContentSize(),
                             steps = block.steps,
+                            collapsedVisibleCount = collapsedVisibleCount,
                             collapsedAdaptiveWidth = isReasoningOnlyBlock,
                             forceExpanded = mustRemainVisible,
                             isRunning = loading,
                             stepKey = ::timelineStepComposeKey,
+                            style = chainOfThoughtStyle,
+                            collapsedSummary = if (isSingleStep) {
+                                null
+                            } else {
+                                { ThinkingStepsSummary(steps = block.steps, loading = loading) }
+                            },
                             cardColors =
                                 CardDefaults.cardColors(
                                     containerColor =

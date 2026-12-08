@@ -861,6 +861,11 @@
   <string name="setting_display_page_chat_scroll_mode_desc">أبقِ رسالتك في الأعلى، أو تابع الرد بالتمرير</string>
   <string name="setting_display_page_chat_scroll_mode_pin">تثبيت رسالتي</string>
   <string name="setting_display_page_chat_scroll_mode_follow">متابعة الرد</string>
+  <string name="setting_display_page_chain_of_thought_style_title">نمط سلسلة التفكير</string>
+  <string name="setting_display_page_chain_of_thought_style_card">بطاقة</string>
+  <string name="setting_display_page_chain_of_thought_style_text">نص</string>
+  <string name="chain_of_thought_summary_tools">تم استخدام %1$d أدوات</string>
+  <string name="chain_of_thought_summary_steps">%1$d خطوات</string>
   <string name="setting_display_page_enable_blur_effect_desc">تمكين تأثير الضبابية على شريط إدخال الدردشة</string>
   <string name="setting_display_page_enable_blur_effect_title">تمكين تأثير الضبابية</string>
   <string name="setting_display_page_enable_latex_rendering_desc">عرض التعبيرات والصيغ الرياضية باستخدام صيغة LaTeX</string>

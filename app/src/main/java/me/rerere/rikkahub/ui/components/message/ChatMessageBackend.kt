@@ -31,6 +31,9 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
+import me.rerere.rikkahub.ui.components.ui.stepIconTint
+import me.rerere.rikkahub.ui.components.ui.stepLabelColor
+import me.rerere.rikkahub.ui.components.ui.stepLabelTextStyle
 import me.rerere.rikkahub.ui.modifier.shimmer
 
 /**
@@ -247,6 +250,7 @@ internal fun ChainOfThoughtScope.ChatMessageServerToolStep(
     loading: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val failed = tool.status == ServerToolStatus.FAILED
     val statusText =
         when (tool.status) {
             ServerToolStatus.IN_PROGRESS ->
@@ -274,14 +278,14 @@ internal fun ChainOfThoughtScope.ChatMessageServerToolStep(
                 imageVector = HugeIcons.File02,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.secondary,
+                tint = stepIconTint(cardTint = MaterialTheme.colorScheme.secondary, failed = failed),
             )
         },
         label = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
+                style = stepLabelTextStyle,
+                color = stepLabelColor(failed),
                 modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -291,7 +295,7 @@ internal fun ChainOfThoughtScope.ChatMessageServerToolStep(
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary,
+                color = stepLabelColor(failed),
                 modifier = Modifier.shimmer(isLoading = loading),
             )
         },

@@ -496,6 +496,18 @@ data class TerminalFontEntry(
     val relativePath: String = "",
 )
 
+/** 思考链的展示样式：卡片包裹时间线，或无容器文本平铺。 */
+@Serializable
+enum class ChainOfThoughtStyle {
+    /** 卡片包裹，步骤之间用时间线串起来 */
+    @SerialName("card")
+    CARD,
+
+    /** 无容器，步骤以图标 + 文字平铺在消息流里 */
+    @SerialName("text")
+    TEXT,
+}
+
 @Serializable
 data class DisplaySetting(
     val userAvatar: Avatar = Avatar.Dummy,
@@ -511,6 +523,7 @@ data class DisplaySetting(
     val showTokenUsage: Boolean = true,
     val showThinkingContent: Boolean = true,
     val autoCloseThinking: Boolean = true,
+    val chainOfThoughtStyle: ChainOfThoughtStyle = ChainOfThoughtStyle.CARD,
     val showUpdates: Boolean = true,
     /** Keep the conversation drawer ordered by its original creation time instead of recent activity. */
     val sortConversationsByCreatedAt: Boolean = false,
