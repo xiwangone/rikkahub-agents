@@ -7,7 +7,11 @@ plugins {
 
 android {
     namespace = "me.rerere.locallm"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     defaultConfig {
         minSdk = 26
         // Single source of truth for the runtime's SDK version. LocalRuntimePreferences

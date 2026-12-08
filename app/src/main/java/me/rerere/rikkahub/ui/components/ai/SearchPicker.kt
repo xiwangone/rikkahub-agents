@@ -463,7 +463,7 @@ private fun SearchPicker(
                             else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                         },
                     colors =
-                        ToggleButtonDefaults.toggleButtonColors(
+                        ToggleButtonDefaults.colors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         ),
                     contentPadding = PaddingValues(horizontal = 8.dp),

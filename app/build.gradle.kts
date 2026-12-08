@@ -26,7 +26,11 @@ val abiSelection: List<String> =
 
 android {
     namespace = "me.rerere.rikkahub"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "excp.rikkahub.agents"

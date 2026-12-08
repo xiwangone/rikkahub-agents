@@ -68,10 +68,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
+import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.blurEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
-import dev.chrisbanes.haze.hazeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -194,7 +194,7 @@ fun ChatInput(
         if (appDarkMode) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface
     val inputHazeStyle =
         HazeMaterials.thin(containerColor = hazeTintColor)
-            .copy(backgroundColor = appHazeBackground)
+            .then { backgroundColor(appHazeBackground) }
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -275,13 +275,10 @@ fun ChatInput(
                         .clip(containerShape)
                         .then(
                             if (settings.displaySetting.enableBlurEffect) {
-                                Modifier.hazeEffect(
-                                    state = hazeState,
-                                ) {
-                                    blurEffect {
-                                        style = inputHazeStyle
-                                    }
-                                }
+                                Modifier.hazeBlur(
+                                    input = HazeInput.Sources(hazeState),
+                                    style = inputHazeStyle,
+                                )
                             } else {
                                 Modifier
                             },

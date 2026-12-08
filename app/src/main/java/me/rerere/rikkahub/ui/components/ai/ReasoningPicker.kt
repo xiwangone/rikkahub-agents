@@ -164,27 +164,16 @@ fun ReasoningPicker(
 ) {
     val currentIndex = levels.indexOf(reasoningLevel).coerceAtLeast(0)
     // 滑块状态由本组件自持（Slider(state=...)），不用值驱动重载。值驱动的
-    // Slider 里点按（onPress）只改内部值、不调 onValueChange：点按后外部的
-    // 本地值还是旧档，onValueChangeFinished 读到旧档就判成回声、提交读空，
-    // 点按选档直接没反应（1.5.0-alpha26 的 SliderState 字节码：onValueChange
-    // 只在 dispatchRawDeltaInternal 里调，onPress 只写内部 valueState）。
-    // 自持 state 后，点按与拖动改的是同一个 state，onValueChangeFinished
-    // 读 state.value 就是落稳后的最终档。拖动中只更新本地值、不向外提交；
-    // 松手后 onValueChangeFinished 提交一次落稳后的最终档，一次手势最多触发
-    // 一次父级更新（助手配置 + DataStore 落库 + 聊天页重组），不再每跨一档
-    // 就提交一次：既省了拖动中的反复重组（卡顿），也去掉了旧实现里拖动中
-    // 按整数刻度提交那路的旧值闭包——那路 effect 以旧 SliderState 为 key、
-    // 从不重启，闭包里的 reasoningLevel 是组合时的旧值，回程拖动会被误判
-    // 成回声吞掉提交，松手后再被外部回写拉回原档。
+    // 自持 SliderState：点按与拖动都经 Slider 的 onValueChange 写回同一个
+    // state，onValueChangeFinished 读 state.value 就是落稳后的最终档。拖动
+    // 中只更新本地值、不向外提交；松手后 onValueChangeFinished 提交一次
+    // 落稳后的最终档，一次手势最多触发一次父级更新（助手配置 + DataStore
+    // 落库 + 聊天页重组），不再每跨一档就提交一次。
     val sliderState = remember {
-        // 位置参数（顺序：初值、steps、onValueChangeFinished、valueRange）：
-        // 构造器首参数名不是 initialValue，用位置参数最稳。
-        // onValueChangeFinished 不在这里传，下面每次组合重设，保证闭包最新。
         SliderState(
-            currentIndex.toFloat(),
-            levelCount - 2,
-            null,
-            0f..(levelCount - 1).toFloat(),
+            value = currentIndex.toFloat(),
+            steps = levelCount - 2,
+            trackRange = 0f..(levelCount - 1).toFloat(),
         )
     }
     val interactionSource = remember { MutableInteractionSource() }
@@ -245,19 +234,6 @@ fun ReasoningPicker(
             .collect { hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentTick) }
     }
 
-    // 松手提交：每次组合都重设 onValueChangeFinished，保证闭包里的外部档位
-    // 是最新的（remember 里的初始回调会捕获旧档位）。它在手势结束、落位动画
-    // 完成后才回调，读 state.value 就是落稳后的最终档，不是松手瞬间的中间值。
-    // 点按同样走这里（点按改 state.value，与拖动同一路），一次手势只提交一次。
-    sliderState.onValueChangeFinished = {
-        levelToSubmit(sliderState.value.roundToInt(), latestReasoningLevel)
-            ?.let { level ->
-                submittedFromIndex = levels.indexOf(latestReasoningLevel)
-                submittedIndex = levels.indexOf(level)
-                onUpdateReasoningLevel(level)
-            }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState =
@@ -305,6 +281,18 @@ fun ReasoningPicker(
 
             Slider(
                 state = sliderState,
+                onValueChange = { sliderState.value = it },
+                // 松手提交：每次组合都传最新的回调（闭包里的外部档位最新）。
+                // 它在手势结束、落位动画完成后才回调，读 state.value 就是落稳
+                // 后的最终档，不是松手瞬间的中间值。点按同样走这里，一次手势只提交一次。
+                onValueChangeFinished = {
+                    levelToSubmit(sliderState.value.roundToInt(), latestReasoningLevel)
+                        ?.let { level ->
+                            submittedFromIndex = levels.indexOf(latestReasoningLevel)
+                            submittedIndex = levels.indexOf(level)
+                            onUpdateReasoningLevel(level)
+                        }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 interactionSource = interactionSource,
                 thumb = {

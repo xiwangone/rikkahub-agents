@@ -44,7 +44,6 @@ internal interface PagerTab {
 }
 
 // 分页切换：可横向滚动的切换按钮，选中项带图标；tabs 的顺序要和 pager 的页一一对应
-// 版本差异：本地 material3 1.5.0-alpha26 无 ToggleButtonDefaults.colors()（alpha29 起改名），改用 toggleButtonColors()
 @Composable
 internal fun PagerTabs(
     pagerState: PagerState,
@@ -80,7 +79,7 @@ internal fun PagerTabs(
                 modifier = Modifier
                     .bringIntoViewRequester(requesters[index])
                     .semantics { role = Role.Tab },
-                colors = ToggleButtonDefaults.toggleButtonColors(
+                colors = ToggleButtonDefaults.colors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ),
             ) {
