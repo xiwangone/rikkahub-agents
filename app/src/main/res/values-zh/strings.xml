@@ -444,7 +444,9 @@
   <string name="chat_message_tool_create_memory">创建了记忆</string>
   <string name="chat_message_tool_delete_memory">删除了记忆</string>
   <string name="chat_message_tool_denied">已拒绝</string>
-  <string name="chat_tool_interrupted_before_execution_detail">本轮在此工具运行前已中断；该工具并未执行。请勿假定其副作用已经发生。</string>
+  <string name="chat_tool_interrupted_before_approval_detail">本轮在此工具运行前已中断；本次调用未执行（未及审批）。</string>
+  <string name="chat_tool_interrupted_before_execution_detail">本轮在此工具运行前已中断；本次调用未执行。如该工具关联后台任务，后台任务不受本次中断影响，请核实其状态。</string>
+  <string name="chat_tool_interrupted_mid_execution_detail">执行中被打断，结果可能不完整，请核实实际状态。</string>
   <string name="chat_message_tool_hardline_blocked">已被 Hardline 安全规则拦截：%1$s。代理在任何情况下都不能执行此命令。如确有需要，请在代理之外的终端中自行运行。</string>
   <string name="chat_message_tool_hardline_reason_workspace_root_delete">删除工作区或技能根目录</string>
   <string name="chat_message_tool_hardline_reason_root_filesystem_delete">递归删除根文件系统</string>
@@ -4162,6 +4164,7 @@
   <string name="vault_credential_name_taken">已存在名为 %1$s 的凭据。未覆盖任何内容——请换一个名字，或先删除原条目。</string>
   <string name="vault_rename_target_type_conflict">目标名已被另一类凭据占用（%1$s / %2$s）。请先把两条的类型改为一致，或换一个名字；本次未做任何修改。</string>
   <string name="tool_status_needs_approval">待审批</string>
+  <string name="tool_status_cut_off">已打断</string>
   <string name="tool_status_interrupted">已中断</string>
   <string name="tool_ui_skill_title">技能：%1$s</string>
   <string name="tool_ui_skill_path_title">技能：%1$s · %2$s</string>

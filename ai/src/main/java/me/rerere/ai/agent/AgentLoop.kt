@@ -342,6 +342,15 @@ internal class AgentLoop(
                     recovery = ToolErrorEnvelope.RECOVERY_ABORT,
                 )
 
+            // 已中断的工具是终态（合成结果已补，不应再执行）：到这里说明它还没结果，
+            // 只回一个中断信封，绝不重跑——重跑可能重复副作用。
+            is ToolApprovalState.Interrupted -> errorOutput(
+                error = "interrupted",
+                message = state.reason.ifBlank { "Tool execution was interrupted before it completed." },
+                code = ToolErrorEnvelope.REQUEST_CANCELLED,
+                recovery = ToolErrorEnvelope.RECOVERY_ABORT,
+            )
+
             is ToolApprovalState.Answered -> listOf(UIMessagePart.Text(state.answer))
             ToolApprovalState.Auto, is ToolApprovalState.Approved -> guardedRun(tool)
             ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.perf.resolveRenderProfileLogged
 import android.content.Context
@@ -187,7 +188,9 @@ internal data class LoopGuardDecision(
 )
 
 /**
- * 「执行已开始但结果未返回」的中断尝试所用的确定性 Denied 理由。
+ * 「执行已开始但结果未返回」的中断尝试所用的确定性理由（模型侧信封文案）。
+ * 界面侧另用 `chat_tool_interrupted_mid_execution_detail`（「已打断」文案），
+ * 两者分工：信封给模型讲清"状态未知、先核实"，审批态理由给用户看。
  *
  * 与 [UIMessagePart.Tool.isInterruptedAttempt] 配套：executionStartedAt 有值、output 仍空
  * —— 副作用**可能已发生**（进程在执行中途被杀）。刻意不断言「未执行」：必须告知「状态未知、
@@ -439,13 +442,17 @@ class GenerationLoop(
         // execution but never produced output (process killed mid-execute). Without this
         // pass, the loop below would treat them as "Approved, ready to run" and execute
         // them AGAIN on replay — could double-charge a remote, duplicate a message send,
-        // re-overwrite a file. Flip them to Denied so the model sees a deterministic
+        // re-overwrite a file. Flip them to Interrupted so the model sees a deterministic
         // envelope and decides whether to retry deliberately.
         val requestMessages: List<UIMessage> = messages.map { msg ->
             val newParts = msg.parts.map { part ->
                 if (part is UIMessagePart.Tool && part.isInterruptedAttempt) {
-                    AppLog.w(TAG, "replay: ${part.toolName} (${part.toolCallId}) had executionStartedAt set with empty output → Denied(interrupted_unknown_outcome)")
-                    part.copy(approvalState = ToolApprovalState.Denied(INTERRUPTED_UNKNOWN_OUTCOME_REASON))
+                    AppLog.w(TAG, "replay: ${part.toolName} (${part.toolCallId}) had executionStartedAt set with empty output → Interrupted(interrupted_unknown_outcome)")
+                    part.copy(
+                        approvalState = ToolApprovalState.Interrupted(
+                            context.getString(R.string.chat_tool_interrupted_mid_execution_detail),
+                        ),
+                    )
                 } else part
             }
             if (newParts == msg.parts) msg else msg.copy(parts = newParts)
@@ -718,6 +725,7 @@ internal fun appendApprovalProvenance(
             is ToolApprovalState.Approved -> "[approval: approved-by-user]"
             ToolApprovalState.Pending -> "[approval: pending]"
             is ToolApprovalState.Denied -> "[approval: denied-by-user]"
+            is ToolApprovalState.Interrupted -> "[approval: interrupted]"
             is ToolApprovalState.Answered -> "[approval: answered-by-user]"
         }
     // 追加到最后一个文本块，避免多段文本时中间插入打断阅读

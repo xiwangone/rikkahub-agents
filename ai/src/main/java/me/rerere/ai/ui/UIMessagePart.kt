@@ -31,6 +31,17 @@ sealed class ToolApprovalState {
     @SerialName("denied")
     data class Denied(val reason: String = "") : ToolApprovalState()
 
+    /**
+     * 轮次中断后定案的未执行工具：既不是用户拒绝（[Denied]），也不是等待审批
+     * （[Pending]）。[reason] 只断言「本次调用没执行」，不对副作用下断言——
+     * 关联后台任务的调用被打断时，后台任务本身可能已生效，须由模型核实状态。
+     * 是否「执行中被打断」由 [UIMessagePart.Tool.executionStartedAt] 区分，
+     * UI 据此显示「已中断」（从未开始）或「已打断」（已开始未完成）。
+     */
+    @Serializable
+    @SerialName("interrupted")
+    data class Interrupted(val reason: String = "") : ToolApprovalState()
+
     @Serializable
     @SerialName("answered")
     data class Answered(val answer: String) : ToolApprovalState()
@@ -50,6 +61,7 @@ fun ToolApprovalState.canResumeToolExecution(): Boolean {
         is ToolApprovalState.Approved -> true
         is ToolApprovalState.Denied -> true
         is ToolApprovalState.Answered -> true
+        is ToolApprovalState.Interrupted -> false
         ToolApprovalState.Auto,
         ToolApprovalState.Pending,
             -> false

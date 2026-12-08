@@ -14,10 +14,10 @@ import org.junit.Test
  * - `Approved`（批准了但被 `/stop` 打断）。
  *
  * 刻意**不**改写 `Auto` —— Auto 表示用户从未被问到（例如状态被过期快照回退），
- * 把它写成 `Denied("cancelled by user")` 是把「没问过」冤判成「用户拒绝」。
+ * 把它写成 `Interrupted("cancelled by user")` 是把「没问过」冤判成「用户取消」。
  */
 class FinishPendingToolsTest {
-    private val cancelled = ToolApprovalState.Denied("Generation cancelled by user")
+    private val cancelled = ToolApprovalState.Interrupted("Generation cancelled by user")
 
     private fun tool(
         state: ToolApprovalState,
@@ -61,6 +61,12 @@ class FinishPendingToolsTest {
     fun `answered tool is left untouched`() {
         val answered = ToolApprovalState.Answered("""{"answers":{"q1":"yes"}}""")
         assertEquals(answered, finish(tool(answered)))
+    }
+
+    @Test
+    fun `interrupted tool is left untouched`() {
+        val interrupted = ToolApprovalState.Interrupted("stopped")
+        assertEquals(interrupted, finish(tool(interrupted)))
     }
 
     @Test

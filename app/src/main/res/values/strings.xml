@@ -444,7 +444,9 @@
   <string name="chat_message_tool_create_memory">Created memory</string>
   <string name="chat_message_tool_delete_memory">Deleted memory</string>
   <string name="chat_message_tool_denied">Denied</string>
-  <string name="chat_tool_interrupted_before_execution_detail">This turn was interrupted before this tool ran; the tool did not execute. Do not assume its side effects occurred.</string>
+  <string name="chat_tool_interrupted_before_approval_detail">This turn was interrupted before this tool was approved; this call did not execute.</string>
+  <string name="chat_tool_interrupted_before_execution_detail">This turn was interrupted before this tool ran; this call did not execute. If this tool relates to a background task, the background task is unaffected by this interruption; verify its status before assuming anything.</string>
+  <string name="chat_tool_interrupted_mid_execution_detail">Interrupted during execution; results may be incomplete. Verify the actual state.</string>
   <string name="chat_message_tool_hardline_blocked">Blocked by Hardline safety rules: %1$s. This command cannot run via the agent under any circumstances. If you genuinely need it, run it yourself in a terminal outside the agent.</string>
   <string name="chat_message_tool_hardline_reason_workspace_root_delete">deletion of the workspace or skills root</string>
   <string name="chat_message_tool_hardline_reason_root_filesystem_delete">recursive deletion of the root filesystem</string>
@@ -4164,6 +4166,7 @@
   <string name="tts_audio_format_desc_qwen">Audio encoding returned by Qwen TTS</string>
   <string name="workspace_file_editor_source">Source</string>
   <string name="tool_status_needs_approval">Needs approval</string>
+  <string name="tool_status_cut_off">Cut off</string>
   <string name="tool_status_interrupted">Interrupted</string>
   <string name="tool_ui_skill_title">Skill: %1$s</string>
   <string name="tool_ui_skill_path_title">Skill: %1$s · %2$s</string>

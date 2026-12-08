@@ -11,7 +11,7 @@ package me.rerere.ai.ui
  * 2. 收尾/回灌把过期快照写回 → `Pending` 退回 `Auto`；
  * 3. UI 侧 `isPending = !isExecuted && approvalState is Pending` 变为 false → 审批按钮不渲染；
  * 4. 用户发下一条消息时，`Auto` 又恰好满足 `finishPendingTools` 的改写条件 →
- *    该工具被冤判为 `Denied("Generation cancelled by user")`。
+ *    该工具被冤判为 `Interrupted`（用户停止）。
  *
  * 因此规定一条不变量：**审批状态只能前进，不能被旧快照回退**。
  * 合并时以新快照（`this`）为准，仅当旧快照（`previous`）的状态更进展时，回贴旧状态。
@@ -20,13 +20,14 @@ package me.rerere.ai.ui
 /**
  * 审批状态的进展序。数值只用于比较「谁更进展」，不对外暴露语义。
  *
- * `Auto` < `Pending` < `Approved` < {`Denied`, `Answered`}（后两者是终态）。
+ * `Auto` < `Pending` < `Approved` < {`Denied`, `Interrupted`, `Answered`}（后三者是终态）。
  */
 private fun ToolApprovalState.progressRank(): Int = when (this) {
     is ToolApprovalState.Auto -> 0
     is ToolApprovalState.Pending -> 1
     is ToolApprovalState.Approved -> 2
     is ToolApprovalState.Denied -> 3
+    is ToolApprovalState.Interrupted -> 3
     is ToolApprovalState.Answered -> 3
 }
 

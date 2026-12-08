@@ -63,6 +63,7 @@ class ToolApprovalMergeTest {
         val terminals =
             listOf(
                 ToolApprovalState.Denied("blocked by safety floor"),
+                ToolApprovalState.Interrupted("stopped"),
                 ToolApprovalState.Answered("""{"answers":{}}"""),
             )
         for (terminal in terminals) {

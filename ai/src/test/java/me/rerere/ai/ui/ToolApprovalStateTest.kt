@@ -23,6 +23,21 @@ class ToolApprovalStateTest {
     }
 
     @Test
+    fun `interrupted state is terminal and cannot resume tool execution`() {
+        assertFalse(ToolApprovalState.Interrupted("stopped").canResumeToolExecution())
+    }
+
+    @Test
+    fun `interrupted state round-trips`() {
+        val encoded = json.encodeToString<ToolApprovalState>(ToolApprovalState.Interrupted("stopped"))
+        assertEquals(ToolApprovalState.Interrupted("stopped"), json.decodeFromString<ToolApprovalState>(encoded))
+        assertEquals(
+            ToolApprovalState.Interrupted(""),
+            json.decodeFromString<ToolApprovalState>("""{"type":"interrupted"}"""),
+        )
+    }
+
+    @Test
     fun `approved without scope decodes to once`() {
         // 旧数据只有 {"type":"approved"}，缺 scope 字段时默认只对本次调用有效。
         val decoded = json.decodeFromString<ToolApprovalState>("""{"type":"approved"}""")

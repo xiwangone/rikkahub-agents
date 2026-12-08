@@ -289,7 +289,9 @@
   <string name="chat_message_tool_create_memory">記憶を作成しました</string>
   <string name="chat_message_tool_delete_memory">記憶を削除しました</string>
   <string name="chat_message_tool_denied">拒否されました</string>
-  <string name="chat_tool_interrupted_before_execution_detail">このターンはこのツールの実行前に中断されました。このツールは実行されていません。副作用が発生したと想定しないでください。</string>
+  <string name="chat_tool_interrupted_before_approval_detail">このターンはこのツールの承認前に中断されました。今回の呼び出しは実行されていません。</string>
+  <string name="chat_tool_interrupted_before_execution_detail">このターンはこのツールの実行前に中断されました。今回の呼び出しは実行されていません。このツールがバックグラウンドタスクに関連する場合、バックグラウンドタスクは今回の中断の影響を受けません。状態を確認してください。</string>
+  <string name="chat_tool_interrupted_mid_execution_detail">実行中に中断されました。結果が不完全な可能性があります。実際の状態を確認してください。</string>
   <string name="chat_message_tool_hardline_blocked">Hardline の安全ルールによりブロックされました：%1$s。このコマンドはエージェント経由ではいかなる場合も実行できません。必要な場合は、エージェント外のターミナルでご自身で実行してください。</string>
   <string name="chat_message_tool_hardline_reason_workspace_root_delete">ワークスペースまたはスキルのルート削除</string>
   <string name="chat_message_tool_hardline_reason_root_filesystem_delete">ルートファイルシステムの再帰的削除</string>
@@ -4056,6 +4058,7 @@
   <string name="vault_credential_name_taken">%1$s という名前の認証情報がすでに存在します。上書きは行っていません。別の名前を使うか、先に既存の項目を削除してください。</string>
   <string name="vault_rename_target_type_conflict">対象の名前は別の種類の資格情報（%1$s / %2$s）が使用しています。2 つの種類を揃えるか、別の名前を指定してください。何も変更されていません。</string>
   <string name="tool_status_needs_approval">承認が必要</string>
+  <string name="tool_status_cut_off">打ち切られました</string>
   <string name="tool_status_interrupted">中断しました</string>
   <string name="tool_ui_skill_title">スキル: %1$s</string>
   <string name="tool_ui_skill_path_title">スキル: %1$s · %2$s</string>

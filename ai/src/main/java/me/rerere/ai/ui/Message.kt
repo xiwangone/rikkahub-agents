@@ -313,9 +313,9 @@ fun UIMessage.finishPendingTools(
         // 只改写「用户已表态但尚未执行」的工具：
         // - Pending：等待批准时用户继续对话 = 放弃本次批准窗口 → 记 cancelled；
         // - Approved：用户批准了但工具没跑完（`/stop`）→ 仍应按取消处理。
-        // 刻意**排除** Denied/Answered（终态，理由不能被覆盖，例如安全底线拦截的说明），
+        // 刻意**排除** Denied/Answered/Interrupted（终态，理由不能被覆盖，例如安全底线拦截的说明），
         // 以及 **Auto**：Auto 表示「用户根本没被问到」（本轮未标记 Pending，或状态被过期
-        // 快照回退），把它写成 Denied("cancelled by user") 是把「没问过」冤判成「用户拒绝」，
+        // 快照回退），把它写成 Interrupted("cancelled by user") 是把「没问过」冤判成「用户取消」，
         // 既误导模型，也污染历史。
         if (part is UIMessagePart.Tool && !part.isExecuted &&
             (part.approvalState is ToolApprovalState.Pending ||
@@ -364,10 +364,18 @@ fun List<UIMessage>.repairToolPairing(
     reason: String,
     interruptedAttemptReason: String = reason,
     deniedReasonForModel: (String) -> String = { it },
+    pendingReason: String = reason,
+    interruptedAttemptUiReason: String = interruptedAttemptReason,
 ): List<UIMessage> =
     migrateToolMessages().map { message ->
         if (message.role == MessageRole.ASSISTANT) {
-            message.abandonUnexecutedTools(reason, interruptedAttemptReason, deniedReasonForModel)
+            message.abandonUnexecutedTools(
+                reason,
+                interruptedAttemptReason,
+                deniedReasonForModel,
+                pendingReason,
+                interruptedAttemptUiReason,
+            )
         } else {
             message
         }
@@ -378,7 +386,7 @@ fun List<UIMessage>.repairToolPairing(
  * v2 信封（[ToolErrorEnvelope]，JSON-RPC 2.0 形状），其余 part 与消息本体保留。
  *
  * 与 [finishPendingTools] 的分工：后者只改写「用户已表态」的 `Pending`/`Approved`，并刻意放过
- * `Auto`（Auto 可能只是过期快照回退，写成 Denied 会把「从未被问到」冤判成「用户拒绝」）。本函数
+ * `Auto`（Auto 可能只是过期快照回退，写成终态会把「从未被问到」冤判成「用户取消/拒绝」）。本函数
  * 用于生成开始前的遗留清理 —— 此时状态已稳定、不会再被旧快照回退，凡是「未执行」的工具都确定
  * 不会执行了（含自动批准后被中断的 `Auto`）。
  *
@@ -391,12 +399,16 @@ fun List<UIMessage>.repairToolPairing(
  *    [finishPendingTools] 同款原则），只补一个与拒绝口径一致的信封：[deniedReasonForModel]
  *    去标记后仍有变化的是硬线拦截（`hardline_blocked` / abort），其余走 `permission_denied` /
  *    abort。审批态本身不动；
- *  - 开始过但结果没回来 → [interruptedAttemptReason]（"状态未知、先核实"），信封
- *    `interrupted` / REQUEST_CANCELLED / abort。此时副作用可能已发生（shell 跑完才被杀、
- *    进程回收前结果没落库），告知"未执行"会诱导模型重跑同一条命令形成重复副作用。
- *    默认 [interruptedAttemptReason] = [reason]，调用方不传时行为不变；
- *  - 从未开始 → [reason]（"未执行"是事实），信封 `interrupted` / REQUEST_CANCELLED / retry
- *    （什么都没发生，重试安全）。
+ *  - 开始过但结果没回来 → 审批态 [ToolApprovalState.Interrupted]（界面按
+ *    `executionStartedAt` 有值显示「已打断」），信封用 [interruptedAttemptReason]
+ *    （"状态未知、先核实"），`interrupted` / REQUEST_CANCELLED / abort。此时副作用可能已发生
+ *    （shell 跑完才被杀、进程回收前结果没落库），告知"未执行"会诱导模型重跑同一条命令形成
+ *    重复副作用。默认 [interruptedAttemptReason] = [reason]，调用方不传时行为不变；
+ *    界面文案另用 [interruptedAttemptUiReason]（默认与 [interruptedAttemptReason] 同文）；
+ *  - 从未开始 → 审批态 [ToolApprovalState.Interrupted]（界面显示「已中断」），
+ *    [reason]（"未执行"是事实），信封 `interrupted` / REQUEST_CANCELLED / retry
+ *    （什么都没发生，重试安全）。等审批的工具另用 [pendingReason]（"未及审批"），
+ *    默认与 [reason] 同文。
  *  中断两路的信封在 `data` 里保留 `status: "interrupted"`，供按旧扁平形状
  *  `{"status":"interrupted",...}` 读状态的消费方过渡。
  *
@@ -406,6 +418,8 @@ fun UIMessage.abandonUnexecutedTools(
     reason: String,
     interruptedAttemptReason: String = reason,
     deniedReasonForModel: (String) -> String = { it },
+    pendingReason: String = reason,
+    interruptedAttemptUiReason: String = interruptedAttemptReason,
 ): UIMessage {
     var changed = false
     val newParts =
@@ -433,21 +447,33 @@ fun UIMessage.abandonUnexecutedTools(
                             ),
                     )
                 } else {
-                    val partReason =
-                        if (part.executionStartedAt != null) interruptedAttemptReason else reason
+                    val started = part.executionStartedAt != null
+                    val isPending = part.approvalState is ToolApprovalState.Pending
+                    val envelopeReason =
+                        when {
+                            started -> interruptedAttemptReason
+                            isPending -> pendingReason
+                            else -> reason
+                        }
+                    val uiReason =
+                        when {
+                            started -> interruptedAttemptUiReason
+                            isPending -> pendingReason
+                            else -> reason
+                        }
                     val recovery =
-                        if (part.executionStartedAt != null) ToolErrorEnvelope.RECOVERY_ABORT
+                        if (started) ToolErrorEnvelope.RECOVERY_ABORT
                         else ToolErrorEnvelope.RECOVERY_RETRY
                     part.copy(
                         output =
                             ToolErrorEnvelope.partsFor(
                                 error = "interrupted",
-                                message = partReason,
+                                message = envelopeReason,
                                 code = ToolErrorEnvelope.REQUEST_CANCELLED,
                                 recovery = recovery,
                                 extra = mapOf("status" to JsonPrimitive("interrupted")),
                             ),
-                        approvalState = ToolApprovalState.Denied(partReason),
+                        approvalState = ToolApprovalState.Interrupted(uiReason),
                     )
                 }
             } else {

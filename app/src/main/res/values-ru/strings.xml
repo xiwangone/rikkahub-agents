@@ -291,7 +291,9 @@
   <string name="chat_message_tool_create_memory">Создана заметка</string>
   <string name="chat_message_tool_delete_memory">Удалённая память</string>
   <string name="chat_message_tool_denied">Отклонено</string>
-  <string name="chat_tool_interrupted_before_execution_detail">Ход был прерван до запуска этого инструмента; инструмент не выполнялся. Не считайте, что побочные эффекты произошли.</string>
+  <string name="chat_tool_interrupted_before_approval_detail">Ход был прерван до одобрения этого инструмента; этот вызов не выполнялся.</string>
+  <string name="chat_tool_interrupted_before_execution_detail">Ход был прерван до запуска этого инструмента; этот вызов не выполнялся. Если инструмент связан с фоновой задачей, фоновая задача не затронута этим прерыванием; проверьте её состояние, прежде чем делать выводы.</string>
+  <string name="chat_tool_interrupted_mid_execution_detail">Выполнение прервано; результаты могут быть неполными. Проверьте фактическое состояние.</string>
   <string name="chat_message_tool_hardline_blocked">Заблокировано правилами безопасности Hardline: %1$s. Агент не может выполнять эту команду ни при каких обстоятельствах. Если она действительно нужна, запустите её самостоятельно в терминале вне агента.</string>
   <string name="chat_message_tool_hardline_reason_workspace_root_delete">удаление корня рабочей области или навыков</string>
   <string name="chat_message_tool_hardline_reason_root_filesystem_delete">рекурсивное удаление корневой файловой системы</string>
@@ -4060,6 +4062,7 @@
   <string name="vault_credential_name_taken">Учётные данные с именем %1$s уже существуют. Ничего не перезаписано — выберите другое имя или сначала удалите старую запись.</string>
   <string name="vault_rename_target_type_conflict">Имя занято учётными данными другого типа (%1$s / %2$s). Приведите типы к одному или выберите другое имя. Ничего не изменено.</string>
   <string name="tool_status_needs_approval">Требуется подтверждение</string>
+  <string name="tool_status_cut_off">Оборвано</string>
   <string name="tool_status_interrupted">Прервано</string>
   <string name="tool_ui_skill_title">Навык: %1$s</string>
   <string name="tool_ui_skill_path_title">Навык: %1$s · %2$s</string>

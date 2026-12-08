@@ -109,7 +109,7 @@ class GroupMessagePartsTest {
         assertTrue(rendered.isInterruptedAttempt)
         assertFalse(rendered.isExecuted)
         assertEquals(
-            ToolStepStatus.INTERRUPTED,
+            ToolStepStatus.CUT_OFF,
             resolveToolStepStatus(
                 isPending = rendered.isPending,
                 isDenied = rendered.approvalState is ToolApprovalState.Denied,
@@ -150,7 +150,7 @@ class GroupMessagePartsTest {
         assertEquals(ToolStepStatus.FAILED, status(isExecuted = true, success = false))
         assertEquals(ToolStepStatus.DENIED, status(isDenied = true))
         assertEquals(ToolStepStatus.NEEDS_APPROVAL, status(isPending = true))
-        assertEquals(ToolStepStatus.INTERRUPTED, status(isInterruptedAttempt = true))
+        assertEquals(ToolStepStatus.CUT_OFF, status(isInterruptedAttempt = true))
         assertEquals(ToolStepStatus.RUNNING, status(isExecuted = false))
         assertEquals(ToolStepStatus.COMPLETED, status(isExecuted = true))
     }

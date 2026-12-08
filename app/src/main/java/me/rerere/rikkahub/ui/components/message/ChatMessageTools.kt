@@ -65,6 +65,7 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.message.tools.approvalScopeStringRes
 import me.rerere.rikkahub.ui.components.message.tools.getErrorCode
+import me.rerere.rikkahub.ui.components.message.tools.ToolInterruptKind
 import me.rerere.rikkahub.ui.components.message.tools.resolveToolStepStatus
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
@@ -236,6 +237,16 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     var expanded by remember { mutableStateOf(true) }
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
+    val isInterruptedState = tool.approvalState is ToolApprovalState.Interrupted
+    // 中断与打断按「执行是否开始过」区分：executionStartedAt 有值 = 已开始未完成
+    // （「已打断」），无值 = 从未开始（「已中断」）。
+    val isInterruptedMidExecution = isInterruptedState && tool.executionStartedAt != null
+    val interruptKind =
+        when {
+            isInterruptedMidExecution -> ToolInterruptKind.MID_EXECUTION
+            isInterruptedState -> ToolInterruptKind.BEFORE_EXECUTION
+            else -> null
+        }
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     // Text parts nested in tool.output (e.g. run_js's webview payload) that carry
     // rikkahub.webview metadata never reach the top-level Text rendering branch in
@@ -258,9 +269,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     // Summary detection is delegated to the registered renderer; image output, webview
-    // cards and denial reasons are common to all tools.
+    // cards and denial / interruption reasons are common to all tools.
     val hasExtraContent =
-        renderer.hasSummary(context) || isDenied || images.isNotEmpty() || webviewParts.isNotEmpty()
+        renderer.hasSummary(context) || isDenied || isInterruptedState || images.isNotEmpty() || webviewParts.isNotEmpty()
     val approvedScope = (tool.approvalState as? ToolApprovalState.Approved)?.scope
     val stepStatus =
         resolveToolStepStatus(
@@ -272,6 +283,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             hasError = context.content.getErrorCode()?.let { it.isNotBlank() && !it.equals("false", ignoreCase = true) } == true,
             isInterruptedAttempt = tool.isInterruptedAttempt && !loading,
             approvedScope = approvedScope,
+            interruptKind = interruptKind,
         )
 
     ControlledChainOfThoughtStep(
@@ -574,6 +586,20 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                         if (reason.isNotBlank()) ": $reason" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (isInterruptedState) {
+                            val storedReason =
+                                (tool.approvalState as ToolApprovalState.Interrupted).reason
+                            val labelRes =
+                                if (isInterruptedMidExecution) R.string.tool_status_cut_off
+                                else R.string.tool_status_interrupted
+                            Text(
+                                text =
+                                    stringResource(labelRes) +
+                                        if (storedReason.isNotBlank()) ": $storedReason" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
                             )
                         }
                     }

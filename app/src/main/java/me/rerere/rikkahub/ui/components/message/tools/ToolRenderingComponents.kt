@@ -29,6 +29,8 @@ enum class ToolStepStatus {
     FAILED,
     DENIED,
     INTERRUPTED,
+    /** 执行已开始、结果没回来就被打断（与从未开始的 [INTERRUPTED] 区分）。 */
+    CUT_OFF,
 }
 
 /**
@@ -63,6 +65,15 @@ internal fun approvalScopeStringRes(scope: String): Int =
         else -> R.string.chat_message_tool_approve_once
     }
 
+/** 中断发生的时机：决定徽标是「已中断」还是「已打断」。 */
+enum class ToolInterruptKind {
+    /** 从未开始执行就被中断。 */
+    BEFORE_EXECUTION,
+
+    /** 已开始执行、结果没回来就被打断。 */
+    MID_EXECUTION,
+}
+
 /** Pure status mapping: explicit approval state wins, then execution, then result evidence. */
 internal fun resolveToolStepStatus(
     isPending: Boolean,
@@ -73,11 +84,15 @@ internal fun resolveToolStepStatus(
     hasError: Boolean,
     isInterruptedAttempt: Boolean = false,
     approvedScope: String? = null,
+    interruptKind: ToolInterruptKind? = null,
 ): ToolStepStatus =
     when {
         isDenied -> ToolStepStatus.DENIED
+        interruptKind == ToolInterruptKind.MID_EXECUTION -> ToolStepStatus.CUT_OFF
+        interruptKind == ToolInterruptKind.BEFORE_EXECUTION -> ToolStepStatus.INTERRUPTED
         isPending -> ToolStepStatus.NEEDS_APPROVAL
-        isInterruptedAttempt -> ToolStepStatus.INTERRUPTED
+        // 执行已开始、结果没回来：与「从未开始」区分，显示「已打断」。
+        isInterruptedAttempt -> ToolStepStatus.CUT_OFF
         // 已批准但还没执行：徽标显示当时批的范围；执行完成后主状态按执行结果，
         // 范围改由卡片详情里的一行保留（见 ChatMessageToolStep）。
         approvedScope != null && !isExecuted ->
@@ -172,11 +187,19 @@ fun ToolStatusBadge(
                     colorScheme.errorContainer,
                     colorScheme.onErrorContainer,
                 )
+            // 中断与打断共用提示色（tertiaryContainer，仓内「橙色」既定口径，
+            // 与可重试失败同款），与红色的「已拒绝」区分；两者靠文案区分。
             ToolStepStatus.INTERRUPTED ->
                 Triple(
                     R.string.tool_status_interrupted,
-                    colorScheme.surfaceContainerHigh,
-                    colorScheme.onSurfaceVariant,
+                    colorScheme.tertiaryContainer,
+                    colorScheme.onTertiaryContainer,
+                )
+            ToolStepStatus.CUT_OFF ->
+                Triple(
+                    R.string.tool_status_cut_off,
+                    colorScheme.tertiaryContainer,
+                    colorScheme.onTertiaryContainer,
                 )
         }
     Surface(

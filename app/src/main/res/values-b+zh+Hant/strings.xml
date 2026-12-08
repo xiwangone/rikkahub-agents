@@ -285,7 +285,9 @@
   <string name="chat_message_tool_create_memory">創建了記憶</string>
   <string name="chat_message_tool_delete_memory">刪除了記憶</string>
   <string name="chat_message_tool_denied">已拒絕</string>
-  <string name="chat_tool_interrupted_before_execution_detail">本輪在此工具執行前已中斷；此工具並未執行。請勿假設其副作用已發生。</string>
+  <string name="chat_tool_interrupted_before_approval_detail">本輪在此工具執行前已中斷；本次呼叫未執行（未及審批）。</string>
+  <string name="chat_tool_interrupted_before_execution_detail">本輪在此工具執行前已中斷；本次呼叫未執行。如該工具關聯背景任務，背景任務不受本次中斷影響，請核實其狀態。</string>
+  <string name="chat_tool_interrupted_mid_execution_detail">執行中被打斷，結果可能不完整，請核實實際狀態。</string>
   <string name="chat_message_tool_hardline_blocked">已由 Hardline 安全規則攔截：%1$s。代理無法在任何情況下執行此命令。如確有需要，請在代理之外的終端中自行執行。</string>
   <string name="chat_message_tool_hardline_reason_workspace_root_delete">刪除工作區或技能根目錄</string>
   <string name="chat_message_tool_hardline_reason_root_filesystem_delete">遞迴刪除根檔案系統</string>
@@ -4061,6 +4063,7 @@
   <string name="vault_credential_name_taken">已存在名為 %1$s 的憑證。未覆寫任何內容——請換一個名稱，或先刪除原條目。</string>
   <string name="vault_rename_target_type_conflict">目標名已被另一類憑證佔用（%1$s / %2$s）。請先將兩條的類型改為一致，或換一個名字；本次未做任何修改。</string>
   <string name="tool_status_needs_approval">需要核准</string>
+  <string name="tool_status_cut_off">已打斷</string>
   <string name="tool_status_interrupted">已中斷</string>
   <string name="tool_ui_skill_title">技能：%1$s</string>
   <string name="tool_ui_skill_path_title">技能：%1$s · %2$s</string>

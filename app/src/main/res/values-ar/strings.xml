@@ -412,7 +412,9 @@
   <string name="chat_message_tool_create_memory">تم إنشاء ذاكرة</string>
   <string name="chat_message_tool_delete_memory">تم حذف ذاكرة</string>
   <string name="chat_message_tool_denied">مرفوض</string>
-  <string name="chat_tool_interrupted_before_execution_detail">تمت مقاطعة هذا الدور قبل تشغيل هذه الأداة؛ لم يتم تنفيذها. لا تفترض أن آثارًا جانبية قد حدثت.</string>
+  <string name="chat_tool_interrupted_before_approval_detail">تمت مقاطعة هذا الدور قبل الموافقة على هذه الأداة؛ لم يتم تنفيذ هذا الاستدعاء.</string>
+  <string name="chat_tool_interrupted_before_execution_detail">تمت مقاطعة هذا الدور قبل تشغيل هذه الأداة؛ لم يتم تنفيذ هذا الاستدعاء. إذا كانت هذه الأداة مرتبطة بمهمة في الخلفية، فإن مهمة الخلفية لم تتأثر بهذه المقاطعة؛ تحقق من حالتها قبل افتراض أي شيء.</string>
+  <string name="chat_tool_interrupted_mid_execution_detail">تمت المقاطعة أثناء التنفيذ؛ قد تكون النتائج غير مكتملة. تحقق من الحالة الفعلية.</string>
   <string name="chat_message_tool_hardline_blocked">حُظر وفق قواعد أمان Hardline: %1$s. لا يمكن للوكيل تشغيل هذا الأمر تحت أي ظرف. إذا كنت تحتاج إليه فعلًا، فنفّذه بنفسك في طرفية خارج الوكيل.</string>
   <string name="chat_message_tool_hardline_reason_workspace_root_delete">حذف جذر مساحة العمل أو المهارات</string>
   <string name="chat_message_tool_hardline_reason_root_filesystem_delete">الحذف التكراري لنظام الملفات الجذر</string>
@@ -4063,6 +4065,7 @@
   <string name="vault_credential_name_taken">توجد بيانات اعتماد بهذا الاسم %1$s بالفعل. لم يُستبدل أي شيء — اختر اسمًا آخر أو احذف الإدخال القديم أولاً.</string>
   <string name="vault_rename_target_type_conflict">الاسم مستخدم بواسطة بيانات اعتماد من نوع آخر (%1$s مقابل %2$s). وحّد النوعين أو اختر اسمًا آخر. لم يتم تغيير أي شيء.</string>
   <string name="tool_status_needs_approval">يتطلب موافقة</string>
+  <string name="tool_status_cut_off">قُطِع</string>
   <string name="tool_status_interrupted">تمت المقاطعة</string>
   <string name="tool_ui_skill_title">المهارة: %1$s</string>
   <string name="tool_ui_skill_path_title">المهارة: %1$s · %2$s</string>

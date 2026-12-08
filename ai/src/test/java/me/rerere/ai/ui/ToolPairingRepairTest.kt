@@ -47,7 +47,7 @@ class ToolPairingRepairTest {
             "未执行的工具必须补出结果，否则请求里 tool_calls 没有对应响应",
             tool.output.isNotEmpty(),
         )
-        assertTrue(tool.approvalState is ToolApprovalState.Denied)
+        assertTrue(tool.approvalState is ToolApprovalState.Interrupted)
     }
 
     @Test

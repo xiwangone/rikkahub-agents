@@ -65,21 +65,21 @@ class AbandonUnexecutedToolsTest {
     @Test
     fun `auto unexecuted tool is terminated`() {
         val out = after(tool(ToolApprovalState.Auto))
-        assertEquals(ToolApprovalState.Denied(reason), out.approvalState)
+        assertEquals(ToolApprovalState.Interrupted(reason), out.approvalState)
         assertTrue("synthetic output must mark the tool as executed", out.isExecuted)
     }
 
     @Test
     fun `pending unexecuted tool is terminated`() {
         val out = after(tool(ToolApprovalState.Pending))
-        assertEquals(ToolApprovalState.Denied(reason), out.approvalState)
+        assertEquals(ToolApprovalState.Interrupted(reason), out.approvalState)
         assertTrue(out.isExecuted)
     }
 
     @Test
     fun `approved unexecuted tool is terminated`() {
         val out = after(tool(ToolApprovalState.Approved()))
-        assertEquals(ToolApprovalState.Denied(reason), out.approvalState)
+        assertEquals(ToolApprovalState.Interrupted(reason), out.approvalState)
         assertTrue(out.isExecuted)
     }
 
@@ -109,7 +109,7 @@ class AbandonUnexecutedToolsTest {
         assertEquals(3, updated.parts.size)
         assertSame(text, updated.parts[0])
         val tools = updated.parts.filterIsInstance<UIMessagePart.Tool>()
-        assertEquals(ToolApprovalState.Denied(reason), tools[0].approvalState)
+        assertEquals(ToolApprovalState.Interrupted(reason), tools[0].approvalState)
         assertTrue(tools[0].isExecuted)
         assertSame(done, tools[1])
     }
@@ -119,7 +119,7 @@ class AbandonUnexecutedToolsTest {
     @Test
     fun `approved interrupted attempt gets unknown-outcome reason`() {
         val out = after(tool(ToolApprovalState.Approved(), startedAt = 1_700_000_000_000L), unknownReason)
-        assertEquals(ToolApprovalState.Denied(unknownReason), out.approvalState)
+        assertEquals(ToolApprovalState.Interrupted(unknownReason), out.approvalState)
         assertTrue(out.isExecuted)
         val error = out.output.single() as UIMessagePart.Text
         assertTrue(error.text.contains("interrupted_unknown_outcome"))
@@ -128,7 +128,7 @@ class AbandonUnexecutedToolsTest {
     @Test
     fun `auto interrupted attempt gets unknown-outcome reason`() {
         val out = after(tool(ToolApprovalState.Auto, startedAt = 1_700_000_000_000L), unknownReason)
-        assertEquals(ToolApprovalState.Denied(unknownReason), out.approvalState)
+        assertEquals(ToolApprovalState.Interrupted(unknownReason), out.approvalState)
         assertTrue(out.isExecuted)
         val error = out.output.single() as UIMessagePart.Text
         assertTrue(error.text.contains("interrupted_unknown_outcome"))
@@ -138,7 +138,7 @@ class AbandonUnexecutedToolsTest {
     fun `unstarted auto tool keeps not-executed reason`() {
         // startedAt == null：确实从未派发，「未执行」是事实，不得误升级为「状态未知」。
         val out = after(tool(ToolApprovalState.Auto))
-        assertEquals(ToolApprovalState.Denied(reason), out.approvalState)
+        assertEquals(ToolApprovalState.Interrupted(reason), out.approvalState)
         assertTrue(out.isExecuted)
         val error = out.output.single() as UIMessagePart.Text
         assertTrue(error.text.contains("interrupted_before_execution"))
@@ -154,8 +154,40 @@ class AbandonUnexecutedToolsTest {
 
         val tools = updated.parts.filterIsInstance<UIMessagePart.Tool>()
         assertEquals(2, tools.size)
-        assertEquals(ToolApprovalState.Denied(unknownReason), tools[0].approvalState)
-        assertEquals(ToolApprovalState.Denied(reason), tools[1].approvalState)
+        assertEquals(ToolApprovalState.Interrupted(unknownReason), tools[0].approvalState)
+        assertEquals(ToolApprovalState.Interrupted(reason), tools[1].approvalState)
+    }
+
+    @Test
+    fun `pending unexecuted tool uses pending reason`() {
+        val pendingReason = "interrupted_before_execution: pending approval never arrived."
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool(ToolApprovalState.Pending)))
+        val updated = message.abandonUnexecutedTools(reason, unknownReason, pendingReason = pendingReason)
+        val out = updated.parts.filterIsInstance<UIMessagePart.Tool>().single()
+        assertEquals(ToolApprovalState.Interrupted(pendingReason), out.approvalState)
+        assertTrue(out.isExecuted)
+        val error = out.output.single() as UIMessagePart.Text
+        assertTrue(error.text.contains("pending approval never arrived"))
+    }
+
+    @Test
+    fun `interrupted attempt keeps model reason in envelope but ui reason in state`() {
+        val uiReason = "cut off mid-execution."
+        val message = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(tool(ToolApprovalState.Approved(), startedAt = 1_700_000_000_000L)),
+        )
+        val updated = message.abandonUnexecutedTools(
+            reason,
+            unknownReason,
+            interruptedAttemptUiReason = uiReason,
+        )
+        val out = updated.parts.filterIsInstance<UIMessagePart.Tool>().single()
+        assertEquals(ToolApprovalState.Interrupted(uiReason), out.approvalState)
+        assertTrue(out.isExecuted)
+        val error = out.output.single() as UIMessagePart.Text
+        assertTrue(error.text.contains("interrupted_unknown_outcome"))
+        assertFalse(error.text.contains(uiReason))
     }
 
     // ===== v2 信封形状：合成输出必须走 ToolErrorEnvelope，不再产扁平形状 =====
@@ -218,8 +250,8 @@ class AbandonUnexecutedToolsTest {
 
     @Test
     fun `already denied interrupted attempt keeps unknown-outcome envelope`() {
-        val out = after(tool(ToolApprovalState.Denied(unknownReason), startedAt = 1_700_000_000_000L), unknownReason)
-        assertEquals(ToolApprovalState.Denied(unknownReason), out.approvalState)
+        val out = after(tool(ToolApprovalState.Interrupted(unknownReason), startedAt = 1_700_000_000_000L), unknownReason)
+        assertEquals(ToolApprovalState.Interrupted(unknownReason), out.approvalState)
         assertInterruptedEnvelope(envelopeOf(out), ToolErrorEnvelope.RECOVERY_ABORT, "interrupted_unknown_outcome")
     }
 

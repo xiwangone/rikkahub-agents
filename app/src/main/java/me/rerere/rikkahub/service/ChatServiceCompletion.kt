@@ -766,7 +766,7 @@ internal suspend fun ChatService.grantAlwaysScope(conversationId: Uuid, toolName
  * + Pending(未执行)]` 的节点会被整条保留，Pending 兄弟永远得不到定案——请求副本里它
  * 已被写成「已中断、终态」，持久化状态却还是「等用户审批」，审批按钮与模型认知脱节。
  * Denied 的工具由 [abandonUnexecutedTools] 以拒绝信封定案（保留原理由），不需要节点
- * 为它续命。
+ * 为它续命；Interrupted 的工具同理是终态，也不需要节点为它续命。
  */
 internal fun hasResumableTool(message: UIMessage): Boolean =
     message.getTools().any {
@@ -798,8 +798,8 @@ internal fun ChatService.checkInvalidMessages(conversationId: Uuid) {
                 }
 
                 // 到这里只剩「未执行且不可续跑」的工具：Pending（等审批却没被处理）、Auto
-                // （自动批准后在执行前被打断），或仅剩终态 Denied 的节点（Denied 本身由
-                // abandonUnexecutedTools 以拒绝信封定案、保留原理由，不再为同节点 Pending 挡清理）。
+                // （自动批准后在执行前被打断），或仅剩终态 Denied/Interrupted 的节点（终态本身由
+                // abandonUnexecutedTools 定案、保留原理由，不再为同节点 Pending 挡清理）。
                 // **不再整条删除该消息**——那会连带丢掉本轮已生成的
                 // AI 文本与工具调用记录，表现为「用户两条消息之间的 AI 回复凭空消失」，且模型从此
                 // 不知道发生过什么（可能重复执行同一副作用）。改为补一个合成的结果后保留消息，
@@ -817,6 +817,11 @@ internal fun ChatService.checkInvalidMessages(conversationId: Uuid) {
                             str(R.string.chat_tool_interrupted_before_execution_detail),
                         INTERRUPTED_UNKNOWN_OUTCOME_REASON,
                         deniedReasonForModel = HardlineCommandGuard::modelFacingReason,
+                        pendingReason =
+                            "interrupted_before_execution: " +
+                                str(R.string.chat_tool_interrupted_before_approval_detail),
+                        interruptedAttemptUiReason =
+                            str(R.string.chat_tool_interrupted_mid_execution_detail),
                     )
                 if (abandoned !== node.currentMessage) {
                     abandonedMessageIds += abandoned.id
@@ -850,25 +855,36 @@ internal fun ChatService.checkInvalidMessages(conversationId: Uuid) {
             AppLog.i(
                 TAG,
                 "checkInvalidMessages: kept ${abandonedMessageIds.size} message(s) with unexecuted tools, " +
-                    "marked as interrupted/denied: $abandonedMessageIds",
+                    "marked as interrupted: $abandonedMessageIds",
             )
         }
 
         updateConversation(conversationId, conversation.copy(messageNodes = messagesNodes))
     }
 
-internal fun ChatService.cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool =
-        tool.copy(
-            output =
-                ToolErrors.partsFor(
-                    error = "user_cancelled",
-                    message = "Generation cancelled by user before tool execution completed.",
-                ),
-            approvalState = ToolApprovalState.Denied("Generation cancelled by user"),
-        )
+internal fun ChatService.cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool {
+    // 用户主动停止：工具从未执行，定案为 Interrupted（界面「已中断」），不是拒绝。
+    // 理由按审批态区分：等审批的写「未及审批」，已批准的写自动批准同款（含后台任务提示）。
+    val uiReason =
+        if (tool.approvalState is ToolApprovalState.Pending) {
+            "interrupted_before_execution: " +
+                str(R.string.chat_tool_interrupted_before_approval_detail)
+        } else {
+            "interrupted_before_execution: " +
+                str(R.string.chat_tool_interrupted_before_execution_detail)
+        }
+    return tool.copy(
+        output =
+            ToolErrors.partsFor(
+                error = "user_cancelled",
+                message = "Generation cancelled by user before tool execution completed.",
+            ),
+        approvalState = ToolApprovalState.Interrupted(uiReason),
+    )
+}
 
 /**
- * 把一次中断里所有节点上悬挂的 Pending/Approved 工具定案为 Denied（取消）。
+ * 把一次中断里所有节点上悬挂的 Pending/Approved 工具定案为 Interrupted（取消）。
  *
  * 必须走遍全部节点、不能只处理末尾节点：分支 / regenerate 之后 Pending 工具可能
  * 落在非末尾节点上；只定案末尾节点会让那些工具在历史里永远挂着 Pending，

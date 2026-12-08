@@ -625,7 +625,7 @@ internal suspend fun ChatService.stopGenerationImpl(conversationId: Uuid) {
                 AppLog.i(
                     TAG,
                     "stopGeneration: finalized $finalizedMessages message(s) with pending tools " +
-                        "-> Denied(cancelled by user)",
+                        "-> Interrupted(cancelled by user)",
                 )
             }
             // 无条件落库一次：打断可能正好落在「消息已进内存、入库事务尚未提交」的窗口

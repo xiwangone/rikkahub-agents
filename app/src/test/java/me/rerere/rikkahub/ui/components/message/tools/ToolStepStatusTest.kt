@@ -130,7 +130,7 @@ class ToolStepStatusTest {
             resolveToolStepStatus(true, false, false, null, null, false, approvedScope = "always"),
         )
         assertEquals(
-            ToolStepStatus.INTERRUPTED,
+            ToolStepStatus.CUT_OFF,
             resolveToolStepStatus(
                 false,
                 false,
@@ -140,6 +140,54 @@ class ToolStepStatusTest {
                 false,
                 isInterruptedAttempt = true,
                 approvedScope = "chat",
+            ),
+        )
+    }
+
+    @Test
+    fun `interrupted before execution shows interrupted badge`() {
+        assertEquals(
+            ToolStepStatus.INTERRUPTED,
+            resolveToolStepStatus(
+                isPending = false,
+                isDenied = false,
+                isExecuted = true,
+                success = null,
+                exitCode = null,
+                hasError = false,
+                interruptKind = ToolInterruptKind.BEFORE_EXECUTION,
+            ),
+        )
+    }
+
+    @Test
+    fun `interrupted mid execution shows cut off badge`() {
+        assertEquals(
+            ToolStepStatus.CUT_OFF,
+            resolveToolStepStatus(
+                isPending = false,
+                isDenied = false,
+                isExecuted = true,
+                success = null,
+                exitCode = null,
+                hasError = false,
+                interruptKind = ToolInterruptKind.MID_EXECUTION,
+            ),
+        )
+    }
+
+    @Test
+    fun `denied still wins over interrupted`() {
+        assertEquals(
+            ToolStepStatus.DENIED,
+            resolveToolStepStatus(
+                isPending = false,
+                isDenied = true,
+                isExecuted = true,
+                success = null,
+                exitCode = null,
+                hasError = false,
+                interruptKind = ToolInterruptKind.MID_EXECUTION,
             ),
         )
     }

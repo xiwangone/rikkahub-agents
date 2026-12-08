@@ -31,9 +31,9 @@ class FinishInterruptedPendingToolsTest {
     private fun message(vararg tools: UIMessagePart.Tool) =
         UIMessage(role = MessageRole.ASSISTANT, parts = tools.toList())
 
-    /** 与生产侧 cancelToolByUser 同款口径：Pending/Approved 改写成 Denied。 */
+    /** 与生产侧 cancelToolByUser 同款口径：Pending/Approved 改写成 Interrupted。 */
     private val finalize: (UIMessagePart.Tool) -> UIMessagePart.Tool = { part ->
-        part.copy(approvalState = ToolApprovalState.Denied("cancelled by user"))
+        part.copy(approvalState = ToolApprovalState.Interrupted("cancelled by user"))
     }
 
     private fun conversation(vararg nodes: UIMessage) =
@@ -56,7 +56,7 @@ class FinishInterruptedPendingToolsTest {
         val states =
             updated!!.messageNodes.flatMap { it.currentMessage.tools() }.map { it.approvalState }
         assertEquals(2, states.size)
-        assertTrue(states.all { it is ToolApprovalState.Denied })
+        assertTrue(states.all { it is ToolApprovalState.Interrupted })
     }
 
     @Test
@@ -69,7 +69,7 @@ class FinishInterruptedPendingToolsTest {
         val updated = conv.finalizeInterruptedPendingTools(finalize)
         assertNotNull(updated)
         assertTrue(
-            updated!!.messageNodes[0].currentMessage.tools().single().approvalState is ToolApprovalState.Denied,
+            updated!!.messageNodes[0].currentMessage.tools().single().approvalState is ToolApprovalState.Interrupted,
         )
         assertTrue(updated.messageNodes[1].currentMessage.parts.isEmpty())
     }
