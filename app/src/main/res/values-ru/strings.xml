@@ -3481,6 +3481,9 @@
   <string name="vault_audit_time_7d">За 7 дней</string>
   <string name="vault_audit_export_json">Экспорт JSON</string>
   <string name="vault_audit_export_csv">Экспорт CSV</string>
+  <string name="vault_audit_export_success">Журнал аудита экспортирован (записей: %1$d)</string>
+  <string name="vault_audit_export_failed">Не удалось экспортировать журнал аудита: %1$s</string>
+  <string name="workspace_storage_open_settings_failed">Не удалось открыть системные настройки</string>
   <string name="vault_audit_retention_days">Дней хранения</string>
   <string name="vault_audit_retention_count">Лимит записей</string>
   <string name="vault_audit_anomaly_line">⚠ %1$s: %3$d вызовов / %4$d назначений за последние %2$d мин — проверьте, ожидаемо ли это.</string>

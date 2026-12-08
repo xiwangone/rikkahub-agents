@@ -37,9 +37,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.dokar.sonner.ToastType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.context.LocalToaster
 import java.io.File
 
 /**
@@ -51,6 +53,7 @@ fun VideoPlayerDialog(
     onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
+    val toaster = LocalToaster.current
     var error by remember(file) { mutableStateOf<PlaybackException?>(null) }
     val player = remember(file) {
         ExoPlayer.Builder(context).build().apply {
@@ -106,12 +109,19 @@ fun VideoPlayerDialog(
                     )
                     OutlinedButton(
                         onClick = {
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, "video/*")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            runCatching {
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "video/*")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(intent, null))
+                            }.onFailure {
+                                toaster.show(
+                                    context.getString(R.string.attachment_open_failed),
+                                    type = ToastType.Error,
+                                )
                             }
-                            runCatching { context.startActivity(Intent.createChooser(intent, null)) }
                         }
                     ) {
                         Text(stringResource(R.string.video_player_open_with), color = Color.White)

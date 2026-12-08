@@ -75,6 +75,7 @@ internal fun VaultAuditAndBackupSection(
     auditRetentionDays: Int,
     auditCap: Int,
     auditRollupMinutes: Int,
+    auditResult: String?,
     onExportAudit: (String) -> Unit,
     onClearAuditConfirmed: suspend () -> Unit,
     importPassword: String,
@@ -264,6 +265,9 @@ internal fun VaultAuditAndBackupSection(
                         onClick = { onExportAudit("csv") },
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(R.string.vault_audit_export_csv)) }
+                }
+                auditResult?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

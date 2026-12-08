@@ -3484,6 +3484,9 @@
   <string name="vault_audit_time_7d">過去 7 日間</string>
   <string name="vault_audit_export_json">JSON をエクスポート</string>
   <string name="vault_audit_export_csv">CSV をエクスポート</string>
+  <string name="vault_audit_export_success">監査ログをエクスポートしました（%1$d 件）</string>
+  <string name="vault_audit_export_failed">監査ログのエクスポートに失敗しました：%1$s</string>
+  <string name="workspace_storage_open_settings_failed">システム設定を開けませんでした</string>
   <string name="vault_audit_retention_days">保持日数</string>
   <string name="vault_audit_retention_count">保持件数</string>
   <string name="vault_audit_anomaly_line">⚠ %1$s：直近 %2$d 分間で %3$d 回の呼び出し / %4$d 種類の用途。想定どおりか確認してください。</string>

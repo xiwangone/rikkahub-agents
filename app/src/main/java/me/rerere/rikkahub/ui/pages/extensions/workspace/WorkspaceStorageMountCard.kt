@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
@@ -316,5 +317,8 @@ private fun Context.openAllFilesAccessSettings() {
     } catch (_: ActivityNotFoundException) {
         // 部分定制系统没有单个应用的授权页, 退回到总列表
         runCatching { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+            .onFailure {
+                Toast.makeText(this, R.string.workspace_storage_open_settings_failed, Toast.LENGTH_SHORT).show()
+            }
     }
 }

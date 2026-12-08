@@ -2502,6 +2502,9 @@
   <string name="vault_audit_time_7d">近 7 天</string>
   <string name="vault_audit_export_json">匯出 JSON</string>
   <string name="vault_audit_export_csv">匯出 CSV</string>
+  <string name="vault_audit_export_success">稽核日誌已匯出（%1$d 條）</string>
+  <string name="vault_audit_export_failed">稽核匯出失敗: %1$s</string>
+  <string name="workspace_storage_open_settings_failed">無法開啟系統設定</string>
   <string name="vault_audit_retention_days">保留天數</string>
   <string name="vault_audit_retention_count">保留條數</string>
   <string name="vault_audit_anomaly_line">⚠ %1$s：近 %2$d 分鐘共 %3$d 次呼叫、%4$d 種用途，請確認是否為預期</string>

@@ -3189,6 +3189,9 @@
   <string name="vault_audit_time_7d">Last 7 days</string>
   <string name="vault_audit_export_json">Export JSON</string>
   <string name="vault_audit_export_csv">Export CSV</string>
+  <string name="vault_audit_export_success">Audit log exported (%1$d entries)</string>
+  <string name="vault_audit_export_failed">Audit export failed: %1$s</string>
+  <string name="workspace_storage_open_settings_failed">Could not open system settings</string>
   <string name="vault_audit_retention_days">Retention (days)</string>
   <string name="vault_audit_retention_count">Retention (count)</string>
   <string name="vault_audit_anomaly_line">⚠ %1$s: %2$d calls / %3$d purposes in the last %4$d min — confirm this is expected.</string>

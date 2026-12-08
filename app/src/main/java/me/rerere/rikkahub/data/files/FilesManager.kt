@@ -424,13 +424,14 @@ data class ChatFilesCopyResult(
         val activity = requireNotNull(activityContext.getActivity()) { "Activity not found" }
         when {
             image.startsWith("data:image") -> {
-                // Base64.decode throws on malformed payload and BitmapFactory returns null
-                // on non-image bytes; exportImage's bitmap param is non-null, so either
-                // case used to crash the caller. Skip + log instead.
+                // Malformed payload or non-image bytes must fail loudly: both callers
+                // show a failure toast on exception and a success toast only after this
+                // returns normally, so swallowing here would report a false success.
                 val byteArray = runCatching { Base64.decode(image.substringAfter("base64,").toByteArray()) }.getOrNull()
                 val bitmap = byteArray?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 if (bitmap == null) {
                     AppLog.e(TAG, "saveMessageImage: failed to decode data:image payload (${image.take(64)}…)")
+                    error("Failed to decode data:image payload")
                 } else {
                     activityContext.exportImage(activity, bitmap)
                 }
@@ -446,15 +447,16 @@ data class ChatFilesCopyResult(
             }
 
             image.startsWith("http") -> {
-                runCatching {
-                    val url = URL(image)
-                    val connection = url.openConnection() as HttpURLConnection
+                val url = URL(image)
+                val connection = url.openConnection() as HttpURLConnection
+                try {
                     connection.connect()
 
                     if (connection.responseCode == HttpURLConnection.HTTP_OK) {
                         val bitmap = BitmapFactory.decodeStream(connection.inputStream)
                         if (bitmap == null) {
                             AppLog.e(TAG, "saveMessageImage: downloaded content is not a decodable image: $image")
+                            error("Downloaded content is not a decodable image: $image")
                         } else {
                             activityContext.exportImage(activity, bitmap)
                         }
@@ -463,8 +465,11 @@ data class ChatFilesCopyResult(
                             TAG,
                             "saveMessageImage: Failed to download image from $image, response code: ${connection.responseCode}"
                         )
+                        error("Failed to download image from $image, response code: ${connection.responseCode}")
                     }
-                }.getOrNull()
+                } finally {
+                    connection.disconnect()
+                }
             }
 
             else -> error("Invalid image format")

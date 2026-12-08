@@ -135,15 +135,24 @@ fun VaultPage() {
         CredentialPurpose.values().any { it.action == action && it.requiresAuthorization }
 
     var auditExportFormat by remember { mutableStateOf("json") }
+    var auditResult by remember { mutableStateOf<String?>(null) }
     val auditExportLauncher =
         rememberSafeLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
             if (uri != null) {
+                val successStr = context.getString(R.string.vault_audit_export_success)
+                val failedStr = context.getString(R.string.vault_audit_export_failed)
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
                             val text = if (auditExportFormat == "csv") AuditExporter.toCsv(shownAudit) else AuditExporter.toJson(shownAudit)
-                            context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                            val out = context.contentResolver.openOutputStream(uri)
+                                ?: error("Could not open output stream for audit export")
+                            out.use { it.write(text.toByteArray()) }
                         }
+                        auditResult = formatAuditExportResult(shownAudit.size, null, successStr, failedStr)
+                    }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        auditResult = formatAuditExportResult(shownAudit.size, e, successStr, failedStr)
                     }
                 }
             }
@@ -603,6 +612,7 @@ fun VaultPage() {
                         auditRetentionDays = auditRetentionDays,
                         auditCap = auditCap,
                         auditRollupMinutes = auditRollupMinutes,
+                        auditResult = auditResult,
                         onExportAudit = { fmt ->
                             auditExportFormat = fmt
                             auditExportLauncher.launch("vault-audit-${System.currentTimeMillis()}.$fmt")
@@ -770,3 +780,15 @@ internal fun formatVaultExportResult(
     partialTemplate: String,
 ): String =
     if (skipped == 0) successTemplate.format(exported, format) else partialTemplate.format(exported, format, skipped)
+
+/**
+ * 审计导出结果文案：写盘成功报条数；失败报原因（与备份导出同口径，失败也必须有说法）。
+ */
+internal fun formatAuditExportResult(
+    entryCount: Int,
+    error: Throwable?,
+    successTemplate: String,
+    failedTemplate: String,
+): String =
+    if (error == null) successTemplate.format(entryCount)
+    else failedTemplate.format(error.message ?: "")

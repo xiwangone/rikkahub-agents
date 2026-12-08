@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import com.dokar.sonner.ToastType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +51,7 @@ import me.rerere.hugeicons.stroke.Share08
 import me.rerere.hugeicons.stroke.View
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -78,6 +80,7 @@ internal fun EditedFilesList(
     if (editedFiles.isEmpty()) return
 
     val context = LocalContext.current
+    val toaster = LocalToaster.current
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
     val workspaceRepository: WorkspaceRepository = koinInject()
@@ -262,6 +265,11 @@ internal fun EditedFilesList(
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                 context.startActivity(intent)
+                            }.onFailure {
+                                toaster.show(
+                                    context.getString(R.string.attachment_open_failed),
+                                    type = ToastType.Error,
+                                )
                             }
                             } finally {
                                 openingExport = false
@@ -317,6 +325,11 @@ internal fun EditedFilesList(
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
                                 context.startActivity(Intent.createChooser(intent, null))
+                            }.onFailure {
+                                toaster.show(
+                                    context.getString(R.string.attachment_open_failed),
+                                    type = ToastType.Error,
+                                )
                             }
                         }
                     },

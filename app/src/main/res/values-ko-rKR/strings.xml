@@ -3484,6 +3484,9 @@
   <string name="vault_audit_time_7d">최근 7일</string>
   <string name="vault_audit_export_json">JSON 내보내기</string>
   <string name="vault_audit_export_csv">CSV 내보내기</string>
+  <string name="vault_audit_export_success">감사 로그를 내보냈습니다(%1$d개)</string>
+  <string name="vault_audit_export_failed">감사 로그 내보내기 실패: %1$s</string>
+  <string name="workspace_storage_open_settings_failed">시스템 설정을 열 수 없습니다</string>
   <string name="vault_audit_retention_days">보관 일수</string>
   <string name="vault_audit_retention_count">보관 개수</string>
   <string name="vault_audit_anomaly_line">⚠ %1$s: 최근 %2$d분 동안 %3$d회 호출 / %4$d가지 용도. 의도한 사용인지 확인하세요.</string>

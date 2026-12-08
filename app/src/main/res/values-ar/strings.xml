@@ -2955,6 +2955,9 @@
   <string name="vault_audit_time_7d">آخر 7 أيام</string>
   <string name="vault_audit_export_json">تصدير JSON</string>
   <string name="vault_audit_export_csv">تصدير CSV</string>
+  <string name="vault_audit_export_success">تم تصدير سجل التدقيق (%1$d إدخال)</string>
+  <string name="vault_audit_export_failed">فشل تصدير سجل التدقيق: %1$s</string>
+  <string name="workspace_storage_open_settings_failed">تعذّر فتح إعدادات النظام</string>
   <string name="vault_audit_retention_days">أيام الاحتفاظ</string>
   <string name="vault_audit_retention_count">عدد السجلات المحفوظة</string>
   <string name="vault_audit_anomaly_line">⚠ %1$s: %3$d استدعاءات / %4$d استخدامات خلال %2$d دقيقة — يُرجى التأكد من كونها متوقعة.</string>

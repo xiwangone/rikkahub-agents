@@ -505,6 +505,11 @@ fun WorkspaceDetailPage(id: String) {
                                                             }
                                                         runCatching {
                                                             context.startActivity(Intent.createChooser(intent, null))
+                                                        }.onFailure {
+                                                            toaster.show(
+                                                                context.getString(R.string.attachment_open_failed),
+                                                                type = ToastType.Error,
+                                                            )
                                                         }
                                                     },
                                                     onFail = { openingFileName = null },
