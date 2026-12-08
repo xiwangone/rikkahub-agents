@@ -60,6 +60,8 @@ fun MediaCreationSessionsPage(vm: MediaCreationSessionsVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var renaming by remember { mutableStateOf<MediaCreationSession?>(null) }
     var deleting by remember { mutableStateOf<MediaCreationSession?>(null) }
+    // 新建会话进行中：连点会在库里建两个空会话（newSession 每次都插一行）。
+    var creatingSession by remember { mutableStateOf(false) }
 
     val open: (Uuid) -> Unit = { id ->
         navController.navigate(Screen.MediaCreation(id.toString())) { launchSingleTop = true }
@@ -75,7 +77,16 @@ fun MediaCreationSessionsPage(vm: MediaCreationSessionsVM = koinViewModel()) {
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { vm.newSession(open) }) {
+            FloatingActionButton(
+                onClick = {
+                    if (creatingSession) return@FloatingActionButton
+                    creatingSession = true
+                    vm.newSession { id ->
+                        creatingSession = false
+                        open(id)
+                    }
+                },
+            ) {
                 Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.media_creation_page_new_session))
             }
         },

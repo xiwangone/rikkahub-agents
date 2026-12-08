@@ -1,10 +1,9 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -49,10 +48,11 @@ internal fun PerplexityOptions(
             Text(stringResource(R.string.search_detail_max_tokens))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.maxTokens?.takeIf { it > 0 }?.toString() ?: "",
-            onValueChange = { value ->
+            onCommit = { value ->
                 onUpdateOptions(options.copy(maxTokens = value.toIntOrNull()))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -64,10 +64,11 @@ internal fun PerplexityOptions(
             Text(stringResource(R.string.search_detail_max_tokens_per_page))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.maxTokensPerPage?.takeIf { it > 0 }?.toString() ?: "",
-            onValueChange = { value ->
+            onCommit = { value ->
                 onUpdateOptions(options.copy(maxTokensPerPage = value.toIntOrNull()))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -119,12 +120,14 @@ internal fun JinaOptions(
             Text(stringResource(R.string.search_detail_search_url))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.searchUrl,
             singleLine = true,
-            onValueChange = {
-                onUpdateOptions(options.copy(searchUrl = it.trim()))
+            onCommit = {
+                onUpdateOptions(options.copy(searchUrl = it))
+                true
             },
+            transform = { it.trim() },
             modifier = Modifier.fillMaxWidth(),
             placeholder = {
                 Text("https://s.jina.ai/")
@@ -137,12 +140,14 @@ internal fun JinaOptions(
             Text(stringResource(R.string.search_detail_scrape_url))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.scrapeUrl,
             singleLine = true,
-            onValueChange = {
-                onUpdateOptions(options.copy(scrapeUrl = it.trim()))
+            onCommit = {
+                onUpdateOptions(options.copy(scrapeUrl = it))
+                true
             },
+            transform = { it.trim() },
             modifier = Modifier.fillMaxWidth(),
             placeholder = {
                 Text("https://r.jina.ai/")
@@ -275,11 +280,12 @@ internal fun GrokOptions(
             Text(stringResource(R.string.search_detail_model))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.model,
             singleLine = true,
-            onValueChange = {
+            onCommit = {
                 onUpdateOptions(options.copy(model = it))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -290,10 +296,11 @@ internal fun GrokOptions(
             Text(stringResource(R.string.search_detail_custom_url))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.customUrl,
-            onValueChange = {
+            onCommit = {
                 onUpdateOptions(options.copy(customUrl = it))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -304,10 +311,11 @@ internal fun GrokOptions(
             Text(stringResource(R.string.search_detail_system_prompt))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.systemPrompt,
-            onValueChange = {
+            onCommit = {
                 onUpdateOptions(options.copy(systemPrompt = it))
+                true
             },
             minLines = 3,
             modifier = Modifier.fillMaxWidth(),
@@ -347,12 +355,14 @@ internal fun KimiOptions(
     }
 
     FormItem(label = { Text(stringResource(R.string.search_detail_api_url)) }) {
-        SettingTextField(
+        DeferredTextField(
             value = options.baseUrl,
             singleLine = true,
-            onValueChange = {
-                onUpdateOptions(options.copy(baseUrl = it.trim()))
+            onCommit = {
+                onUpdateOptions(options.copy(baseUrl = it))
+                true
             },
+            transform = { it.trim() },
             modifier = Modifier.fillMaxWidth(),
             placeholder = {
                 Text(KimiSearchService.DEFAULT_BASE_URL)
@@ -374,11 +384,12 @@ internal fun CustomJsOptions(
             Text(stringResource(R.string.search_detail_name))
         },
     ) {
-        SettingTextField(
+        DeferredTextField(
             value = options.name,
             singleLine = true,
-            onValueChange = {
+            onCommit = {
                 onUpdateOptions(options.copy(name = it))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(stringResource(R.string.search_detail_custom_search_placeholder)) },
@@ -393,10 +404,11 @@ internal fun CustomJsOptions(
             Text(stringResource(R.string.search_detail_search_script))
         },
     ) {
-        OutlinedTextField(
+        DeferredTextField(
             value = options.searchScript,
-            onValueChange = {
+            onCommit = {
                 onUpdateOptions(options.copy(searchScript = it))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
             minLines = 8,
@@ -419,10 +431,11 @@ internal fun CustomJsOptions(
             Text(stringResource(R.string.search_detail_scrape_script_desc))
         },
     ) {
-        OutlinedTextField(
+        DeferredTextField(
             value = options.scrapeScript,
-            onValueChange = {
+            onCommit = {
                 onUpdateOptions(options.copy(scrapeScript = it))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
             minLines = 4,

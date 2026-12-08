@@ -23,7 +23,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -66,6 +65,7 @@ import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.web.WebServerManager
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.components.setting.ConfirmDialogState
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.request
 import me.rerere.rikkahub.ui.components.setting.NetworkAccessField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
@@ -93,10 +93,7 @@ fun SettingWebServerPage() {
     val clipboardManager = LocalClipboardManager.current
     val toaster = LocalToaster.current
     val copiedText = stringResource(R.string.copied)
-    var portText by remember(settings.webServerPort) {
-        mutableStateOf(settings.webServerPort.toString())
-    }
-    var accessPasswordText by remember(settings.webServerAccessPassword) {
+    var accessPasswordText by remember {
         mutableStateOf(settings.webServerAccessPassword)
     }
     val pendingPasswordClear = remember { ConfirmDialogState<Unit>() }
@@ -157,7 +154,8 @@ fun SettingWebServerPage() {
             return
         }
         scope.launch {
-            settingsStore.update { it.copy(webServerJwtEnabled = checked) }
+            // 取反读最新持久值，快速连点不写错末态。
+            settingsStore.update { it.copy(webServerJwtEnabled = !it.webServerJwtEnabled) }
         }
     }
 
@@ -244,20 +242,19 @@ fun SettingWebServerPage() {
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_port)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_port_desc)) },
                         trailingContent = {
-                            TextField(
-                                value = portText,
-                                onValueChange = { value ->
-                                    portText = value.filter { it.isDigit() }
-                                    val port = portText.toIntOrNull()
-                                    if (port != null && port in 1024..65535) {
-                                        scope.launch {
-                                            settingsStore.update { it.copy(webServerPort = port) }
-                                        }
+                            DeferredTextField(
+                                value = settings.webServerPort.toString(),
+                                onCommit = { text ->
+                                    val port = text.toIntOrNull()?.takeIf { it in 1024..65535 }
+                                        ?: return@DeferredTextField false
+                                    scope.launch {
+                                        settingsStore.update { it.copy(webServerPort = port) }
                                     }
+                                    true
                                 },
+                                inputFilter = { it.filter { ch -> ch.isDigit() } },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
-                                isError = portText.toIntOrNull()?.let { it !in 1024..65535 } ?: true,
                                 modifier = Modifier.width(100.dp),
                                 enabled = !serverState.isRunning,
                                 shape = CircleShape,

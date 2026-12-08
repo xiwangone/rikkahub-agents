@@ -170,6 +170,8 @@ fun VaultPage() {
 
     val biometricBuffer: BiometricResultBuffer = koinInject()
     var unlocked by remember { mutableStateOf(!biometricEnabled) }
+    // 指纹验证进行中：连点会弹两个指纹窗，后完成的那个会覆盖先完成的解锁结果。
+    var authenticating by remember { mutableStateOf(false) }
     LaunchedEffect(biometricEnabled) {
         if (biometricEnabled && !unlocked) {
             val ok =
@@ -690,15 +692,22 @@ fun VaultPage() {
                 )
                 val biometricOpenTitle = stringResource(R.string.vault_biometric_open_title)
                 Button(
+                    enabled = !authenticating,
                     onClick = {
+                        if (authenticating) return@Button
+                        authenticating = true
                         scope.launch {
-                            val ok =
-                                VaultBiometric.authenticate(
-                                    context = context,
-                                    buffer = biometricBuffer,
-                                    title = biometricOpenTitle,
-                                )
-                            unlocked = ok
+                            try {
+                                val ok =
+                                    VaultBiometric.authenticate(
+                                        context = context,
+                                        buffer = biometricBuffer,
+                                        title = biometricOpenTitle,
+                                    )
+                                unlocked = ok
+                            } finally {
+                                authenticating = false
+                            }
                         }
                     },
                 ) { Text(stringResource(R.string.vault_biometric_unlock)) }

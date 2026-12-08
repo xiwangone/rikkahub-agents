@@ -226,9 +226,10 @@ internal fun InstallRootfsDialog(
                             selected = selected,
                             onClick = {
                                 if (preset.lxcDebian) {
+                                    if (resolvingLxc) return@FilterChip
                                     url = preset.url
+                                    resolvingLxc = true
                                     scope.launch {
-                                        resolvingLxc = true
                                         url = resolveLxcDebianRootfs() ?: preset.url
                                         resolvingLxc = false
                                     }
@@ -331,8 +332,11 @@ internal fun InstallRootfsDialog(
                 onClick = {
                     val trimmed = url.trim()
                     if (trimmed.contains("/images/debian/trixie/")) {
+                        // 标志必须在 onClick 里同步置位再起协程：放 launch 里时，两次点击可能都赶在置位前进入，
+                        // 解析与安装会跑两遍。
+                        if (resolvingLxc) return@TextButton
+                        resolvingLxc = true
                         scope.launch {
-                            resolvingLxc = true
                             val resolved = resolveLxcDebianRootfs() ?: trimmed
                             resolvingLxc = false
                             // 安装成功即记入已保存链接：以前装完就丢，下次还要重打。

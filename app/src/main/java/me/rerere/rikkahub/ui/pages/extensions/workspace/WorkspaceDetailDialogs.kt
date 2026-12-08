@@ -539,6 +539,8 @@ internal fun WorkspaceDirectoryPickerDialog(
     // 新建文件夹并移入：名字在弹窗里现填，建好直接以新文件夹为移动目标。
     var newFolderName by remember { mutableStateOf("") }
     var createError by remember { mutableStateOf<String?>(null) }
+    // 新建进行中：连点会建两次，第二建因同名已存在而报错（onCreateFolder 返回失败）。
+    var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val newTrimmed = newFolderName.trim()
     val newIllegal = workspaceIllegalNameChars.any { newTrimmed.contains(it) }
@@ -642,12 +644,18 @@ internal fun WorkspaceDirectoryPickerDialog(
                     // 放在组合作用域读：onFailure 的协程里调不了 stringResource。
                     val createFailed = stringResource(R.string.workspace_detail_create_failed)
                     TextButton(
-                        enabled = newTrimmed.isNotBlank() && !newIllegal && !newConflict && options != null,
+                        enabled = newTrimmed.isNotBlank() && !newIllegal && !newConflict && options != null && !creating,
                         onClick = {
+                            if (creating) return@TextButton
+                            creating = true
                             scope.launch {
-                                onCreateFolder(path, newTrimmed)
-                                    .onSuccess { created -> onConfirm(created) }
-                                    .onFailure { createError = it.message ?: createFailed }
+                                try {
+                                    onCreateFolder(path, newTrimmed)
+                                        .onSuccess { created -> onConfirm(created) }
+                                        .onFailure { createError = it.message ?: createFailed }
+                                } finally {
+                                    creating = false
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),

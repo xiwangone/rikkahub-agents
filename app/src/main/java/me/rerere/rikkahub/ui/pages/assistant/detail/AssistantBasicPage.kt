@@ -23,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,7 @@ import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.Select
@@ -213,7 +215,7 @@ internal fun AssistantBasicContent(
                 checked = assistant.useAssistantAvatar,
                 onCheckedChange = {
                     onUpdateAssistant { current -> current.copy(
-                            useAssistantAvatar = it,
+                            useAssistantAvatar = !current.useAssistantAvatar,
                         )
                     }
                 },
@@ -224,7 +226,7 @@ internal fun AssistantBasicContent(
                 checked = assistant.allowPerConversationModel,
                 onCheckedChange = {
                     onUpdateAssistant { current -> current.copy(
-                            allowPerConversationModel = it,
+                            allowPerConversationModel = !current.allowPerConversationModel,
                         )
                     }
                 },
@@ -259,7 +261,7 @@ internal fun AssistantBasicContent(
                 checked = assistant.streamOutput,
                 onCheckedChange = {
                     onUpdateAssistant { current -> current.copy(
-                            streamOutput = it,
+                            streamOutput = !current.streamOutput,
                         )
                     }
                 },
@@ -306,7 +308,7 @@ internal fun AssistantBasicContent(
             switchItem(
                 checked = assistant.fastPathRouterEnabled,
                 onCheckedChange = {
-                    onUpdateAssistant { current -> current.copy(fastPathRouterEnabled = it) }
+                    onUpdateAssistant { current -> current.copy(fastPathRouterEnabled = !current.fastPathRouterEnabled) }
                 },
                 supportingContent = { Text(stringResource(R.string.assistant_page_fast_path_router_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_fast_path_router)) },
@@ -320,9 +322,9 @@ internal fun AssistantBasicContent(
                 trailingContent = {
                     Switch(
                         checked = assistant.temperature != null,
-                        onCheckedChange = { enabled ->
+                        onCheckedChange = {
                             onUpdateAssistant { current -> current.copy(
-                                    temperature = if (enabled) 1.0f else null,
+                                    temperature = if (current.temperature == null) 1.0f else null,
                                 )
                             }
                         },
@@ -361,9 +363,9 @@ internal fun AssistantBasicContent(
                 trailingContent = {
                     Switch(
                         checked = assistant.topP != null,
-                        onCheckedChange = { enabled ->
+                        onCheckedChange = {
                             onUpdateAssistant { current -> current.copy(
-                                    topP = if (enabled) 1.0f else null,
+                                    topP = if (current.topP == null) 1.0f else null,
                                 )
                             }
                         },
@@ -402,9 +404,9 @@ internal fun AssistantBasicContent(
                 trailingContent = {
                     Switch(
                         checked = assistant.frequencyPenalty != null,
-                        onCheckedChange = { enabled ->
+                        onCheckedChange = {
                             onUpdateAssistant { current -> current.copy(
-                                    frequencyPenalty = if (enabled) 0.5f else null,
+                                    frequencyPenalty = if (current.frequencyPenalty == null) 0.5f else null,
                                 )
                             }
                         },
@@ -443,9 +445,9 @@ internal fun AssistantBasicContent(
                 trailingContent = {
                     Switch(
                         checked = assistant.presencePenalty != null,
-                        onCheckedChange = { enabled ->
+                        onCheckedChange = {
                             onUpdateAssistant { current -> current.copy(
-                                    presencePenalty = if (enabled) 0.3f else null,
+                                    presencePenalty = if (current.presencePenalty == null) 0.3f else null,
                                 )
                             }
                         },
@@ -482,10 +484,7 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_context_message_limit)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_context_message_limit_desc)) },
             ) {
-                var contextMessageLimitInput by remember(
-                    assistant.id,
-                    assistant.contextMessageLimit,
-                ) {
+                var contextMessageLimitInput by remember(assistant.id) {
                     mutableStateOf(assistant.contextMessageLimit.toString())
                 }
                 var contextMessageLimitFocused by remember(assistant.id) {
@@ -506,6 +505,10 @@ internal fun AssistantBasicContent(
                     }
                 }
 
+                DisposableEffect(assistant.id) {
+                    onDispose { commitContextMessageLimit() }
+                }
+
                 OutlinedTextField(
                     value = contextMessageLimitInput,
                     onValueChange = { input ->
@@ -513,9 +516,6 @@ internal fun AssistantBasicContent(
                             (input.isEmpty() || input.toIntOrNull() != null)
                         ) {
                             contextMessageLimitInput = input
-                            input.toIntOrNull()
-                                ?.takeIf { it != assistant.contextMessageLimit }
-                                ?.let { onUpdateAssistant { current -> current.copy(contextMessageLimit = it) } }
                         }
                     },
                     modifier =
@@ -584,21 +584,37 @@ internal fun AssistantBasicContent(
                         onUpdateAssistant { current -> current.copy(tokenBudgetSoftCap = s, tokenBudgetHardCap = h) }
                     }
                 }
-                var tokenSoftInput by remember(assistant.id, assistant.tokenBudgetSoftCap) {
+                var tokenSoftInput by remember(assistant.id) {
                     mutableStateOf(assistant.tokenBudgetSoftCap?.let { formatTokens(it) }.orEmpty())
                 }
-                var tokenHardInput by remember(assistant.id, assistant.tokenBudgetHardCap) {
+                var tokenHardInput by remember(assistant.id) {
                     mutableStateOf(assistant.tokenBudgetHardCap?.let { formatTokens(it) }.orEmpty())
+                }
+                var tokenBudgetFocused by remember(assistant.id) {
+                    mutableStateOf(false)
+                }
+                fun commitTokenBudgetOnBlur() {
+                    commitTokenBudget(tokenSoftInput, tokenHardInput)
+                }
+                DisposableEffect(assistant.id) {
+                    onDispose { commitTokenBudgetOnBlur() }
                 }
                 OutlinedTextField(
                     value = tokenSoftInput,
                     onValueChange = { input ->
                         if (input.matches(Regex("^[0-9]{0,9}[KkMm]?$"))) {
                             tokenSoftInput = input
-                            commitTokenBudget(input, tokenHardInput)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (tokenBudgetFocused && !focusState.isFocused) {
+                                    commitTokenBudgetOnBlur()
+                                }
+                                tokenBudgetFocused = focusState.isFocused
+                            },
                     label = { Text(stringResource(R.string.assistant_page_token_budget_soft)) },
                     supportingText = {
                         val hint = stringResource(R.string.assistant_page_token_budget_soft_hint)
@@ -613,10 +629,17 @@ internal fun AssistantBasicContent(
                     onValueChange = { input ->
                         if (input.matches(Regex("^[0-9]{0,9}[KkMm]?$"))) {
                             tokenHardInput = input
-                            commitTokenBudget(tokenSoftInput, input)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (tokenBudgetFocused && !focusState.isFocused) {
+                                    commitTokenBudgetOnBlur()
+                                }
+                                tokenBudgetFocused = focusState.isFocused
+                            },
                     label = { Text(stringResource(R.string.assistant_page_token_budget_hard)) },
                     supportingText = {
                         val hint = stringResource(R.string.assistant_page_token_budget_hard_hint)
@@ -640,20 +663,20 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_max_tokens)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_max_tokens_desc)) },
             ) {
-                OutlinedTextField(
+                DeferredTextField(
                     value = assistant.maxTokens?.toString() ?: "",
-                    onValueChange = { text ->
-                        val tokens =
-                            if (text.isBlank()) {
-                                null
-                            } else {
-                                text.toIntOrNull()?.takeIf { it > 0 }
-                            }
-                        onUpdateAssistant { current -> current.copy(
-                                maxTokens = tokens,
-                            )
+                    onCommit = { text ->
+                        if (text.isBlank()) {
+                            onUpdateAssistant { current -> current.copy(maxTokens = null) }
+                            true
+                        } else {
+                            val tokens = text.toIntOrNull()?.takeIf { it > 0 }
+                                ?: return@DeferredTextField false
+                            onUpdateAssistant { current -> current.copy(maxTokens = tokens) }
+                            true
                         }
                     },
+                    inputFilter = { it.filter { ch -> ch.isDigit() } },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = {
                         Text(stringResource(R.string.assistant_page_max_tokens_no_limit))
@@ -665,6 +688,8 @@ internal fun AssistantBasicContent(
                             Text(stringResource(R.string.assistant_page_max_tokens_no_token_limit))
                         }
                     },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                 )
             }
         }
@@ -674,7 +699,7 @@ internal fun AssistantBasicContent(
                 checked = assistant.useGradientBackground,
                 onCheckedChange = {
                     onUpdateAssistant { current -> current.copy(
-                            useGradientBackground = it,
+                            useGradientBackground = !current.useGradientBackground,
                         )
                     }
                 },

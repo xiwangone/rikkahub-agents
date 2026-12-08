@@ -42,6 +42,17 @@ fun ReminderTab(vm: BackupVM) {
         vm.updateSettings { current -> current.copy(backupReminderConfig = update) }
     }
 
+    /** 提醒开关：取反读最新持久值，快速连点不写错末态。 */
+    fun toggleReminderEnabled() {
+        vm.updateSettings { current ->
+            current.copy(
+                backupReminderConfig = current.backupReminderConfig.copy(
+                    enabled = !current.backupReminderConfig.enabled,
+                ),
+            )
+        }
+    }
+
     Column(
         modifier =
             Modifier
@@ -64,7 +75,7 @@ fun ReminderTab(vm: BackupVM) {
         ) {
             switchItem(
                 checked = config.enabled,
-                onCheckedChange = { updateConfig(config.copy(enabled = it)) },
+                onCheckedChange = { toggleReminderEnabled() },
                 leadingContent = { CardGroupIcon(HugeIcons.Notification02) },
                 headlineContent = { Text(stringResource(R.string.backup_page_reminder_enable)) },
             )

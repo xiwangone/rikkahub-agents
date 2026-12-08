@@ -198,10 +198,13 @@ fun SshKeyPairDialog(
                         OutlinedButton(
                             onClick = {
                                 val name = savedName ?: return@OutlinedButton
+                                // 标志必须在 onClick 里同步置位再起协程：放 launch 里时，两次点击可能都赶在置位前进入，
+                                // 同一把密钥会部署两次。
+                                if (deploying) return@OutlinedButton
+                                deploying = true
+                                deployDone = false
+                                deployError = null
                                 scope.launch {
-                                    deploying = true
-                                    deployDone = false
-                                    deployError = null
                                     val err = onDeploy(name, publicKey.orEmpty())
                                     deploying = false
                                     if (err == null) {

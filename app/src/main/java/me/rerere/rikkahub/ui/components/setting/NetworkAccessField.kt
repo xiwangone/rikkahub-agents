@@ -17,8 +17,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -49,19 +56,49 @@ fun NetworkAccessField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    // 打字走本地草稿、失焦再写回：值直接取自设置时，逐键写库会让回流的旧值把刚输入
+    // 的字符顶回来。点预设 chip 是离散动作，直接写回并同步草稿。
+    var draft by remember { mutableStateOf(value) }
+    var lastSynced by remember { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestValue by rememberUpdatedState(value)
+    if (!focused && draft == lastSynced && value != lastSynced) {
+        draft = value
+        lastSynced = value
+    }
+    fun commitDraft() {
+        val text = draft
+        if (text == latestValue) return
+        latestOnValueChange(text)
+        draft = text
+        lastSynced = text
+    }
+    fun commitExternal(newValue: String) {
+        latestOnValueChange(newValue)
+        draft = newValue
+        lastSynced = newValue
+    }
+    DisposableEffect(Unit) {
+        onDispose { commitDraft() }
+    }
+
     Column(modifier = modifier) {
         OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = draft,
+            onValueChange = { draft = it },
             label = { Text(label) },
             supportingText = supportingText?.let { text -> { Text(text) } },
             singleLine = true,
             enabled = enabled,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
+            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus().onFocusChanged { state ->
+                if (focused && !state.isFocused) commitDraft()
+                focused = state.isFocused
+            },
         )
 
-        val entries = parseCidrEntries(value)
+        val entries = parseCidrEntries(draft)
         val saveable = entries.filter { it !in presets }
         if (presets.isNotEmpty() || saveable.isNotEmpty()) {
             Text(
@@ -77,7 +114,7 @@ fun NetworkAccessField(
                 presets.forEach { cidr ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AssistChip(
-                            onClick = { onValueChange((entries + cidr).distinct().joinToString(", ")) },
+                            onClick = { commitExternal((entries + cidr).distinct().joinToString(", ")) },
                             enabled = enabled,
                             label = { Text(cidr) },
                         )

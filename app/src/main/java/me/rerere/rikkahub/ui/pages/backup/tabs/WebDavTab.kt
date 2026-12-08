@@ -60,7 +60,9 @@ import me.rerere.hugeicons.stroke.PlusSign
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.WebDavConfig
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavException
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -173,12 +175,13 @@ fun WebDavTab(
     }
 
     /** 编辑当前配置：同步到列表（存在则更新，否则追加）与单字段兼容槽。 */
-    fun updateWebDavConfig(newConfig: WebDavConfig) {
-        val cfgList = webDavConfigs
+    /** 把一份 WebDAV 配置写回列表与单字段兼容槽：合并读最新值，避免并发写互相覆盖。 */
+    fun mergeWebDavConfig(current: Settings, newConfig: WebDavConfig): Settings {
+        val cfgList = current.webDavConfigs
         // 列表为空（旧单配置模式）→ 首次编辑进列表并分配稳定 id；否则沿用现有 id
         val effectiveId =
             if (cfgList.isEmpty()) {
-                settings.webDavConfig.id.ifBlank { Uuid.random().toString() }
+                current.webDavConfig.id.ifBlank { Uuid.random().toString() }
             } else {
                 newConfig.id.ifBlank { Uuid.random().toString() }
             }
@@ -189,13 +192,15 @@ fun WebDavTab(
             } else {
                 cfgList + cfg
             }
-        vm.updateSettings { current ->
-            current.copy(
-                webDavConfig = cfg,
-                webDavConfigs = newList,
-                activeWebDavConfigId = effectiveId,
-            )
-        }
+        return current.copy(
+            webDavConfig = cfg,
+            webDavConfigs = newList,
+            activeWebDavConfigId = effectiveId,
+        )
+    }
+
+    fun updateWebDavConfig(newConfig: WebDavConfig) {
+        vm.updateSettings { current -> mergeWebDavConfig(current, newConfig) }
     }
 
     /** 切换当前配置。 */
@@ -327,10 +332,11 @@ fun WebDavTab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_config_name)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = webDavConfig.name,
-                            onValueChange = { updateWebDavConfig(webDavConfig.copy(name = it.trim())) },
+                            onCommit = { updateWebDavConfig(webDavConfig.copy(name = it)); true },
+                            transform = { it.trim() },
                             placeholder = { Text(webDavConfig.displayName.ifBlank { stringResource(R.string.backup_config_unnamed) }) },
                             singleLine = true,
                         )
@@ -339,10 +345,11 @@ fun WebDavTab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_webdav_server_address)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = webDavConfig.url,
-                            onValueChange = { updateWebDavConfig(webDavConfig.copy(url = it.trim())) },
+                            onCommit = { updateWebDavConfig(webDavConfig.copy(url = it)); true },
+                            transform = { it.trim() },
                             placeholder = { Text("https://example.com/dav") },
                             singleLine = true,
                         )
@@ -351,16 +358,11 @@ fun WebDavTab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_username)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = webDavConfig.username,
-                            onValueChange = {
-                                updateWebDavConfig(
-                                    webDavConfig.copy(
-                                        username = it.trim(),
-                                    ),
-                                )
-                            },
+                            onCommit = { updateWebDavConfig(webDavConfig.copy(username = it)); true },
+                            transform = { it.trim() },
                             singleLine = true,
                         )
                     },
@@ -381,10 +383,11 @@ fun WebDavTab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_path)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = webDavConfig.path,
-                            onValueChange = { updateWebDavConfig(webDavConfig.copy(path = it.trim())) },
+                            onCommit = { updateWebDavConfig(webDavConfig.copy(path = it)); true },
+                            transform = { it.trim() },
                             singleLine = true,
                         )
                     },

@@ -76,6 +76,8 @@ internal fun VaultSessionSection(
     val tokenCopiedText = stringResource(R.string.vault_session_token_copied)
     val sessionRevokedText = stringResource(R.string.vault_session_revoked)
     val scope = rememberCoroutineScope()
+    // 签发进行中：连点会签发两个会话，UI 只显示最新一个 token，另一个成孤儿有效会话。
+    var issuingSession by remember { mutableStateOf(false) }
     Column(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -133,7 +135,10 @@ internal fun VaultSessionSection(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
+                    enabled = !issuingSession,
                     onClick = {
+                        if (issuingSession) return@Button
+                        issuingSession = true
                         scope.launch {
                             runCatching {
                                 if (biometricEnabled) {
@@ -164,7 +169,7 @@ internal fun VaultSessionSection(
                                 if (e is CancellationException) throw e
                                 onSessionResultChange(exportFailedFormat.format(e.message ?: ""))
                             }
-                        }
+                        }.invokeOnCompletion { issuingSession = false }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {

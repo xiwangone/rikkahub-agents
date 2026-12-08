@@ -186,8 +186,8 @@ fun SettingSubAgentsPage(vm: SettingVM = koinViewModel()) {
                         )
                         switchItem(
                             checked = settings.subAgentForegroundReceipt,
-                            onCheckedChange = { checked ->
-                                vm.updateSettings { current -> current.copy(subAgentForegroundReceipt = checked) }
+                            onCheckedChange = {
+                                vm.updateSettings { current -> current.copy(subAgentForegroundReceipt = !current.subAgentForegroundReceipt) }
                             },
                             headlineContent = {
                                 Text(stringResource(R.string.setting_sub_agents_page_foreground_receipt))

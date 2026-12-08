@@ -62,7 +62,7 @@ fun SettingPreferencesThemePage(vm: SettingVM = koinViewModel()) {
                 CardGroup {
                     switchItem(
                         checked = settings.dynamicColor,
-                        onCheckedChange = { vm.updateSettings { current -> current.copy(dynamicColor = it) } },
+                        onCheckedChange = { vm.updateSettings { current -> current.copy(dynamicColor = !current.dynamicColor) } },
                         supportingContent = { Text(stringResource(R.string.setting_page_dynamic_color_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_page_dynamic_color)) },
                     )

@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -55,19 +55,20 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     val nav = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val net = settings.networkSetting
-    var userAgent by remember(net.userAgent) {
-        mutableStateOf(net.userAgent)
-    }
     val defaultUserAgent = "RikkaHub-Agents-Android/${BuildConfig.VERSION_NAME}"
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     fun updateUserAgent(value: String) {
-        userAgent = value
         vm.updateSettings { current ->
             current.copy(
                 networkSetting = current.networkSetting.copy(userAgent = value),
             )
         }
+    }
+
+    /** 自动重试开关：取反读最新持久值，快速连点不写错末态。 */
+    fun toggleAutoRetry() {
+        vm.updateSettings { current -> current.copy(enableAutoRetry = !current.enableAutoRetry) }
     }
 
     Scaffold(
@@ -97,10 +98,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     },
                 ) {
                     item(
-                        onClick = {
-                            val next = !settings.enableAutoRetry
-                            vm.updateSettings { current -> current.copy(enableAutoRetry = next) }
-                        },
+                        onClick = { toggleAutoRetry() },
                         leadingContent = {
                             CardGroupIcon(
                                 icon = HugeIcons.Refresh,
@@ -114,9 +112,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                         trailingContent = {
                             Switch(
                                 checked = settings.enableAutoRetry,
-                                onCheckedChange = { enabled ->
-                                    vm.updateSettings { current -> current.copy(enableAutoRetry = enabled) }
-                                },
+                                onCheckedChange = { toggleAutoRetry() },
                             )
                         },
                     )
@@ -166,9 +162,9 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                                 horizontalAlignment = Alignment.End,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                SettingTextField(
-                                    value = userAgent,
-                                    onValueChange = ::updateUserAgent,
+                                DeferredTextField(
+                                    value = net.userAgent,
+                                    onCommit = { updateUserAgent(it); true },
                                     modifier = Modifier.fillMaxWidth(),
                                     label = {
                                         Text(stringResource(R.string.setting_page_preferences_network_user_agent))
@@ -186,7 +182,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                                 )
                                 TextButton(
                                     onClick = { updateUserAgent("") },
-                                    enabled = userAgent.isNotEmpty(),
+                                    enabled = net.userAgent.isNotEmpty(),
                                 ) {
                                     Text(stringResource(R.string.setting_model_page_reset_to_default))
                                 }

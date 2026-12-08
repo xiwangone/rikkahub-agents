@@ -104,6 +104,8 @@ internal fun VaultAuditAndBackupSection(
     val biometricBuffer: BiometricResultBuffer = koinInject()
 
     var auditExpanded by remember { mutableStateOf(false) }
+    // 清空审计指纹验证进行中：连点会弹两个指纹窗，后完成的那个会覆盖先完成的确认结果。
+    var clearingAudit by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // 1. 审计日志
         CardGroup(
@@ -315,16 +317,23 @@ internal fun VaultAuditAndBackupSection(
                 )
                 val clearAuditTitle = stringResource(R.string.vault_audit_clear)
                 OutlinedButton(
+                    enabled = !clearingAudit,
                     onClick = {
+                        if (clearingAudit) return@OutlinedButton
+                        clearingAudit = true
                         scope.launch {
-                            val ok =
-                                VaultBiometric.authenticate(
-                                    context = context,
-                                    buffer = biometricBuffer,
-                                    title = clearAuditTitle,
-                                )
-                            if (ok) {
-                                onClearAuditConfirmed()
+                            try {
+                                val ok =
+                                    VaultBiometric.authenticate(
+                                        context = context,
+                                        buffer = biometricBuffer,
+                                        title = clearAuditTitle,
+                                    )
+                                if (ok) {
+                                    onClearAuditConfirmed()
+                                }
+                            } finally {
+                                clearingAudit = false
                             }
                         }
                     },

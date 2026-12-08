@@ -113,6 +113,8 @@ internal fun CredentialRow(
     val scope = rememberCoroutineScope()
     var plaintext by remember(entry.id) { mutableStateOf<String?>(null) }
     var biometricEnabled by remember { mutableStateOf(true) }
+    // 查看明文指纹验证进行中：连点会弹两个指纹窗，通过两次会把明文开关拨两次（显示又藏回去）。
+    var authenticating by remember { mutableStateOf(false) }
     // 导出私钥：弹窗确认后由系统文件选择器选定落地位置
     var exportDialog by remember { mutableStateOf(false) }
     // 描述超长时才给展开入口（默认只显示 2 行）；全文在底部卡片里看
@@ -161,18 +163,24 @@ internal fun CredentialRow(
             onRevealToggle()
             return
         }
+        if (authenticating) return
+        authenticating = true
         val appContext = context.applicationContext
         scope.launch {
-            val ok = VaultBiometric.authenticate(
-                context = appContext,
-                buffer = biometricBuffer,
-                title = resStr(resources, R.string.vault_biometric_view_title),
-                subtitle = entry.name,
-            )
-            if (ok) {
-                plaintext = null // 强制重新解密
-                onRevealToggle()
-                scope.launch { repository.logAccess(entry.name, "manual", "view") }
+            try {
+                val ok = VaultBiometric.authenticate(
+                    context = appContext,
+                    buffer = biometricBuffer,
+                    title = resStr(resources, R.string.vault_biometric_view_title),
+                    subtitle = entry.name,
+                )
+                if (ok) {
+                    plaintext = null // 强制重新解密
+                    onRevealToggle()
+                    scope.launch { repository.logAccess(entry.name, "manual", "view") }
+                }
+            } finally {
+                authenticating = false
             }
         }
     }

@@ -242,7 +242,7 @@ private fun ModelSettingsPage(
                 switchItem(
                     checked = settings.enableSuggestion,
                     onCheckedChange = {
-                        vm.updateSettings { current -> current.copy(enableSuggestion = it) }
+                        vm.updateSettings { current -> current.copy(enableSuggestion = !current.enableSuggestion) }
                     },
                     headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
                 )

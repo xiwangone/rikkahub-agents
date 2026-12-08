@@ -399,8 +399,11 @@ private fun MediaCreationSelectionBar(
             val saveLabel = stringResource(if (saving) R.string.media_creation_page_saving else R.string.media_creation_page_save)
             IconButton(
                 onClick = {
+                    // 标志必须在 onClick 里同步置位再起协程：放 launch 里时，两次点击可能都赶在置位前进入，
+                    // 保存会跑两遍（同一批文件在相册里存两份）。
+                    if (saving) return@IconButton
+                    saving = true
                     scope.launch {
-                        saving = true
                         try {
                             val result = saveSelected(context, vm)
                             when {

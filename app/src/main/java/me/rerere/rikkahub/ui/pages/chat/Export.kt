@@ -94,6 +94,8 @@ fun ChatExportSheet(
     val settings = LocalSettings.current
     var imageExportOptions by remember { mutableStateOf(ImageExportOptions()) }
     var includeReasoning by remember { mutableStateOf(true) }
+    // 图片导出进行中：渲染 + 写相册 + 分享是异步的，期间按钮仍可点，连点会导出两份（相册里多一行）。
+    var exporting by remember { mutableStateOf(false) }
 
     if (visible) {
         ModalBottomSheet(
@@ -225,30 +227,37 @@ fun ChatExportSheet(
                             horizontalArrangement = Arrangement.End,
                         ) {
                             Button(
+                                enabled = !exporting,
                                 onClick = {
+                                    if (exporting) return@Button
+                                    exporting = true
                                     scope.launch {
-                                        runCatching {
-                                            exportToImage(
-                                                context = context,
-                                                scope = scope,
-                                                density = density,
-                                                conversation = conversation,
-                                                messages = selectedMessages,
-                                                settings = settings,
-                                                options = imageExportOptions,
-                                            )
-                                        }.onFailure {
-                                            if (it is CancellationException) throw it
-                                            AppLog.e(TAG, "ChatExportSheet: export image failed", it)
-                                            toaster.showFailure(context, it)
-                                        }.onSuccess { exported ->
-                                            if (exported) {
-                                                toaster.show(
-                                                    imageSuccessMessage,
-                                                    type = ToastType.Success,
+                                        try {
+                                            runCatching {
+                                                exportToImage(
+                                                    context = context,
+                                                    scope = scope,
+                                                    density = density,
+                                                    conversation = conversation,
+                                                    messages = selectedMessages,
+                                                    settings = settings,
+                                                    options = imageExportOptions,
                                                 )
-                                                onDismissRequest()
+                                            }.onFailure {
+                                                if (it is CancellationException) throw it
+                                                AppLog.e(TAG, "ChatExportSheet: export image failed", it)
+                                                toaster.showFailure(context, it)
+                                            }.onSuccess { exported ->
+                                                if (exported) {
+                                                    toaster.show(
+                                                        imageSuccessMessage,
+                                                        type = ToastType.Success,
+                                                    )
+                                                    onDismissRequest()
+                                                }
                                             }
+                                        } finally {
+                                            exporting = false
                                         }
                                     }
                                 },

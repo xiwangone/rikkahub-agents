@@ -688,6 +688,8 @@ private fun ImageGalleryScreen(
                         val image = generatedImages[index]
                         image?.let {
                             var showPreview by remember { mutableStateOf(false) }
+                            // 本张保存进行中：写相册是异步的（MediaStore 每次 insert 都新起一行），连点会存两份。
+                            var saving by remember { mutableStateOf(false) }
 
                             Card(
                                 modifier =
@@ -773,35 +775,42 @@ private fun ImageGalleryScreen(
                                             }
 
                                             IconButton(
+                                                enabled = !saving,
                                                 onClick = {
+                                                    if (saving) return@IconButton
+                                                    saving = true
                                                     scope.launch {
-                                                        if (!File(it.filePath).exists()) {
-                                                            toaster.show(
-                                                                message = context.getString(R.string.imggen_page_image_missing),
-                                                                type = ToastType.Error
-                                                            )
-                                                            return@launch
-                                                        }
                                                         try {
-                                                            filesManager.saveMessageImage(context, "file://${it.filePath}")
-                                                            toaster.show(
-                                                                message =
-                                                                    context.getString(
-                                                                        R.string.imggen_page_image_saved_success,
-                                                                    ),
-                                                                type = ToastType.Success,
-                                                            )
-                                                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                                                            throw ce
-                                                        } catch (e: Exception) {
-                                                            toaster.show(
-                                                                message =
-                                                                    context.getString(
-                                                                        R.string.imggen_page_save_failed,
-                                                                        e.message,
-                                                                    ),
-                                                                type = ToastType.Error,
-                                                            )
+                                                            if (!File(it.filePath).exists()) {
+                                                                toaster.show(
+                                                                    message = context.getString(R.string.imggen_page_image_missing),
+                                                                    type = ToastType.Error
+                                                                )
+                                                                return@launch
+                                                            }
+                                                            try {
+                                                                filesManager.saveMessageImage(context, "file://${it.filePath}")
+                                                                toaster.show(
+                                                                    message =
+                                                                        context.getString(
+                                                                            R.string.imggen_page_image_saved_success,
+                                                                        ),
+                                                                    type = ToastType.Success,
+                                                                )
+                                                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                                                throw ce
+                                                            } catch (e: Exception) {
+                                                                toaster.show(
+                                                                    message =
+                                                                        context.getString(
+                                                                            R.string.imggen_page_save_failed,
+                                                                            e.message,
+                                                                        ),
+                                                                    type = ToastType.Error,
+                                                                )
+                                                            }
+                                                        } finally {
+                                                            saving = false
                                                         }
                                                     }
                                                 },

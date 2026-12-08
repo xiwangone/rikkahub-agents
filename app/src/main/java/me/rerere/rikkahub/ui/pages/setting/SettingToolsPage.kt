@@ -97,10 +97,10 @@ fun SettingToolsPage(
             CardGroup(title = { Text(stringResource(R.string.setting_tools_section_detail)) }) {
                 switchItem(
                     checked = displaySetting.toolSurfaceTrimming,
-                    onCheckedChange = { on ->
+                    onCheckedChange = {
                         vm.updateSettings { current ->
                             current.copy(
-                                displaySetting = current.displaySetting.copy(toolSurfaceTrimming = on),
+                                displaySetting = current.displaySetting.copy(toolSurfaceTrimming = !current.displaySetting.toolSurfaceTrimming),
                             )
                         }
                     },
@@ -120,10 +120,10 @@ fun SettingToolsPage(
                 )
                 switchItem(
                     checked = displaySetting.toolStatsEnabled,
-                    onCheckedChange = { on ->
+                    onCheckedChange = {
                         vm.updateSettings { current ->
                             current.copy(
-                                displaySetting = current.displaySetting.copy(toolStatsEnabled = on),
+                                displaySetting = current.displaySetting.copy(toolStatsEnabled = !current.displaySetting.toolStatsEnabled),
                             )
                         }
                     },
@@ -158,8 +158,8 @@ fun SettingToolsPage(
                     trailingContent = {
                         Switch(
                             checked = settings.toolOutputEnabled,
-                            onCheckedChange = { on ->
-                                vm.updateSettings { current -> current.copy(toolOutputEnabled = on) }
+                            onCheckedChange = {
+                                vm.updateSettings { current -> current.copy(toolOutputEnabled = !current.toolOutputEnabled) }
                             },
                         )
                     },

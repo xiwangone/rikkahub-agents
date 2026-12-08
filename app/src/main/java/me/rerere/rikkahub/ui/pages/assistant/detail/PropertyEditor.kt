@@ -10,12 +10,14 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,6 +31,7 @@ import me.rerere.highlight.LocalCodeHighlighter
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeVisualTransformation
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.SelectTextField
@@ -90,8 +93,27 @@ fun CustomHeaders(
         CardGroup {
             headers.forEachIndexed { index, header ->
                 formItem {
-                    var headerName by remember(header.name) { mutableStateOf(header.name) }
-                    var headerValue by remember(header.value) { mutableStateOf(header.value) }
+                    // 名走本地草稿、失焦再写回：逐键写整列表会让回流的旧值把刚输入的字符顶回来。
+                    // 下拉选名是离散动作，直接写回。
+                    var headerNameDraft by remember { mutableStateOf(header.name) }
+                    var headerNameLastSynced by remember { mutableStateOf(header.name) }
+                    var headerNameFocused by remember { mutableStateOf(false) }
+                    if (!headerNameFocused && headerNameDraft == headerNameLastSynced && header.name != headerNameLastSynced) {
+                        headerNameDraft = header.name
+                        headerNameLastSynced = header.name
+                    }
+                    fun commitHeaderName() {
+                        val name = headerNameDraft.trim()
+                        if (name == header.name) return
+                        val updatedHeaders = headers.toMutableList()
+                        updatedHeaders[index] = updatedHeaders[index].copy(name = name)
+                        onUpdate(updatedHeaders)
+                        headerNameDraft = name
+                        headerNameLastSynced = name
+                    }
+                    DisposableEffect(Unit) {
+                        onDispose { commitHeaderName() }
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -101,29 +123,32 @@ fun CustomHeaders(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            val updateHeaderName = { name: String ->
-                                headerName = name
-                                val updatedHeaders = headers.toMutableList()
-                                updatedHeaders[index] = updatedHeaders[index].copy(name = name.trim())
-                                onUpdate(updatedHeaders)
-                            }
                             SelectTextField(
-                                value = headerName,
-                                options = commonHeaderNames(headerName),
-                                onValueChange = updateHeaderName,
-                                onOptionSelected = updateHeaderName,
-                                label = { Text(stringResource(R.string.assistant_page_header_name)) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = headerValue,
-                                onValueChange = {
-                                    headerValue = it
+                                value = headerNameDraft,
+                                options = commonHeaderNames(headerNameDraft),
+                                onValueChange = { headerNameDraft = it },
+                                onOptionSelected = { selectedName ->
                                     val updatedHeaders = headers.toMutableList()
-                                    updatedHeaders[index] =
-                                        updatedHeaders[index].copy(value = it.trim())
+                                    updatedHeaders[index] = updatedHeaders[index].copy(name = selectedName.trim())
                                     onUpdate(updatedHeaders)
+                                    headerNameDraft = selectedName
+                                    headerNameLastSynced = selectedName
                                 },
+                                label = { Text(stringResource(R.string.assistant_page_header_name)) },
+                                modifier = Modifier.fillMaxWidth().onFocusChanged { focusState ->
+                                    if (headerNameFocused && !focusState.hasFocus) commitHeaderName()
+                                    headerNameFocused = focusState.hasFocus
+                                },
+                            )
+                            DeferredTextField(
+                                value = header.value,
+                                onCommit = { text ->
+                                    val updatedHeaders = headers.toMutableList()
+                                    updatedHeaders[index] = updatedHeaders[index].copy(value = text)
+                                    onUpdate(updatedHeaders)
+                                    true
+                                },
+                                transform = { it.trim() },
                                 label = { Text(stringResource(R.string.assistant_page_header_value)) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -171,11 +196,43 @@ fun CustomBodies(
         CardGroup {
             customBodies.forEachIndexed { index, body ->
                 formItem {
-                    var bodyKey by remember(body.key) { mutableStateOf(body.key) }
-                    var bodyValueString by remember(body.value) {
+                    var jsonParseError by remember { mutableStateOf<String?>(null) }
+                    // 值走本地草稿、失焦再写回：逐键写整列表会让回流的旧值把刚输入的字符顶回来。
+                    // JSON 非法时只报错不写回，草稿保留、不回退，避免丢掉正在编辑的内容。
+                    var bodyValueDraft by remember {
                         mutableStateOf(jsonLenient.encodeToString(JsonElement.serializer(), body.value))
                     }
-                    var jsonParseError by remember { mutableStateOf<String?>(null) }
+                    var bodyValueLastSynced by remember {
+                        mutableStateOf(jsonLenient.encodeToString(JsonElement.serializer(), body.value))
+                    }
+                    var bodyValueFocused by remember { mutableStateOf(false) }
+                    val bodyValueEncoded = jsonLenient.encodeToString(JsonElement.serializer(), body.value)
+                    if (!bodyValueFocused && bodyValueDraft == bodyValueLastSynced && bodyValueEncoded != bodyValueLastSynced) {
+                        bodyValueDraft = bodyValueEncoded
+                        bodyValueLastSynced = bodyValueEncoded
+                    }
+                    fun commitBodyValue() {
+                        val newString = bodyValueDraft
+                        if (newString == bodyValueEncoded) return
+                        try {
+                            val newJsonValue = jsonLenient.parseToJsonElement(newString)
+                            val updatedBodies = customBodies.toMutableList()
+                            updatedBodies[index] = updatedBodies[index].copy(value = newJsonValue)
+                            onUpdate(updatedBodies)
+                            jsonParseError = null
+                            bodyValueDraft = newString
+                            bodyValueLastSynced = newString
+                        } catch (e: SerializationException) {
+                            jsonParseError =
+                                context.getString(
+                                    R.string.assistant_page_invalid_json,
+                                    e.message?.take(100) ?: "",
+                                )
+                        }
+                    }
+                    DisposableEffect(Unit) {
+                        onDispose { commitBodyValue() }
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -185,27 +242,24 @@ fun CustomBodies(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedTextField(
-                                value = bodyKey,
-                                onValueChange = {
-                                    bodyKey = it
+                            DeferredTextField(
+                                value = body.key,
+                                onCommit = { text ->
                                     val updatedBodies = customBodies.toMutableList()
-                                    updatedBodies[index] = updatedBodies[index].copy(key = it.trim())
+                                    updatedBodies[index] = updatedBodies[index].copy(key = text)
                                     onUpdate(updatedBodies)
+                                    true
                                 },
+                                transform = { it.trim() },
                                 label = { Text(stringResource(R.string.assistant_page_body_key)) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedTextField(
-                                value = bodyValueString,
+                                value = bodyValueDraft,
                                 onValueChange = { newString ->
-                                    bodyValueString = newString
+                                    bodyValueDraft = newString
                                     try {
-                                        val newJsonValue = jsonLenient.parseToJsonElement(newString)
-                                        val updatedBodies = customBodies.toMutableList()
-                                        updatedBodies[index] =
-                                            updatedBodies[index].copy(value = newJsonValue)
-                                        onUpdate(updatedBodies)
+                                        jsonLenient.parseToJsonElement(newString)
                                         jsonParseError = null
                                     } catch (e: SerializationException) {
                                         jsonParseError =
@@ -216,7 +270,10 @@ fun CustomBodies(
                                     }
                                 },
                                 label = { Text(stringResource(R.string.assistant_page_body_value)) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().onFocusChanged { focusState ->
+                                    if (bodyValueFocused && !focusState.hasFocus) commitBodyValue()
+                                    bodyValueFocused = focusState.hasFocus
+                                },
                                 isError = jsonParseError != null,
                                 supportingText = {
                                     if (jsonParseError != null) {

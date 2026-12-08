@@ -537,10 +537,10 @@ fun TunnelSettingSection(vm: SettingVM) {
                     Switch(
                         checked = network.tailscaleEphemeral,
                         enabled = !busy,
-                        onCheckedChange = { on ->
+                        onCheckedChange = {
                             vm.updateSettings { current ->
                                 current.copy(
-                                    networkSetting = current.networkSetting.copy(tailscaleEphemeral = on),
+                                    networkSetting = current.networkSetting.copy(tailscaleEphemeral = !current.networkSetting.tailscaleEphemeral),
                                 )
                             }
                         },

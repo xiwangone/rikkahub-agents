@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -113,31 +113,8 @@ fun SettingWebBridgePage() {
     val settings = LocalSettings.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scope = rememberCoroutineScope()
-
-    var webBridgeEcsHost by remember(settings.webBridgeEcsHost) {
-        mutableStateOf(settings.webBridgeEcsHost)
-    }
-    var webBridgeEcsUser by remember(settings.webBridgeEcsUser) {
-        mutableStateOf(settings.webBridgeEcsUser)
-    }
-    var webBridgeSshPort by remember(settings.webBridgeEcsPort) {
-        mutableStateOf(settings.webBridgeEcsPort.toString())
-    }
-    var webBridgeRemotePort by remember(settings.webBridgeRemotePort) {
-        mutableStateOf(settings.webBridgeRemotePort.toString())
-    }
-    var webBridgeLocalPort by remember(settings.webBridgeLocalPort) {
-        mutableStateOf(settings.webBridgeLocalPort.toString())
-    }
-    var webBridgePrivateKeyPath by remember(settings.webBridgePrivateKeyPath) {
-        mutableStateOf(settings.webBridgePrivateKeyPath)
-    }
-    var webBridgePassword by remember(settings.webBridgePassword) {
-        mutableStateOf(settings.webBridgePassword)
-    }
-    var webBridgeCredentialRef by remember(settings.webBridgeCredentialRef) {
-        mutableStateOf(settings.webBridgeCredentialRef)
-    }
+    // 连接进行中：tunnelConnected 要等隧道建好才翻 true，期间按钮仍可点，连点会并发建两条隧道。
+    var starting by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -168,9 +145,13 @@ fun SettingWebBridgePage() {
                     val bridgePartial = enabledBackends in 1 until backends.size
                     switchItem(
                         checked = enabledBackends > 0,
-                        onCheckedChange = { enabled ->
+                        onCheckedChange = {
                             scope.launch {
-                                settingsStore.update { s -> syncToBackendProviders(s, enabled) }
+                                settingsStore.update { s ->
+                                    // 取反读最新持久值，快速连点不写错末态。
+                                    val anyEnabled = s.providers.filterIsInstance<ProviderSetting.Backend>().any { it.webBridgeEnabled }
+                                    syncToBackendProviders(s, !anyEnabled)
+                                }
                             }
                         },
                         leadingContent = { CardGroupIcon(HugeIcons.Connect) },
@@ -202,12 +183,13 @@ fun SettingWebBridgePage() {
                         headlineContent = { Text(stringResource(R.string.setting_web_bridge_title)) },
                         supportingContent = { Text(stringResource(R.string.setting_web_bridge_desc_detail)) },
                     ) {
-                        SettingTextField(
-                            value = webBridgeEcsHost,
-                            onValueChange = {
-                                webBridgeEcsHost = it
-                                scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeEcsHost = it.trim())) } }
+                        DeferredTextField(
+                            value = settings.webBridgeEcsHost,
+                            onCommit = { text ->
+                                scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeEcsHost = text)) } }
+                                true
                             },
+                            transform = { it.trim() },
                             label = { Text(stringResource(R.string.setting_web_bridge_ecs_host)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -216,85 +198,63 @@ fun SettingWebBridgePage() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            SettingTextField(
-                                value = webBridgeEcsUser,
-                                onValueChange = {
-                                    webBridgeEcsUser = it
-                                    scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeEcsUser = it.trim())) } }
+                            DeferredTextField(
+                                value = settings.webBridgeEcsUser,
+                                onCommit = { text ->
+                                    scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeEcsUser = text)) } }
+                                    true
                                 },
+                                transform = { it.trim() },
                                 label = { Text(stringResource(R.string.setting_web_bridge_ecs_user)) },
                                 modifier = Modifier.weight(0.65f),
                                 singleLine = true,
                             )
-                            SettingTextField(
-                                value = webBridgeSshPort,
-                                onValueChange = {
-                                    val filtered = it.filter { ch -> ch.isDigit() }
-                                    webBridgeSshPort = filtered
+                            DeferredTextField(
+                                value = settings.webBridgeEcsPort.toString(),
+                                onCommit = { text ->
                                     // 超出 1–65535 的不再静默存入（旧逻辑只拦解析失败，99999/0 会直接写库）。
-                                    filtered.toIntOrNull()?.takeIf { port -> port in 1..65535 }?.let { port ->
-                                        scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeEcsPort = port)) } }
-                                    }
+                                    val port = text.toIntOrNull()?.takeIf { it in 1..65535 } ?: return@DeferredTextField false
+                                    scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeEcsPort = port)) } }
+                                    true
                                 },
+                                inputFilter = { it.filter { ch -> ch.isDigit() } },
                                 label = { Text(stringResource(R.string.setting_web_bridge_ssh_port)) },
                                 modifier = Modifier.weight(0.35f),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                isError = !webBridgePortValid(webBridgeSshPort),
-                                supportingText = {
-                                    if (!webBridgePortValid(webBridgeSshPort)) {
-                                        Text(stringResource(R.string.setting_ssh_host_port_invalid))
-                                    }
-                                },
                             )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            SettingTextField(
-                                value = webBridgeRemotePort,
-                                onValueChange = {
-                                    val filtered = it.filter { ch -> ch.isDigit() }
-                                    webBridgeRemotePort = filtered
-                                    filtered.toIntOrNull()?.takeIf { port -> port in 1..65535 }?.let { port ->
-                                        scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeRemotePort = port)) } }
-                                    }
+                            DeferredTextField(
+                                value = settings.webBridgeRemotePort.toString(),
+                                onCommit = { text ->
+                                    val port = text.toIntOrNull()?.takeIf { it in 1..65535 } ?: return@DeferredTextField false
+                                    scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeRemotePort = port)) } }
+                                    true
                                 },
+                                inputFilter = { it.filter { ch -> ch.isDigit() } },
                                 label = { Text(stringResource(R.string.setting_web_bridge_remote_port)) },
-                                supportingText = {
-                                    if (!webBridgePortValid(webBridgeRemotePort)) {
-                                        Text(stringResource(R.string.setting_ssh_host_port_invalid))
-                                    } else {
-                                        Text(stringResource(R.string.setting_web_bridge_remote_port_desc))
-                                    }
-                                },
+                                supportingText = { Text(stringResource(R.string.setting_web_bridge_remote_port_desc)) },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                isError = !webBridgePortValid(webBridgeRemotePort),
                             )
-                            SettingTextField(
-                                value = webBridgeLocalPort,
-                                onValueChange = {
-                                    val filtered = it.filter { ch -> ch.isDigit() }
-                                    webBridgeLocalPort = filtered
-                                    filtered.toIntOrNull()?.takeIf { port -> port in 1..65535 }?.let { port ->
-                                        scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeLocalPort = port)) } }
-                                    }
+                            DeferredTextField(
+                                value = settings.webBridgeLocalPort.toString(),
+                                onCommit = { text ->
+                                    val port = text.toIntOrNull()?.takeIf { it in 1..65535 } ?: return@DeferredTextField false
+                                    scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeLocalPort = port)) } }
+                                    true
                                 },
+                                inputFilter = { it.filter { ch -> ch.isDigit() } },
                                 label = { Text(stringResource(R.string.setting_web_bridge_local_port)) },
-                                supportingText = {
-                                    if (!webBridgePortValid(webBridgeLocalPort)) {
-                                        Text(stringResource(R.string.setting_ssh_host_port_invalid))
-                                    } else {
-                                        Text(stringResource(R.string.setting_web_bridge_local_port_desc))
-                                    }
-                                },
+                                supportingText = { Text(stringResource(R.string.setting_web_bridge_local_port_desc)) },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                isError = !webBridgePortValid(webBridgeLocalPort),
                             )
                         }
                     }
@@ -305,9 +265,8 @@ fun SettingWebBridgePage() {
                         supportingContent = { Text(stringResource(R.string.web_bridge_credential_ref_desc)) },
                     ) {
                         SecretRefField(
-                            value = webBridgePrivateKeyPath,
+                            value = settings.webBridgePrivateKeyPath,
                             onValueChange = {
-                                webBridgePrivateKeyPath = it
                                 scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgePrivateKeyPath = it.trim())) } }
                             },
                             label = stringResource(R.string.setting_web_bridge_private_key),
@@ -317,9 +276,8 @@ fun SettingWebBridgePage() {
                             singleLine = true,
                         )
                         SecretRefField(
-                            value = webBridgePassword,
+                            value = settings.webBridgePassword,
                             onValueChange = {
-                                webBridgePassword = it
                                 scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgePassword = it.trim())) } }
                             },
                             label = stringResource(R.string.setting_web_bridge_password),
@@ -329,9 +287,8 @@ fun SettingWebBridgePage() {
                             singleLine = true,
                         )
                         SecretRefField(
-                            value = webBridgeCredentialRef,
+                            value = settings.webBridgeCredentialRef,
                             onValueChange = {
-                                webBridgeCredentialRef = it
                                 scope.launch { settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgeCredentialRef = it.trim())) } }
                             },
                             label = stringResource(R.string.web_bridge_credential_ref_label),
@@ -390,7 +347,6 @@ fun SettingWebBridgePage() {
                                             }
                                         val (key, path, toVault) = generated
                                         val ref = if (toVault) "$VAULT_REF_PREFIX$WEB_BRIDGE_KEY_NAME" else path
-                                        webBridgePrivateKeyPath = ref
                                         settingsStore.update { s -> syncWebBridgeFields(s.copy(webBridgePrivateKeyPath = ref)) }
                                         keyInfo =
                                             if (toVault) {
@@ -495,29 +451,35 @@ fun SettingWebBridgePage() {
                         }
                         // 连接前再校验一次三个端口：任一非法就禁点并说明原因，不再拿旧端口去连。
                         val portsValid =
-                            webBridgePortValid(webBridgeSshPort) &&
-                                webBridgePortValid(webBridgeRemotePort) &&
-                                webBridgePortValid(webBridgeLocalPort)
+                            webBridgePortValid(settings.webBridgeEcsPort.toString()) &&
+                                webBridgePortValid(settings.webBridgeRemotePort.toString()) &&
+                                webBridgePortValid(settings.webBridgeLocalPort.toString())
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Button(
                                 onClick = {
+                                    if (starting) return@Button
+                                    starting = true
                                     scope.launch {
-                                        webBridge.start(
-                                            ecsHost = settings.webBridgeEcsHost,
-                                            ecsPort = settings.webBridgeEcsPort,
-                                            ecsUser = settings.webBridgeEcsUser,
-                                            remoteTunnelPort = settings.webBridgeRemotePort,
-                                            localWebPort = settings.webBridgeLocalPort,
-                                            privateKeyPath = settings.webBridgePrivateKeyPath,
-                                            password = settings.webBridgePassword,
-                                            credentialRef = settings.webBridgeCredentialRef,
-                                        )
+                                        try {
+                                            webBridge.start(
+                                                ecsHost = settings.webBridgeEcsHost,
+                                                ecsPort = settings.webBridgeEcsPort,
+                                                ecsUser = settings.webBridgeEcsUser,
+                                                remoteTunnelPort = settings.webBridgeRemotePort,
+                                                localWebPort = settings.webBridgeLocalPort,
+                                                privateKeyPath = settings.webBridgePrivateKeyPath,
+                                                password = settings.webBridgePassword,
+                                                credentialRef = settings.webBridgeCredentialRef,
+                                            )
+                                        } finally {
+                                            starting = false
+                                        }
                                     }
                                 },
-                                enabled = !bridgeState.tunnelConnected && portsValid,
+                                enabled = !bridgeState.tunnelConnected && portsValid && !starting,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text(stringResource(R.string.web_bridge_connect))

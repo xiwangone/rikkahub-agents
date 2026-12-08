@@ -65,6 +65,9 @@ fun ProviderConnectionTestDialog(
     var streamingState: UiState<String> by remember { mutableStateOf(UiState.Idle) }
     var toolsState: UiState<String> by remember { mutableStateOf(UiState.Idle) }
     var streamingText by remember { mutableStateOf("") }
+    // 测试进行中：连点确认会并行发三路请求，第二次 resetStates() 清掉第一批未跑完的状态，
+    // 流式累加两路串台、结果互相覆盖；进行中直接返回并禁用按钮。
+    var isTesting by remember { mutableStateOf(false) }
 
     fun resetStates() {
         nonStreamingState = UiState.Idle
@@ -123,13 +126,15 @@ fun ProviderConnectionTestDialog(
             },
             confirmButton = {
                 TextButton(
-                    enabled = model != null,
+                    enabled = model != null && !isTesting,
                     onClick = {
+                        if (isTesting) return@TextButton
                         // 点击时固化当前模型：三路测试是异步协程，期间切换模型不能影响已发出的请求。
                         val currentModel = model ?: return@TextButton
                         // 和聊天一致：模型设置了提供商重写时用重写后的配置（API Key、Base URL 等）发请求
                         val testProviderSetting = currentModel.findProvider(listOf(internalProvider)) ?: internalProvider
                         val provider = providerManager.getProviderByType(testProviderSetting)
+                        isTesting = true
                         resetStates()
                         scope.launch {
                             launch {
@@ -227,7 +232,7 @@ fun ProviderConnectionTestDialog(
                                     toolsState = UiState.Error(it)
                                 }
                             }
-                        }
+                        }.invokeOnCompletion { isTesting = false }
                     }
                 ) {
                     Text(stringResource(R.string.setting_provider_page_test))

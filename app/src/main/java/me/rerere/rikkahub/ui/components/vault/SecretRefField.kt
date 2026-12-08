@@ -14,13 +14,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,6 +170,33 @@ fun SecretRefField(
     val telegramBotPreferences: TelegramBotPreferences = koinInject()
     val scope = rememberCoroutineScope()
 
+    // 打字走本地草稿、失焦再写回：值直接取自设置时，逐键写库会让回流的旧值把刚输入
+    // 的字符顶回来。选择器选取、快速入库、清空、改名是离散动作，直接写回并同步草稿。
+    var draft by remember { mutableStateOf(value) }
+    var lastSynced by remember { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestValue by rememberUpdatedState(value)
+    if (!focused && draft == lastSynced && value != lastSynced) {
+        draft = value
+        lastSynced = value
+    }
+    fun commitDraft() {
+        val text = draft
+        if (text == latestValue) return
+        latestOnValueChange(text)
+        draft = text
+        lastSynced = text
+    }
+    fun commitExternal(newValue: String) {
+        latestOnValueChange(newValue)
+        draft = newValue
+        lastSynced = newValue
+    }
+    DisposableEffect(Unit) {
+        onDispose { commitDraft() }
+    }
+
     var entries by remember { mutableStateOf<List<VaultCredentialEntity>>(emptyList()) }
     var showPicker by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -211,7 +241,7 @@ fun SecretRefField(
                             )
                             syncDone = true
                             repository.getByName(oldName)?.let { repository.delete(it) }
-                            onValueChange(REF_PREFIX + newName)
+                            commitExternal(REF_PREFIX + newName)
                         } else {
                             repository.save(
                                 name = newName,
@@ -305,16 +335,16 @@ fun SecretRefField(
                 IconButton(onClick = { showPicker = true }) {
                     Icon(HugeIcons.Key01, contentDescription = stringResource(R.string.vault_ref_replace))
                 }
-                IconButton(onClick = { onValueChange(""); notice = null }) {
+                IconButton(onClick = { commitExternal(""); notice = null }) {
                     Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.vault_ref_clear))
                 }
             }
         }
     } else {
     OutlinedTextField(
-        value = value,
+        value = draft,
         onValueChange = {
-            onValueChange(it)
+            draft = it
             notice = null
         },
         label = label?.let { text -> { Text(text) } },
@@ -374,15 +404,18 @@ fun SecretRefField(
                     }
                 }
                 // 只有"确实是一段明文"时才提供入库：已是引用则无意义
-                if (value.isNotBlank() && !isReference) {
+                if (draft.isNotBlank() && !isReference) {
                     IconButton(
                         modifier = Modifier.size(34.dp),
+                        // 入库进行中禁用：busy 只禁了输入框，图标本身可点，连点会把同一段明文入库两次。
+                        enabled = !busy,
                         onClick = {
+                            if (busy) return@IconButton
                             busy = true
                             scope.launch {
                                 runCatching {
                                     repository.quickImport(
-                                        rawValue = value,
+                                        rawValue = draft,
                                         preferredName = nameHint,
                                         // 自动带描述：优先字段自带的说明文案，其次标签，最后退回命名依据 ——
                                         // 避免库里只剩一个光名字（用户日后认不出这条是干嘛的）。
@@ -394,7 +427,7 @@ fun SecretRefField(
                                         endpoint = endpointHint,
                                     )
                                 }.onSuccess { r ->
-                                    onValueChange(REF_PREFIX + r.name)
+                                    commitExternal(REF_PREFIX + r.name)
                                     var syncFailed: String? = null
                                     // 改名：同步配置里的旧引用（只改库内会让其它位置的 $$旧名 静默失效）
                                     r.renamedFrom?.let { oldName ->
@@ -454,7 +487,10 @@ fun SecretRefField(
                 }
             }
         },
-        modifier = modifier.fillMaxWidth().bringIntoViewOnFocus(),
+        modifier = modifier.fillMaxWidth().bringIntoViewOnFocus().onFocusChanged { state ->
+            if (focused && !state.isFocused) commitDraft()
+            focused = state.isFocused
+        },
     )
     }
 
@@ -463,7 +499,7 @@ fun SecretRefField(
             entries = entries,
             initialTypeFilter = typeHint,
             onPick = {
-                onValueChange(REF_PREFIX + it.name)
+                commitExternal(REF_PREFIX + it.name)
                 notice = null
                 showPicker = false
             },

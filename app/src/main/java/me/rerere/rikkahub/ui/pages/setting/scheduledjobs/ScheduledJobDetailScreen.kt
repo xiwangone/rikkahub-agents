@@ -66,6 +66,8 @@ fun ScheduledJobDetailScreen(
     var job by remember { mutableStateOf<ScheduledJobEntity?>(null) }
     var history by remember { mutableStateOf<List<ScheduledJobRunEntity>>(emptyList()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    // 立即运行进行中：连点会把同一任务执行两次（有真实副作用）。
+    var running by remember { mutableStateOf(false) }
 
     LaunchedEffect(jobId) {
         job = vm.get(jobId)
@@ -141,28 +143,37 @@ fun ScheduledJobDetailScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    androidx.compose.material3.Button(onClick = {
-                        scope.launch {
-                            val outcome = vm.runNow(current.id)
-                            history = vm.history(current.id)
-                            job = vm.get(current.id)
-                            val msgRes =
-                                when (outcome) {
-                                    ScheduledJobsViewModel.RunNowOutcome.Fired -> {
-                                        R.string.setting_page_scheduled_jobs_run_now_fired
-                                    }
+                    androidx.compose.material3.Button(
+                        enabled = !running,
+                        onClick = {
+                            if (running) return@Button
+                            running = true
+                            scope.launch {
+                                try {
+                                    val outcome = vm.runNow(current.id)
+                                    history = vm.history(current.id)
+                                    job = vm.get(current.id)
+                                    val msgRes =
+                                        when (outcome) {
+                                            ScheduledJobsViewModel.RunNowOutcome.Fired -> {
+                                                R.string.setting_page_scheduled_jobs_run_now_fired
+                                            }
 
-                                    ScheduledJobsViewModel.RunNowOutcome.Disabled -> {
-                                        R.string.setting_page_scheduled_jobs_run_now_disabled
-                                    }
+                                            ScheduledJobsViewModel.RunNowOutcome.Disabled -> {
+                                                R.string.setting_page_scheduled_jobs_run_now_disabled
+                                            }
 
-                                    ScheduledJobsViewModel.RunNowOutcome.NotFound -> {
-                                        R.string.setting_page_scheduled_jobs_run_now_not_found
-                                    }
+                                            ScheduledJobsViewModel.RunNowOutcome.NotFound -> {
+                                                R.string.setting_page_scheduled_jobs_run_now_not_found
+                                            }
+                                        }
+                                    snackbarHostState.showSnackbar(resources.getString(msgRes))
+                                } finally {
+                                    running = false
                                 }
-                            snackbarHostState.showSnackbar(resources.getString(msgRes))
-                        }
-                    }) {
+                            }
+                        },
+                    ) {
                         Text(stringResource(R.string.setting_page_scheduled_jobs_run_now))
                     }
                     TextButton(onClick = {

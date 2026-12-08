@@ -57,6 +57,8 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.PlusSign
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.data.sync.S3BackupItem
 import me.rerere.rikkahub.data.sync.s3.S3Config
@@ -162,12 +164,12 @@ fun S3Tab(
         if (saved) startBackup()
     }
 
-    /** 编辑当前配置：同步到列表与单字段兼容槽。 */
-    fun updateS3Config(newConfig: S3Config) {
-        val cfgList = s3Configs
+    /** 把一份 S3 配置写回列表与单字段兼容槽：合并读最新值，避免并发写互相覆盖。 */
+    fun mergeS3Config(current: Settings, newConfig: S3Config): Settings {
+        val cfgList = current.s3Configs
         val effectiveId =
             if (cfgList.isEmpty()) {
-                settings.s3Config.id.ifBlank { kotlin.uuid.Uuid.random().toString() }
+                current.s3Config.id.ifBlank { kotlin.uuid.Uuid.random().toString() }
             } else {
                 newConfig.id.ifBlank { kotlin.uuid.Uuid.random().toString() }
             }
@@ -178,12 +180,23 @@ fun S3Tab(
             } else {
                 cfgList + cfg
             }
+        return current.copy(
+            s3Config = cfg,
+            s3Configs = newList,
+            activeS3ConfigId = effectiveId,
+        )
+    }
+
+    /** 编辑当前配置：同步到列表与单字段兼容槽。 */
+    fun updateS3Config(newConfig: S3Config) {
+        vm.updateSettings { current -> mergeS3Config(current, newConfig) }
+    }
+
+    /** 路径样式开关：取反读最新持久值，快速连点不写错末态。 */
+    fun toggleS3PathStyle() {
         vm.updateSettings { current ->
-            current.copy(
-                s3Config = cfg,
-                s3Configs = newList,
-                activeS3ConfigId = effectiveId,
-            )
+            val active = current.activeS3Config()
+            mergeS3Config(current, active.copy(pathStyle = !active.pathStyle))
         }
     }
 
@@ -314,10 +327,11 @@ fun S3Tab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_config_name)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = s3Config.name,
-                            onValueChange = { updateS3Config(s3Config.copy(name = it.trim())) },
+                            onCommit = { updateS3Config(s3Config.copy(name = it)); true },
+                            transform = { it.trim() },
                             placeholder = { Text(s3Config.displayName.ifBlank { stringResource(R.string.backup_config_unnamed) }) },
                             singleLine = true,
                         )
@@ -326,10 +340,11 @@ fun S3Tab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_s3_endpoint)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = s3Config.endpoint,
-                            onValueChange = { updateS3Config(s3Config.copy(endpoint = it.trim())) },
+                            onCommit = { updateS3Config(s3Config.copy(endpoint = it)); true },
+                            transform = { it.trim() },
                             placeholder = { Text("https://s3.amazonaws.com") },
                             singleLine = true,
                         )
@@ -338,10 +353,11 @@ fun S3Tab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_s3_access_key_id)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = s3Config.accessKeyId,
-                            onValueChange = { updateS3Config(s3Config.copy(accessKeyId = it.trim())) },
+                            onCommit = { updateS3Config(s3Config.copy(accessKeyId = it)); true },
+                            transform = { it.trim() },
                             singleLine = true,
                         )
                     },
@@ -362,23 +378,24 @@ fun S3Tab(
                 item(
                     headlineContent = { Text(stringResource(R.string.backup_page_s3_bucket)) },
                     supportingContent = {
-                        OutlinedTextField(
+                        DeferredTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = s3Config.bucket,
-                            onValueChange = { updateS3Config(s3Config.copy(bucket = it.trim())) },
+                            onCommit = { updateS3Config(s3Config.copy(bucket = it)); true },
+                            transform = { it.trim() },
                             placeholder = { Text(stringResource(R.string.s3_config_bucket_placeholder)) },
                             singleLine = true,
                         )
                     },
                 )
                 item(
-                    onClick = { updateS3Config(s3Config.copy(pathStyle = !s3Config.pathStyle)) },
+                    onClick = { toggleS3PathStyle() },
                     headlineContent = { Text(stringResource(R.string.backup_page_s3_path_style)) },
                     supportingContent = { Text(stringResource(R.string.backup_page_s3_path_style_desc)) },
                     trailingContent = {
                         Switch(
                             checked = s3Config.pathStyle,
-                            onCheckedChange = { updateS3Config(s3Config.copy(pathStyle = it)) },
+                            onCheckedChange = { toggleS3PathStyle() },
                         )
                     },
                 )
@@ -386,10 +403,11 @@ fun S3Tab(
                     headlineContent = { Text(stringResource(R.string.backup_page_s3_region)) },
                     supportingContent = {
                         Column {
-                            OutlinedTextField(
+                            DeferredTextField(
                                 modifier = Modifier.fillMaxWidth(),
                                 value = s3Config.region,
-                                onValueChange = { updateS3Config(s3Config.copy(region = it.trim())) },
+                                onCommit = { updateS3Config(s3Config.copy(region = it)); true },
+                                transform = { it.trim() },
                                 placeholder = { Text(stringResource(R.string.s3_config_region_placeholder)) },
                                 singleLine = true,
                             )

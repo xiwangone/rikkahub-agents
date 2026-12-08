@@ -63,6 +63,8 @@ fun WorkflowDetailScreen(
     var loaded by remember { mutableStateOf<Loaded?>(null) }
     var history by remember { mutableStateOf<List<WorkflowRun>>(emptyList()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    // 立即运行进行中：连点会把同一工作流执行两次（可发消息、写文件、调工具，有真实副作用）。
+    var running by remember { mutableStateOf(false) }
 
     LaunchedEffect(workflowId) {
         loaded = vm.get(workflowId)
@@ -140,16 +142,25 @@ fun WorkflowDetailScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    Button(onClick = {
-                        scope.launch {
-                            val outcome = vm.runNow(currentLoaded.entity.id)
-                            history = vm.history(currentLoaded.entity.id)
-                            loaded = vm.get(currentLoaded.entity.id)
-                            snackbarHostState.showSnackbar(
-                                resources.getString(R.string.setting_page_workflow_detail_run_now_done, outcome.status.name),
-                            )
-                        }
-                    }) {
+                    Button(
+                        enabled = !running,
+                        onClick = {
+                            if (running) return@Button
+                            running = true
+                            scope.launch {
+                                try {
+                                    val outcome = vm.runNow(currentLoaded.entity.id)
+                                    history = vm.history(currentLoaded.entity.id)
+                                    loaded = vm.get(currentLoaded.entity.id)
+                                    snackbarHostState.showSnackbar(
+                                        resources.getString(R.string.setting_page_workflow_detail_run_now_done, outcome.status.name),
+                                    )
+                                } finally {
+                                    running = false
+                                }
+                            }
+                        },
+                    ) {
                         Text(stringResource(R.string.setting_page_workflow_detail_run_now))
                     }
                     TextButton(onClick = {
