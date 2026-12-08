@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
-import me.rerere.rikkahub.data.files.SkillPaths
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.WebDavConfig
@@ -39,7 +38,6 @@ import me.rerere.rikkahub.utils.fileSizeToString
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -80,7 +78,10 @@ class WebDavSync(
         requireBackupEncryption()
         val prepared = prepareBackupFile(config)
         val plainFile = prepared.file
-        val file = backupEncryptionManager.maybeEncrypt(plainFile)
+        // 加密失败（缺口令）时明文包不能留在 cacheDir
+        val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
+            .onFailure { if (plainFile.exists()) plainFile.delete() }
+            .getOrThrow()
         val client = getClient(config)
 
         try {
@@ -178,6 +179,7 @@ class WebDavSync(
         // to build a local file, so a traversal segment can never cause a write elsewhere.
         val backupFile = resolveCacheFile(item.displayName)
             ?: throw Exception("Unsafe backup file name: ${item.displayName}")
+        var keepForPassword = false
 
         try {
             // Download backup file directly to file to avoid OOM
@@ -224,7 +226,11 @@ class WebDavSync(
             }
         } catch (e: BackupNeedsPasswordException) {
             // 保留 backupFile（调用方输口令后用 restoreWithPassword 复用）；本处不再清理
+            keepForPassword = true
             throw e
+        } finally {
+            // 其余失败重试时都会重新下载，残留文件无用，清理掉
+            if (!keepForPassword && backupFile.exists()) backupFile.delete()
         }
     }
 
@@ -405,80 +411,87 @@ class WebDavSync(
         var logical = LogicalExport()
 
         // Create zip file and backup data
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
-            // settings.json —— 仅在勾选 SETTINGS（或兼容旧行为：未显式排除 SETTINGS 的老配置）时打包
-            if (wantSettings) {
-                val redactedSettings =
-                    me.rerere.rikkahub.data.datastore.withRedactedProviderSecretsForBackup(
-                        settingsStore.settingsFlow.value,
+        var zipSucceeded = false
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
+                // settings.json —— 仅在勾选 SETTINGS（或兼容旧行为：未显式排除 SETTINGS 的老配置）时打包
+                if (wantSettings) {
+                    val redactedSettings =
+                        me.rerere.rikkahub.data.datastore.withRedactedProviderSecretsForBackup(
+                            settingsStore.settingsFlow.value,
+                        )
+                    addVirtualFileToZip(
+                        zipOut = zipOut,
+                        name = "settings.json",
+                        content = json.encodeToString(redactedSettings)
                     )
-                addVirtualFileToZip(
-                    zipOut = zipOut,
-                    name = "settings.json",
-                    content = json.encodeToString(redactedSettings)
-                )
-            }
-
-            // Backup database files
-            if (config.items.contains(WebDavConfig.BackupItem.DATABASE)) {
-                val snapshot = File.createTempFile("backup-db-", ".sqlite", context.cacheDir)
-                try {
-                    check(snapshot.delete()) { "Cannot prepare database snapshot destination" }
-                    DatabaseBackup.createSnapshot(appDatabase.openHelper.writableDatabase, snapshot)
-                    // Preserve the historic archive member name for existing ZIP/Zip4j readers.
-                    addFileToZip(zipOut, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
-                } finally {
-                    deleteTempOrLog(TAG, snapshot, "database snapshot")
                 }
-            }
 
-            // 头像（独立小目录，与聊天图分离）——勾选 AVATARS 或旧 FILES 时都带（体积小）
-            if (WebDavConfig.BackupItem.AVATARS in config.items) {
-                addFolderFilesToZip(zipOut, FileFolders.AVATARS, flat = true)
-            }
-
-            // 聊天图片/附件 upload/（大头，仅显式勾 CHAT_FILES；FILES 兼容旧聚合也带）
-            if (WebDavConfig.BackupItem.CHAT_FILES in config.items) {
-                addFolderFilesToZip(zipOut, FileFolders.UPLOAD, flat = true)
-            }
-
-            // 技能（递归）
-            if (WebDavConfig.BackupItem.SKILLS in config.items) {
-                addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
-            }
-
-            // 字体/贴图（顶层）
-            if (WebDavConfig.BackupItem.FONTS_IMAGES in config.items) {
-                addFolderFilesToZip(zipOut, FileFolders.FONTS, flat = true)
-                addFolderFilesToZip(zipOut, FileFolders.IMAGES, flat = true)
-            }
-
-            // 工具输出缓存
-            if (config.items.contains(WebDavConfig.BackupItem.TOOL_OUTPUTS)) {
-                addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
-            }
-
-            // Media sessions retain their authoritative relativePath files under 06's directory.
-            // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
-            if (WebDavConfig.BackupItem.MEDIA_CREATION in config.items) {
-                addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
-            }
-
-            // 工作区文档层：files/workspaces/<root>/files/ 下排除 linux/tmp/.git/大件，递归打包
-            if (config.items.contains(WebDavConfig.BackupItem.WORKSPACE_DOCS)) {
-                backupWorkspaceDocs(zipOut)
-                addSingleRootFileToZip(zipOut, "AGENTS.md")
-            }
-
-            // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）。
-            // 放在最后：MANIFEST 会记录本次勾选项，便于恢复侧核对。
-            val effectiveLogicalItems =
-                if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                    LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
-                } else {
-                    itemNames
+                // Backup database files
+                if (config.items.contains(WebDavConfig.BackupItem.DATABASE)) {
+                    val snapshot = File.createTempFile("backup-db-", ".sqlite", context.cacheDir)
+                    try {
+                        check(snapshot.delete()) { "Cannot prepare database snapshot destination" }
+                        DatabaseBackup.createSnapshot(appDatabase.openHelper.writableDatabase, snapshot)
+                        // Preserve the historic archive member name for existing ZIP/Zip4j readers.
+                        addFileToZip(zipOut, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
+                    } finally {
+                        deleteTempOrLog(TAG, snapshot, "database snapshot")
+                    }
                 }
-            logical = logicalBackup.writeTo(zipOut, effectiveLogicalItems)
+
+                // 头像（独立小目录，与聊天图分离）——勾选 AVATARS 或旧 FILES 时都带（体积小）
+                if (WebDavConfig.BackupItem.AVATARS in config.items) {
+                    addFolderFilesToZip(zipOut, FileFolders.AVATARS, flat = true)
+                }
+
+                // 聊天图片/附件 upload/（大头，仅显式勾 CHAT_FILES；FILES 兼容旧聚合也带）
+                if (WebDavConfig.BackupItem.CHAT_FILES in config.items) {
+                    addFolderFilesToZip(zipOut, FileFolders.UPLOAD, flat = true)
+                }
+
+                // 技能（递归）
+                if (WebDavConfig.BackupItem.SKILLS in config.items) {
+                    addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
+                }
+
+                // 字体/贴图（顶层）
+                if (WebDavConfig.BackupItem.FONTS_IMAGES in config.items) {
+                    addFolderFilesToZip(zipOut, FileFolders.FONTS, flat = true)
+                    addFolderFilesToZip(zipOut, FileFolders.IMAGES, flat = true)
+                }
+
+                // 工具输出缓存
+                if (config.items.contains(WebDavConfig.BackupItem.TOOL_OUTPUTS)) {
+                    addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
+                }
+
+                // Media sessions retain their authoritative relativePath files under 06's directory.
+                // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
+                if (WebDavConfig.BackupItem.MEDIA_CREATION in config.items) {
+                    addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
+                }
+
+                // 工作区文档层：files/workspaces/<root>/files/ 下排除 linux/tmp/.git/大件，递归打包
+                if (config.items.contains(WebDavConfig.BackupItem.WORKSPACE_DOCS)) {
+                    backupWorkspaceDocs(zipOut)
+                    addSingleRootFileToZip(zipOut, "AGENTS.md")
+                }
+
+                // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）。
+                // 放在最后：MANIFEST 会记录本次勾选项，便于恢复侧核对。
+                val effectiveLogicalItems =
+                    if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
+                        LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
+                    } else {
+                        itemNames
+                    }
+                logical = logicalBackup.writeTo(zipOut, effectiveLogicalItems)
+            }
+            zipSucceeded = true
+        } finally {
+            // 半成品含明文密钥，不能留在 cacheDir 等过期清理
+            if (!zipSucceeded && backupFile.exists()) backupFile.delete()
         }
 
         AppLog.i(
@@ -770,17 +783,21 @@ class WebDavSync(
             }
         }
 
+            // 逻辑段暂存（Keystore 密文），由 Application 在新库安装且 Room 打开后写回。
+            // 先暂存再发布数据库：暂存失败时数据库尚未发布，重试仍可进行，
+            // 也不会在下次启动装一个「库已换、逻辑段丢了」的半成品。
+            if (logicalEntries.isNotEmpty()) {
+                PendingLogicalApply.stage(context, logicalEntries)
+            }
             databaseStage?.let { stage ->
+                PendingDatabaseRestore.prepareForPublish(context, stage)
                 PendingDatabaseRestore.publish(context, stage)
             }
         } catch (failure: Throwable) {
             databaseStage?.let { PendingDatabaseRestore.discardStage(it) }
+            PendingDatabaseRestore.discardPending(context)
+            PendingLogicalApply.discardStaged(context)
             throw failure
-        }
-
-        // 逻辑段暂存（Keystore 密文），由 Application 在新库安装且 Room 打开后写回。
-        if (logicalEntries.isNotEmpty()) {
-            PendingLogicalApply.stage(context, logicalEntries)
         }
 
         AppLog.i(
@@ -822,108 +839,6 @@ class WebDavSync(
                 val relativePath = file.relativeTo(rootDir).invariantSeparatorsPath
                 addFileToZip(zipOut, file, "$entryPrefix$relativePath")
             }
-        }
-    }
-
-    /**
-     * 恢复一个普通文件夹条目（upload/avatars/fonts/images/tool_outputs）。
-     * [allowNested] 为 true 时保留子目录结构，否则仅恢复顶层文件（兼容旧打包只存顶层）。
-     */
-    private fun restoreFolderEntry(
-        zipIn: ZipInputStream,
-        zipEntry: ZipEntry,
-        folder: String,
-        allowNested: Boolean,
-    ) {
-        val relative = zipEntry.name.substringAfter("$folder/")
-        if (relative.isEmpty()) return
-        if (!allowNested && relative.contains('/')) {
-            AppLog.i(TAG, "restoreFolderEntry: Skipping nested $folder entry ${zipEntry.name}")
-            return
-        }
-        val folderRoot = File(context.filesDir, folder).apply { mkdirs() }
-        // zip-slip 防护：目标必须落在 folderRoot 内
-        val targetFile = SkillPaths.resolveSkillFile(folderRoot, relative)
-        if (targetFile == null) {
-            AppLog.w(TAG, "restoreFolderEntry: Rejected unsafe $folder entry ${zipEntry.name}")
-            return
-        }
-        targetFile.parentFile?.mkdirs()
-        try {
-            FileOutputStream(targetFile).use { outputStream ->
-                zipIn.copyTo(outputStream)
-            }
-            AppLog.i(TAG, "restoreFolderEntry: Restored ${zipEntry.name} (${targetFile.length()} bytes)")
-        } catch (e: IOException) {
-            AppLog.e(TAG, "restoreFolderEntry: Failed to restore ${zipEntry.name}", e)
-            throw IOException("Failed to restore ${zipEntry.name}: ${e.message}", e)
-        }
-    }
-
-    /**
-     * 恢复工作区文档条目 workspaces/<root>/files/<相对路径>。
-     * 目标 = <filesDir>/workspaces/<root>/files/<相对路径>，zip-slip 防护同上。
-     */
-    private fun restoreWorkspaceEntry(zipIn: ZipInputStream, zipEntry: ZipEntry) {
-        // workspaces/<root>/files/<rel>  或 workspaces/<root>/files/<rel>/...
-        val segments = zipEntry.name.split('/')
-        if (segments.size < 4 || segments[0] != "workspaces" || segments[2] != "files") {
-            AppLog.w(TAG, "restoreWorkspaceEntry: Unexpected workspace entry ${zipEntry.name}")
-            return
-        }
-        val wsRoot = segments[1]
-        if (wsRoot.isBlank() || wsRoot == "." || wsRoot == ".." || wsRoot.contains('\\')) {
-            AppLog.w(TAG, "restoreWorkspaceEntry: Rejected unsafe workspace root in ${zipEntry.name}")
-            return
-        }
-        val relative = segments.drop(3).joinToString("/")
-        if (relative.isEmpty()) return
-        val wsDir = File(File(context.filesDir, "workspaces"), wsRoot)
-        val filesLayer = File(wsDir, "files").apply { mkdirs() }
-        val targetFile = SkillPaths.resolveSkillFile(filesLayer, relative)
-        if (targetFile == null) {
-            AppLog.w(TAG, "restoreWorkspaceEntry: Rejected unsafe workspace entry ${zipEntry.name}")
-            return
-        }
-        targetFile.parentFile?.mkdirs()
-        try {
-            FileOutputStream(targetFile).use { outputStream ->
-                zipIn.copyTo(outputStream)
-            }
-            AppLog.i(TAG, "restoreWorkspaceEntry: Restored ${zipEntry.name} (${targetFile.length()} bytes)")
-        } catch (e: IOException) {
-            AppLog.e(TAG, "restoreWorkspaceEntry: Failed to restore ${zipEntry.name}", e)
-            throw IOException("Failed to restore ${zipEntry.name}: ${e.message}", e)
-        }
-    }
-
-    private fun restoreSkillEntry(zipIn: ZipInputStream, entryName: String) {
-        val relativePath = entryName.substringAfter("${FileFolders.SKILLS}/")
-        val skillName = relativePath.substringBefore('/', missingDelimiterValue = "")
-        val skillRelativePath = relativePath.substringAfter('/', missingDelimiterValue = "")
-
-        if (skillName.isBlank() || skillRelativePath.isBlank()) {
-            AppLog.w(TAG, "restoreFromBackupFile: Invalid skill entry $entryName")
-            return
-        }
-
-        val skillsRoot = File(context.filesDir, FileFolders.SKILLS).apply { mkdirs() }
-        val skillDir = SkillPaths.resolveSkillDir(skillsRoot, skillName)
-            ?: throw Exception("Invalid skill directory: $entryName")
-        val targetFile = SkillPaths.resolveSkillFile(skillDir, skillRelativePath)
-            ?: throw Exception("Invalid skill file path: $entryName")
-
-        skillDir.mkdirs()
-        targetFile.parentFile?.mkdirs()
-
-        try {
-            FileOutputStream(targetFile).use { outputStream ->
-                zipIn.copyTo(outputStream)
-            }
-            AppLog.i(TAG, "restoreFromBackupFile: Restored skill file $entryName (${targetFile.length()} bytes)")
-        } catch (e: IOException) {
-            AppLog.e(TAG, "restoreFromBackupFile: Failed to restore skill file $entryName", e)
-            throw IOException("Failed to restore skill file $entryName: ${e.message}", e)
         }
     }
 

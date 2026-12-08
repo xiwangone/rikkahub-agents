@@ -77,6 +77,7 @@ internal object SafeModeBackup {
                 }
             }
             check(hasDatabase) { "Safe-mode archive has no database snapshot" }
+            PendingDatabaseRestore.prepareForPublish(context, stage)
             PendingDatabaseRestore.publish(context, stage)
         } catch (failure: Throwable) {
             PendingDatabaseRestore.discardStage(stage)

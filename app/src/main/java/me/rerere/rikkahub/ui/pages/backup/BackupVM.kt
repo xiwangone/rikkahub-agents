@@ -300,7 +300,10 @@ class BackupVM(
                 settings.value.activeWebDavConfig().copy(items = items),
             )
         val plainFile = prepared.file
-        val file = backupEncryptionManager.maybeEncrypt(plainFile)
+        // 加密失败（缺口令）时明文包不能留在 cacheDir
+        val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
+            .onFailure { if (plainFile.exists()) plainFile.delete() }
+            .getOrThrow()
         // 加密时清理明文中间产物（调用方负责删返回的 .enc；明文模式返回原文件由调用方删）
         if (file != plainFile) {
             deleteTempOrLog(TAG, plainFile, "plaintext backup")

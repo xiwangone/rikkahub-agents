@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
-import me.rerere.rikkahub.data.files.SkillPaths
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
@@ -23,7 +22,6 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -66,7 +64,10 @@ class S3Sync(
         requireBackupEncryption()
         val prepared = prepareBackupFile(config)
         val plainFile = prepared.file
-        val file = backupEncryptionManager.maybeEncrypt(plainFile)
+        // 加密失败（缺口令）时明文包不能留在 cacheDir
+        val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
+            .onFailure { if (plainFile.exists()) plainFile.delete() }
+            .getOrThrow()
         val client = getS3Client(config)
         val key = "rikkahub_backups/${file.name}"
 
@@ -127,6 +128,7 @@ class S3Sync(
         val config = config.withLegacyExpanded()
         val client = getS3Client(config)
         val backupFile = File(context.cacheDir, item.displayName)
+        var keepForPassword = false
 
         try {
             // Download backup file directly to file to avoid OOM
@@ -171,7 +173,11 @@ class S3Sync(
                 }
             }
         } catch (e: BackupNeedsPasswordException) {
+            keepForPassword = true
             throw e
+        } finally {
+            // 其余失败重试时都会重新下载，残留文件无用，清理掉
+            if (!keepForPassword && backupFile.exists()) backupFile.delete()
         }
     }
 
@@ -252,76 +258,83 @@ class S3Sync(
         var logical = LogicalExport()
 
         // Create zip file and backup data
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
-            // 只有勾了 SETTINGS（或旧式配置）才带 settings.json，否则「只勾提供商/凭证」
-            // 会顺带备份并恢复整份设置，粒度形同虚设。
-            if (wantSettings) {
-                val redactedSettings =
-                    me.rerere.rikkahub.data.datastore.withRedactedProviderSecretsForBackup(
-                        settingsStore.settingsFlow.value,
+        var zipSucceeded = false
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
+                // 只有勾了 SETTINGS（或旧式配置）才带 settings.json，否则「只勾提供商/凭证」
+                // 会顺带备份并恢复整份设置，粒度形同虚设。
+                if (wantSettings) {
+                    val redactedSettings =
+                        me.rerere.rikkahub.data.datastore.withRedactedProviderSecretsForBackup(
+                            settingsStore.settingsFlow.value,
+                        )
+                    addVirtualFileToZip(
+                        zipOut = zipOut,
+                        name = "settings.json",
+                        content = json.encodeToString(redactedSettings)
                     )
-                addVirtualFileToZip(
-                    zipOut = zipOut,
-                    name = "settings.json",
-                    content = json.encodeToString(redactedSettings)
-                )
-            }
-
-            // Backup database files
-            if (config.items.contains(S3Config.BackupItem.DATABASE)) {
-                val snapshot = File.createTempFile("backup-db-", ".sqlite", context.cacheDir)
-                try {
-                    check(snapshot.delete()) { "Cannot prepare database snapshot destination" }
-                    DatabaseBackup.createSnapshot(appDatabase.openHelper.writableDatabase, snapshot)
-                    // Preserve the historic archive member name for existing ZIP/Zip4j readers.
-                    addFileToZip(zipOut, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
-                } finally {
-                    deleteTempOrLog(TAG, snapshot, "database snapshot")
                 }
-            }
 
-            // 文件类逐项打包：勾一个只打一个目录，避免"勾头像却打包 130MB 聊天附件"。
-            // 旧聚合项 FILES 已由 withLegacyExpanded 展开成 SKILLS+CHAT_FILES+FONTS_IMAGES，
-            // wants() 里的 FILES 分支因此只是语义冗余（与 WebDavSync 保持同一套判断）。
-            if (config.wants(S3Config.BackupItem.AVATARS)) {
-                addFolderFilesToZip(zipOut, FileFolders.AVATARS)
-            }
-
-            if (config.wants(S3Config.BackupItem.CHAT_FILES)) {
-                addFolderFilesToZip(zipOut, FileFolders.UPLOAD)
-            }
-
-            if (config.wants(S3Config.BackupItem.SKILLS)) {
-                addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
-            }
-
-            if (config.wants(S3Config.BackupItem.FONTS_IMAGES)) {
-                addFolderFilesToZip(zipOut, FileFolders.FONTS)
-                addFolderFilesToZip(zipOut, FileFolders.IMAGES)
-            }
-            if (config.items.contains(S3Config.BackupItem.TOOL_OUTPUTS)) {
-                addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
-            }
-
-            // Media sessions retain their authoritative relativePath files under 06's directory.
-            // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
-            if (config.wants(S3Config.BackupItem.MEDIA_CREATION)) {
-                addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
-            }
-
-            if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
-                backupWorkspaceDocs(zipOut)
-                addSingleRootFileToZip(zipOut, "AGENTS.md")
-            }
-
-            // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）
-            val effectiveLogicalItems =
-                if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                    LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
-                } else {
-                    itemNames
+                // Backup database files
+                if (config.items.contains(S3Config.BackupItem.DATABASE)) {
+                    val snapshot = File.createTempFile("backup-db-", ".sqlite", context.cacheDir)
+                    try {
+                        check(snapshot.delete()) { "Cannot prepare database snapshot destination" }
+                        DatabaseBackup.createSnapshot(appDatabase.openHelper.writableDatabase, snapshot)
+                        // Preserve the historic archive member name for existing ZIP/Zip4j readers.
+                        addFileToZip(zipOut, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
+                    } finally {
+                        deleteTempOrLog(TAG, snapshot, "database snapshot")
+                    }
                 }
-            logical = logicalBackup.writeTo(zipOut, effectiveLogicalItems)
+
+                // 文件类逐项打包：勾一个只打一个目录，避免"勾头像却打包 130MB 聊天附件"。
+                // 旧聚合项 FILES 已由 withLegacyExpanded 展开成 SKILLS+CHAT_FILES+FONTS_IMAGES，
+                // wants() 里的 FILES 分支因此只是语义冗余（与 WebDavSync 保持同一套判断）。
+                if (config.wants(S3Config.BackupItem.AVATARS)) {
+                    addFolderFilesToZip(zipOut, FileFolders.AVATARS)
+                }
+
+                if (config.wants(S3Config.BackupItem.CHAT_FILES)) {
+                    addFolderFilesToZip(zipOut, FileFolders.UPLOAD)
+                }
+
+                if (config.wants(S3Config.BackupItem.SKILLS)) {
+                    addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
+                }
+
+                if (config.wants(S3Config.BackupItem.FONTS_IMAGES)) {
+                    addFolderFilesToZip(zipOut, FileFolders.FONTS)
+                    addFolderFilesToZip(zipOut, FileFolders.IMAGES)
+                }
+                if (config.items.contains(S3Config.BackupItem.TOOL_OUTPUTS)) {
+                    addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
+                }
+
+                // Media sessions retain their authoritative relativePath files under 06's directory.
+                // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
+                if (config.wants(S3Config.BackupItem.MEDIA_CREATION)) {
+                    addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
+                }
+
+                if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
+                    backupWorkspaceDocs(zipOut)
+                    addSingleRootFileToZip(zipOut, "AGENTS.md")
+                }
+
+                // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）
+                val effectiveLogicalItems =
+                    if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
+                        LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
+                    } else {
+                        itemNames
+                    }
+                logical = logicalBackup.writeTo(zipOut, effectiveLogicalItems)
+            }
+            zipSucceeded = true
+        } finally {
+            // 半成品含明文密钥，不能留在 cacheDir 等过期清理
+            if (!zipSucceeded && backupFile.exists()) backupFile.delete()
         }
 
         AppLog.i(
@@ -489,17 +502,21 @@ class S3Sync(
             }
         }
 
+            // 逻辑段暂存，待新库安装且 Room 打开后写回。
+            // 先暂存再发布数据库：暂存失败时数据库尚未发布，重试仍可进行，
+            // 也不会在下次启动装一个「库已换、逻辑段丢了」的半成品。
+            if (logicalEntries.isNotEmpty()) {
+                PendingLogicalApply.stage(context, logicalEntries)
+            }
             databaseStage?.let { stage ->
+                PendingDatabaseRestore.prepareForPublish(context, stage)
                 PendingDatabaseRestore.publish(context, stage)
             }
         } catch (failure: Throwable) {
             databaseStage?.let { PendingDatabaseRestore.discardStage(it) }
+            PendingDatabaseRestore.discardPending(context)
+            PendingLogicalApply.discardStaged(context)
             throw failure
-        }
-
-        // 逻辑段暂存，待新库安装且 Room 打开后写回
-        if (logicalEntries.isNotEmpty()) {
-            PendingLogicalApply.stage(context, logicalEntries)
         }
 
         AppLog.i(
@@ -580,68 +597,10 @@ class S3Sync(
         )
     }
 
-    /**
-     * 恢复一个普通文件夹条目（upload/avatars/fonts/images）：只认顶层文件，
-     * 并用 zip-slip 防护拒绝逃逸到目录外的条目（如 "../../databases/..."）。
-     */
-    private fun restoreFolderEntry(zipIn: ZipInputStream, zipEntry: ZipEntry, folder: String) {
-        val relative = zipEntry.name.substringAfter("$folder/")
-        if (relative.isEmpty() || relative.contains('/')) {
-            AppLog.i(TAG, "restoreFolderEntry: Skipping $folder entry ${zipEntry.name}")
-            return
-        }
-        val folderRoot = File(context.filesDir, folder).apply { mkdirs() }
-        val targetFile = SkillPaths.resolveSkillFile(folderRoot, relative)
-        if (targetFile == null) {
-            AppLog.w(TAG, "restoreFolderEntry: Rejected unsafe $folder entry ${zipEntry.name}")
-            return
-        }
-        targetFile.parentFile?.mkdirs()
-        try {
-            FileOutputStream(targetFile).use { outputStream ->
-                zipIn.copyTo(outputStream)
-            }
-            AppLog.i(TAG, "restoreFolderEntry: Restored ${zipEntry.name} (${targetFile.length()} bytes)")
-        } catch (e: IOException) {
-            AppLog.e(TAG, "restoreFolderEntry: Failed to restore ${zipEntry.name}", e)
-            throw IOException("Failed to restore ${zipEntry.name}: ${e.message}", e)
-        }
-    }
-
     // 恢复时跳过一个条目：只计数，不记行；计数汇总在 restoreFromBackupFile
     // 结束时的一条 i 行里。
     private fun skipEntry(zipEntry: ZipEntry, counts: RestoreEntryCounts) {
         counts.skipped++
-    }
-
-    private fun restoreSkillEntry(zipIn: ZipInputStream, entryName: String) {
-        val relativePath = entryName.substringAfter("${FileFolders.SKILLS}/")
-        val skillName = relativePath.substringBefore('/', missingDelimiterValue = "")
-        val skillRelativePath = relativePath.substringAfter('/', missingDelimiterValue = "")
-
-        if (skillName.isBlank() || skillRelativePath.isBlank()) {
-            AppLog.w(TAG, "restoreFromBackupFile: Invalid skill entry $entryName")
-            return
-        }
-
-        val skillsRoot = File(context.filesDir, FileFolders.SKILLS).apply { mkdirs() }
-        val skillDir = SkillPaths.resolveSkillDir(skillsRoot, skillName)
-            ?: throw Exception("Invalid skill directory: $entryName")
-        val targetFile = SkillPaths.resolveSkillFile(skillDir, skillRelativePath)
-            ?: throw Exception("Invalid skill file path: $entryName")
-
-        skillDir.mkdirs()
-        targetFile.parentFile?.mkdirs()
-
-        try {
-            FileOutputStream(targetFile).use { outputStream ->
-                zipIn.copyTo(outputStream)
-            }
-            AppLog.i(TAG, "restoreFromBackupFile: Restored skill file $entryName (${targetFile.length()} bytes)")
-        } catch (e: IOException) {
-            AppLog.e(TAG, "restoreFromBackupFile: Failed to restore skill file $entryName", e)
-            throw IOException("Failed to restore skill file $entryName: ${e.message}", e)
-        }
     }
 
     private fun addVirtualFileToZip(zipOut: ZipOutputStream, name: String, content: String) {

@@ -55,19 +55,28 @@ object PendingLogicalApply {
         val dir = File(context.noBackupFilesDir, ROOT)
         val target = File(dir, "payload.enc")
         check(dir.isDirectory || dir.mkdirs()) { "Cannot create logical restore staging" }
-        // 连续两次导入时覆盖旧暂存（新包为准），而不是抛错 —— 抛错会留下「库已挂起、逻辑段未暂存」的半状态
-        if (target.exists()) {
-            AppLog.w(TAG, "stage: replacing previously staged payload")
-            target.delete()
-        }
         val encrypted =
             ProviderCredentialCipher.encrypt(
                 json.encodeToString(PendingLogicalPayload(entries = payloadEntries)),
             )
         val temp = File(dir, "payload.tmp")
         temp.writeText(encrypted)
-        check(temp.renameTo(target)) { "Cannot stage logical restore" }
+        // 先写好新暂存再覆盖旧的：加密/写盘失败时旧暂存仍在，不会把上一次成功暂存的逻辑段一起毁掉。
+        // 连续两次导入时覆盖旧暂存（新包为准），而不是抛错 —— 抛错会留下「库已挂起、逻辑段未暂存」的半状态。
+        // Android rename(2) 原子替换已存在目标；只有 rename 本身不支持覆盖时才删旧重试一次。
+        if (!temp.renameTo(target)) {
+            AppLog.w(TAG, "stage: replacing previously staged payload")
+            target.delete()
+            check(temp.renameTo(target)) { "Cannot stage logical restore" }
+        }
         AppLog.i(TAG, "stage: ${payloadEntries.size} section(s)")
+    }
+
+    /** 丢弃已暂存的逻辑段（含写了一半的临时文件），恢复失败回滚时用。 */
+    fun discardStaged(context: Context) {
+        val dir = File(context.noBackupFilesDir, ROOT)
+        File(dir, "payload.enc").takeIf { it.exists() }?.delete()
+        File(dir, "payload.tmp").takeIf { it.exists() }?.delete()
     }
 
     /** 启动写回结果：区分「没有待写回」「写回失败（暂存仍在，下次重试）」与「解不开（已归档保留）」。 */

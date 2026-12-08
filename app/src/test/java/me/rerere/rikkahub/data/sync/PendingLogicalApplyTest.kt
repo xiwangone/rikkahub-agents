@@ -29,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -202,5 +203,40 @@ class PendingLogicalApplyTest {
         }
         assertEquals(PendingLogicalApply.Outcome.APPLIED, outcome)
         assertFalse(File(context.noBackupFilesDir, "pending-logical-apply/payload.enc").exists())
+    }
+
+    @Test
+    fun `discardStaged removes the payload and a half-written temp file`() {
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        val dir = File(context.noBackupFilesDir, "pending-logical-apply")
+        assertTrue(File(dir, "payload.enc").isFile)
+        File(dir, "payload.tmp").writeText("half-written")
+
+        PendingLogicalApply.discardStaged(context)
+
+        assertFalse(File(dir, "payload.enc").exists())
+        assertFalse(File(dir, "payload.tmp").exists())
+    }
+
+    @Test
+    fun `a failed stage keeps the previously staged payload`() {
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        assertTrue(stagedPayloadText().contains("providers"))
+
+        SyntheticSettingsKeyStore.unavailable = true
+        try {
+            PendingLogicalApply.stage(context, mapOf("migration/ssh_hosts.json" to "[]"))
+            fail("expected stage to fail while the keystore is unavailable")
+        } catch (expected: Throwable) {
+            // fail() 抛出的 AssertionError 不能吞：stage 没抛错本身就是失败
+            if (expected is AssertionError) throw expected
+            // Keystore 加密失败：新逻辑段没暂存进去。旧暂存是否原样保留在 finally 后断言——
+            // 此时密钥不可用，解密本身也会失败。
+        } finally {
+            SyntheticSettingsKeyStore.unavailable = false
+        }
+        val remaining = stagedPayloadText()
+        assertTrue(remaining.contains("providers"))
+        assertFalse(remaining.contains("ssh_hosts"))
     }
 }

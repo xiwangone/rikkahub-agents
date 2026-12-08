@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import me.rerere.rikkahub.data.db.ImportedDatabaseReconciler
 import me.rerere.rikkahub.data.log.AppLog
 
 /** One durable staging transaction for a DB, portable settings, and selected app-private files. */
@@ -50,6 +51,26 @@ internal object PendingDatabaseRestore {
     fun discardStage(stage: File) {
         stageByteCounters.remove(stage.absolutePath)
         if (stage.exists()) stage.deleteRecursively()
+    }
+
+    /**
+     * 发布暂存库之前做最后的数据库侧准备（仅当暂存里真有库文件时）：
+     * ① 先把当前 live 库另存一份恢复前副本（启动探针回滚的安全网）；
+     * ② 对暂存库做导入协调（2.4.x 旧库重打戳到 v27，否则 Room 首次打开会重放 24→27 迁移报
+     * duplicate column）。
+     * 任一步失败即抛错，调用方丢弃暂存、恢复明确失败、可重试。
+     */
+    fun prepareForPublish(context: Context, stage: File) {
+        val db = File(stage, DatabaseBackup.ARCHIVE_DATABASE)
+        if (!db.isFile) return
+        ImportedDatabaseReconciler.backupBeforeRestore(context)
+        ImportedDatabaseReconciler.reconcileDatabaseFile(db).getOrThrow()
+    }
+
+    /** 丢弃已发布的挂起恢复（发布后、安装前失败时用，保证重试不受阻）。 */
+    fun discardPending(context: Context) {
+        val pending = File(root(context), "pending")
+        if (pending.exists()) pending.deleteRecursively()
     }
 
     fun extractEntry(stage: File, entryName: String, input: InputStream) {

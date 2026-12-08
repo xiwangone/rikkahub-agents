@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import java.io.File
+import java.io.IOException
 
 /** 迁移包导出结果（供 UI 报告：包里有什么、有多少解不开）。 */
 data class MigrationExportResult(
@@ -59,7 +60,13 @@ class MigrationExporter(
                 if (encrypted.name.startsWith("backup_")) {
                     val target = File(encrypted.parentFile, "migration_" + encrypted.name.removePrefix("backup_"))
                     if (target.exists()) target.delete()
-                    if (encrypted.renameTo(target)) target else encrypted
+                    // 重命名失败不能静默落成 backup_ 名：云端迁移列表只认 migration_ 前缀，
+                    // 包传上去了也永远看不见；直接抛错，让导出明确失败。
+                    if (!encrypted.renameTo(target)) {
+                        encrypted.delete()
+                        throw IOException("Failed to rename migration package to ${target.name}")
+                    }
+                    target
                 } else {
                     encrypted
                 }
