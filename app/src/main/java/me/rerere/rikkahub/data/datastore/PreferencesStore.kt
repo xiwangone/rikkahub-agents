@@ -150,10 +150,50 @@ internal fun mergeStoredProviders(
         // 注册表（ProviderDescriptors）是描述文案的唯一来源，按 id 索引；
         // 这里只同步 builtIn 标记，不再拷贝 description（ai 模块已去 Compose 化）
         val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
-        if (defaultProvider != null) {
-            provider.copyProvider(builtIn = defaultProvider.builtIn)
-        } else provider
+        val synced =
+            if (defaultProvider != null) {
+                provider.copyProvider(builtIn = defaultProvider.builtIn)
+            } else {
+                provider
+            }
+        // 默认模型改名与 provider 本身不在同一个字段：models 是随设置持久化的快照，不改会一直用旧名
+        migrateRetiredDefaultModels(synced)
     }
+}
+
+/** 已停用的默认模型：旧 modelId → 旧显示名（只用于判断名字是不是用户自己改过）。 */
+private val RETIRED_DEEPSEEK_DEFAULT_MODELS = mapOf(
+    "deepseek-chat" to "DeepSeek Chat",
+    "deepseek-reasoner" to "DeepSeek Reasoner",
+)
+
+/**
+ * 默认模型改名迁移。
+ *
+ * provider.models 跟着设置一起持久化，改默认值只影响全新安装：不迁移的话，3.0.9 起
+ * 新默认名只在全新安装可见，已安装用户仍把 deepseek-chat / deepseek-reasoner
+ *（2026-07-24 官方停用）原样发给服务端。
+ *
+ * 只动命中旧名、且模型 id 能对上现行默认模板的条目（默认模型 id 固定，复制出来的
+ * 提供商也沿用同一批 id）；用户自己改过的名字和其他模型原样保留。
+ */
+internal fun migrateRetiredDefaultModels(provider: ProviderSetting): ProviderSetting {
+    if (provider.providerKey != "deepseek") return provider
+    val templates = ProviderSetting.DeepSeek().models
+    var changed = false
+    val models = provider.models.map { model ->
+        val retiredDisplayName = RETIRED_DEEPSEEK_DEFAULT_MODELS[model.modelId] ?: return@map model
+        val template = templates.firstOrNull { it.id == model.id } ?: return@map model
+        changed = true
+        model.copy(
+            modelId = template.modelId,
+            displayName =
+                if (model.displayName == retiredDisplayName) template.displayName else model.displayName,
+            abilities = template.abilities,
+            inputModalities = template.inputModalities,
+        )
+    }
+    return if (changed) provider.copyProvider(models = models) else provider
 }
 
 private val Context.settingsStore by preferencesDataStore(
