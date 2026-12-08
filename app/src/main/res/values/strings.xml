@@ -4678,6 +4678,8 @@
   <string name="provider_test_tool_time_desc">Get the current date and time.</string>
     <string name="setting_media_page_asset_storage">Asset Storage</string>
     <string name="setting_page_media_desc">Configure image and video generation services</string>
+    <string name="setting_page_media_creation_desc">View and manage image and video generation sessions</string>
+    <string name="setting_asr_page_empty">No ASR providers yet. Tap + at the top to add one.</string>
     <string name="search_picker_off">Off</string>
     <string name="search_picker_status_off">Off</string>
     <string name="search_picker_off_description">Turn off web search</string>

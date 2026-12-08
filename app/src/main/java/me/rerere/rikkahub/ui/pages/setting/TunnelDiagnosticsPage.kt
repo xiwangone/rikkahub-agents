@@ -46,8 +46,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -86,6 +89,18 @@ class TunnelDiagnosticsViewModel(
 
     private val _finishedAtMs = MutableStateFlow(0L)
     val finishedAtMs: StateFlow<Long> = _finishedAtMs.asStateFlow()
+
+    // 隧道开关（期望运行态）：开关关着时隧道必定已停，页底“一键恢复：停隧道”
+    // 没有任何可停的东西，隐藏该按钮。开关开着但隧道因故障断开时仍显示，
+    // 停一次仍是有效操作。
+    val tunnelEnabled: StateFlow<Boolean> =
+        settingsStore.settingsFlow
+            .map { it.networkSetting.tailscaleEnabled }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                settingsStore.settingsFlow.value.networkSetting.tailscaleEnabled,
+            )
 
     fun start() {
         if (_running.value) return
@@ -137,6 +152,7 @@ fun TunnelDiagnosticsPage(vm: TunnelDiagnosticsViewModel = koinViewModel()) {
     val running by vm.running.collectAsStateWithLifecycle()
     val startedAtMs by vm.startedAtMs.collectAsStateWithLifecycle()
     val finishedAtMs by vm.finishedAtMs.collectAsStateWithLifecycle()
+    val tunnelEnabled by vm.tunnelEnabled.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val toaster = LocalToaster.current
@@ -222,13 +238,15 @@ fun TunnelDiagnosticsPage(vm: TunnelDiagnosticsViewModel = koinViewModel()) {
                     }
                 }
             }
-            item {
-                OutlinedButton(
-                    onClick = { showResetDialog = true },
-                    enabled = !running,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(R.string.tunnel_diag_reset))
+            if (tunnelEnabled) {
+                item {
+                    OutlinedButton(
+                        onClick = { showResetDialog = true },
+                        enabled = !running,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.tunnel_diag_reset))
+                    }
                 }
             }
         }

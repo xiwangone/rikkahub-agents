@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
@@ -89,23 +90,18 @@ fun BrowserMiniChat(
     val processingStatus by chatService
         .getProcessingStatusFlow(conversationId)
         .collectAsStateWithLifecycle()
+    val generationJob by chatService
+        .getGenerationJobStateFlow(conversationId)
+        .collectAsStateWithLifecycle(initialValue = null)
 
-    val isGenerating = processingStatus != null
-    // Keying remember on the whole `conversation` object re-fires the lambda on every
-    // recomposition (the StateFlow emits a new instance per update). Key on stable,
-    // identity-cheap signals — message count + last message id — so the lambda only
-    // re-runs when there's actually a new assistant message to extract text from.
-    val latestAssistantText = remember(
-        conversation.currentMessages.size,
-        conversation.currentMessages.lastOrNull()?.id,
-    ) {
-        conversation.currentMessages
-            .lastOrNull { it.role == MessageRole.ASSISTANT }
-            ?.parts
-            ?.filterIsInstance<UIMessagePart.Text>()
-            ?.joinToString("\n") { it.text }
-            ?.takeIf { it.isNotBlank() }
-    }
+    // 生成中 = 阶段提示非空，或生成任务仍在跑。只看 processingStatus 会漏掉正常
+    // 生成全程：它只在 OCR/重试/首包久等/图片不支持等阶段态才非空，正常流式
+    // 生成时一直是 null，小窗的“生成中”提示就全程不出现。
+    val isGenerating = isMiniChatGenerating(processingStatus, generationJob?.isActive == true)
+    // 直接算，不用 remember：流式期间最后一条助手消息的文本一直在变，但消息数
+    // 与最后 id 不变，拿它俩当 key 的 remember 不会重算，小窗最新回复区就一直
+    // 空白，直到下一条消息才恢复。单条消息的文本拼接成本可忽略。
+    val latestAssistantText = extractLatestAssistantText(conversation.currentMessages)
 
     var expanded by remember { mutableStateOf(false) }
 
@@ -169,6 +165,25 @@ fun BrowserMiniChat(
         }
     }
 }
+
+/**
+ * 小窗“生成中”判定：阶段提示非空，或生成任务仍在跑。只看 processingStatus
+ * 会漏掉正常生成全程（它只在 OCR/重试/首包久等/图片不支持等阶段态才非空）。
+ */
+internal fun isMiniChatGenerating(processingStatus: String?, generationJobActive: Boolean): Boolean =
+    processingStatus != null || generationJobActive
+
+/**
+ * 取最后一条助手消息的文本（流式中的最新回复）。纯函数：调用方每次重组都直接
+ * 算，不要包 remember——流式期间消息数与最后 id 不变，remember 不会重算。
+ */
+internal fun extractLatestAssistantText(messages: List<UIMessage>): String? =
+    messages
+        .lastOrNull { it.role == MessageRole.ASSISTANT }
+        ?.parts
+        ?.filterIsInstance<UIMessagePart.Text>()
+        ?.joinToString("\n") { it.text }
+        ?.takeIf { it.isNotBlank() }
 
 @Composable
 private fun BrowserMiniChatExpandedCard(

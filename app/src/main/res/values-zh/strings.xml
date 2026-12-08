@@ -4678,6 +4678,8 @@
   <string name="provider_test_tool_time_desc">获取当前日期与时间。</string>
     <string name="setting_media_page_asset_storage">素材存储</string>
     <string name="setting_page_media_desc">配置图片与视频生成服务</string>
+    <string name="setting_page_media_creation_desc">查看和管理图片与视频生成会话</string>
+    <string name="setting_asr_page_empty">尚无语音识别提供方。点击顶部的 + 添加一个。</string>
     <string name="search_picker_off">关闭</string>
     <string name="search_picker_status_off">已关闭</string>
     <string name="search_picker_off_description">不使用联网搜索</string>

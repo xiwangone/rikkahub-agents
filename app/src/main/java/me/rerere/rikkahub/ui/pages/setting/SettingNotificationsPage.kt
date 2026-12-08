@@ -27,6 +27,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +83,14 @@ fun SettingNotificationsPage() {
 
     // Live service handle: collected via StateFlow when the service is bound; falls back to
     // empty defaults otherwise. Recompositions key off the listener's bound flag.
-    val svc = remember { RikkaNotificationListenerService.instance }
+    // The singleton is re-read on every resume: it is null until the listener service
+    // first binds, so a plain remember{} would keep the null captured at first
+    // composition forever — granting the permission in system settings and coming back
+    // to this same page instance would still show "Not connected".
+    var svc by remember { mutableStateOf(RikkaNotificationListenerService.instance) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        svc = RikkaNotificationListenerService.instance
+    }
     val boundFlow: StateFlow<Boolean> = svc?.bound ?: remember { MutableStateFlow(false) }
     val bound by boundFlow.collectAsStateWithLifecycle()
     val recentFlow: StateFlow<List<NotificationEntry>> = svc?.recent ?: remember { MutableStateFlow(emptyList()) }

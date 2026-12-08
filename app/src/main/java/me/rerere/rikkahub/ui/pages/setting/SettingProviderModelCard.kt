@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -145,8 +146,20 @@ internal fun ModelCard(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // 编辑弹层里的显式删除入口：此前删除只藏在侧滑背景里，
+                        // 长按无反应、弹层里也没有，用户找不到删模型的办法。
+                        TextButton(
+                            onClick = { showDeleteDialog = true },
+                        ) {
+                            Text(
+                                stringResource(R.string.chat_page_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
                         TextButton(
                             onClick = {
                                 dialogState.dismiss()
@@ -317,6 +330,8 @@ internal fun ModelCard(
         message = stringResource(R.string.setting_provider_delete_model_message, model.displayName),
         onConfirm = {
             showDeleteDialog = false
+            // 从编辑弹层里删时一并关掉弹层，免得弹层留在已删模型上。
+            dialogState.dismiss()
             onDelete()
         },
         onDismiss = { showDeleteDialog = false },

@@ -63,6 +63,19 @@ object ProviderDescriptors {
                 )
             },
         ),
+        // 两条同名 MiniMax 内置预设只差端点：卡片上副标题直接写域名区分，
+        // 否则两张卡同名同图标同状态，用户点错就配错端点。域名是数据不是文案，
+        // 不走 strings.xml。
+        Uuid.parse("b4deabea-20fb-4101-a74c-65679c7e4754") to ProviderDescriptor( // MiniMax (api.minimaxi.com)
+            shortDescription = {
+                Text("api.minimaxi.com")
+            },
+        ),
+        Uuid.parse("b55716c7-e465-4666-a788-4243aab13fb3") to ProviderDescriptor( // MiniMax (api.minimax.io)
+            shortDescription = {
+                Text("api.minimax.io")
+            },
+        ),
     )
 
     fun get(id: Uuid): ProviderDescriptor = descriptors[id] ?: ProviderDescriptor()

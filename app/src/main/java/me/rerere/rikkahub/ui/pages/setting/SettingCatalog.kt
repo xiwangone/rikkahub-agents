@@ -79,7 +79,7 @@ object SettingCatalog {
         group = SettingGroup.MODEL,
         icon = HugeIcons.ImageAdd01,
         titleRes = R.string.media_creation_title,
-        descRes = R.string.setting_page_media_desc,
+        descRes = R.string.setting_page_media_creation_desc,
         screen = Screen.MediaCreationSessions,
     ),
     SettingEntry(

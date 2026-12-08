@@ -4583,6 +4583,8 @@
   <string name="provider_test_tool_time_desc">الحصول على التاريخ والوقت الحاليين.</string>
     <string name="setting_media_page_asset_storage">تخزين الوسائط</string>
     <string name="setting_page_media_desc">إعداد خدمات إنشاء الصور والفيديو</string>
+    <string name="setting_page_media_creation_desc">عرض جلسات إنشاء الصور والفيديو وإدارتها</string>
+    <string name="setting_asr_page_empty">لا توجد مزودات التعرف على الكلام بعد. اضغط على + في الأعلى لإضافة واحد.</string>
     <string name="search_picker_off">إيقاف</string>
     <string name="search_picker_status_off">متوقف</string>
     <string name="search_picker_off_description">عدم استخدام البحث في الويب</string>

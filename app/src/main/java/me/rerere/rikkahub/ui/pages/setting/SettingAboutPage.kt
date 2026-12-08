@@ -49,6 +49,7 @@ import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.browser.BrowserActivity
 import me.rerere.rikkahub.ui.components.easteregg.EmojiBurstHost
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -58,7 +59,6 @@ import me.rerere.rikkahub.ui.components.ui.logoMorphShape
 import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 
 @Suppress("SpreadOperator")
@@ -195,31 +195,31 @@ fun SettingAboutPage() {
                     val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     CardGroup {
                         item(
-                            onClick = { context.openUrl("https://github.com/xiwangone/rikkahub-agents") },
+                            onClick = { context.startActivity(BrowserActivity.intent(context, "https://github.com/xiwangone/rikkahub-agents")) },
                             leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text("https://github.com/xiwangone/rikkahub-agents") },
                             headlineContent = { Text(stringResource(R.string.about_ai_maintained)) },
                         )
                         item(
-                            onClick = { context.openUrl("https://rikka-ai.com/") },
+                            onClick = { context.startActivity(BrowserActivity.intent(context, "https://rikka-ai.com/")) },
                             leadingContent = { CardGroupIcon(HugeIcons.Earth, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text("https://rikka-ai.com") },
                             headlineContent = { Text(stringResource(R.string.about_page_website)) },
                         )
                         item(
-                            onClick = { context.openUrl("https://github.com/rikkahub/rikkahub") },
+                            onClick = { context.startActivity(BrowserActivity.intent(context, "https://github.com/rikkahub/rikkahub")) },
                             leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text("https://github.com/rikkahub/rikkahub") },
                             headlineContent = { Text(stringResource(R.string.about_official)) },
                         )
                         item(
-                            onClick = { context.openUrl("https://github.com/ExTV/rikkahub-agent") },
+                            onClick = { context.startActivity(BrowserActivity.intent(context, "https://github.com/ExTV/rikkahub-agent")) },
                             leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text("https://github.com/ExTV/rikkahub-agent") },
                             headlineContent = { Text(stringResource(R.string.about_extv_fork)) },
                         )
                         item(
-                            onClick = { context.openUrl("https://github.com/xiwangone/rikkahub-agents/blob/master/LICENSE") },
+                            onClick = { context.startActivity(BrowserActivity.intent(context, "https://github.com/xiwangone/rikkahub-agents/blob/master/LICENSE")) },
                             leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text("https://github.com/xiwangone/rikkahub-agents/blob/master/LICENSE") },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },

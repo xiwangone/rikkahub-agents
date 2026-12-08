@@ -65,6 +65,7 @@ import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Sun01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.browser.BrowserActivity
 import me.rerere.rikkahub.data.datastore.QuarantinedField
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -84,7 +85,6 @@ import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.rememberColorMode
 import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -427,7 +427,11 @@ private fun CardGroupScope.DocumentationRow(
     val context = LocalContext.current
     item(
         onClick = {
-            context.openUrl("https://github.com/xiwangone/rikkahub-agents#readme")
+            // 文档默认走 App 内置浏览器（BrowserActivity）：此前走 CustomTabs，
+            // 未配默认浏览器时直接落到外部 Chrome 首跑页，文档打不开。
+            context.startActivity(
+                BrowserActivity.intent(context, "https://github.com/xiwangone/rikkahub-agents#readme"),
+            )
         },
         leadingContent = { CardGroupIcon(HugeIcons.Book01, containerColor = containerColor, contentColor = contentColor) },
         supportingContent = { Text(stringResource(R.string.setting_page_documentation_desc)) },
