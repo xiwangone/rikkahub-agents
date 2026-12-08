@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import android.content.Context
 import android.net.Uri
@@ -91,9 +92,10 @@ internal fun ColumnScope.ProviderConfigureAICore(
         )
     }
 
-    SettingTextField(
+    DeferredTextField(
         value = provider.name,
-        onValueChange = { onEdit(provider.copy(name = it.trim())) },
+        onCommit = { onEdit(provider.copy(name = it)); true },
+        transform = { it.trim() },
         label = { Text(stringResource(id = R.string.setting_provider_page_name)) },
         modifier = Modifier.fillMaxWidth(),
         maxLines = 3,
@@ -919,9 +921,10 @@ private fun LocalModelEnableAndName(
         Switch(checked = enabled, onCheckedChange = onEnabledChange)
     }
 
-    SettingTextField(
+    DeferredTextField(
         value = name,
-        onValueChange = { onNameChange(it.trim()) },
+        onCommit = { onNameChange(it); true },
+        transform = { it.trim() },
         label = { Text(stringResource(id = R.string.setting_provider_page_name)) },
         modifier = Modifier.fillMaxWidth(),
         maxLines = 3,

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,9 +77,10 @@ internal fun ProviderConfigureClaude(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
         ) {
-            SettingTextField(
+            DeferredTextField(
                 value = provider.baseUrl,
-                onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
+                onCommit = { onEdit(provider.copy(baseUrl = it)); true },
+                transform = { it.trim() },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 isError = provider.baseUrl.isNotBlank() && !provider.baseUrl.isValidBaseUrl(),
@@ -208,9 +210,10 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.baseUrl,
-                    onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
+                    onCommit = { onEdit(provider.copy(baseUrl = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                     isError =
                         provider.baseUrl.isNotBlank() && !provider.baseUrl.startsWith("\$\$") && (
@@ -269,9 +272,10 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_service_account_email)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.serviceAccountEmail,
-                    onValueChange = { onEdit(provider.copy(serviceAccountEmail = it.trim())) },
+                    onCommit = { onEdit(provider.copy(serviceAccountEmail = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -288,18 +292,20 @@ internal fun ProviderConfigureGoogle(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_location)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.location,
-                    onValueChange = { onEdit(provider.copy(location = it.trim())) },
+                    onCommit = { onEdit(provider.copy(location = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_project_id)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.projectId,
-                    onValueChange = { onEdit(provider.copy(projectId = it.trim())) },
+                    onCommit = { onEdit(provider.copy(projectId = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

@@ -1,12 +1,12 @@
 package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.s3.S3Config
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 
 /**
@@ -19,10 +19,11 @@ fun CardGroupScope.s3ConnectionItems(
     formItem(
         headlineContent = { Text(stringResource(R.string.backup_page_s3_endpoint)) },
     ) {
-        OutlinedTextField(
+        DeferredTextField(
             modifier = Modifier.fillMaxWidth(),
             value = config.endpoint,
-            onValueChange = { onUpdate(config.copy(endpoint = it.trim())) },
+            onCommit = { onUpdate(config.copy(endpoint = it)); true },
+            transform = { it.trim() },
             placeholder = { Text("https://s3.amazonaws.com") },
             singleLine = true,
         )
@@ -30,10 +31,11 @@ fun CardGroupScope.s3ConnectionItems(
     formItem(
         headlineContent = { Text(stringResource(R.string.backup_page_s3_access_key_id)) },
     ) {
-        OutlinedTextField(
+        DeferredTextField(
             modifier = Modifier.fillMaxWidth(),
             value = config.accessKeyId,
-            onValueChange = { onUpdate(config.copy(accessKeyId = it.trim())) },
+            onCommit = { onUpdate(config.copy(accessKeyId = it)); true },
+            transform = { it.trim() },
             singleLine = true,
         )
     }
@@ -51,10 +53,11 @@ fun CardGroupScope.s3ConnectionItems(
     formItem(
         headlineContent = { Text(stringResource(R.string.backup_page_s3_bucket)) },
     ) {
-        OutlinedTextField(
+        DeferredTextField(
             modifier = Modifier.fillMaxWidth(),
             value = config.bucket,
-            onValueChange = { onUpdate(config.copy(bucket = it.trim())) },
+            onCommit = { onUpdate(config.copy(bucket = it)); true },
+            transform = { it.trim() },
             placeholder = { Text(stringResource(R.string.s3_config_bucket_placeholder)) },
             singleLine = true,
         )
@@ -68,10 +71,11 @@ fun CardGroupScope.s3ConnectionItems(
     formItem(
         headlineContent = { Text(stringResource(R.string.backup_page_s3_region)) },
     ) {
-        OutlinedTextField(
+        DeferredTextField(
             modifier = Modifier.fillMaxWidth(),
             value = config.region,
-            onValueChange = { onUpdate(config.copy(region = it.trim())) },
+            onCommit = { onUpdate(config.copy(region = it)); true },
+            transform = { it.trim() },
             placeholder = { Text("auto") },
             singleLine = true,
         )

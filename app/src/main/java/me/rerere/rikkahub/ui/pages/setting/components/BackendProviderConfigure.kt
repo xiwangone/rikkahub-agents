@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
-import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,9 +48,10 @@ fun BackendProviderConfigure(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_name)) },
         ) {
-            SettingTextField(
+            DeferredTextField(
                 value = provider.name,
-                onValueChange = { onEdit(provider.copy(name = it.trim())) },
+                onCommit = { onEdit(provider.copy(name = it)); true },
+                transform = { it.trim() },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
@@ -76,9 +77,10 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_api_base_url)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.baseUrl,
-                    onValueChange = { onEdit(provider.copy(baseUrl = it.trim())) },
+                    onCommit = { onEdit(provider.copy(baseUrl = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     placeholder = { Text(stringResource(R.string.backend_base_url_example)) },
@@ -91,9 +93,10 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.backend_cli_command)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.cliCommand,
-                    onValueChange = { onEdit(provider.copy(cliCommand = it.trim())) },
+                    onCommit = { onEdit(provider.copy(cliCommand = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     supportingText = { Text(stringResource(R.string.backend_cli_command_hint)) },
@@ -102,9 +105,10 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.backend_cli_ssh_host)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.cliSshHost,
-                    onValueChange = { onEdit(provider.copy(cliSshHost = it.trim())) },
+                    onCommit = { onEdit(provider.copy(cliSshHost = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     supportingText = { Text(stringResource(R.string.backend_cli_ssh_host_hint)) },
@@ -152,9 +156,10 @@ fun BackendProviderConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.backend_username_basic)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = provider.username,
-                    onValueChange = { onEdit(provider.copy(username = it.trim())) },
+                    onCommit = { onEdit(provider.copy(username = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )

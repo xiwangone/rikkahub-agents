@@ -648,7 +648,7 @@ private fun AssistantRegexCard(
                                     regexes =
                                         current.regexes.mapIndexed { i, reg ->
                                             if (i == index) {
-                                                reg.copy(findRegex = findRegex.trim())
+                                                reg.copy(findRegex = findRegex)
                                             } else {
                                                 reg
                                             }

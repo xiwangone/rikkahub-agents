@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import androidx.compose.foundation.layout.Arrangement
@@ -161,9 +162,10 @@ fun MediaGenerationProviderBasicConfigure(
             formItem(
                 headlineContent = { Text(stringResource(R.string.setting_media_page_base_url)) },
             ) {
-                SettingTextField(
+                DeferredTextField(
                     value = setting.baseUrl,
-                    onValueChange = { onValueChange(setting.copyProvider(baseUrl = it.trim())) },
+                    onCommit = { onValueChange(setting.copyProvider(baseUrl = it)); true },
+                    transform = { it.trim() },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     trailingIcon =
@@ -196,9 +198,10 @@ fun MediaGenerationProviderBasicConfigure(
                         )
                     },
                 ) {
-                    SettingTextField(
+                    DeferredTextField(
                         value = setting.workspaceId,
-                        onValueChange = { onValueChange(setting.copy(workspaceId = it.trim())) },
+                        onCommit = { onValueChange(setting.copy(workspaceId = it)); true },
+                        transform = { it.trim() },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
@@ -255,15 +258,17 @@ fun MediaGenerationProviderModelsConfigure(
                                 modifier = Modifier.size(28.dp),
                             )
                         }
-                        SettingTextField(
+                        DeferredTextField(
                             value = model.modelId,
-                            onValueChange = { value ->
+                            onCommit = { value ->
                                 updateModels(
                                     models.map {
-                                        if (it.id == model.id) model.copy(modelId = value.trim()) else it
+                                        if (it.id == model.id) model.copy(modelId = value) else it
                                     },
                                 )
+                                true
                             },
+                            transform = { it.trim() },
                             modifier = Modifier.weight(1f),
                             placeholder = { Text(stringResource(R.string.setting_media_page_model_id)) },
                             singleLine = true,

@@ -128,5 +128,19 @@ class DeferredTextFieldTest {
         externalValue = "followed-value"
         composeRule.waitForIdle()
         field1.assertTextEquals("followed-value")
+
+        // 场景 F：句中空格输入时保留、提交时原样写回。
+        // 根因：onValueChange 里立即 trim 时，刚打出的空格会被吃掉，多词输入
+        // 会粘成一个词；延迟写回只在提交前规整，输入过程不碰空格。
+        commits.clear()
+        field1.requestFocus()
+        field1.performTextClearance()
+        field1.performTextInput("My Provider")
+        field1.assertTextEquals("My Provider")
+        assertTrue("spaces inside the text must survive typing", commits.isEmpty())
+        field2.requestFocus()
+        composeRule.waitForIdle()
+        assertEquals(listOf("My Provider"), commits)
+        field1.assertTextEquals("My Provider")
     }
 }

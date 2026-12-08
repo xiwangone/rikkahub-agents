@@ -357,8 +357,8 @@ fun SettingTelegramPage() {
                             TextField(
                                 value = proxyHostText,
                                 onValueChange = { value ->
-                                    proxyHostText = value.trim()
-                                    scope.launch { saveTelegram { it.copy(proxyHost = proxyHostText) } }
+                                    proxyHostText = value
+                                    scope.launch { saveTelegram { it.copy(proxyHost = value.trim()) } }
                                 },
                                 singleLine = true,
                                 modifier = Modifier.width(200.dp),

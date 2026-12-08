@@ -15,7 +15,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.FormItem
 import me.rerere.rikkahub.ui.components.ui.OutlinedNumberInput
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.parseCommaSeparatedValues
 
 @Composable
 fun ASRProviderConfigure(
@@ -530,16 +532,13 @@ private fun StepASRConfiguration(
         label = { Text(stringResource(R.string.setting_asr_configure_step_hotwords)) },
         description = { Text(stringResource(R.string.setting_asr_configure_step_hotwords_desc)) },
     ) {
-        SettingTextField(
-            // 用逗号分隔展示, 输入时按逗号 split 回 List
+        DeferredTextField(
+            // 用逗号分隔展示, 输入时按逗号 split 回 List：逐键解析会把刚打出的逗号吃掉，
+            // 所以用本地草稿显示原文、失焦提交时再解析。
             value = setting.hotwords.joinToString(","),
-            onValueChange = { text ->
-                val list =
-                    text
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                onValueChange(setting.copy(hotwords = list))
+            onCommit = { text ->
+                onValueChange(setting.copy(hotwords = parseCommaSeparatedValues(text, charArrayOf(','))))
+                true
             },
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(stringResource(R.string.asr_hotwords_placeholder)) },

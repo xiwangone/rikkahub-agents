@@ -78,7 +78,9 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.parseCommaSeparatedValues
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -506,11 +508,12 @@ private fun SubAgentProfileEditSheet(
                     description = { Text(stringResource(R.string.setting_sub_agents_page_tools_desc)) },
                     content = {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            SettingTextField(
+                            DeferredTextField(
                                 value = profile.toolScope?.joinToString(", ") ?: "",
-                                onValueChange = { raw ->
-                                    val parsed = raw.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                                onCommit = { raw ->
+                                    val parsed = parseCommaSeparatedValues(raw)
                                     onEdit(profile.copy(toolScope = parsed.takeIf { it.isNotEmpty() }))
+                                    true
                                 },
                                 supportingText = { Text(stringResource(R.string.setting_sub_agents_page_tools_hint)) },
                                 minLines = 2,

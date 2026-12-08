@@ -51,6 +51,7 @@ import me.rerere.rikkahub.ui.components.vault.BaseUrlRefState
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.baseUrlRefState
 import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.LocalToaster
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -632,17 +633,19 @@ private fun ProviderConfigureOpenAI(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_api_path)) },
         ) {
-            SettingTextField(
+            DeferredTextField(
                 value = if (provider.useResponseApi) provider.responsesPath else provider.chatCompletionsPath,
-                onValueChange = {
+                onCommit = {
                     onEdit(
                         if (provider.useResponseApi) {
-                            provider.copy(responsesPath = it.trim())
+                            provider.copy(responsesPath = it)
                         } else {
-                            provider.copy(chatCompletionsPath = it.trim())
+                            provider.copy(chatCompletionsPath = it)
                         },
                     )
+                    true
                 },
+                transform = { it.trim() },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !provider.builtIn,
             )
@@ -802,9 +805,10 @@ private fun ProviderConfigureDeepSeek(
         formItem(
             headlineContent = { Text(stringResource(R.string.setting_provider_page_api_path)) },
         ) {
-            SettingTextField(
+            DeferredTextField(
                 value = provider.chatCompletionsPath,
-                onValueChange = { onEdit(provider.copy(chatCompletionsPath = it.trim())) },
+                onCommit = { onEdit(provider.copy(chatCompletionsPath = it)); true },
+                transform = { it.trim() },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !provider.builtIn,
             )

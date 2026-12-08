@@ -477,7 +477,7 @@ internal fun TextParam(
         )
         OutlinedTextField(
             value = value.orEmpty(),
-            onValueChange = { text -> onValueChange(text.trim().ifEmpty { null }) },
+            onValueChange = { text -> onValueChange(text.ifEmpty { null }) },
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text(default ?: placeholder) },
             singleLine = true,
