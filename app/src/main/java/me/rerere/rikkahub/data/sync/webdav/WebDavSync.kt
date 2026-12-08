@@ -26,6 +26,7 @@ import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
 import me.rerere.rikkahub.data.sync.MigrationPackage
 import me.rerere.rikkahub.data.sync.PendingDatabaseRestore
 import me.rerere.rikkahub.data.sync.PendingLogicalApply
+import me.rerere.rikkahub.data.sync.deleteTempOrLog
 import me.rerere.rikkahub.data.sync.BackupStats
 import me.rerere.rikkahub.data.sync.PreparedBackup
 import me.rerere.rikkahub.data.sync.toStats
@@ -211,14 +212,15 @@ class WebDavSync(
                 restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
                 // 解密产生的临时明文 zip 清理
-                if (plainFile != backupFile && plainFile.exists()) {
-                    plainFile.delete()
+                if (plainFile != backupFile) {
+                    deleteTempOrLog(TAG, plainFile, "decrypted backup")
                 }
             }
             // 恢复成功后才清理下载的备份文件（NeedsPassword 场景保留供输口令后解密）
             if (backupFile.exists()) {
-                backupFile.delete()
-                AppLog.i(TAG, "restore: Cleaned up temporary backup file")
+                if (deleteTempOrLog(TAG, backupFile, "downloaded backup")) {
+                    AppLog.i(TAG, "restore: Cleaned up temporary backup file")
+                }
             }
         } catch (e: BackupNeedsPasswordException) {
             // 保留 backupFile（调用方输口令后用 restoreWithPassword 复用）；本处不再清理
@@ -283,15 +285,16 @@ class WebDavSync(
             try {
                 restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
-                if (plainFile != backupFile && plainFile.exists()) {
-                    plainFile.delete()
+                if (plainFile != backupFile) {
+                    deleteTempOrLog(TAG, plainFile, "decrypted backup")
                 }
             }
             // 解密/恢复成功后才清理已下载的加密包：口令输错时保留文件供重试，
             // 否则每次输错都要把整个备份重新下载一遍。
             if (backupFile.exists()) {
-                backupFile.delete()
-                AppLog.i(TAG, "restoreWithPassword: Cleaned up temporary backup file")
+                if (deleteTempOrLog(TAG, backupFile, "downloaded backup")) {
+                    AppLog.i(TAG, "restoreWithPassword: Cleaned up temporary backup file")
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -352,8 +355,8 @@ class WebDavSync(
                 restoreFromBackupFile(plainFile, config, includeSettings)
                 AppLog.i(TAG, "restoreFromLocalFile: Restore completed successfully")
             } finally {
-                if (plainFile != file && plainFile.exists()) {
-                    plainFile.delete()
+                if (plainFile != file) {
+                    deleteTempOrLog(TAG, plainFile, "decrypted backup")
                 }
             }
         } catch (e: CancellationException) {
@@ -425,7 +428,7 @@ class WebDavSync(
                     // Preserve the historic archive member name for existing ZIP/Zip4j readers.
                     addFileToZip(zipOut, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
                 } finally {
-                    snapshot.delete()
+                    deleteTempOrLog(TAG, snapshot, "database snapshot")
                 }
             }
 

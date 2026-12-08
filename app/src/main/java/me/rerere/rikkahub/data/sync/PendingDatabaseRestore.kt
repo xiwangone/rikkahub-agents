@@ -14,9 +14,11 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import me.rerere.rikkahub.data.log.AppLog
 
 /** One durable staging transaction for a DB, portable settings, and selected app-private files. */
 internal object PendingDatabaseRestore {
+    private const val TAG = "PendingDatabaseRestore"
     private const val ROOT = "pending-db-restore"
     private const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
     private const val STALE_STAGE_MAX_AGE_MS = 2L * 60 * 60 * 1000
@@ -233,12 +235,17 @@ internal object PendingDatabaseRestore {
             rollback(context, transaction)
             // 回滚后暂存区已失效：留下 `pending/` 会让下次启动再读 manifest、
             // 去校验一份已经不存在的库，而这个路径在 attachBaseContext 里 —— 抛异常就是启动即崩。
-            // 改名保留数据（可人工取回），但不再参与启动逻辑。
+            // 改名保留数据（可人工取回），但不再参与启动逻辑。改名删都失败时再换
+            // 一个时间戳改名一次；仍失败必须记日志——`pending/` 留着就是下次启动即崩。
             val pending = File(root, "pending")
             if (pending.exists() &&
                 !pending.renameTo(File(root, "pending.failed-${System.currentTimeMillis()}"))
             ) {
-                pending.deleteRecursively()
+                if (pending.deleteRecursively()) {
+                    AppLog.w(TAG, "recoverInterruptedInstall: removed un-renamable pending dir")
+                } else if (!pending.renameTo(File(root, "pending.failed-${System.currentTimeMillis()}-retry"))) {
+                    AppLog.e(TAG, "recoverInterruptedInstall: cannot remove pending dir ${pending.absolutePath}; next launch will read its manifest and crash")
+                }
             }
         }
     }

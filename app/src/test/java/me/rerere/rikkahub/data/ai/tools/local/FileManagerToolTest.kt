@@ -475,4 +475,30 @@ class FileManagerToolTest {
         val traversal = resolveAgentReadPath("/upload/../secrets.txt") { fakeFilesDir }
         assertEquals("/upload/../secrets.txt", traversal)
     }
+
+    // ========== removeMovedSource (move_file source cleanup) ==========
+
+    @Test fun `removeMovedSource deletes an existing source`() {
+        val src = tmp.newFile("src.txt")
+        assertTrue(removeMovedSource(src))
+        assertFalse(src.exists())
+    }
+
+    @Test fun `removeMovedSource treats a missing source as already removed`() {
+        val src = File(tmp.root, "gone.txt")
+        assertTrue(removeMovedSource(src))
+    }
+
+    @Test fun `removeMovedSource reports a failed delete instead of hiding it`() {
+        val src = tmp.newFile("locked.txt")
+        assertFalse(removeMovedSource(src) { false })
+        assertTrue(src.exists())
+    }
+
+    @Test fun `removeMovedSource deletes a directory recursively`() {
+        val dir = tmp.newFolder("dir")
+        File(dir, "child.txt").writeText("x")
+        assertTrue(removeMovedSource(dir))
+        assertFalse(dir.exists())
+    }
 }

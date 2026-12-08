@@ -94,7 +94,11 @@ internal object DatabaseVersionGuard {
             return null
         }
         val dir = File(root, "v${installed}-to-v${codeVersion}-$kind")
-        dir.deleteRecursively() // 只保留最近一次
+        // 只保留最近一次：删失败不能静默——残留的旧快照会被下面的 copyTo 覆写混进新快照，
+        // 而目录名仍声称是本次升版的快照。
+        if (dir.exists() && !dir.deleteRecursively()) {
+            AppLog.w(TAG, "snapshot: could not remove stale snapshot dir ${dir.absolutePath}")
+        }
         dir.mkdirs()
         dbFile.copyTo(File(dir, dbFile.name), overwrite = true)
         sidecars.forEach { it.copyTo(File(dir, it.name), overwrite = true) }

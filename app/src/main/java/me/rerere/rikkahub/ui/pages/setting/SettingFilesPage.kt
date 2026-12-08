@@ -184,7 +184,12 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
                 TextButton(
                     onClick = {
                         scope.launch {
-                            val ok = filesManager.delete(target.id, deleteFromDisk = true)
+                            // delete() throws when the disk file cannot be removed
+                            // (the DB row is kept for retry); a throw here would be
+                            // uncaught in this scope, so map it to the failure toast.
+                            val ok =
+                                runCatching { filesManager.delete(target.id, deleteFromDisk = true) }
+                                    .getOrDefault(false)
                             if (ok) {
                                 toaster.show(deletedToast)
                             } else {
@@ -216,7 +221,10 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
                         scope.launch {
                             var allOk = true
                             selectedIds.forEach { id ->
-                                if (!filesManager.delete(id, deleteFromDisk = true)) {
+                                // delete() throws when the disk file cannot be removed;
+                                // map it to a per-file failure instead of crashing
+                                // this scope (same reason as the single-delete above).
+                                if (!runCatching { filesManager.delete(id, deleteFromDisk = true) }.getOrDefault(false)) {
                                     allOk = false
                                 }
                             }

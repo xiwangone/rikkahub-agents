@@ -198,4 +198,27 @@ class DoctorChecksRefreshTest {
         assertEquals(listOf("apiKey"), status.degradedFieldsByProvider["BrokenVaultOpenAI"])
         assertEquals("BrokenVaultOpenAI(apiKey)", status.formatSummary())
     }
+
+    // ----- clearDirectoryContents (doctor cache clear) --------------------------------
+
+    @Test fun `clearDirectoryContents frees the bytes of deleted entries`() {
+        val file = File(tempDir, "a.bin").apply { writeBytes(ByteArray(100)) }
+        val sub = File(tempDir, "sub").apply { mkdirs() }
+        File(sub, "b.bin").apply { writeBytes(ByteArray(50)) }
+        val freed = clearDirectoryContents(tempDir)
+        assertEquals(150L, freed)
+        assertFalse(file.exists())
+        assertFalse(sub.exists())
+    }
+
+    @Test fun `clearDirectoryContents does not count entries it could not delete`() {
+        val file = File(tempDir, "kept.bin").apply { writeBytes(ByteArray(100)) }
+        val freed = clearDirectoryContents(tempDir) { false }
+        assertEquals(0L, freed)
+        assertTrue(file.exists())
+    }
+
+    @Test fun `clearDirectoryContents on a missing dir frees nothing`() {
+        assertEquals(0L, clearDirectoryContents(File(tempDir, "gone")))
+    }
 }

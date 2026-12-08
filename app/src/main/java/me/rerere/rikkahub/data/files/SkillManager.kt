@@ -234,8 +234,8 @@ class SkillManager(
             settings.copy(deletedBundledSkills = settings.deletedBundledSkills - name)
         }
         val targetDir = resolveUserSkillDir(name)
-        if (targetDir != null && targetDir.exists()) {
-            targetDir.deleteRecursively()
+        if (targetDir != null && targetDir.exists() && !targetDir.deleteRecursively()) {
+            AppLog.w(TAG, "reinstallBundledSkill: could not remove old copy of $name; re-seed may leave stale files")
         }
         seedDefaultSkillsIfNeeded()
     }
@@ -305,7 +305,12 @@ class SkillManager(
         if (name !in archivedSkillNames()) return false
         val targetDir = SkillPaths.resolveSkillDir(getSkillsDir(), name) ?: return false
         return try {
-            if (targetDir.exists()) targetDir.deleteRecursively()
+            if (targetDir.exists() && !targetDir.deleteRecursively()) {
+                // Copying over the stale copy would mix old files into the new
+                // version; report the failure and leave the old version in place.
+                AppLog.w(TAG, "installArchivedSkill: could not remove old copy of $name")
+                return false
+            }
             copyAssetSkill("skill-archive", name, targetDir)
             true
         } catch (e: IOException) {
@@ -464,7 +469,12 @@ class SkillManager(
                 SeedDecision.SKIP -> continue
                 SeedDecision.SEED -> {
                     try {
-                        if (targetDir.exists()) targetDir.deleteRecursively()
+                        if (targetDir.exists() && !targetDir.deleteRecursively()) {
+                            // Copying over the stale copy would mix old files into the
+                            // new version; keep the installed version and retry next launch.
+                            AppLog.w(TAG, "seedDefaultSkillsIfNeeded: could not remove old copy of $skillName")
+                            continue
+                        }
                         copyAssetSkill(assetRoot, skillName, targetDir)
                         sentinel.writeText(System.currentTimeMillis().toString())
                         if (isCoreSkill) coreVersionFile.writeText(bundledHash)

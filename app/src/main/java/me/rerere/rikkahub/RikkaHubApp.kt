@@ -673,8 +673,10 @@ class RikkaHubApp : Application() {
     private fun deleteTempFiles() {
         get<AppScope>().launch(Dispatchers.IO) {
             val dir = appTempFolder
-            if (dir.exists()) {
-                dir.deleteRecursively()
+            // Startup cleanup: a failed delete leaves stale temp files behind;
+            // log it instead of assuming the next launch will succeed either.
+            if (dir.exists() && !dir.deleteRecursively()) {
+                AppLog.w(TAG, "deleteTempFiles: could not delete temp dir ${dir.absolutePath}")
             }
         }
     }
@@ -683,8 +685,8 @@ class RikkaHubApp : Application() {
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 val dir = File(filesDir, FileFolders.TOOL_OUTPUTS)
-                if (dir.exists()) {
-                    dir.deleteRecursively()
+                if (dir.exists() && !dir.deleteRecursively()) {
+                    AppLog.w(TAG, "cleanupToolOutputs: could not delete tool outputs dir ${dir.absolutePath}")
                 }
             }
         }

@@ -7,6 +7,7 @@ import me.rerere.rikkahub.data.log.AppLog
 import androidx.core.net.toFile
 import androidx.core.net.toUri
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
@@ -343,8 +344,8 @@ data class ChatFilesCopyResult(
         uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
             val file = uri.toFile()
             getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
-            if (file.exists()) {
-                file.delete()
+            if (file.exists() && !file.delete()) {
+                AppLog.w(TAG, "deleteChatFiles: could not delete ${file.absolutePath}")
             }
         }
         if (relativePaths.isNotEmpty()) {
@@ -525,7 +526,15 @@ data class ChatFilesCopyResult(
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val entity = repository.getById(id) ?: return@withContext false
         if (deleteFromDisk) {
-            runCatching { getFile(entity).delete() }
+            val file = getFile(entity)
+            // The DB row is only dropped when the disk file is actually gone:
+            // deleting the row while the file remains would orphan the file
+            // (no record left to retry from) and the API would report "deleted"
+            // for a file still on disk.
+            if (file.exists() && !runCatching { file.delete() }.getOrDefault(false)) {
+                AppLog.w(TAG, "delete: could not delete file from disk: ${file.absolutePath}")
+                throw IOException("Failed to delete file from disk: ${file.absolutePath}")
+            }
         }
         repository.deleteById(id) > 0
     }

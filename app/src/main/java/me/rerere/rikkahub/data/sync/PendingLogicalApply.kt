@@ -118,7 +118,7 @@ object PendingLogicalApply {
         return if (result.isSuccess && failedKeys != null) {
             if (failedKeys.isEmpty()) {
                 // 只有全部写回成功才删暂存；失败时保留，下次启动再试（各段都是幂等 upsert）
-                dir.deleteRecursively()
+                removeStagedPayload(dir, file)
                 AppLog.i(TAG, "applyPending: applied ${payload.entries.size} section(s)")
                 Outcome.APPLIED
             } else {
@@ -153,6 +153,21 @@ object PendingLogicalApply {
      * replacement is written to a temp file first and renamed over the original,
      * so a failure mid-write leaves the original payload intact.
      */
+    /**
+     * Removes the staged payload after a successful apply. A failed delete must
+     * not pass silently: a leftover staged payload is re-applied on next launch
+     * (providers reset, deleted hosts back). When the directory cannot be removed,
+     * deleting `payload.enc` alone still stops the replay — the entry point keys
+     * off its existence (no file means [Outcome.NONE]).
+     */
+    private fun removeStagedPayload(dir: File, file: File) {
+        if (dir.deleteRecursively()) return
+        AppLog.e(TAG, "applyPending: could not remove staged payload dir ${dir.absolutePath}")
+        if (file.exists() && !file.delete()) {
+            AppLog.e(TAG, "applyPending: could not remove staged payload ${file.absolutePath}; it will be re-applied on next launch")
+        }
+    }
+
     private fun rewriteFailedOnly(
         dir: File,
         file: File,

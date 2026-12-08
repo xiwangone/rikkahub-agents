@@ -13,7 +13,10 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.browser.BrowserPreferences
 import me.rerere.rikkahub.browser.BrowserSearchEngine
 import me.rerere.rikkahub.browser.BrowserToolDefaults
+import me.rerere.rikkahub.data.log.AppLog
 import java.io.File
+
+private const val TAG = "SettingBrowserViewModel"
 
 class SettingBrowserViewModel(
     private val prefs: BrowserPreferences,
@@ -85,13 +88,15 @@ class SettingBrowserViewModel(
     ) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val profileDir = File(context.filesDir, "browser-profile")
-                    if (profileDir.exists()) {
-                        profileDir.deleteRecursively()
-                    }
-                    profileDir.mkdirs()
+                val profileDir = File(context.filesDir, "browser-profile")
+                // runCatching used to swallow everything here: a failed delete left
+                // the whole profile on disk while onDone() still reported success.
+                if (profileDir.exists() &&
+                    !runCatching { profileDir.deleteRecursively() }.getOrDefault(false)
+                ) {
+                    AppLog.w(TAG, "clearBrowsingData: could not delete browser profile ${profileDir.absolutePath}")
                 }
+                profileDir.mkdirs()
             }
             // CookieManager removeAllCookies dispatches its callback on the main thread; we
             // don't need the callback's value, just need to issue the call.

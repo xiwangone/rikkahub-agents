@@ -419,14 +419,14 @@ class ImgGenVM(
     fun deleteImage(image: GeneratedImage) {
         viewModelScope.launch {
             try {
-                // Delete from database first
-                genMediaRepository.deleteMedia(image.id)
-
-                // Then delete the file
+                // Delete the file first: like deleteImages below, a failed delete
+                // must surface through _error instead of dropping the DB row
+                // and leaving the file orphaned on disk.
                 val file = File(image.filePath)
-                if (file.exists()) {
-                    file.delete()
-                }
+                check(!file.exists() || file.delete()) { "Failed to delete image file" }
+
+                // Then delete from database
+                genMediaRepository.deleteMedia(image.id)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -457,8 +457,8 @@ class ImgGenVM(
         viewModelScope.launch {
             paths.forEach { path ->
                 val file = File(path)
-                if (file.exists()) {
-                    file.delete()
+                if (file.exists() && !file.delete()) {
+                    AppLog.w(TAG, "deleteReferenceFiles: could not delete $path")
                 }
             }
         }

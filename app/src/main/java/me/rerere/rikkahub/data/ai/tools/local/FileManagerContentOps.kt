@@ -356,10 +356,13 @@ internal fun moveOrCopyContent(
         }
 
         if (deleteSrc) {
-            if (rawSrc.startsWith("content://")) {
-                runCatching { ContentUriResolver.resolve(context, rawSrc)?.delete() }
+            val removed = if (rawSrc.startsWith("content://")) {
+                ContentUriResolver.resolve(context, rawSrc)?.delete() == true
             } else {
-                runCatching { java.io.File(AgentWorkspace.expand(rawSrc)).delete() }
+                removeMovedSource(java.io.File(AgentWorkspace.expand(rawSrc)))
+            }
+            if (!removed) {
+                return@use fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
             }
         }
 

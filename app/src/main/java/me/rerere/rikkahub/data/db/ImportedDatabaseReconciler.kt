@@ -199,8 +199,21 @@ object ImportedDatabaseReconciler {
                 return
             }
             backup.copyTo(dbFile, overwrite = true)
-            File(dbFile.parentFile, "$DB_NAME-wal").delete()
-            File(dbFile.parentFile, "$DB_NAME-shm").delete()
+            // The WAL/sidecar belongs to the damaged database: if it survives,
+            // SQLite replays it over the restored copy on next open. A failed
+            // delete is moved aside instead of left in place; if that fails too,
+            // the failure is logged loudly (the process is killed right after).
+            for (sidecarName in listOf("$DB_NAME-wal", "$DB_NAME-shm")) {
+                val sidecar = File(dbFile.parentFile, sidecarName)
+                if (sidecar.exists() && !sidecar.delete()) {
+                    val aside = File(dbFile.parentFile, "$sidecarName.stale-${System.currentTimeMillis()}")
+                    if (!sidecar.renameTo(aside)) {
+                        AppLog.e(TAG, "recoverFromUnopenableDatabase: cannot remove stale $sidecarName; it may corrupt the restored database")
+                    } else {
+                        AppLog.w(TAG, "recoverFromUnopenableDatabase: stale $sidecarName moved aside as ${aside.name}")
+                    }
+                }
+            }
             AppLog.w(TAG, "recoverFromUnopenableDatabase: restored the pre-restore copy; damaged db kept as ${damaged.name}")
             android.os.Process.killProcess(android.os.Process.myPid())
         }.onFailure { AppLog.w(TAG, "recoverFromUnopenableDatabase: failed", it) }

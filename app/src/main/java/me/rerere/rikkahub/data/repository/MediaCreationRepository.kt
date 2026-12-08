@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.db.entity.MediaCreationNodeEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationRecordEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationSessionEntity
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.MediaCreationDraft
 import me.rerere.rikkahub.data.model.MediaCreationNode
 import me.rerere.rikkahub.data.model.MediaCreationParams
@@ -100,7 +101,12 @@ class MediaCreationRepository(
 
     suspend fun deleteSession(id: Uuid) {
         dao.deleteSession(id.toString())
-        withContext(Dispatchers.IO) { sessionDir(id).deleteRecursively() }
+        withContext(Dispatchers.IO) {
+            val dir = sessionDir(id)
+            if (dir.exists() && !dir.deleteRecursively()) {
+                AppLog.w(TAG, "deleteSession: could not delete session dir ${dir.absolutePath}")
+            }
+        }
     }
 
     // ---- 时间线 ----
@@ -138,7 +144,12 @@ class MediaCreationRepository(
             ids
         }
         withContext(Dispatchers.IO) {
-            versions.forEach { recordDir(sessionId, it).deleteRecursively() }
+            versions.forEach {
+                val dir = recordDir(sessionId, it)
+                if (dir.exists() && !dir.deleteRecursively()) {
+                    AppLog.w(TAG, "deleteNode: could not delete record dir ${dir.absolutePath}")
+                }
+            }
         }
         return versions
     }
@@ -224,7 +235,12 @@ class MediaCreationRepository(
                     dao.selectRecord(nodeId, remaining[(versions.indexOf(id) - 1).coerceIn(remaining.indices)])
             }
         }
-        withContext(Dispatchers.IO) { recordDir(record.sessionId, record.id).deleteRecursively() }
+        withContext(Dispatchers.IO) {
+            val dir = recordDir(record.sessionId, record.id)
+            if (dir.exists() && !dir.deleteRecursively()) {
+                AppLog.w(TAG, "deleteRecord: could not delete record dir ${dir.absolutePath}")
+            }
+        }
     }
 
     // ---- 映射 ----
@@ -287,6 +303,7 @@ class MediaCreationRepository(
         runCatching { json.decodeFromString<T>(text) }.getOrDefault(default)
 
     companion object {
+        private const val TAG = "MediaCreationRepository"
         private const val DRAFT_DIR = "draft"
         private const val PAGE_SIZE = 20
     }

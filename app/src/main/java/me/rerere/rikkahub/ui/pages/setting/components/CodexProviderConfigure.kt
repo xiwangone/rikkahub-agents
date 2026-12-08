@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,18 +40,22 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.diagnoseFailure
 import me.rerere.rikkahub.data.codex.CodexAccount
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexOAuthManager
 import me.rerere.rikkahub.data.codex.CodexOAuthStatus
 import me.rerere.rikkahub.data.codex.CodexTokenStatus
 import me.rerere.rikkahub.data.codex.CodexUsageWindow
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private const val TAG = "CodexProviderConfigure"
 
 @Composable
 fun CodexProviderConfigure(
@@ -65,6 +70,8 @@ fun CodexProviderConfigure(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val canEnable = accounts.any { it.enabled && it.tokenStatus != CodexTokenStatus.INVALID }
 
     LaunchedEffect(oauthStatus) {
@@ -73,13 +80,29 @@ fun CodexProviderConfigure(
                 // 按归属消费：本页只处理 Codex 页发起的登录（returnProviderId 为 null），
                 // ChatGPT 页发起的由那边消费，避免共享状态流被先到一方置 Idle 后另一方错过。
                 if (status.returnProviderId != null) return@LaunchedEffect
-                runCatching {
-                    providerManager.getProviderByType(provider).listModels(provider)
-                }.onSuccess { models ->
-                    onEdit(provider.copy(models = mergeCodexModels(provider.models, models)))
+                val outcome = applyOAuthModelRefresh(
+                    existing = provider.models,
+                    result = runCatching {
+                        providerManager.getProviderByType(provider).listModels(provider)
+                    },
+                    merge = ::mergeCodexModels,
+                )
+                outcome.error?.let { error ->
+                    if (error is CancellationException) throw error
+                    // 登录本身已成功，模型列表拉取失败不能静默吞掉：记日志 + 弹错，
+                    // 否则用户看到"登录成功"却没有任何模型可用，也不知道为什么。
+                    AppLog.e(TAG, "OAuth login succeeded but listModels failed", error)
+                    toaster.show(
+                        resources.getString(
+                            R.string.setting_provider_page_refresh_catalog_failed,
+                            diagnoseFailure(context, error).label,
+                        ),
+                        type = ToastType.Error,
+                    )
                 }
+                onEdit(provider.copy(models = outcome.models))
                 toaster.show(
-                    context.getString(R.string.codex_oauth_success),
+                    resources.getString(R.string.codex_oauth_success),
                     type = ToastType.Success,
                 )
                 oauthManager.consumeResult()

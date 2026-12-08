@@ -2,9 +2,11 @@ package me.rerere.rikkahub.data.db.fts
 
 import android.content.Context
 import java.io.File
+import me.rerere.rikkahub.data.log.AppLog
 
 object SimpleDictManager {
 
+    private const val TAG = "SimpleDictManager"
     private const val DICT_ASSET_DIR = "simple_dict"
     private const val VERSION_FILE = "version.txt"
 
@@ -24,7 +26,11 @@ object SimpleDictManager {
             return destDir
         }
 
-        destDir.deleteRecursively()
+        // 删失败不能静默：旧版残留文件（v2 已清理的 pos_dict 等）会混进新版词典，
+        // 而下面的版本号照写最新，下次启动不再重拷。
+        if (destDir.exists() && !destDir.deleteRecursively()) {
+            AppLog.w(TAG, "extractDict: could not remove stale dict dir ${destDir.absolutePath}")
+        }
         destDir.mkdirs()
         copyAssetDir(context, DICT_ASSET_DIR, destDir)
         // cppjieba::Jieba 构造器会打开 idf.utf8 初始化 KeywordExtractor，但 libsimple 的

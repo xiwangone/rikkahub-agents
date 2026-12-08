@@ -160,14 +160,15 @@ class S3Sync(
                 // Restore from backup file
                 restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
-                if (plainFile != backupFile && plainFile.exists()) {
-                    plainFile.delete()
+                if (plainFile != backupFile) {
+                    deleteTempOrLog(TAG, plainFile, "decrypted backup")
                 }
             }
             // 恢复成功后才清理下载文件（NeedsPassword 场景保留供输口令后解密）
             if (backupFile.exists()) {
-                backupFile.delete()
-                AppLog.i(TAG, "restoreFromS3: Cleaned up temporary backup file")
+                if (deleteTempOrLog(TAG, backupFile, "downloaded backup")) {
+                    AppLog.i(TAG, "restoreFromS3: Cleaned up temporary backup file")
+                }
             }
         } catch (e: BackupNeedsPasswordException) {
             throw e
@@ -200,15 +201,16 @@ class S3Sync(
             try {
                 restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
-                if (plainFile != backupFile && plainFile.exists()) {
-                    plainFile.delete()
+                if (plainFile != backupFile) {
+                    deleteTempOrLog(TAG, plainFile, "decrypted backup")
                 }
             }
             // 解密/恢复成功后才清理已下载的加密包：口令输错时保留文件供重试，
             // 否则每次输错都要把整个备份重新下载一遍。
             if (backupFile.exists()) {
-                backupFile.delete()
-                AppLog.i(TAG, "restoreFromS3WithPassword: Cleaned up temporary backup file")
+                if (deleteTempOrLog(TAG, backupFile, "downloaded backup")) {
+                    AppLog.i(TAG, "restoreFromS3WithPassword: Cleaned up temporary backup file")
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -274,7 +276,7 @@ class S3Sync(
                     // Preserve the historic archive member name for existing ZIP/Zip4j readers.
                     addFileToZip(zipOut, snapshot, DatabaseBackup.ARCHIVE_DATABASE)
                 } finally {
-                    snapshot.delete()
+                    deleteTempOrLog(TAG, snapshot, "database snapshot")
                 }
             }
 

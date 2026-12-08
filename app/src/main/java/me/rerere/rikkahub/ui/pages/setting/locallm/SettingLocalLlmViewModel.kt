@@ -247,16 +247,29 @@ class SettingLocalLlmViewModel(
                 }.getOrDefault(false)
             }
         if (brokenFiles.isNotEmpty()) {
+            var failed = 0
             for ((fileName, path) in brokenFiles) {
-                runCatching { java.io.File(path).delete() }
-                prefs.removeInstalledModel(runtime, fileName)
-                updateMyProvider { p ->
-                    val modelToRemove = p.models.firstOrNull { it.modelId == fileName }
-                    if (modelToRemove != null) p.delModel(modelToRemove) else p
+                val file = java.io.File(path)
+                // Only drop the entry when the broken file is actually gone:
+                // a failed delete must keep the entry (so the user can retry)
+                // instead of orphaning the file on disk.
+                if (!file.exists() || runCatching { file.delete() }.getOrDefault(false)) {
+                    prefs.removeInstalledModel(runtime, fileName)
+                    updateMyProvider { p ->
+                        val modelToRemove = p.models.firstOrNull { it.modelId == fileName }
+                        if (modelToRemove != null) p.delModel(modelToRemove) else p
+                    }
+                } else {
+                    AppLog.e("LocalLlmVM", "could not delete broken model file $path")
+                    failed++
                 }
             }
             _errorMessage.value =
-                "Removed ${brokenFiles.size} broken model file(s) (HTML response or invalid magic bytes). Re-download to retry."
+                if (failed == 0) {
+                    "Removed ${brokenFiles.size} broken model file(s) (HTML response or invalid magic bytes). Re-download to retry."
+                } else {
+                    "Removed ${brokenFiles.size - failed} of ${brokenFiles.size} broken model file(s); $failed could not be deleted. Re-download to retry."
+                }
             return
         }
 
@@ -515,9 +528,20 @@ class SettingLocalLlmViewModel(
             val installed = prefs.installedModels(runtime)
             val path = installed[fileName]
             if (path != null) {
-                runCatching { java.io.File(path).delete() }
+                val file = java.io.File(path)
+                // The model entry is only dropped when the file is actually gone:
+                // a failed delete must keep the entry (so the user can retry)
+                // instead of orphaning the file on disk with no way to remove it.
+                if (file.exists() && !runCatching { file.delete() }.getOrDefault(false)) {
+                    AppLog.e("LocalLlmVM", "deleteModel: could not delete model file $path")
+                    _errorMessage.value = context.getString(R.string.local_llm_delete_failed, fileName)
+                    return@launch
+                }
                 // Also clean up any leftover partial file from a previous interrupted download.
-                runCatching { java.io.File("$path.partial").delete() }
+                val partial = java.io.File("$path.partial")
+                if (partial.exists() && !runCatching { partial.delete() }.getOrDefault(false)) {
+                    AppLog.w("LocalLlmVM", "deleteModel: could not delete partial file ${partial.absolutePath}")
+                }
             }
             prefs.removeInstalledModel(runtime, fileName)
             updateMyProvider { p ->

@@ -33,7 +33,11 @@ class ChatDraftStore(
         mutex.withLock {
             val file = fileOf(conversationId)
             if (draft.isEmpty()) {
-                file.delete()
+                // An empty draft deletes its file; a failed delete must not pass
+                // silently — the stale file would be loaded back as a draft.
+                if (file.exists() && !file.delete()) {
+                    Log.w(TAG, "save: could not delete empty draft ${file.name}")
+                }
                 return@withLock
             }
             dir.mkdirs()
@@ -71,7 +75,9 @@ class ChatDraftStore(
         val draft = current ?: read(file)
         val urls = draft?.ownedFileUrls().orEmpty()
         if (urls.isNotEmpty()) filesManager.deleteChatFiles(urls.map { it.toUri() })
-        file.delete()
+        if (file.exists() && !file.delete()) {
+            Log.w(TAG, "discard: could not delete draft ${file.name}")
+        }
     }
 
     private fun read(file: File): ChatDraft? {

@@ -2353,6 +2353,7 @@
   <string name="local_llm_spec_decoding_engaged_short">MTP on</string>
   <string name="local_llm_delete_confirm_title">Delete model?</string>
   <string name="local_llm_delete_confirm_message">Remove \"%1$s\" from your device? This deletes the file (you\'ll need to download it again to use it).</string>
+  <string name="local_llm_delete_failed">Failed to delete model file \"%1$s\".</string>
   <string name="local_llm_invalid_url">Invalid URL: must be https and well-formed</string>
   <string name="local_llm_download_progress">Downloading… %1$d%%</string>
   <string name="local_llm_catalog_title">Recommended models</string>
@@ -2378,6 +2379,8 @@
   <string name="chat_drawer_statistics">Statistics</string>
   <string name="translator_error_generic">Error</string>
   <string name="translator_paste_text">Paste text</string>
+  <string name="translator_paste_empty">Clipboard is empty</string>
+  <string name="translator_copy_failed">Copy failed</string>
   <string name="translator_copy_result">Copy translation</string>
   <string name="provider_test_non_streaming">Non-streaming</string>
   <string name="provider_test_streaming">Streaming</string>

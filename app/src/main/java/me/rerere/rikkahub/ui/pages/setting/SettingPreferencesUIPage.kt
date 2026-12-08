@@ -76,6 +76,9 @@ import org.koin.androidx.compose.koinViewModel
 import java.io.File
 import kotlin.math.roundToInt
 import androidx.compose.material3.TopAppBar
+import me.rerere.rikkahub.data.log.AppLog
+
+private const val TAG = "SettingPreferencesUIPage"
 
 @Composable
 fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
@@ -152,7 +155,10 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
         }
 
     fun deleteTerminalFont(entry: TerminalFontEntry) {
-        runCatching { File(context.filesDir, entry.relativePath).delete() }
+        val fontFile = File(context.filesDir, entry.relativePath)
+        if (fontFile.exists() && !runCatching { fontFile.delete() }.getOrDefault(false)) {
+            AppLog.w(TAG, "deleteTerminalFont: could not delete ${entry.relativePath}")
+        }
         updateDisplaySetting { s ->
             s.copy(
                 terminalFonts = s.terminalFonts.filterNot { it.id == entry.id },
@@ -632,12 +638,16 @@ private fun replaceCustomChatFontInternal(
             check(file.renameTo(backup)) { "Unable to prepare existing font for replacement" }
         }
         check(tempFile.renameTo(targetFile)) { "Unable to save selected font" }
-        backups.forEach { (_, backup) -> backup.delete() }
+        backups.forEach { (_, backup) ->
+            if (backup.exists() && !backup.delete()) {
+                AppLog.w(TAG, "replaceCustomChatFont: could not remove backup ${backup.name}")
+            }
+        }
     } catch (error: Throwable) {
         tempFile.delete()
         backups.forEach { (file, backup) ->
-            if (!file.exists() && backup.exists()) {
-                backup.renameTo(file)
+            if (!file.exists() && backup.exists() && !backup.renameTo(file)) {
+                AppLog.e(TAG, "replaceCustomChatFont: could not restore ${file.name} from backup")
             }
         }
         throw error
@@ -651,7 +661,9 @@ private fun deleteCustomChatFontInternal(
     val filesDir = runCatching { context.filesDir.canonicalFile }.getOrNull() ?: return
     val fontFile = runCatching { File(filesDir, relativePath).canonicalFile }.getOrNull() ?: return
     if (fontFile.path.startsWith("${filesDir.path}${File.separator}")) {
-        fontFile.delete()
+        if (fontFile.exists() && !fontFile.delete()) {
+            AppLog.w(TAG, "deleteCustomChatFont: could not delete $relativePath")
+        }
     }
 }
 
@@ -693,7 +705,9 @@ private fun importTerminalFontInternal(
             tempFile.delete()
             throw error
         }
-    tempFile.renameTo(targetFile)
+    // The chat-font import next door checks this rename; the terminal-font import
+    // used to ignore it, so a failed install was recorded as a valid font path.
+    check(tempFile.renameTo(targetFile)) { "Unable to save selected font" }
     val paint = Paint().apply { this.typeface = typeface; textSize = 24f }
     // 用码点探测中文字形（U+4E2D = 中），避免在源码里留中文字面量
     val hasCjk = runCatching { paint.hasGlyph("\u4E2D") }.getOrDefault(false)

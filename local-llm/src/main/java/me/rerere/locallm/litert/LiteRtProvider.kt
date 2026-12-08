@@ -95,8 +95,15 @@ class LiteRtProvider(
         AppLogger.w(TAG, "Model file is corrupt — auto-removing: $fileName (${corrupt.modelPath})")
 
         // 1. Delete the file from disk (best-effort; log if it fails).
-        runCatching { file.delete() }.onFailure { e ->
-            AppLogger.e(TAG, "Failed to delete corrupt model file: ${corrupt.modelPath}", e)
+        // Note: runCatching only sees exceptions — a `false` return from delete()
+        // is the common failure mode and must be logged explicitly, otherwise
+        // the message below ("has been removed automatically") is a lie.
+        val deleted =
+            runCatching { file.delete() }.onFailure { e ->
+                AppLogger.e(TAG, "Failed to delete corrupt model file: ${corrupt.modelPath}", e)
+            }.getOrDefault(false)
+        if (!deleted && file.exists()) {
+            AppLogger.e(TAG, "Failed to delete corrupt model file: ${corrupt.modelPath}")
         }
 
         // 2. Remove from the installed-models DataStore index.

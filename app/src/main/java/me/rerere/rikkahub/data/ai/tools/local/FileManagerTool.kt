@@ -25,6 +25,9 @@ import me.rerere.rikkahub.data.ai.tools.CREDENTIAL_WITHHELD_NOTE
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.isSensitiveCredentialPath
 import me.rerere.rikkahub.data.ai.tools.redactCredentialFileText
+import me.rerere.rikkahub.data.log.AppLog
+
+private const val TAG = "FileManagerTool"
 
 // ---------- content:// support (Phase 25) ----------
 
@@ -736,6 +739,18 @@ fun deleteFileTool(): Tool = Tool(
 
 // ---------- move_file ----------
 
+/**
+ * Removes [src] after its bytes were copied to the destination. Returns true when
+ * nothing of the source remains. A false return means the move did not complete:
+ * the copy is left in place and the caller must report failure instead of success.
+ * [delete] is injectable so the failure branch is unit-testable — a real delete
+ * failure cannot be staged reliably on a local filesystem.
+ */
+internal fun removeMovedSource(
+    src: File,
+    delete: (File) -> Boolean = File::deleteRecursively,
+): Boolean = !src.exists() || delete(src)
+
 fun moveFileTool(): Tool = Tool(
     name = "move_file",
     description = """
@@ -785,7 +800,9 @@ fun moveFileTool(): Tool = Tool(
                 // No destination to protect: rename directly, copy+delete across filesystems.
                 if (!src.renameTo(dst)) {
                     src.copyRecursively(dst, overwrite = false)
-                    src.deleteRecursively()
+                    if (!removeMovedSource(src)) {
+                        return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
+                    }
                 }
             } else {
                 // Overwriting: never delete the old dst until the new content is in place,
@@ -794,7 +811,9 @@ fun moveFileTool(): Tool = Tool(
                 val backup = File(dst.parentFile, "${dst.name}.rkmv-old-${System.nanoTime()}")
                 if (dst.renameTo(backup)) {
                     if (src.renameTo(dst)) {
-                        backup.deleteRecursively()
+                        if (!removeMovedSource(backup)) {
+                            AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
+                        }
                     } else {
                         // Same-filesystem rename of src failed; fall back to a verified copy
                         // into a temp, then swap. Restore the backup if anything fails.
@@ -806,8 +825,12 @@ fun moveFileTool(): Tool = Tool(
                                 backup.renameTo(dst)
                                 return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to place moved file at destination."))
                             }
-                            src.deleteRecursively()
-                            backup.deleteRecursively()
+                            if (!removeMovedSource(src)) {
+                                return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
+                            }
+                            if (!removeMovedSource(backup)) {
+                                AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
+                            }
                         } catch (e: IOException) {
                             tmp.deleteRecursively()
                             backup.renameTo(dst)
@@ -833,8 +856,12 @@ fun moveFileTool(): Tool = Tool(
                             backup.renameTo(dst)
                             return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to place moved file at destination."))
                         }
-                        backup.deleteRecursively()
-                        src.deleteRecursively()
+                        if (!removeMovedSource(backup)) {
+                            AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
+                        }
+                        if (!removeMovedSource(src)) {
+                            return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
+                        }
                     } catch (e: IOException) {
                         tmp.deleteRecursively()
                         if (!dst.exists()) backup.renameTo(dst) else backup.deleteRecursively()

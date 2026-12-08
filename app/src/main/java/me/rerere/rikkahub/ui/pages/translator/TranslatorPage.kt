@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +82,8 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
 
     // 处理错误
     LaunchedEffect(Unit) {
@@ -162,8 +165,16 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
-                            clipboard.getClipEntry()?.clipData?.getText()?.let {
-                                vm.updateInputText(it)
+                            val text = runCatching {
+                                clipboard.getClipEntry()?.clipData?.getText()
+                            }.getOrNull()
+                            if (text.isNullOrBlank()) {
+                                toaster.show(
+                                    resources.getString(R.string.translator_paste_empty),
+                                    type = ToastType.Error,
+                                )
+                            } else {
+                                vm.updateInputText(text)
                             }
                         }
                     },
@@ -206,14 +217,21 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
-                            clipboard.setClipEntry(
-                                ClipEntry(
-                                    ClipData.newPlainText(
-                                        null,
-                                        translatedText,
+                            runCatching {
+                                clipboard.setClipEntry(
+                                    ClipEntry(
+                                        ClipData.newPlainText(
+                                            null,
+                                            translatedText,
+                                        ),
                                     ),
-                                ),
-                            )
+                                )
+                            }.onFailure {
+                                toaster.show(
+                                    resources.getString(R.string.translator_copy_failed),
+                                    type = ToastType.Error,
+                                )
+                            }
                         }
                     },
                 ) {

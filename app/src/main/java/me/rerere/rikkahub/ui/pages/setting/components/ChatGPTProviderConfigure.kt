@@ -32,12 +32,16 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.diagnoseFailure
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexOAuthManager
 import me.rerere.rikkahub.data.codex.CodexOAuthStatus
 import me.rerere.rikkahub.data.codex.CodexTokenStatus
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
+
+private const val TAG = "ChatGPTProviderConfigure"
 
 /**
  * ChatGPT subscription detail page. It shares the Codex backend and the same
@@ -71,13 +75,27 @@ fun ChatGPTProviderConfigure(
                 // Codex 页发起的（returnProviderId 为 null）由那边消费，避免共享状态流
                 // 被先到一方置 Idle 后另一方错过。
                 if (status.returnProviderId != provider.id) return@LaunchedEffect
-                val models = runCatching {
-                    providerManager.getProviderByType(provider).listModels(provider)
-                }.getOrElse {
-                    if (it is CancellationException) throw it
-                    emptyList()
+                val outcome = applyOAuthModelRefresh(
+                    existing = provider.models,
+                    result = runCatching {
+                        providerManager.getProviderByType(provider).listModels(provider)
+                    },
+                    merge = ::mergeCodexModels,
+                )
+                outcome.error?.let { error ->
+                    if (error is CancellationException) throw error
+                    // 登录本身已成功，模型列表拉取失败不能静默吞掉：记日志 + 弹错，
+                    // 否则用户看到提供商已启用却没有任何模型可用，也不知道为什么。
+                    AppLog.e(TAG, "OAuth login succeeded but listModels failed", error)
+                    toaster.show(
+                        resources.getString(
+                            R.string.setting_provider_page_refresh_catalog_failed,
+                            diagnoseFailure(context, error).label,
+                        ),
+                        type = ToastType.Error,
+                    )
                 }
-                val merged = mergeCodexModels(provider.models, models)
+                val merged = outcome.models
                 onEdit(provider.copy(enabled = true, models = merged))
                 oauthManager.consumeResult()
             }

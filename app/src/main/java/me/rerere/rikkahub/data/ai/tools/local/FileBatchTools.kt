@@ -15,6 +15,9 @@ import java.io.File
 import java.io.IOException
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.log.AppLog
+
+private const val TAG = "FileBatchTools"
 
 // ============================================================
 //  Batch file operations (Phase enhancement item 5.5)
@@ -201,7 +204,10 @@ fun batchMoveTool(): Tool = Tool(
                     // No destination to protect: rename, copy+delete across filesystems.
                     if (!src.renameTo(target)) {
                         src.copyRecursively(target, overwrite = false)
-                        src.deleteRecursively()
+                        if (!removeMovedSource(src)) {
+                            failed += path to "io_error"
+                            continue
+                        }
                     }
                     success++
                 } else {
@@ -211,15 +217,22 @@ fun batchMoveTool(): Tool = Tool(
                     val backup = File(destination, "${target.name}.rkmv-old-${System.nanoTime()}")
                     if (target.renameTo(backup)) {
                         if (src.renameTo(target)) {
-                            backup.deleteRecursively()
+                            if (!removeMovedSource(backup)) {
+                                AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
+                            }
                             success++
                         } else {
                             val tmp = File(destination, "${target.name}.rkmv-new-${System.nanoTime()}")
                             src.copyRecursively(tmp, overwrite = false)
                             if (tmp.renameTo(target)) {
-                                src.deleteRecursively()
-                                backup.deleteRecursively()
-                                success++
+                                if (!removeMovedSource(src)) {
+                                    failed += path to "io_error"
+                                } else {
+                                    success++
+                                }
+                                if (!removeMovedSource(backup)) {
+                                    AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
+                                }
                             } else {
                                 tmp.deleteRecursively()
                                 backup.renameTo(target)
@@ -238,9 +251,14 @@ fun batchMoveTool(): Tool = Tool(
                             tmp.deleteRecursively()
                             failed += path to "io_error"
                         } else if (tmp.renameTo(target)) {
-                            backup.deleteRecursively()
-                            src.deleteRecursively()
-                            success++
+                            if (!removeMovedSource(src)) {
+                                failed += path to "io_error"
+                            } else {
+                                success++
+                            }
+                            if (!removeMovedSource(backup)) {
+                                AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
+                            }
                         } else {
                             tmp.deleteRecursively()
                             backup.renameTo(target)

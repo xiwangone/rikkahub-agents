@@ -227,6 +227,10 @@ class BackendWebBridge(
                 sshSession = null
             }.onSuccess {
                 _state.value = _state.value.copy(tunnelConnected = false)
+            }.onFailure { error ->
+                // 停止失败不能静默：状态保持"已连接"（停止结果未知，不谎报已断开），
+                // 原因记日志，界面上的"仍在运行"本身就是给用户的可见信号。
+                AppLog.e(TAG, "stop: SSH disconnect failed", error)
             }
             runCatching {
                 val intent =
@@ -236,6 +240,8 @@ class BackendWebBridge(
                 context.startService(intent)
             }.onSuccess {
                 _state.value = _state.value.copy(webServerRunning = false)
+            }.onFailure { error ->
+                AppLog.e(TAG, "stop: WebServerService stop failed", error)
             }
         }
     }

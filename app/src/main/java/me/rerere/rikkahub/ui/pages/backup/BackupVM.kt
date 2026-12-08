@@ -32,6 +32,7 @@ import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
 import me.rerere.rikkahub.data.sync.MigrationExportResult
 import me.rerere.rikkahub.data.sync.MigrationExporter
 import me.rerere.rikkahub.data.sync.S3Sync
+import me.rerere.rikkahub.data.sync.deleteTempOrLog
 import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
@@ -301,8 +302,8 @@ class BackupVM(
         val plainFile = prepared.file
         val file = backupEncryptionManager.maybeEncrypt(plainFile)
         // 加密时清理明文中间产物（调用方负责删返回的 .enc；明文模式返回原文件由调用方删）
-        if (file != plainFile && plainFile.exists()) {
-            plainFile.delete()
+        if (file != plainFile) {
+            deleteTempOrLog(TAG, plainFile, "plaintext backup")
         }
         recordBackupTime()
         LocalExportResult(file = file, stats = prepared.toStats())

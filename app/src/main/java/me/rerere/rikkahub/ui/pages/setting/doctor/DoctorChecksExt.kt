@@ -720,16 +720,26 @@ private fun directorySize(dir: File): Long =
             dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         }.getOrDefault(0L)
 
-private fun clearDirectoryContents(dir: File): Long {
-        var freed = 0L
-        runCatching {
-            dir.listFiles()?.forEach { f ->
-                freed += directorySize(f)
-                f.deleteRecursively()
-            }
+/**
+ * Deletes every entry in [dir] and returns the bytes actually freed. Entries that
+ * cannot be deleted contribute nothing — counting them would report freed space
+ * that is still on disk. [delete] is injectable so the failure branch is
+ * unit-testable (a real delete failure cannot be staged reliably on a local
+ * filesystem).
+ */
+internal fun clearDirectoryContents(
+    dir: File,
+    delete: (File) -> Boolean = File::deleteRecursively,
+): Long {
+    var freed = 0L
+    runCatching {
+        dir.listFiles()?.forEach { f ->
+            val size = directorySize(f)
+            if (delete(f)) freed += size
         }
-        return freed
     }
+    return freed
+}
 
 private fun humanBytes(bytes: Long): String {
         val mb = 1024.0 * 1024

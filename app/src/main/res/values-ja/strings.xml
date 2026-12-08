@@ -1580,6 +1580,7 @@
   <string name="local_llm_default_disabled">このデバイスでオープンモデルを実行。約 1.5 GB のダウンロードが必要です（Qwen2.5 1.5B Q8）。</string>
   <string name="local_llm_delete">削除</string>
   <string name="local_llm_delete_confirm_message">&#8220;%1$s&#8221; をデバイスから削除しますか？これはファイルを削除します（使用するには再度ダウンロードが必要です）。</string>
+  <string name="local_llm_delete_failed">モデルファイル “%1$s” の削除に失敗しました。</string>
   <string name="local_llm_delete_confirm_title">モデルを削除しますか？</string>
   <string name="local_llm_delete_model">モデルを削除</string>
   <string name="local_llm_download_cancel">キャンセル</string>
@@ -1931,6 +1932,8 @@
   <string name="translator_copy_result">翻訳をコピー</string>
   <string name="translator_error_generic">エラー</string>
   <string name="translator_paste_text">テキストを貼り付け</string>
+  <string name="translator_paste_empty">クリップボードが空です</string>
+  <string name="translator_copy_failed">コピーに失敗しました</string>
   <string name="update_download_description">アップデートをダウンロード中…</string>
   <string name="assistant_page_gradient_background">グラデーション背景</string>
   <string name="assistant_page_gradient_background_desc">チャットページで動的なグラデーション背景を使用します</string>

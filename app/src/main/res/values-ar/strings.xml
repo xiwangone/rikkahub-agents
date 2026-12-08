@@ -1752,6 +1752,7 @@
   <string name="local_llm_delete">حذف</string>
   <string name="local_llm_delete_confirm_title">حذف النموذج؟</string>
   <string name="local_llm_delete_confirm_message">إزالة &#8220;%1$s&#8221; من جهازك؟ يحذف هذا الملف (ستحتاج إلى تنزيله مرة أخرى لاستخدامه).</string>
+  <string name="local_llm_delete_failed">تعذّر حذف ملف النموذج “%1$s”.</string>
   <string name="local_llm_invalid_url">رابط غير صالح: يجب أن يكون https وبصيغة صحيحة</string>
   <string name="local_llm_download_progress">جارٍ التنزيل… %1$d%%</string>
   <string name="local_llm_catalog_title">النماذج المُوصى بها</string>
@@ -1817,6 +1818,8 @@
   <string name="chat_drawer_statistics">الإحصائيات</string>
   <string name="translator_error_generic">خطأ</string>
   <string name="translator_paste_text">لصق نص</string>
+  <string name="translator_paste_empty">الحافظة فارغة</string>
+  <string name="translator_copy_failed">فشل النسخ</string>
   <string name="translator_copy_result">نسخ الترجمة</string>
   <string name="provider_test_non_streaming">بدون تدفق</string>
   <string name="provider_test_streaming">تدفق</string>

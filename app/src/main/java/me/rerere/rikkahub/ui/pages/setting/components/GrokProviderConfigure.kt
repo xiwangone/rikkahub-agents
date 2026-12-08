@@ -38,18 +38,22 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.diagnoseFailure
 import me.rerere.rikkahub.data.grok.GrokAccount
 import me.rerere.rikkahub.data.grok.GrokAccountRepository
 import me.rerere.rikkahub.data.grok.GrokOAuthManager
 import me.rerere.rikkahub.data.grok.GrokOAuthStatus
 import me.rerere.rikkahub.data.grok.GrokTokenStatus
 import me.rerere.rikkahub.data.grok.GrokUsageWindow
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private const val TAG = "GrokProviderConfigure"
 
 @Composable
 fun GrokProviderConfigure(
@@ -71,11 +75,27 @@ fun GrokProviderConfigure(
     LaunchedEffect(oauthStatus) {
         when (val status = oauthStatus) {
             is GrokOAuthStatus.Success -> {
-                runCatching {
-                    providerManager.getProviderByType(provider).listModels(provider)
-                }.onSuccess { models ->
-                    onEdit(provider.copy(models = mergeGrokModels(provider.models, models)))
+                val outcome = applyOAuthModelRefresh(
+                    existing = provider.models,
+                    result = runCatching {
+                        providerManager.getProviderByType(provider).listModels(provider)
+                    },
+                    merge = ::mergeGrokModels,
+                )
+                outcome.error?.let { error ->
+                    if (error is CancellationException) throw error
+                    // 登录本身已成功，模型列表拉取失败不能静默吞掉：记日志 + 弹错，
+                    // 否则用户看到"登录成功"却没有任何模型可用，也不知道为什么。
+                    AppLog.e(TAG, "OAuth login succeeded but listModels failed", error)
+                    toaster.show(
+                        context.getString(
+                            R.string.setting_provider_page_refresh_catalog_failed,
+                            diagnoseFailure(context, error).label,
+                        ),
+                        type = ToastType.Error,
+                    )
                 }
+                onEdit(provider.copy(models = outcome.models))
                 toaster.show(
                     context.getString(R.string.grok_oauth_success),
                     type = ToastType.Success,
