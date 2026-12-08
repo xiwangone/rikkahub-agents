@@ -47,8 +47,11 @@ import me.rerere.rikkahub.data.vault.VaultReferenceSync
 import me.rerere.rikkahub.ui.components.setting.bringIntoViewOnFocus
 import me.rerere.rikkahub.ui.pages.setting.CredentialEditorDialog
 import me.rerere.rikkahub.ui.pages.setting.EditorMode
+import kotlinx.serialization.SerializationException
 import org.koin.compose.koinInject
 import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 
 /** 引用前缀：与运行时解析层（provider 密钥解析）保持一致。 */
 private const val REF_PREFIX = "\$\$"
@@ -78,6 +81,18 @@ internal suspend fun rollbackPartialRename(
         return false
     } catch (e: IllegalStateException) {
         // DataStore/Room 未就绪或已关闭：同上。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+        return false
+    } catch (e: GeneralSecurityException) {
+        // Keystore 失败（锁住/损坏）：同上，保留新条目避免悬空。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+        return false
+    } catch (e: ProviderException) {
+        // Keystore 提供方失败：同上。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+        return false
+    } catch (e: SerializationException) {
+        // DataStore 载荷损坏：同上。
         AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
         return false
     }

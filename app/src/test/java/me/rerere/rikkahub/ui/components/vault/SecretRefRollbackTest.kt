@@ -44,4 +44,22 @@ class SecretRefRollbackTest {
         } catch (_: CancellationException) {
         }
     }
+
+    @Test
+    fun `keeps the new entry on keystore and serialization failures`() = runBlocking {
+        // 回滚本身不该再抛已知的失败模式：调用方在无 handler 的 scope.launch 里，抛出去会崩进程。
+        for (failure in listOf<Throwable>(
+            java.security.GeneralSecurityException("keystore locked"),
+            java.security.ProviderException("keystore provider failed"),
+            kotlinx.serialization.SerializationException("datastore payload corrupt"),
+        )) {
+            var deleteCalled = false
+            val deleted = rollbackPartialRename(
+                revertReferences = { throw failure },
+                deleteNewEntry = { deleteCalled = true },
+            )
+            assertFalse("must keep new entry on $failure", deleted)
+            assertFalse("must not delete on $failure", deleteCalled)
+        }
+    }
 }

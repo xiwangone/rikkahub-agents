@@ -55,10 +55,11 @@ HOST_SH="/system/bin/sh"
 # followed by `mount --make-rprivate /` inside the new namespace.
 # _CHROOT_IN_NS 只是自报家门：Kotlin 侧把环境变量整个传给 su，上游一旦设过它，
 # 脚本就会以为已经在私有 ns 里，直接在宿主命名空间挂载（SIGKILL 还会漏卸载）。
-# 用 mount namespace 的标识做事实校验；readlink 不可用时按"无法判定"放行（与旧行为一致）。
+# 用 mount namespace 的标识做事实校验；readlink 读不到时按无法判定拒绝
+#（fail closed：放行会把挂载漏进宿主命名空间，SIGKILL 还会漏卸载）。
 private_ns_established() {
-    cur=$(readlink /proc/self/ns/mnt 2>/dev/null) || return 0
-    init=$(readlink /proc/1/ns/mnt 2>/dev/null) || return 0
+    cur=$(readlink /proc/self/ns/mnt 2>/dev/null) || return 1
+    init=$(readlink /proc/1/ns/mnt 2>/dev/null) || return 1
     [ -n "$cur" ] && [ -n "$init" ] && [ "$cur" != "$init" ]
 }
 
@@ -586,10 +587,11 @@ case "$1" in
         # 交互期绝不能把 INT 挂到"卸挂载"上：终端里的 Ctrl-C 是发给前台进程组的，
         # 宿主脚本会一起收到，旧写法会边跑 shell 边把 /workspace 卸掉，之后所有写入
         # 静默落进 rootfs 数据分区。这里让宿主脚本忽略 INT（由 chroot 内的 bash 处理），
-        # TERM 仍然保留"清完即退"。
+        # TERM 仍然保留"清完即退"。用 ':' 而不是 ''：空串 trap 会被子进程继承为忽略，
+        # Ctrl-C 就打不断子进程了；':' 是已捕获的 trap，子进程 exec 后恢复默认行为。
         trap 'do_unmount_quiet' EXIT
-        trap '' INT
-        trap 'do_unmount_quiet; exit 143' TERM
+        trap ':' INT
+        trap 'do_unmount_quiet; fixowner_quick; exit 143' TERM
         do_fixes || exit 1
         do_mounts || exit 1
         if [ -x "$ROOTFS/bin/bash" ]; then
@@ -606,8 +608,8 @@ case "$1" in
         [ $# -gt 0 ] || { echo "ERR: exec needs a command" >&2; exit 2; }
         enter_private_ns exec "$@"
         trap 'do_unmount_quiet' EXIT
-        trap 'do_unmount_quiet; exit 130' INT
-        trap 'do_unmount_quiet; exit 143' TERM
+        trap 'do_unmount_quiet; fixowner_quick; exit 130' INT
+        trap 'do_unmount_quiet; fixowner_quick; exit 143' TERM
         do_fixes || exit 1
         do_mounts || exit 1
         purge_stale_exec_files

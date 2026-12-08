@@ -26,9 +26,6 @@ if command -v unshare >/dev/null 2>&1; then
     # 否则会出现"probe 说 PASS、运行时拒挂"的矛盾。
     ns_before=$(readlink /proc/self/ns/mnt 2>/dev/null)
     ns_after=$(unshare -m /system/bin/sh -c 'readlink /proc/self/ns/mnt' 2>/dev/null)
-    if [ -z "$ns_after" ]; then
-        ns_after=$(unshare -m /system/bin/sh -c 'cat /proc/self/ns/mnt' 2>/dev/null)
-    fi
     if [ -n "$ns_before" ] && [ -n "$ns_after" ] && [ "$ns_before" != "$ns_after" ]; then
         ok "unshare -m (mount namespace actually switched: $ns_before -> $ns_after)"
     elif unshare -m /system/bin/true 2>/dev/null || unshare -m /bin/true 2>/dev/null; then

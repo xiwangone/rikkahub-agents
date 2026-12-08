@@ -67,6 +67,7 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/getprop"
 # readlink 桩：容器里 /proc/1/ns/mnt 可能读不到，这里给"宿主"固定值，让命名空间闸门可测
 cat > "$T/bin/readlink" <<'EOF'
 #!/bin/sh
+if [ "${CT_READLINK_EMPTY:-0}" = "1" ]; then echo ""; exit 0; fi
 case "$1" in
     /proc/1/ns/mnt) echo "mnt:[$CT_INIT_NS]" ;;
     /proc/self/ns/mnt) echo "mnt:[$CT_SELF_NS]" ;;
@@ -76,10 +77,11 @@ EOF
 chmod +x "$T"/bin/*
 CT_INIT_NS=init CT_SELF_NS=self; export CT_INIT_NS CT_SELF_NS
 
-run() { # run <期望退出码> <日志文件> <env...> -- 参数
-    log="$T/$1.log"; want="$2"; shift 2
-    : > "$CT_LOG"; : > "$CT_MOUNTED"
-    CT_LOG="$log" CT_MOUNTED="$T/mounted" PATH="$T/bin:$PATH" "$@" >"$T/$1.out" 2>&1
+run() { # run <期望退出码> <日志文件> -- <命令...>
+    want="$1"; log="$T/$2.log"; shift 2
+    [ "$1" = "--" ] && shift
+    : > "$log"; : > "$T/mounted"
+    CT_LOG="$log" CT_MOUNTED="$T/mounted" PATH="$T/bin:$PATH" "$@" >"$log.out" 2>&1
     rc=$?
     [ "$rc" = "$want" ]
 }
@@ -153,18 +155,42 @@ case $? in
 esac
 
 # 7. 可选 bind 失败 → 盖只读 tmpfs（降级），不拒启
-PATH="$T/bin:$PATH" CT_LOG="$T/deg.log" CT_MOUNTED="$T/m" sh "$SCRIPT" "$ROOTFS" prepare >/dev/null 2>&1
-if grep -q 'WARN: bind' "$T/deg.log" 2>/dev/null; then
-    ok "可选 bind 失败走降级路径"   # 本机没有那些 app 子目录，源缺失时直接跳过，属预期
+# 桩 mount 见到 FAILBIND 即失败：CHROOT_MOUNTS 源目录存在但 bind 挂不上，
+# 走降级路径（只读盖子 + WARN），prepare 应 exit 0。
+mkdir -p "$T/FAILBIND_src"
+if run 0 deg7 -- env CHROOT_MOUNTS="$T/FAILBIND_src|/mnt/shared/fb" sh "$SCRIPT" "$ROOTFS" prepare; then
+    # WARN 走脚本 stdout（.out），挂载记录走桩日志（.log）。
+    { grep -q 'WARN: workspace mount degraded (bind failed)' "$T/deg7.log.out" 2>/dev/null && \
+      grep -q 'MOUNT -t tmpfs -o ro tmpfs' "$T/deg7.log" 2>/dev/null; } \
+        && ok "可选 bind 失败走降级路径（只读盖子，不拒启）" \
+        || no "可选 bind 失败：降级日志缺失（应有 degraded WARN 与只读 tmpfs 挂载）"
+else
+    no "可选 bind 失败应降级不拒启（exit=$rc）"
 fi
 
-# 8. 固定名单卸载没有引入并行乱序：/workspace 必须先于 /dev、/proc 卸载
-ws=$(grep -n "UMOUNT $ROOTFS/workspace" "$T/deg.log" | head -1 | cut -d: -f1)
-dv=$(grep -n "UMOUNT $ROOTFS/dev$" "$T/deg.log" | head -1 | cut -d: -f1)
-if [ -n "$ws" ] && [ -n "$dv" ] && [ "$ws" -lt "$dv" ]; then
-    ok "固定名单：workspace 先于 dev 卸载"
+# 8. 卸载顺序：/workspace 必须先于 /dev、/proc 卸载
+# （登记表按深度逆序 + 固定名单分批，workspace 在 dev/proc 之前）。
+if run 0 ord8 -- sh "$SCRIPT" "$ROOTFS" prepare; then
+    ws=$(grep -n "UMOUNT $ROOTFS/workspace$" "$T/ord8.log" | head -1 | cut -d: -f1)
+    dv=$(grep -n "UMOUNT $ROOTFS/dev$" "$T/ord8.log" | head -1 | cut -d: -f1)
+    pc=$(grep -n "UMOUNT $ROOTFS/proc$" "$T/ord8.log" | head -1 | cut -d: -f1)
+    if [ -n "$ws" ] && [ -n "$dv" ] && [ -n "$pc" ] && [ "$ws" -lt "$dv" ] && [ "$ws" -lt "$pc" ]; then
+        ok "卸载顺序：workspace 先于 dev、proc"
+    else
+        no "卸载顺序异常 ws=$ws dev=$dv proc=$pc"
+    fi
 else
-    no "固定名单卸载顺序异常 ws=$ws dev=$dv"
+    no "卸载顺序用例：prepare 应成功（exit=$rc）"
+fi
+
+# 9. 命名空间标识读不到时必须拒启（fail closed）：提示与行为一致，
+# 读不到不能当成"已在私有命名空间"放行，否则挂载会漏进宿主命名空间。
+if run 1 nsempty -- env _CHROOT_IN_NS=1 CT_READLINK_EMPTY=1 sh "$SCRIPT" "$ROOTFS" prepare; then
+    { ! grep -q "MOUNT -" "$T/nsempty.log" 2>/dev/null; } \
+        && ok "命名空间标识读不到时拒启（未挂载）" \
+        || no "命名空间标识读不到时应拒启且未挂载"
+else
+    no "命名空间标识读不到时应拒启 exit 1（exit=$rc）"
 fi
 
 echo "----"

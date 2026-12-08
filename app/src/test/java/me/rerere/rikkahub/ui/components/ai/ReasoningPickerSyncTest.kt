@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.geometry.Offset
 import me.rerere.ai.core.ReasoningLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -138,5 +142,39 @@ class ReasoningPickerSyncTest {
                 submittedFromIndex = null,
             )
         )
+    }
+
+    // ---- draggingAfter ----
+
+    @Test
+    fun `press starts dragging`() {
+        assertEquals(true, draggingAfter(PressInteraction.Press(Offset.Zero)))
+    }
+
+    @Test
+    fun `press release and cancel stop dragging`() {
+        assertEquals(false, draggingAfter(PressInteraction.Release(PressInteraction.Press(Offset.Zero))))
+        assertEquals(false, draggingAfter(PressInteraction.Cancel(PressInteraction.Press(Offset.Zero))))
+    }
+
+    @Test
+    fun `drag start keeps dragging after press cancel`() {
+        // 拖过阈值时 Press 先 Cancel、随后 Drag Start 才到；两路都要认，
+        // 否则拖动中 isDragging 变回 false，300ms 同步把滑块拉回原档。
+        assertEquals(false, draggingAfter(PressInteraction.Cancel(PressInteraction.Press(Offset.Zero))))
+        assertEquals(true, draggingAfter(DragInteraction.Start()))
+    }
+
+    @Test
+    fun `drag stop and cancel stop dragging`() {
+        val start = DragInteraction.Start()
+        assertEquals(true, draggingAfter(start))
+        assertEquals(false, draggingAfter(DragInteraction.Stop(start)))
+        assertEquals(false, draggingAfter(DragInteraction.Cancel(start)))
+    }
+
+    @Test
+    fun `unrelated interaction keeps dragging state`() {
+        assertNull(draggingAfter(HoverInteraction.Enter()))
     }
 }

@@ -344,6 +344,7 @@ class WorkspaceBackendSwitchTest {
         assertTrue(codeLines.contains("n = split(\$0, a, \"/\")"))
         assertTrue(codeLines.contains("sort -rn"))
         // CHROOT_MOUNTS 的 bind 成功与降级路径都要登记
+        assertTrue(codeLines.contains("record_mount \"\$ROOTFS\$ws_dst\""))
         assertTrue(codeLines.contains("record_mount \"\$ROOTFS\$3\""))
         // 诊断：不再声称依赖 slave 语义，shared 时明确告警
         assertTrue(codeLines.contains("is shared and propagation cannot be made private"))

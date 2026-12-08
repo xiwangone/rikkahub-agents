@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +80,21 @@ internal fun levelToSubmit(
 ): ReasoningLevel? {
     val level = levels[snappedIndex.coerceIn(0, levelCount - 1)]
     return if (level != current) level else null
+}
+
+/**
+ * 交互事件对应的拖动状态（纯判定，不依赖 Compose 运行时，可用普通 JUnit 测）。
+ * Press 与 Drag 两路都要跟踪：手指按下后拖过阈值时 Press 会先 Cancel，
+ * 随后 DragInteraction.Start 才到；只认 Press 会让拖动中 isDragging 变回
+ * false，300ms 同步把滑块拉回原档、停住松手本次选择不提交。
+ * 无关交互返回 null，调用方保持原值。
+ */
+internal fun draggingAfter(interaction: Interaction): Boolean? = when (interaction) {
+    is PressInteraction.Press -> true
+    is PressInteraction.Release, is PressInteraction.Cancel -> false
+    is DragInteraction.Start -> true
+    is DragInteraction.Stop, is DragInteraction.Cancel -> false
+    else -> null
 }
 
 /**
@@ -214,12 +231,11 @@ fun ReasoningPicker(
 
     // 用交互源跟踪拖动状态：拖动期间手上的位置是权威值，外部档位不得插回。
     // 拖动状态同时控制档位文字是否播过渡动画（拖动中静态文字，松手后才播）。
+    // Press 与 Drag 两路都要认（见 draggingAfter）：拖过阈值时 Press 先 Cancel，
+    // 随后 Drag Start 才到；只认 Press 会让拖动中 isDragging 变回 false。
     LaunchedEffect(interactionSource) {
         interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> isDragging = true
-                is PressInteraction.Release, is PressInteraction.Cancel -> isDragging = false
-            }
+            draggingAfter(interaction)?.let { isDragging = it }
         }
     }
 
