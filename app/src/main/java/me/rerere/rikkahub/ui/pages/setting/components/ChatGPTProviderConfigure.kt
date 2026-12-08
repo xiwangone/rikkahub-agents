@@ -67,6 +67,10 @@ fun ChatGPTProviderConfigure(
     LaunchedEffect(oauthStatus) {
         when (val status = oauthStatus) {
             is CodexOAuthStatus.Success -> {
+                // 按归属消费：本页只处理自己发起的登录（startLogin 传了本页 provider id），
+                // Codex 页发起的（returnProviderId 为 null）由那边消费，避免共享状态流
+                // 被先到一方置 Idle 后另一方错过。
+                if (status.returnProviderId != provider.id) return@LaunchedEffect
                 val models = runCatching {
                     providerManager.getProviderByType(provider).listModels(provider)
                 }.getOrElse {
@@ -79,6 +83,7 @@ fun ChatGPTProviderConfigure(
             }
 
             is CodexOAuthStatus.Error -> {
+                if (status.returnProviderId != provider.id) return@LaunchedEffect
                 toaster.show(status.message, type = ToastType.Error)
                 oauthManager.consumeResult()
             }

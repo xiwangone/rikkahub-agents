@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,7 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.termux.view.TerminalView
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -78,6 +80,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.local.deployCommandFor
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.TerminalCustomKey
 import me.rerere.rikkahub.data.model.TerminalQuickCommand
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -255,6 +258,8 @@ private fun WorkspaceTerminalContent(
     val workspaceName = workspace?.name
     val workspaceRepository: WorkspaceRepository = koinInject()
     val vaultRepo: CredentialVaultRepository = koinInject()
+    val settingsStore: SettingsStore = koinInject()
+    val scope = rememberCoroutineScope()
     val navController = LocalNavController.current
     val settings = LocalSettings.current
     val focusManager = LocalFocusManager.current
@@ -282,10 +287,22 @@ private fun WorkspaceTerminalContent(
             runCatching { vaultRepo.getAll() }.getOrDefault(emptyList())
                 .filter { it.publicKey.trim().let { pk -> listOf("ssh-", "ecdsa-", "sk-").any(pk::startsWith) } }
     }
-    // 字号覆盖：仅本页会话内生效（与 SSH 主机终端同口径，不写回设置）；整页各页签共用，
+    // 字号覆盖：即时反馈用 override（内存值，连点不卡），同时写回设置持久化——
+    // 之前只存 override，离开页面就丢，跟设置页「终端字号」滑块互不同步。
     // 字号是页级观感不是会话属性，切页签不换字号。范围与 SSH 侧对齐到 7-24sp。
     var textSizeSpOverride by remember(workspace?.id) { mutableStateOf<Int?>(null) }
     val effectiveTextSizeSp = (textSizeSpOverride ?: settings.displaySetting.terminalTextSize).coerceIn(7, 24)
+
+    fun adjustTerminalTextSize(delta: Int) {
+        val next = (effectiveTextSizeSp + delta).coerceIn(7, 24)
+        if (next == effectiveTextSizeSp) return
+        textSizeSpOverride = next
+        scope.launch {
+            settingsStore.update { current ->
+                current.copy(displaySetting = current.displaySetting.copy(terminalTextSize = next))
+            }
+        }
+    }
     // 远端是否 Windows：与仓库层建连用同一条决议链（工作区显式 > 已保存主机 >
     // 探针缓存 > 全局默认），快捷命令栏与后端实际连的平台一致；本机 proot 一律 Linux。
     // null 表示尚未判定（AUTO 全落空），栏回退到 POSIX 套并给手动切换。
@@ -538,7 +555,7 @@ private fun WorkspaceTerminalContent(
                             modifier =
                                 Modifier
                                     .clickable(enabled = effectiveTextSizeSp > 7) {
-                                        textSizeSpOverride = (effectiveTextSizeSp - 2).coerceAtLeast(7)
+                                        adjustTerminalTextSize(-2)
                                     }
                                     // 字号钮横向内边距 10dp→6dp：给页签行多留 16dp，标题少截一点；
                                     // 与 SSH 主机终端的字号钮同尺寸。
@@ -567,7 +584,7 @@ private fun WorkspaceTerminalContent(
                             modifier =
                                 Modifier
                                     .clickable(enabled = effectiveTextSizeSp < 24) {
-                                        textSizeSpOverride = (effectiveTextSizeSp + 2).coerceAtMost(24)
+                                        adjustTerminalTextSize(2)
                                     }
                                     .padding(horizontal = 6.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,

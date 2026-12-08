@@ -95,6 +95,14 @@ class GeminiOAuthManager(
     }
 
     @Synchronized
+    private fun stopCallbackServer() {
+        runCatching { server?.stop(100, 500) }
+        server = null
+        callbackPort = null
+        sessions.clear()
+    }
+
+    @Synchronized
     private fun ensureCallbackServer(): Int {
         callbackPort?.let { return it }
         var lastError: Throwable? = null
@@ -145,6 +153,10 @@ class GeminiOAuthManager(
                                             _status.value = GeminiOAuthStatus.Error(
                                                 error.message ?: "OAuth token exchange failed"
                                             )
+                                        } finally {
+                                            // 登录流程已终结（成功、失败或被取消）：关掉回调服务器并清空
+                                            // 会话表，不让端口整进程周期监听。下次 startLogin 时重起。
+                                            stopCallbackServer()
                                         }
                                     }
                                 }

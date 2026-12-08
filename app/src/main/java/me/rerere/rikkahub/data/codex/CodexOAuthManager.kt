@@ -59,6 +59,10 @@ class CodexOAuthManager(
     fun startLogin(returnProviderId: Uuid? = null) {
         val state = randomUrlSafe(32)
         try {
+            // 清理上次登录遗留的孤儿会话（用户中途放弃时 verifier 会一直驻留内存）：
+            // 只清超过 10 分钟的，避免误伤理论上并行的第二次登录。
+            val now = System.currentTimeMillis()
+            sessions.entries.removeIf { now - it.value.createdAt > ORPHAN_SESSION_TTL_MS }
             val verifier = randomUrlSafe(64)
             val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(verifier.encodeToByteArray())
@@ -69,6 +73,7 @@ class CodexOAuthManager(
                 verifier = verifier,
                 redirectUri = redirect,
                 returnProviderId = returnProviderId,
+                createdAt = System.currentTimeMillis(),
             )
             _status.value = CodexOAuthStatus.Waiting
 
@@ -106,6 +111,14 @@ class CodexOAuthManager(
     }
 
     @Synchronized
+    private fun stopCallbackServer() {
+        runCatching { server?.stop(100, 500) }
+        server = null
+        callbackPort = null
+        sessions.clear()
+    }
+
+    @Synchronized
     private fun ensureCallbackServer(): Int {
         callbackPort?.let { return it }
         var lastError: Throwable? = null
@@ -127,12 +140,12 @@ class CodexOAuthManager(
                                 }
 
                                 !error.isNullOrBlank() -> {
-                                    _status.value = CodexOAuthStatus.Error(error)
+                                    _status.value = CodexOAuthStatus.Error(error, session.returnProviderId)
                                     call.respondText(callbackPage(false, session.returnProviderId), ContentType.Text.Html)
                                 }
 
                                 code.isNullOrBlank() -> {
-                                    _status.value = CodexOAuthStatus.Error("Missing authorization code")
+                                    _status.value = CodexOAuthStatus.Error("Missing authorization code", session.returnProviderId)
                                     call.respondText(callbackPage(false, session.returnProviderId), ContentType.Text.Html)
                                 }
 
@@ -142,7 +155,7 @@ class CodexOAuthManager(
                                         try {
                                             awaitNetworkUnblocked()
                                             val account = exchangeCode(code, session)
-                                            _status.value = CodexOAuthStatus.Success(account.id)
+                                            _status.value = CodexOAuthStatus.Success(account.id, session.returnProviderId)
                                             runCatching { repository.refreshAccount(account.id) }
                                                 .onFailure { if (it is CancellationException) throw it }
                                         } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -155,8 +168,14 @@ class CodexOAuthManager(
                                                 error,
                                             )
                                             _status.value = CodexOAuthStatus.Error(
-                                                error.message ?: "OAuth token exchange failed"
+                                                error.message ?: "OAuth token exchange failed",
+                                                session.returnProviderId,
                                             )
+                                        } finally {
+                                            // 登录流程已终结（成功、失败或被取消）：关掉回调服务器并清空
+                                            // 会话表，不让端口整进程周期监听、verifier 驻留内存。
+                                            // 下次 startLogin 时 ensureCallbackServer 会重新起服务器。
+                                            stopCallbackServer()
                                         }
                                     }
                                 }
@@ -264,6 +283,7 @@ class CodexOAuthManager(
         const val DEFAULT_SCOPES = "openid profile email offline_access"
         const val REFRESH_SCOPES = "openid profile email"
         private val CALLBACK_PORTS = listOf(1455, 1457)
+        private const val ORPHAN_SESSION_TTL_MS = 10 * 60 * 1000L
     }
 }
 
@@ -271,11 +291,25 @@ private data class OAuthSession(
     val verifier: String,
     val redirectUri: String,
     val returnProviderId: Uuid? = null,
+    val createdAt: Long = 0L,
 )
 
 sealed interface CodexOAuthStatus {
     data object Idle : CodexOAuthStatus
     data object Waiting : CodexOAuthStatus
-    data class Success(val accountId: String) : CodexOAuthStatus
-    data class Error(val message: String) : CodexOAuthStatus
+
+    /**
+     * [returnProviderId] 记录登录从哪个详情页发起（Codex 页为 null，ChatGPT 页为该
+     * provider id）：两个设置页共享同一个状态流，按归属各消费各的事件，避免先消费的
+     * 一方把状态置回 Idle 后另一方错过（登录成功后另一侧不自动拉模型）。
+     */
+    data class Success(
+        val accountId: String,
+        val returnProviderId: Uuid? = null,
+    ) : CodexOAuthStatus
+
+    data class Error(
+        val message: String,
+        val returnProviderId: Uuid? = null,
+    ) : CodexOAuthStatus
 }

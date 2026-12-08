@@ -70,6 +70,9 @@ fun CodexProviderConfigure(
     LaunchedEffect(oauthStatus) {
         when (val status = oauthStatus) {
             is CodexOAuthStatus.Success -> {
+                // 按归属消费：本页只处理 Codex 页发起的登录（returnProviderId 为 null），
+                // ChatGPT 页发起的由那边消费，避免共享状态流被先到一方置 Idle 后另一方错过。
+                if (status.returnProviderId != null) return@LaunchedEffect
                 runCatching {
                     providerManager.getProviderByType(provider).listModels(provider)
                 }.onSuccess { models ->
@@ -83,6 +86,7 @@ fun CodexProviderConfigure(
             }
 
             is CodexOAuthStatus.Error -> {
+                if (status.returnProviderId != null) return@LaunchedEffect
                 toaster.show(status.message, type = ToastType.Error)
                 oauthManager.consumeResult()
             }

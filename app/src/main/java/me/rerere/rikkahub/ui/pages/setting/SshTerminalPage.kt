@@ -227,6 +227,20 @@ fun SshTerminalPage(hostName: String) {
 
     var textSizeSpOverride by remember { mutableStateOf<Int?>(null) }
     val effectiveTextSizeSp = (textSizeSpOverride ?: LocalSettings.current.displaySetting.terminalTextSize).coerceIn(7, 24)
+
+    // 字号 A-/A+：即时反馈走 override（内存值，连点不卡），同时写回设置持久化——
+    // 之前只存 override，离开页面就丢，跟设置页「终端字号」滑块互不同步。
+    fun adjustTerminalTextSize(delta: Int) {
+        val next = (effectiveTextSizeSp + delta).coerceIn(7, 24)
+        if (next == effectiveTextSizeSp) return
+        textSizeSpOverride = next
+        scope.launch {
+            settingsStore.update { current ->
+                current.copy(displaySetting = current.displaySetting.copy(terminalTextSize = next))
+            }
+        }
+    }
+
     val terminalTextSizePx = with(LocalDensity.current) {
         effectiveTextSizeSp.sp.roundToPx()
     }
@@ -590,7 +604,7 @@ fun SshTerminalPage(hostName: String) {
                                 modifier =
                                     Modifier
                                         .clickable(enabled = effectiveTextSizeSp > 7) {
-                                            textSizeSpOverride = (effectiveTextSizeSp - 2).coerceAtLeast(7)
+                                            adjustTerminalTextSize(-2)
                                         }
                                         // 字号钮横向内边距 10dp→6dp：给标题多留 16dp；
                                         // 与工作区终端的字号钮同尺寸。
@@ -619,7 +633,7 @@ fun SshTerminalPage(hostName: String) {
                                 modifier =
                                     Modifier
                                         .clickable(enabled = effectiveTextSizeSp < 24) {
-                                            textSizeSpOverride = (effectiveTextSizeSp + 2).coerceAtMost(24)
+                                            adjustTerminalTextSize(2)
                                         }
                                         .padding(horizontal = 6.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
