@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.vault
 
 import kotlinx.coroutines.flow.first
 import me.rerere.asr.ASRProviderSetting
+import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
@@ -42,8 +43,8 @@ object VaultReferenceSync {
     }
 
     /** 提供方配置里与凭证相关的字段，逐个做引用替换（值不做任何其它改动）。 */
-    private fun renameInProvider(provider: ProviderSetting, oldName: String, newName: String): ProviderSetting =
-        when (provider) {
+    internal fun renameInProvider(provider: ProviderSetting, oldName: String, newName: String): ProviderSetting {
+        val renamedScalars = when (provider) {
             is ProviderSetting.OpenAI -> provider.copy(
                 apiKey = renameInText(provider.apiKey, oldName, newName),
                 // baseUrl 也可能是 $$名字.endpoint 引用（端点入库后），改名时一并同步，否则引用静默失效
@@ -65,9 +66,34 @@ object VaultReferenceSync {
                 provider.copy(
                     token = renameInText(provider.token, oldName, newName),
                     password = renameInText(provider.password, oldName, newName),
+                    baseUrl = renameInText(provider.baseUrl, oldName, newName),
+                    webBridgePassword = renameInText(provider.webBridgePassword, oldName, newName),
                 )
             else -> provider
         }
+        // 提供方级与模型级自定义头的值可为 $$ 引用（出站请求头），全类型统一改名；
+        // 模型内嵌的提供方覆盖同样可能含引用，递归改名
+        val renamedHeaders = renameHeaders(renamedScalars.customHeaders, oldName, newName)
+        val renamedModels = renamedScalars.models.map { model ->
+            model.copy(
+                customHeaders = renameHeaders(model.customHeaders, oldName, newName),
+                providerOverwrite = model.providerOverwrite?.let { renameInProvider(it, oldName, newName) },
+            )
+        }
+        if (renamedHeaders == renamedScalars.customHeaders && renamedModels == renamedScalars.models) {
+            return renamedScalars
+        }
+        return renamedScalars.copyProvider(models = renamedModels, customHeaders = renamedHeaders)
+    }
+
+    /** 自定义头列表的值逐个做引用替换。 */
+    private fun renameHeaders(
+        headers: List<CustomHeader>,
+        oldName: String,
+        newName: String,
+    ): List<CustomHeader> = headers.map { header ->
+        header.copy(value = renameInText(header.value, oldName, newName))
+    }
 
     @Suppress("CyclomaticComplexMethod")  // 凭证/重试链路本质是分支枚举，拆分反而打散可读性；复杂度优化列入后续专项
     private fun renameInSearchOptions(
@@ -216,6 +242,8 @@ object VaultReferenceSync {
             passphrase = host.passphrase?.let { renameInText(it, oldName, newName) },
             vaultCredentialRef =
                 if (host.vaultCredentialRef?.trim() == oldName) newName else host.vaultCredentialRef,
+            vaultCertificateRef =
+                if (host.vaultCertificateRef?.trim() == oldName) newName else host.vaultCertificateRef,
         )
         val changedFields =
             listOf(
@@ -223,6 +251,7 @@ object VaultReferenceSync {
                 host.privateKey to renamed.privateKey,
                 host.passphrase to renamed.passphrase,
                 host.vaultCredentialRef to renamed.vaultCredentialRef,
+                host.vaultCertificateRef to renamed.vaultCertificateRef,
             ).count { (before, after) -> before != after }
         return renamed to changedFields
     }
@@ -257,6 +286,79 @@ object VaultReferenceSync {
         ) to changed
     }
 
+    /**
+     * 对一份 Settings 做全部凭证引用改名（纯函数：只依赖入参，不读 store）。
+     *
+     * 必须在 `SettingsStore.update` 的 lambda 里调它、从 `current` 派生——改名
+     * 前取到的快照与上锁之间有窗口，期间另一路写设置会被快照值覆盖丢掉。
+     * 改名幂等：对已改过的名字再改一次不产生新改动，重复调用不重复计数。
+     */
+    internal fun renameSettingsReferences(
+        current: Settings,
+        oldName: String,
+        newName: String,
+    ): Pair<Settings, Int> {
+        var changed = 0
+        // 1) 模型提供方
+        val newProviders = current.providers.map { provider ->
+            val renamed = renameInProvider(provider, oldName, newName)
+            if (renamed != provider) changed++
+            renamed
+        }
+        // 2) MCP 服务器出站头部值
+        val newMcpServers = current.mcpServers.map { server ->
+            val headers = server.commonOptions.headers.map { (n, v) ->
+                val nv = renameInText(v, oldName, newName)
+                if (nv != v) changed++
+                n to nv
+            }
+            server.clone(commonOptions = server.commonOptions.copy(headers = headers))
+        }
+        // 3) S3 / WebDAV 备份凭据
+        fun renameDav(config: me.rerere.rikkahub.data.datastore.WebDavConfig) =
+            config.copy(password = renameInText(config.password, oldName, newName)).also {
+                if (it != config) changed++
+            }
+        // 4) 本地 MCP 令牌引用（按名字整体匹配）
+        val newLocalMcp = current.localMcpProfiles.map { profile ->
+            if (profile.authTokenRef.trim() == oldName) {
+                changed++
+                profile.copy(authTokenRef = newName)
+            } else {
+                profile
+            }
+        }
+        // 5) Web 桥引用（按名字整体匹配）
+        val newWebBridgeRef =
+            if (current.webBridgeCredentialRef.trim() == oldName) {
+                changed++
+                newName
+            } else {
+                current.webBridgeCredentialRef
+            }
+        val (credentialFields, credentialChanges) = renameCredentialReferencesInSettings(current, oldName, newName)
+        changed += credentialChanges
+        return current.copy(
+            providers = newProviders,
+            mcpServers = newMcpServers,
+            s3Config = credentialFields.s3Config,
+            s3Configs = credentialFields.s3Configs,
+            uploadS3Config = credentialFields.uploadS3Config,
+            webDavConfig = renameDav(current.webDavConfig),
+            webDavConfigs = current.webDavConfigs.map { renameDav(it) },
+            localMcpProfiles = newLocalMcp,
+            webBridgeCredentialRef = newWebBridgeRef,
+            mediaGenerationProviders = credentialFields.mediaGenerationProviders,
+            searchServices = credentialFields.searchServices,
+            asrProviders = credentialFields.asrProviders,
+            ttsProviders = credentialFields.ttsProviders,
+            networkSetting = credentialFields.networkSetting,
+            webBridgePassword = credentialFields.webBridgePassword,
+            webBridgePrivateKeyPath = credentialFields.webBridgePrivateKeyPath,
+            webServerAccessPassword = credentialFields.webServerAccessPassword,
+        ) to changed
+    }
+
     suspend fun renameEverywhere(
         settingsStore: SettingsStore,
         sshHostRepository: SshHostRepository,
@@ -267,76 +369,13 @@ object VaultReferenceSync {
         if (oldName.isBlank() || newName.isBlank() || oldName == newName) return 0
         var changed = 0
 
-        val settings = settingsStore.settingsFlow.first()
-
-        // 1) 模型提供方
-        val newProviders =
-            settings.providers.map { provider ->
-                val renamed = renameInProvider(provider, oldName, newName)
-                if (renamed != provider) changed++
-                renamed
-            }
-
-        // 2) MCP 服务器出站头部值
-        val newMcpServers =
-            settings.mcpServers.map { server ->
-                val headers =
-                    server.commonOptions.headers.map { (n, v) ->
-                        val nv = renameInText(v, oldName, newName)
-                        if (nv != v) changed++
-                        n to nv
-                    }
-                server.clone(commonOptions = server.commonOptions.copy(headers = headers))
-            }
-
-        // 3) S3 / WebDAV 备份凭据
-        fun renameDav(config: me.rerere.rikkahub.data.datastore.WebDavConfig) =
-            config.copy(password = renameInText(config.password, oldName, newName)).also {
-                if (it != config) changed++
-            }
-
-        // 4) 本地 MCP 令牌引用（按名字整体匹配）
-        val newLocalMcp =
-            settings.localMcpProfiles.map { profile ->
-                if (profile.authTokenRef.trim() == oldName) {
-                    changed++
-                    profile.copy(authTokenRef = newName)
-                } else {
-                    profile
-                }
-            }
-
-        // 5) Web 桥引用（按名字整体匹配）
-        val newWebBridgeRef =
-            if (settings.webBridgeCredentialRef.trim() == oldName) {
-                changed++
-                newName
-            } else {
-                settings.webBridgeCredentialRef
-            }
-
+        // 设置侧的全部改名都在 update 的 lambda 里从 current 派生：改名执行期间
+        // 另一路写设置会先拿到锁提交，update 的 current 是最新值，不会被改名前
+        // 的快照覆盖。改名幂等，lambda 即使被重试也不会重复计数。
         settingsStore.update { current ->
-            val (credentialFields, credentialChanges) = renameCredentialReferencesInSettings(current, oldName, newName)
-            changed += credentialChanges
-            current.copy(
-                providers = newProviders,
-                mcpServers = newMcpServers,
-                s3Config = credentialFields.s3Config,
-                s3Configs = credentialFields.s3Configs,
-                uploadS3Config = credentialFields.uploadS3Config,
-                webDavConfig = renameDav(current.webDavConfig),
-                webDavConfigs = current.webDavConfigs.map { renameDav(it) },
-                localMcpProfiles = newLocalMcp,
-                webBridgeCredentialRef = newWebBridgeRef,
-                mediaGenerationProviders = credentialFields.mediaGenerationProviders,
-                searchServices = credentialFields.searchServices,
-                asrProviders = credentialFields.asrProviders,
-                ttsProviders = credentialFields.ttsProviders,
-                networkSetting = credentialFields.networkSetting,
-                webBridgePassword = credentialFields.webBridgePassword,
-                webBridgePrivateKeyPath = credentialFields.webBridgePrivateKeyPath,
-                webServerAccessPassword = credentialFields.webServerAccessPassword,
-            )
+            val (renamed, count) = renameSettingsReferences(current, oldName, newName)
+            changed = count
+            renamed
         }
 
         val telegram = telegramBotPreferences.current()

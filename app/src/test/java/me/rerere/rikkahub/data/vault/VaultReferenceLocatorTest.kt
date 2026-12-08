@@ -18,6 +18,30 @@ import org.junit.Test
 class VaultReferenceLocatorTest {
 
     @Test
+    fun `providerSecrets includes model provider overwrite references`() {
+        val openAi = me.rerere.ai.provider.ProviderSetting.OpenAI(
+            models = listOf(
+                me.rerere.ai.provider.Model(
+                    modelId = "m1",
+                    providerOverwrite = me.rerere.ai.provider.ProviderSetting.OpenAI(apiKey = "\$\$EP_NAME"),
+                ),
+            ),
+        )
+        assertTrue(VaultReferenceLocator.mentions(VaultReferenceLocator.providerSecrets(openAi), "EP_NAME"))
+    }
+
+    @Test
+    fun `providerSecrets includes baseUrl so endpoint references are found`() {
+        // baseUrl 可为 $$名字.endpoint：查不到它，改名前预检会漏报、失效引用检查会漏报
+        val openAi = me.rerere.ai.provider.ProviderSetting.OpenAI(baseUrl = "\$\$EP_NAME.endpoint")
+        assertTrue(VaultReferenceLocator.mentions(VaultReferenceLocator.providerSecrets(openAi), "EP_NAME"))
+        val backend = me.rerere.ai.provider.ProviderSetting.Backend(baseUrl = "\$\$EP_NAME.endpoint")
+        assertTrue(VaultReferenceLocator.mentions(VaultReferenceLocator.providerSecrets(backend), "EP_NAME"))
+        val plain = me.rerere.ai.provider.ProviderSetting.OpenAI(baseUrl = "https://api.example.com/v1")
+        assertFalse(VaultReferenceLocator.mentions(VaultReferenceLocator.providerSecrets(plain), "EP_NAME"))
+    }
+
+    @Test
     fun `matches exact reference in a header value`() {
         assertTrue(VaultReferenceLocator.mentions("Bearer \$\$GITHUB_TOKEN", "GITHUB_TOKEN"))
     }

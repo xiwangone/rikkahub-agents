@@ -15,6 +15,7 @@ import me.rerere.tts.provider.TTSProviderSetting
 import me.rerere.workspace.WorkspaceType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -231,6 +232,144 @@ class VaultReferenceSyncTest {
         val (renamed, changed) = VaultReferenceSync.renameWorkspaceSshReferences(original, "OLD_NAME", "NEW_NAME")
         assertEquals(0, changed)
         assertEquals(original.sshConfig, renamed.sshConfig)
+    }
+
+    // ---------- 模型提供方：Backend baseUrl / webBridgePassword 与自定义头 ----------
+
+    @Test
+    fun `rename rewrites backend baseUrl and web bridge password`() {
+        val original = me.rerere.ai.provider.ProviderSetting.Backend(
+            token = "\$\$OLD_NAME",
+            password = "\$\$OLD_NAME",
+            baseUrl = "\$\$OLD_NAME.endpoint",
+            webBridgePassword = "\$\$OLD_NAME",
+        )
+        val renamed = VaultReferenceSync.renameInProvider(original, "OLD_NAME", "NEW_NAME")
+            as me.rerere.ai.provider.ProviderSetting.Backend
+        assertEquals("\$\$NEW_NAME", renamed.token)
+        assertEquals("\$\$NEW_NAME", renamed.password)
+        assertEquals("\$\$NEW_NAME.endpoint", renamed.baseUrl)
+        assertEquals("\$\$NEW_NAME", renamed.webBridgePassword)
+    }
+
+    @Test
+    fun `rename rewrites provider and model custom headers on every provider type`() {
+        val headerRef = "Bearer \$\$OLD_NAME"
+        val openAi = me.rerere.ai.provider.ProviderSetting.OpenAI(
+            apiKey = "\$\$OLD_NAME",
+            customHeaders = listOf(me.rerere.ai.provider.CustomHeader("Authorization", headerRef)),
+            models = listOf(
+                me.rerere.ai.provider.Model(
+                    modelId = "gpt-test",
+                    customHeaders = listOf(me.rerere.ai.provider.CustomHeader("X-Model-Token", headerRef)),
+                ),
+            ),
+        )
+        val renamedOpenAi = VaultReferenceSync.renameInProvider(openAi, "OLD_NAME", "NEW_NAME")
+            as me.rerere.ai.provider.ProviderSetting.OpenAI
+        assertEquals("Bearer \$\$NEW_NAME", renamedOpenAi.customHeaders.single().value)
+        assertEquals("Bearer \$\$NEW_NAME", renamedOpenAi.models.single().customHeaders.single().value)
+        // 标量字段仍保留改名结果，不被头改名覆盖
+        assertEquals("\$\$NEW_NAME", renamedOpenAi.apiKey)
+
+        // else 分支（订阅/端侧类）同样要改头：它们没有 apiKey/baseUrl，但有自定义头
+        val grok = me.rerere.ai.provider.ProviderSetting.Grok(
+            customHeaders = listOf(me.rerere.ai.provider.CustomHeader("Authorization", headerRef)),
+            models = listOf(
+                me.rerere.ai.provider.Model(
+                    modelId = "grok-test",
+                    customHeaders = listOf(me.rerere.ai.provider.CustomHeader("X-Model-Token", headerRef)),
+                ),
+            ),
+        )
+        val renamedGrok = VaultReferenceSync.renameInProvider(grok, "OLD_NAME", "NEW_NAME")
+            as me.rerere.ai.provider.ProviderSetting.Grok
+        assertEquals("Bearer \$\$NEW_NAME", renamedGrok.customHeaders.single().value)
+        assertEquals("Bearer \$\$NEW_NAME", renamedGrok.models.single().customHeaders.single().value)
+    }
+
+    @Test
+    fun `rename rewrites ssh host certificate credential reference`() {
+        val original = me.rerere.rikkahub.data.db.entity.SshHostEntity(
+            name = "host-1",
+            host = "example.com",
+            user = "root",
+            createdAtMs = 0L,
+            vaultCredentialRef = "OLD_NAME",
+            vaultCertificateRef = "OLD_NAME",
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSshHostReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(2, changed)
+        assertEquals("NEW_NAME", renamed.vaultCredentialRef)
+        assertEquals("NEW_NAME", renamed.vaultCertificateRef)
+    }
+
+    @Test
+    fun `rename leaves ssh host certificate reference untouched when it names another credential`() {
+        val original = me.rerere.rikkahub.data.db.entity.SshHostEntity(
+            name = "host-1",
+            host = "example.com",
+            user = "root",
+            createdAtMs = 0L,
+            vaultCertificateRef = "OTHER_NAME",
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSshHostReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(0, changed)
+        assertEquals("OTHER_NAME", renamed.vaultCertificateRef)
+    }
+
+    @Test
+    fun `rename rewrites model provider overwrite references`() {
+        val openAi = me.rerere.ai.provider.ProviderSetting.OpenAI(
+            models = listOf(
+                me.rerere.ai.provider.Model(
+                    modelId = "m1",
+                    providerOverwrite = me.rerere.ai.provider.ProviderSetting.OpenAI(
+                        apiKey = "\$\$OLD_NAME",
+                        baseUrl = "\$\$OLD_NAME.endpoint",
+                    ),
+                ),
+            ),
+        )
+        val renamed = VaultReferenceSync.renameInProvider(openAi, "OLD_NAME", "NEW_NAME")
+            as me.rerere.ai.provider.ProviderSetting.OpenAI
+        val overwrite = renamed.models.single().providerOverwrite
+            as me.rerere.ai.provider.ProviderSetting.OpenAI
+        assertEquals("\$\$NEW_NAME", overwrite.apiKey)
+        assertEquals("\$\$NEW_NAME.endpoint", overwrite.baseUrl)
+    }
+
+    // ---------- renameSettingsReferences：并发写不丢 + 幂等 ----------
+
+    @Test
+    fun `renameSettingsReferences keeps providers added after the snapshot`() {
+        // 纯函数只依赖入参 current：入参里有的提供方（无论改名前快照里有没有）
+        // 都必须保留，改名只改引用、不丢条目
+        val current = Settings().copy(
+            providers = listOf(
+                me.rerere.ai.provider.ProviderSetting.OpenAI(name = "old-a", apiKey = "\$\$OLD_NAME"),
+                me.rerere.ai.provider.ProviderSetting.OpenAI(name = "concurrent-b", apiKey = "plain-key"),
+            ),
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSettingsReferences(current, "OLD_NAME", "NEW_NAME")
+        assertEquals(1, changed)
+        assertTrue(renamed.providers.any { it.name == "concurrent-b" })
+        val providerA = renamed.providers.first { it.name == "old-a" } as me.rerere.ai.provider.ProviderSetting.OpenAI
+        assertEquals("\$\$NEW_NAME", providerA.apiKey)
+    }
+
+    @Test
+    fun `renameSettingsReferences is idempotent`() {
+        val current = Settings().copy(
+            providers = listOf(
+                me.rerere.ai.provider.ProviderSetting.OpenAI(name = "old-a", apiKey = "\$\$OLD_NAME"),
+            ),
+        )
+        val (once, firstChanged) = VaultReferenceSync.renameSettingsReferences(current, "OLD_NAME", "NEW_NAME")
+        assertEquals(1, firstChanged)
+        val (twice, secondChanged) = VaultReferenceSync.renameSettingsReferences(once, "OLD_NAME", "NEW_NAME")
+        assertEquals(0, secondChanged)
+        assertEquals(once, twice)
     }
 
     @Test

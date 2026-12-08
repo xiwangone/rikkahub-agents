@@ -68,17 +68,22 @@ object VaultReferenceLocator {
 
     /** 取出某提供方配置里可能与凭证有关的字段（拼接后做匹配）。 */
     fun providerSecrets(provider: ProviderSetting): String {
+        // baseUrl 可为 $$名字.endpoint 引用（端点入库后），查不到它，改名前预检
+        // 与失效引用检查都会漏报
         val base = when (provider) {
-            is ProviderSetting.OpenAI -> provider.apiKey
-            is ProviderSetting.Claude -> provider.apiKey
-            is ProviderSetting.DeepSeek -> provider.apiKey
-            is ProviderSetting.Google -> "${provider.apiKey} ${provider.privateKey}"
-            is ProviderSetting.Backend -> "${provider.token} ${provider.password} ${provider.webBridgePassword}"
+            is ProviderSetting.OpenAI -> "${provider.apiKey} ${provider.baseUrl}"
+            is ProviderSetting.Claude -> "${provider.apiKey} ${provider.baseUrl}"
+            is ProviderSetting.DeepSeek -> "${provider.apiKey} ${provider.baseUrl}"
+            is ProviderSetting.Google -> "${provider.apiKey} ${provider.privateKey} ${provider.baseUrl}"
+            is ProviderSetting.Backend -> "${provider.token} ${provider.password} ${provider.webBridgePassword} ${provider.baseUrl}"
             else -> ""
         }
         val headers = (provider.customHeaders + provider.models.flatMap { it.customHeaders })
             .joinToString(" ") { it.value }
-        return if (headers.isBlank()) base else "$base $headers"
+        // 模型内嵌的提供方覆盖同样可能含引用，递归扫描
+        val overwrites = provider.models.mapNotNull { it.providerOverwrite }
+            .joinToString(" ") { providerSecrets(it) }
+        return listOf(base, headers, overwrites).filter { it.isNotBlank() }.joinToString(" ")
     }
 
     fun mediaSecrets(provider: MediaGenerationProviderSetting): String {
