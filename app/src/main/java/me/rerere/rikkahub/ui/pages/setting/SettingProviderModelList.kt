@@ -56,6 +56,7 @@ import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
@@ -85,6 +86,35 @@ import androidx.compose.material3.TextButton
 import me.rerere.ai.provider.ModelType
 
 private const val TAG = "SettingProviderModelList"
+
+/**
+ * “匹配能力”按钮的单模型匹配：注册表登记的模型按注册表值刷新；注册表对该模型
+ * 一无所知时原样保留——输入/输出均为默认纯文本、能力为空、上下文未知，说明没有
+ * 任何来源登记过它，直接用注册表值覆盖会把手动设置的能力清掉。
+ */
+internal fun matchCapabilitiesFromRegistry(model: Model): Model {
+    val inputs = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId)
+    val outputs = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId)
+    val abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
+    val contextLength = ModelRegistry.MODEL_CONTEXT_LENGTH.getData(model.modelId)
+    val known =
+        inputs != listOf(Modality.TEXT) || outputs != listOf(Modality.TEXT) ||
+            abilities.isNotEmpty() || contextLength != null
+    if (!known) return model
+    return if (
+        inputs != model.inputModalities ||
+            outputs != model.outputModalities ||
+            abilities != model.abilities
+    ) {
+        model.copy(
+            inputModalities = inputs,
+            outputModalities = outputs,
+            abilities = abilities,
+        )
+    } else {
+        model
+    }
+}
 
 @Composable
 internal fun ModelList(
@@ -321,23 +351,9 @@ internal fun ModelList(
                                 var changed = 0
                                 val updated =
                                     providerSetting.models.map { m ->
-                                        val inputs = ModelRegistry.MODEL_INPUT_MODALITIES.getData(m.modelId)
-                                        val outputs = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(m.modelId)
-                                        val abilities = ModelRegistry.MODEL_ABILITIES.getData(m.modelId)
-                                        if (
-                                            inputs != m.inputModalities ||
-                                                outputs != m.outputModalities ||
-                                                abilities != m.abilities
-                                        ) {
-                                            changed++
-                                            m.copy(
-                                                inputModalities = inputs,
-                                                outputModalities = outputs,
-                                                abilities = abilities,
-                                            )
-                                        } else {
-                                            m
-                                        }
+                                        val matched = matchCapabilitiesFromRegistry(m)
+                                        if (matched != m) changed++
+                                        matched
                                     }
                                 if (changed > 0) {
                                     // ProviderSetting 是密封类，没有统一的 copy(models=...)：逐项替换变化过的模型

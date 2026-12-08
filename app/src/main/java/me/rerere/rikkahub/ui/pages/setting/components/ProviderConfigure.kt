@@ -12,10 +12,12 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -24,15 +26,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.rerere.ai.provider.OpenRouterRouting
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Refresh03
+import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.rikkahub.data.datastore.ProviderDescriptors
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.vault.CredentialMeta
 import me.rerere.rikkahub.data.vault.CredentialType
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
@@ -457,6 +463,28 @@ internal fun shouldWriteBackEndpoint(draft: String, original: String): Boolean {
     return next.isNotEmpty() && next != original && next.isValidBaseUrl()
 }
 
+/**
+ * 端点写回凭证库：把新地址写进该凭证的 endpoint 元数据（key 与端点成对存放）。
+ * 守门与失败提示由调用方负责（[shouldWriteBackEndpoint] / Toast）。
+ */
+internal suspend fun writeBackEndpointToVault(
+    vaultRepository: CredentialVaultRepository,
+    name: String,
+    next: String,
+) {
+    val entry = vaultRepository.getByName(name) ?: return
+    val meta = CredentialMeta.decode(entry.metaJson) + ("endpoint" to next)
+    vaultRepository.save(
+        name = name,
+        value = "",
+        description = entry.description,
+        group = entry.grp,
+        publicKey = entry.publicKey,
+        type = entry.type,
+        metaJson = CredentialMeta.encode(meta),
+    )
+}
+
 private const val OPENAI_OFFICIAL_HOST = "api.openai.com"
 private const val GOOGLE_OFFICIAL_HOST = "generativelanguage.googleapis.com"
 private const val CLAUDE_OFFICIAL_HOST = "api.anthropic.com"
@@ -550,21 +578,33 @@ private fun ProviderConfigureOpenAI(
                 val next = baseUrlDraft.trim()
                 delay(600)
                 runCatching {
-                    val entry = vaultRepository.getByName(name) ?: return@runCatching
-                    val meta = CredentialMeta.decode(entry.metaJson) + ("endpoint" to next)
-                    vaultRepository.save(
-                        name = name,
-                        value = "",
-                        description = entry.description,
-                        group = entry.grp,
-                        publicKey = entry.publicKey,
-                        type = entry.type,
-                        metaJson = CredentialMeta.encode(meta),
-                    )
+                    writeBackEndpointToVault(vaultRepository, name, next)
                 }.onFailure { e ->
                     // 写回失败必须可见：否则用户以为改了地址，实际库里还是旧的
                     if (e is CancellationException) throw e
                     toaster.show(message = baseUrlSaveFailedMsg, type = ToastType.Error)
+                }
+            }
+            // 离页时把未落盘的改动刷掉：防抖的 600ms 还没到就离页，LaunchedEffect 会被取消、
+            // 改动只留在输入框的草稿里，凭证库仍是旧地址。AppScope 退页不取消，进程杀才停。
+            val appScope: AppScope = koinInject()
+            val latestDraft by rememberUpdatedState(baseUrlDraft)
+            val latestRefName by rememberUpdatedState(baseUrlRefName)
+            val latestOriginal by rememberUpdatedState(resolvedUrl)
+            DisposableEffect(Unit) {
+                onDispose {
+                    val name = latestRefName ?: return@onDispose
+                    val original = latestOriginal ?: return@onDispose
+                    val draft = latestDraft
+                    if (!shouldWriteBackEndpoint(draft, original)) return@onDispose
+                    appScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            writeBackEndpointToVault(vaultRepository, name, draft.trim())
+                        }.onFailure { e ->
+                            // 离页后无法再弹 Toast，记日志；防抖路径的失败仍走 Toast。
+                            AppLog.w("ProviderConfigure", "endpoint flush on dispose failed", e)
+                        }
+                    }
                 }
             }
             SettingTextField(
@@ -710,20 +750,32 @@ private fun ProviderConfigureDeepSeek(
                 val next = baseUrlDraft.trim()
                 delay(600)
                 runCatching {
-                    val entry = vaultRepository.getByName(name) ?: return@runCatching
-                    val meta = CredentialMeta.decode(entry.metaJson) + ("endpoint" to next)
-                    vaultRepository.save(
-                        name = name,
-                        value = "",
-                        description = entry.description,
-                        group = entry.grp,
-                        publicKey = entry.publicKey,
-                        type = entry.type,
-                        metaJson = CredentialMeta.encode(meta),
-                    )
+                    writeBackEndpointToVault(vaultRepository, name, next)
                 }.onFailure { e ->
                     if (e is CancellationException) throw e
                     toaster.show(message = baseUrlSaveFailedMsg, type = ToastType.Error)
+                }
+            }
+            // 离页时把未落盘的改动刷掉：防抖的 600ms 还没到就离页，LaunchedEffect 会被取消、
+            // 改动只留在输入框的草稿里，凭证库仍是旧地址。AppScope 退页不取消，进程杀才停。
+            val appScope: AppScope = koinInject()
+            val latestDraft by rememberUpdatedState(baseUrlDraft)
+            val latestRefName by rememberUpdatedState(baseUrlRefName)
+            val latestOriginal by rememberUpdatedState(resolvedUrl)
+            DisposableEffect(Unit) {
+                onDispose {
+                    val name = latestRefName ?: return@onDispose
+                    val original = latestOriginal ?: return@onDispose
+                    val draft = latestDraft
+                    if (!shouldWriteBackEndpoint(draft, original)) return@onDispose
+                    appScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            writeBackEndpointToVault(vaultRepository, name, draft.trim())
+                        }.onFailure { e ->
+                            // 离页后无法再弹 Toast，记日志；防抖路径的失败仍走 Toast。
+                            AppLog.w("ProviderConfigure", "endpoint flush on dispose failed", e)
+                        }
+                    }
                 }
             }
             SettingTextField(

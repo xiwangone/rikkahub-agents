@@ -110,18 +110,7 @@ internal fun ModelSettingsForm(
     val pagerState = rememberPagerState { ModelFormTab.entries.size }
 
     fun setModelId(id: String) {
-        val inputModality = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id)
-        val outputModality = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id)
-        val abilities = ModelRegistry.MODEL_ABILITIES.getData(id)
-        onModelChange(
-            model.copy(
-                modelId = id,
-                displayName = id,
-                inputModalities = inputModality,
-                outputModalities = outputModality,
-                abilities = abilities,
-            ),
-        )
+        onModelChange(model.withModelId(id))
     }
 
     Column {
@@ -883,6 +872,13 @@ private val IMAGE_GEN_MODEL_PATTERN = Regex(
     "(?:^|[/\\-_.:])(flux|dall-?e|imagen|midjourney|stable-diffusion|sdxl|sd3|cogview|jimeng|kolors|z-image|moss-image|image-edit|wan[0-9.]*-image)(?:$|[/\\-_.:0-9])",
     RegexOption.IGNORE_CASE,
 )
+
+/**
+ * 手动输入模型 ID 时的能力补全：与选择器添加走同一套补全（[Model.enrichCapabilities]）——
+ * 注册表查不到的文本模型默认勾上工具与推理，而不是静默失去能力；非对话/媒体类模型不补能力。
+ */
+internal fun Model.withModelId(id: String): Model =
+    copy(modelId = id, displayName = id).enrichCapabilities()
 
 private fun Model.enrichCapabilities(): Model =
     if (supportedParameters.isNotEmpty()) {
