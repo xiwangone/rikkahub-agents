@@ -10,7 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * P0-2：SSE `settings` 快照走的正是这条路 —— 整个 Settings 编码成 JSON 后过
+ * SSE `settings` 快照走的正是这条路 —— 整个 Settings 编码成 JSON 后过
  * `redactSecrets` 再下发。这里用与真实快照同形的 JSON 断言：裸键 / 驼峰后缀键 /
  * MCP 请求头 pair 数组（`{first, second}`）/ provider 自定义头（`{name, value}`）
  * / OAuth 状态里的 token 全部被脱敏，普通字段原样保留。

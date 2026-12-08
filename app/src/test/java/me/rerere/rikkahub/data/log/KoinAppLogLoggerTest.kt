@@ -7,10 +7,10 @@ import org.junit.Test
 import org.koin.core.logger.Level
 
 /**
- * 批 2 桥接：Koin 日志经 KoinAppLogLogger 写进 AppLog。
+ * 桥接：Koin 日志经 KoinAppLogLogger 写进 AppLog。
  * AppLog 的缓冲受 enabled 开关门控（单元测试里 startIfEnabled 不跑），
  * 这里用反射开测试用开关；只影响测试进程内的全局单例，测完复原。
- * 另：批 1 引入最低级别阈值（默认 'I'，D 级会被挡在 buffer 外），
+ * 另：引入最低级别阈值（默认 'I'，D 级会被挡在 buffer 外），
  * 有该字段时把它降到 'D' 再断言映射，测完恢复 'I'；干净基线无此字段时跳过。
  */
 class KoinAppLogLoggerTest {

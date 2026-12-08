@@ -24,7 +24,7 @@ import org.junit.Test
 private const val TAG = "InteractionsAPI"
 
 /**
- * 批 4（降噪去重）降-P1-1：`onFailure` 补 1 条汇总 e。
+ * `onFailure` 补 1 条汇总 e。
  *
  * 旧行为：本站的 `onFailure` 成功路径（错误体可解析）不记任何行，流失败在
  * 日志里完全静默；只有解析失败时记 1 条 e。

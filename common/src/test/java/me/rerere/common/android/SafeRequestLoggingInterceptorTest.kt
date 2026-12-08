@@ -16,7 +16,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 批 3 覆-P0-2：:common 层最小请求日志拦截器。
+ * :common 层最小请求日志拦截器。
  *
  * 用 OkHttp 拦截器短路返回 canned 响应，不依赖真实服务端；断言拦截器只记
  * method + scheme://host + 状态码 + 耗时 + error，绝不记 path/query/headers/body

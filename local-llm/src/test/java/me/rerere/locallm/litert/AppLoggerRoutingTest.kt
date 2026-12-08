@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * 批 2 框架收敛：local-llm 的直接 Log.* 已改 AppLogger。
+ * 框架收敛：local-llm 的直接 Log.* 已改 AppLogger。
  * 用录制 sink 证明改过的调用点真的走了 AppLogger，而不是只换了名字。
  */
 class AppLoggerRoutingTest {
@@ -131,7 +131,7 @@ class AppLoggerRoutingTest {
     @Test
     fun `readDeclaredMaxTokens failure routes through AppLogger as error`() {
         // 目录不是文件：inputStream() 抛 FileNotFoundException，走 onFailure 分支。
-        // 带 throwable 的 w 按批 2 级别口径（带异常的 w 转 e）应记为 e。
+        // 带 throwable 的 w 按级别口径（带异常的 w 转 e）应记为 e。
         val result = LiteRtModelFile.readDeclaredMaxTokens(tempFolder.root)
         assertNull(result)
         assertTrue(

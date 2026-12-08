@@ -19,7 +19,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * P1-3 授权名白名单回归（Robolectric，跑真实 DataStore）：
+ * 授权名白名单回归（Robolectric，跑真实 DataStore）：
  * - 受限会话只能访问白名单内的凭证名，白名单外的名字一律拒绝（阴性断言）；
  * - 「一直有效」会话同样受名字过滤——永不过期不等于可访问全部凭证；
  * - 不限制的会话（allowedNames 为空）保持既有行为；
@@ -75,7 +75,7 @@ class VaultSessionManagerTest {
                 allowedNames = listOf("ALLOWED_CRED"),
             )
             assertTrue(manager.hasActiveAuthorization("ALLOWED_CRED"))
-            // 阴性断言：白名单外的名字必须拒绝——这就是 P1-3 修的 bug（旧实现只看有没有会话）。
+            // 阴性断言：白名单外的名字必须拒绝——这就是 修的 bug（旧实现只看有没有会话）。
             assertFalse(manager.hasActiveAuthorization("OTHER_CRED"))
             assertFalse(manager.hasActiveAuthorization("allowed_cred"))
         }

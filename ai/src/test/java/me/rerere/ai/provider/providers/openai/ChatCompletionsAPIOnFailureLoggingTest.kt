@@ -25,7 +25,7 @@ import org.junit.Test
 private const val TAG = "ChatCompletionsAPI"
 
 /**
- * 批 4（降噪去重）降-P1-1：`onFailure` 一错三条合并为 1 条 e。
+ * `onFailure` 一错三条合并为 1 条 e。
  *
  * 旧行为：一次流失败记 4 条——首条 w（含 `$response` 全文）、错误体全文 d、
  * 解析后异常 i、解析失败时 w（含 `$bodyRaw` 原文）。

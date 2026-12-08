@@ -19,7 +19,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 批 3 覆-P0-4：三大 provider 的 listModels 失败记日志。
+ * 三大 provider 的 listModels 失败记日志。
  *
  * 用 OkHttp 拦截器短路返回 canned 响应，不依赖真实服务端；断言失败时 AppLogger
  * 记一条 e，含供应商名、脱敏后的 host（只有 host，不含 path/query）、HTTP 状态码

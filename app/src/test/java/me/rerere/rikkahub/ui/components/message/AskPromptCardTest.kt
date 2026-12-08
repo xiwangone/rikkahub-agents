@@ -36,7 +36,7 @@ class AskPromptCardTest {
             selectionType = "multi",
         )
 
-    /** P1-1: tapping an option in a single-choice question must enable submit. */
+    /** tapping an option in a single-choice question must enable submit. */
     @Test fun singleChoiceWithOptionSelectedIsSubmittable() {
         assertTrue(
             isAskSubmitEnabled(

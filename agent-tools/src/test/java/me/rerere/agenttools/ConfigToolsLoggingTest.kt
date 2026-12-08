@@ -14,7 +14,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 批 3 静-P1-9：ConfigTools 的静默点补日志。
+ * ConfigTools 的静默点补日志。
  *
  * 用录制 sink 证明损坏配置 / 备份跳过真的走了 AppLogger。agent-tools 模块
  * 的单测没有 `isReturnDefaultValues`，android.util.Log 是 stub，测试后

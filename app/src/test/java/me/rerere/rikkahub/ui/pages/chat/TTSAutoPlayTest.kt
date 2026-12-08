@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P1-3: only the conversation that just finished may trigger TTS auto-play.
+ * only the conversation that just finished may trigger TTS auto-play.
  * A background conversation completing must not make the foreground
  * conversation read its own last message aloud.
  */
@@ -27,7 +27,7 @@ class TTSAutoPlayTest {
 }
 
 /**
- * P1-2: the local approval debounce reset window must stay above the prior-job
+ * the local approval debounce reset window must stay above the prior-job
  * join timeout in handleToolApproval (10 s). A shorter window would re-enable
  * the buttons while the first decision is still being applied, defeating the
  * double-tap debounce the flag exists for.

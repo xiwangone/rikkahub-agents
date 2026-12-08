@@ -121,7 +121,7 @@ fun Application.configureWebApi(
         }
     }
 
-    // P0-46：认证不再由「启动时的设置快照」决定装不装。provider 始终注册，路由始终
+    // 认证不再由「启动时的设置快照」决定装不装。provider 始终注册，路由始终
     // authenticate(WEB_AUTH_PROVIDER_NAME)；「这次请求要不要校验」逐请求现读设置：
     //  - 已加载且关闭 JWT → skipWhen 命中，provider 整个跳过（与关闭态旧行为一致：无 principal）
     //  - 已加载且开启 JWT → 走 authenticate() 校验，口令逐请求现读
@@ -226,7 +226,7 @@ fun Application.configureWebApi(
             // App 内 AI 走 vault_* 直通（不经 Web）；沙箱 vault-get 改用 load-creds.sh 备用。
             // Web 服务恢复纯能力面（chat/files/settings——不含凭证）。
 
-            // P0-46：结构上只注册一次；开关为关时由 provider 的 skipWhen 逐请求放行
+            // 结构上只注册一次；开关为关时由 provider 的 skipWhen 逐请求放行
             authenticate(WEB_AUTH_PROVIDER_NAME) {
                 conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
                 folderRoutes(chatService, folderRepo, settingsStore)

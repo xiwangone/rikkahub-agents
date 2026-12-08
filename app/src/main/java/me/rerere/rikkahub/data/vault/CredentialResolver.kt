@@ -62,7 +62,7 @@ sealed interface CredentialResolution {
     data class Undecryptable(val name: String) : CredentialResolution
 
     /**
-     * 目的地绑定 / 类型校验拒绝（P0-2）：凭证存在、授权通过、能解密，但本次使用
+     * 目的地绑定 / 类型校验拒绝：凭证存在、授权通过、能解密，但本次使用
      * 不在凭证允许的范围内（目的地不在绑定的 endpoint 内，或类型与用途不匹配）。
      * [reason] 是可直接展示的拒绝原因。
      */
@@ -160,7 +160,7 @@ class CredentialResolver(
         caller: String = "app",
         audit: Boolean = true,
         /**
-         * 本次使用的目的地 + 用途（P0-2，仅 vault_ssh_exec / vault_http_exec 传）。
+         * 本次使用的目的地 + 用途（仅 vault_ssh_exec / vault_http_exec 传）。
          * 两者都传 = 目的地绑定 + 类型校验；只传 destination = 只校验目的地绑定（已保存 SSH 主机）；
          * 都不传 = 不做检查（其余调用方行为不变）。
          * 校验在解密之后、放行之前：拒绝时记 `${purpose.action}_denied` 审计，值不出进程。

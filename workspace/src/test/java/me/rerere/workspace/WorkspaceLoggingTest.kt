@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * 批 3 覆-P0-3：workspace 失败路径记日志。
+ * workspace 失败路径记日志。
  *
  * 用录制 sink 证明失败调用点真的走了 AppLogger。workspace 模块的单测没有
  * `isReturnDefaultValues`，android.util.Log 是 stub，测试后装空 sink

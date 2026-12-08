@@ -3,7 +3,7 @@ package me.rerere.rikkahub.data.vault
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 
 /**
- * 凭证一次使用的用途（P0-2：目的地绑定 + 类型校验的检查点）。
+ * 凭证一次使用的用途（目的地绑定 + 类型校验的检查点）。
  *
  * 用途决定本次调用期望的凭证类型——三种不可混用：SSH 私钥不能当口令、
  * 口令不能当私钥、API Key 不能当 SSH 口令（反之亦然）。
@@ -24,7 +24,7 @@ enum class CredentialUse(
     HTTP_HEADER("HTTP header injection", setOf(CredentialType.API_KEY, CredentialType.CLOUD_AK)),
 }
 
-/** 凭证本次要去的目的地（P0-2：目的地绑定只认这两种形状）。 */
+/** 凭证本次要去的目的地（目的地绑定只认这两种形状）。 */
 sealed interface CredentialDestination {
 
     /** SSH 目标：模型传的 host / port / user（逻辑目的地，隧道解析之前）。 */
@@ -35,7 +35,7 @@ sealed interface CredentialDestination {
 }
 
 /**
- * 凭证目的地绑定 + 类型校验（P0-2，[CredentialResolver.resolve] 的检查点）。
+ * 凭证目的地绑定 + 类型校验（[CredentialResolver.resolve] 的检查点）。
  *
  * 规则：
  * - **目的地绑定**：凭证 `metaJson.endpoint` 为空 = 未绑定，不限制（历史凭证默认）；

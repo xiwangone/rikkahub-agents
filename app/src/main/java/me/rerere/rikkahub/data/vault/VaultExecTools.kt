@@ -44,7 +44,7 @@ import me.rerere.rikkahub.data.datastore.SshPlatform
  * - `vault_ssh_exec`：SSH 私钥或密码只在 App 进程内存中通过 JSch 加载使用，不落盘，
  *   工具返回值仅含命令执行输出。凭证须通过目的地绑定（`metaJson.endpoint`，绑定后
  *   host 必须命中）与类型校验（`auth=key` 须为 ssh-key 类型，`auth=password` 须为
- *   basic-auth 类型），否则拒绝（P0-2）。
+ *   basic-auth 类型），否则拒绝。
  */
 
 /** vault_export_env — 工具桥：把密钥库凭证解密值导出为沙箱环境变量文件（工具返回值不含明文；但导出文件本身在工作区内，可被工作区文件工具读回——值一旦导出即视为模型可见，用完立即删除）。 */
@@ -279,11 +279,11 @@ private suspend fun runVaultSshExec(
 }
 
 /**
- * 主机密钥变化判定（P0-2 收窄：只认"密钥已变更"的确切报错）。
+ * 主机密钥变化判定（收窄：只认"密钥已变更"的确切报错）。
  *
- * P0-1 之前这里是裸子串（"HostKey" / "host key"），会把 "HostKey algorithm … not
+ * 之前这里是裸子串（"HostKey" / "host key"），会把 "HostKey algorithm … not
  * supported" 这类与变更无关的失败也判成 host_key_changed，信封里的 hint 还会教模型
- * 去调 ssh_forget_host_key——没变过的 key 被忘掉，等于帮攻击者清信任。P0-1 把校验
+ * 去调 ssh_forget_host_key——没变过的 key 被忘掉，等于帮攻击者清信任。把校验
  * 接到 AcceptNewHostKeyRepository 后，变更时 JSch 抛的就是 "HostKey has been changed"，
  * 只认这句 + OpenSSH 的同义报错即可。
  */

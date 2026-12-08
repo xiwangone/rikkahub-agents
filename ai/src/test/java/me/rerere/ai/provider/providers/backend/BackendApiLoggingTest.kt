@@ -14,7 +14,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 批 2 框架收敛：backend 的直接 Log.* 已改 AppLogger。
+ * 框架收敛：backend 的直接 Log.* 已改 AppLogger。
  * 用录制 sink 证明改过的调用点真的走了 AppLogger，而不是只换了名字。
  */
 class BackendApiLoggingTest {
@@ -146,7 +146,7 @@ class BackendApiLoggingTest {
     fun `getHistory parse failure routes through AppLogger as error`() =
         runBlocking {
             // 服务端返回无法解析的 JSON，走 getOrElse 分支。
-            // 带 throwable 的 w 按批 2 级别口径（带异常的 w 转 e）应记为 e。
+            // 带 throwable 的 w 按级别口径（带异常的 w 转 e）应记为 e。
             val api =
                 BackendApi(
                     baseUrl = "http://127.0.0.1:1",

@@ -9,7 +9,7 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 /**
- * 批 2 框-P0-6：Assistant.compileRegexCached 的 printStackTrace 已改 AppLog.e。
+ * Assistant.compileRegexCached 的 printStackTrace 已改 AppLog.e。
  * 编译失败只记一条错误，不把 pattern 原文写进日志（pattern 可能含用户文本）。
  */
 class AssistantRegexLoggingTest {
@@ -50,7 +50,7 @@ class AssistantRegexLoggingTest {
         // 编译失败的正则被跳过，原文本原样返回
         assertEquals("hello world", result)
         val logs = AppLog.getLogs()
-        // 批 3：非法正则只是跳过该条规则、生成继续，级别由 e 改为 w
+        // 非法正则只是跳过该条规则、生成继续，级别由 e 改为 w
         assertTrue(logs.any { it.level == 'W' && it.tag == "Assistant" })
         assertTrue(logs.none { it.message.contains("[invalid-batch2-test") })
     }

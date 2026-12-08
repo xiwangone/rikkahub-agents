@@ -7,8 +7,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * 批 2 桥接：HttpLoggingInterceptor 的输出经 OkHttpLoggingBridge 进 TextLog。
- * 开关（批 1 的请求日志开关）只管应用内记录：关时不写 TextLog，但 logcat
+ * 桥接：HttpLoggingInterceptor 的输出经 OkHttpLoggingBridge 进 TextLog。
+ * 开关（的请求日志开关）只管应用内记录：关时不写 TextLog，但 logcat
  * 仍保留（与今天默认 logger 的行为一致）。
  */
 class OkHttpLoggingBridgeTest {

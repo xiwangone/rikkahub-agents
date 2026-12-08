@@ -27,7 +27,7 @@ import org.junit.Test
 private const val TAG = "AgentLoop"
 
 /**
- * 批 5 (级别与 tag) 级-P1-1: 工具调用本身失败是本次操作失败, 记 e。
+ * 工具调用本身失败是本次操作失败, 记 e。
  *
  * [AgentLoop] 的 `runTool` 把单个工具的异常转成 error 包络回灌给模型、循环继续,
  * 完整堆栈只记日志。工具抛错时应恰好留 1 条 e, 且循环仍能走到最终总结。

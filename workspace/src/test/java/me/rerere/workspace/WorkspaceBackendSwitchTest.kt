@@ -18,7 +18,7 @@ class WorkspaceBackendSwitchTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    // 批 3 在 executeCommand 的 chroot 回退分支加了 AppLogger.w；纯 JVM 单测
+    // 在 executeCommand 的 chroot 回退分支加了 AppLogger.w；纯 JVM 单测
     // 没有 sink 时 AppLogger 直调 android.util.Log（stub），会抛
     // RuntimeException。装空 sink，测完再装一次，避免影响后续测试。
     private val noopSink =

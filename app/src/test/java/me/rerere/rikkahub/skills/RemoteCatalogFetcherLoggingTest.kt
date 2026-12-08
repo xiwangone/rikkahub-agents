@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 import java.io.IOException
 
 /**
- * 批 5 (级别与 tag) 级-P1-2: [RemoteCatalogFetcher] 的日志级别。
+ * [RemoteCatalogFetcher] 的日志级别。
  *
  * - 取数失败 (URL 不可用、请求抛错、非 200) 是本次请求失败, 记 e;
  * - 解析成功但目录为空是合法来源 (空目录不当失败), 记 i。

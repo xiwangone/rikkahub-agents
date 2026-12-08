@@ -44,11 +44,11 @@ fun Route.eventsRoutes(
         }
 
         // Full settings snapshot; StateFlow emits the current value immediately on connect.
-        // P0-47：原本这里 `encodeToString(settings)` 把**整个 Settings 平铺下发** —— 一条 SSE
+        // 原本这里 `encodeToString(settings)` 把**整个 Settings 平铺下发** —— 一条 SSE
         // 就能拿走 Web 口令、provider apiKey、桥接口令、备份口令密文、代理口令。
         // 改为按 JSON 结构递归剔除凭证类字段后再发：事件名 `settings` 与其余结构保持不变，
         // 前端订阅逻辑不受影响（只是这些字段的值变成占位串）。
-        // P0-2：脱敏走 ai 侧统一的 `redactSecrets`（键后缀匹配 + pair 数组 +
+        // 脱敏走 ai 侧统一的 `redactSecrets`（键后缀匹配 + pair 数组 +
         // `{name, value}` 对象全覆盖），不再是本文件私有的 16 名精确名单 —— 旧名单漏
         // 裸键 `token` / `privateKey` / `authorization`，且 `{name, value}` /
         // `{first, second}` 形态的 MCP 请求头与 provider 自定义头会原样下发。

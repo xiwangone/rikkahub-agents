@@ -16,7 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * P1-5 实例指纹（设备密钥）回归：纯 JVM 测试，不碰 KeyStore。
+ * 实例指纹（设备密钥）回归：纯 JVM 测试，不碰 KeyStore。
  *
  * - 仓库实例方法算出的指纹，必须等于同密钥的纯函数结果（证明实例路径用的就是
  *   注入的设备密钥，而不是偷偷回到无盐 SHA-256）；

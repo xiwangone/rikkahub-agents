@@ -24,7 +24,7 @@ import java.io.IOException
 private const val TAG = "SSE"
 
 /**
- * 批 5 (级别与 tag) 级-P1-1: [SSEEventSource] 的流失败按归因分级。
+ * [SSEEventSource] 的流失败按归因分级。
  *
  * - 读流中途断开是本次操作失败, 记 e;
  * - `cancel()` 主动掐断与 `onFailure` 里 `isCanceled` 为真是预期取消, 记 i。

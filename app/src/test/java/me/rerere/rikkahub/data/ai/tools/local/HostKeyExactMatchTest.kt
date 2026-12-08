@@ -10,14 +10,14 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * P1-6 主机精确匹配边界回归（纯 JVM，直接测 JSch 的 known_hosts 查找）。
+ * 主机精确匹配边界回归（纯 JVM，直接测 JSch 的 known_hosts 查找）。
  *
  * 背景：vault 侧旧的 `isFirstKnownHostConnect` 用 `line.startsWith(host)` 做前缀匹配，
  * `203.0.113.1` 会被 `203.0.113.10` 那行误判成"已知主机"，随后用 `yes` 建连失败再误报
- * host_key_changed。P0-1 删掉了这个函数，改走 `jsch.hostKeyRepository.getHostKey(host, null)`。
+ * host_key_changed。删掉了这个函数，改走 `jsch.hostKeyRepository.getHostKey(host, null)`。
  * 本文件把"精确匹配"钉成测试：万一将来换实现（或 JSch 行为有变），前缀误判一回来就红。
  *
- * 注意：本文件只依赖 JSch（不依赖 P0-1 的新类），在干净基线与叠加态都能跑。
+ * 注意：本文件只依赖 JSch（不依赖 的新类），在干净基线与叠加态都能跑。
  */
 class HostKeyExactMatchTest {
 

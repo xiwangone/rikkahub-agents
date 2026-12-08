@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * 批 1（开关与默认策略）的 AppLog 行为：
+ * 的 AppLog 行为：
  *  - 开关默认开：从未碰过开关的全新安装，进 buffer 不需要先去日志页手动打开；
  *  - 默认只记 I/W/E：D 级诊断默认不进内存 buffer（仍进 logcat，logcat 路径
  *    是各公开方法里无条件的 `Log.*` 调用，不依赖本测试断言）；
@@ -96,7 +96,7 @@ class AppLogTest {
         assertTrue(AppLog.getLogs().isEmpty())
     }
 
-    // ---- 批 4 重-P1-5：去重 key 归一化（剥掉重试计数）----
+    // ---- 去重 key 归一化（剥掉重试计数）----
 
     @Test
     fun `retry messages with different attempt fractions merge within the window`() {

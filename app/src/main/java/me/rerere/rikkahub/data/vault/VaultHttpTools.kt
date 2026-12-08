@@ -122,7 +122,7 @@ internal class SameOriginRedirectGuard(private val origin: HttpUrl) : Intercepto
  * - 响应体经 SecretMasker 掩码（防响应中夹带其他凭证明文）
  * - 审计记录（logAccess）
  * - 凭证须通过目的地绑定（`metaJson.endpoint`，绑定后请求 URL 必须在基址之下）
- *   与类型校验（须为 api-key / cloud-ak 类型），否则拒绝（P0-2）。
+ *   与类型校验（须为 api-key / cloud-ak 类型），否则拒绝。
  */
 fun vaultHttpExecTool(
     context: Context,

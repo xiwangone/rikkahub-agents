@@ -88,7 +88,7 @@ class RikkaHubApp : Application() {
         // 数据库自检、JSch 配置、隧道自启等早期日志才能进内存 buffer。
         // 只是各读一次 SharedPreferences 并设一个字段，无阻塞 I/O 与重初始化；
         // 启动期日志先进有上限的内存 buffer（重要 800 / 详细 2000），
-        // FileLogSink.init 之前的不落盘（不引入无界队列，取舍见日志批 1 说明）。
+        // FileLogSink.init 之前的不落盘（不引入无界队列，取舍见日志说明）。
         me.rerere.rikkahub.data.log.AppLog.startIfEnabled(this)
         me.rerere.rikkahub.ui.pages.extensions.workspace.seedGlobalAgentsTemplateIfNeeded(this)
         me.rerere.rikkahub.utils.AppIconManager.registerLifecycleFlush(this)

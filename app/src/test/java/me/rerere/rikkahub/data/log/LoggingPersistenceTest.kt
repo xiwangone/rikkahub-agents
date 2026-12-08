@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * 批 1：请求日志开关默认关、但持久化。用户在日志页显式开过之后，重启不复位；
+ * 请求日志开关默认关、但持久化。用户在日志页显式开过之后，重启不复位；
  * 从未碰过开关的全新安装，重启后仍是关。
  *
  * [Logging] 是单例：内存里的开关值在同一 JVM 内跨测试方法共享，

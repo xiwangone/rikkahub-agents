@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 批 4（降噪去重）：采样与节流门的行为。
+ * 采样与节流门的行为。
  *
  * 两个门都是纯 Kotlin、无 Android 依赖，所以单测直接跑在 JVM 上；
  * 调用点（流式 onEvent、ASR 丢帧、隧道周期重试）接线本身需在集成环境

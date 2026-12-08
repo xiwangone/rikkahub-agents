@@ -21,7 +21,7 @@ fun startWebServer(
 ): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> {
     return embeddedServer(CIO, port = port, host = host, module = {
         install(Compression)
-        // P0-52：原来 anyHost() + anyMethod() 让任意网页都能在用户浏览器里跨源驱动本机
+        // 原来 anyHost + anyMethod 让任意网页都能在用户浏览器里跨源驱动本机
         // Web 面（配合 GET 面把 token 放 query 的写法，EventSource 可直接读走数据）。
         // Web UI 由本服务自己同源下发（staticResources("/")），web-ui 开发态走 vite
         // proxy（web-ui/vite.config.ts:8-13，服务器对服务器，不触发 CORS），两者都不需要

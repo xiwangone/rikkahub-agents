@@ -22,7 +22,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * P1-4 导出缺省目标回归（Robolectric，真实 WorkspaceRepository + 内存 DAO）：
+ * 导出缺省目标回归（Robolectric，真实 WorkspaceRepository + 内存 DAO）：
  * - 缺省不再是“列表第一个”：第一个是 SSH 工作区时，缺省落在第一个本地工作区；
  * - 只有 SSH 工作区时缺省直接拒绝，不静默回退到远程；
  * - 显式指向 SSH 工作区时，缺省不带 confirm 拒绝、带 confirm=true 才放行；

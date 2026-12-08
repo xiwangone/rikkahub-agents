@@ -345,7 +345,7 @@ object ToolApprovalDefaults {
         // licence for the model to prune the user's vault unattended.
         "vault_credential_delete",
         "vault_credential_merge",
-        // P0-2 — vault_ssh_exec / vault_http_exec: the credential value leaves the app
+        // vault_ssh_exec / vault_http_exec: the credential value leaves the app
         // (SSH session / HTTP header) on every call, so a standing "Always Allow" would
         // let an unattended turn (cron / sub-agent / workflow) fire credentials at
         // arbitrary hosts. Per-call confirmation every time; see [isAutoApprovable].

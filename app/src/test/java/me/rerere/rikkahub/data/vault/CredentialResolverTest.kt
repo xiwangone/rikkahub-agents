@@ -29,7 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * P1-3 解析器 fail-closed 回归（Robolectric）：
+ * 解析器 fail-closed 回归（Robolectric）：
  * - 未传授权检查时，需要授权的用途（SSH_AUTH）一律拒绝——不要把 null 读成“不检查”；
  * - 不需要授权的用途（WEB_BRIDGE）不受影响，继续走到库查询；
  * - 传了按名过滤的检查时，白名单外的名字拒绝、白名单内的名字放行到库查询。

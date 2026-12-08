@@ -60,7 +60,7 @@ class McpAlwaysAllowExclusionTest {
         assertTrue(ToolApprovalDefaults.requiresApproval("eval_javascript"))
     }
 
-    // P0-2 — vault_ssh_exec / vault_http_exec: the credential value leaves the app on
+    // vault_ssh_exec / vault_http_exec: the credential value leaves the app on
     // every call, so a standing "Always Allow" would let an unattended turn fire
     // credentials at arbitrary hosts. Both must be per-call confirmed, and no blanket
     // path (YOLO / headless auto-approve / per-chat / persistent) may auto-approve

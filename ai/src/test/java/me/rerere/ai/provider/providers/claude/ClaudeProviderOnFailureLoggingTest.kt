@@ -24,7 +24,7 @@ import org.junit.Test
 private const val TAG = "ClaudeProvider"
 
 /**
- * 批 4（降噪去重）降-P1-1：`onFailure` 一错三条合并为 1 条 e。
+ * `onFailure` 一错三条合并为 1 条 e。
  *
  * 旧行为：一次流失败记 3 条——首条 e（含 `$response` 全文）、解析后的错误体
  * i（全文）、解析失败时 w（含 `$bodyRaw` 原文）。

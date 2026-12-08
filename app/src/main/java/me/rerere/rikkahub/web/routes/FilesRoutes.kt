@@ -129,8 +129,8 @@ fun Route.filesRoutes(
             val file = File(filesDir, relativePath)
 
             // Ensure the file is within the app's files directory
-            // P0-50：这里的"within filesDir"原本只挡得住 `..`，因为**根本身就是整个私有目录** ——
-            // 已鉴权的调用方（以及 P0-46 那个无鉴权窗口）可以直接
+            // 这里的"within filesDir"原本只挡得住 `..`，因为**根本身就是整个私有目录** ——
+            // 已鉴权的调用方（以及 那个无鉴权窗口）可以直接
             // GET /api/files/path/datastore/preferences.preferences_pb 拿走整份偏好库
             // （provider apiKey 的 AES-GCM 密文、webServerAccessPassword 等都在里面）。
             // 收窄两处：① 前缀比较补上分隔符，避免命中 filesDir 同前缀的兄弟目录

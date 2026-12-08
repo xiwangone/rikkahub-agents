@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P0-2 目的地绑定 + 类型校验契约测试（纯函数，不碰库、不碰 Android）。
+ * 目的地绑定 + 类型校验契约测试（纯函数，不碰库、不碰 Android）。
  *
  * 三条阴性断言都在这里：目的地不匹配拒绝、类型混用拒绝、无界面默认拒绝
  * （无界面那条在 [McpAlwaysAllowExclusionTest]——NO_ALWAYS_ALLOW 集合与

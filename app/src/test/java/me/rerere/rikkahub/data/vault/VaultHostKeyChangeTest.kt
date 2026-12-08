@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * P0-2：`isVaultHostKeyChange` 只认"密钥已变更"的确切报错。
+ * `isVaultHostKeyChange` 只认"密钥已变更"的确切报错。
  *
  * 旧版是裸子串（"HostKey" / "host key"），会把 "HostKey algorithm … not supported"
  * 这类与变更无关的失败也判成 host_key_changed，信封 hint 还会教模型去调

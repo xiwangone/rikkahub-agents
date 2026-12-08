@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * 批 5 (级别与 tag) 级-P1-2: [AgentRunRepository] 与 [AgentRunBootRecovery]
+ * [AgentRunRepository] 与 [AgentRunBootRecovery]
  * 的日志级别。
  *
  * - 本次操作失败 (open/setStatus/markTerminal/markAllProcessLost
