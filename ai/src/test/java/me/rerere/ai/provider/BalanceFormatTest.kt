@@ -49,6 +49,15 @@ class BalanceFormatTest {
     }
 
     @Test
+    fun `mimo balance response resolves total available via resultPath`() {
+        val option = BalanceOption(resultPath = "balance_infos[0].total_available")
+        assertEquals(
+            "12.34",
+            formatBalance(body("""{"balance_infos":[{"total_available":12.34}]}"""), option),
+        )
+    }
+
+    @Test
     fun `broken field only blanks that field`() {
         val option = BalanceOption(
             fields = listOf(

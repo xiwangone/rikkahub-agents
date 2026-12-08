@@ -363,6 +363,14 @@ internal fun resumableToolsIncludingUnexecutedAuto(
         (tool.approvalState is ToolApprovalState.Auto && !tool.isExecuted && tool.executionStartedAt == null)
 }
 
+/**
+ * 翻译提示词里的目标语言填英文名（"Italian"），不要填 locale 代码（"it" / "zh_CN"）：
+ * locale 代码会被模型当成普通词——"it" 还是英语代词，译文会跑偏或夹带多余说明。
+ * 与 qwen-mt 分支保持一致，用 `getDisplayLanguage(Locale.ENGLISH)` 而不用
+ * `getDisplayName`：带国家信息的 locale 下后者会返回 "Italian (Italy)"，多了括号里的国家名。
+ */
+internal fun Locale.translationTargetLanguageName(): String = getDisplayLanguage(Locale.ENGLISH)
+
 class GenerationLoop(
     private val context: Context,
     private val providerManager: ProviderManager,
@@ -639,7 +647,7 @@ class GenerationLoop(
             // Use regular translation with prompt
             val prompt = settings.translatePrompt.applyPlaceholders(
                 "source_text" to sourceText,
-                "target_lang" to targetLanguage.toString(),
+                "target_lang" to targetLanguage.translationTargetLanguageName(),
             )
 
             var messages = listOf(UIMessage.user(prompt))

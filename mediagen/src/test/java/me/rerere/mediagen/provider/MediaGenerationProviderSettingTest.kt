@@ -148,4 +148,15 @@ class MediaGenerationProviderSettingTest {
         assertEquals("ws-1", (copy as MediaGenerationProviderSetting.Aliyun).workspaceId)
         assertEquals(setting.models, copy.models)
     }
+
+    @Test
+    fun aliyunDefaultsIncludeHappywanVideoModel() {
+        val defaults = MediaGenerationProviderSetting.Aliyun()
+
+        assertEquals(
+            listOf("wan2.7-image-pro", "wan3.0-video", "happywan"),
+            defaults.models.map { it.modelId },
+        )
+        assertEquals(MediaKind.VIDEO, defaults.models.last().kind)
+    }
 }

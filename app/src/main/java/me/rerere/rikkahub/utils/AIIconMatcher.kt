@@ -374,6 +374,8 @@ private val MODEL_FAMILY_ALIASES: List<Pair<String, String>> = listOf(
     "kling" to "kling",
     "hailuo" to "hailuo",
     "jimeng" to "jimeng",
+    // happywan 不以 wan 开头，前缀匹配接不住，显式登记到 qwen（通义）图标。
+    "happywan" to "qwen",
     "wan" to "alibaba",
     "tongyi" to "qwen",
     "qianwen" to "qwen",

@@ -537,4 +537,12 @@ class AIIconMatcherTest {
         assertEquals("typesafe.png", resolve("TypeSafe"))
         assertEquals("typesafe.png", resolve("决策模型"))
     }
+
+    @Test
+    fun `happywan maps to qwen icon`() {
+        // happywan 不以 wan 开头，前缀匹配接不住 "wan" to "alibaba"，
+        // 须显式登记到 qwen（通义）图标，否则回落首字母。
+        assertEquals("qwen-color.svg", resolve("happywan"))
+        assertEquals("qwen-color.svg", resolveModel("happywan"))
+    }
 }

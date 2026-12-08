@@ -130,6 +130,7 @@ sealed class MediaGenerationProviderSetting {
         override val models: List<MediaGenerationModel> = listOf(
             MediaGenerationModel(modelId = "wan2.7-image-pro", kind = MediaKind.IMAGE),
             MediaGenerationModel(modelId = "wan3.0-video", kind = MediaKind.VIDEO),
+            MediaGenerationModel(modelId = "happywan", kind = MediaKind.VIDEO),
         ),
     ) : MediaGenerationProviderSetting() {
         override val supportedKinds: Set<MediaKind>

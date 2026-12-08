@@ -227,6 +227,11 @@ val DEFAULT_PROVIDERS = listOf(
         apiKey = "",
         enabled = false,
         builtIn = true,
+        balanceOption = BalanceOption(
+            enabled = true,
+            apiPath = "/platform/balance",
+            resultPath = "balance_infos[0].total_available",
+        ),
     ),
     // MiniMax via the Anthropic-compatible endpoint. Per Minimax docs the base
     // URL is https://api.minimax.io/anthropic; the Anthropic SDK appends

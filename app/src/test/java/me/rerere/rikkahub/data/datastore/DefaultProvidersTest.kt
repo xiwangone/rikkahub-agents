@@ -55,4 +55,21 @@ class DefaultProvidersTest {
         assertEquals("/credits", provider.balanceOption.apiPath)
         assertEquals("balance", provider.balanceOption.resultPath)
     }
+
+    @Test
+    fun `default providers should include mimo with expected balance config`() {
+        val mimoProviders = DEFAULT_PROVIDERS
+            .filterIsInstance<ProviderSetting.OpenAI>()
+            .filter { it.name == "MIMO" }
+
+        assertEquals(1, mimoProviders.size)
+
+        val provider = mimoProviders.single()
+        assertEquals("https://api.xiaomimimo.com/v1", provider.baseUrl)
+        assertFalse(provider.enabled)
+        assertTrue(provider.builtIn)
+        assertTrue(provider.balanceOption.enabled)
+        assertEquals("/platform/balance", provider.balanceOption.apiPath)
+        assertEquals("balance_infos[0].total_available", provider.balanceOption.resultPath)
+    }
 }
