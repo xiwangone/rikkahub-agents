@@ -65,6 +65,19 @@ object BackupCrypto {
         }
     }
 
+    /** 判断文件是否为 zip 归档：本地文件头 PK\x03\x04，或空归档的结束记录 PK\x05\x06。 */
+    fun isZipArchive(file: File): Boolean {
+        if (!file.exists() || file.length() < 4) return false
+        FileInputStream(file).use { input ->
+            val magic = ByteArray(4)
+            val read = input.read(magic)
+            if (read < 4) return false
+            return magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte() &&
+                ((magic[2] == 0x03.toByte() && magic[3] == 0x04.toByte()) ||
+                    (magic[2] == 0x05.toByte() && magic[3] == 0x06.toByte()))
+        }
+    }
+
     /**
      * 加密 [plainFile] 为 [encFile]（调用方保证 encFile 可写，存在则覆盖）。
      * 采用 V2 分块流式 AES-256-GCM（每块 256 KiB），恒定堆内存占用 < 1 MB，
@@ -106,8 +119,13 @@ object BackupCrypto {
     }
 
     /**
-     * 解密 [encFile] 为 [plainFile]。口令错误 / 文件损坏抛 [IllegalArgumentException]
-     * （GCM tag 校验失败），由调用方转成用户可读错误。支持 V2 分块流式格式并向后兼容 V1。
+     * 解密 [encFile] 为 [plainFile]。
+     * - 口令错误 / GCM tag 校验失败 → [IllegalArgumentException]（"wrong password or corrupted data"，
+     *   两者密码学上不可区分）；
+     * - 包结构损坏（魔数/版本/包头/分块长度/截断/尾部多余数据、KDF 迭代次数超限）
+     *   → [BackupCorruptException]（同样是 IllegalArgumentException 的子类，
+     *   调用方据此区分"文件坏了"与"口令错了"）。
+     * 支持 V2 分块流式格式并向后兼容 V1。
      */
     fun decryptFile(encFile: File, plainFile: File, password: String) {
         var success = false
@@ -129,23 +147,27 @@ object BackupCrypto {
         password: String,
     ) {
         val magic = ByteArray(MAGIC.length)
-        require(readBytesFully(input, magic) == MAGIC.length && String(magic, Charsets.US_ASCII) == MAGIC) {
-            "Not a BackupCrypto file"
+        if (readBytesFully(input, magic) != MAGIC.length || String(magic, Charsets.US_ASCII) != MAGIC) {
+            throw BackupCorruptException("Not a BackupCrypto file")
         }
         val version = input.read()
-        require(version == LEGACY_V1.toInt() || version == VERSION.toInt()) {
-            "Unsupported backup encryption version: $version"
+        if (version != LEGACY_V1.toInt() && version != VERSION.toInt()) {
+            throw BackupCorruptException("Unsupported backup encryption version: $version")
         }
         val iterBytes = ByteArray(4)
-        require(readBytesFully(input, iterBytes) == 4) { "Corrupt backup header" }
+        if (readBytesFully(input, iterBytes) != 4) {
+            throw BackupCorruptException("Corrupt backup header")
+        }
         val iter = ByteBuffer.wrap(iterBytes).int
-        require(iter in 1..MAX_KDF_ITERATIONS) {
-            "Invalid KDF iteration count: $iter (allowed 1..$MAX_KDF_ITERATIONS)"
+        if (iter !in 1..MAX_KDF_ITERATIONS) {
+            throw BackupCorruptException(
+                "Invalid KDF iteration count: $iter (allowed 1..$MAX_KDF_ITERATIONS)",
+            )
         }
         val salt = ByteArray(SALT_SIZE)
         val baseIv = ByteArray(IV_SIZE)
-        require(readBytesFully(input, salt) == SALT_SIZE && readBytesFully(input, baseIv) == IV_SIZE) {
-            "Corrupt backup header"
+        if (readBytesFully(input, salt) != SALT_SIZE || readBytesFully(input, baseIv) != IV_SIZE) {
+            throw BackupCorruptException("Corrupt backup header")
         }
         val key = deriveKey(password, salt, iter)
         if (version == VERSION.toInt()) {
@@ -204,23 +226,23 @@ object BackupCrypto {
         var chunkIndex = 0L
 
         while (true) {
-            require(readBytesFully(input, lenBytes) == 4) {
-                "Truncated encrypted backup: missing final chunk"
+            if (readBytesFully(input, lenBytes) != 4) {
+                throw BackupCorruptException("Truncated encrypted backup: missing final chunk")
             }
             val plainLen = ByteBuffer.wrap(lenBytes).int
-            require(plainLen in 0..(16 * 1024 * 1024)) {
-                "Corrupt encrypted backup chunk length: $plainLen"
+            if (plainLen !in 0..(16 * 1024 * 1024)) {
+                throw BackupCorruptException("Corrupt encrypted backup chunk length: $plainLen")
             }
             val isFinalByte = input.read()
-            require(isFinalByte == 0 || isFinalByte == 1) {
-                "Corrupt encrypted backup chunk flag: $isFinalByte"
+            if (isFinalByte != 0 && isFinalByte != 1) {
+                throw BackupCorruptException("Corrupt encrypted backup chunk flag: $isFinalByte")
             }
             val isFinal = isFinalByte == 1
             val cipherLen = plainLen + TAG_BYTES
             if (plainBuf.size < plainLen) plainBuf = ByteArray(plainLen)
             if (cipherBuf.size < cipherLen) cipherBuf = ByteArray(cipherLen)
-            require(readBytesFully(input, cipherBuf, length = cipherLen) == cipherLen) {
-                "Truncated encrypted backup chunk payload"
+            if (readBytesFully(input, cipherBuf, length = cipherLen) != cipherLen) {
+                throw BackupCorruptException("Truncated encrypted backup chunk payload")
             }
 
             try {
@@ -233,7 +255,9 @@ object BackupCrypto {
 
             chunkIndex++
             if (isFinal) {
-                require(input.read() == -1) { "Corrupt encrypted backup: unexpected trailing data" }
+                if (input.read() != -1) {
+                    throw BackupCorruptException("Corrupt encrypted backup: unexpected trailing data")
+                }
                 break
             }
         }
@@ -284,24 +308,25 @@ object BackupCrypto {
         cipher.updateAAD(aad)
     }
 
-    private fun readBytesFully(
-        input: InputStream,
-        buf: ByteArray,
-        offset: Int = 0,
-        length: Int = buf.size - offset,
-    ): Int {
-        var total = 0
-        while (total < length) {
-            val n = input.read(buf, offset + total, length - total)
-            if (n <= 0) break
-            total += n
-        }
-        return total
-    }
-
     private fun deriveKey(password: String, salt: ByteArray, iterations: Int = PBKDF2_ITER): SecretKey {
         val spec: KeySpec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_BITS)
         val factory = SecretKeyFactory.getInstance(KDF_ALGORITHM)
         return SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
     }
+}
+
+/** 从流里尽量读满指定长度，返回实际读到的字节数（流尽头时小于请求长度）。 */
+private fun readBytesFully(
+    input: InputStream,
+    buf: ByteArray,
+    offset: Int = 0,
+    length: Int = buf.size - offset,
+): Int {
+    var total = 0
+    while (total < length) {
+        val n = input.read(buf, offset + total, length - total)
+        if (n <= 0) break
+        total += n
+    }
+    return total
 }

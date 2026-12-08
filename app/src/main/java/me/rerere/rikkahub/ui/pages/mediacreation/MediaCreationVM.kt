@@ -166,17 +166,41 @@ class MediaCreationVM(
     private val draftCopyMutex = Mutex()
 
     init {
-        viewModelScope.launch { load() }
+        viewModelScope.launch {
+            try {
+                load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to load session", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_load_failed)))
+            }
+        }
         viewModelScope.launch {
             // 通知对应的会话可能已经删掉了，打开期间也可能在别处被删掉
-            repository.observeSession(sessionId).first { it == null }
-            _events.send(MediaCreationEvent.SessionGone)
+            try {
+                repository.observeSession(sessionId).first { it == null }
+                _events.send(MediaCreationEvent.SessionGone)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to observe session", e)
+            }
         }
         viewModelScope.launch {
             snapshotFlow { promptState.text.toString() }.collect { syncPrompt() }
         }
         viewModelScope.launch {
-            draftState.filterNotNull().debounce(DRAFT_SAVE_DELAY).collect { save(it) }
+            draftState.filterNotNull().debounce(DRAFT_SAVE_DELAY).collect {
+                try {
+                    save(it)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 草稿仍在内存里，不刷屏报错；只留日志，下次防抖触发时再试。
+                    AppLog.e(TAG, "Failed to autosave draft", e)
+                }
+            }
         }
     }
 
@@ -184,14 +208,31 @@ class MediaCreationVM(
         syncPrompt()
         val draft = draftState.value
         if (draft != null && draft != savedDraft) {
-            appScope.launch { repository.saveDraft(sessionId, draft) }
+            appScope.launch {
+                try {
+                    repository.saveDraft(sessionId, draft)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.e(TAG, "Failed to save draft on clear", e)
+                }
+            }
         }
     }
 
     fun resolve(path: String): File = repository.resolve(path)
 
     fun rename(title: String) {
-        viewModelScope.launch { repository.renameSession(sessionId, title.trim()) }
+        viewModelScope.launch {
+            try {
+                repository.renameSession(sessionId, title.trim())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to rename session", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_rename_failed)))
+            }
+        }
     }
 
     private suspend fun load() {
@@ -296,36 +337,57 @@ class MediaCreationVM(
      */
     fun useImage(output: MediaCreationOutput, role: ImageRole) {
         viewModelScope.launch {
-            if (!ensureModel { role in it.imageRoles }) return@launch
-            addCopy(output.path, MediaCreationAssetType.IMAGE, role)
+            try {
+                if (!ensureModel { role in it.imageRoles }) return@launch
+                addCopy(output.path, MediaCreationAssetType.IMAGE, role)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to use image as asset", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_asset_add_failed)))
+            }
         }
     }
 
     /** 把一段视频作为参考视频放进输入区。 */
     fun useVideo(output: MediaCreationOutput) {
         viewModelScope.launch {
-            if (!ensureModel { it.videoInput }) return@launch
-            addCopy(output.path, MediaCreationAssetType.VIDEO)
+            try {
+                if (!ensureModel { it.videoInput }) return@launch
+                addCopy(output.path, MediaCreationAssetType.VIDEO)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to use video as asset", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_asset_add_failed)))
+            }
         }
     }
 
     /** 续写：用视频的最后一帧作为下一段的首帧。 */
     fun continueVideo(output: MediaCreationOutput) {
         viewModelScope.launch {
-            // 接口随视频返回了尾帧就用它，没有的话自己从视频里抽
-            val framePath = output.lastFramePath?.let { copyToDraft(it) } ?: withContext(Dispatchers.IO) {
-                val target = File(repository.draftDir(sessionId), "${Uuid.random()}.jpg")
-                val extracted = MediaCreationFiles.extractFrame(repository.resolve(output.path), target, last = true)
-                if (extracted) repository.relativePath(target) else null
+            try {
+                // 接口随视频返回了尾帧就用它，没有的话自己从视频里抽
+                val framePath = output.lastFramePath?.let { copyToDraft(it) } ?: withContext(Dispatchers.IO) {
+                    val target = File(repository.draftDir(sessionId), "${Uuid.random()}.jpg")
+                    val extracted = MediaCreationFiles.extractFrame(repository.resolve(output.path), target, last = true)
+                    if (extracted) repository.relativePath(target) else null
+                }
+                if (framePath == null) {
+                    _events.send(
+                        MediaCreationEvent.Error(context.getString(R.string.media_creation_page_last_frame_failed))
+                    )
+                    return@launch
+                }
+                if (!ensureModel { ImageRole.FIRST_FRAME in it.imageRoles }) return@launch
+                addAsset(MediaCreationAsset(framePath, MediaCreationAssetType.IMAGE, ImageRole.FIRST_FRAME))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to continue video from last frame", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_asset_add_failed)))
             }
-            if (framePath == null) {
-                _events.send(
-                    MediaCreationEvent.Error(context.getString(R.string.media_creation_page_last_frame_failed))
-                )
-                return@launch
-            }
-            if (!ensureModel { ImageRole.FIRST_FRAME in it.imageRoles }) return@launch
-            addAsset(MediaCreationAsset(framePath, MediaCreationAssetType.IMAGE, ImageRole.FIRST_FRAME))
         }
     }
 
@@ -505,30 +567,64 @@ class MediaCreationVM(
     }
 
     fun retry(record: MediaCreationRecord) {
-        viewModelScope.launch { service.retry(record.id) }
+        viewModelScope.launch {
+            try {
+                service.retry(record.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to retry record", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_retry_failed)))
+            }
+        }
     }
 
     fun cancel(record: MediaCreationRecord) {
-        viewModelScope.launch { service.cancel(record.id) }
+        viewModelScope.launch {
+            try {
+                service.cancel(record.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to cancel record", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_cancel_failed)))
+            }
+        }
     }
 
     /** 让时间线上的一项显示上一个（[offset] 为 -1）或下一个（1）版本。 */
     fun switchVersion(node: MediaCreationNode, offset: Int) {
-        viewModelScope.launch { repository.switchVersion(node.id, offset) }
+        viewModelScope.launch {
+            try {
+                repository.switchVersion(node.id, offset)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to switch version", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_switch_version_failed)))
+            }
+        }
     }
 
     /** 删除一个版本；它是所在项唯一的版本时，这一项也从时间线上消失。 */
     fun delete(record: MediaCreationRecord) {
         viewModelScope.launch {
-            service.deleteRecord(record.id)
-            val nodeRemoved = !repository.hasNode(record.nodeId)
-            // 草稿可能正引用着这条记录的文件，也可能正在修改刚刚消失的那一项
-            val recordDir = repository.relativePath(repository.recordDir(record.sessionId, record.id)) + File.separator
-            updateDraft { draft ->
-                draft.copy(
-                    assets = draft.assets.filterNot { it.path.startsWith(recordDir) },
-                    editingNodeId = draft.editingNodeId.takeUnless { nodeRemoved && it == record.nodeId },
-                )
+            try {
+                service.deleteRecord(record.id)
+                val nodeRemoved = !repository.hasNode(record.nodeId)
+                // 草稿可能正引用着这条记录的文件，也可能正在修改刚刚消失的那一项
+                val recordDir = repository.relativePath(repository.recordDir(record.sessionId, record.id)) + File.separator
+                updateDraft { draft ->
+                    draft.copy(
+                        assets = draft.assets.filterNot { it.path.startsWith(recordDir) },
+                        editingNodeId = draft.editingNodeId.takeUnless { nodeRemoved && it == record.nodeId },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to delete record", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_delete_record_failed)))
             }
         }
     }
@@ -551,8 +647,15 @@ class MediaCreationVM(
     /** 全选会话时间线上所有节点，包括当前分页尚未加载的节点。 */
     fun selectAll() {
         viewModelScope.launch {
-            val all = repository.getSelectedRecordsOfSession(sessionId).map { it.nodeId }.toSet()
-            _selectedNodes.update { selected -> MediaCreationNodeSelection.selectAll(selected, all) }
+            try {
+                val all = repository.getSelectedRecordsOfSession(sessionId).map { it.nodeId }.toSet()
+                _selectedNodes.update { selected -> MediaCreationNodeSelection.selectAll(selected, all) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e(TAG, "Failed to select all nodes", e)
+                _events.send(MediaCreationEvent.Error(e.message ?: context.getString(R.string.media_creation_page_select_all_failed)))
+            }
         }
     }
 

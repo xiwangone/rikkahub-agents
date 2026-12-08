@@ -15,12 +15,14 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
+import me.rerere.rikkahub.data.sync.BackupCorruptException
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
 import me.rerere.rikkahub.data.sync.DatabaseBackup
 import me.rerere.rikkahub.data.sync.LogicalBackup
 import me.rerere.rikkahub.data.sync.LogicalDomains
 import me.rerere.rikkahub.data.sync.LogicalExport
+import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
 import me.rerere.rikkahub.data.sync.MigrationPackage
 import me.rerere.rikkahub.data.sync.PendingDatabaseRestore
 import me.rerere.rikkahub.data.sync.PendingLogicalApply
@@ -183,10 +185,14 @@ class WebDavSync(
 
             AppLog.i(TAG, "restore: Downloaded ${backupFile.length().fileSizeToString()}")
 
-            // 若为加密容器则用记住口令解密；缺口令/口令错 → 保留已下载文件并抛 NeedsPassword
+            // 若为加密容器则用记住口令解密；缺口令/口令错 → 保留已下载文件并抛 NeedsPassword。
+            // 结构损坏（BackupCorruptException）与口令无关：直接失败，不要转成
+            // "需输口令"让用户反复试口令。
             val plainFile =
                 try {
                     backupEncryptionManager.maybeDecrypt(backupFile)
+                } catch (e: BackupCorruptException) {
+                    throw e
                 } catch (e: IllegalStateException) {
                     throw BackupNeedsPasswordException(
                         message = e.message ?: "Backup is encrypted",
@@ -218,6 +224,19 @@ class WebDavSync(
             // 保留 backupFile（调用方输口令后用 restoreWithPassword 复用）；本处不再清理
             throw e
         }
+    }
+
+    /**
+     * 找出最新的迁移导入回滚点（导入后要重启才写回，VM 重建时靠它找回滚点）。
+     * 边车口令文件（`.pwd` 后缀）不是备份包本身，不参与匹配。
+     */
+    fun findLatestMigrationRollback(): File? {
+        val files =
+            context.cacheDir.listFiles { file ->
+                file.isFile && file.name.startsWith(MIGRATION_ROLLBACK_FILE_PREFIX) &&
+                    (file.name.endsWith(".zip") || file.name.endsWith(".zip.enc"))
+            } ?: return null
+        return files.maxByOrNull { it.lastModified() }?.takeIf { it.exists() }
     }
 
     /**
@@ -276,6 +295,9 @@ class WebDavSync(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: BackupCorruptException) {
+            AppLog.w(TAG, "restoreWithPassword: backup file is damaged, keeping it for inspection: ${backupFile.absolutePath}")
+            throw e
         } catch (e: Exception) {
             AppLog.w(TAG, "restoreWithPassword: Keeping downloaded backup file for retry: ${backupFile.absolutePath}")
             throw e
@@ -310,6 +332,9 @@ class WebDavSync(
             val plainFile =
                 try {
                     backupEncryptionManager.maybeDecrypt(file, password = password)
+                } catch (e: BackupCorruptException) {
+                    // 结构损坏与口令无关：直接失败，不要转成"需输口令"。
+                    throw e
                 } catch (e: IllegalStateException) {
                     throw BackupNeedsPasswordException(
                         message = e.message ?: "Backup is encrypted",
@@ -335,13 +360,25 @@ class WebDavSync(
             throw e
         } catch (e: BackupNeedsPasswordException) {
             throw e
+        } catch (e: BackupCorruptException) {
+            // 结构损坏已有 restoreFailureMessage 的友好文案：不要包成普通 Exception，
+            // 否则友好文案不可达，只剩 "Restore failed: ..." + 原始异常消息。
+            throw e
         } catch (e: Exception) {
             AppLog.e(TAG, "restoreFromLocalFile: Failed to restore from local file", e)
             throw Exception("Restore failed: ${e.message}", e)
         }
     }
 
-    suspend fun prepareBackupFile(config: WebDavConfig): PreparedBackup = withContext(Dispatchers.IO) {
+    /**
+     * @param requireEncryption 含明文密钥的包是否要求记住口令加密。回滚点传 false：
+     * 回滚包最终一定加密（记住口令走 maybeEncrypt，否则一次性随机口令），明文中间产物
+     * 加密后立即删除；要求记住口令会让加密关闭的默认态下迁移导入在覆盖前就失败。
+     */
+    suspend fun prepareBackupFile(
+        config: WebDavConfig,
+        requireEncryption: Boolean = true,
+    ): PreparedBackup = withContext(Dispatchers.IO) {
         cleanupStaleBackupTemps(context.cacheDir)
         // 兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         // （3.0.3 发布包在 activeWebDavConfig() 里提前展开且抹掉了 FILES，导致 settings.json 被静默丢弃。）
@@ -358,7 +395,7 @@ class WebDavSync(
         // 选中任一即必须整包加密，否则明文密钥会落进本地文件或云端。
         // 旧配置（只含 DATABASE/FILES）默认带 settings.json，同样必须加密。
         val itemNames = config.items.map { it.name }
-        if (LogicalDomains.anySelected(itemNames) || wantSettings) {
+        if (requireEncryption && (LogicalDomains.anySelected(itemNames) || wantSettings)) {
             requireBackupEncryption()
         }
 

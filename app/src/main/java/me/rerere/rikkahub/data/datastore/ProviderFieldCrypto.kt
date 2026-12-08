@@ -40,6 +40,38 @@ internal fun decodeProvidersFieldEncrypted(raw: String?): List<ProviderSetting> 
     return decodeProvidersTolerant(jsonText).map { it.withDecryptedSecrets() }
 }
 
+/**
+ * 逐条容忍解码提供商列表（仅恢复路径：快照恢复、迁移暂存写回）。
+ *
+ * 与 [decodeProvidersFieldEncrypted] 的整段严格解码不同：单个坏条目只记日志跳过，
+ * 其余好的提供商照常恢复。主设置解码路径绝不能用它——那里的 fail-loud 是有意设计
+ * （坏值失败会阻止下一次写盘用默认值覆盖尚可恢复的密文）。
+ */
+internal fun decodeProvidersLenient(raw: String?): List<ProviderSetting> {
+    if (raw == null) return emptyList()
+    val trimmed = raw.trimStart { it.isWhitespace() || it == '\uFEFF' }
+    if (trimmed.isEmpty()) return emptyList()
+    val jsonText =
+        if (trimmed.startsWith("[")) {
+            trimmed
+        } else {
+            ProviderCredentialCipher.decrypt(trimmed)
+                ?.trimStart { it.isWhitespace() || it == '\uFEFF' }
+                ?.takeIf { it.startsWith("[") }
+                ?: return emptyList()
+        }
+    val array =
+        runCatching { JsonInstant.parseToJsonElement(jsonText) as? JsonArray }.getOrNull()
+            ?: return emptyList()
+    return array.mapNotNull { element ->
+        runCatching {
+            JsonInstant.decodeFromJsonElement<ProviderSetting>(element).withDecryptedSecrets()
+        }.onFailure {
+            AppLog.w(TAG_PROVIDER_CRYPTO, "Skipping undecodable provider entry during restore", it)
+        }.getOrNull()
+    }
+}
+
 internal fun encodeProvidersFieldEncrypted(
     providers: List<ProviderSetting>,
     existingDiskRaw: String? = null,

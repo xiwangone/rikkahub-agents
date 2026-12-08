@@ -346,6 +346,11 @@
   <string name="backup_page_migration_import_confirm">Importing a migration package overwrites chats, settings and credentials. A local backup will be created first. Continue?</string>
   <string name="backup_page_migration_not_package">This file is not a migration package. Choose a file exported as a migration package.</string>
   <string name="backup_page_migration_version_mismatch">Migration package manifest version %1$d is not supported by this app (supported: %2$d–%3$d). Export a new package from a compatible version, or update the app.</string>
+  <string name="backup_page_backup_corrupt">This backup file is damaged and cannot be restored. Try another backup file.</string>
+  <string name="backup_page_migration_rollback">Rollback point</string>
+  <string name="backup_page_migration_rollback_confirm">Restoring the rollback point overwrites chats, settings and credentials with the state from before the migration import. Continue?</string>
+  <string name="backup_page_migration_rollback_delete">Delete rollback point</string>
+  <string name="backup_page_migration_rollback_restored">Rollback restored. Restart the app to apply it.</string>
   <string name="backup_page_local_backup_import">Import from File</string>
   <string name="backup_page_password">Password</string>
   <string name="backup_page_path">Path</string>
@@ -4468,6 +4473,13 @@
   <string name="media_creation_page_saved_files">Saved %1$d files to gallery</string>
   <string name="media_creation_page_saved_files_partial">Saved %1$d files, %2$d failed: %3$s</string>
   <string name="media_creation_page_delete_failed">Failed to delete selected items</string>
+  <string name="media_creation_page_rename_failed">Failed to rename</string>
+  <string name="media_creation_page_retry_failed">Failed to retry</string>
+  <string name="media_creation_page_cancel_failed">Failed to cancel</string>
+  <string name="media_creation_page_switch_version_failed">Failed to switch version</string>
+  <string name="media_creation_page_delete_record_failed">Failed to delete</string>
+  <string name="media_creation_page_load_failed">Failed to load session</string>
+  <string name="media_creation_page_select_all_failed">Failed to select all</string>
   <string name="setting_provider_page_google_interactions_api">Gemini Interactions API (Beta)</string>
   <string name="setting_provider_page_interactions_vertex_location_hint">Vertex AI only supports the global, us and eu locations; other locations use generateContent</string>
   <string name="notification_channel_generation">Reply generation</string>

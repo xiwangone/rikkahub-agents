@@ -112,6 +112,41 @@ class PendingLogicalApplyTest {
     }
 
     @Test
+    fun `damaged provider entry in staged payload applies the intact ones`() {
+        val openAiId = kotlin.uuid.Uuid.parse("55555555-5555-4555-8555-555555555555")
+        val validJson =
+            me.rerere.rikkahub.data.datastore.encodeProvidersFieldEncrypted(
+                listOf(
+                    me.rerere.ai.provider.ProviderSetting.OpenAI(
+                        id = openAiId,
+                        name = "StagedOpenAI",
+                        baseUrl = "https://staged.example.invalid/v1",
+                        apiKey = "synthetic-staged-secret",
+                    ),
+                ),
+            )
+        val array = me.rerere.rikkahub.utils.JsonInstant.parseToJsonElement(validJson) as kotlinx.serialization.json.JsonArray
+        val damagedJson =
+            me.rerere.rikkahub.utils.JsonInstant.encodeToString(
+                kotlinx.serialization.json.JsonArray(array + kotlinx.serialization.json.JsonPrimitive("not-a-provider")),
+            )
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to damagedJson))
+
+        val outcome = perform {
+            PendingLogicalApply.applyPending(
+                context,
+                settingsStore,
+                vaultRepository(),
+                SshHostRepository(db.sshHostDao()),
+                ScheduledJobRepository(db.scheduledJobDao()),
+            )
+        }
+        assertEquals(PendingLogicalApply.Outcome.APPLIED, outcome)
+        assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == openAiId })
+        assertFalse("applied staging must be cleared", File(context.noBackupFilesDir, "pending-logical-apply/payload.enc").exists())
+    }
+
+    @Test
     fun `partial failure keeps only the failed section`() {
         // Providers apply cleanly; ssh_hosts is undecodable and fails every time.
         val entries = mapOf(

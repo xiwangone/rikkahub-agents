@@ -37,6 +37,9 @@ data class MigrationManifest(
     }
 }
 
+/** 迁移导入回滚点文件名前缀（导入前自动做的同机备份）：不是临时文件，[cleanupStaleBackupTemps] 不得清理。 */
+internal const val MIGRATION_ROLLBACK_FILE_PREFIX = "migration_rollback_"
+
 /** 一条凭证的**明文**形态（仅供迁移包内部使用）。 */
 @Serializable
 data class MigrationCredential(
@@ -246,6 +249,8 @@ internal fun cleanupStaleBackupTemps(cacheDir: File, maxAgeMs: Long = STALE_TEMP
     cacheDir.listFiles().orEmpty().forEach { file ->
         if (!file.isFile || file.lastModified() >= cutoff) return@forEach
         val name = file.name
+        // 回滚点不是临时文件：哪怕超过 2 小时也不清理（用户可能隔天才发现导入有问题要回退）。
+        if (name.startsWith(MIGRATION_ROLLBACK_FILE_PREFIX)) return@forEach
         val isBackupTemp =
             name.startsWith("backup_") ||
                 name.startsWith("migration_") ||

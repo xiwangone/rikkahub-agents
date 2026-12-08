@@ -346,6 +346,11 @@
   <string name="backup_page_migration_import_confirm">导入迁移包会覆盖会话、设置与凭证；会先自动做一次本机备份。是否继续？</string>
   <string name="backup_page_migration_not_package">该文件不是迁移包，请选择以迁移包方式导出的文件。</string>
   <string name="backup_page_migration_version_mismatch">迁移包清单版本 %1$d 与本机不兼容（本机支持 %2$d–%3$d）。请用兼容版本重新导出，或升级本应用。</string>
+  <string name="backup_page_backup_corrupt">此备份文件已损坏，无法恢复。请换一个备份文件。</string>
+  <string name="backup_page_migration_rollback">回滚点</string>
+  <string name="backup_page_migration_rollback_confirm">恢复回滚点将用迁移导入前的状态覆盖会话、设置与凭证。是否继续？</string>
+  <string name="backup_page_migration_rollback_delete">删除回滚点</string>
+  <string name="backup_page_migration_rollback_restored">回滚点已恢复。重启应用以生效。</string>
   <string name="backup_page_local_backup_import">备份文件导入</string>
   <string name="backup_page_password">密码</string>
   <string name="backup_page_path">路径</string>
@@ -4468,6 +4473,13 @@
   <string name="media_creation_page_saved_files">已保存 %1$d 个文件到相册</string>
   <string name="media_creation_page_saved_files_partial">已保存 %1$d 个文件，%2$d 个失败：%3$s</string>
   <string name="media_creation_page_delete_failed">无法删除所选项目</string>
+  <string name="media_creation_page_rename_failed">重命名失败</string>
+  <string name="media_creation_page_retry_failed">重试失败</string>
+  <string name="media_creation_page_cancel_failed">取消失败</string>
+  <string name="media_creation_page_switch_version_failed">切换版本失败</string>
+  <string name="media_creation_page_delete_record_failed">删除失败</string>
+  <string name="media_creation_page_load_failed">加载会话失败</string>
+  <string name="media_creation_page_select_all_failed">全选失败</string>
   <string name="setting_provider_page_google_interactions_api">Gemini Interactions API（测试版）</string>
   <string name="setting_provider_page_interactions_vertex_location_hint">Vertex AI 仅支持 global/us/eu 区域，其它区域仍走 generateContent</string>
   <string name="notification_channel_generation">回复生成</string>

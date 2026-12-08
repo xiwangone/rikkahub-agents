@@ -135,10 +135,14 @@ class S3Sync(
 
             AppLog.i(TAG, "restoreFromS3: Downloaded ${backupFile.length().fileSizeToString()}")
 
-            // 若为加密容器则用记住口令解密；缺口令/口令错 → 保留文件并抛 NeedsPassword
+            // 若为加密容器则用记住口令解密；缺口令/口令错 → 保留文件并抛 NeedsPassword。
+            // 结构损坏（BackupCorruptException）与口令无关：直接失败，不要转成
+            // "需输口令"让用户反复试口令。
             val plainFile =
                 try {
                     backupEncryptionManager.maybeDecrypt(backupFile)
+                } catch (e: BackupCorruptException) {
+                    throw e
                 } catch (e: IllegalStateException) {
                     throw BackupNeedsPasswordException(
                         message = e.message ?: "Backup is encrypted",
@@ -207,6 +211,9 @@ class S3Sync(
                 AppLog.i(TAG, "restoreFromS3WithPassword: Cleaned up temporary backup file")
             }
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: BackupCorruptException) {
+            AppLog.w(TAG, "restoreFromS3WithPassword: backup file is damaged, keeping it for inspection: ${backupFile.absolutePath}")
             throw e
         } catch (e: Exception) {
             AppLog.w(TAG, "restoreFromS3WithPassword: Keeping downloaded backup file for retry: ${backupFile.absolutePath}")

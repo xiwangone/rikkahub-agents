@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.vault
 
 import android.content.Context
 import android.util.Base64
+import androidx.annotation.VisibleForTesting
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -68,6 +69,13 @@ class VaultSessionManager(private val context: Context) {
         /** 会话列表 JSON */
         val SESSIONS = stringPreferencesKey("sessions")
 
+        /**
+         * 隔离槽：上一次解析失败的会话列表原始 JSON（写时损坏导致）。
+         * 只保留最近一份，供诊断；正常写入永不碰它，[VaultSessionManager.revoke] 的
+         * 整库清理会连它一起清掉。
+         */
+        val SESSIONS_CORRUPT = stringPreferencesKey("sessions_corrupt")
+
         // ---- 旧单会话字段（兼容迁移）----
         val SECRET = stringPreferencesKey("secret")
         val CREATED_AT = longPreferencesKey("created_at")
@@ -111,7 +119,7 @@ class VaultSessionManager(private val context: Context) {
             id = id, label = label, ttlMs = ttlMs, createdAt = now, lastUsedAt = now,
             allowedNames = allowedNames,
         )
-        updateSessions { current ->
+        updateSessions(recoverFromCorruption = true) { current ->
             (current + record).let { all ->
                 if (all.size > MAX_SESSIONS) all.drop(all.size - MAX_SESSIONS) else all
             }
@@ -266,6 +274,17 @@ class VaultSessionManager(private val context: Context) {
         context.vaultSessionStore.edit { it.clear() }
     }
 
+    /** 仅供单测：直接覆盖会话列表原始 JSON（模拟写时损坏）。 */
+    @VisibleForTesting
+    internal suspend fun overwriteSessionsRawForTest(raw: String) {
+        context.vaultSessionStore.edit { it[Keys.SESSIONS] = raw }
+    }
+
+    /** 仅供单测：读出会话列表原始值与隔离槽值（会话列表，隔离的损坏原始值）。 */
+    @VisibleForTesting
+    internal suspend fun readSessionsStoreForTest(): Pair<String?, String?> =
+        context.vaultSessionStore.data.first().let { it[Keys.SESSIONS] to it[Keys.SESSIONS_CORRUPT] }
+
     // ---------- 内部 ----------
 
     private suspend fun ensureMasterSecret(): String {
@@ -304,13 +323,29 @@ class VaultSessionManager(private val context: Context) {
     private fun VaultSessionRecord.isValidAt(now: Long): Boolean =
         ttlMs == Long.MAX_VALUE || now < createdAt + ttlMs
 
-    private suspend fun updateSessions(transform: (List<VaultSessionRecord>) -> List<VaultSessionRecord>) {
+    private suspend fun updateSessions(
+        recoverFromCorruption: Boolean = false,
+        transform: (List<VaultSessionRecord>) -> List<VaultSessionRecord>,
+    ) {
         context.vaultSessionStore.edit { prefs ->
-            val current = prefs[Keys.SESSIONS]?.let {
-                runCatching { json.decodeFromString<List<VaultSessionRecord>>(it) }.getOrDefault(emptyList())
-            } ?: emptyList()
-            val updated = transform(current)
-            prefs[Keys.SESSIONS] = json.encodeToString(updated)
+            val raw = prefs[Keys.SESSIONS]
+            val current = raw?.let { text ->
+                runCatching { json.decodeFromString<List<VaultSessionRecord>>(text) }.getOrNull()
+            }
+            if (raw != null && current == null) {
+                // Stored sessions JSON is corrupt: never silently derive-and-overwrite
+                // it with a list built from an empty fallback — that would wipe the
+                // only remaining copy of the sessions. Quarantine the raw bytes for
+                // diagnosis and leave SESSIONS untouched, unless the caller explicitly
+                // recovers: issuing a new session is the only path that must proceed
+                // (the old sessions are unverifiable anyway, and the user needs a
+                // working session to re-authorize).
+                AppLog.e("VaultSession", "Sessions record is corrupt; raw value quarantined")
+                prefs[Keys.SESSIONS_CORRUPT] = raw
+                if (!recoverFromCorruption) return@edit
+            }
+            val list = current ?: emptyList()
+            prefs[Keys.SESSIONS] = json.encodeToString(transform(list))
         }
     }
 

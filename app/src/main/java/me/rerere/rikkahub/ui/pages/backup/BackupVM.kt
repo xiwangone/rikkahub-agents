@@ -16,6 +16,8 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.sync.BackupCorruptException
+import me.rerere.rikkahub.data.sync.BackupCrypto
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupMissingPassphraseException
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
@@ -26,6 +28,7 @@ import me.rerere.rikkahub.data.sync.S3BackupFileList
 import me.rerere.rikkahub.data.sync.S3BackupItem
 import me.rerere.rikkahub.data.sync.MigrationImportResult
 import me.rerere.rikkahub.data.sync.MigrationImporter
+import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
 import me.rerere.rikkahub.data.sync.MigrationExportResult
 import me.rerere.rikkahub.data.sync.MigrationExporter
 import me.rerere.rikkahub.data.sync.S3Sync
@@ -35,8 +38,13 @@ import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.utils.UiState
 import java.io.File
+import java.security.SecureRandom
+import java.util.Base64
 
 private const val TAG = "BackupVM"
+
+/** 回滚点口令边车文件后缀：Keystore 包裹的一次性口令，解密回滚点用，与回滚包同删。 */
+private const val ROLLBACK_PASSWORD_SUFFIX = ".pwd"
 
 // 依赖注入的扁平参数：比自造 holder 更直白（Koin 按类型解析），故豁免参数个数门限。
 @Suppress("LongParameterList")
@@ -74,6 +82,10 @@ class BackupVM(
     init {
         loadBackupFileItems()
         loadS3BackupFileItems()
+        // 迁移导入后要重启才写回，回滚点必须跨重启可找回：VM 重建时从缓存目录找回最新的回滚点。
+        viewModelScope.launch(Dispatchers.IO) {
+            lastMigrationRollback.value = webDavSync.findLatestMigrationRollback()
+        }
     }
 
     fun updateSettings(transform: (Settings) -> Settings) {
@@ -231,6 +243,8 @@ class BackupVM(
                 onState,
                 when {
                     r.isSuccess -> BackupRunState.Success
+                    // 包结构损坏与口令无关：直接失败，不要弹口令框让用户反复试口令。
+                    ex is BackupCorruptException -> BackupRunState.Failed(ex)
                     // 口令错误（GCM 校验失败）→ 保持弹框提示重输
                     ex is IllegalArgumentException -> BackupRunState.NeedsPassword(encFile)
                     ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
@@ -305,24 +319,97 @@ class BackupVM(
             file = file,
             password = password,
             createRollbackPoint = {
-                lastMigrationRollback.value?.let { old -> if (old.exists()) old.delete() }
+                lastMigrationRollback.value?.let { deleteRollbackFiles(it) }
                 lastMigrationRollback.value = exportRollbackPoint()
             },
         )
     }
 
     /**
-     * 导入前的回滚点。未开启备份加密时**排除 SETTINGS**（含 provider apiKey），
-     * 否则本地明文包会落盘；此时回滚点只含数据库与头像。
+     * 导入前的回滚点：始终含用户勾选的全部备份项（含设置/提供商/凭证库/SSH 主机），
+     * 而不是未加密时只留数据库与头像——回滚点缺了设置就不是回滚。
+     *
+     * 明文密钥绝不能落盘：无可用记住口令时，用一次性随机口令加密回滚包，口令经
+     * Keystore 包裹后存在边车文件里（与回滚包同删）；有记住口令时沿用它加密，无边车文件。
      */
     private suspend fun exportRollbackPoint(): File {
-        val items =
+        val prepared =
+            webDavSync.prepareBackupFile(
+                settings.value.activeWebDavConfig().copy(items = localBackupItems.value),
+                // 回滚包最终一定加密（见 prepareBackupFile 的 requireEncryption 说明），
+                // 这里不能先要求记住口令，否则加密关闭的默认态下迁移导入直接失败。
+                requireEncryption = false,
+            )
+        val plainFile = prepared.file
+        var ephemeralPassword: String? = null
+        val encryptedFile =
             if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                localBackupItems.value
+                val encFile = backupEncryptionManager.maybeEncrypt(plainFile)
+                if (encFile != plainFile && plainFile.exists()) plainFile.delete()
+                encFile
             } else {
-                listOf(WebDavConfig.BackupItem.DATABASE, WebDavConfig.BackupItem.AVATARS)
+                val password = generateRollbackPassword()
+                val encFile = File(plainFile.parentFile, plainFile.name + ".enc")
+                BackupCrypto.encryptFile(plainFile, encFile, password)
+                if (plainFile.exists()) plainFile.delete()
+                ephemeralPassword = password
+                encFile
             }
-        return exportToFile(items).file
+        val rollbackFile = renameToRollbackPoint(encryptedFile)
+        ephemeralPassword?.let { writeRollbackPasswordSidecar(rollbackFile, it) }
+        recordBackupTime()
+        return rollbackFile
+    }
+
+    /** 恢复最近一次迁移导入前的回滚点；成功后消费掉（删文件与边车）。 */
+    suspend fun restoreMigrationRollback() {
+        val file = lastMigrationRollback.value
+            ?: throw IllegalStateException("No migration rollback point")
+        if (!file.exists()) throw IllegalStateException("Migration rollback point is gone: ${file.name}")
+        val password = readRollbackPassword(file)
+        restoreFromLocalFile(file, password = password)
+        deleteRollbackFiles(file)
+        lastMigrationRollback.value = null
+    }
+
+    /** 删掉回滚点（文件与口令边车），不再提供回退。 */
+    fun deleteMigrationRollback() {
+        viewModelScope.launch(Dispatchers.IO) {
+            lastMigrationRollback.value?.let { deleteRollbackFiles(it) }
+            lastMigrationRollback.value = null
+        }
+    }
+
+    private fun generateRollbackPassword(): String {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    private fun writeRollbackPasswordSidecar(encFile: File, password: String) {
+        File(encFile.path + ROLLBACK_PASSWORD_SUFFIX).writeText(BackupPasswordCipher.encrypt(password))
+    }
+
+    private fun readRollbackPassword(file: File): String? {
+        val sidecar = File(file.path + ROLLBACK_PASSWORD_SUFFIX)
+        if (!sidecar.isFile) return null
+        val wrapped = runCatching { sidecar.readText() }.getOrNull()?.trim().orEmpty()
+        if (wrapped.isBlank()) return null
+        return BackupPasswordCipher.decrypt(wrapped)
+            ?: throw IllegalStateException("Cannot unlock the migration rollback point (device key unavailable)")
+    }
+
+    private fun deleteRollbackFiles(file: File) {
+        if (file.exists()) file.delete()
+        File(file.path + ROLLBACK_PASSWORD_SUFFIX).takeIf { it.exists() }?.delete()
+    }
+
+    private fun renameToRollbackPoint(file: File): File {
+        val suffix = if (file.name.endsWith(".enc")) ".enc" else ""
+        val base = file.name.removeSuffix(".enc").removeSuffix(".zip").removePrefix("backup_")
+        val target = File(file.parentFile, "$MIGRATION_ROLLBACK_FILE_PREFIX$base.zip$suffix")
+        if (file.renameTo(target)) return target
+        AppLog.w(TAG, "rename rollback point failed, keeping ${file.name}")
+        return file
     }
 
     /** 导出迁移包并上传云端（WebDAV）。返回结果供 UI 提示凭证数；本地临时包上传后清理。 */
@@ -561,6 +648,7 @@ class BackupVM(
                 onState,
                 when {
                     r.isSuccess -> BackupRunState.Success
+                    ex is BackupCorruptException -> BackupRunState.Failed(ex)
                     ex is IllegalArgumentException -> BackupRunState.NeedsPassword(encFile)
                     ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
                     else -> BackupRunState.Failed(ex)

@@ -19,10 +19,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -226,6 +229,61 @@ class ProviderBackupRestoreTest {
         assertCustomProvidersRestored(store.settingsFlow.value.providers)
         val storedRaw = perform { dataStore.data.first()[SettingsStore.PROVIDERS] }.getOrThrow()
         assertTrue("restored providers key must be persisted after corruption", storedRaw != null)
+    }
+
+    @Test
+    fun `damaged snapshot entry restores the intact providers instead of dropping everything`() {
+        val context: Application = RuntimeEnvironment.getApplication()
+        val backupJson = encodeProvidersFieldEncrypted(customProviders)
+        // One entry is damaged (not a provider object at all); the other is intact.
+        val array = JsonInstant.parseToJsonElement(backupJson) as JsonArray
+        val damagedJson =
+            JsonInstant.encodeToString(
+                JsonArray(array.dropLast(1) + JsonPrimitive("not-a-provider")),
+            )
+        assertTrue(ProviderBackupStore.writeBackup(context, damagedJson))
+
+        val restored = ProviderBackupStore.readBackupProviders(context)
+        assertEquals(
+            "only the intact provider must be restored",
+            setOf(openAiId),
+            restored.map { it.id }.toSet(),
+        )
+        // Only the intact entry survives, so check it in full instead of the
+        // two-provider helper: name, endpoint, decrypted key, header and model.
+        val restoredOpenAi = restored.single() as ProviderSetting.OpenAI
+        assertEquals("BackupOpenAIGateway", restoredOpenAi.name)
+        assertEquals("https://backup-gateway.example.invalid/v1", restoredOpenAi.baseUrl)
+        assertEquals(openAiSecret, restoredOpenAi.apiKey)
+        assertEquals(headerSecret, restoredOpenAi.customHeaders.single().value)
+        assertEquals("gpt-4.1-backup", restoredOpenAi.models.single().modelId)
+    }
+
+    @Test
+    fun `missing settings file restores intact providers from damaged snapshot on startup`() {
+        val context: Application = RuntimeEnvironment.getApplication()
+        val backupJson = encodeProvidersFieldEncrypted(customProviders)
+        val array = JsonInstant.parseToJsonElement(backupJson) as JsonArray
+        val damagedJson =
+            JsonInstant.encodeToString(
+                JsonArray(array.dropLast(1) + JsonPrimitive("not-a-provider")),
+            )
+        assertTrue(ProviderBackupStore.writeBackup(context, damagedJson))
+        // No settings file at all: simulates a lost settings file.
+        settingsFile = File(context.filesDir, "datastore/provider_damaged_restore_test_${System.nanoTime()}.preferences_pb")
+        assertFalse(settingsFile.exists())
+        dataStore = newDataStore()
+        val store = openStore()
+        assertTrue(perform { store.awaitInitialized() }.isSuccess)
+
+        val providers = store.settingsFlow.value.providers
+        assertTrue(providers.any { it.id == openAiId })
+        assertFalse("the damaged entry must not come back", providers.any { it.id == claudeId })
+        // The restored key persisted back must decode cleanly (no damaged entry left).
+        val storedRaw = perform { dataStore.data.first()[SettingsStore.PROVIDERS] }.getOrThrow()
+        assertTrue("restored providers key must be persisted", storedRaw != null)
+        val storedProviders = decodeProvidersFieldEncrypted(storedRaw)
+        assertEquals(setOf(openAiId), storedProviders.map { it.id }.toSet())
     }
 
     @Test

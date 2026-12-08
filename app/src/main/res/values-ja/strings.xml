@@ -4372,6 +4372,13 @@
   <string name="media_creation_page_saved_files">%1$d件のファイルをギャラリーに保存しました</string>
   <string name="media_creation_page_saved_files_partial">ファイルを %1$d 件保存しました。%2$d 件失敗: %3$s</string>
   <string name="media_creation_page_delete_failed">選択した項目を削除できませんでした</string>
+  <string name="media_creation_page_rename_failed">名前の変更に失敗しました</string>
+  <string name="media_creation_page_retry_failed">再試行に失敗しました</string>
+  <string name="media_creation_page_cancel_failed">キャンセルに失敗しました</string>
+  <string name="media_creation_page_switch_version_failed">バージョンの切り替えに失敗しました</string>
+  <string name="media_creation_page_delete_record_failed">削除に失敗しました</string>
+  <string name="media_creation_page_load_failed">セッションの読み込みに失敗しました</string>
+  <string name="media_creation_page_select_all_failed">すべて選択に失敗しました</string>
   <string name="setting_provider_page_google_interactions_api">Gemini Interactions API（ベータ版）</string>
   <string name="setting_provider_page_interactions_vertex_location_hint">Vertex AI は global/us/eu ロケーションのみ対応。その他のロケーションでは generateContent を使用します</string>
   <string name="notification_channel_generation">返信生成</string>
@@ -4631,6 +4638,11 @@
   <string name="backup_page_item_media_creation_desc">メディアツールで作成した画像・音声・動画（files/media_creation/）</string>
   <string name="backup_page_migration_not_package">このファイルは移行パッケージではありません。移行パッケージとしてエクスポートしたファイルを選択してください。</string>
   <string name="backup_page_migration_version_mismatch">移行パッケージのマニフェストバージョン %1$d はこのアプリでサポートされていません（対応：%2$d–%3$d）。互換性のあるバージョンで再エクスポートするか、アプリを更新してください。</string>
+  <string name="backup_page_backup_corrupt">このバックアップファイルは破損しているため復元できません。別のバックアップファイルをお試しください。</string>
+  <string name="backup_page_migration_rollback">ロールバックポイント</string>
+  <string name="backup_page_migration_rollback_confirm">ロールバックポイントを復元すると、移行パッケージ読み込み前の状態で会話・設定・資格情報が上書きされます。続行しますか？</string>
+  <string name="backup_page_migration_rollback_delete">ロールバックポイントを削除</string>
+  <string name="backup_page_migration_rollback_restored">ロールバックポイントを復元しました。適用するにはアプリを再起動してください。</string>
   <string name="backup_page_s3_list_truncated">最新の1000件のバックアップのみ表示しています</string>
   <string name="chat_delete_conversation_confirm">会話「%1$s」を削除しますか？この操作は取り消せません。</string>
   <string name="chat_message_delete_confirm">このメッセージを削除しますか？この操作は取り消せません。</string>

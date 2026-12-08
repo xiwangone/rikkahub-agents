@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,10 +39,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.File01
 import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.WebDavConfig
+import me.rerere.rikkahub.data.sync.BackupCorruptException
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
 import me.rerere.rikkahub.data.sync.MigrationManifestVersionException
 import me.rerere.rikkahub.data.sync.NotMigrationPackageException
@@ -80,8 +84,10 @@ fun ImportExportTab(
     // LocalContextGetResourceValueCall 判为「配置变化后可能返回过期值」（本项目其余页面同此写法）。
     val resources = LocalResources.current
     val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
+    val lastRollback by vm.lastMigrationRollback.collectAsStateWithLifecycle()
     var isUploading by remember { mutableStateOf(false) }
     var showCloudConfirm by remember { mutableStateOf<WebDavBackupItem?>(null) }
+    var showRollbackConfirm by remember { mutableStateOf(false) }
     val migrationCloudItems by vm.migrationCloudItems.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadMigrationCloudItems() }
     var isExporting by remember { mutableStateOf(false) }
@@ -452,6 +458,34 @@ fun ImportExportTab(
                         }
                     },
                 )
+                // 最近一次迁移导入前的回滚点（导入后重启也能找回）：点进确认后恢复，
+                // 右侧删除仅删回滚点本身。没有回滚点时不显示。
+                lastRollback?.let { rollbackFile ->
+                    item(
+                        onClick = if (!isRestoring) {
+                            { showRollbackConfirm = true }
+                        } else null,
+                        headlineContent = { Text(stringResource(R.string.backup_page_migration_rollback)) },
+                        supportingContent = {
+                            Text("${rollbackFile.name} · ${rollbackFile.length().fileSizeToString()}")
+                        },
+                        leadingContent = {
+                            if (isRestoring) {
+                                CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+                            } else {
+                                Icon(HugeIcons.Refresh01, null)
+                            }
+                        },
+                        trailingContent = {
+                            IconButton(onClick = { vm.deleteMigrationRollback() }) {
+                                Icon(
+                                    HugeIcons.Delete01,
+                                    contentDescription = stringResource(R.string.backup_page_migration_rollback_delete),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
 
@@ -642,6 +676,46 @@ fun ImportExportTab(
         )
     }
 
+    // 恢复回滚点：用迁移导入前的状态覆盖回来，成功后提示重启。
+    if (showRollbackConfirm && lastRollback != null) {
+        AlertDialog(
+            onDismissRequest = { showRollbackConfirm = false },
+            title = { Text(stringResource(R.string.backup_page_migration_rollback)) },
+            text = { Text(stringResource(R.string.backup_page_migration_rollback_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRollbackConfirm = false
+                    isRestoring = true
+                    scope.launch {
+                        runCatching { vm.restoreMigrationRollback() }
+                            .onSuccess {
+                                toaster.show(
+                                    resources.getString(R.string.backup_page_migration_rollback_restored),
+                                    type = ToastType.Success,
+                                )
+                                onShowRestartDialog()
+                            }
+                            .onFailure { e ->
+                                if (e is CancellationException) throw e
+                                toaster.show(
+                                    resources.getString(R.string.backup_page_restore_failed, restoreFailureMessage(resources, e)),
+                                    type = ToastType.Error,
+                                )
+                            }
+                        isRestoring = false
+                    }
+                }) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRollbackConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
     // 换机/新设备未记住口令或口令不一致时，弹出输口令对话框完成导入
     pendingPasswordReq?.let { req ->
         PasswordPromptDialog(
@@ -715,7 +789,11 @@ fun ImportExportTab(
                         onShowRestartDialog()
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
-                        if (e is BackupNeedsPasswordException || e is IllegalArgumentException) {
+                        // 结构损坏不是口令错：不要再报"口令错误"让用户反复试口令，
+                        // 走下面的失败提示（restoreFailureMessage 会说明文件已损坏）。
+                        if (e is BackupNeedsPasswordException ||
+                            (e is IllegalArgumentException && e !is BackupCorruptException)
+                        ) {
                             pendingPasswordError =
                                 resources.getString(R.string.backup_page_encryption_wrong_password)
                         } else {
@@ -743,6 +821,7 @@ fun ImportExportTab(
  */
 private fun restoreFailureMessage(resources: Resources, e: Throwable): String =
     when (e) {
+        is BackupCorruptException -> resources.getString(R.string.backup_page_backup_corrupt)
         is MigrationManifestVersionException -> resources.getString(
             R.string.backup_page_migration_version_mismatch,
             e.packageVersion,

@@ -5,12 +5,39 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * 迁移包结构：①清单能往返；②**拒绝**不合法的包（非法 JSON / 版本过高 / 加密方式不符），
  * 否则会把用户引到「导入后数据全没」的路上；③能区分迁移包与常规备份包。
  */
 class MigrationPackageTest {
+
+    @Test
+    fun `stale temp cleanup never deletes a migration rollback point`() {
+        val dir = java.nio.file.Files.createTempDirectory("rollback_cleanup_test").toFile()
+        try {
+            val oldMs = System.currentTimeMillis() - 3L * 60 * 60 * 1000
+            val rollback = File(dir, "migration_rollback_20261207_120000_000.zip.enc").apply {
+                writeText("rollback")
+                setLastModified(oldMs)
+            }
+            val rollbackSidecar = File(dir, "migration_rollback_20261207_120000_000.zip.enc.pwd").apply {
+                writeText("wrapped-password")
+                setLastModified(oldMs)
+            }
+            val staleTemp = File(dir, "temp_migration_123.zip").apply {
+                writeText("temp")
+                setLastModified(oldMs)
+            }
+            cleanupStaleBackupTemps(dir)
+            assertTrue("rollback point must survive stale cleanup", rollback.exists())
+            assertTrue("rollback password sidecar must survive stale cleanup", rollbackSidecar.exists())
+            assertFalse("stale temp migration file must be cleaned", staleTemp.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     @Test
     fun `manifest round-trips with items`() {

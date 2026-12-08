@@ -4376,6 +4376,13 @@
   <string name="media_creation_page_saved_files">Сохранено %1$d файлов в галерею</string>
   <string name="media_creation_page_saved_files_partial">Сохранено %1$d файлов, %2$d не удалось: %3$s</string>
   <string name="media_creation_page_delete_failed">Не удалось удалить выбранные элементы</string>
+  <string name="media_creation_page_rename_failed">Не удалось переименовать</string>
+  <string name="media_creation_page_retry_failed">Не удалось повторить попытку</string>
+  <string name="media_creation_page_cancel_failed">Не удалось отменить</string>
+  <string name="media_creation_page_switch_version_failed">Не удалось переключить версию</string>
+  <string name="media_creation_page_delete_record_failed">Не удалось удалить</string>
+  <string name="media_creation_page_load_failed">Не удалось загрузить сеанс</string>
+  <string name="media_creation_page_select_all_failed">Не удалось выбрать всё</string>
   <string name="setting_provider_page_google_interactions_api">Gemini Interactions API (бета)</string>
   <string name="setting_provider_page_interactions_vertex_location_hint">Vertex AI поддерживает только расположения global, us и eu; остальные используют generateContent</string>
   <string name="notification_channel_generation">Генерация ответа</string>
@@ -4635,6 +4642,11 @@
   <string name="backup_page_item_media_creation_desc">Изображения, аудио и видео, созданные медиаинструментами (files/media_creation/)</string>
   <string name="backup_page_migration_not_package">Это не пакет миграции. Выберите файл, экспортированный как пакет миграции.</string>
   <string name="backup_page_migration_version_mismatch">Версия манифеста пакета миграции %1$d не поддерживается приложением (поддерживаются: %2$d–%3$d). Экспортируйте новый пакет из совместимой версии или обновите приложение.</string>
+  <string name="backup_page_backup_corrupt">Этот файл резервной копии повреждён и не может быть восстановлен. Попробуйте другой файл.</string>
+  <string name="backup_page_migration_rollback">Точка отката</string>
+  <string name="backup_page_migration_rollback_confirm">Восстановление точки отката перезапишет чаты, настройки и учётные данные состоянием до импорта пакета переноса. Продолжить?</string>
+  <string name="backup_page_migration_rollback_delete">Удалить точку отката</string>
+  <string name="backup_page_migration_rollback_restored">Точка отката восстановлена. Перезапустите приложение, чтобы применить её.</string>
   <string name="backup_page_s3_list_truncated">Показаны только последние 1000 резервных копий</string>
   <string name="chat_delete_conversation_confirm">Удалить диалог «%1$s»? Это действие нельзя отменить.</string>
   <string name="chat_message_delete_confirm">Удалить это сообщение? Это действие нельзя отменить.</string>

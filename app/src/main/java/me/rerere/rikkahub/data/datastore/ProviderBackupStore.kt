@@ -61,9 +61,8 @@ internal object ProviderBackupStore {
     /** Decode the snapshot into providers; empty when absent, unreadable, or undecodable. */
     fun readBackupProviders(context: Context): List<ProviderSetting> {
         val json = readBackupJson(context) ?: return emptyList()
-        return runCatching { decodeProvidersFieldEncrypted(json) }
-            .onFailure { AppLog.w(TAG, "Provider backup decode failed", it) }
-            .getOrDefault(emptyList())
+        // 逐条容忍：一个坏条目不该连累其余好的提供商一起丢（快照就是丢了设置之后的防线）。
+        return decodeProvidersLenient(json)
     }
 }
 
@@ -96,16 +95,16 @@ internal suspend fun restoreProvidersFromBackup(
     val preferences = runCatching { dataStore.data.first() }.getOrNull() ?: return
     if (preferences[SettingsStore.PROVIDERS] != null) return
     val backupJson = ProviderBackupStore.readBackupJson(context) ?: return
-    val backupProviders = runCatching { decodeProvidersFieldEncrypted(backupJson) }
-        .onFailure { AppLog.w(TAG, "Provider backup snapshot undecodable; skipping restore", it) }
-        .getOrNull()
-        .orEmpty()
+    // 逐条容忍：一个坏条目不该连累其余好的提供商一起丢。
+    val backupProviders = decodeProvidersLenient(backupJson)
     if (backupProviders.isEmpty()) return
     runCatching {
         dataStore.edit { prefs ->
             // Only fill the gap: another writer may have stored providers meanwhile.
             if (prefs[SettingsStore.PROVIDERS] == null) {
-                prefs[SettingsStore.PROVIDERS] = backupJson
+                // 写回干净的重编码（只含解得出的提供商），不要把含坏条目的原始快照
+                // 原样写回主设置——主路径是严格解码，坏条目会让下一次初始化直接失败。
+                prefs[SettingsStore.PROVIDERS] = encodeProvidersFieldEncrypted(backupProviders)
             }
         }
     }.onFailure { AppLog.w(TAG, "Provider restore from backup failed", it) }

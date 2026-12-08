@@ -4372,6 +4372,13 @@
   <string name="media_creation_page_saved_files">갤러리에 파일 %1$d개를 저장했습니다</string>
   <string name="media_creation_page_saved_files_partial">파일 %1$d개 저장됨, %2$d개 실패: %3$s</string>
   <string name="media_creation_page_delete_failed">선택한 항목을 삭제하지 못했습니다</string>
+  <string name="media_creation_page_rename_failed">이름 변경 실패</string>
+  <string name="media_creation_page_retry_failed">다시 시도 실패</string>
+  <string name="media_creation_page_cancel_failed">취소 실패</string>
+  <string name="media_creation_page_switch_version_failed">버전 전환 실패</string>
+  <string name="media_creation_page_delete_record_failed">삭제 실패</string>
+  <string name="media_creation_page_load_failed">세션 불러오기 실패</string>
+  <string name="media_creation_page_select_all_failed">전체 선택 실패</string>
   <string name="setting_provider_page_google_interactions_api">Gemini Interactions API(베타)</string>
   <string name="setting_provider_page_interactions_vertex_location_hint">Vertex AI는 global/us/eu 위치만 지원하며, 다른 위치는 generateContent를 사용합니다</string>
   <string name="notification_channel_generation">답변 생성</string>
@@ -4631,6 +4638,11 @@
   <string name="backup_page_item_media_creation_desc">미디어 도구로 만든 이미지, 오디오 및 동영상(files/media_creation/)</string>
   <string name="backup_page_migration_not_package">이 파일은 마이그레이션 패키지가 아닙니다. 마이그레이션 패키지로 내보낸 파일을 선택하세요.</string>
   <string name="backup_page_migration_version_mismatch">마이그레이션 패키지 매니페스트 버전 %1$d은(는) 이 앱에서 지원하지 않습니다(지원: %2$d–%3$d). 호환되는 버전으로 다시 내보내거나 앱을 업데이트하세요.</string>
+  <string name="backup_page_backup_corrupt">이 백업 파일은 손상되어 복원할 수 없습니다. 다른 백업 파일을 사용해 보세요.</string>
+  <string name="backup_page_migration_rollback">롤백 지점</string>
+  <string name="backup_page_migration_rollback_confirm">롤백 지점을 복원하면 마이그레이션 가져오기 이전 상태로 대화·설정·자격 증명이 덮어써집니다. 계속할까요?</string>
+  <string name="backup_page_migration_rollback_delete">롤백 지점 삭제</string>
+  <string name="backup_page_migration_rollback_restored">롤백 지점이 복원되었습니다. 적용하려면 앱을 다시 시작하세요.</string>
   <string name="backup_page_s3_list_truncated">최근 백업 1000개만 표시됩니다</string>
   <string name="chat_delete_conversation_confirm">대화 \"%1$s\"을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</string>
   <string name="chat_message_delete_confirm">이 메시지를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</string>

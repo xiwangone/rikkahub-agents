@@ -4379,6 +4379,13 @@
   <string name="media_creation_page_saved_files">تم حفظ %1$d من الملفات في المعرض</string>
   <string name="media_creation_page_saved_files_partial">تم حفظ %1$d من الملفات، وفشل %2$d: %3$s</string>
   <string name="media_creation_page_delete_failed">تعذر حذف العناصر المحددة</string>
+  <string name="media_creation_page_rename_failed">تعذّرت إعادة التسمية</string>
+  <string name="media_creation_page_retry_failed">تعذّرت إعادة المحاولة</string>
+  <string name="media_creation_page_cancel_failed">تعذّر الإلغاء</string>
+  <string name="media_creation_page_switch_version_failed">تعذّر تبديل الإصدار</string>
+  <string name="media_creation_page_delete_record_failed">تعذّر الحذف</string>
+  <string name="media_creation_page_load_failed">تعذّر تحميل الجلسة</string>
+  <string name="media_creation_page_select_all_failed">تعذّر تحديد الكل</string>
   <string name="setting_provider_page_google_interactions_api">Gemini Interactions API (تجريبي)</string>
   <string name="setting_provider_page_interactions_vertex_location_hint">يدعم Vertex AI مناطق global وus وeu فقط؛ والمناطق الأخرى تستخدم generateContent</string>
   <string name="notification_channel_generation">إنشاء الرد</string>
@@ -4638,6 +4645,11 @@
   <string name="backup_page_item_media_creation_desc">الصور والصوت والفيديو التي أنشأتها أدوات الوسائط (files/media_creation/)</string>
   <string name="backup_page_migration_not_package">هذا الملف ليس حزمة ترحيل. اختر ملفًا تم تصديره كحزمة ترحيل.</string>
   <string name="backup_page_migration_version_mismatch">إصدار بيان حزمة الترحيل %1$d غير مدعوم من هذا التطبيق (المدعوم: %2$d–%3$d). صدّر حزمة جديدة من إصدار متوافق، أو حدّث التطبيق.</string>
+  <string name="backup_page_backup_corrupt">ملف النسخ الاحتياطي هذا تالف ولا يمكن استعادته. جرّب ملف نسخ احتياطي آخر.</string>
+  <string name="backup_page_migration_rollback">نقطة التراجع</string>
+  <string name="backup_page_migration_rollback_confirm">ستؤدي استعادة نقطة التراجع إلى استبدال المحادثات والإعدادات وبيانات الاعتماد بالحالة التي كانت قبل استيراد حزمة النقل. هل تريد المتابعة؟</string>
+  <string name="backup_page_migration_rollback_delete">حذف نقطة التراجع</string>
+  <string name="backup_page_migration_rollback_restored">تمت استعادة نقطة التراجع. أعد تشغيل التطبيق لتطبيقها.</string>
   <string name="backup_page_s3_list_truncated">يتم عرض أحدث 1000 نسخة احتياطية فقط</string>
   <string name="chat_delete_conversation_confirm">هل تريد حذف المحادثة \"%1$s\"؟ لا يمكن التراجع عن هذا الإجراء.</string>
   <string name="chat_message_delete_confirm">هل تريد حذف هذه الرسالة؟ لا يمكن التراجع عن هذا الإجراء.</string>

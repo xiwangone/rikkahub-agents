@@ -72,6 +72,9 @@ class MigrationImporter(
         val plainZip =
             try {
                 backupEncryptionManager.maybeDecrypt(file, password = password)
+            } catch (e: BackupCorruptException) {
+                // 结构损坏与口令无关：直接失败，不要转成"需输口令"。
+                throw e
             } catch (e: IllegalStateException) {
                 throw BackupNeedsPasswordException(
                     message = e.message ?: "Backup is encrypted",

@@ -66,7 +66,14 @@ class BackupEncryptionManager(
      */
     fun maybeDecrypt(backupFile: File, password: String? = null): File {
         AppLog.i("BackupEnc", "maybeDecrypt: ${backupFile.name}")
-        if (!BackupCrypto.isEncrypted(backupFile)) return backupFile
+        if (!BackupCrypto.isEncrypted(backupFile)) {
+            // 既非加密容器又非 zip：不是备份文件。没有这道门禁，restoreFromBackupFile
+            // 会把 0 条目当成功，坏魔数文件静默假成功。
+            if (!BackupCrypto.isZipArchive(backupFile)) {
+                throw BackupCorruptException("Not a backup file: neither an encrypted backup nor a zip archive")
+            }
+            return backupFile
+        }
         val pwd = password ?: rememberedPassword
             ?: throw IllegalStateException("The backup file is encrypted; a passphrase is required to restore it.")
         val plainFile = File(backupFile.parentFile, backupFile.name.removeSuffix(".enc") + ".plain")

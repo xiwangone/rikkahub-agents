@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.vault
 
+import android.database.sqlite.SQLiteException
 import me.rerere.rikkahub.data.crypto.KeystoreHmacKey
 import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
 import me.rerere.rikkahub.data.db.dao.VaultAuditLogDao
@@ -377,7 +378,21 @@ class CredentialVaultRepository(
         }
         logAccess(name, "repository", if (existing != null) "save_update" else "save_create")
         // provider 可能以 `$$名字` 引用本条目：值变化要反映到解析缓存（增量，避免整库解密）
-        runCatching { VaultProviderKeyRefs.updateOne(this, name) }
+        // 缓存同步失败不能让 DB 写入变失败，但也不能留着旧值继续被解析：
+        // 丢弃该条目缓存（fail-closed），下次刷新时再补回。
+        // 同步只做一次 Room 读（getByName），现实失败是 SQLiteException（锁定/IO/损坏）
+        // 与 IllegalStateException（连接池已关闭）；解密与元数据解析均为容错路径，不抛异常。
+        try {
+            VaultProviderKeyRefs.updateOne(this, name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SQLiteException) {
+            AppLog.e("VaultCache", "Key-ref cache sync failed after save; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+        } catch (e: IllegalStateException) {
+            AppLog.e("VaultCache", "Key-ref cache sync failed after save; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+        }
     }
 
     /** Insert-only write for a rename target: an unexpected name collision must not overwrite data. */
@@ -421,7 +436,21 @@ class CredentialVaultRepository(
         )
         // Audit/provider cache failures must not turn a successful insert into an ambiguous rename result.
         runCatching { logAccess(name, "repository", "save_create") }
-        runCatching { VaultProviderKeyRefs.updateOne(this, name) }
+        // 缓存同步失败不能让 DB 写入变失败，但也不能留着旧值继续被解析：
+        // 丢弃该条目缓存（fail-closed），下次刷新时再补回。
+        // 同步只做一次 Room 读（getByName），现实失败是 SQLiteException 与 IllegalStateException
+        // （连接池已关闭）；解密与元数据解析均容错，不抛。
+        try {
+            VaultProviderKeyRefs.updateOne(this, name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SQLiteException) {
+            AppLog.e("VaultCache", "Key-ref cache sync failed after insert; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+        } catch (e: IllegalStateException) {
+            AppLog.e("VaultCache", "Key-ref cache sync failed after insert; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+        }
     }
 
     /** 批量导入（解析结果 → 逐条 upsert，返回导入条数）。 */
@@ -477,7 +506,21 @@ class CredentialVaultRepository(
             imported++
         }
         // 批量导入涉及多条：保留全量刷新（一次性，避免逐条解密带来的重复开销）
-        runCatching { VaultProviderKeyRefs.refresh(this) }
+        // 刷新失败不能让导入变失败，但也不能留着整库旧值继续被解析：
+        // 清空缓存（fail-closed），下次刷新时再补回。
+        // 刷新只做一次 Room 读（getAll），现实失败是 SQLiteException 与 IllegalStateException
+        // （连接池已关闭）；解密与元数据解析均容错，不抛。
+        try {
+            VaultProviderKeyRefs.refresh(this)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SQLiteException) {
+            AppLog.e("VaultCache", "Key-ref cache refresh failed after import; cleared cache", e)
+            VaultProviderKeyRefs.clear()
+        } catch (e: IllegalStateException) {
+            AppLog.e("VaultCache", "Key-ref cache refresh failed after import; cleared cache", e)
+            VaultProviderKeyRefs.clear()
+        }
         return ImportResult(
             imported = imported,
             overwrittenDifferentValue = overwritten,
@@ -597,14 +640,16 @@ class CredentialVaultRepository(
     suspend fun delete(entry: VaultCredentialEntity) {
         logAccess(entry.name, "repository", "delete")
         dao.delete(entry)
-        // 删除后同步移除缓存，避免继续解析到已删条目
-        runCatching { VaultProviderKeyRefs.removeOne(entry.name) }
+        // 删除后同步移除缓存，避免继续解析到已删条目。
+        // removeOne 是纯内存操作（改 map 引用 + 发 revision），不抛异常，无需 try/catch 兜底。
+        VaultProviderKeyRefs.removeOne(entry.name)
     }
 
     suspend fun clearAll() {
         dao.clearAll()
-        // 缓存是全量 name→明文：不清掉，已删凭证的 `$$引用` 会继续解析出明文
-        runCatching { VaultProviderKeyRefs.clear() }
+        // 缓存是全量 name→明文：不清掉，已删凭证的 `$$引用` 会继续解析出明文。
+        // clear 是纯内存操作（置空 map + 发 revision），不抛异常，无需 try/catch 兜底。
+        VaultProviderKeyRefs.clear()
     }
 
     suspend fun count(): Int = dao.count()

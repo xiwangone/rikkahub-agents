@@ -11,6 +11,8 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.SecureRandom
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
 import javax.crypto.CipherOutputStream
 import javax.crypto.SecretKeyFactory
@@ -99,6 +101,131 @@ class BackupCryptoTest {
             } catch (_: IllegalArgumentException) {
                 assertFalse(decFile.exists())
             }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `structural damage throws BackupCorruptException while wrong password stays plain IllegalArgumentException`() {
+        val dir = Files.createTempDirectory("backup_crypto_corrupt").toFile()
+        try {
+            val plainBytes = ByteArray(10_000) { (it * 31).toByte() }
+            val plainFile = File(dir, "plain.bin").apply { writeBytes(plainBytes) }
+            val encFile = File(dir, "enc.bin")
+            val decFile = File(dir, "dec.bin")
+
+            BackupCrypto.encryptFile(
+                plainFile = plainFile,
+                encFile = encFile,
+                password = "secret-password",
+                iterations = testIter,
+                chunkSize = 4096,
+            )
+            val encBytes = encFile.readBytes()
+
+            // 1. Truncated stream (missing final chunk): structural, password-independent.
+            val truncatedFile = File(dir, "truncated.bin")
+            truncatedFile.writeBytes(encBytes.copyOf(37 + 4117))
+            try {
+                BackupCrypto.decryptFile(truncatedFile, decFile, "secret-password")
+                fail("Expected BackupCorruptException for truncated stream")
+            } catch (e: BackupCorruptException) {
+                assertFalse(decFile.exists())
+            }
+
+            // 2. Oversized chunk length (first chunk claims 17 MiB > 16 MiB cap).
+            val oversizedFile = File(dir, "oversized.bin")
+            val oversizedBytes = encBytes.copyOf()
+            val lenBytes = ByteBuffer.allocate(4).putInt(17 * 1024 * 1024).array()
+            lenBytes.copyInto(oversizedBytes, destinationOffset = 37)
+            oversizedFile.writeBytes(oversizedBytes)
+            try {
+                BackupCrypto.decryptFile(oversizedFile, decFile, "secret-password")
+                fail("Expected BackupCorruptException for oversized chunk length")
+            } catch (e: BackupCorruptException) {
+                assertFalse(decFile.exists())
+            }
+
+            // 3. Bad magic: not a BackupCrypto file at all.
+            val badMagicFile = File(dir, "bad_magic.bin")
+            val badMagicBytes = encBytes.copyOf()
+            "XXXX".toByteArray(Charsets.US_ASCII).copyInto(badMagicBytes, destinationOffset = 0)
+            badMagicFile.writeBytes(badMagicBytes)
+            try {
+                BackupCrypto.decryptFile(badMagicFile, decFile, "secret-password")
+                fail("Expected BackupCorruptException for bad magic")
+            } catch (e: BackupCorruptException) {
+                assertFalse(decFile.exists())
+            }
+
+            // 4. Wrong password: still plain IllegalArgumentException, NOT corruption.
+            try {
+                BackupCrypto.decryptFile(encFile, decFile, "wrong-password")
+                fail("Expected IllegalArgumentException for wrong password")
+            } catch (e: IllegalArgumentException) {
+                assertFalse("wrong password must not be classified as corruption", e is BackupCorruptException)
+                assertFalse(decFile.exists())
+            }
+
+            // 5. Tampered ciphertext (GCM tag failure): genuinely ambiguous, stays plain.
+            val tamperedFile = File(dir, "tampered.bin")
+            val tamperedBytes = encBytes.copyOf()
+            tamperedBytes[tamperedBytes.size - 10] =
+                (tamperedBytes[tamperedBytes.size - 10].toInt() xor 0x55).toByte()
+            tamperedFile.writeBytes(tamperedBytes)
+            try {
+                BackupCrypto.decryptFile(tamperedFile, decFile, "secret-password")
+                fail("Expected IllegalArgumentException for tampered ciphertext")
+            } catch (e: IllegalArgumentException) {
+                assertFalse("tampered ciphertext must not be classified as corruption", e is BackupCorruptException)
+                assertFalse(decFile.exists())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `isZipArchive accepts real and empty zips and rejects bad magic and short files`() {
+        val dir = Files.createTempDirectory("backup_zip_magic").toFile()
+        try {
+            // Real zip: local file header PK\x03\x04.
+            val zipFile = File(dir, "real.zip")
+            ZipOutputStream(FileOutputStream(zipFile)).use { zipOut ->
+                zipOut.putNextEntry(ZipEntry("settings.json"))
+                zipOut.write("{}".toByteArray(Charsets.UTF_8))
+                zipOut.closeEntry()
+            }
+            assertTrue(BackupCrypto.isZipArchive(zipFile))
+
+            // Empty zip: only the end-of-central-directory record PK\x05\x06.
+            val emptyZip = File(dir, "empty.zip")
+            ZipOutputStream(FileOutputStream(emptyZip)).use { }
+            assertTrue(BackupCrypto.isZipArchive(emptyZip))
+
+            // Bad magic: neither a zip nor an encrypted container.
+            val badMagic = File(dir, "bad_magic.bin").apply {
+                writeBytes("XXXX".toByteArray(Charsets.US_ASCII) + ByteArray(100))
+            }
+            assertFalse(BackupCrypto.isZipArchive(badMagic))
+
+            // Short file: fewer than 4 bytes, cannot hold a signature.
+            val short = File(dir, "short.bin").apply { writeBytes(byteArrayOf(0x50, 0x4B)) }
+            assertFalse(BackupCrypto.isZipArchive(short))
+
+            // Encrypted container is not a zip.
+            val plainFile = File(dir, "plain.bin").apply { writeBytes(ByteArray(100) { 7 }) }
+            val encFile = File(dir, "enc.bin")
+            BackupCrypto.encryptFile(
+                plainFile = plainFile,
+                encFile = encFile,
+                password = "secret-password",
+                iterations = testIter,
+                chunkSize = 4096,
+            )
+            assertTrue(BackupCrypto.isEncrypted(encFile))
+            assertFalse(BackupCrypto.isZipArchive(encFile))
         } finally {
             dir.deleteRecursively()
         }

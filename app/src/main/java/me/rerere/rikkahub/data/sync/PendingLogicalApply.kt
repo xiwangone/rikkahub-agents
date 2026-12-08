@@ -211,7 +211,8 @@ object PendingLogicalApply {
         }
 
         section(MigrationPackage.PROVIDERS_NAME) { raw ->
-            val providers = me.rerere.rikkahub.data.datastore.decodeProvidersFieldEncrypted(raw)
+            // 逐条容忍：一个坏条目不该让整段永远失败重试、其余好的提供商永不恢复。
+            val providers = me.rerere.rikkahub.data.datastore.decodeProvidersLenient(raw)
             settingsStore.update { current -> current.copy(providers = providers) }
             AppLog.i(TAG, "providers: restored ${providers.size}")
         }
