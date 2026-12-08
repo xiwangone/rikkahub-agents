@@ -5,6 +5,9 @@ import me.rerere.rikkahub.data.crypto.KeystoreHmacKey
 import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
 import me.rerere.rikkahub.data.db.dao.VaultAuditLogDao
 import me.rerere.rikkahub.data.db.dao.VaultCredentialDao
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -99,11 +102,26 @@ class CredentialVaultRepository(
      * 置或日志。存量条目 meta 里的旧指纹（无盐 SHA-256）在条目下次保存时才刷新
      * 为新指纹；判重列表按存量指纹分组，跨代条目在重存前可能漏判（与"无指纹旧条
      * 目不计入"是同一口径的惰性迁移）。
+     *
+     * 密钥不可用（KeyStore 损坏/锁死/StrongBox 故障）时返回 null，不抛异常：
+     * 调用方按「指纹不可用」降级——判重跳过、新条目不写指纹；保存本身不受影响。
+     * 只接住 KeyStore 相关的失败类型；其他编程错误继续抛出。
      */
-    fun fingerprint(value: String): String {
-        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-        mac.init(fingerprintKeyProvider())
-        return mac.doFinal(value.toByteArray()).toFingerprintHex()
+    fun fingerprint(value: String): String? {
+        return try {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(fingerprintKeyProvider())
+            mac.doFinal(value.toByteArray()).toFingerprintHex()
+        } catch (e: GeneralSecurityException) {
+            AppLog.w(TAG, "fingerprint unavailable: keystore failure", e)
+            null
+        } catch (e: ProviderException) {
+            AppLog.w(TAG, "fingerprint unavailable: keystore provider failure", e)
+            null
+        } catch (e: IOException) {
+            AppLog.w(TAG, "fingerprint unavailable: keystore io failure", e)
+            null
+        }
     }
 
     /** 审计写入串行化：聚合需「查目标 → 计次/插入」原子，单进程内用互斥锁就够（不动 Room 事务）。 */
@@ -113,7 +131,8 @@ class CredentialVaultRepository(
 
     /** 找出库内与给定值**完全相同**的条目名（比对指纹，不比明文）；已清洗后的值传入。 */
     suspend fun findSameValueNames(value: String): List<String> {
-        val target = fingerprint(CredentialValueSanitizer.sanitize(value))
+        // 指纹算不出时无法判重：返回空而不是把所有条目都当成同值（null == null 的陷阱）。
+        val target = fingerprint(CredentialValueSanitizer.sanitize(value)) ?: return emptyList()
         return dao.getAll().mapNotNull { e ->
             val v = decryptValue(e) ?: return@mapNotNull null
             if (fingerprint(v) == target) e.name else null
@@ -125,7 +144,9 @@ class CredentialVaultRepository(
         val byHash = LinkedHashMap<String, MutableList<String>>()
         dao.getAll().forEach { e ->
             val v = decryptValue(e) ?: return@forEach
-            byHash.getOrPut(fingerprint(v)) { mutableListOf() }.add(e.name)
+            // 指纹算不出时该条不参与分组（不能用 null 当分组键，否则所有条目会被归为一组）。
+            val fp = fingerprint(v) ?: return@forEach
+            byHash.getOrPut(fp) { mutableListOf() }.add(e.name)
         }
         return byHash.values.filter { it.size > 1 }.map { it.toList() }
     }
@@ -460,10 +481,7 @@ class CredentialVaultRepository(
         val overwritten = mutableListOf<String>()
         entries.forEach { e ->
             val existing = dao.getByName(e.name)
-            // 命名规范：新名称必须合规才导入（存量脏名已存在则放行，不阻断旧数据回导）
-            if (existing == null && !validateCredentialName(e.name)) { skipped++; return@forEach }
-            // 只含不可见字符的值视为无效：跳过该条（与命名不合规同策略，不中断整批导入）
-            if (e.value.isNotBlank() && CredentialValueSanitizer.sanitize(e.value).isEmpty()) { skipped++; return@forEach }
+            if (shouldSkipOnImport(existing, e.name, e.value)) { skipped++; return@forEach }
             // 导入留空 = 保留原值（与 save 语义一致：避免重导清空已存密钥）
             val keepValue = existing != null && e.value.isBlank()
             // 导入公钥留空 = 保留原公钥（防重导清空已存公钥）
@@ -472,7 +490,11 @@ class CredentialVaultRepository(
             if (!keepValue && existing != null && e.value.isNotBlank()) {
                 val oldValue = decryptValue(existing)
                 val newValue = CredentialValueSanitizer.sanitize(e.value)
-                if (oldValue != null && fingerprint(oldValue) != fingerprint(newValue)) {
+                // 指纹算不出时不计入"被覆盖"（null == null 会把不同值误判为相同；少计比多计安全）。
+                val oldFp = oldValue?.let { fingerprint(it) }
+                val newFp = fingerprint(newValue)
+                val valueChanged = oldFp != null && newFp != null && oldFp != newFp
+                if (valueChanged) {
                     overwritten += e.name
                 }
             }
@@ -754,6 +776,8 @@ class CredentialVaultRepository(
     }
 
     companion object {
+        private const val TAG = "CredentialVaultRepository"
+
         /** 脱敏展示：前3后3+***；长度 ≤6 全掩 */
         fun mask(value: String): String {
             if (value.isEmpty()) return "(empty)"
@@ -801,5 +825,14 @@ class CredentialVaultRepository(
         /** 校验凭证名是否合规。空名/小写/连字符/空格/中文均不合规。 */
         fun validateCredentialName(name: String): Boolean =
             name.isNotBlank() && NAME_REGEX.matches(name)
+
+        /**
+         * 导入时该条是否跳过：新名称不合规（存量脏名放行，不阻断旧数据回导），
+         * 或值只剩不可见字符（与命名不合规同策略，不中断整批导入）。
+         */
+        private fun shouldSkipOnImport(existing: VaultCredentialEntity?, name: String, value: String): Boolean {
+            if (existing == null && !validateCredentialName(name)) return true
+            return value.isNotBlank() && CredentialValueSanitizer.sanitize(value).isEmpty()
+        }
     }
 }

@@ -324,7 +324,9 @@ class GeminiAccountRepository internal constructor(
 
     private fun updateState(newState: GeminiAccountState) {
         state = newState
-        store.write(newState)
+        if (!store.write(newState)) {
+            AppLog.w(TAG, "failed to persist Gemini account state; will require re-login after restart")
+        }
         _accounts.value = newState.accounts
     }
 

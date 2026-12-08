@@ -52,6 +52,7 @@ import me.rerere.rikkahub.ui.components.ui.CappedLazyColumn
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import androidx.compose.ui.platform.LocalResources
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
 import me.rerere.rikkahub.data.vault.renameResumeBlockReason
@@ -64,6 +65,9 @@ import me.rerere.rikkahub.ui.components.vault.sortVaultEntries
 import me.rerere.rikkahub.ui.components.vault.vaultTypeLabel
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 
 /** 按排序键给凭证列表排序（"created" 最近添加、"name" 名称、默认 "updated" 最近更新）。 */
 
@@ -449,6 +453,28 @@ fun VaultCredentialsPage() {
                     } catch (e: IllegalArgumentException) {
                         // 校验类失败（命名规范/值不可见）：提示并留在编辑器，不崩（闪退修复）
                         android.widget.Toast.makeText(context, e.message, android.widget.Toast.LENGTH_SHORT).show()
+                    } catch (e: GeneralSecurityException) {
+                        // 密钥不可用（KeyStore 损坏/锁死/StrongBox 故障）：保存失败，提示并留在编辑器，不崩
+                        AppLog.e("VaultCredentialsPage", "failed to save credential: keystore unavailable", e)
+                        android.widget.Toast.makeText(
+                            context,
+                            resources.getString(R.string.common_keystore_unavailable),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    } catch (e: ProviderException) {
+                        AppLog.e("VaultCredentialsPage", "failed to save credential: keystore provider failure", e)
+                        android.widget.Toast.makeText(
+                            context,
+                            resources.getString(R.string.common_keystore_unavailable),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    } catch (e: IOException) {
+                        AppLog.e("VaultCredentialsPage", "failed to save credential: keystore io failure", e)
+                        android.widget.Toast.makeText(
+                            context,
+                            resources.getString(R.string.common_keystore_unavailable),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
                     }
                 }
             },
@@ -469,7 +495,9 @@ fun VaultCredentialsPage() {
                             runCatching {
                                 repository.decryptValue(target)?.let { v ->
                                     val masked = if (v.length <= 8) "****" else v.take(4) + "…" + v.takeLast(4)
-                                    masked + "　·　fp " + repository.fingerprint(v).take(8)
+                                    // 指纹算不出时只显示掩码（不把 null 拼进文案）。
+                                    val fp = repository.fingerprint(v)?.take(8)
+                                    if (fp != null) "$masked　·　fp $fp" else masked
                                 }
                             }.getOrNull()
                         }

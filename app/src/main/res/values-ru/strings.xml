@@ -4655,6 +4655,7 @@
   <string name="chat_message_delete_confirm">Удалить это сообщение? Это действие нельзя отменить.</string>
   <string name="chat_page_waiting_first_chunk">Ожидание первого токена…</string>
   <string name="common_retry">Повторить</string>
+  <string name="common_keystore_unavailable">Безопасное хранилище недоступно. Повторите попытку позже.</string>
   <string name="doctor_msg_cache_clear_confirm">Будет очищено всё содержимое кеша приложения, включая скриншоты, фотографии и записи. Отменить это нельзя. Продолжить?</string>
   <string name="image_preview_save_failed">Не удалось сохранить изображение. Проверьте разрешение на доступ к хранилищу и свободное место.</string>
   <string name="imggen_error_no_model_selected">Модель генерации изображений не выбрана. Сначала выберите модель в настройках генерации изображений.</string>

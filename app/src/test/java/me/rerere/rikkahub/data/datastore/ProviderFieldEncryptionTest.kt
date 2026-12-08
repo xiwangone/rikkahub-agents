@@ -267,6 +267,58 @@ class ProviderFieldEncryptionTest {
     }
 
     @Test
+    fun `encrypted field write keeps old ciphertext when keystore unavailable`() {
+        // 先在密钥可用时把一条带加密字段的配置写上盘，再把 KeyStore 置为不可用后改写该字段：
+        // 保存不得抛异常，磁盘上的旧密文必须原样保留（不写明文、不丢旧值），内存里的值也
+        // 随旧密文回落（改动 visibly 不生效，用户可在密钥恢复后重试）。
+        val seededProviders: List<ProviderSetting> = listOf(
+            ProviderSetting.OpenAI(
+                id = openAiId,
+                name = "KeystoreDown",
+                baseUrl = "https://keystore-down.example.invalid/v1",
+                apiKey = "synthetic-keystore-down-secret",
+            ),
+        )
+        perform {
+            dataStore.edit { prefs ->
+                prefs.clear()
+                prefs[SettingsStore.VERSION] = 5
+                prefs[SettingsStore.PROVIDERS] = JsonInstant.encodeToString(seededProviders)
+            }
+        }.getOrThrow()
+
+        val store = openStore()
+        assertTrue("initializes", perform { store.awaitInitialized() }.isSuccess)
+        // 第一次无关改动把明文种子升级为 enc:v1: 密文（与 legacy 迁移同款行为）。
+        perform { store.update { it.copy(titlePrompt = "Seed encrypted provider") } }.getOrThrow()
+        val beforeRaw = perform { dataStore.data.first()[SettingsStore.PROVIDERS] }.getOrThrow()!!
+        assertTrue("seeded provider is field-encrypted on disk", beforeRaw.contains("enc:v1:"))
+        assertFalse("seed secret must not appear on disk", beforeRaw.contains("synthetic-keystore-down-secret"))
+
+        SyntheticSettingsKeyStore.unavailable = true
+        try {
+            perform {
+                store.update { settings ->
+                    settings.copy(
+                        providers = settings.providers.map {
+                            if (it.id == openAiId) (it as ProviderSetting.OpenAI).copy(apiKey = "synthetic-new-secret")
+                            else it
+                        },
+                    )
+                }
+            }.getOrThrow()
+        } finally {
+            SyntheticSettingsKeyStore.unavailable = false
+        }
+
+        val afterRaw = perform { dataStore.data.first()[SettingsStore.PROVIDERS] }.getOrThrow()!!
+        assertEquals("old ciphertext must be preserved byte-for-byte", beforeRaw, afterRaw)
+        assertFalse("new secret must not appear on disk", afterRaw.contains("synthetic-new-secret"))
+        val loadedOpenAi = store.settingsFlow.value.providers.first { it.id == openAiId } as ProviderSetting.OpenAI
+        assertEquals("in-memory value falls back to the old secret", "synthetic-keystore-down-secret", loadedOpenAi.apiKey)
+    }
+
+    @Test
     fun `bad enc_v1 ciphertext does not crash startup, marks provider degraded, and preserves original ciphertext on save`() {
         val badApiKeyCipher = "enc:v1:corrupted_unparseable_ciphertext_payload_do_not_overwrite"
         val badHeaderCipher = "enc:v1:corrupted_header_ciphertext_payload_do_not_overwrite"

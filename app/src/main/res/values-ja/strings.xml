@@ -4651,6 +4651,7 @@
   <string name="chat_message_delete_confirm">このメッセージを削除しますか？この操作は取り消せません。</string>
   <string name="chat_page_waiting_first_chunk">最初のトークンを待機中…</string>
   <string name="common_retry">再試行</string>
+  <string name="common_keystore_unavailable">セキュアストレージが利用できません。しばらくしてからもう一度お試しください。</string>
   <string name="doctor_msg_cache_clear_confirm">スクリーンショット、写真、録音を含むアプリのキャッシュをすべて消去します。取り消すことはできません。続行しますか？</string>
   <string name="image_preview_save_failed">画像の保存に失敗しました。ストレージの権限と空き容量を確認してください。</string>
   <string name="imggen_error_no_model_selected">画像生成モデルが選択されていません。画像生成の設定で先にモデルを選択してください。</string>

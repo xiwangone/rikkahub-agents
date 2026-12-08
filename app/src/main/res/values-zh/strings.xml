@@ -2471,6 +2471,7 @@
   <string name="common_save">保存</string>
   <string name="common_delete">删除</string>
   <string name="common_retry">重试</string>
+  <string name="common_keystore_unavailable">安全存储不可用，请稍后再试。</string>
   <string name="common_rename">重命名</string>
   <string name="common_export">导出</string>
   <string name="common_preview">预览</string>

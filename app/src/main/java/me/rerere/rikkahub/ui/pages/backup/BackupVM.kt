@@ -38,6 +38,9 @@ import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.utils.UiState
 import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -105,8 +108,18 @@ class BackupVM(
     /** 设置/修改口令并开启加密。明文口令仅在此方法内出现，随即加密入 Settings。 */
     fun setBackupEncryptionPassword(password: String) {
         viewModelScope.launch {
-            val enc = BackupPasswordCipher.encrypt(password)
-            settingsStore.update { s -> s.copy(backupEncryptionEnabled = true, backupEncryptionPasswordEnc = enc) }
+            // 密钥不可用时不写加密口令、不开启加密：S3Tab 侧已有「5 秒内没落盘就放弃重试」
+            // 的兜底，行为自然降级为未加密；崩应用比静默开一个假加密更糟。
+            try {
+                val enc = BackupPasswordCipher.encrypt(password)
+                settingsStore.update { s -> s.copy(backupEncryptionEnabled = true, backupEncryptionPasswordEnc = enc) }
+            } catch (e: GeneralSecurityException) {
+                AppLog.e(TAG, "failed to set backup encryption password: keystore unavailable", e)
+            } catch (e: ProviderException) {
+                AppLog.e(TAG, "failed to set backup encryption password: keystore provider failure", e)
+            } catch (e: IOException) {
+                AppLog.e(TAG, "failed to set backup encryption password: keystore io failure", e)
+            }
         }
     }
 

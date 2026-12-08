@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.crypto
 
 import java.io.File
 import java.nio.file.Files
+import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlinx.serialization.Serializable
@@ -133,5 +134,39 @@ class EncryptedJsonStoreTest {
         assertEquals(1, corruptionReports.size)
         assertFalse(file.exists())
         assertEquals(1, quarantineFiles().size)
+    }
+
+    @Test
+    fun writeReturnsFalseWhenKeyProviderThrows() {
+        val failingStore =
+            EncryptedJsonStore(
+                file = file,
+                keyAlias = "test-alias",
+                json = json,
+                serializer = TestCredentialState.serializer(),
+                defaultFactory = { TestCredentialState() },
+                keyProvider = { throw GeneralSecurityException("synthetic keystore failure") },
+            )
+
+        assertFalse(failingStore.write(TestCredentialState(token = "secret", count = 1)))
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun readReturnsDefaultWhenKeyProviderThrows() {
+        storeFor(testKey()).write(TestCredentialState(token = "secret", count = 1))
+        assertTrue(file.exists())
+        val failingStore =
+            EncryptedJsonStore(
+                file = file,
+                keyAlias = "test-alias",
+                json = json,
+                serializer = TestCredentialState.serializer(),
+                defaultFactory = { TestCredentialState() },
+                keyProvider = { throw GeneralSecurityException("synthetic keystore failure") },
+            ).apply { onCorruptionDetected = { corruptionReports += it } }
+
+        assertEquals(TestCredentialState(), failingStore.read())
+        assertEquals(1, corruptionReports.size)
     }
 }

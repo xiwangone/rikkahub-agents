@@ -4651,6 +4651,7 @@
   <string name="chat_message_delete_confirm">이 메시지를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</string>
   <string name="chat_page_waiting_first_chunk">첫 토큰을 기다리는 중…</string>
   <string name="common_retry">다시 시도</string>
+  <string name="common_keystore_unavailable">보안 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.</string>
   <string name="doctor_msg_cache_clear_confirm">스크린샷, 사진, 녹음을 포함해 앱 캐시의 모든 내용이 지워집니다. 되돌릴 수 없습니다. 계속하시겠습니까?</string>
   <string name="image_preview_save_failed">이미지를 저장하지 못했습니다. 저장소 권한과 남은 용량을 확인하세요.</string>
   <string name="imggen_error_no_model_selected">이미지 생성 모델이 선택되지 않았습니다. 이미지 생성 설정에서 먼저 모델을 선택하세요.</string>

@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.datastore
 
 import androidx.datastore.preferences.core.MutablePreferences
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.decodeFromJsonElement
 import me.rerere.ai.provider.CustomHeader
@@ -95,7 +98,20 @@ internal fun MutablePreferences.putProvidersFieldEncryptedIfChanged(
             oldValue == newValue &&
             isAlreadyFieldEncryptedProvidersJson(existing, newValue)
     if (canSkipWrite) return
-    val encoded = encodeProvidersFieldEncrypted(newValue, existing)
+    // 密钥不可用时抛标记异常：整次保存作废（DataStore 写入是原子的），内存回滚、
+    // 磁盘旧密文保留、不写明文、不崩；下次保存重试。
+    val encoded = try {
+        encodeProvidersFieldEncrypted(newValue, existing)
+    } catch (e: GeneralSecurityException) {
+        AppLog.e(TAG_PROVIDER_CRYPTO, "failed to encrypt providers field: keystore unavailable", e)
+        throw KeystoreWriteUnavailableException(e)
+    } catch (e: ProviderException) {
+        AppLog.e(TAG_PROVIDER_CRYPTO, "failed to encrypt providers field: keystore provider failure", e)
+        throw KeystoreWriteUnavailableException(e)
+    } catch (e: IOException) {
+        AppLog.e(TAG_PROVIDER_CRYPTO, "failed to encrypt providers field: keystore io failure", e)
+        throw KeystoreWriteUnavailableException(e)
+    }
     if (existing != encoded) {
         this[PROVIDERS] = encoded
     }

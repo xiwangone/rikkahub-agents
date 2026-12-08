@@ -123,6 +123,21 @@ fun vaultExportLoadCredsTool(
 
 
 /**
+ * 值指纹比对（不见值）：仅用于提示。指纹算不出时不判同值
+ * （null == null 会把不同值误判为相同）。
+ */
+private fun sameValueByFingerprint(
+    repository: CredentialVaultRepository,
+    sourceValue: String?,
+    targetValue: String?,
+): Boolean {
+    if (sourceValue == null || targetValue == null) return false
+    val sourceFp = repository.fingerprint(sourceValue) ?: return false
+    val targetFp = repository.fingerprint(targetValue) ?: return false
+    return sourceFp == targetFp
+}
+
+/**
  * 合并两条凭证：把 [source] 的引用全部指向 [target]，然后删除 [source]。
  *
  * 典型场景：同一密钥被重复录入两条（如 `X_TOKEN` 与 `X_TOKEN_1`）。
@@ -183,10 +198,7 @@ fun vaultCredentialMergeTool(
         // 值指纹比对（不见值）：仅用于提示，是否合并由调用方决定
         val sourceValue = repository.decryptValue(sourceEntry)
         val targetValue = repository.decryptValue(targetEntry)
-        val sameValue =
-            sourceValue != null && targetValue != null &&
-                repository.fingerprint(sourceValue) ==
-                    repository.fingerprint(targetValue)
+        val sameValue = sameValueByFingerprint(repository, sourceValue, targetValue)
 
         val synced =
             try {

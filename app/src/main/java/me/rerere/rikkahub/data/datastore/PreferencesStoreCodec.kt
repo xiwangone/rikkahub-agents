@@ -126,6 +126,9 @@ import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.theme.PresetThemes
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.search.SearchServiceOptions
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlin.uuid.Uuid
 
 private const val UI_WARMUP_PREFS = "rikkahub.ui_warmup"
@@ -269,7 +272,13 @@ private inline fun <T> MutablePreferences.putJsonIfChanged(
             (if (encrypted) !ProviderCredentialCipher.isValidCiphertext(existing) else existing == null)
     if (needsWrite) {
         val raw = encode(newValue)
-        this[key] = if (encrypted) encryptPrefValue(raw) else raw
+        if (encrypted) {
+            // 密钥不可用时抛标记异常：整次保存作废（DataStore 写入是原子的），内存回滚、
+            // 磁盘旧密文保留、不写明文、不崩；下次保存重试。
+            this[key] = encryptPrefValue(raw)
+        } else {
+            this[key] = raw
+        }
     }
 }
 
@@ -575,7 +584,32 @@ internal fun putSubAgentDefaultWorkspace(preferences: MutablePreferences, settin
     else preferences[SUB_AGENT_DEFAULT_WORKSPACE] = id.toString()
 }
 
-internal fun encryptPrefValue(raw: String): String = ProviderCredentialCipher.encrypt(raw)
+/**
+ * 加密写盘因密钥不可用而整次作废的标记：由加密守卫抛出，[me.rerere.rikkahub.data.datastore.SettingsStore]
+ * 接住后回滚内存并跳过本次保存；其他调用方（如冷启动暂存）任其上抛，由调用方按失败处理。
+ */
+internal class KeystoreWriteUnavailableException(cause: Throwable) :
+    Exception("Secure storage unavailable for settings write", cause)
+
+/**
+ * 加密失败时抛 [KeystoreWriteUnavailableException]：整次保存作废（DataStore 写入是原子的），
+ * 内存回滚到旧值、磁盘旧密文保留、不写明文、不崩。只接住 KeyStore 相关的失败类型；
+ * 其他编程错误继续抛出。
+ */
+internal fun encryptPrefValue(raw: String): String {
+    return try {
+        ProviderCredentialCipher.encrypt(raw)
+    } catch (e: GeneralSecurityException) {
+        AppLog.e("PreferencesStoreCodec", "failed to encrypt settings value: keystore unavailable", e)
+        throw KeystoreWriteUnavailableException(e)
+    } catch (e: ProviderException) {
+        AppLog.e("PreferencesStoreCodec", "failed to encrypt settings value: keystore provider failure", e)
+        throw KeystoreWriteUnavailableException(e)
+    } catch (e: IOException) {
+        AppLog.e("PreferencesStoreCodec", "failed to encrypt settings value: keystore io failure", e)
+        throw KeystoreWriteUnavailableException(e)
+    }
+}
 
 /**
  * web 服务与「网段预设」一组写入。抽成扩展只为收敛 [update] 的体积（detekt LongMethod 阈值

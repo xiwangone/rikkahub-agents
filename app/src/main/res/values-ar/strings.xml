@@ -4658,6 +4658,7 @@
   <string name="chat_message_delete_confirm">هل تريد حذف هذه الرسالة؟ لا يمكن التراجع عن هذا الإجراء.</string>
   <string name="chat_page_waiting_first_chunk">ما زلنا بانتظار أول رمز…</string>
   <string name="common_retry">إعادة المحاولة</string>
+  <string name="common_keystore_unavailable">التخزين الآمن غير متاح. يُرجى المحاولة مرة أخرى لاحقًا.</string>
   <string name="doctor_msg_cache_clear_confirm">سيؤدي هذا إلى مسح كل محتويات ذاكرة التخزين المؤقت للتطبيق، بما في ذلك لقطات الشاشة والصور والتسجيلات. لا يمكن التراجع عن ذلك. هل تريد المتابعة؟</string>
   <string name="image_preview_save_failed">تعذّر حفظ الصورة. تحقق من إذن التخزين والمساحة المتوفرة.</string>
   <string name="imggen_error_no_model_selected">لم يتم اختيار نموذج لتوليد الصور. اختر نموذجًا أولًا من إعدادات توليد الصور.</string>

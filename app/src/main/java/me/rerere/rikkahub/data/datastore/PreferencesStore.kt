@@ -868,12 +868,12 @@ class SettingsStore(
         try {
             val diffBase = if (forceFullWrite) null else previous.takeIf { !it.init }
             persistSettingsTo(dataStore, settings, diffBase)
+        } catch (_: KeystoreWriteUnavailableException) {
+            rollbackTo(previous)
+            // 密钥不可用：整次保存已作废且内存已回滚（改动 visibly 不生效），不再上抛；
+            // 失败日志已在加密守卫处记下，用户可在密钥恢复后重试。
         } catch (failure: Throwable) {
-            settingsFlow.value = previous
-            saveWarmUiSettings(appContext, previous)
-            me.rerere.rikkahub.data.network.AppDnsResolver.updateNetworkSetting(previous.networkSetting)
-            runCatching { get<WorkspaceMountSwitch>().updateShellDns(previous.shellDnsMode, previous.shellDnsServers) }
-            memoryRevision.incrementAndGet()
+            rollbackTo(previous)
             throw failure
         }
         // Providers are the only setting whose loss strands the user without any
@@ -882,6 +882,15 @@ class SettingsStore(
         // re-encrypt and rewrite the snapshot. Best-effort: a failed snapshot
         // must never fail the settings save itself.
         maybeWriteProvidersBackup(appContext, previous.providers, settings.providers)
+    }
+
+    /** 把内存设置与暖启动快照回滚到 [previous]，供保存失败路径共用。 */
+    private fun rollbackTo(previous: Settings) {
+        settingsFlow.value = previous
+        saveWarmUiSettings(appContext, previous)
+        me.rerere.rikkahub.data.network.AppDnsResolver.updateNetworkSetting(previous.networkSetting)
+        runCatching { get<WorkspaceMountSwitch>().updateShellDns(previous.shellDnsMode, previous.shellDnsServers) }
+        memoryRevision.incrementAndGet()
     }
 
     // ---------- 会话累计用量（与压缩解耦，见 LifetimeUsage 注释） ----------

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.common.http.await
+import me.rerere.rikkahub.data.log.AppLog
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -228,12 +229,15 @@ class GrokAccountRepository internal constructor(
 
     private fun updateState(newState: GrokAccountState) {
         state = newState
-        store.write(newState)
+        if (!store.write(newState)) {
+            AppLog.w(TAG, "failed to persist Grok account state; will require re-login after restart")
+        }
         _accounts.value = newState.accounts
     }
 
     companion object {
         private const val REFRESH_MARGIN_MS = 30_000L
+        private const val TAG = "GrokAccountRepository"
         // Grok subscription usage lives on the CLI billing proxy (same surface the Grok CLI uses),
         // not on api.x.ai. The credits format returns the shared weekly pool.
         private const val CREDITS_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"

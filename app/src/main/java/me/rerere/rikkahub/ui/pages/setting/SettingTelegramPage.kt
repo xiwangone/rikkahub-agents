@@ -56,7 +56,11 @@ import me.rerere.rikkahub.utils.plus
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.data.vault.CredentialType
+import me.rerere.rikkahub.data.log.AppLog
 import androidx.compose.material3.TopAppBar
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 
 /**
  * Global settings for the Telegram bot — bot token, default chat, whitelist, start/stop.
@@ -65,6 +69,8 @@ import androidx.compose.material3.TopAppBar
  * (CronBootReceiver checks this flag and re-launches the service after reboot). The single
  * toggle covers both, matching how the WebServer page works.
  */
+private const val TAG = "SettingTelegramPage"
+
 @Composable
 fun SettingTelegramPage() {
     val prefs: TelegramBotPreferences = koinInject()
@@ -88,19 +94,41 @@ fun SettingTelegramPage() {
     }
     var proxyUsernameText by remember(cfg.proxyUsername) { mutableStateOf(cfg.proxyUsername) }
     var proxyPasswordText by remember(cfg.proxyPassword) { mutableStateOf(cfg.proxyPassword) }
+    val keystoreUnavailableText = stringResource(R.string.common_keystore_unavailable)
     val serviceRunning = TelegramBotService.isRunning
+
+    /**
+     * 保存 Telegram 配置：update 每次都会重加密 token，任何字段的保存都可能因
+     * 密钥不可用而抛异常。失败时提示、不崩、不丢已有配置；返回是否保存成功。
+     */
+    suspend fun saveTelegram(transform: (TelegramBotConfig) -> TelegramBotConfig): Boolean {
+        return try {
+            prefs.update(transform)
+            true
+        } catch (e: GeneralSecurityException) {
+            AppLog.e(TAG, "failed to save Telegram settings: keystore unavailable", e)
+            toaster.show(keystoreUnavailableText)
+            false
+        } catch (e: ProviderException) {
+            AppLog.e(TAG, "failed to save Telegram settings: keystore provider failure", e)
+            toaster.show(keystoreUnavailableText)
+            false
+        } catch (e: IOException) {
+            AppLog.e(TAG, "failed to save Telegram settings: keystore io failure", e)
+            toaster.show(keystoreUnavailableText)
+            false
+        }
+    }
 
     fun startService() {
         scope.launch {
-            prefs.update { it.copy(enabled = true) }
-            TelegramBotService.start(context)
+            if (saveTelegram { it.copy(enabled = true) }) TelegramBotService.start(context)
         }
     }
 
     fun stopService() {
         scope.launch {
-            prefs.update { it.copy(enabled = false) }
-            TelegramBotService.stop(context)
+            if (saveTelegram { it.copy(enabled = false) }) TelegramBotService.stop(context)
         }
     }
 
@@ -167,7 +195,7 @@ fun SettingTelegramPage() {
                                 value = tokenText,
                                 onValueChange = { value ->
                                     tokenText = value.trim()
-                                    scope.launch { prefs.update { it.copy(token = tokenText) } }
+                                    scope.launch { saveTelegram { it.copy(token = tokenText) } }
                                 },
                                 description = stringResource(R.string.setting_page_telegram_token_desc),
                                 nameHint = "TELEGRAM_BOT_TOKEN",
@@ -189,7 +217,7 @@ fun SettingTelegramPage() {
                                         defaultChatText = cleaned
                                         val parsed = cleaned.toLongOrNull()
                                         scope.launch {
-                                            prefs.update { it.copy(defaultChatId = parsed) }
+                                            saveTelegram { it.copy(defaultChatId = parsed) }
                                         }
                                     },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -221,7 +249,7 @@ fun SettingTelegramPage() {
                                                 .mapNotNull { it.trim().toLongOrNull() }
                                                 .toSet()
                                         scope.launch {
-                                            prefs.update { it.copy(whitelist = ids) }
+                                            saveTelegram { it.copy(whitelist = ids) }
                                         }
                                     },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -281,7 +309,7 @@ fun SettingTelegramPage() {
                     item(
                         onClick =
                             if (!cfg.enabled) {
-                                { scope.launch { prefs.update { it.copy(proxyEnabled = !cfg.proxyEnabled) } } }
+                                { scope.launch { saveTelegram { it.copy(proxyEnabled = !cfg.proxyEnabled) } } }
                             } else {
                                 null
                             },
@@ -291,7 +319,7 @@ fun SettingTelegramPage() {
                             Switch(
                                 checked = cfg.proxyEnabled,
                                 onCheckedChange = { checked ->
-                                    scope.launch { prefs.update { it.copy(proxyEnabled = checked) } }
+                                    scope.launch { saveTelegram { it.copy(proxyEnabled = checked) } }
                                 },
                                 enabled = !cfg.enabled,
                             )
@@ -312,7 +340,7 @@ fun SettingTelegramPage() {
                                             shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
                                             selected = cfg.proxyType == type,
                                             onClick = {
-                                                scope.launch { prefs.update { it.copy(proxyType = type) } }
+                                                scope.launch { saveTelegram { it.copy(proxyType = type) } }
                                             },
                                             enabled = !cfg.enabled,
                                         ) {
@@ -330,7 +358,7 @@ fun SettingTelegramPage() {
                                 value = proxyHostText,
                                 onValueChange = { value ->
                                     proxyHostText = value.trim()
-                                    scope.launch { prefs.update { it.copy(proxyHost = proxyHostText) } }
+                                    scope.launch { saveTelegram { it.copy(proxyHost = proxyHostText) } }
                                 },
                                 singleLine = true,
                                 modifier = Modifier.width(200.dp),
@@ -353,7 +381,8 @@ fun SettingTelegramPage() {
                                     val cleaned = value.filter { it.isDigit() }.take(5)
                                     proxyPortText = cleaned
                                     scope.launch {
-                                        prefs.update { it.copy(proxyPort = cleaned.toIntOrNull() ?: 0) }
+                                        // 清空输入框即视为关闭代理（端口 0），非配置缺失兜底
+                                        saveTelegram { it.copy(proxyPort = cleaned.toIntOrNull() ?: 0) } // ALLOW-DEFAULT-FILL: 空串=关闭代理
                                     }
                                 },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -376,7 +405,7 @@ fun SettingTelegramPage() {
                                 value = proxyUsernameText,
                                 onValueChange = { value ->
                                     proxyUsernameText = value
-                                    scope.launch { prefs.update { it.copy(proxyUsername = proxyUsernameText) } }
+                                    scope.launch { saveTelegram { it.copy(proxyUsername = proxyUsernameText) } }
                                 },
                                 singleLine = true,
                                 modifier = Modifier.width(200.dp),
@@ -397,7 +426,7 @@ fun SettingTelegramPage() {
                                 value = proxyPasswordText,
                                 onValueChange = { value ->
                                     proxyPasswordText = value
-                                    scope.launch { prefs.update { it.copy(proxyPassword = proxyPasswordText) } }
+                                    scope.launch { saveTelegram { it.copy(proxyPassword = proxyPasswordText) } }
                                 },
                                 nameHint = "TELEGRAM_PROXY_PASSWORD",
                                 typeHint = CredentialType.BASIC_AUTH,

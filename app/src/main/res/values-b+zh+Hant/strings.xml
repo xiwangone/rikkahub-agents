@@ -4656,6 +4656,7 @@
   <string name="chat_message_delete_confirm">刪除這則訊息？此操作無法復原。</string>
   <string name="chat_page_waiting_first_chunk">仍在等待首包…</string>
   <string name="common_retry">重試</string>
+  <string name="common_keystore_unavailable">安全儲存不可用，請稍後再試。</string>
   <string name="doctor_msg_cache_clear_confirm">這將清空應用程式快取的全部內容，包括螢幕截圖、照片與錄音，且無法恢復。確定繼續嗎？</string>
   <string name="image_preview_save_failed">圖片儲存失敗，請檢查儲存權限或剩餘空間。</string>
   <string name="imggen_error_no_model_selected">未選擇生圖模型，請先在生圖設定中選擇模型。</string>

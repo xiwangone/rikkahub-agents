@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.crypto
 
 import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -48,18 +51,35 @@ internal class EncryptedJsonStore<T : Any>(
         }
     }
 
-    fun write(state: T) {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
-        val encrypted = cipher.doFinal(json.encodeToString(serializer, state).encodeToByteArray())
-        val parent = file.parentFile ?: file
-        parent.mkdirs()
-        val temp = File(parent, "${file.name}.tmp-${System.nanoTime()}")
-        try {
-            temp.writeBytes(cipher.iv + encrypted)
-            replaceFilePreservingTarget(temp, file)
-        } finally {
-            runCatching { temp.delete() }
+    /**
+     * 写入失败返回 false，不抛异常：密钥不可用时内存里的新状态仍可用（本次登录
+     * 不受影响），只是下次启动需重新登录；崩应用比丢一次持久化更糟。
+     * 只接住 KeyStore 与落盘相关的失败类型；其他编程错误继续抛出。
+     */
+    fun write(state: T): Boolean {
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
+            val encrypted = cipher.doFinal(json.encodeToString(serializer, state).encodeToByteArray())
+            val parent = file.parentFile ?: file
+            parent.mkdirs()
+            val temp = File(parent, "${file.name}.tmp-${System.nanoTime()}")
+            try {
+                temp.writeBytes(cipher.iv + encrypted)
+                replaceFilePreservingTarget(temp, file)
+            } finally {
+                runCatching { temp.delete() }
+            }
+            true
+        } catch (e: GeneralSecurityException) {
+            AppLogger.e("EncryptedJsonStore", "failed to write credential store: ${file.name}", e)
+            false
+        } catch (e: ProviderException) {
+            AppLogger.e("EncryptedJsonStore", "failed to write credential store: ${file.name}", e)
+            false
+        } catch (e: IOException) {
+            AppLogger.e("EncryptedJsonStore", "failed to write credential store: ${file.name}", e)
+            false
         }
     }
 

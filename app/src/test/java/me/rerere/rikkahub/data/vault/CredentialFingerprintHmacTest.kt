@@ -2,13 +2,22 @@ package me.rerere.rikkahub.data.vault
 
 import android.app.Application
 import android.content.Context
+import java.security.GeneralSecurityException
+import java.security.Security
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
+import me.rerere.rikkahub.data.datastore.SyntheticSettingsKeyStore
+import me.rerere.rikkahub.data.datastore.SyntheticSettingsSecurityProvider
 import me.rerere.rikkahub.data.db.dao.VaultAuditLogDao
 import me.rerere.rikkahub.data.db.dao.VaultCredentialDao
 import me.rerere.rikkahub.data.db.entity.VaultAuditLogEntity
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -35,16 +44,24 @@ class CredentialFingerprintHmacTest {
     private val otherKey = "another-test-only-key-9876543210".toByteArray()
 
     private fun repositoryWithKey(key: ByteArray): CredentialVaultRepository =
+        repositoryWithEntries(emptyList()) { SecretKeySpec(key, "HmacSHA256") }
+
+    private fun repositoryWithEntries(
+        entries: List<VaultCredentialEntity>,
+        keyProvider: () -> SecretKey,
+    ): CredentialVaultRepository =
         CredentialVaultRepository(
             dao = object : VaultCredentialDao {
-                override suspend fun getAll(): List<VaultCredentialEntity> = emptyList()
-                override suspend fun getByName(name: String): VaultCredentialEntity? = null
+                override suspend fun getAll(): List<VaultCredentialEntity> = entries
+                override suspend fun getByName(name: String): VaultCredentialEntity? =
+                    entries.firstOrNull { it.name == name }
+
                 override suspend fun upsert(entry: VaultCredentialEntity): Long = 0L
                 override suspend fun insertIfAbsent(entry: VaultCredentialEntity): Long = 0L
                 override suspend fun update(entry: VaultCredentialEntity) = Unit
                 override suspend fun updateAll(entries: List<VaultCredentialEntity>) = Unit
                 override suspend fun delete(entry: VaultCredentialEntity) = Unit
-                override suspend fun count(): Int = 0
+                override suspend fun count(): Int = entries.size
                 override suspend fun clearAll() = Unit
             },
             auditDao = object : VaultAuditLogDao {
@@ -72,7 +89,7 @@ class CredentialFingerprintHmacTest {
                 override suspend fun clearAll() = Unit
             },
             vaultPreferences = VaultPreferences(context),
-            fingerprintKeyProvider = { SecretKeySpec(key, "HmacSHA256") },
+            fingerprintKeyProvider = keyProvider,
         )
 
     @Test
@@ -100,5 +117,44 @@ class CredentialFingerprintHmacTest {
             .joinToString("") { "%02x".format(it) }
             .take(16)
         assertNotEquals(sha256, repositoryWithKey(testKey).fingerprint(v))
+    }
+
+    @Test
+    fun `fingerprint returns null when key provider throws`() {
+        val repo = repositoryWithEntries(emptyList()) {
+            throw GeneralSecurityException("synthetic keystore failure")
+        }
+        assertNull(repo.fingerprint("test-value-abcdefghijklmnop"))
+    }
+
+    @Test
+    fun `same-value lookup and duplicate groups stay empty when fingerprint unavailable`() {
+        // 合成 KeyStore 让值可解密，但指纹密钥源抛异常：判重必须返回空，而不是把
+        // 所有条目都当成同值（null == null 的陷阱）。
+        val provider = SyntheticSettingsSecurityProvider()
+        Security.insertProviderAt(provider, 1)
+        SyntheticSettingsKeyStore.key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        SyntheticSettingsKeyStore.unavailable = false
+        try {
+            val value = "test-value-abcdefghijklmnop"
+            val entries = listOf("KEY_ONE", "KEY_TWO").map { name ->
+                VaultCredentialEntity(
+                    name = name,
+                    valueEncrypted = ProviderCredentialCipher.encrypt(value),
+                )
+            }
+            val repo = repositoryWithEntries(entries) {
+                throw GeneralSecurityException("synthetic keystore failure")
+            }
+            assertNull(repo.fingerprint(value))
+            runBlocking {
+                assertEquals(emptyList<String>(), repo.findSameValueNames(value))
+                assertEquals(emptyList<List<String>>(), repo.findDuplicateGroups())
+            }
+        } finally {
+            SyntheticSettingsKeyStore.key = null
+            SyntheticSettingsKeyStore.unavailable = false
+            Security.removeProvider(provider.name)
+        }
     }
 }
