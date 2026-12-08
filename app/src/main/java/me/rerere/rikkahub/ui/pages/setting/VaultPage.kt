@@ -386,9 +386,9 @@ fun VaultPage() {
                             is VaultImportOutcome.Success -> {
                                 val result = outcome.result
                                 importResult =
-                                    context.getString(R.string.vault_import_success, result.imported, result.parsed) +
+                                    resources.getString(R.string.vault_import_success, result.imported, result.parsed) +
                                         if (result.overwrittenDifferentValue.isNotEmpty()) {
-                                            "\n" + context.getString(
+                                            "\n" + resources.getString(
                                                 R.string.vault_import_overwritten,
                                                 result.overwrittenDifferentValue.size,
                                             )

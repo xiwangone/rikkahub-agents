@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,8 @@ internal fun EditedFilesList(
     if (editedFiles.isEmpty()) return
 
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：Composable 作用域内用 context.getString 会被 lint 判为配置变化后取到过期值。
+    val resources = LocalResources.current
     val toaster = LocalToaster.current
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
@@ -267,7 +270,7 @@ internal fun EditedFilesList(
                                 context.startActivity(intent)
                             }.onFailure {
                                 toaster.show(
-                                    context.getString(R.string.attachment_open_failed),
+                                    resources.getString(R.string.attachment_open_failed),
                                     type = ToastType.Error,
                                 )
                             }
@@ -327,7 +330,7 @@ internal fun EditedFilesList(
                                 context.startActivity(Intent.createChooser(intent, null))
                             }.onFailure {
                                 toaster.show(
-                                    context.getString(R.string.attachment_open_failed),
+                                    resources.getString(R.string.attachment_open_failed),
                                     type = ToastType.Error,
                                 )
                             }

@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.SerializationException
@@ -176,6 +177,8 @@ fun CustomBodies(
     onUpdate: (List<CustomBody>) -> Unit,
 ) {
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -263,7 +266,7 @@ fun CustomBodies(
                                         jsonParseError = null
                                     } catch (e: SerializationException) {
                                         jsonParseError =
-                                            context.getString(
+                                            resources.getString(
                                                 R.string.assistant_page_invalid_json,
                                                 e.message?.take(100) ?: "",
                                             )

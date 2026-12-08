@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,6 +64,8 @@ fun GrokProviderConfigure(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val canEnable = accounts.any { it.enabled && it.tokenStatus != GrokTokenStatus.INVALID }
 
     LaunchedEffect(oauthStatus) {
@@ -234,7 +237,7 @@ fun GrokProviderConfigure(
                                 .onFailure {
                                     if (it is CancellationException) throw it
                                     toaster.show(
-                                        it.message ?: context.getString(R.string.grok_refresh_failed),
+                                        it.message ?: resources.getString(R.string.grok_refresh_failed),
                                         type = ToastType.Error,
                                     )
                                 }

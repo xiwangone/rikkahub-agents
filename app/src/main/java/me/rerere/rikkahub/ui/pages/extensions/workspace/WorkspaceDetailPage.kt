@@ -507,7 +507,7 @@ fun WorkspaceDetailPage(id: String) {
                                                             context.startActivity(Intent.createChooser(intent, null))
                                                         }.onFailure {
                                                             toaster.show(
-                                                                context.getString(R.string.attachment_open_failed),
+                                                                resources.getString(R.string.attachment_open_failed),
                                                                 type = ToastType.Error,
                                                             )
                                                         }

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,8 @@ fun VideoPlayerDialog(
     onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
+    // 资源取值走 LocalResources（configuration-aware）：避免 lint 的 LocalContextGetResourceValueCall
+    val resources = LocalResources.current
     val toaster = LocalToaster.current
     var error by remember(file) { mutableStateOf<PlaybackException?>(null) }
     val player = remember(file) {
@@ -118,7 +121,7 @@ fun VideoPlayerDialog(
                                 context.startActivity(Intent.createChooser(intent, null))
                             }.onFailure {
                                 toaster.show(
-                                    context.getString(R.string.attachment_open_failed),
+                                    resources.getString(R.string.attachment_open_failed),
                                     type = ToastType.Error,
                                 )
                             }
