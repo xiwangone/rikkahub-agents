@@ -70,6 +70,7 @@ import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Share01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.components.ai.ProviderBalanceText
 import me.rerere.rikkahub.ui.components.ai.providerDisplayName
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -184,6 +185,8 @@ fun SettingProviderDetailPage(
     // 图标手动覆盖：点顶部图标打开选择器，选完写覆盖表（渲染优先级：覆盖 > 品牌匹配 > 首字母）
     val settingsStore = koinInject<SettingsStore>()
     val iconScope = rememberCoroutineScope()
+    // 保存用独立作用域：新建 provider 要先等落盘完成再关页面，否则页面销毁会取消写盘
+    val saveScope = rememberCoroutineScope()
     val iconContext = LocalContext.current
     var showIconPicker by remember { mutableStateOf(false) }
     val bundledIconNames = remember(iconContext) {
@@ -208,8 +211,15 @@ fun SettingProviderDetailPage(
         }
     }
     val onDelete = {
-        vm.updateSettings { current -> current.copy(providers = current.providers - provider) }
-        navController.popBackStack()
+        AppLog.i(
+            "SettingProvider",
+            "deleteFromDetail: ${provider.id} name=${provider.name} builtIn=${provider.builtIn}",
+        )
+        // 写完再返回：删除也要等落盘，否则页面销毁会取消写盘（删除看起来没生效）
+        saveScope.launch {
+            vm.updateSettingsAndWait { current -> current.copy(providers = current.providers - provider) }
+            navController.popBackStack()
+        }
     }
 
     // 新建模式的保存：校验不过只弹错、不落盘、不退页；通过才插到列表最前并回列表。
@@ -227,12 +237,19 @@ fun SettingProviderDetailPage(
 
             null -> {
                 val saved = toSave.copyProvider(name = toSave.name.trim())
-                vm.updateSettings { current ->
-                    current.copy(providers = listOf(saved) + current.providers)
+                AppLog.i(
+                    "SettingProvider",
+                    "addFromDetail: ${saved.id} name=${saved.name} type=${saved.providerKey} count=${settings.providers.size + 1}",
+                )
+                // 写完再返回：等落盘完成再关页面，否则页面销毁会取消写盘
+                saveScope.launch {
+                    vm.updateSettingsAndWait { current ->
+                        current.copy(providers = listOf(saved) + current.providers)
+                    }
+                    NewProviderScrollRequest.request(saved.id.toString())
+                    toaster.show(saveSuccessText, type = ToastType.Success)
+                    navController.popBackStack()
                 }
-                NewProviderScrollRequest.request(saved.id.toString())
-                toaster.show(saveSuccessText, type = ToastType.Success)
-                navController.popBackStack()
             }
         }
     }

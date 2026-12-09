@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -25,6 +26,7 @@ class AssistantVM(
     }
 
     fun addAssistant(assistant: Assistant) {
+        AppLog.i("Assistant", "add: ${assistant.id} name=${assistant.name}")
         viewModelScope.launch {
             settingsStore.update { current ->
                 current.copy(assistants = current.assistants + assistant)
@@ -33,6 +35,7 @@ class AssistantVM(
     }
 
     fun removeAssistant(assistant: Assistant) {
+        AppLog.i("Assistant", "remove: ${assistant.id} name=${assistant.name}")
         viewModelScope.launch {
             cleanupAssistantFiles(assistant)
 

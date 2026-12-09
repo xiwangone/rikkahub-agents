@@ -74,6 +74,7 @@ import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.datastore.ProviderDescriptors
 import me.rerere.rikkahub.data.gemini.GeminiAccountRepository
 import me.rerere.rikkahub.data.grok.GrokAccountRepository
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
@@ -255,6 +256,11 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     // 新建与导入走同一条路：清搜索词与启用过滤 → 记待滚 id → 插到列表最前
     // 本页只有「新建」与「导入」两个入口，统一走 addProvider
     fun addProvider(provider: ProviderSetting) {
+        // 新增留痕：只记 id/名称/类型与插入后的总数，不碰密钥与端点
+        AppLog.i(
+            "SettingProvider",
+            "add: ${provider.id} name=${provider.name} type=${provider.providerKey} count=${settings.providers.size + 1}",
+        )
         searchQuery = ""
         // 订阅类等新项默认未启用：不关掉「只看已启用」会被过滤掉，待滚请求也一直挂着
         showEnabledOnly = false
@@ -497,6 +503,10 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 confirmButton = {
                     TextButton(
                         onClick = {
+                            AppLog.i(
+                                "SettingProvider",
+                                "delete: ${target.id} name=${target.name} builtIn=${target.builtIn} count=${settings.providers.size - 1}",
+                            )
                             vm.updateSettings { current ->
             current.copy(
                                     providers = current.providers.filter { it.id != target.id },

@@ -69,6 +69,8 @@ fun SettingSearchDetailPage(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val nav = LocalNavController.current
+    // 删除用页面作用域：要先等落盘完成再关页面，否则页面销毁会取消写盘
+    val scope = rememberCoroutineScope()
 
     val service = settings.searchServices.find { it.id == serviceId } ?: return
     val serviceIndex = settings.searchServices.indexOf(service)
@@ -150,12 +152,15 @@ fun SettingSearchDetailPage(
         message = stringResource(R.string.common_delete_confirm_message, options.displayName),
         onConfirm = {
             pendingDelete.confirm()
-            vm.updateSettings { current ->
-                if (current.searchServices.size > 1) {
-                    current.copy(searchServices = current.searchServices.filterNot { it.id == serviceId })
-                } else current
+            // 写完再返回：删除要等落盘，否则页面销毁会取消写盘（删除看起来没生效）
+            scope.launch {
+                vm.updateSettingsAndWait { current ->
+                    if (current.searchServices.size > 1) {
+                        current.copy(searchServices = current.searchServices.filterNot { it.id == serviceId })
+                    } else current
+                }
+                nav.popBackStack()
             }
-            nav.popBackStack()
         },
         onDismiss = { pendingDelete.dismiss() },
     )

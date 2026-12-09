@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +72,7 @@ import me.rerere.rikkahub.ui.pages.setting.components.typeName
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.launch
 
 private enum class MediaProviderDetailTab(
     override val icon: ImageVector,
@@ -90,6 +92,8 @@ fun SettingMediaProviderDetailPage(
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
+    // 保存/删除用页面作用域：要先等落盘完成再关页面，否则页面销毁会取消写盘
+    val scope = rememberCoroutineScope()
     val provider = settings.mediaGenerationProviders.find { it.id == id } ?: return
     val toaster = LocalToaster.current
     val resources = LocalResources.current
@@ -119,10 +123,13 @@ fun SettingMediaProviderDetailPage(
         )
     }
     val onDelete = {
-        vm.updateSettings { latest ->
-            latest.copy(mediaGenerationProviders = latest.mediaGenerationProviders.filter { it.id != id })
+        // 写完再返回：删除要等落盘，否则页面销毁会取消写盘（删除看起来没生效）
+        scope.launch {
+            vm.updateSettingsAndWait { latest ->
+                latest.copy(mediaGenerationProviders = latest.mediaGenerationProviders.filter { it.id != id })
+            }
+            navController.popBackStack()
         }
-        navController.popBackStack()
     }
 
     val name = draft.name.ifEmpty { draft.typeName }

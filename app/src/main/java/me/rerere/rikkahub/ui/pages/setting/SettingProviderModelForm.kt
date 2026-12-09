@@ -65,6 +65,7 @@ import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
@@ -297,12 +298,15 @@ internal fun AddModelButton(
             baseUrl = parentProvider.baseUrlOrNull(),
             iconOverride = iconOverride,
             onModelSelected = { model ->
+                AppLog.i("ProviderModel", "add: provider=${parentProvider.id} name=${parentProvider.name} model=${model.modelId}")
                 onAddModel(model.enrichCapabilities())
             },
             onModelDeselected = { model ->
+                AppLog.i("ProviderModel", "remove: provider=${parentProvider.id} model=${model.modelId}")
                 onRemoveModel(model)
             },
             onAllModelSelected = { batch ->
+                AppLog.i("ProviderModel", "addAll: provider=${parentProvider.id} count=${batch.size}")
                 val applyAll: (ProviderSetting) -> ProviderSetting = { current ->
                     val existingIds = current.models.mapTo(HashSet()) { it.modelId }
                     current.copyProvider(
@@ -316,6 +320,7 @@ internal fun AddModelButton(
                 }
             },
             onAllModelDeselected = { filteredModels ->
+                AppLog.i("ProviderModel", "removeAll: provider=${parentProvider.id} count=${filteredModels.size}")
                 val applyClear: (ProviderSetting) -> ProviderSetting = { current ->
                     val removeIds = filteredModels.mapTo(HashSet()) { it.modelId }
                     current.copyProvider(

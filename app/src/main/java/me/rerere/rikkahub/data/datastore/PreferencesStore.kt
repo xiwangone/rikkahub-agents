@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
@@ -868,11 +870,24 @@ class SettingsStore(
         try {
             val diffBase = if (forceFullWrite) null else previous.takeIf { !it.init }
             persistSettingsTo(dataStore, settings, diffBase)
+            if (settings.providers.size != previous.providers.size) {
+                AppLog.i(TAG, "persist ok: providers ${previous.providers.size} -> ${settings.providers.size}")
+            }
         } catch (_: KeystoreWriteUnavailableException) {
+            // 失败必记：写盘失败是低频事件，但用户看到的是“改了没生效”，没日志无从定位
+            AppLog.w(
+                TAG,
+                "persist aborted(keystore unavailable): providers ${previous.providers.size} <- ${settings.providers.size}",
+            )
             rollbackTo(previous)
             // 密钥不可用：整次保存已作废且内存已回滚（改动 visibly 不生效），不再上抛；
             // 失败日志已在加密守卫处记下，用户可在密钥恢复后重试。
         } catch (failure: Throwable) {
+            AppLog.e(
+                TAG,
+                "persist failed: providers ${previous.providers.size} <- ${settings.providers.size}",
+                failure,
+            )
             rollbackTo(previous)
             throw failure
         }
@@ -1032,7 +1047,11 @@ class SettingsStore(
     suspend fun update(fn: (Settings) -> Settings) {
         initialization.await()
         transformLock.withLock {
-            persistSettings(fn(settingsFlow.value))
+            val after = fn(settingsFlow.value)
+            // 写盘一旦开始就不能被调用方取消：内存已改、盘未写时只能回滚，
+            // 用户刚做的修改会被静默吞掉（保存后立刻返回上一页即此场景：
+            // 页面 ViewModel 销毁 → viewModelScope 取消 → dataStore.edit 抛 JobCancellationException）。
+            withContext(NonCancellable) { persistSettings(after) }
         }
     }
 
