@@ -510,8 +510,9 @@ class ChatService(
 
     // ---- Session 管理 ----
 
-    internal fun getOrCreateSession(conversationId: Uuid): ConversationSession =
-        sessions.computeIfAbsent(conversationId) { id ->
+    internal fun getOrCreateSession(conversationId: Uuid): ConversationSession {
+        var isNew = false
+        return sessions.computeIfAbsent(conversationId) { id ->
             val settings = settingsStore.settingsFlow.value
             ConversationSession(
                 id = id,
@@ -523,7 +524,7 @@ class ChatService(
                 scope = appScope,
                 onIdle = { removeSession(it) },
             ).also {
-                _sessionsVersion.value++
+                isNew = true
                 // 深挖-R1：创建时即调度一次 idle check——只读路径创建的 session 既不加引用
                 // 也不产生 job，原先没有任何回收触发点，会在进程生命周期内常驻内存。
                 // check 5 秒后才跑且重验 refCount/isGenerating，已被 acquire 或正在生成的
@@ -531,7 +532,13 @@ class ChatService(
                 it.scheduleIdleCheck()
                 AppLog.i(TAG, "createSession: $id (total: ${sessions.size + 1})")
             }
+        }.also {
+            // 版本信号必须在新会话已写入 sessions 之后再发：getConversationJobs
+            // 在版本号变化时快照 sessions，信号先于数据会让订阅方看到空表，
+            // 且版本号不再变化、订阅方永不纠正，后台悬浮窗因此收不到运行中的任务。
+            if (isNew) _sessionsVersion.value++
         }
+    }
 
     /**
      * 会话被回收前，把内存中的最新快照落盘。
