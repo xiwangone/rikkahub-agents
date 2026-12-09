@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.ui.activity.RestartTrampoline
 import java.io.File
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -70,10 +71,18 @@ class RikkaHubApp : Application() {
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        // :restart 跳板进程不装待还原：跳板起来时主进程还活着、待还原又已挂起，
+        // PendingDatabaseRestore 会以“已有其他 App 进程在跑”为由拒绝、直接让 Application 建不起来；
+        // 跳板本就不碰数据库，待还原留给随后重启的主进程在启动时应用。
         // Application attachment precedes app ContentProvider.onCreate and Application.onCreate.
         // Install before either providers or Koin/Room/SettingsStore can touch the database.
         // Do not catch failures: a failed rollback must prevent this process from starting.
-        pendingRestoreInstalled = PendingDatabaseRestore.applyAtStartup(this)
+        pendingRestoreInstalled =
+            if (RestartTrampoline.isRestartProcess(this)) {
+                false
+            } else {
+                PendingDatabaseRestore.applyAtStartup(this)
+            }
     }
 
     companion object {
@@ -84,16 +93,15 @@ class RikkaHubApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // 日志先行：恢复三个日志开关并装好跨模块桥，再做其他启动步骤——
+        if (RestartTrampoline.isRestartProcess(this)) return // :restart 进程跳过重初始化
+        // 日志先行：先装好日志开关与跨模块桥，再做其他启动步骤——
         // 数据库自检、JSch 配置、隧道自启等早期日志才能进内存 buffer。
         // 只是各读一次 SharedPreferences 并设一个字段，无阻塞 I/O 与重初始化；
         // 启动期日志先进有上限的内存 buffer（重要 800 / 详细 2000），
         // FileLogSink.init 之前的不落盘（不引入无界队列，取舍见日志说明）。
-        me.rerere.rikkahub.data.log.AppLog.startIfEnabled(this)
+        installAppLoggerBridge(this)
         me.rerere.rikkahub.ui.pages.extensions.workspace.seedGlobalAgentsTemplateIfNeeded(this)
         me.rerere.rikkahub.utils.AppIconManager.registerLifecycleFlush(this)
-        me.rerere.common.android.Logging.startIfEnabled(this)
-        installAppLoggerBridge()
         // 应用内语言：API 33+ 由系统按应用语言持久化，无需处理；
         // API 26–32 需在进程启动时把已选语言重新写回资源，否则重启后回退到系统语言。
         me.rerere.rikkahub.utils.AppLocale.restoreOnStartup(this)
@@ -909,7 +917,11 @@ private fun installSshDnsBridge() {
  * 放在文件级（而非 RikkaHubApp 成员）：类内已有 24 个函数，detekt `TooManyFunctions`
  * 阈值 25，再添一个就红；这里的逻辑又不依赖实例状态。
  */
-private fun installAppLoggerBridge() {
+private fun installAppLoggerBridge(context: Context) {
+    // 日志开关先恢复：后面的启动步骤（数据库自检、JSch 配置、隧道自启）产生的
+    // 早期日志才能进内存 buffer；开关恢复与桥安装收在这里，顺序不可调换。
+    me.rerere.rikkahub.data.log.AppLog.startIfEnabled(context)
+    me.rerere.common.android.Logging.startIfEnabled(context)
     me.rerere.common.log.AppLogger.install(
         object : me.rerere.common.log.AppLogger.Sink {
             override fun d(tag: String, message: String) = me.rerere.rikkahub.data.log.AppLog.d(tag, message)

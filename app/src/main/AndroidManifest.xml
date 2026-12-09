@@ -359,6 +359,14 @@
       </intent-filter>
     </activity>
     <activity
+      android:name=".ui.activity.RestartTrampolineActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:noHistory="true"
+      android:process=":restart"
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+    <activity
       android:name=".ui.activity.CodexOAuthRedirectActivity"
       android:exported="true"
       android:theme="@android:style/Theme.Translucent.NoTitleBar">

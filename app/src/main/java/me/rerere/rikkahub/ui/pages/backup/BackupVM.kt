@@ -83,6 +83,14 @@ class BackupVM(
             ),
         )
 
+    /**
+     * 最近一次导入前生成的**回滚包**（同机备份），供 UI 告诉用户到哪里去找回退。
+     *
+     * 必须在 init 之前声明：init 会起一条 Dispatchers.IO 协程写它，而属性按声明顺序初始化；
+     * 声明在 init 之后时，协程可能抢在字段初始化之前跑到，对 null 的 StateFlow 调 setValue 闪退。
+     */
+    val lastMigrationRollback = MutableStateFlow<File?>(null)
+
     init {
         loadBackupFileItems()
         loadS3BackupFileItems()
@@ -319,9 +327,6 @@ class BackupVM(
     suspend fun exportMigrationPackage(): MigrationExportResult = withContext(Dispatchers.IO) {
         migrationExporter.export(config = settings.value.activeWebDavConfig())
     }
-
-    /** 最近一次导入前生成的**回滚包**（同机备份），供 UI 告诉用户到哪里去找回退。 */
-    val lastMigrationRollback = MutableStateFlow<File?>(null)
 
     /**
      * 导入「迁移包」：**全量覆盖**，但导入前会先自动做一次同机备份（回滚点）。
