@@ -678,10 +678,8 @@ private fun ChatLoadingIndicator(processingStatus: String?, modifier: Modifier =
     Row(
         modifier = modifier.fillMaxWidth().padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        // 只有加载图标时居中：生成中是最常见的状态，图标贴左看着像漏排。
-        // 带状态文字时仍左对齐 —— 文字与复制按钮跟在图标后面，居中会把它们拆散。
-        horizontalArrangement =
-            if (processingStatus == null) Arrangement.Center else Arrangement.spacedBy(8.dp),
+        // 图标与状态文字作为一组居中：只有图标时居中，带状态文字与复制按钮时整组居中。
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         RabbitLoadingIndicator(
             modifier = Modifier.size(28.dp),
