@@ -646,24 +646,25 @@ private suspend fun connectJumpTarget(
  *     model doesn't burn round-trips brute-forcing the same wrong password.
  *   - generic connect_failed: anything else.
  */
-/** 判断是否为主机密钥变化错误（不重试，需用户确认后 forget host key）。 */
+/** 是否主机密钥变化错误：命中则不重试（需先 forget host key）。异常文案与 host_key_changed 错误码都识别。 */
 internal fun isHostKeyChange(msg: String?): Boolean {
     val m = msg.orEmpty()
     return m.contains("HostKey", ignoreCase = true) ||
         m.contains("host key", ignoreCase = true) ||
+        m.contains("host_key_changed", ignoreCase = true) ||
         m.contains("identification has changed", ignoreCase = true) ||
         m.contains("REMOTE HOST IDENTIFICATION", ignoreCase = true)
 }
 
-/** 判断是否为认证失败（不重试，避免锁死账户）。 */
+/** 是否认证失败：命中则不重试，避免锁死账户。异常文案与 auth_failed 错误码都识别；终端页、测连通、重试门与 fallback 判定共用同一口径。 */
 internal fun isAuthFailure(msg: String?): Boolean {
     val m = msg.orEmpty()
     return m.contains("Auth fail", ignoreCase = true) ||
         m.contains("auth cancel", ignoreCase = true) ||
         m.contains("USERAUTH fail", ignoreCase = true) ||
         m.contains("Authentication failed", ignoreCase = true) ||
-        m.contains("Permission denied (publickey", ignoreCase = true) ||
-        m.contains("Permission denied (password", ignoreCase = true)
+        m.contains("Permission denied", ignoreCase = true) ||
+        m.contains("auth_failed", ignoreCase = true)
 }
 
 internal fun wrapConnectError(host: String, e: Throwable): JsonObject {

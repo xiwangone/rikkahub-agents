@@ -12,6 +12,16 @@ import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 
 /**
+ * Required-field check, aligned with the settings dialog (which rejects blank
+ * name/host/user and out-of-range ports before saving). A missing key and a
+ * blank string are both rejected: [optString] returns "" for an empty-string
+ * argument, so a null-only check would let blank values through to the database.
+ */
+private fun requireNonBlank(value: String?, field: String): String =
+    value?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("$field is required and must not be blank")
+
+/**
  * Build a [SshHostEntity] from save_ssh_host parameters. Extracted from the
  * tool body so the mapping is unit-testable without a repository.
  *
@@ -21,10 +31,13 @@ import me.rerere.rikkahub.data.db.entity.SshHostEntity
  * device); only the user may set it, from the settings UI.
  */
 internal fun sshHostEntityFromSaveInput(p: JsonObject, nowMs: Long): SshHostEntity {
-    val name = p.optString("name") ?: error("name is required")
-    val host = p.optString("host") ?: error("host is required")
-    val user = p.optString("user") ?: error("user is required")
+    val name = requireNonBlank(p.optString("name"), "name")
+    val host = requireNonBlank(p.optString("host"), "host")
+    val user = requireNonBlank(p.optString("user"), "user")
     val port = p.optInt("port") ?: 22
+    if (port !in 1..65535) {
+        throw IllegalArgumentException("port must be in 1..65535, got $port")
+    }
     val password = p.optString("password")
     val privateKey = p.optString("private_key")
     val passphrase = p.optString("passphrase")

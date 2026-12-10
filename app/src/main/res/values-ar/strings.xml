@@ -2509,6 +2509,7 @@
   <string name="chat_page_vault_revoke_failed">فشل الإلغاء: %1$s</string>
   <string name="chat_page_backend_label">⚙ %1$s</string>
   <string name="chat_page_backend_local">هذا الجهاز</string>
+  <string name="ssh_terminal_credential_undecryptable">تعذّر فك تشفير بيانات الاعتماد: %1$s (ربما فُقد المفتاح). أعد إدخال كلمة المرور أو المفتاح الخاص لهذا المضيف</string>
   <string name="ssh_terminal_host_not_found">المضيف غير موجود: %1$s</string>
   <string name="ssh_terminal_no_credential">لا توجد بيانات سرية متاحة (vault ref: %1$s)</string>
   <string name="ssh_terminal_connect_failed">فشل الاتصال: %1$s</string>

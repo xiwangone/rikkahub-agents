@@ -4,6 +4,7 @@ import android.content.Context
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.SshHostRepository
+import me.rerere.rikkahub.data.repository.UndecryptableCredentialException
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.workspace.ssh.SshFallbackAddress
 
@@ -129,22 +130,44 @@ suspend fun testSshHostConnection(
     host: SshHostEntity,
     perAddressTimeoutMs: Int = TEST_CONNECTION_TIMEOUT_MS,
 ): SshTestConnectionResult {
-    val auth = when (val r = resolveHostAuthDetailed(host, vaultRepository, context)) {
+    // 列表实体是宽容读取：解不开的字段保留密文原文，绝不能把它当密码发出去。
+    // 先严格读一次：解不开就明示、不拨号、不记红；主机已被删也一样，不拿旧实体拨号。
+    // 与仓库的分层口径一致（连接用途必须走单主机读取），其余调用点均已严格读，
+    // 这里是唯一直接拿宽容实体当认证材料的入口。
+    val resolvedHost = try {
+        repo.getByName(host.name)
+    } catch (e: UndecryptableCredentialException) {
+        AppLog.w(TAG_TEST_CONN, "test connection: credential undecryptable for ${e.hostName} (${e.field})")
+        return SshTestConnectionResult(
+            ok = false,
+            address = SshFallbackAddress(host.host, host.port).displayAddress(host.port),
+            latencyMs = 0,
+            error = "Credential for host '${e.hostName}' cannot be decrypted (the key may be lost). Re-enter the credentials for this host.",
+            tried = emptyList(),
+        )
+    } ?: return SshTestConnectionResult(
+        ok = false,
+        address = SshFallbackAddress(host.host, host.port).displayAddress(host.port),
+        latencyMs = 0,
+        error = "Host not found: ${host.name}",
+        tried = emptyList(),
+    )
+    val auth = when (val r = resolveHostAuthDetailed(resolvedHost, vaultRepository, context)) {
         is HostAuthResolution.Ready -> r.auth
         is HostAuthResolution.Unusable -> return SshTestConnectionResult(
             ok = false,
-            address = SshFallbackAddress(host.host, host.port).displayAddress(host.port),
+            address = SshFallbackAddress(resolvedHost.host, resolvedHost.port).displayAddress(resolvedHost.port),
             latencyMs = 0,
             error = r.reason,
             tried = emptyList(),
         )
     }
-    val jumpSpec = when (val jr = resolveJump(host, repo, vaultRepository, context)) {
+    val jumpSpec = when (val jr = resolveJump(resolvedHost, repo, vaultRepository, context)) {
         is JumpResolution.Ready -> jr.spec
         JumpResolution.NotConfigured -> null
         is JumpResolution.Unusable -> return SshTestConnectionResult(
             ok = false,
-            address = SshFallbackAddress(host.host, host.port).displayAddress(host.port),
+            address = SshFallbackAddress(resolvedHost.host, resolvedHost.port).displayAddress(resolvedHost.port),
             latencyMs = 0,
             error = jr.reason,
             tried = emptyList(),
@@ -152,18 +175,18 @@ suspend fun testSshHostConnection(
     }
     val tried = ArrayList<String>()
     var lastError: String? = null
-    var lastAddress = SshFallbackAddress(host.host, host.port).displayAddress(host.port)
-    for ((dialHost, dialPort) in host.dialTargets()) {
-        val dialAddress = SshFallbackAddress(dialHost, dialPort).displayAddress(host.port)
+    var lastAddress = SshFallbackAddress(resolvedHost.host, resolvedHost.port).displayAddress(resolvedHost.port)
+    for ((dialHost, dialPort) in resolvedHost.dialTargets()) {
+        val dialAddress = SshFallbackAddress(dialHost, dialPort).displayAddress(resolvedHost.port)
         lastAddress = dialAddress
-        when (val outcome = tryTestAddress(context, repo, host, auth, jumpSpec, dialHost, dialPort, perAddressTimeoutMs, tried)) {
+        when (val outcome = tryTestAddress(context, repo, resolvedHost, auth, jumpSpec, dialHost, dialPort, perAddressTimeoutMs, tried)) {
             is TestAddressOutcome.Finished -> return outcome.result
             is TestAddressOutcome.Next -> lastError = outcome.error
         }
     }
     // 全部地址都失败：记红（最后试的地址 + 失败原因可见，不静默吞掉）。
     // 记红本身失败不影响结果（落盘失败不该把“已知的连通性结论”改成崩溃）。
-    runCatching { repo.recordConnectionResult(host.name, ok = false, address = lastAddress) }
+    runCatching { repo.recordConnectionResult(resolvedHost.name, ok = false, address = lastAddress) }
     return SshTestConnectionResult(
         ok = false,
         address = lastAddress,

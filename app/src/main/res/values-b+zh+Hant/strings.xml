@@ -3627,6 +3627,7 @@
   <string name="chat_page_vault_revoke_failed">撤銷失敗: %1$s</string>
   <string name="chat_page_backend_label">⚙ %1$s</string>
   <string name="chat_page_backend_local">本機</string>
+  <string name="ssh_terminal_credential_undecryptable">憑據無法解密：%1$s（金鑰可能已遺失），請重新輸入密碼或私鑰</string>
   <string name="ssh_terminal_host_not_found">主機不存在: %1$s</string>
   <string name="ssh_terminal_no_credential">無可用憑證（vault ref: %1$s）</string>
   <string name="ssh_terminal_connect_failed">連接失敗: %1$s</string>

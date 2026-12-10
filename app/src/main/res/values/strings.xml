@@ -3751,6 +3751,7 @@
   <string name="chat_page_vault_revoke_failed">Revocation failed: %1$s</string>
   <string name="chat_page_backend_label">⚙ %1$s</string>
   <string name="chat_page_backend_local">Local</string>
+  <string name="ssh_terminal_credential_undecryptable">Credential cannot be decrypted: %1$s (the key may be lost). Re-enter the password or private key for this host.</string>
   <string name="ssh_terminal_host_not_found">Host not found: %1$s</string>
   <string name="ssh_terminal_no_credential">No available credential (vault ref: %1$s)</string>
   <string name="ssh_terminal_connect_failed">Connection failed: %1$s</string>

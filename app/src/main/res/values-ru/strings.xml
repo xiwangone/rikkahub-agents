@@ -3037,6 +3037,7 @@
   <string name="chat_page_vault_revoke_failed">Не удалось отозвать: %1$s</string>
   <string name="chat_page_backend_label">⚙ %1$s</string>
   <string name="chat_page_backend_local">Это устройство</string>
+  <string name="ssh_terminal_credential_undecryptable">Не удаётся расшифровать учётные данные: %1$s (ключ мог быть потерян). Введите пароль или закрытый ключ ещё раз</string>
   <string name="ssh_terminal_host_not_found">Хост не найден: %1$s</string>
   <string name="ssh_terminal_no_credential">Нет доступных учётных данных (vault ref: %1$s)</string>
   <string name="ssh_terminal_connect_failed">Ошибка подключения: %1$s</string>

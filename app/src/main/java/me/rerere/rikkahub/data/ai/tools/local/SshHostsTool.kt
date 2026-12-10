@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.workspace.ssh.SshFallbackAddress
 import me.rerere.rikkahub.data.repository.SshHostRepository
+import me.rerere.rikkahub.data.repository.UndecryptableCredentialException
 import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.rikkahub.data.vault.CredentialPurpose
 import me.rerere.rikkahub.data.vault.SshKeyGenerator
@@ -332,16 +333,16 @@ internal suspend fun resolveAuthOrError(
  * host-key changes are excluded: they are host-specific (wrong credentials / identity),
  * so switching to a different host would not help and would only burn round-trips.
  * Everything else (timeout, unreachable, handshake failure) is network/transport level
- * and worth failing over.
+ * and worth failing over. The auth / host-key decision reuses [isAuthFailure] and
+ * [isHostKeyChange] so the terminal page, the test-connection path and the tools share
+ * one caliber; the input may be a raw exception message or an error code such as
+ * `auth_failed` / `host_key_changed`.
  */
-internal fun isFallbackEligible(errorJson: String): Boolean {
-    val e = errorJson.lowercase()
+internal fun isFallbackEligible(errorText: String): Boolean {
+    val e = errorText.lowercase()
     // 跳板隧道失败（jump host 不可达）属连接类，可换 fallback
     if (e.contains("jump") || e.contains("tunnel") || e.contains("proxy")) return true
-    if (e.contains("auth") || e.contains("authentication") || e.contains("host key") ||
-        e.contains("hostkey") || e.contains("userauth") || e.contains("permission denied")
-    ) return false
-    return true
+    return !isAuthFailure(errorText) && !isHostKeyChange(errorText)
 }
 
 /**
@@ -406,7 +407,19 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
         }
         // 无任何凭证材料 = none 认证，不再拦截。proxy_command 故意不在参数白名单里：
         // 它是本地命令，只能由用户在设置页填写，模型不得设置（见 sshHostEntityFromSaveInput）。
-        val entity = sshHostEntityFromSaveInput(p, System.currentTimeMillis())
+        // 必填字段缺失/空白或端口越界时映射层抛 IllegalArgumentException，这里转成
+        // invalid_argument 信封返回给模型自纠，而不是把空串坏行存进库。
+        val entity = try {
+            sshHostEntityFromSaveInput(p, System.currentTimeMillis())
+        } catch (e: IllegalArgumentException) {
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(
+                    error = "invalid_argument",
+                    message = e.message ?: "invalid save_ssh_host arguments",
+                    hint = "Check the parameter values and retry with corrected arguments.",
+                ).toString(),
+            ))
+        }
         // 模型只给得出可编辑列（保存映射里列出的那些）。用户侧列——自定义标题、备用拨号
         // 地址、最近连接记录、主机密钥轮换开关、来源样板、代理命令——upsert 是 REPLACE
         // 整行覆盖，不在这里沿用原行，一次 save_ssh_host 就会把它们清空（设置页配好的
@@ -485,8 +498,32 @@ fun deleteSshHostTool(repo: SshHostRepository): Tool = Tool(
         )
     },
     execute = { input ->
-        val name = input.jsonObject.optString("name")
-            ?: error("name is required")
+        val name = input.jsonObject.optString("name")?.takeIf { it.isNotBlank() }
+        if (name == null) {
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(
+                    error = "invalid_argument",
+                    message = "name is required and must not be blank",
+                    hint = "Check the parameter values and retry with corrected arguments.",
+                ).toString(),
+            ))
+        }
+        // 先查存在：删一个从未保存过的名字不得报成功。凭据解不开的主机仍然存在，
+        // 而删除不需要凭据，所以解密失败按“存在”算、继续删，而不是让删除失败。
+        val exists = try {
+            repo.getByName(name) != null
+        } catch (_: UndecryptableCredentialException) {
+            true
+        }
+        if (!exists) {
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(
+                    error = "not_found",
+                    message = "no saved host: $name",
+                    hint = "Check the parameter values and retry with corrected arguments.",
+                ).toString(),
+            ))
+        }
         repo.deleteByName(name)
         listOf(UIMessagePart.Text(buildJsonObject {
             put("success", true)

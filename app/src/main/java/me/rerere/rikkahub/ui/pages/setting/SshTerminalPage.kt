@@ -83,6 +83,7 @@ import me.rerere.rikkahub.data.ai.tools.local.HostAuthResolution
 import me.rerere.rikkahub.data.ai.tools.local.ProcessProxyCommand
 import me.rerere.rikkahub.data.ai.tools.local.RemotePlatform
 import me.rerere.rikkahub.data.ai.tools.local.installSshIdentity
+import me.rerere.rikkahub.data.ai.tools.local.isAuthFailure
 import me.rerere.workspace.ssh.JumpHostProxy
 import me.rerere.rikkahub.data.ai.tools.local.knownHostsFile
 import me.rerere.rikkahub.data.ai.tools.local.newJSch
@@ -96,6 +97,7 @@ import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.repository.SshHostRepository
+import me.rerere.rikkahub.data.repository.UndecryptableCredentialException
 import me.rerere.rikkahub.data.sync.replaceFilePreservingTarget
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VAULT_REF_PREFIX
@@ -142,6 +144,29 @@ internal fun credentialRefDisplayName(host: SshHostEntity): String {
     }
     return "none"
 }
+
+/**
+ * 终端建连用的单主机读取结果：把仓库的“解不开即抛错”口径收敛到这里，
+ * 调用方按结果分支处理，异常不再逃出 [SshTerminalPage] 的建连协程。
+ *
+ * 凭据解不开（Keystore 密钥丢失，典型是重装/换机后恢复备份）时返回
+ * [Undecryptable] 而不是抛错：调用方明示用户重填凭据，不进拨号、不记红。
+ */
+internal sealed interface TerminalHostLoad {
+    data class Ready(val host: SshHostEntity) : TerminalHostLoad
+    data object NotFound : TerminalHostLoad
+    data class Undecryptable(val hostName: String, val field: String) : TerminalHostLoad
+}
+
+internal suspend fun loadTerminalHost(repo: SshHostRepository, name: String): TerminalHostLoad =
+    try {
+        when (val host = repo.getByName(name)) {
+            null -> TerminalHostLoad.NotFound
+            else -> TerminalHostLoad.Ready(host)
+        }
+    } catch (e: UndecryptableCredentialException) {
+        TerminalHostLoad.Undecryptable(e.hostName, e.field)
+    }
 
 /**
  * SSH 终端页：常驻交互式终端（PTY shell + 终端模拟器）。
@@ -329,11 +354,18 @@ fun SshTerminalPage(hostName: String) {
             finishTerminalSession()
             runCatching { sessionRef.getAndSet(null)?.disconnect() }
             runCatching { jumpSessionRef.getAndSet(null)?.disconnect() }
-            val host = hostRepo.getByName(hostName)
-            if (host == null) {
-                AppLog.w("SshTerm", "connect: host not found $hostName")
-                connectError = appContext.getString(R.string.ssh_terminal_host_not_found, hostName)
-                return@withContext
+            val host = when (val loaded = loadTerminalHost(hostRepo, hostName)) {
+                is TerminalHostLoad.Ready -> loaded.host
+                TerminalHostLoad.NotFound -> {
+                    AppLog.w("SshTerm", "connect: host not found $hostName")
+                    connectError = appContext.getString(R.string.ssh_terminal_host_not_found, hostName)
+                    return@withContext
+                }
+                is TerminalHostLoad.Undecryptable -> {
+                    AppLog.w("SshTerm", "connect: credential undecryptable for ${loaded.hostName} (${loaded.field})")
+                    connectError = appContext.getString(R.string.ssh_terminal_credential_undecryptable, loaded.hostName)
+                    return@withContext
+                }
             }
             hostTitle = host.displayTitle()
             if (trust != null) {
@@ -386,8 +418,15 @@ fun SshTerminalPage(hostName: String) {
                             // 跳板机就是自己时不建连：工具侧同款拒绝（saved host 'X' jumps to itself），
                             // 否则会经自己连自己，白白多一次握手。
                             if (jh == hostName) throw JSchException("saved host '$hostName' jumps to itself (jump_host = $jh)")
-                            val jEntity = hostRepo.getByName(jh)
-                                ?: throw JSchException("Jump host '$jh' does not exist")
+                            val jEntity = when (val loaded = loadTerminalHost(hostRepo, jh)) {
+                                is TerminalHostLoad.Ready -> loaded.host
+                                TerminalHostLoad.NotFound -> throw JSchException("Jump host '$jh' does not exist")
+                                is TerminalHostLoad.Undecryptable -> {
+                                    AppLog.w("SshTerm", "connect: credential undecryptable for jump host ${loaded.hostName} (${loaded.field})")
+                                    connectError = appContext.getString(R.string.ssh_terminal_credential_undecryptable, loaded.hostName)
+                                    return@withContext
+                                }
+                            }
                             val jAuth = when (val r = resolveHostAuthDetailed(jEntity, vaultRepo, appContext)) {
                                 is HostAuthResolution.Ready -> r.auth
                                 is HostAuthResolution.Unusable -> throw JSchException("Jump host '$jh': ${r.reason}")
@@ -493,7 +532,7 @@ fun SshTerminalPage(hostName: String) {
                         runCatching { jumpSessionRef.getAndSet(null)?.disconnect() }
                         // Authentication failures are deterministic; only retry transient network failures once.
                         // 认证失败与主机密钥待确认都是目标本身的问题，换地址也没用，直接退出拨号循环。
-                        if (e.message?.contains("Auth fail") == true) break@dialLoop
+                        if (isAuthFailure(e.message)) break@dialLoop
                         // 未知 / 变更的主机密钥走确认弹窗，重试不会改变结果，直接退出循环。
                         // 目标与跳板各记各的仓库，任一有记录即退出（跳板密钥失败时目标仓库还是空的）。
                         val keyPending = hostKeyRepo?.unknownKey != null || hostKeyRepo?.changedKey != null ||
@@ -530,7 +569,7 @@ fun SshTerminalPage(hostName: String) {
                         AppLog.w("SshTerm", "connect failed: ${lastError.message}")
                         // 连接类失败记红（最后试的地址）；认证失败不记（不是连通性问题）。
                         // 主机密钥待确认已在上面两个分支处理，不会走到这里。
-                        if (lastError.message?.contains("Auth fail") != true) {
+                        if (!isAuthFailure(lastError.message)) {
                             runCatching { hostRepo.recordConnectionResult(hostName, ok = false, address = lastDialAddress) }
                         }
                     }

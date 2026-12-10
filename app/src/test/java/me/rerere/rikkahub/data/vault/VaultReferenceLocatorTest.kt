@@ -1,10 +1,15 @@
 package me.rerere.rikkahub.data.vault
 
+import kotlinx.coroutines.runBlocking
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationCustomHeader
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
+import me.rerere.rikkahub.data.db.dao.SshHostDao
+import me.rerere.rikkahub.data.db.entity.SshHostEntity
+import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.search.SearchServiceOptions
 import me.rerere.tts.provider.TTSProviderSetting
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -127,5 +132,68 @@ class VaultReferenceLocatorTest {
             VaultReferenceLocator.ttsSecrets(TTSProviderSetting.OpenAI(apiKey = ref)),
             "SYNTHETIC_KEY",
         ))
+    }
+
+    // ---------- 已保存 SSH 主机：certificate 字段同样参与引用反查与悬空检查 ----------
+
+    private fun sshHostDaoWith(vararg hosts: SshHostEntity): SshHostDao = object : SshHostDao {
+        override suspend fun getAll(): List<SshHostEntity> = hosts.toList()
+        override suspend fun getByName(name: String): SshHostEntity? = hosts.find { it.name == name }
+        override suspend fun getByHost(host: String): SshHostEntity? = hosts.find { it.host == host }
+        override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
+        override suspend fun upsert(host: SshHostEntity) = Unit
+        override suspend fun delete(host: SshHostEntity) = Unit
+        override suspend fun deleteByName(name: String) = Unit
+    }
+
+    private fun sshHost(
+        name: String = "host-1",
+        certificate: String? = null,
+        vaultCertificateRef: String? = null,
+    ) = SshHostEntity(
+        name = name,
+        host = "example.com",
+        user = "root",
+        createdAtMs = 0L,
+        certificate = certificate,
+        vaultCertificateRef = vaultCertificateRef,
+    )
+
+    @Test
+    fun `findSshHostCredentialReferences finds a certificate text reference`() = runBlocking {
+        val repository = SshHostRepository(sshHostDaoWith(sshHost(certificate = "\$\$OLD_NAME")))
+        val hits = findSshHostCredentialReferences("OLD_NAME", repository)
+        assertEquals(listOf("SSH host: host-1 (certificate)"), hits)
+    }
+
+    @Test
+    fun `findSshHostCredentialReferences finds a vault certificate reference`() = runBlocking {
+        val repository = SshHostRepository(sshHostDaoWith(sshHost(vaultCertificateRef = "OLD_NAME")))
+        val hits = findSshHostCredentialReferences("OLD_NAME", repository)
+        assertEquals(listOf("SSH host: host-1 (Vault certificate reference)"), hits)
+    }
+
+    @Test
+    fun `findSshHostCredentialReferences ignores a certificate naming another credential`() = runBlocking {
+        val repository = SshHostRepository(sshHostDaoWith(sshHost(certificate = "\$\$OTHER_NAME")))
+        assertTrue(findSshHostCredentialReferences("OLD_NAME", repository).isEmpty())
+    }
+
+    @Test
+    fun `danglingSshHostIssues reports a dangling certificate reference`() {
+        val issues = danglingSshHostIssues(sshHost(certificate = "\$\$MISSING"), known = emptySet())
+        assertEquals(listOf("SSH host: host-1 certificate → \$\$MISSING(not in vault)"), issues)
+    }
+
+    @Test
+    fun `danglingSshHostIssues reports a dangling vault certificate reference`() {
+        val issues = danglingSshHostIssues(sshHost(vaultCertificateRef = "MISSING"), known = emptySet())
+        assertEquals(listOf("SSH host: host-1 → MISSING(not in vault)"), issues)
+    }
+
+    @Test
+    fun `danglingSshHostIssues stays silent when the certificate reference exists`() {
+        val host = sshHost(certificate = "\$\$OLD_NAME", vaultCertificateRef = "OLD_NAME")
+        assertTrue(danglingSshHostIssues(host, known = setOf("OLD_NAME")).isEmpty())
     }
 }

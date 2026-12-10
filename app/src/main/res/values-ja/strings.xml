@@ -3042,6 +3042,7 @@
   <string name="chat_page_vault_revoke_failed">取り消しに失敗: %1$s</string>
   <string name="chat_page_backend_label">⚙ %1$s</string>
   <string name="chat_page_backend_local">本機</string>
+  <string name="ssh_terminal_credential_undecryptable">認証情報を復号できません：%1$s（鍵が失われた可能性があります）。パスワードまたは秘密鍵を再入力してください</string>
   <string name="ssh_terminal_host_not_found">ホストが存在しません: %1$s</string>
   <string name="ssh_terminal_no_credential">利用可能な資格情報がありません（vault ref: %1$s）</string>
   <string name="ssh_terminal_connect_failed">接続に失敗: %1$s</string>

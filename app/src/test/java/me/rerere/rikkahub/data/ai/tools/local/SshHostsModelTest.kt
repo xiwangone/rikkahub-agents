@@ -4,6 +4,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -79,6 +80,108 @@ class SshHostsModelTest {
         )
         assertNull(entity.certificate)
         assertEquals("MY_CERT", entity.vaultCertificateRef)
+    }
+
+    @Test
+    fun saveEntityRejectsBlankName() {
+        val e = assertThrows(IllegalArgumentException::class.java) {
+            sshHostEntityFromSaveInput(
+                buildJsonObject {
+                    put("name", "")
+                    put("host", "relay.example")
+                    put("user", "u")
+                },
+                nowMs = 1L,
+            )
+        }
+        assertTrue(e.message!!.contains("name"))
+    }
+
+    @Test
+    fun saveEntityRejectsWhitespaceOnlyHost() {
+        val e = assertThrows(IllegalArgumentException::class.java) {
+            sshHostEntityFromSaveInput(
+                buildJsonObject {
+                    put("name", "relay")
+                    put("host", "   ")
+                    put("user", "u")
+                },
+                nowMs = 1L,
+            )
+        }
+        assertTrue(e.message!!.contains("host"))
+    }
+
+    @Test
+    fun saveEntityRejectsBlankUser() {
+        val e = assertThrows(IllegalArgumentException::class.java) {
+            sshHostEntityFromSaveInput(
+                buildJsonObject {
+                    put("name", "relay")
+                    put("host", "relay.example")
+                    put("user", "")
+                },
+                nowMs = 1L,
+            )
+        }
+        assertTrue(e.message!!.contains("user"))
+    }
+
+    @Test
+    fun saveEntityRejectsMissingName() {
+        val e = assertThrows(IllegalArgumentException::class.java) {
+            sshHostEntityFromSaveInput(
+                buildJsonObject {
+                    put("host", "relay.example")
+                    put("user", "u")
+                },
+                nowMs = 1L,
+            )
+        }
+        assertTrue(e.message!!.contains("name"))
+    }
+
+    @Test
+    fun saveEntityRejectsOutOfRangePort() {
+        for (badPort in listOf(0, -1, 65536, 70000)) {
+            val e = assertThrows(IllegalArgumentException::class.java) {
+                sshHostEntityFromSaveInput(
+                    buildJsonObject {
+                        put("name", "relay")
+                        put("host", "relay.example")
+                        put("port", badPort)
+                        put("user", "u")
+                    },
+                    nowMs = 1L,
+                )
+            }
+            assertTrue(e.message!!.contains("port"))
+        }
+    }
+
+    @Test
+    fun saveEntityAcceptsPortBoundaries() {
+        for (goodPort in listOf(1, 22, 65535)) {
+            val entity = sshHostEntityFromSaveInput(
+                buildJsonObject {
+                    put("name", "relay")
+                    put("host", "relay.example")
+                    put("port", goodPort)
+                    put("user", "u")
+                },
+                nowMs = 1L,
+            )
+            assertEquals(goodPort, entity.port)
+        }
+        val defaulted = sshHostEntityFromSaveInput(
+            buildJsonObject {
+                put("name", "relay")
+                put("host", "relay.example")
+                put("user", "u")
+            },
+            nowMs = 1L,
+        )
+        assertEquals(22, defaulted.port)
     }
 
     @Test

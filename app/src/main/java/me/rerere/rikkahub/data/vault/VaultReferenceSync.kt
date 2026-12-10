@@ -240,6 +240,9 @@ object VaultReferenceSync {
             password = host.password?.let { renameInText(it, oldName, newName) },
             privateKey = host.privateKey?.let { renameInText(it, oldName, newName) },
             passphrase = host.passphrase?.let { renameInText(it, oldName, newName) },
+            // certificate 明文栏也可填 `$$引用`（对话框的 Vault 证书选择器正是往这里写
+            // `$$名`），改名时必须一并同步，否则引用悬空、下次拨号报 unusable certificate。
+            certificate = host.certificate?.let { renameInText(it, oldName, newName) },
             vaultCredentialRef =
                 if (host.vaultCredentialRef?.trim() == oldName) newName else host.vaultCredentialRef,
             vaultCertificateRef =
@@ -250,6 +253,7 @@ object VaultReferenceSync {
                 host.password to renamed.password,
                 host.privateKey to renamed.privateKey,
                 host.passphrase to renamed.passphrase,
+                host.certificate to renamed.certificate,
                 host.vaultCredentialRef to renamed.vaultCredentialRef,
                 host.vaultCertificateRef to renamed.vaultCertificateRef,
             ).count { (before, after) -> before != after }
@@ -399,7 +403,7 @@ object VaultReferenceSync {
             }
         }
 
-        // 6) 已保存 SSH 主机：Vault 名称引用及三个支持 `$$name` 的认证字段。
+        // 6) 已保存 SSH 主机：Vault 名称引用及四个支持 `$$name` 的认证字段。
         sshHostRepository.getAll().forEach { host ->
             val (renamedHost, changedFields) = renameSshHostReferences(host, oldName, newName)
             if (changedFields > 0) {

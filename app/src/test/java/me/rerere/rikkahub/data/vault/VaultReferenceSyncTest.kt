@@ -319,6 +319,66 @@ class VaultReferenceSyncTest {
     }
 
     @Test
+    fun `rename rewrites ssh host certificate text reference`() {
+        val original = me.rerere.rikkahub.data.db.entity.SshHostEntity(
+            name = "host-1",
+            host = "example.com",
+            user = "root",
+            createdAtMs = 0L,
+            certificate = "\$\$OLD_NAME",
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSshHostReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(1, changed)
+        assertEquals("\$\$NEW_NAME", renamed.certificate)
+    }
+
+    @Test
+    fun `rename leaves ssh host certificate text untouched when it names another credential`() {
+        val original = me.rerere.rikkahub.data.db.entity.SshHostEntity(
+            name = "host-1",
+            host = "example.com",
+            user = "root",
+            createdAtMs = 0L,
+            certificate = "\$\$OTHER_NAME",
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSshHostReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(0, changed)
+        assertEquals("\$\$OTHER_NAME", renamed.certificate)
+    }
+
+    @Test
+    fun `rename leaves a literal certificate text untouched`() {
+        // 真实证书文本里没有 `$$` 引用：改名不得动它一字，否则证书本身被破坏
+        val certText = "ssh-rsa-cert-v01@openssh.com AAAAB3NzaC1yc2EtY2VydC12MDFAb3BlbnNzaC5jb20AAAAA"
+        val original = me.rerere.rikkahub.data.db.entity.SshHostEntity(
+            name = "host-1",
+            host = "example.com",
+            user = "root",
+            createdAtMs = 0L,
+            certificate = certText,
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSshHostReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(0, changed)
+        assertEquals(certText, renamed.certificate)
+    }
+
+    @Test
+    fun `rename counts certificate text together with the certificate reference field`() {
+        val original = me.rerere.rikkahub.data.db.entity.SshHostEntity(
+            name = "host-1",
+            host = "example.com",
+            user = "root",
+            createdAtMs = 0L,
+            certificate = "\$\$OLD_NAME",
+            vaultCertificateRef = "OLD_NAME",
+        )
+        val (renamed, changed) = VaultReferenceSync.renameSshHostReferences(original, "OLD_NAME", "NEW_NAME")
+        assertEquals(2, changed)
+        assertEquals("\$\$NEW_NAME", renamed.certificate)
+        assertEquals("NEW_NAME", renamed.vaultCertificateRef)
+    }
+
+    @Test
     fun `rename rewrites model provider overwrite references`() {
         val openAi = me.rerere.ai.provider.ProviderSetting.OpenAI(
             models = listOf(

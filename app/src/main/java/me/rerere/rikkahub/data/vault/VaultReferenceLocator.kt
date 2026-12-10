@@ -11,6 +11,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
@@ -143,6 +144,33 @@ object VaultReferenceLocator {
 
 
 /**
+ * 单台已保存 SSH 主机的悬空引用检查（纯函数，供 [vaultDanglingRefsTool] 与单测共用）。
+ *
+ * 名称字段（vaultCredentialRef / vaultCertificateRef）按整体匹配，
+ * `$$` 文本字段（password / privateKey / passphrase / certificate）按引用提取。
+ * certificate 明文栏也可填 `$$引用`，漏了它，删凭证后悬空的证书引用要等到拨号时
+ * 才以 unusable certificate 的形式出现。
+ */
+internal fun danglingSshHostIssues(host: SshHostEntity, known: Set<String>): List<String> = buildList {
+    fun checkText(location: String, text: String) {
+        VaultReferenceLocator.extractRefs(text)
+            .filter { it !in known }
+            .forEach { add(location + " → " + "\$\$" + it + "(not in vault)") }
+    }
+    fun checkName(location: String, name: String) {
+        if (name.isNotBlank() && name !in known) {
+            add(location + " → " + name + "(not in vault)")
+        }
+    }
+    checkName("SSH host: " + host.name, host.vaultCredentialRef?.trim().orEmpty())
+    checkName("SSH host: " + host.name, host.vaultCertificateRef?.trim().orEmpty())
+    checkText("SSH host: ${host.name} password", host.password.orEmpty())
+    checkText("SSH host: ${host.name} privateKey", host.privateKey.orEmpty())
+    checkText("SSH host: ${host.name} passphrase", host.passphrase.orEmpty())
+    checkText("SSH host: ${host.name} certificate", host.certificate.orEmpty())
+}
+
+/**
  * 检查配置里的**失效引用**：引用了不存在的凭证名。
  *
  * 为什么需要：引用写错、或凭证被删/改名之后，配置不会立刻报错，而是等到真正使用时
@@ -217,10 +245,7 @@ fun vaultDanglingRefsTool(
         checkText("Telegram bot token", telegram.token)
         checkText("Telegram proxy password", telegram.proxyPassword)
         sshHostRepository.getAll().forEach { host ->
-            checkName("SSH host: " + host.name, host.vaultCredentialRef?.trim().orEmpty())
-            checkText("SSH host: ${host.name} password", host.password.orEmpty())
-            checkText("SSH host: ${host.name} privateKey", host.privateKey.orEmpty())
-            checkText("SSH host: ${host.name} passphrase", host.passphrase.orEmpty())
+            issues += danglingSshHostIssues(host, known)
         }
 
         val body =
@@ -251,7 +276,7 @@ fun vaultCredentialRefsTool(
             "Covers model/media/search/ASR/TTS providers, global proxy, MCP headers, Telegram token/proxy, " +
             "Web passwords, local MCP auth token, backup and upload S3 / WebDAV credentials, " +
             "the web-bridge credential reference, " +
-            "and saved SSH hosts (vaultCredentialRef and `$$` references in password/privateKey/passphrase). " +
+            "and saved SSH hosts (vaultCredentialRef/vaultCertificateRef and `$$` references in password/privateKey/passphrase/certificate). " +
             "Use before vault_credential_update(rename) or vault_credential_delete; " +
             "an empty result means no configuration references it.",
     parameters = {
@@ -363,7 +388,7 @@ fun vaultCredentialRefsTool(
             hits += "AI debug API token"
         }
 
-        // 已保存的 SSH 主机（私钥引用及三个支持 $$ 引用的认证字段）
+        // 已保存的 SSH 主机（私钥/证书引用及四个支持 $$ 引用的认证字段）
         hits += findSshHostCredentialReferences(name, sshHostRepository)
 
         val head = "Places referencing \"$name\" (${hits.size}):"
@@ -381,7 +406,7 @@ fun vaultCredentialRefsTool(
     },
 )
 
-private suspend fun findSshHostCredentialReferences(
+internal suspend fun findSshHostCredentialReferences(
     name: String,
     sshHostRepository: SshHostRepository,
 ): List<String> = buildList {
@@ -389,10 +414,16 @@ private suspend fun findSshHostCredentialReferences(
         if (host.vaultCredentialRef?.trim() == name) {
             add("SSH host: ${host.name} (Vault private key reference)")
         }
+        if (host.vaultCertificateRef?.trim() == name) {
+            add("SSH host: ${host.name} (Vault certificate reference)")
+        }
         val fields = listOf(
             "password" to host.password,
             "privateKey" to host.privateKey,
             "passphrase" to host.passphrase,
+            // certificate 明文栏也可填 `$$引用`（对话框的 Vault 证书选择器正是往这里写
+            // `$$名`），反查漏了它，改名/删除前预检会漏报。
+            "certificate" to host.certificate,
         )
         for ((field, value) in fields) {
             if (value != null && VaultReferenceLocator.mentions(value, name)) {
