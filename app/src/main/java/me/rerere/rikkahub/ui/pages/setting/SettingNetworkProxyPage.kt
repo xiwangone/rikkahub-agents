@@ -52,6 +52,7 @@ import me.rerere.rikkahub.ui.components.setting.canTestProxyUrl
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -91,6 +92,9 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
         mutableStateOf(net.proxyPassword)
     }
     val proxyDraft = remember { DraftState(ProxyDraft.from(net)) }
+    // 口令字段打字只改本地草稿、失焦才写回：确认/测连前先同步提交草稿，
+    // 否则直接点确认时读到的仍是旧值（口令静默丢失）。
+    val secretState = remember { SecretRefFieldState() }
     var proxyPasswordVisible by remember { mutableStateOf(false) }
     var proxyDialogVisible by remember { mutableStateOf(false) }
     val proxyUrlInvalid = proxyDraft.draft.url.isNotBlank() && !canTestProxyUrl(proxyDraft.draft.url)
@@ -221,6 +225,7 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
                         label = stringResource(R.string.backup_page_password),
                         nameHint = "PROXY_PASSWORD",
                         singleLine = true,
+                        state = secretState,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -228,7 +233,10 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(
-                            onClick = { testProxy(proxyDraft.draft.url, proxyDraft.draft.username, proxyDraft.draft.password) },
+                            onClick = {
+                                secretState.commitAll()
+                                testProxy(proxyDraft.draft.url, proxyDraft.draft.username, proxyDraft.draft.password)
+                            },
                             enabled = canTestProxyUrl(proxyDraft.draft.url) && !proxyTesting,
                         ) {
                             if (proxyTesting) {
@@ -254,6 +262,7 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        secretState.commitAll()
                         saveProxy()
                         proxyDialogVisible = false
                     },

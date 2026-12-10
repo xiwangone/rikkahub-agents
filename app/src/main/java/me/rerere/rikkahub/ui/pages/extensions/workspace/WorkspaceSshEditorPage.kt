@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.vault.CredentialType
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.SelectTextField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES
@@ -81,6 +82,9 @@ fun WorkspaceSshEditorPage(id: String? = null) {
     val vm: WorkspaceSshEditorVM = koinViewModel(parameters = { parametersOf(id) })
     val state by vm.state.collectAsStateWithLifecycle()
     val draft = state.draft
+    // 凭据字段打字只改本地草稿、失焦才写回：保存/测连前先同步提交全部草稿，
+    // 否则直接点保存时读到的仍是旧值（口令静默丢失）。
+    val secretState = remember { SecretRefFieldState() }
     val sshHostRepository: SshHostRepository = koinInject()
     var showImport by remember { mutableStateOf(false) }
     var importHosts by remember { mutableStateOf<List<SshHostEntity>>(emptyList()) }
@@ -382,6 +386,7 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                     singleLine = true,
                     enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
+                    state = secretState,
                 )
 
                 SshAuthType.PRIVATE_KEY -> {
@@ -396,6 +401,7 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                         maxLines = 3,
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
+                        state = secretState,
                     )
                     SecretRefField(
                         value = draft.passphraseRef,
@@ -412,6 +418,7 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                         singleLine = true,
                         enabled = !state.busy,
                         modifier = Modifier.fillMaxWidth(),
+                        state = secretState,
                     )
                 }
 
@@ -611,7 +618,10 @@ fun WorkspaceSshEditorPage(id: String? = null) {
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = vm::testConnection,
+                    onClick = {
+                        secretState.commitAll()
+                        vm.testConnection()
+                    },
                     enabled = canSubmit && !state.busy,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -622,7 +632,10 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                     )
                 }
                 Button(
-                    onClick = vm::save,
+                    onClick = {
+                        secretState.commitAll()
+                        vm.save()
+                    },
                     enabled = canSubmit && !state.busy,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -660,6 +673,7 @@ fun WorkspaceSshEditorPage(id: String? = null) {
             confirmButton = {
                 TextButton(onClick = {
                     showSaveAnyway = false
+                    secretState.commitAll()
                     vm.saveAnyway()
                 }) { Text(stringResource(R.string.common_save)) }
             },

@@ -61,6 +61,7 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
@@ -101,6 +102,9 @@ fun TunnelSettingSection(vm: SettingVM) {
     var authKey by remember(network.tailscaleAuthKey) {
         mutableStateOf(network.tailscaleAuthKey)
     }
+    // 密钥字段打字只改本地草稿、失焦才写回：保存/启动前先同步提交草稿，
+    // 否则直接点保存时读到的仍是旧值（密钥静默丢失）。
+    val secretState = remember { SecretRefFieldState() }
     var hostname by remember(network.effectiveTunnelHostname) {
         mutableStateOf(network.effectiveTunnelHostname)
     }
@@ -167,6 +171,7 @@ fun TunnelSettingSection(vm: SettingVM) {
 
     /** 解析密钥后启动隧道；建连结果由 [TsnetBridge.state] 广播，这里只负责把失败原因也写回。 */
     suspend fun startTunnel() {
+        secretState.commitAll()
         val resolved = resolveTunnelAuthKey(credentialResolver, authKey)
             .getOrElse {
                 TsnetBridge.publish(TunnelState.Failed(it.message ?: "auth key resolve failed"))
@@ -204,6 +209,7 @@ fun TunnelSettingSection(vm: SettingVM) {
     }
 
     fun save() {
+        secretState.commitAll()
         val newHostname = hostname.trim().ifBlank { NetworkSetting.DEFAULT_TUNNEL_HOSTNAME }
         val hostnameChanged = newHostname != network.effectiveTunnelHostname
         persistConfig()
@@ -768,6 +774,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                             placeholder = stringResource(R.string.tunnel_auth_key_placeholder),
                             nameHint = "TAILSCALE_AUTH_KEY",
                             singleLine = true,
+                            state = secretState,
                         )
                     }
                 }

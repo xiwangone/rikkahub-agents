@@ -69,6 +69,7 @@ import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.request
 import me.rerere.rikkahub.ui.components.setting.NetworkAccessField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.data.vault.CredentialType
 import androidx.compose.material3.TopAppBar
 
@@ -96,6 +97,9 @@ fun SettingWebServerPage() {
     var accessPasswordText by remember {
         mutableStateOf(settings.webServerAccessPassword)
     }
+    // 口令字段打字只改本地草稿、失焦才写回：开关读取前先同步提交草稿，
+    // 否则刚输完口令就点开关时读到的仍是旧值（误判为无口令）。
+    val secretState = remember { SecretRefFieldState() }
     val pendingPasswordClear = remember { ConfirmDialogState<Unit>() }
 
     val permissionState =
@@ -149,6 +153,7 @@ fun SettingWebServerPage() {
 
     // 开关保持可点：没密码时点开只提示、不生效；关闭随时可关。
     fun trySetJwt(checked: Boolean) {
+        secretState.commitAll()
         if (checked && accessPasswordText.isBlank()) {
             toaster.show(jwtNeedsPasswordText)
             return
@@ -353,6 +358,7 @@ fun SettingWebServerPage() {
                                 nameHint = "WEB_SERVER_PASSWORD",
                                 typeHint = CredentialType.BASIC_AUTH,
                                 singleLine = true,
+                                state = secretState,
                             )
                         },
                     )

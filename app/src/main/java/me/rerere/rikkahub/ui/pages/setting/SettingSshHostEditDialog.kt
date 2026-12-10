@@ -56,6 +56,7 @@ import me.rerere.rikkahub.ui.components.ui.SelectTextField
 import me.rerere.rikkahub.ui.components.setting.sshKeyChoiceAvailability
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
 import me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES
 import me.rerere.workspace.ssh.encodeFallbackAddresses
@@ -132,6 +133,9 @@ internal fun SshHostEditDialog(
     val templateDecryptFailedText = stringResource(R.string.setting_ssh_template_decrypt_failed)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val appContext = androidx.compose.ui.platform.LocalContext.current
+    // 凭据字段打字只改本地草稿、失焦才写回：确认前先同步提交全部草稿，
+    // 否则直接点确认时读到的仍是旧值（口令静默丢失）。
+    val secretState = remember { SecretRefFieldState() }
 
     /** 表单参数 → 临时实体：部署公钥 / 关密码都能在“保存前”直接连，不必先存一遍主机。 */
     fun currentFormHost(): SshHostEntity? {
@@ -383,6 +387,7 @@ internal fun SshHostEditDialog(
                     typeHint = CredentialType.BASIC_AUTH,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    state = secretState,
                 )
                 SecretRefField(
                     value = privateKey,
@@ -393,6 +398,7 @@ internal fun SshHostEditDialog(
                     singleLine = false,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
+                    state = secretState,
                 )
                 SecretRefField(
                     value = passphrase,
@@ -402,6 +408,7 @@ internal fun SshHostEditDialog(
                     typeHint = CredentialType.BASIC_AUTH,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    state = secretState,
                 )
                 SecretRefField(
                     value = certificate,
@@ -412,6 +419,7 @@ internal fun SshHostEditDialog(
                     singleLine = false,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
+                    state = secretState,
                 )
                 OutlinedButton(
                     onClick = { showCertVaultPicker = true },
@@ -659,6 +667,9 @@ internal fun SshHostEditDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    // 先同步提交凭据草稿再读值：字段失焦回调与点击不在同一帧，
+                    // 不提交就直接读，刚输的凭据还是旧值。
+                    secretState.commitAll()
                     val nameV = name.trim()
                     val hostV = host.trim()
                     val portV = port.toIntOrNull()

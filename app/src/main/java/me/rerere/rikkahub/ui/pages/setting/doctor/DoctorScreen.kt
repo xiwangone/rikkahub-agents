@@ -75,6 +75,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -380,6 +381,9 @@ private fun DebugApiCard(manager: DebugApiManager) {
     val port by manager.port.collectAsStateWithLifecycle()
     val storedToken by manager.tokenFlow.collectAsStateWithLifecycle(initialValue = "")
     var tokenInput by remember { mutableStateOf("") }
+    // 令牌字段打字只改本地草稿、失焦才写回：保存前先同步提交草稿，
+    // 否则直接点保存时读到的仍是旧值（令牌静默丢失）。
+    val secretState = remember { SecretRefFieldState() }
     val startError by manager.startError.collectAsStateWithLifecycle()
     val listenCfg by manager.listenConfig.collectAsStateWithLifecycle(
         initialValue = ListenConfig(ListenConfig.MODE_LOOPBACK, DebugApiManager.HOST_LOOPBACK, ""),
@@ -534,9 +538,11 @@ private fun DebugApiCard(manager: DebugApiManager) {
                     label = stringResource(R.string.setting_page_doctor_debug_api_token_label),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
+                    state = secretState,
                 )
                 OutlinedButton(
                     onClick = {
+                        secretState.commitAll()
                         scope.launch {
                             manager.setToken(tokenInput)
                             tokenInput = ""

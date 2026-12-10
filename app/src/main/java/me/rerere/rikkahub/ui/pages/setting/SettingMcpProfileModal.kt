@@ -38,6 +38,7 @@ import me.rerere.rikkahub.ui.components.setting.NetworkAccessField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 
 /** 本地 MCP 可暴露的安全子集（新建默认全选；高风险工具不在此列，也不提供勾选）。 */
 private val SAFE_LOCAL_TOOLS: List<LocalToolOption> = LocalToolCatalog.mcpExposed
@@ -59,6 +60,9 @@ internal fun LocalMcpProfileModal(
     var listenScope by remember { mutableStateOf(initial?.listenScope ?: "loopback") }
     var allowedNetworks by remember { mutableStateOf(initial?.allowedNetworks ?: "") }
     var authTokenRef by remember { mutableStateOf(initial?.authTokenRef ?: "") }
+    // 令牌字段打字只改本地草稿、失焦才写回：确认前先同步提交草稿，
+    // 否则直接点保存时读到的仍是旧值（令牌静默丢失）。
+    val secretState = remember { SecretRefFieldState() }
     // 对外监听无令牌时不许确认：须配令牌或改回仅本机（与 LocalMcpServerManager
     // requiresAuthToken 同一条规则）。
     val needsToken =
@@ -111,6 +115,7 @@ internal fun LocalMcpProfileModal(
                     typeHint = CredentialType.API_KEY,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    state = secretState,
                 )
                 if (needsToken) {
                     Text(
@@ -198,6 +203,7 @@ internal fun LocalMcpProfileModal(
         confirmButton = {
             TextButton(
                 onClick = {
+                    secretState.commitAll()
                     if (needsToken) return@TextButton
                     val base = initial ?: LocalMcpProfile(id = "local-mcp-${System.currentTimeMillis()}", name = "")
                     onConfirm(

@@ -103,6 +103,32 @@ internal suspend fun rollbackPartialRename(
 }
 
 /**
+ * 保存前同步提交草稿的句柄：父级在读取字段值之前调 [commitAll]，把各字段
+ * 还没失焦的本地草稿一次性写回。
+ *
+ * 背景：字段打字只改本地草稿、失焦才写回；父级保存按钮的 onClick 与失焦回调
+ * 不在同一帧，点保存时读到的仍是旧值（对话框里输完口令直接点确认，口令
+ * 静默丢失）。句柄让保存先提交再读值，提交是同步函数调用，不依赖焦点时序。
+ * 不传时行为不变（只靠失焦/离开兜底），已有效果的调用方不用改。
+ */
+class SecretRefFieldState {
+    private val committers = LinkedHashSet<() -> Unit>()
+
+    internal fun register(commit: () -> Unit) {
+        committers.add(commit)
+    }
+
+    internal fun unregister(commit: () -> Unit) {
+        committers.remove(commit)
+    }
+
+    /** 同步提交全部已注册字段的草稿；无字段时什么也不做。 */
+    fun commitAll() {
+        committers.toList().forEach { it() }
+    }
+}
+
+/**
  * 密钥引用输入框 —— "引用已有 / 粘贴即入库"的统一入口。
  *
  * 凡是需要填写密钥或令牌的地方（provider 的 apiKey、MCP 的令牌、SSH 凭据引用等）都应改用它，
@@ -153,6 +179,11 @@ fun SecretRefField(
      * 调用方用一次编辑同时写密钥与端点，避免两次编辑互相覆盖。
      */
     onEndpointStored: ((apiKeyRef: String, endpointRef: String) -> Unit)? = null,
+    /**
+     * 保存前同步提交草稿的句柄：父级在读取字段值之前调 `commitAll()`。
+     * 不传则只靠失焦/离开兜底（旧行为）；有离散保存动作的父级应传入。
+     */
+    state: SecretRefFieldState? = null,
 ) {
     // 导入结果提示模板：在组合期取好（本地化），回调里只做格式化 ——
     // 回调不在组合上下文，不能直接调 stringResource。
@@ -195,6 +226,14 @@ fun SecretRefField(
     }
     DisposableEffect(Unit) {
         onDispose { commitDraft() }
+    }
+    // 保存前同步提交：在组合期间把最新提交动作登记进父级句柄，父级保存时先调
+    // commitAll() 再读值；离开组合时注销（已提交过的动作再次调用是空操作）。
+    val latestCommitDraft by rememberUpdatedState(::commitDraft)
+    DisposableEffect(state) {
+        val action: () -> Unit = { latestCommitDraft() }
+        state?.register(action)
+        onDispose { state?.unregister(action) }
     }
 
     var entries by remember { mutableStateOf<List<VaultCredentialEntity>>(emptyList()) }
