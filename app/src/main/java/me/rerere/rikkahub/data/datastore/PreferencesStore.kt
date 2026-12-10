@@ -381,6 +381,9 @@ class SettingsStore(
         // SSH 主机探针触发模式
         val SSH_HOST_PROBE = stringPreferencesKey("ssh_host_probe")
 
+        // SSH 主机列表排序
+        val SSH_HOST_SORT = stringPreferencesKey("ssh_host_sort")
+
         // 终端快捷命令：全局默认套（JSON：List<TerminalQuickCommand>?，null = 未改过用预设）
         val TERMINAL_QUICK_COMMANDS_DEFAULT = stringPreferencesKey("terminal_quick_commands_default")
 
@@ -618,6 +621,7 @@ class SettingsStore(
                     aiLogLevel = AiLogLevel.fromPreference(prefs[AI_LOG_LEVEL]),
                     defaultSshPlatform = SshPlatform.fromPreference(prefs[DEFAULT_SSH_PLATFORM]),
                     sshHostProbe = SshHostProbeMode.fromPreference(prefs[SSH_HOST_PROBE]),
+                    sshHostSort = SshHostSort.fromPreference(prefs[SSH_HOST_SORT]),
                     terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),
                     terminalQuickCommandsByWorkspace = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(prefs[TERMINAL_QUICK_COMMANDS_BY_WORKSPACE], emptyMap()),
                     terminalCustomKeys = decodePrefOrDefault<List<TerminalCustomKey>>(prefs[TERMINAL_CUSTOM_KEYS], emptyList()),

@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.vault.VAULT_REF_PREFIX
 import me.rerere.workspace.ssh.SshAuthType
+import me.rerere.workspace.ssh.SshFallbackAddress
 import me.rerere.workspace.ssh.SshHostKey
 
 /**
@@ -43,6 +44,12 @@ data class SshWorkspaceSettings(
     val jumpHost: String? = null,
     /** 用户确认过的跳板机主机公钥，与目标主机的分开保存 */
     val jumpHostKey: SshHostKey? = null,
+    /**
+     * 备用拨号地址（与主地址同一台机器、同一套凭据，只换条路拨号）。
+     * 主地址不通时按序尝试，通一个即用；上限 5 个（见 [me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES]）。
+     * 旧数据没有这个字段，缺省为空。
+     */
+    val fallbackAddresses: List<SshFallbackAddress> = emptyList(),
 )
 
 /**
@@ -66,6 +73,11 @@ data class SshWorkspaceDraft(
     val jumpHost: String = "",
     /** 用户确认过的跳板机主机公钥 */
     val jumpHostKey: SshHostKey? = null,
+    /**
+     * 备用地址：每行一个文本输入（`host` / `host:port` / `[ipv6]` / `[ipv6]:port` /
+     * 裸 IPv6）。草稿里存原始文本行，保存时解析、去重、截到上限；非法行丢弃。
+     */
+    val fallbackAddressTexts: List<String> = emptyList(),
 )
 
 /**

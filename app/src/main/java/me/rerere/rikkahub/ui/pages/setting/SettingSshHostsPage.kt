@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -37,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,11 +54,15 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Link01
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.tools.local.SshTestConnectionResult
+import me.rerere.rikkahub.data.ai.tools.local.testSshHostConnection
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshHostProbeMode
+import me.rerere.rikkahub.data.datastore.SshHostSort
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.log.AppLog
@@ -65,6 +75,10 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * SSH 主机管理页（Material 3 Expressive 分组卡片样式）。
@@ -77,6 +91,7 @@ fun SettingSshHostsPage() {
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val vaultRepo: me.rerere.rikkahub.data.vault.CredentialVaultRepository = koinInject()
     val navController = LocalNavController.current
+    val appContext = LocalContext.current
     val scope = rememberCoroutineScope()
     val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
     // Format strings resolved configuration-aware at composition time; the
@@ -84,6 +99,10 @@ fun SettingSshHostsPage() {
     val loadFailedFormat = stringResource(R.string.setting_ssh_hosts_load_failed)
     val saveFailedFormat = stringResource(R.string.ssh_hosts_save_failed)
     val hostDeletedFormat = stringResource(R.string.setting_ssh_host_deleted)
+    val testOkFormat = stringResource(R.string.setting_ssh_host_test_ok)
+    val testFailedFormat = stringResource(R.string.setting_ssh_host_test_failed)
+    val lastConnectedFormat = stringResource(R.string.setting_ssh_host_last_connected)
+    val lastFailedFormat = stringResource(R.string.setting_ssh_host_last_failed)
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var hosts by remember { mutableStateOf<List<SshHostEntity>>(emptyList()) }
@@ -91,6 +110,14 @@ fun SettingSshHostsPage() {
     var showEdit by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SshHostEntity?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    // 正在测连通性的主机名（一次只测一台，测完才允许再点，避免并发握手互相干扰）。
+    var testingHost by remember { mutableStateOf<String?>(null) }
+
+    // 列表排序（偏好持久化在 settings.sshHostSort）：最近连接在先时从未连过的排最后，
+    // 再按标题排；按标题时忽略大小写；按创建时间时新的在先。
+    val sortedHosts = remember(hosts, settings.sshHostSort) {
+        sortSshHosts(hosts, settings.sshHostSort)
+    }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -246,35 +273,142 @@ fun SettingSshHostsPage() {
                 }
             }
 
+            item("sshHostSort") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.setting_ssh_host_sort),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SshHostSort.entries.forEachIndexed { index, sort ->
+                            SegmentedButton(
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = SshHostSort.entries.size),
+                                selected = settings.sshHostSort == sort,
+                                onClick = {
+                                    scope.launch {
+                                        settingsStore.update { it.copy(sshHostSort = sort) }
+                                    }
+                                },
+                            ) {
+                                Text(stringResource(sshHostSortLabelRes(sort)))
+                            }
+                        }
+                    }
+                }
+            }
+
             item("sshHostsGroup") {
                 // ⚠ CardGroup 内部用 `remember { CardGroupScopeImpl() }` 缓存条目列表，而该列表不是 State：
                 // 列表数据（hosts）从空加载成 N 个时，LazyColumn 的 item 不保证会让 CardGroup 的 scope 重建，
                 // 表现为“数据已加载（日志可见）但页面空白、新加主机也不显示”。用 key(hosts) 强制重建。
-                key(hosts) {
+                key(sortedHosts) {
                     CardGroup(
                         title = { Text(stringResource(R.string.setting_ssh_hosts_title)) },
                     ) {
-                        hosts.forEach { host ->
+                        sortedHosts.forEach { host ->
                         item(
                             onClick = {
                                 editing = host
                                 showEdit = true
                             },
                             leadingContent = { CardGroupIcon(HugeIcons.ServerStack01) },
-                            headlineContent = { Text(host.name) },
+                            headlineContent = { Text(host.displayTitle()) },
                             supportingContent = {
-                                Text(
-                                    text = "${host.user}@${host.host}:${host.port}",
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${host.user}@${host.host}:${host.port}",
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    // 上次连通状态：绿点 = 上次连通、红点 = 上次连接类失败，
+                                    // 后面跟“上次连通的是哪个地址 + 什么时候”。从未连过不显示这行。
+                                    if (host.lastConnectedAtMs != null) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .background(
+                                                        color = if (host.lastConnectionOk == true) Color(0xFF43A047) else MaterialTheme.colorScheme.error,
+                                                        shape = CircleShape,
+                                                    ),
+                                            )
+                                            Text(
+                                                text = if (host.lastConnectionOk == true) {
+                                                    lastConnectedFormat.format(
+                                                        host.lastConnectedAddress.orEmpty(),
+                                                        formatSshHostTime(host.lastConnectedAtMs),
+                                                    )
+                                                } else {
+                                                    lastFailedFormat.format(
+                                                        host.lastConnectedAddress.orEmpty(),
+                                                        formatSshHostTime(host.lastConnectedAtMs),
+                                                    )
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
                             },
                             trailingContent = {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    // 一键测连通性：不用进终端，按主地址 → 备用地址逐个握手；
+                                    // 结果进 toast，连接记录随之更新（列表状态点用）。
+                                    // 测连通性本身设计为返回结果不抛错；解析/落盘层漏出的异常也
+                                    // 在这里兜成失败结果进 toast（取消除外，照常上抛）。
+                                    IconButton(
+                                        onClick = {
+                                            if (testingHost != null) return@IconButton
+                                            testingHost = host.name
+                                            scope.launch {
+                                                try {
+                                                    val result = runCatching {
+                                                        testSshHostConnection(appContext, sshHostRepository, vaultRepo, host)
+                                                    }.getOrElse { e ->
+                                                        if (e is CancellationException) throw e
+                                                        SshTestConnectionResult(
+                                                            ok = false,
+                                                            address = host.host,
+                                                            latencyMs = 0,
+                                                            error = e.message ?: e.javaClass.simpleName,
+                                                            tried = emptyList(),
+                                                        )
+                                                    }
+                                                    runCatching { reload() }
+                                                    if (result.ok) {
+                                                        toaster.show(testOkFormat.format(result.address, result.latencyMs))
+                                                    } else {
+                                                        toaster.show(testFailedFormat.format(result.address, result.error.orEmpty()))
+                                                    }
+                                                } finally {
+                                                    testingHost = null
+                                                }
+                                            }
+                                        },
+                                        enabled = testingHost == null,
+                                    ) {
+                                        if (testingHost == host.name) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                        } else {
+                                            Icon(
+                                                imageVector = HugeIcons.Link01,
+                                                contentDescription = stringResource(R.string.setting_ssh_host_test),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
                                     FilledTonalButton(
                                         onClick = {
                                             navController.navigate(Screen.SshTerminal(host.name))
@@ -391,3 +525,25 @@ fun SettingSshHostsPage() {
         Text(stringResource(R.string.common_delete_confirm_message, deleteTarget?.name ?: ""))
     }
 }
+
+/** 上次连接时间格式化（`MM-dd HH:mm`，本机时区；与 VaultPage 同口径）。 */
+private fun formatSshHostTime(ms: Long): String =
+    DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.getDefault())
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(ms))
+
+/**
+ * SSH 主机列表排序：
+ * - RECENT（默认）：最近连接在先，从未连过的排最后（同时间按标题排）；
+ * - NAME：按显示标题（忽略大小写）；
+ * - CREATED：按创建时间，新的在先。
+ */
+internal fun sortSshHosts(hosts: List<SshHostEntity>, sort: SshHostSort): List<SshHostEntity> =
+    when (sort) {
+        SshHostSort.RECENT -> hosts.sortedWith(
+            compareByDescending<SshHostEntity> { it.lastConnectedAtMs ?: Long.MIN_VALUE }
+                .thenBy { it.displayTitle().lowercase() },
+        )
+        SshHostSort.NAME -> hosts.sortedBy { it.displayTitle().lowercase() }
+        SshHostSort.CREATED -> hosts.sortedByDescending { it.createdAtMs }
+    }

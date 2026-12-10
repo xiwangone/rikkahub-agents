@@ -83,6 +83,12 @@ data class SshConnectionConfig(
     val platform: String = "AUTO",
     /** 不为空时先连这台跳板机，再经它的 direct-tcpip 隧道连目标主机，相当于 OpenSSH 的 ProxyJump */
     val jumpHost: SshJumpHostConfig? = null,
+    /**
+     * 备用拨号地址（与主地址同一台机器、同一套凭据）。主地址不通时按序尝试，
+     * 通一个即用；上限 5 个（见 [MAX_FALLBACK_ADDRESSES]）。跳板机本身只走主地址，
+     * 不展开备用地址（嵌套回退的组合太多，失败原因也不好归因）。
+     */
+    val fallbackAddresses: List<SshFallbackAddress> = emptyList(),
 ) {
     val address: String
         get() = "$username@$host:$port"

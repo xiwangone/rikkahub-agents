@@ -132,6 +132,21 @@ class SshHostRepositoryTest {
         }
     }
 
+    @Test
+    fun `recordConnectionResult updates last connection fields`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "h1", host = "10.0.0.1", user = "tester", createdAtMs = 1000L))
+        assertTrue(repo.recordConnectionResult("h1", ok = true, address = "10.0.0.1:22"))
+        val after = requireNotNull(repo.getByName("h1"))
+        assertEquals("10.0.0.1:22", after.lastConnectedAddress)
+        assertEquals(true, after.lastConnectionOk)
+        assertTrue((after.lastConnectedAtMs ?: 0L) > 0L)
+        // 连接类失败也记（会覆盖上一次的成功），列表状态点据此变红。
+        assertTrue(repo.recordConnectionResult("h1", ok = false, address = "10.0.0.2:22"))
+        val failed = requireNotNull(repo.getByName("h1"))
+        assertEquals("10.0.0.2:22", failed.lastConnectedAddress)
+        assertEquals(false, failed.lastConnectionOk)
+    }
+
     private class FakeSshHostDao : SshHostDao {
         private val store = LinkedHashMap<String, SshHostEntity>()
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
@@ -145,6 +160,12 @@ class SshHostRepositoryTest {
         }
         override suspend fun deleteByName(name: String) {
             store.remove(name)
+        }
+
+        override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean) {
+            store[name]?.let {
+                store[name] = it.copy(lastConnectedAtMs = atMs, lastConnectedAddress = address, lastConnectionOk = ok)
+            }
         }
     }
 }

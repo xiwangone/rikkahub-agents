@@ -122,6 +122,8 @@ class WorkspaceSshEditorVM(
                 hostKey = settings?.hostKey,
                 jumpHost = settings?.jumpHost ?: "",
                 jumpHostKey = settings?.jumpHostKey,
+                fallbackAddressTexts = settings?.fallbackAddresses.orEmpty()
+                    .map { it.displayAddress(settings?.port ?: DEFAULT_PORT) },
             )
             _state.update {
                 it.copy(
@@ -157,8 +159,7 @@ class WorkspaceSshEditorVM(
         it.copy(host = value, hostKey = trustedHostKeys[value])
     }
 
-    fun setJumpHost(value: String) = updateDropProbe {
-        it.copy(jumpHost = value, jumpHostKey = trustedJumpHostKeys[value])
+    fun setJumpHost(value: String) = updateDropProbe {        it.copy(jumpHost = value, jumpHostKey = trustedJumpHostKeys[value])
     }
 
     // 远程目录不影响连接本身，改它不作废已通过的测试（之前所有字段共用丢弃探测的路径，

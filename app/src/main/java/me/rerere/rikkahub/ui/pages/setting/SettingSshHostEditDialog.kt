@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -40,9 +41,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Key01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SshHostProbeMode
+import me.rerere.rikkahub.data.datastore.SshHostSort
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.vault.CredentialType
@@ -52,6 +57,9 @@ import me.rerere.rikkahub.ui.components.setting.sshKeyChoiceAvailability
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
+import me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES
+import me.rerere.workspace.ssh.encodeFallbackAddresses
+import me.rerere.workspace.ssh.parseFallbackAddressText
 
 @Composable
 internal fun SshHostEditDialog(
@@ -68,8 +76,19 @@ internal fun SshHostEditDialog(
     onSave: (SshHostEntity) -> Unit,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
+    // 自定义显示标题：列表与终端页都显示它；为空时回落显示主机名（name 是查找键，
+    // 标题与键分开才敢随便改）。
+    var title by remember { mutableStateOf(initial?.title ?: "") }
     var host by remember { mutableStateOf(initial?.host ?: "") }
     var port by remember { mutableStateOf((initial?.port ?: 22).toString()) }
+    // 备用地址：每行一个文本输入（`host` / `host:port` / `[ipv6]` / `[ipv6]:port` /
+    // 裸 IPv6）。保存时解析、去重、截到上限；非法行丢弃（不拦保存，行内会标红提示）。
+    var fallbackTexts by remember {
+        mutableStateOf(
+            initial?.fallbackAddresses().orEmpty()
+                .map { it.displayAddress(initial?.port ?: 22) },
+        )
+    }
     var user by remember { mutableStateOf(initial?.user ?: "") }
     var password by remember { mutableStateOf(initial?.password ?: "") }
     var privateKey by remember {
@@ -136,6 +155,10 @@ internal fun SshHostEditDialog(
             jumpHost = jumpHost.ifBlank { null },
             platform = platform.preferenceName,
             allowHostKeyRotation = allowHostKeyRotation,
+            title = title.trim().ifBlank { null },
+            fallbackAddressesJson = encodeFallbackAddresses(
+                fallbackTexts.mapNotNull { parseFallbackAddressText(it) },
+            ),
             createdAtMs = initial?.createdAtMs ?: System.currentTimeMillis(),
         )
     }
@@ -189,6 +212,16 @@ internal fun SshHostEditDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                SettingTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.setting_ssh_host_title)) },
+                    singleLine = true,
+                    supportingText = {
+                        Text(stringResource(R.string.setting_ssh_host_title_hint))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -228,6 +261,114 @@ internal fun SshHostEditDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // 备用地址：主地址不通时按顺序逐个试（同一台机器、同一套凭据，只换条路拨号）。
+                // 端口缺省取主端口；支持 IPv6（`[ipv6]` / `[ipv6]:port` / 裸 IPv6 字面量）。
+                Text(
+                    text = stringResource(R.string.setting_ssh_host_fallback_addresses),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.setting_ssh_host_fallback_addresses_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                fallbackTexts.forEachIndexed { index, text ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingTextField(
+                            value = text,
+                            onValueChange = { newValue ->
+                                fallbackTexts = fallbackTexts.toMutableList().also { it[index] = newValue }
+                            },
+                            label = { Text(stringResource(R.string.setting_ssh_host_fallback_address)) },
+                            singleLine = true,
+                            isError = text.isNotBlank() && parseFallbackAddressText(text) == null,
+                            supportingText = {
+                                if (text.isNotBlank() && parseFallbackAddressText(text) == null) {
+                                    Text(stringResource(R.string.setting_ssh_host_fallback_address_invalid))
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                fallbackTexts = fallbackTexts.toMutableList().also {
+                                    if (index > 0) {
+                                        val prev = it[index - 1]
+                                        it[index - 1] = it[index]
+                                        it[index] = prev
+                                    }
+                                }
+                            },
+                            enabled = index > 0,
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArrowUp01,
+                                contentDescription = stringResource(R.string.setting_ssh_host_fallback_address_move_up),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                fallbackTexts = fallbackTexts.toMutableList().also {
+                                    if (index < it.size - 1) {
+                                        val next = it[index + 1]
+                                        it[index + 1] = it[index]
+                                        it[index] = next
+                                    }
+                                }
+                            },
+                            enabled = index < fallbackTexts.size - 1,
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArrowDown01,
+                                contentDescription = stringResource(R.string.setting_ssh_host_fallback_address_move_down),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                fallbackTexts = fallbackTexts.toMutableList().also { it.removeAt(index) }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Delete01,
+                                contentDescription = stringResource(R.string.common_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                if (fallbackTexts.size < MAX_FALLBACK_ADDRESSES) {
+                    OutlinedButton(
+                        onClick = { fallbackTexts = fallbackTexts + "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Add01,
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.setting_ssh_host_fallback_address_add),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.setting_ssh_host_fallback_address_max, MAX_FALLBACK_ADDRESSES),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 SecretRefField(
                     value = password,
                     onValueChange = { password = it },
@@ -543,6 +684,13 @@ internal fun SshHostEditDialog(
                             sshOptions = initial?.sshOptions,
                             platform = platform.preferenceName,
                             allowHostKeyRotation = allowHostKeyRotation,
+                            title = title.trim().ifBlank { null },
+                            fallbackAddressesJson = encodeFallbackAddresses(
+                                fallbackTexts.mapNotNull { parseFallbackAddressText(it) },
+                            ),
+                            lastConnectedAtMs = initial?.lastConnectedAtMs,
+                            lastConnectedAddress = initial?.lastConnectedAddress,
+                            lastConnectionOk = initial?.lastConnectionOk,
                             createdAtMs = initial?.createdAtMs ?: System.currentTimeMillis(),
                         ),
                     )
@@ -569,4 +717,12 @@ internal fun sshHostProbeModeLabelRes(mode: SshHostProbeMode): Int =
         SshHostProbeMode.AUTO -> R.string.setting_ssh_host_probe_auto
         SshHostProbeMode.MANUAL_ONLY -> R.string.setting_ssh_host_probe_manual_only
         SshHostProbeMode.OFF -> R.string.setting_ssh_host_probe_off
+    }
+
+/** 列表排序枚举到界面文案的映射。 */
+internal fun sshHostSortLabelRes(sort: SshHostSort): Int =
+    when (sort) {
+        SshHostSort.RECENT -> R.string.setting_ssh_host_sort_recent
+        SshHostSort.NAME -> R.string.setting_ssh_host_sort_name
+        SshHostSort.CREATED -> R.string.setting_ssh_host_sort_created
     }

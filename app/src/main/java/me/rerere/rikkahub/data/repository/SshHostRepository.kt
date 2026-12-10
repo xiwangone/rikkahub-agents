@@ -60,6 +60,19 @@ class SshHostRepository(private val dao: SshHostDao) {
         AppLog.i("SshHostRepo", "delete: $name")
         dao.deleteByName(name)
     }
+
+    /**
+     * 记录一次连接尝试的结果（终端建连 / 测试连接 / 工具执行成功时调）。
+     * 失败永不抛错：连接结果写不回去不能反过来把一次成功的连接报成失败。
+     * 返回是否写成功（供单测断言；调用方不关心时忽略）。
+     */
+    suspend fun recordConnectionResult(name: String, ok: Boolean, address: String): Boolean =
+        runCatching {
+            dao.recordConnectionResult(name, System.currentTimeMillis(), address, ok)
+            true
+        }.onFailure { e ->
+            AppLog.w("SshHostRepo", "record connection result failed for $name", e)
+        }.getOrDefault(false)
 }
 
 private fun SshHostEntity.withSecretsEncrypted(): SshHostEntity = copy(

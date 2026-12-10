@@ -235,6 +235,8 @@ data class Settings(
     val defaultSshPlatform: SshPlatform = SshPlatform.AUTO,
     /** SSH 主机探针触发模式（默认仅手动：只走显式入口；自动才会在进工作区时补一次） */
     val sshHostProbe: SshHostProbeMode = SshHostProbeMode.MANUAL_ONLY,
+    /** SSH 主机列表排序（默认最近连接在先） */
+    val sshHostSort: SshHostSort = SshHostSort.RECENT,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     /** 备份包整包口令加密总开关（WebDAV/S3/本地全通道生效；默认关=明文兼容旧包）。 */
     val backupEncryptionEnabled: Boolean = false,
@@ -370,6 +372,19 @@ enum class SshHostProbeMode(val preferenceName: String) {
     companion object {
         fun fromPreference(value: String?): SshHostProbeMode =
             entries.firstOrNull { it.preferenceName == value } ?: MANUAL_ONLY
+    }
+}
+
+/** SSH 主机列表排序：RECENT（最近连接在先，默认）/ NAME（按显示标题）/ CREATED（按创建时间，新的在先）。 */
+@Serializable
+enum class SshHostSort(val preferenceName: String) {
+    RECENT("RECENT"),
+    NAME("NAME"),
+    CREATED("CREATED");
+
+    companion object {
+        fun fromPreference(value: String?): SshHostSort =
+            entries.firstOrNull { it.preferenceName == value } ?: RECENT
     }
 }
 

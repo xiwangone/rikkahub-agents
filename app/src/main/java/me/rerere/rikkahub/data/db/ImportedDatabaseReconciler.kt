@@ -61,9 +61,9 @@ object ImportedDatabaseReconciler {
      * hash — ImportedDatabaseReconcilerConstantsTest fails until it matches the exported schema.
      */
     internal const val EXPECTED_VERSION = AppDatabase.VERSION
-    // v51 的 identity hash（与 app/schemas/…/51.json 导出值一致，由
+    // v52 的 identity hash（与 app/schemas/…/52.json 导出值一致，由
     // ImportedDatabaseReconcilerConstantsTest 约束；升版时随 schema 同步更新）。
-    internal const val EXPECTED_IDENTITY_HASH = "c2c61feed3e21986c3208c3516133c58"
+    internal const val EXPECTED_IDENTITY_HASH = "d489378a7cf535841f964b20305f0d25"
 
     /**
      * This app's version whose shared tables equal a 2.4.x file's, with its identity hash
@@ -118,6 +118,11 @@ object ImportedDatabaseReconciler {
             "ssh_hosts" to "certificate",
             "ssh_hosts" to "proxyCommand",
             "ssh_hosts" to "vaultCertificateRef",
+            "ssh_hosts" to "title",
+            "ssh_hosts" to "fallbackAddressesJson",
+            "ssh_hosts" to "lastConnectedAtMs",
+            "ssh_hosts" to "lastConnectedAddress",
+            "ssh_hosts" to "lastConnectionOk",
         )
 
     /**

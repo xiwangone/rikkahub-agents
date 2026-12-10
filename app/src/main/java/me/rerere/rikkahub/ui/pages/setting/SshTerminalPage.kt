@@ -173,6 +173,9 @@ fun SshTerminalPage(hostName: String) {
     var connected by remember { mutableStateOf(false) }
     var connectError by remember { mutableStateOf<String?>(null) }
     var connectNonce by remember { mutableStateOf(0) }
+    // 列表与终端页标题都用自定义显示标题（为空回落主机名）；进页先按主机名显示，
+    // 建连时读到实体后再换成标题（实体只在 connect 里读一次）。
+    var hostTitle by remember { mutableStateOf(hostName) }
     // 远端是否 Windows：建连成功后由显式平台（主机设置 > 全局默认）或服务端 banner 算出；
     // null 表示尚未判定，快捷命令栏回退到命令特征判据。
     var isWindowsRemote by remember { mutableStateOf<Boolean?>(null) }
@@ -332,6 +335,7 @@ fun SshTerminalPage(hostName: String) {
                 connectError = appContext.getString(R.string.ssh_terminal_host_not_found, hostName)
                 return@withContext
             }
+            hostTitle = host.displayTitle()
             if (trust != null) {
                 try {
                     // 待确认的密钥可能属于目标主机，也可能属于跳板机：按记录里的主机名写，
@@ -360,128 +364,142 @@ fun SshTerminalPage(hostName: String) {
             var jumpPendingHost: String? = null
             var jumpPendingAddress: String? = null
             var lastError: JSchException? = null
-            for (attempt in 0 until 2) {
-                try {
-                    val jsch = newJSch(appContext)
-                    val repo = VerifyingHostKeyRepository(jsch.hostKeyRepository)
-                    hostKeyRepo = repo
-                    jsch.hostKeyRepository = repo
-                    // 跳板（jumpHost 存已保存主机名）：用独立 JSch 连跳板，避免与目标身份互相覆盖；
-                    // 目标 session 走跳板 direct-tcpip，按原始 host:port 寻址（不做隧道解析）。
-                    val jumpSession = host.jumpHost?.trim()?.takeIf { it.isNotEmpty() }?.let { jh ->
-                        // 跳板机就是自己时不建连：工具侧同款拒绝（saved host 'X' jumps to itself），
-                        // 否则会经自己连自己，白白多一次握手。
-                        if (jh == hostName) throw JSchException("saved host '$hostName' jumps to itself (jump_host = $jh)")
-                        val jEntity = hostRepo.getByName(jh)
-                            ?: throw JSchException("Jump host '$jh' does not exist")
-                        val jAuth = when (val r = resolveHostAuthDetailed(jEntity, vaultRepo, appContext)) {
-                            is HostAuthResolution.Ready -> r.auth
-                            is HostAuthResolution.Unusable -> throw JSchException("Jump host '$jh': ${r.reason}")
-                        }
-                        val jumpJsch = newJSch(appContext)
-                        val jumpRepo = VerifyingHostKeyRepository(jumpJsch.hostKeyRepository)
-                        jumpJsch.hostKeyRepository = jumpRepo
-                        jumpHostKeyRepo = jumpRepo
-                        jumpPendingHost = jEntity.host
-                        jumpPendingAddress = "${jEntity.user}@${jEntity.host}:${jEntity.port}"
-                        val (jhHost, jhPort) = if (!jAuth.proxyCommand.isNullOrBlank()) {
-                            jEntity.host to jEntity.port
-                        } else {
-                            me.rerere.workspace.ssh.TunnelRouter.resolve(jEntity.host, jEntity.port)
-                        }
-                        val js = jumpJsch.getSession(jEntity.user, jhHost, jhPort)
-                        if (jhHost != jEntity.host) js.setHostKeyAlias(jEntity.host)
-                        js.setConfig("StrictHostKeyChecking", "yes")
-                        js.setConfig("ServerAliveInterval", "30")
-                        // 跳板会话失联也要有明确放弃上限，与目标会话同口径（30 秒 × 3 次）。
-                        js.setConfig("ServerAliveCountMax", "3")
-                        jAuth.password?.let { js.setPassword(it) }
-                        installSshIdentity(jumpJsch, jAuth)
-                        // 跳板机自身配了代理命令时（如经 cloudflared）：与工具侧 openSshSession
-                        // 同口径安装代理，否则跳板连接按直连拨号必然失败。
-                        if (!jAuth.proxyCommand.isNullOrBlank()) {
-                            val argv = try {
-                                splitProxyCommand(jAuth.proxyCommand, jEntity.host, jEntity.port)
-                            } catch (e: IllegalArgumentException) {
-                                throw JSchException("invalid proxy command: ${e.message}", e)
+            var lastDialAddress = "${host.host}:${host.port}"
+            var connectedAddress = "${host.host}:${host.port}"
+            // 拨号候选：主地址在先，备用地址按序跟后。多个候选时每地址只试一次
+            // （失败就换下一条路，不在同一地址上烧两轮）；只有一个地址时保留旧的
+            // “失败睡 800ms 再试一次”。
+            val dialTargets = host.dialTargets()
+            val attemptsPerAddress = if (dialTargets.size > 1) 1 else 2
+            dialLoop@ for ((targetHost, targetPort) in dialTargets) {
+                val dialAddress = me.rerere.workspace.ssh.SshFallbackAddress(targetHost, targetPort).displayAddress(host.port)
+                lastDialAddress = dialAddress
+                for (attempt in 0 until attemptsPerAddress) {
+                    try {
+                        val jsch = newJSch(appContext)
+                        val repo = VerifyingHostKeyRepository(jsch.hostKeyRepository)
+                        hostKeyRepo = repo
+                        jsch.hostKeyRepository = repo
+                        // 跳板（jumpHost 存已保存主机名）：用独立 JSch 连跳板，避免与目标身份互相覆盖；
+                        // 目标 session 走跳板 direct-tcpip，按原始 host:port 寻址（不做隧道解析）。
+                        val jumpSession = host.jumpHost?.trim()?.takeIf { it.isNotEmpty() }?.let { jh ->
+                            // 跳板机就是自己时不建连：工具侧同款拒绝（saved host 'X' jumps to itself），
+                            // 否则会经自己连自己，白白多一次握手。
+                            if (jh == hostName) throw JSchException("saved host '$hostName' jumps to itself (jump_host = $jh)")
+                            val jEntity = hostRepo.getByName(jh)
+                                ?: throw JSchException("Jump host '$jh' does not exist")
+                            val jAuth = when (val r = resolveHostAuthDetailed(jEntity, vaultRepo, appContext)) {
+                                is HostAuthResolution.Ready -> r.auth
+                                is HostAuthResolution.Unusable -> throw JSchException("Jump host '$jh': ${r.reason}")
                             }
-                            js.setProxy(ProcessProxyCommand(argv))
+                            val jumpJsch = newJSch(appContext)
+                            val jumpRepo = VerifyingHostKeyRepository(jumpJsch.hostKeyRepository)
+                            jumpJsch.hostKeyRepository = jumpRepo
+                            jumpHostKeyRepo = jumpRepo
+                            jumpPendingHost = jEntity.host
+                            jumpPendingAddress = "${jEntity.user}@${jEntity.host}:${jEntity.port}"
+                            val (jhHost, jhPort) = if (!jAuth.proxyCommand.isNullOrBlank()) {
+                                jEntity.host to jEntity.port
+                            } else {
+                                me.rerere.workspace.ssh.TunnelRouter.resolve(jEntity.host, jEntity.port)
+                            }
+                            val js = jumpJsch.getSession(jEntity.user, jhHost, jhPort)
+                            if (jhHost != jEntity.host) js.setHostKeyAlias(jEntity.host)
+                            js.setConfig("StrictHostKeyChecking", "yes")
+                            js.setConfig("ServerAliveInterval", "30")
+                            // 跳板会话失联也要有明确放弃上限，与目标会话同口径（30 秒 × 3 次）。
+                            js.setConfig("ServerAliveCountMax", "3")
+                            jAuth.password?.let { js.setPassword(it) }
+                            installSshIdentity(jumpJsch, jAuth)
+                            // 跳板机自身配了代理命令时（如经 cloudflared）：与工具侧 openSshSession
+                            // 同口径安装代理，否则跳板连接按直连拨号必然失败。
+                            if (!jAuth.proxyCommand.isNullOrBlank()) {
+                                val argv = try {
+                                    splitProxyCommand(jAuth.proxyCommand, jEntity.host, jEntity.port)
+                                } catch (e: IllegalArgumentException) {
+                                    throw JSchException("invalid proxy command: ${e.message}", e)
+                                }
+                                js.setProxy(ProcessProxyCommand(argv))
+                            }
+                            js.connect(10_000)
+                            jumpSessionRef.set(js)
+                            js
                         }
-                        js.connect(10_000)
-                        jumpSessionRef.set(js)
-                        js
-                    }
-                    // 代理命令自己负责寻址：配了 proxyCommand 时不走隧道解析。
-                    val proxyCommand = auth.proxyCommand
-                    val (dialHost, dialPort) = if (jumpSession != null || !proxyCommand.isNullOrBlank()) {
-                        host.host to host.port
-                    } else {
-                        me.rerere.workspace.ssh.TunnelRouter.resolve(host.host, host.port)
-                    }
-                    val session = jsch.getSession(host.user, dialHost, dialPort)
-                    if (jumpSession != null) {
-                        session.setProxy(JumpHostProxy(jumpSession, 30_000L))
-                    }
-                    // 拨号地址可能是隧道分配的本地地址，主机密钥仍按用户填的主机名比对，
-                    // 否则同一主机的密钥变更会被当成新主机放过。
-                    if (dialHost != host.host) session.setHostKeyAlias(host.host)
-                    // 严格校验：只认 known_hosts 里已信任的密钥；未知 / 变更的密钥
-                    // 由 VerifyingHostKeyRepository 记下并走指纹确认弹窗，绝不静默信任。
-                    session.setConfig("StrictHostKeyChecking", "yes")
-                    session.setConfig("ServerAliveInterval", "30")
-                    session.setConfig("ServerAliveCountMax", "3")
-                    session.setConfig("PreferredAuthentications", preferredAuthentications(auth))
-                    auth.password?.let { session.setPassword(it) }
-                    // 证书 / 私钥 / 口令统一走 installSshIdentity：证书先校验（过期、未生效、
-                    // 缺私钥都在这里失败），无凭证时不加载任何身份（none 认证）。
-                    installSshIdentity(jsch, auth)
-                    if (!proxyCommand.isNullOrBlank()) {
+                        // 代理命令自己负责寻址：配了 proxyCommand 时不走隧道解析。
+                        val proxyCommand = auth.proxyCommand
+                        val (dialHost, dialPort) = if (jumpSession != null || !proxyCommand.isNullOrBlank()) {
+                            targetHost to targetPort
+                        } else {
+                            me.rerere.workspace.ssh.TunnelRouter.resolve(targetHost, targetPort)
+                        }
+                        val session = jsch.getSession(host.user, dialHost, dialPort)
                         if (jumpSession != null) {
-                            // 跳板与代理命令同时配时跳板优先，代理被忽略（两者都是传输层，
-                            // 一个会话只能用一个）：记一条警告，不静默（工具侧同口径）。
-                            AppLog.w("SshTerm", "proxy command ignored for ${host.host}: jump host takes precedence")
-                        } else {
-                            val argv = try {
-                                splitProxyCommand(proxyCommand, host.host, host.port)
-                            } catch (e: IllegalArgumentException) {
-                                throw JSchException("invalid proxy command: ${e.message}", e)
-                            }
-                            session.setProxy(ProcessProxyCommand(argv))
+                            session.setProxy(JumpHostProxy(jumpSession, 30_000L))
                         }
-                    }
-                    session.connect(10000)
-                    sessionRef.set(session)
-                    connected = true
-                    // 平台判定：主机显式设置 > 服务端 banner（建连时获取）> 全局默认；决定快捷命令栏用哪套。
-                    isWindowsRemote = when (SshPlatform.fromPreference(host.platform)) {
-                        SshPlatform.WINDOWS -> true
-                        SshPlatform.LINUX -> false
-                        else -> RemotePlatform.isWindowsServer(session.serverVersion)
-                            ?: when (settingsStore.settingsFlow.value.defaultSshPlatform) {
-                                SshPlatform.WINDOWS -> true
-                                SshPlatform.LINUX -> false
-                                else -> null
+                        // 拨号地址可能是隧道分配的本地地址，主机密钥仍按用户填的主机名比对，
+                        // 否则同一主机的密钥变更会被当成新主机放过。
+                        if (dialHost != host.host) session.setHostKeyAlias(host.host)
+                        // 严格校验：只认 known_hosts 里已信任的密钥；未知 / 变更的密钥
+                        // 由 VerifyingHostKeyRepository 记下并走指纹确认弹窗，绝不静默信任。
+                        session.setConfig("StrictHostKeyChecking", "yes")
+                        session.setConfig("ServerAliveInterval", "30")
+                        session.setConfig("ServerAliveCountMax", "3")
+                        session.setConfig("PreferredAuthentications", preferredAuthentications(auth))
+                        auth.password?.let { session.setPassword(it) }
+                        // 证书 / 私钥 / 口令统一走 installSshIdentity：证书先校验（过期、未生效、
+                        // 缺私钥都在这里失败），无凭证时不加载任何身份（none 认证）。
+                        installSshIdentity(jsch, auth)
+                        if (!proxyCommand.isNullOrBlank()) {
+                            if (jumpSession != null) {
+                                // 跳板与代理命令同时配时跳板优先，代理被忽略（两者都是传输层，
+                                // 一个会话只能用一个）：记一条警告，不静默（工具侧同口径）。
+                                AppLog.w("SshTerm", "proxy command ignored for ${host.host}: jump host takes precedence")
+                            } else {
+                                val argv = try {
+                                    splitProxyCommand(proxyCommand, host.host, host.port)
+                                } catch (e: IllegalArgumentException) {
+                                    throw JSchException("invalid proxy command: ${e.message}", e)
+                                }
+                                session.setProxy(ProcessProxyCommand(argv))
                             }
-                    }
-                    connectError = null
-                    AppLog.i("SshTerm", "connected ${host.user}@${host.host}:${host.port}")
-                    lastError = null
-                    break
-                } catch (e: JSchException) {
-                    lastError = e
-                    AppLog.w("SshTerm", "connect attempt ${attempt + 1} failed: ${e.message}")
-                    // 本轮失败：断开本轮建的跳板会话。下一轮会重建跳板并覆盖引用，
-                    // 不先断开则上一轮已连上的跳板会话被 orphan、永不关闭。
-                    runCatching { jumpSessionRef.getAndSet(null)?.disconnect() }
-                    // Authentication failures are deterministic; only retry transient network failures once.
-                    if (e.message?.contains("Auth fail") == true) break
-                    // 未知 / 变更的主机密钥走确认弹窗，重试不会改变结果，直接退出循环。
-                    // 目标与跳板各记各的仓库，任一有记录即退出（跳板密钥失败时目标仓库还是空的）。
-                    val keyPending = hostKeyRepo?.unknownKey != null || hostKeyRepo?.changedKey != null ||
-                        jumpHostKeyRepo?.unknownKey != null || jumpHostKeyRepo?.changedKey != null
-                    if (keyPending) break
-                    if (attempt == 0) {
-                        runCatching { Thread.sleep(800) }
+                        }
+                        session.connect(10000)
+                        sessionRef.set(session)
+                        connected = true
+                        // 平台判定：主机显式设置 > 服务端 banner（建连时获取）> 全局默认；决定快捷命令栏用哪套。
+                        isWindowsRemote = when (SshPlatform.fromPreference(host.platform)) {
+                            SshPlatform.WINDOWS -> true
+                            SshPlatform.LINUX -> false
+                            else -> RemotePlatform.isWindowsServer(session.serverVersion)
+                                ?: when (settingsStore.settingsFlow.value.defaultSshPlatform) {
+                                    SshPlatform.WINDOWS -> true
+                                    SshPlatform.LINUX -> false
+                                    else -> null
+                                }
+                        }
+                        connectError = null
+                        AppLog.i("SshTerm", "connected ${host.user}@$dialAddress")
+                        lastError = null
+                        // 成功即代表该地址连通，记绿（列表状态点用）。
+                        runCatching { hostRepo.recordConnectionResult(hostName, ok = true, address = dialAddress) }
+                        break@dialLoop
+                    } catch (e: JSchException) {
+                        lastError = e
+                        AppLog.w("SshTerm", "connect attempt ${attempt + 1} failed: ${e.message}")
+                        // 本轮失败：断开本轮建的跳板会话。下一轮会重建跳板并覆盖引用，
+                        // 不先断开则上一轮已连上的跳板会话被 orphan、永不关闭。
+                        runCatching { jumpSessionRef.getAndSet(null)?.disconnect() }
+                        // Authentication failures are deterministic; only retry transient network failures once.
+                        // 认证失败与主机密钥待确认都是目标本身的问题，换地址也没用，直接退出拨号循环。
+                        if (e.message?.contains("Auth fail") == true) break@dialLoop
+                        // 未知 / 变更的主机密钥走确认弹窗，重试不会改变结果，直接退出循环。
+                        // 目标与跳板各记各的仓库，任一有记录即退出（跳板密钥失败时目标仓库还是空的）。
+                        val keyPending = hostKeyRepo?.unknownKey != null || hostKeyRepo?.changedKey != null ||
+                            jumpHostKeyRepo?.unknownKey != null || jumpHostKeyRepo?.changedKey != null
+                        if (keyPending) break@dialLoop
+                        if (attempt == 0 && attemptsPerAddress > 1) {
+                            runCatching { Thread.sleep(800) }
+                        }
                     }
                 }
             }
@@ -508,6 +526,11 @@ fun SshTerminalPage(hostName: String) {
                     lastError != null -> {
                         connectError = appContext.getString(R.string.ssh_terminal_connect_failed, lastError.message)
                         AppLog.w("SshTerm", "connect failed: ${lastError.message}")
+                        // 连接类失败记红（最后试的地址）；认证失败不记（不是连通性问题）。
+                        // 主机密钥待确认已在上面两个分支处理，不会走到这里。
+                        if (lastError.message?.contains("Auth fail") != true) {
+                            runCatching { hostRepo.recordConnectionResult(hostName, ok = false, address = lastDialAddress) }
+                        }
                     }
                 }
                 return@withContext
@@ -520,7 +543,7 @@ fun SshTerminalPage(hostName: String) {
             if (liveSession != null && liveSession.isConnected) {
                 withContext(Dispatchers.Main) {
                     if (sessionRef.get() === liveSession) {
-                        createTerminalSession(liveSession, "${host.user}@${host.host}:${host.port}")
+                        createTerminalSession(liveSession, "${host.user}@$connectedAddress")
                     }
                 }
             }
@@ -549,7 +572,7 @@ fun SshTerminalPage(hostName: String) {
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "SSH · $hostName",
+                            text = "SSH · $hostTitle",
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

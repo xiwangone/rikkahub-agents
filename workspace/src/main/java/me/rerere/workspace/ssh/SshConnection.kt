@@ -254,8 +254,21 @@ internal class SshConnection private constructor(
         // Channel.sendChannelOpen 失败时的异常信息片段, 此时 exec 请求还没发出
         private val CHANNEL_OPEN_FAILURE_MESSAGES = setOf("session is down", "channel is not opened")
 
+        // 认证 / 凭据类失败换地址也没用：出现这些消息片段即不换备用地址
+        private val NON_FALLBACK_MESSAGE_MARKERS = setOf(
+            "auth",
+            "host key",
+            "hostkey",
+            "permission denied",
+            "verification",
+            "password is required",
+            "private key is required",
+            "invalid ssh private key",
+        )
+
         fun open(config: SshConnectionConfig, channelTimeoutMillis: Int = DEFAULT_CHANNEL_TIMEOUT_MS): SshConnection {
-            val target = SshEndpoint(
+            // 主目标的凭据先检查：配置有误时不必先连上跳板机（与旧实现同口径）。
+            val primaryTarget = SshEndpoint(
                 host = config.host,
                 port = config.port,
                 username = config.username,
@@ -263,6 +276,7 @@ internal class SshConnection private constructor(
                 hostKey = config.hostKey,
                 jumpHost = false,
             )
+            val primaryJsch = primaryTarget.newJSch()
             val jump = config.jumpHost?.let {
                 SshEndpoint(
                     host = it.host,
@@ -273,21 +287,60 @@ internal class SshConnection private constructor(
                     jumpHost = true,
                 )
             }
-            // 两边的凭据都先检查，配置有误时不必先连上跳板机
-            val targetJsch = target.newJSch()
             val jumpJsch = jump?.let { it to it.newJSch() }
             // 隧道的读超时同时充当握手超时（直连时是 CONNECT_TIMEOUT_MS）和 keepalive 间隔，两者一致
             val proxy = jumpJsch?.let { (endpoint, jsch) ->
                 JumpHostProxy(connectSession(endpoint, jsch, proxy = null).session, KEEPALIVE_INTERVAL_MS.toLong())
             }
-            val connected = try {
-                connectSession(target, targetJsch, proxy)
-            } catch (e: Exception) {
-                // 目标主机连接失败时 JSch 会关掉 proxy，这里兜底，保证跳板机的连接不会遗留
-                proxy?.close()
-                throw e
+            // 拨号候选：主地址在先，备用地址按序跟后。认证失败 / 主机密钥问题是
+            // 目标本身的问题（换地址也没用），直接抛；只有连接类失败才换下一个地址。
+            var lastError: Exception? = null
+            val targets = fallbackAddressTargets(config.host, config.port, config.fallbackAddresses)
+            for ((index, dial) in targets.withIndex()) {
+                val (dialHost, dialPort) = dial
+                val target = if (index == 0) primaryTarget else SshEndpoint(
+                    host = dialHost,
+                    port = dialPort,
+                    username = config.username,
+                    credentials = SshCredentials(config.authType, config.password, config.privateKey, config.passphrase),
+                    hostKey = config.hostKey,
+                    jumpHost = false,
+                )
+                val targetJsch = if (index == 0) primaryJsch else target.newJSch()
+                try {
+                    val connected = connectSession(target, targetJsch, proxy)
+                    return SshConnection(config, connected.session, connected.hostKey, channelTimeoutMillis, proxy)
+                } catch (e: SshUnknownHostKeyException) {
+                    // 主机密钥未知 / 变更：同一台机器的各地址共用一把密钥，换地址
+                    // 也一样，直接抛给调用方走指纹确认，不烧多余的往返。
+                    proxy?.close()
+                    throw e
+                } catch (e: SshHostKeyChangedException) {
+                    proxy?.close()
+                    throw e
+                } catch (e: Exception) {
+                    // 认证失败 / 凭据配错换地址也没用（同一套凭据），直接抛；
+                    // 其余连接类失败记下来换下一个。
+                    if (!isFallbackEligible(e)) {
+                        proxy?.close()
+                        throw e
+                    }
+                    lastError = e
+                    AppLogger.w(TAG, "connect to $dialHost:$dialPort failed, trying next address: ${e.message}")
+                }
             }
-            return SshConnection(config, connected.session, connected.hostKey, channelTimeoutMillis, proxy)
+            // 目标主机连接失败时 JSch 会关掉 proxy，这里兜底，保证跳板机的连接不会遗留
+            proxy?.close()
+            throw lastError ?: IOException("SSH connection to ${config.address} failed: no address tried")
+        }
+
+        /**
+         * 连接类失败才值得换备用地址：认证失败、凭据配错、主机密钥问题、口令二次验证
+         * 都是目标本身的问题，换地址也一样。跳板隧道失败属连接类，可换。
+         */
+        private fun isFallbackEligible(e: Exception): Boolean {
+            val msg = e.message.orEmpty().lowercase()
+            return NON_FALLBACK_MESSAGE_MARKERS.none { msg.contains(it) }
         }
 
         private fun SshEndpoint.newJSch(): JSch {

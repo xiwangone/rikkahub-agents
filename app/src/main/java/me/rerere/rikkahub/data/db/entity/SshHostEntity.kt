@@ -48,4 +48,36 @@ data class SshHostEntity(
      */
     val proxyCommand: String? = null,
     val createdAtMs: Long,
-)
+    /**
+     * 自定义显示标题（列表与终端页都显示它）。为空时回落显示主机名 [name]；
+     * 地址仍在副标题 `user@host:port` 里。`name` 是 LLM 的查找键、改名会断引用，
+     * 标题与键分开才敢随便改。
+     */
+    val title: String? = null,
+    /**
+     * 备用拨号地址（JSON 数组，如 `[{"host":"64.205.78.70"},{"host":"2606:…","port":2222}]`；
+     * 端口缺省取主端口）。与 [fallbackHostsJson]（备用“已保存主机名”，各带自己的
+     * 凭据与跳板）不同：这里是同一台机器、同一套凭据，只换条路拨号。
+     */
+    val fallbackAddressesJson: String? = null,
+    /** 最近一次连接尝试的时间戳（成功与连接类失败都记；认证失败不记，不是连通性问题） */
+    val lastConnectedAtMs: Long? = null,
+    /** 最近一次连接尝试的地址（`host:port`，IPv6 加方括号）；成功与连接类失败都记 */
+    val lastConnectedAddress: String? = null,
+    /** 最近一次连接尝试是否连通；null = 从未尝试过 */
+    val lastConnectionOk: Boolean? = null,
+) {
+    /** 列表与终端页的显示标题：自定义标题为空时回落主机名。 */
+    fun displayTitle(): String = title?.trim()?.takeIf { it.isNotEmpty() } ?: name
+
+    /** 解析后的备用地址列表（损坏当空，不抛错）。 */
+    fun fallbackAddresses(): List<me.rerere.workspace.ssh.SshFallbackAddress> =
+        me.rerere.workspace.ssh.parseFallbackAddressesJson(fallbackAddressesJson)
+
+    /**
+     * 拨号候选顺序：主地址在先，备用地址按序跟后。工具、终端与测试连接共用，
+     * 保证三处试的顺序一致。
+     */
+    fun dialTargets(): List<Pair<String, Int>> =
+        me.rerere.workspace.ssh.fallbackAddressTargets(host, port, fallbackAddresses())
+}

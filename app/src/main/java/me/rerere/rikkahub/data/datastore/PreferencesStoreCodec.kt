@@ -75,6 +75,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SELECT_ASSISTAN
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SELECT_MODEL
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SETTING_SHORTCUT_IDS
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SSH_HOST_PROBE
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SSH_HOST_SORT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUB_AGENTS
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUB_AGENT_DEFAULT_WORKSPACE
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.SUB_AGENT_FOREGROUND_RECEIPT
@@ -521,6 +522,7 @@ internal suspend fun persistSettingsTo(
         preferences[AI_LOG_LEVEL] = settings.aiLogLevel.preferenceName
         preferences[DEFAULT_SSH_PLATFORM] = settings.defaultSshPlatform.preferenceName
         preferences[SSH_HOST_PROBE] = settings.sshHostProbe.preferenceName
+        preferences[SSH_HOST_SORT] = settings.sshHostSort.preferenceName
         // null（"从未改过"）会被 encode 成字面量 `null` 落盘，重新解码仍是 null，语义不变；
         // 所以"恢复默认"不需要删键，也不该改成删键——Settings 里 null 与空表含义不同：
         // null = 回落到系统预设，空表 = 用户主动清空。

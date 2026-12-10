@@ -494,7 +494,6 @@ internal suspend fun connectSshWithRetry(
     jump: JumpSpec?,
     extraOptions: String?,
 ): SshConnection {
-    val jsch = newJSch(context)
     var attempt = 0
     while (attempt < 2) {
         attempt++
@@ -503,13 +502,7 @@ internal suspend fun connectSshWithRetry(
             // 探测是 suspend 的（包 runBlocking 会占住 IO 线程且取消不传导），故重试循环
             // 本身要是 suspend；每轮阻塞的 JSch 握手单独包进 runInterruptible。
             val network = if (attempt == 1) initialNetwork else probeNetworkForRetry(context, jump, host, port)
-            val resources = runInterruptible(Dispatchers.IO) {
-                connectSingleSshAttempt(jsch, host, port, user, auth, timeoutMs, network, jump, extraOptions)
-            }
-            if (jump != null) {
-                connectJumpTarget(resources.session, resources.tunnel, timeoutMs)
-            }
-            return resources
+            return connectSshOnce(context, host, port, user, auth, timeoutMs, network, jump, extraOptions)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: InterruptedException) {
@@ -527,6 +520,31 @@ internal suspend fun connectSshWithRetry(
         }
     }
     throw IllegalStateException("ssh connect failed after retries")
+}
+
+/**
+ * 单次 SSH 握手（含跳板目标接通）：测连通性每地址只试一次时用；重试循环也走它。
+ * 每轮都建新的 JSch（身份与 known_hosts 重新加载，与旧的“两轮共用一个 JSch”等价）。
+ */
+internal suspend fun connectSshOnce(
+    context: Context,
+    host: String,
+    port: Int,
+    user: String,
+    auth: SshAuth,
+    timeoutMs: Int,
+    network: android.net.Network?,
+    jump: JumpSpec?,
+    extraOptions: String?,
+): SshConnection {
+    val jsch = newJSch(context)
+    val resources = runInterruptible(Dispatchers.IO) {
+        connectSingleSshAttempt(jsch, host, port, user, auth, timeoutMs, network, jump, extraOptions)
+    }
+    if (jump != null) {
+        connectJumpTarget(resources.session, resources.tunnel, timeoutMs)
+    }
+    return resources
 }
 
 private fun connectSingleSshAttempt(

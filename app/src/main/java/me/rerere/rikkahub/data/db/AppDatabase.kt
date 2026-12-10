@@ -164,11 +164,15 @@ import me.rerere.rikkahub.workflow.db.WorkflowRunEntity
         // v51 手写 Migration_50_51（不用 AutoMigration）：存量可能已有重复行，
         // 先去重再建唯一索引；自动迁移没有建索引前的去重步骤，直接建索引会在
         // 重复行上失败、库打不开。
+        // v52: ssh_hosts 新增 title（自定义显示标题）/ fallbackAddressesJson
+        // （备用拨号地址）/ lastConnectedAtMs / lastConnectedAddress /
+        // lastConnectionOk（最近一次连接尝试）五列，全部可空、纯加列可自动迁移
+        AutoMigration(from = 51, to = 52),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
 abstract class AppDatabase : RoomDatabase() {
-    companion object { const val VERSION = 51 }
+    companion object { const val VERSION = 52 }
     abstract fun conversationDao(): ConversationDAO
 
     abstract fun conversationCompactionDao(): ConversationCompactionDAO

@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
+import me.rerere.workspace.ssh.SshFallbackAddress
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.rikkahub.data.vault.CredentialPurpose
@@ -693,14 +694,14 @@ fun sshExecSavedTool(
         var result: JsonObject? = null
         var usedHost: String? = null
         var usedBgLogPath: String? = null
-        for ((idx, cand) in candidates.withIndex()) {
+        candidateLoop@ for (cand in candidates) {
             val candAuth = when (val r = resolveHostAuthDetailed(cand, vaultRepository, context)) {
                 is HostAuthResolution.Ready -> r.auth
                 is HostAuthResolution.Unusable -> {
                     // 原因原样带出去：“名字不存在”与“解不开/未授权”必须能分辨（只报“无可用凭证”没法排查）
                     lastError = r.reason
                     tried.add(cand.name to "no_credentials")
-                    continue
+                    continue@candidateLoop
                 }
             }
             val jumpSpec = when (val jr = resolveJump(cand, repo, vaultRepository, context)) {
@@ -710,38 +711,49 @@ fun sshExecSavedTool(
                     // 跳板是配置问题：带原因终止（换 host 也解决不了）
                     lastError = jr.reason
                     tried.add(cand.name to "jump_unusable")
-                    continue
+                    continue@candidateLoop
                 }
             }
             // 命令包装按候选各自取值：主 host 的平台/缓存不能套到 fallback host 身上
             // （旧实现在循环外用主 host 缓存一次性算好 effectiveCommand）。
             val candExplicit = RemotePlatform.explicitOrStored(explicitPlatform, RemotePlatform.platformFromStored(cand.platform))
-            val candCached = probePreferredWindows(context, cand.host, cand.port, cand.user)
-            val candWindows = RemotePlatform.resolveWindows(candExplicit, candCached, globalDefault)
-            val (detachedCmd, candBgLogPath) = if (background) wrapDetachedCommandSmart(finalCommand, windows = candWindows) else (withUtf8ConsoleEncoding(finalCommand, candWindows) to null)
-            val effectiveCommand = detachedCmd
-            val rawPayload = runCancellableSshOp(
-                timeoutSec * 1000L,
-                // 超时/取消时缓存条目随会话一起失效（B-2）：否则缓存里留死会话，
-                // 下次调用先命中它、命令失败才重建。
-                onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
-            ) { sessionRef ->
-                execOneShot(context, cand.host, cand.port, cand.user, candAuth, effectiveCommand, timeoutSec * 1000, sessionRef, stdin, jump = jumpSpec, extraOptions = cand.sshOptions, allowHostKeyRotation = cand.allowHostKeyRotation, useSessionCache = true)
+            // 拨号候选：主地址在先，本机备用地址按序跟后（同一台机器、同一套凭据，
+            // 只换条路拨号）。凭据与跳板按实体解析一次，各地址共用；跳板本身只走
+            // 主地址，不展开备用地址。
+            for ((dialHost, dialPort) in cand.dialTargets()) {
+                val dialAddress = SshFallbackAddress(dialHost, dialPort).displayAddress(cand.port)
+                val label = if (dialHost == cand.host && dialPort == cand.port) cand.name else "${cand.name} ($dialAddress)"
+                val candCached = probePreferredWindows(context, dialHost, dialPort, cand.user)
+                val candWindows = RemotePlatform.resolveWindows(candExplicit, candCached, globalDefault)
+                val (detachedCmd, candBgLogPath) = if (background) wrapDetachedCommandSmart(finalCommand, windows = candWindows) else (withUtf8ConsoleEncoding(finalCommand, candWindows) to null)
+                val effectiveCommand = detachedCmd
+                val rawPayload = runCancellableSshOp(
+                    timeoutSec * 1000L,
+                    // 超时/取消时缓存条目随会话一起失效（B-2）：否则缓存里留死会话，
+                    // 下次调用先命中它、命令失败才重建。
+                    onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
+                ) { sessionRef ->
+                    execOneShot(context, dialHost, dialPort, cand.user, candAuth, effectiveCommand, timeoutSec * 1000, sessionRef, stdin, jump = jumpSpec, extraOptions = cand.sshOptions, allowHostKeyRotation = cand.allowHostKeyRotation, useSessionCache = true)
+                }
+                // 注入值脱敏（方案 C）：在拿去分类 / 取 error / 返回之前统一替换，后续所有引用都是脱敏后的
+                val payload = injected.maskJsonObjectWithNote(rawPayload, noteKey = "mask_note")
+                tried.add(label to classifySshPayload(payload))
+                val err = payload.optString("error")
+                if (err == null) {
+                    result = payload; usedHost = label; usedBgLogPath = candBgLogPath
+                    // 成功即代表该地址连通，记绿（失败不记红：工具侧不因失败记红，防 agent 误报）。
+                    runCatching { repo.recordConnectionResult(cand.name, ok = true, address = dialAddress) }
+                    break@candidateLoop
+                }
+                lastError = err
+                // 连接类错误才继续试下一个地址 / 下一台 host；认证/密钥类直接停（换地址无意义）
+                if (isFallbackEligible(err)) continue
+                // 非连接类错误：终止
+                result = payload
+                usedBgLogPath = candBgLogPath
+                break@candidateLoop
             }
-            // 注入值脱敏（方案 C）：在拿去分类 / 取 error / 返回之前统一替换，后续所有引用都是脱敏后的
-            val payload = injected.maskJsonObjectWithNote(rawPayload, noteKey = "mask_note")
-            tried.add(cand.name to classifySshPayload(payload))
-            val err = payload.optString("error")
-            if (err == null) { result = payload; usedHost = cand.name; usedBgLogPath = candBgLogPath; break }
-            lastError = err
-            // 连接类错误才继续试 fallback；认证/密钥类直接停（换 host 无意义）
-            if (idx < candidates.size - 1 && isFallbackEligible(err)) {
-                continue
-            }
-            // 非连接类错误或已是最后候选：终止
-            result = payload
-            usedBgLogPath = candBgLogPath
-            break
+            // 本实体的全部地址都因连接类失败而试完：继续下一台候选 host。
         }
 
         val finalPayload = if (result != null) {

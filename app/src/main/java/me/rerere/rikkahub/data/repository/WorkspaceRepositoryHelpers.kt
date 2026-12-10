@@ -50,6 +50,8 @@ import me.rerere.workspace.ssh.SshJumpHostConfig
 import me.rerere.workspace.ssh.SshProbeResult
 import me.rerere.workspace.ssh.SshWorkspaceBackend
 import me.rerere.workspace.ssh.authTypeForCredentials
+import me.rerere.workspace.ssh.normalizeFallbackAddresses
+import me.rerere.workspace.ssh.parseFallbackAddressText
 import me.rerere.workspace.ssh.probeBudgetMs
 import org.koin.java.KoinJavaComponent.getKoin
 import java.io.ByteArrayOutputStream
@@ -309,6 +311,10 @@ internal fun SshWorkspaceDraft.toSettings(previous: SshWorkspaceSettings?): SshW
             inlineCredential = inline,
             jumpHost = jumpHost.trim().ifEmpty { null },
             jumpHostKey = jumpHostKey,
+            // 备用地址：草稿里的文本行在这里解析、去重、截到上限；非法行丢弃。
+            fallbackAddresses = normalizeFallbackAddresses(
+                fallbackAddressTexts.mapNotNull { parseFallbackAddressText(it) },
+            ),
         )
     }
 
@@ -421,6 +427,8 @@ internal suspend fun WorkspaceRepository.toConnectionConfig(
             hostKey = settings.hostKey,
             platform = resolveSshPlatform(settings.host, settings.port, settings.platform),
             jumpHost = resolveJumpHostConfig(settings),
+            // 备用拨号地址：与主地址同一台机器、同一套凭据，主地址不通时按序尝试。
+            fallbackAddresses = settings.fallbackAddresses,
         )
     }
 

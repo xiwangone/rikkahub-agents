@@ -45,8 +45,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SshPlatform
@@ -58,7 +62,9 @@ import me.rerere.rikkahub.ui.components.ui.SelectTextField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES
 import me.rerere.workspace.ssh.SshAuthType
+import me.rerere.workspace.ssh.parseFallbackAddressText
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
@@ -94,6 +100,11 @@ fun WorkspaceSshEditorPage(id: String? = null) {
         vm.setUsername(h.user)
         vm.updateDropProbe { it.copy(platform = SshPlatform.fromPreference(h.platform)) }
         vm.setJumpHost(h.jumpHost.orEmpty())
+        // 备用地址一起带入：同一台机器、同一套凭据，只换条路拨号。
+        // 备用地址文本行没有专用 setter：改地址影响连接，走 updateDropProbe 作废已有探测。
+        vm.updateDropProbe { draft ->
+            draft.copy(fallbackAddressTexts = h.fallbackAddresses().map { a -> a.displayAddress(h.port) })
+        }
         val keyRef =
             h.vaultCredentialRef?.trim()?.takeIf { it.isNotBlank() }
                 ?: h.privateKey?.trim()?.takeIf { it.startsWith("\$\$") }?.removePrefix("\$\$")?.trim()
@@ -223,6 +234,122 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                         }
                     },
                     modifier = Modifier.weight(0.7f),
+                )
+            }
+            // 备用地址：主地址不通时按顺序逐个试（同一台机器、同一套凭据，只换条路拨号）。
+            // 端口缺省取主端口；支持 IPv6（`[ipv6]` / `[ipv6]:port` / 裸 IPv6 字面量）。
+            Text(
+                text = stringResource(R.string.setting_ssh_host_fallback_addresses),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.setting_ssh_host_fallback_addresses_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            draft.fallbackAddressTexts.forEachIndexed { index, text ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { newValue ->
+                            vm.updateDropProbe { draft ->
+                                draft.copy(
+                                    fallbackAddressTexts = draft.fallbackAddressTexts.toMutableList().also { it[index] = newValue },
+                                )
+                            }
+                        },
+                        label = { Text(stringResource(R.string.setting_ssh_host_fallback_address)) },
+                        singleLine = true,
+                        enabled = !state.busy,
+                        isError = text.isNotBlank() && parseFallbackAddressText(text) == null,
+                        supportingText = {
+                            if (text.isNotBlank() && parseFallbackAddressText(text) == null) {
+                                Text(stringResource(R.string.setting_ssh_host_fallback_address_invalid))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            vm.updateDropProbe { draft ->
+                                draft.copy(
+                                    fallbackAddressTexts = draft.fallbackAddressTexts.toMutableList().also {
+                                        if (index > 0) {
+                                            val prev = it[index - 1]
+                                            it[index - 1] = it[index]
+                                            it[index] = prev
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                        enabled = !state.busy && index > 0,
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.ArrowUp01,
+                            contentDescription = stringResource(R.string.setting_ssh_host_fallback_address_move_up),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            vm.updateDropProbe { draft ->
+                                draft.copy(
+                                    fallbackAddressTexts = draft.fallbackAddressTexts.toMutableList().also {
+                                        if (index < it.size - 1) {
+                                            val next = it[index + 1]
+                                            it[index + 1] = it[index]
+                                            it[index] = next
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                        enabled = !state.busy && index < draft.fallbackAddressTexts.size - 1,
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.ArrowDown01,
+                            contentDescription = stringResource(R.string.setting_ssh_host_fallback_address_move_down),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            vm.updateDropProbe { draft ->
+                                draft.copy(
+                                    fallbackAddressTexts = draft.fallbackAddressTexts.toMutableList().also { it.removeAt(index) },
+                                )
+                            }
+                        },
+                        enabled = !state.busy,
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Delete01,
+                            contentDescription = stringResource(R.string.common_delete),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+            if (draft.fallbackAddressTexts.size < MAX_FALLBACK_ADDRESSES) {
+                OutlinedButton(
+                    onClick = { vm.updateDropProbe { draft -> draft.copy(fallbackAddressTexts = draft.fallbackAddressTexts + "") } },
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(HugeIcons.Add01, contentDescription = null)
+                    Text(
+                        stringResource(R.string.setting_ssh_host_fallback_address_add),
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.setting_ssh_host_fallback_address_max, MAX_FALLBACK_ADDRESSES),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
