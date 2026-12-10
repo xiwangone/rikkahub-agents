@@ -164,6 +164,11 @@ internal fun SshHostEditDialog(
     }
 
     val nameInvalid = validationAttempted && name.trim().isBlank()
+    // 改名撞上另一台已保存主机的名字时不让保存：upsert 是 REPLACE，撞名会把对方整行覆盖掉。
+    val nameTaken = name.trim().isNotEmpty() &&
+        name.trim() != (initial?.name ?: "") &&
+        savedHosts.any { it.name == name.trim() }
+    val nameConflict = validationAttempted && nameTaken
     val hostInvalid = validationAttempted && host.trim().isBlank()
     val portValue = port.toIntOrNull()
     val portInvalid = validationAttempted && (portValue == null || portValue !in 1..65535)
@@ -206,9 +211,10 @@ internal fun SshHostEditDialog(
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.setting_ssh_host_name)) },
                     singleLine = true,
-                    isError = nameInvalid,
+                    isError = nameInvalid || nameConflict,
                     supportingText = {
                         if (nameInvalid) Text(stringResource(R.string.setting_ssh_host_name_required))
+                        else if (nameConflict) Text(stringResource(R.string.setting_ssh_host_name_exists))
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -659,7 +665,7 @@ internal fun SshHostEditDialog(
                     val userV = user.trim()
                     val fieldsInvalid = nameV.isBlank() || hostV.isBlank() || userV.isBlank()
                     val portRangeInvalid = portV == null || portV !in 1..65535
-                    if (fieldsInvalid || portRangeInvalid) {
+                    if (fieldsInvalid || portRangeInvalid || nameTaken) {
                         validationAttempted = true
                         return@TextButton
                     }

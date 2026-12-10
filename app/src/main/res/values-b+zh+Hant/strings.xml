@@ -4704,6 +4704,7 @@
   <string name="setting_ssh_host_delete_title">刪除 SSH 主機？</string>
   <string name="setting_ssh_host_deleted">已刪除主機 %1$s</string>
   <string name="setting_ssh_host_name_required">名稱為必填項</string>
+  <string name="setting_ssh_host_name_exists">已存在同名主機</string>
   <string name="setting_ssh_host_port_invalid">連接埠須為 1–65535</string>
   <string name="setting_ssh_host_user_required">使用者名稱為必填項</string>
   <string name="setting_ssh_hosts_load_failed">載入 SSH 主機失敗：%1$s</string>

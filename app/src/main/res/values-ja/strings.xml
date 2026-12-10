@@ -4699,6 +4699,7 @@
   <string name="setting_ssh_host_delete_title">SSHホストを削除しますか？</string>
   <string name="setting_ssh_host_deleted">ホスト %1$s を削除しました</string>
   <string name="setting_ssh_host_name_required">名前は必須です</string>
+  <string name="setting_ssh_host_name_exists">同じ名前のホストが既に存在します</string>
   <string name="setting_ssh_host_port_invalid">ポートは1–65535である必要があります</string>
   <string name="setting_ssh_host_user_required">ユーザー名は必須です</string>
   <string name="setting_ssh_hosts_load_failed">SSHホストの読み込みに失敗しました：%1$s</string>

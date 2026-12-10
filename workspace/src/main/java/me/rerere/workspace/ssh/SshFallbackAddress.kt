@@ -130,6 +130,9 @@ fun normalizeFallbackAddresses(input: List<SshFallbackAddress>): List<SshFallbac
     for (entry in input) {
         val host = entry.host.trim()
         if (!isValidFallbackHost(host)) continue
+        // 端口同样要拦住越界值：JSON 列可能来自导入的备份或手改的工作区配置，
+        // 0 / 65536 之类会一路带到 JSch 拨号，报出的错与「不通」难分辨。
+        if (entry.port != null && entry.port !in 1..65535) continue
         if (!seen.add(host to entry.port)) continue
         out += SshFallbackAddress(host, entry.port)
         if (out.size >= MAX_FALLBACK_ADDRESSES) break
@@ -150,7 +153,7 @@ fun parseFallbackAddressesJson(raw: String?): List<SshFallbackAddress> {
             when (item) {
                 is JsonObject -> runCatching {
                     fallbackAddressesJson.decodeFromJsonElement<SshFallbackAddress>(item)
-                }.getOrNull()?.takeIf { isValidFallbackHost(it.host) }
+                }.getOrNull()?.takeIf { isValidFallbackHost(it.host) && (it.port == null || it.port in 1..65535) }
                 is JsonPrimitive -> item.contentOrNull?.let { parseFallbackAddressText(it) }
                 else -> null
             }

@@ -2910,6 +2910,7 @@
   <string name="setting_ssh_host_deleted">Host %1$s deleted</string>
   <string name="setting_ssh_hosts_load_failed">Failed to load SSH hosts: %1$s</string>
   <string name="setting_ssh_host_name_required">Name is required</string>
+  <string name="setting_ssh_host_name_exists">A host with this name already exists</string>
   <string name="setting_ssh_host_addr_required">Host address is required</string>
   <string name="setting_ssh_host_port_invalid">Port must be 1–65535</string>
   <string name="setting_ssh_host_user_required">Username is required</string>

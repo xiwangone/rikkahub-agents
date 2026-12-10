@@ -86,6 +86,31 @@ class SshFallbackAddressTest {
     }
 
     @Test
+    fun `normalize drops out of range ports`() {
+        assertEquals(
+            listOf(SshFallbackAddress("10.0.0.2", null)),
+            normalizeFallbackAddresses(
+                listOf(
+                    SshFallbackAddress("10.0.0.2", null),
+                    SshFallbackAddress("10.0.0.3", 0),
+                    SshFallbackAddress("10.0.0.4", 65536),
+                    SshFallbackAddress("10.0.0.5", -1),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `json object array drops out of range ports`() {
+        assertEquals(
+            listOf(SshFallbackAddress("10.0.0.2", null), SshFallbackAddress("10.0.0.3", 2222)),
+            parseFallbackAddressesJson(
+                """[{"host":"10.0.0.2"},{"host":"10.0.0.3","port":2222},{"host":"10.0.0.4","port":0},{"host":"10.0.0.5","port":70000}]""",
+            ),
+        )
+    }
+
+    @Test
     fun `json round trip and legacy string array`() {
         val list = listOf(
             SshFallbackAddress("10.0.0.2", null),

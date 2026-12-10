@@ -466,6 +466,8 @@ fun SshTerminalPage(hostName: String) {
                         session.connect(10000)
                         sessionRef.set(session)
                         connected = true
+                        // 记下真正拨通的地址：换到备用地址时，终端标题栏不能还显示主地址。
+                        connectedAddress = dialAddress
                         // 平台判定：主机显式设置 > 服务端 banner（建连时获取）> 全局默认；决定快捷命令栏用哪套。
                         isWindowsRemote = when (SshPlatform.fromPreference(host.platform)) {
                             SshPlatform.WINDOWS -> true

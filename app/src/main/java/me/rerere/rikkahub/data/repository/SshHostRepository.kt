@@ -51,9 +51,20 @@ class SshHostRepository(private val dao: SshHostDao) {
     /** 单主机读取（连接路径）：任一加密字段解不开即抛 [UndecryptableCredentialException]。 */
     suspend fun getByHost(host: String): SshHostEntity? = dao.getByHost(host)?.withSecretsDecrypted(lenient = false)
 
-    suspend fun upsert(host: SshHostEntity) {
+    /**
+     * 保存一台主机。编辑页改名时传 [previousName]：先 upsert 新行再删旧行，不留重复行；
+     * 新名已被另一台主机占用时拒绝，避免把对方整行覆盖掉（对话框里已先拦，这里是并发兜底）。
+     * 名字没变或 previousName 为空时就是普通 upsert（模型工具 / 导入 / 引用同步走这里）。
+     */
+    suspend fun upsert(host: SshHostEntity, previousName: String? = null) {
+        if (previousName != null && previousName != host.name && dao.getByName(host.name) != null) {
+            error("SSH host name already exists: ${host.name}")
+        }
         AppLog.i("SshHostRepo", "upsert: ${host.name} (${host.host}:${host.port})")
         dao.upsert(host.withSecretsEncrypted())
+        if (previousName != null && previousName != host.name) {
+            dao.deleteByName(previousName)
+        }
     }
 
     suspend fun deleteByName(name: String) {
@@ -68,8 +79,7 @@ class SshHostRepository(private val dao: SshHostDao) {
      */
     suspend fun recordConnectionResult(name: String, ok: Boolean, address: String): Boolean =
         runCatching {
-            dao.recordConnectionResult(name, System.currentTimeMillis(), address, ok)
-            true
+            dao.recordConnectionResult(name, System.currentTimeMillis(), address, ok) > 0
         }.onFailure { e ->
             AppLog.w("SshHostRepo", "record connection result failed for $name", e)
         }.getOrDefault(false)

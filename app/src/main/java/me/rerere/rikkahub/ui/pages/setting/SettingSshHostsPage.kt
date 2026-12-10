@@ -320,8 +320,6 @@ fun SettingSshHostsPage() {
                                     Text(
                                         text = "${host.user}@${host.host}:${host.port}",
                                         fontFamily = FontFamily.Monospace,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     // 上次连通状态：绿点 = 上次连通、红点 = 上次连接类失败，
                                     // 后面跟“上次连通的是哪个地址 + 什么时候”。从未连过不显示这行。
@@ -487,7 +485,8 @@ fun SettingSshHostsPage() {
             onSave = { entity ->
                 scope.launch {
                     runCatching {
-                        sshHostRepository.upsert(entity)
+                        // 改名时把旧名带上：仓储层 upsert 新行后删旧行，不留重复行。
+                        sshHostRepository.upsert(entity, previousName = editing?.name)
                     }.onSuccess {
                         reload()
                         showEdit = false

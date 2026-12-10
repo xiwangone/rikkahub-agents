@@ -147,6 +147,41 @@ class SshHostRepositoryTest {
         assertEquals(false, failed.lastConnectionOk)
     }
 
+    @Test
+    fun `recordConnectionResult returns false for unknown host`() = runBlocking {
+        assertFalse(repo.recordConnectionResult("no-such-host", ok = true, address = "10.0.0.9:22"))
+        assertEquals(null, repo.getByName("no-such-host"))
+    }
+
+    @Test
+    fun `upsert with previousName removes the old row on rename`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1000L))
+        repo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1000L),
+            previousName = "old",
+        )
+        assertEquals(null, repo.getByName("old"))
+        assertEquals("10.0.0.1", repo.getByName("new")?.host)
+    }
+
+    @Test
+    fun `upsert with previousName refuses to clobber another host`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "a", host = "10.0.0.1", user = "tester", createdAtMs = 1000L))
+        repo.upsert(SshHostEntity(name = "b", host = "10.0.0.2", user = "tester", createdAtMs = 1000L))
+        try {
+            repo.upsert(
+                SshHostEntity(name = "b", host = "10.0.0.3", user = "tester", createdAtMs = 1000L),
+                previousName = "a",
+            )
+            fail("expected IllegalStateException for name collision")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("already exists") == true)
+        }
+        // 两行都在，原样未动。
+        assertEquals("10.0.0.1", repo.getByName("a")?.host)
+        assertEquals("10.0.0.2", repo.getByName("b")?.host)
+    }
+
     private class FakeSshHostDao : SshHostDao {
         private val store = LinkedHashMap<String, SshHostEntity>()
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
@@ -162,10 +197,10 @@ class SshHostRepositoryTest {
             store.remove(name)
         }
 
-        override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean) {
-            store[name]?.let {
-                store[name] = it.copy(lastConnectedAtMs = atMs, lastConnectedAddress = address, lastConnectionOk = ok)
-            }
+        override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int {
+            val existing = store[name] ?: return 0
+            store[name] = existing.copy(lastConnectedAtMs = atMs, lastConnectedAddress = address, lastConnectionOk = ok)
+            return 1
         }
     }
 }

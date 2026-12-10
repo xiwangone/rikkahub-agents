@@ -21,12 +21,13 @@ interface SshHostDao {
     /**
      * 记录一次连接尝试的结果（终端建连 / 测试连接 / 工具执行成功时调）。
      * 只改三列，不碰整行：整行 upsert 会与编辑页保存竞态，丢字段。
+     * 返回实际更新的行数；名字对不上行时返回 0，调用方不要再按成功算。
      */
     @Query(
         "UPDATE ssh_hosts SET lastConnectedAtMs = :atMs, " +
             "lastConnectedAddress = :address, lastConnectionOk = :ok WHERE name = :name"
     )
-    suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean)
+    suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(host: SshHostEntity)

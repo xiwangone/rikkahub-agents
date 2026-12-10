@@ -4706,6 +4706,7 @@
   <string name="setting_ssh_host_delete_title">هل تريد حذف مضيف SSH؟</string>
   <string name="setting_ssh_host_deleted">تم حذف المضيف %1$s</string>
   <string name="setting_ssh_host_name_required">الاسم مطلوب</string>
+  <string name="setting_ssh_host_name_exists">يوجد مضيف بهذا الاسم بالفعل</string>
   <string name="setting_ssh_host_port_invalid">يجب أن يكون المنفذ بين 1 و65535</string>
   <string name="setting_ssh_host_user_required">اسم المستخدم مطلوب</string>
   <string name="setting_ssh_hosts_load_failed">تعذّر تحميل مضيفي SSH: %1$s</string>

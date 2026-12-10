@@ -2917,6 +2917,7 @@
   <string name="setting_ssh_host_deleted">已删除主机 %1$s</string>
   <string name="setting_ssh_hosts_load_failed">加载 SSH 主机失败：%1$s</string>
   <string name="setting_ssh_host_name_required">名称为必填项</string>
+  <string name="setting_ssh_host_name_exists">已存在同名主机</string>
   <string name="setting_ssh_host_addr_required">主机地址为必填项</string>
   <string name="setting_ssh_host_port_invalid">端口须为 1–65535</string>
   <string name="setting_ssh_host_user_required">用户名为必填项</string>

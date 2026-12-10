@@ -407,7 +407,34 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
         // 无任何凭证材料 = none 认证，不再拦截。proxy_command 故意不在参数白名单里：
         // 它是本地命令，只能由用户在设置页填写，模型不得设置（见 sshHostEntityFromSaveInput）。
         val entity = sshHostEntityFromSaveInput(p, System.currentTimeMillis())
-        repo.upsert(entity)
+        // 模型只给得出可编辑列（保存映射里列出的那些）。用户侧列——自定义标题、备用拨号
+        // 地址、最近连接记录、主机密钥轮换开关、来源样板、代理命令——upsert 是 REPLACE
+        // 整行覆盖，不在这里沿用原行，一次 save_ssh_host 就会把它们清空（设置页配好的
+        // 备用地址与标题静默丢失）。模型拿不到这些列，沿用不会引入注入面。
+        // 读原行失败（如密钥不可解）时按全新行处理：不能因为“读不到旧值”让保存整体失败。
+        val existing = try {
+            repo.getByName(entity.name)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        val merged = if (existing == null) {
+            entity
+        } else {
+            entity.copy(
+                title = existing.title,
+                fallbackAddressesJson = existing.fallbackAddressesJson,
+                lastConnectedAtMs = existing.lastConnectedAtMs,
+                lastConnectedAddress = existing.lastConnectedAddress,
+                lastConnectionOk = existing.lastConnectionOk,
+                allowHostKeyRotation = existing.allowHostKeyRotation,
+                templateRef = existing.templateRef,
+                proxyCommand = existing.proxyCommand,
+                createdAtMs = existing.createdAtMs,
+            )
+        }
+        repo.upsert(merged)
         listOf(UIMessagePart.Text(buildJsonObject {
             put("success", true)
             put("name", entity.name)

@@ -4699,6 +4699,7 @@
   <string name="setting_ssh_host_delete_title">SSH 호스트를 삭제하시겠습니까?</string>
   <string name="setting_ssh_host_deleted">호스트 %1$s이(가) 삭제되었습니다</string>
   <string name="setting_ssh_host_name_required">이름을 입력하세요</string>
+  <string name="setting_ssh_host_name_exists">같은 이름의 호스트가 이미 있습니다</string>
   <string name="setting_ssh_host_port_invalid">포트는 1–65535여야 합니다</string>
   <string name="setting_ssh_host_user_required">사용자 이름을 입력하세요</string>
   <string name="setting_ssh_hosts_load_failed">SSH 호스트를 불러오지 못했습니다: %1$s</string>
