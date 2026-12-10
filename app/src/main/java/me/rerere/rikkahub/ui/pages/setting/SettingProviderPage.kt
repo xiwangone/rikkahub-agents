@@ -248,6 +248,11 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     val newProviderScrollId by NewProviderScrollRequest.providerId.collectAsStateWithLifecycle()
     LaunchedEffect(newProviderScrollId) {
         newProviderScrollId?.let {
+            // 与本页 addProvider() 同口径：先清搜索词与「只看已启用」，再记待滚 id。
+            // 过滤状态在列表页组合内（不在 ViewModel），详情页够不到，只能在消费滚动请求处清；
+            // 不清的话，表单里关掉启用开关的新项会被「只看已启用」滤掉，待滚请求也一直挂着。
+            searchQuery = ""
+            showEnabledOnly = false
             pendingScrollId = it
             NewProviderScrollRequest.consume()
         }
