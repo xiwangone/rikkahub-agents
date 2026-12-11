@@ -20,13 +20,14 @@ class NoopNative : LlamaCppNative {
     ): Long = 2L
 
     override fun freeContext(handle: Long) {}
-    override fun cancelGeneration(handle: Long) {}
+    override fun cancelGeneration(handle: Long, generation: Long) {}
     override fun applyTemplate(modelHandle: Long, requestJson: String): String = "{}"
     override fun generate(
         ctxHandle: Long,
         modelHandle: Long,
         appliedTemplateJson: String,
         maxTokens: Int,
+        generation: Long,
         onPiece: (String) -> Boolean,
     ) {
     }

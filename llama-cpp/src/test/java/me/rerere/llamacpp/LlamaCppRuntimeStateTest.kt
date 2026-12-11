@@ -25,6 +25,8 @@ class LlamaCppRuntimeStateTest {
         var freedContext = false
         var createdCtx: Int = 0
         var cancelledHandle: Long? = null
+        var cancelledGeneration: Long? = null
+        val generations = mutableListOf<Long>()
         var blockOnGenerate: (() -> Unit)? = null
 
         override fun loadModel(path: String): Long { loadedPath = path; return 1L }
@@ -39,12 +41,16 @@ class LlamaCppRuntimeStateTest {
             cacheTypeK: String, cacheTypeV: String, nThreads: Int,
         ): Long { createdCtx = nCtx; return 2L }
         override fun freeContext(handle: Long) { freedContext = true }
-        override fun cancelGeneration(handle: Long) { cancelledHandle = handle }
+        override fun cancelGeneration(handle: Long, generation: Long) {
+            cancelledHandle = handle
+            cancelledGeneration = generation
+        }
         override fun applyTemplate(modelHandle: Long, requestJson: String): String = "{}"
         override fun generate(
             ctxHandle: Long, modelHandle: Long, appliedTemplateJson: String,
-            maxTokens: Int, onPiece: (String) -> Boolean,
+            maxTokens: Int, generation: Long, onPiece: (String) -> Boolean,
         ) {
+            generations += generation
             blockOnGenerate?.invoke()
             onPiece("hi")
         }
@@ -90,20 +96,67 @@ class LlamaCppRuntimeStateTest {
     }
 
     @Test
-    fun `cancelGeneration forwards to native on the loaded context handle`() = runBlocking {
+    fun `cancelGeneration with no run active forwards nothing and says so`() = runBlocking {
         val native = FakeNative()
         val runtime = LlamaCppRuntime(native)
         runtime.load("/tmp/m.gguf", emptyList(), 0, 12_000_000_000L)
-        runtime.cancelGeneration()
-        assertEquals(2L, native.cancelledHandle)
+        assertFalse(
+            "no generation is running, so there is nothing to cancel",
+            runtime.cancelGeneration(),
+        )
+        assertTrue("native must never see a tokenless cancel", native.cancelledHandle == null)
         runtime.unload()
     }
 
     @Test
     fun `cancelGeneration is a harmless no-op when nothing is loaded`() {
         val native = FakeNative()
-        LlamaCppRuntime(native).cancelGeneration()
+        assertFalse(LlamaCppRuntime(native).cancelGeneration())
         assertTrue("nothing was loaded, so native must never see a cancel", native.cancelledHandle == null)
+    }
+
+    @Test
+    fun `cancelGeneration names the active generation token`() = runBlocking {
+        val native = FakeNative()
+        val runtime = LlamaCppRuntime(native)
+        runtime.load("/tmp/m.gguf", emptyList(), 0, 12_000_000_000L)
+
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        native.blockOnGenerate = { started.countDown(); release.await() }
+        val worker = thread(name = "cancellable-generation") { runtime.generate("{}", 8) { true } }
+        assertTrue("generation must start", started.await(5, TimeUnit.SECONDS))
+
+        assertTrue("an active run must forward the cancel", runtime.cancelGeneration())
+        assertEquals(2L, native.cancelledHandle)
+        assertEquals(
+            "the cancel must name the token the run was started with",
+            native.generations.single(), native.cancelledGeneration,
+        )
+
+        release.countDown()
+        worker.join(5_000)
+        assertFalse(
+            "after the run ends its token is stale and must not cancel again",
+            runtime.cancelGeneration(),
+        )
+        runtime.unload()
+    }
+
+    @Test
+    fun `each generation gets a fresh increasing token`() = runBlocking {
+        val native = FakeNative()
+        val runtime = LlamaCppRuntime(native)
+        runtime.load("/tmp/m.gguf", emptyList(), 0, 12_000_000_000L)
+        runtime.generate("{}", 8) { true }
+        runtime.generate("{}", 8) { true }
+        assertEquals(2, native.generations.size)
+        assertTrue("tokens must be positive", native.generations.all { it > 0 })
+        assertTrue(
+            "a later run must not reuse an earlier token: ${native.generations}",
+            native.generations[1] > native.generations[0],
+        )
+        runtime.unload()
     }
 
     @Test

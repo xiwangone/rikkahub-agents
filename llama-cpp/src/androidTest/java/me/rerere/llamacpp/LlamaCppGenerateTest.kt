@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.system.measureTimeMillis
@@ -22,6 +23,11 @@ import kotlin.system.measureTimeMillis
 class LlamaCppGenerateTest {
 
     private val fixture = File("/data/local/tmp/llamacpp-test.gguf")
+
+    private val generations = AtomicLong(0)
+
+    /** Fresh token per run, mirroring how the runtime hands them out. */
+    private fun nextGeneration(): Long = generations.incrementAndGet()
 
     /**
      * 512 tokens, not the 4096 a real deployment would plan. The KV cache is the dominant
@@ -101,6 +107,7 @@ class LlamaCppGenerateTest {
             modelHandle = model,
             appliedTemplateJson = appliedJson.toByteArray(Charsets.UTF_8),
             maxTokens = maxTokens,
+            generation = nextGeneration(),
             sink = object : LlamaCppJni.TokenSink {
                 override fun onToken(pieceUtf8: ByteArray): Boolean {
                     assertWholeCharacters(pieceUtf8)
@@ -227,6 +234,7 @@ class LlamaCppGenerateTest {
                     appliedTemplateJson = applied(model, "Write a long essay.")
                         .toByteArray(Charsets.UTF_8),
                     maxTokens = 4096,
+                    generation = nextGeneration(),
                     sink = object : LlamaCppJni.TokenSink {
                         override fun onToken(pieceUtf8: ByteArray): Boolean {
                             count++
@@ -254,6 +262,7 @@ class LlamaCppGenerateTest {
         val model = LlamaCppJni.nativeLoadModel(fixture.absolutePath)
         val ctx = LlamaCppJni.nativeCreateContext(model, 512, 512, 512, "f16", "f16", 4)
         val budget = 256
+        val generation = nextGeneration()
 
         // The case a sink cannot cover: stopping generation from outside it. This is what a
         // cancelled coroutine does, and the sink is not called during a prefill at all, so
@@ -271,6 +280,7 @@ class LlamaCppGenerateTest {
                     modelHandle = model,
                     appliedTemplateJson = blob,
                     maxTokens = budget,
+                    generation = generation,
                     sink = object : LlamaCppJni.TokenSink {
                         override fun onToken(pieceUtf8: ByteArray): Boolean {
                             count++
@@ -290,7 +300,7 @@ class LlamaCppGenerateTest {
         } finally {
             // Unconditional, and before any assertion can unwind: whatever happened above, the
             // worker must be out of native code before anything is released.
-            LlamaCppJni.nativeCancelGeneration(ctx)
+            LlamaCppJni.nativeCancelGeneration(ctx, generation)
             worker.join(120_000)
             if (worker.isAlive) {
                 // Nothing safe is left to do. Freeing now would corrupt the heap under a live
@@ -468,7 +478,7 @@ class LlamaCppGenerateTest {
     @Test
     fun generateOnAZeroHandleThrows() {
         val error = assertThrows(RuntimeException::class.java) {
-            LlamaCppJni.generate(0L, 0L, """{"prompt":"hi"}""", 4) { true }
+            LlamaCppJni.generate(0L, 0L, """{"prompt":"hi"}""", 4, 1L) { true }
         }
         assertTrue(
             "expected the null-handle message, got: ${error.message}",

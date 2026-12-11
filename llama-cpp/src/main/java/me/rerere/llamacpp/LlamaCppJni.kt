@@ -49,7 +49,7 @@ object LlamaCppJni {
     /**
      * Creates the inference context for a loaded model, sized exactly as planned.
      *
-     * The handle is not a raw `llama_context`: it also owns the cancellation flag
+     * The handle is not a raw `llama_context`: it also owns the cancellation state
      * [nativeCancelGeneration] sets. Release it with [nativeFreeContext], never with
      * [nativeFreeModel], and free it before the model it was created from.
      */
@@ -72,12 +72,17 @@ object LlamaCppJni {
      * This is the only call here that may be made while [nativeGenerate] is running, and the
      * only reason it exists: returning false from a [TokenSink] can only stop generation
      * between tokens, so it cannot interrupt a long prefill, during which no token is
-     * produced at all. Setting the flag when nothing is running is harmless, since each
-     * generation clears it before starting.
+     * produced at all. [generation] is the token the caller handed to [nativeGenerate]
+     * for the run it means to stop: a cancel naming any other generation (one that
+     * already finished, or one that has not started) is ignored rather than landing on
+     * whatever run happens to be active when it arrives, and generation 0 never cancels
+     * anything. The context is reused across runs, so without the token a late cancel
+     * for a finished run could kill its successor, and a cancel issued just before a
+     * run started could be cleared by that run's startup.
      *
      * The caller must not free the context concurrently with a generation or with this call.
      */
-    external fun nativeCancelGeneration(handle: Long)
+    external fun nativeCancelGeneration(handle: Long, generation: Long)
 
     /** Receives generated text. Return false to stop generation. */
     interface TokenSink {
@@ -111,6 +116,7 @@ object LlamaCppJni {
         modelHandle: Long,
         appliedTemplateJson: ByteArray,
         maxTokens: Int,
+        generation: Long,
         sink: TokenSink,
     )
 
@@ -138,12 +144,14 @@ object LlamaCppJni {
         modelHandle: Long,
         appliedTemplateJson: String,
         maxTokens: Int,
+        generation: Long,
         onPiece: (String) -> Boolean,
     ) = nativeGenerate(
         ctxHandle,
         modelHandle,
         appliedTemplateJson.toByteArray(Charsets.UTF_8),
         maxTokens,
+        generation,
         object : TokenSink {
             override fun onToken(pieceUtf8: ByteArray): Boolean =
                 onPiece(String(pieceUtf8, Charsets.UTF_8))

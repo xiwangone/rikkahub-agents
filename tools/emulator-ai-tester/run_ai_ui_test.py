@@ -123,10 +123,39 @@ def dump_ui_nodes(serial, max_nodes=90):
     return nodes
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def png_is_valid(data):
+    """True if data is a complete PNG: signature plus the IEND trailer.
+
+    A screencap that raced a dying process can hand back an empty or
+    truncated file; treating its mere existence as a captured frame lets a
+    scenario pass on a screen nobody ever saw.
+    """
+    return (
+        len(data) > len(PNG_SIGNATURE)
+        and data.startswith(PNG_SIGNATURE)
+        and b"IEND" in data[-16:]
+    )
+
+
 def capture_png_b64(serial, out_path):
     png = adb(serial, "exec-out", "screencap", "-p", binary=True)
+    if not png_is_valid(png):
+        raise RuntimeError(
+            f"screencap returned {len(png)} bytes that are not a complete PNG; "
+            "refusing to judge a frame that was never captured"
+        )
     with open(out_path, "wb") as f:
         f.write(png)
+    # Read the artifact back and check its content, not just that the path
+    # exists: a short write would otherwise leave a corrupt step image that
+    # still counts as evidence in the report directory.
+    with open(out_path, "rb") as f:
+        written = f.read()
+    if written != png or not png_is_valid(written):
+        raise RuntimeError(f"screenshot artifact {out_path} did not round-trip intact")
     return base64.b64encode(png).decode("ascii")
 
 
@@ -250,6 +279,73 @@ def acquire_valid_decision(ask_fn, max_reasks=2):
     return decision, coords, error
 
 
+def parse_foreground_package(dumpsys_text):
+    """Package of the focused window from `dumpsys window windows` output.
+
+    Handles the mCurrentFocus and mFocusedApp spellings across Android
+    versions; returns "" when neither is present, which the pass gate treats
+    as "foreground unknown" rather than assuming the target app is up.
+    """
+    for pattern in (
+        r"mCurrentFocus=Window\{[^}]*?\s([A-Za-z0-9_.]+)/",
+        r"mFocusedApp=ActivityRecord\{[^}]*?\s([A-Za-z0-9_.]+)/",
+        r"topResumedActivity=ActivityRecord\{[^}]*?\s([A-Za-z0-9_.]+)/",
+    ):
+        m = re.search(pattern, dumpsys_text)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def get_foreground_package(serial):
+    try:
+        return parse_foreground_package(adb(serial, "shell", "dumpsys", "window", "windows"))
+    except Exception as exc:
+        print(f"get_foreground_package: failed ({exc})")
+        return ""
+
+
+def evaluate_pass(nodes, asserts, foreground_package, package):
+    """None if a model-claimed pass may stand, else the rejection reason.
+
+    A pass is a claim about the screen, so it is checked against the screen:
+    the UI tree must be non-empty, the target package must actually be in
+    the foreground, and every scenario must declare assert_contains markers
+    with at least one visible. Anything unverifiable rejects the pass
+    instead of reporting success on the model's word alone.
+    """
+    if not nodes:
+        return "Pass rejected: UI tree dump is empty, nothing was verified."
+    if not foreground_package:
+        return "Pass rejected: foreground package could not be determined."
+    if foreground_package != package:
+        return (
+            f"Pass rejected: foreground package is {foreground_package}, "
+            f"not the target {package}."
+        )
+    if not asserts:
+        return (
+            "Pass rejected: scenario declares no assert_contains markers, "
+            "so arrival cannot be verified."
+        )
+    if not nodes_contain(nodes, asserts):
+        return f"Pass rejected: target not reached (missing: {asserts}); navigate to the target page first."
+    return None
+
+
+def validate_scenarios(scenarios):
+    """Names of scenarios missing the fields the pass gate relies on."""
+    problems = []
+    for scenario in scenarios:
+        name = scenario.get("name") or "<unnamed>"
+        if not scenario.get("goal"):
+            problems.append(f"{name}: missing goal")
+        asserts = scenario.get("assert_contains")
+        if not asserts or not all(isinstance(a, str) and a for a in asserts):
+            problems.append(f"{name}: missing assert_contains markers")
+    return problems
+
+
 def nodes_contain(nodes, needles):
     """True if any node's text/desc contains any of the needle strings."""
     hay = " ".join((n["text"] + " " + n["desc"]) for n in nodes)
@@ -340,12 +436,18 @@ def run_scenario(serial, package, base_url, api_key, model, scenario, out_dir, m
         print(f"[{name}] step {step}: {act} - {reason}")
 
         if act == "pass":
-            # 到达断言（scenario["assert_contains"]）：只判"没崩"会放水——
-            # pass 须落在目标页上，否则驳回、让模型继续导航；驳回 2 次后 FAIL。
-            asserts = scenario.get("assert_contains") or []
-            if asserts and not nodes_contain(nodes, asserts):
+            # 到达断言：只判"没崩"会放水——pass 须同时满足 UI 树非空、
+            # 目标包在前台、assert_contains 标记可见，否则驳回、让模型
+            # 继续导航；驳回 2 次后 FAIL，绝不按模型自述报成功。
+            rejection = evaluate_pass(
+                nodes,
+                scenario.get("assert_contains") or [],
+                get_foreground_package(serial),
+                package,
+            )
+            if rejection is not None:
                 rejected_passes += 1
-                reason = f"Pass rejected: target not reached (missing: {asserts}); navigate to the target page first."
+                reason = rejection
                 history.append({"step": step, "action": "pass-rejected", "reason": reason})
                 print(f"[{name}] step {step}: {reason}")
                 if rejected_passes >= 2:
@@ -459,6 +561,14 @@ def main():
 
     with open(args.scenarios, "r", encoding="utf-8") as f:
         scenarios = json.load(f)
+
+    problems = validate_scenarios(scenarios)
+    if problems:
+        print("Scenario definitions cannot be verified as written:")
+        for problem in problems:
+            print(f"  - {problem}")
+        print("Every scenario needs a goal and non-empty assert_contains markers.")
+        sys.exit(2)
 
     check_mock_server(scenarios, args.allow_no_mock)
 

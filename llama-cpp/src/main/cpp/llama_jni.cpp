@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -298,21 +299,30 @@ static ggml_type cacheTypeFromId(const std::string &id) {
     throw std::invalid_argument("unknown kv cache type: " + id);
 }
 
-// A llama_context together with the flag its abort callback reads.
+// A llama_context together with the cancellation state its abort callback reads.
 //
-// The flag cannot live on the generate stack. Cancelling is only interesting during a long
+// The state cannot live on the generate stack. Cancelling is only interesting during a long
 // prefill, and for the whole of that the generating thread is inside llama_decode and cannot
-// poll anything itself, so the flag has to be writable from another thread while generation
+// poll anything itself, so it has to be writable from another thread while generation
 // runs. Tying it to the context also settles the lifetime question: the callback's data
 // pointer stays valid for exactly as long as the context it was installed on, because the
 // same destructor drops both.
 //
+// Cancellation is scoped to one run by a generation token the caller hands to both
+// nativeGenerate and nativeCancelGeneration. The context outlives any single run, so a
+// plain bool cannot tell a cancel meant for the run that just finished from one meant for
+// its successor: the late cancel would kill the successor, and a cancel issued just
+// before a run started would be cleared by that run's startup. With tokens, a run is
+// cancelled exactly when cancelledGeneration names the generation currently active;
+// token 0 means "no run" and never cancels anything.
+//
 // Nothing here makes concurrent generation safe. llama_context is not thread-safe and the
 // runtime serialises generation per loaded model; the only call that may cross threads is
-// nativeCancelGeneration, which touches nothing but the atomic.
+// nativeCancelGeneration, which touches nothing but the atomics.
 struct GenerationContext {
-    llama_context    *ctx = nullptr;
-    std::atomic<bool> cancelled{false};
+    llama_context       *ctx = nullptr;
+    std::atomic<int64_t> activeGeneration{0};
+    std::atomic<int64_t> cancelledGeneration{0};
 
     ~GenerationContext() {
         if (ctx != nullptr) {
@@ -321,9 +331,15 @@ struct GenerationContext {
     }
 };
 
+static bool isCancelled(const GenerationContext *gen) {
+    const int64_t active = gen->activeGeneration.load(std::memory_order_relaxed);
+    return active != 0 &&
+           gen->cancelledGeneration.load(std::memory_order_relaxed) == active;
+}
+
 static bool abortIfCancelled(void *data) {
     auto *gen = static_cast<GenerationContext *>(data);
-    return gen != nullptr && gen->cancelled.load(std::memory_order_relaxed);
+    return gen != nullptr && isCancelled(gen);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -375,13 +391,14 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeFreeContext(JNIEnv *env, jobject, jlon
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_me_rerere_llamacpp_LlamaCppJni_nativeCancelGeneration(JNIEnv *env, jobject, jlong handle) {
+Java_me_rerere_llamacpp_LlamaCppJni_nativeCancelGeneration(
+        JNIEnv *env, jobject, jlong handle, jlong generation) {
     JNI_GUARD_VOID(env, {
-        if (handle == 0L) {
+        if (handle == 0L || generation == 0L) {
             return;
         }
-        reinterpret_cast<GenerationContext *>(handle)->cancelled.store(
-                true, std::memory_order_relaxed);
+        reinterpret_cast<GenerationContext *>(handle)->cancelledGeneration.store(
+                generation, std::memory_order_relaxed);
     })
 }
 
@@ -520,10 +537,26 @@ static common_params_sampling samplingFromApplied(const nlohmann::ordered_json &
 // extra macro argument.
 using SamplerPtr = std::unique_ptr<common_sampler, void (*)(common_sampler *)>;
 
+// Same macro-comma reason as SamplerPtr: the guard type lives out here so the body below
+// only needs a parenthesised construction. Clears the active-generation claim on destruction,
+// but only if it still names this run, so a finished run never stays "active" for a later
+// cancel to match and a newer run's claim is never cleared by an older guard.
+struct ActiveGenerationGuard {
+    GenerationContext *gen;
+    int64_t            generation;
+
+    ActiveGenerationGuard(GenerationContext *g, int64_t token) : gen(g), generation(token) {}
+
+    ~ActiveGenerationGuard() {
+        int64_t expected = generation;
+        gen->activeGeneration.compare_exchange_strong(expected, 0, std::memory_order_relaxed);
+    }
+};
+
 extern "C" JNIEXPORT void JNICALL
 Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
         JNIEnv *env, jobject, jlong ctxHandle, jlong modelHandle, jbyteArray appliedIn,
-        jint maxTokens, jobject sink) {
+        jint maxTokens, jlong generation, jobject sink) {
     JNI_GUARD_VOID(env, {
         auto *gen   = reinterpret_cast<GenerationContext *>(ctxHandle);
         auto *model = reinterpret_cast<llama_model *>(modelHandle);
@@ -537,6 +570,10 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
         }
         if (maxTokens <= 0) {
             throwJava(env, "maxTokens must be positive");
+            return;
+        }
+        if (generation <= 0) {
+            throwJava(env, "generation token must be positive");
             return;
         }
 
@@ -556,9 +593,13 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
                 nlohmann::ordered_json::parse(byteArrayToUtf8(env, appliedIn));
         const std::string prompt = applied.at("prompt").get<std::string>();
 
-        // Each generation starts uncancelled: a cancel that arrived while nothing was running
-        // must not silently kill the next one.
-        gen->cancelled.store(false, std::memory_order_relaxed);
+        // Claim the active generation before any work a cancel should interrupt. A cancel
+        // naming an earlier token stays recorded but no longer matches, so it cannot kill
+        // this run; one naming this token, whenever it lands from here on, does. The guard
+        // clears the claim on every exit path, including the throwing ones, so a finished
+        // run never stays "active" for a later cancel to match.
+        gen->activeGeneration.store(generation, std::memory_order_relaxed);
+        ActiveGenerationGuard activeGuard(gen, generation);
 
         std::vector<llama_token> tokens(prompt.size() + 64);
         int32_t nPrompt = llama_tokenize(
@@ -611,7 +652,7 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
             // Checked before the first decode as well as between slices, so a cancel that
             // lands in the window between tokenizing and decoding is honoured instead of
             // being read only after a full prefill has already run.
-            if (gen->cancelled.load(std::memory_order_relaxed)) {
+            if (isCancelled(gen)) {
                 return;
             }
             const int32_t count = std::min(batchSize, nPrompt - start);
@@ -619,7 +660,7 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
             if (rc != 0) {
                 // A cancel that lands mid-decode comes back as rc 2 from the abort callback.
                 // That is the caller getting what it asked for, not a failure.
-                if (gen->cancelled.load(std::memory_order_relaxed)) {
+                if (isCancelled(gen)) {
                     return;
                 }
                 if (rc == 1) {
@@ -668,7 +709,7 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
                 }
             }
 
-            if (gen->cancelled.load(std::memory_order_relaxed)) {
+            if (isCancelled(gen)) {
                 stopped = true;
                 break;
             }
@@ -681,7 +722,7 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeGenerate(
             llama_token next = id;
             const int32_t rc = llama_decode(ctx, llama_batch_get_one(&next, 1));
             if (rc != 0) {
-                if (gen->cancelled.load(std::memory_order_relaxed)) {
+                if (isCancelled(gen)) {
                     stopped = true;
                     break;
                 }

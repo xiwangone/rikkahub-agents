@@ -30,11 +30,11 @@ class LlamaCppProviderTest {
             cacheTypeK: String, cacheTypeV: String, nThreads: Int,
         ) = 2L
         override fun freeContext(handle: Long) {}
-        override fun cancelGeneration(handle: Long) {}
+        override fun cancelGeneration(handle: Long, generation: Long) {}
         override fun applyTemplate(modelHandle: Long, requestJson: String): String = "{}"
         override fun generate(
             ctxHandle: Long, modelHandle: Long, appliedTemplateJson: String,
-            maxTokens: Int, onPiece: (String) -> Boolean,
+            maxTokens: Int, generation: Long, onPiece: (String) -> Boolean,
         ) {
             for (piece in pieces) {
                 if (!onPiece(piece)) return
@@ -66,11 +66,11 @@ class LlamaCppProviderTest {
             cacheTypeK: String, cacheTypeV: String, nThreads: Int,
         ) = 2L
         override fun freeContext(handle: Long) {}
-        override fun cancelGeneration(handle: Long) {}
+        override fun cancelGeneration(handle: Long, generation: Long) {}
         override fun applyTemplate(modelHandle: Long, requestJson: String): String = "{}"
         override fun generate(
             ctxHandle: Long, modelHandle: Long, appliedTemplateJson: String,
-            maxTokens: Int, onPiece: (String) -> Boolean,
+            maxTokens: Int, generation: Long, onPiece: (String) -> Boolean,
         ) {
             onPiece("ok")
         }
@@ -151,14 +151,14 @@ class LlamaCppProviderTest {
             cacheTypeK: String, cacheTypeV: String, nThreads: Int,
         ) = 2L
         override fun freeContext(handle: Long) {}
-        override fun cancelGeneration(handle: Long) {}
+        override fun cancelGeneration(handle: Long, generation: Long) {}
         override fun applyTemplate(modelHandle: Long, requestJson: String): String {
             capturedRequestJson = requestJson
             return "{}"
         }
         override fun generate(
             ctxHandle: Long, modelHandle: Long, appliedTemplateJson: String,
-            maxTokens: Int, onPiece: (String) -> Boolean,
+            maxTokens: Int, generation: Long, onPiece: (String) -> Boolean,
         ) {
             onPiece("ok")
         }
@@ -310,11 +310,11 @@ class LlamaCppProviderTest {
             cacheTypeK: String, cacheTypeV: String, nThreads: Int,
         ) = 2L
         override fun freeContext(handle: Long) {}
-        override fun cancelGeneration(handle: Long) {}
+        override fun cancelGeneration(handle: Long, generation: Long) {}
         override fun applyTemplate(modelHandle: Long, requestJson: String): String = "{}"
         override fun generate(
             ctxHandle: Long, modelHandle: Long, appliedTemplateJson: String,
-            maxTokens: Int, onPiece: (String) -> Boolean,
+            maxTokens: Int, generation: Long, onPiece: (String) -> Boolean,
         ) {
             onPiece("ok")
         }
@@ -422,11 +422,11 @@ class LlamaCppProviderTest {
             cacheTypeK: String, cacheTypeV: String, nThreads: Int,
         ) = 2L
         override fun freeContext(handle: Long) {}
-        override fun cancelGeneration(handle: Long) {}
+        override fun cancelGeneration(handle: Long, generation: Long) {}
         override fun applyTemplate(modelHandle: Long, requestJson: String): String = "{}"
         override fun generate(
             ctxHandle: Long, modelHandle: Long, appliedTemplateJson: String,
-            maxTokens: Int, onPiece: (String) -> Boolean,
+            maxTokens: Int, generation: Long, onPiece: (String) -> Boolean,
         ) {
             for (i in 0 until parses.size - 1) if (!onPiece("piece")) return
         }

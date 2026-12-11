@@ -4,7 +4,9 @@
 Stdlib only: python3 -m unittest test_run_ai_ui_test -v
 Covers the P9 patrol-reuse fixes: parse_coords range validation, the
 VLM re-ask loop for malformed coordinates, home-screen detection for the
-inter-scenario reset, and the mock-server pre-flight check. Nothing here
+inter-scenario reset, and the mock-server pre-flight check; plus the pass
+gate (foreground package, UI-tree markers, screenshot content) that keeps
+a model-claimed pass from reporting success unverified. Nothing here
 touches adb or the network (urlopen is stubbed where needed).
 """
 import unittest
@@ -173,6 +175,85 @@ class CheckMockServerTest(unittest.TestCase):
     def test_mock_down_allowed_with_flag(self):
         with mock.patch("urllib.request.urlopen", side_effect=ConnectionError("down")):
             runner.check_mock_server(self._scenarios(), True)  # no exit
+
+
+class PngIsValidTest(unittest.TestCase):
+    def _png(self):
+        return runner.PNG_SIGNATURE + b"\x00\x00\x00\rIHDR" + b"\x00" * 20 + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+
+    def test_complete_png_ok(self):
+        self.assertTrue(runner.png_is_valid(self._png()))
+
+    def test_empty_and_truncated_rejected(self):
+        self.assertFalse(runner.png_is_valid(b""))
+        self.assertFalse(runner.png_is_valid(runner.PNG_SIGNATURE))
+        self.assertFalse(runner.png_is_valid(self._png()[:20]))
+
+    def test_non_png_rejected(self):
+        self.assertFalse(runner.png_is_valid(b"not a png at all, just text......"))
+
+
+class ParseForegroundPackageTest(unittest.TestCase):
+    def test_current_focus(self):
+        text = "mCurrentFocus=Window{abc123 u0 excp.rikkahub.agents.debug/me.rerere.MainActivity}"
+        self.assertEqual(runner.parse_foreground_package(text), "excp.rikkahub.agents.debug")
+
+    def test_focused_app(self):
+        text = "mFocusedApp=ActivityRecord{def456 u0 com.example.other/.MainActivity t42}"
+        self.assertEqual(runner.parse_foreground_package(text), "com.example.other")
+
+    def test_unknown_returns_empty(self):
+        self.assertEqual(runner.parse_foreground_package("no focus lines here"), "")
+
+
+class EvaluatePassTest(unittest.TestCase):
+    PKG = "excp.rikkahub.agents.debug"
+
+    def _nodes(self, *texts):
+        return [{"text": t, "desc": ""} for t in texts]
+
+    def test_verified_pass_stands(self):
+        self.assertIsNone(
+            runner.evaluate_pass(self._nodes("Test Search"), ["Test Search"], self.PKG, self.PKG)
+        )
+
+    def test_empty_ui_tree_rejected(self):
+        self.assertIn("empty", runner.evaluate_pass([], ["X"], self.PKG, self.PKG))
+
+    def test_wrong_foreground_rejected(self):
+        reason = runner.evaluate_pass(self._nodes("Test Search"), ["Test Search"], "com.other", self.PKG)
+        self.assertIn("com.other", reason)
+
+    def test_unknown_foreground_rejected(self):
+        self.assertIn("could not be determined",
+                      runner.evaluate_pass(self._nodes("Test Search"), ["Test Search"], "", self.PKG))
+
+    def test_missing_markers_declaration_rejected(self):
+        self.assertIn("no assert_contains",
+                      runner.evaluate_pass(self._nodes("Anything"), [], self.PKG, self.PKG))
+
+    def test_marker_not_visible_rejected(self):
+        self.assertIn("target not reached",
+                      runner.evaluate_pass(self._nodes("Home"), ["Test Search"], self.PKG, self.PKG))
+
+
+class ValidateScenariosTest(unittest.TestCase):
+    def test_complete_scenario_ok(self):
+        self.assertEqual(
+            runner.validate_scenarios(
+                [{"name": "a", "goal": "g", "assert_contains": ["X"]}]
+            ),
+            [],
+        )
+
+    def test_missing_asserts_reported(self):
+        problems = runner.validate_scenarios([{"name": "a", "goal": "g"}])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("assert_contains", problems[0])
+
+    def test_missing_goal_reported(self):
+        problems = runner.validate_scenarios([{"name": "a", "assert_contains": ["X"]}])
+        self.assertIn("goal", problems[0])
 
 
 if __name__ == "__main__":

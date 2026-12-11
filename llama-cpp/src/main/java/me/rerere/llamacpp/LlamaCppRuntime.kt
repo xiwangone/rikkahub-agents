@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.rerere.locallm.MemoryGuard
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Seam over [LlamaCppJni] so the runtime's state machine is testable on the JVM without
@@ -33,9 +34,9 @@ interface LlamaCppNative {
 
     fun freeContext(handle: Long)
 
-    /** Mirrors [LlamaCppJni.nativeCancelGeneration]: safe from any thread, harmless when
-     *  nothing is running. */
-    fun cancelGeneration(handle: Long)
+    /** Mirrors [LlamaCppJni.nativeCancelGeneration]: safe from any thread; [generation]
+     *  names the run to stop, and a cancel for any other run is ignored native-side. */
+    fun cancelGeneration(handle: Long, generation: Long)
 
     fun applyTemplate(modelHandle: Long, requestJson: String): String
 
@@ -49,6 +50,7 @@ interface LlamaCppNative {
         modelHandle: Long,
         appliedTemplateJson: String,
         maxTokens: Int,
+        generation: Long,
         onPiece: (String) -> Boolean,
     )
 
@@ -73,7 +75,8 @@ object RealLlamaCppNative : LlamaCppNative {
     )
 
     override fun freeContext(handle: Long) = LlamaCppJni.nativeFreeContext(handle)
-    override fun cancelGeneration(handle: Long) = LlamaCppJni.nativeCancelGeneration(handle)
+    override fun cancelGeneration(handle: Long, generation: Long) =
+        LlamaCppJni.nativeCancelGeneration(handle, generation)
     override fun applyTemplate(modelHandle: Long, requestJson: String) =
         LlamaCppJni.applyTemplate(modelHandle, requestJson)
 
@@ -82,8 +85,9 @@ object RealLlamaCppNative : LlamaCppNative {
         modelHandle: Long,
         appliedTemplateJson: String,
         maxTokens: Int,
+        generation: Long,
         onPiece: (String) -> Boolean,
-    ) = LlamaCppJni.generate(ctxHandle, modelHandle, appliedTemplateJson, maxTokens, onPiece)
+    ) = LlamaCppJni.generate(ctxHandle, modelHandle, appliedTemplateJson, maxTokens, generation, onPiece)
 
     override fun parseChat(text: String, isPartial: Boolean, appliedTemplateJson: String) =
         LlamaCppJni.parseChat(text, isPartial, appliedTemplateJson)
@@ -130,6 +134,18 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
      *  [unloadLocked], since llama.cpp forbids freeing a context while a call to
      *  nativeCancelGeneration on it is in flight. */
     private val cancelFreeLock = Any()
+
+    /** Hands out the per-run token [cancelGeneration] names. Starts at 0 and only ever
+     *  increments, so token 0 can mean "no run" on both sides of the JNI boundary. */
+    private val nextGeneration = AtomicLong(0)
+
+    /** Token of the run currently inside native code, or 0 when none is. Written by
+     *  [generate] before it enters native code and cleared when it leaves; read by
+     *  [cancelGeneration] from another thread. A cancel that reads a token whose run
+     *  then finishes and is succeeded by the next run still names the old token, so
+     *  native code ignores it instead of stopping the successor. */
+    @Volatile
+    private var activeGeneration: Long = 0
     private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var idleTeardownJob: Job? = null
@@ -324,7 +340,13 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
             val model = modelHandle
             val ctx = contextHandle
             check(model != 0L && ctx != 0L) { "no model is loaded" }
-            native.generate(ctx, model, appliedTemplateJson, maxTokens, onPiece)
+            val generation = nextGeneration.incrementAndGet()
+            activeGeneration = generation
+            try {
+                native.generate(ctx, model, appliedTemplateJson, maxTokens, generation, onPiece)
+            } finally {
+                if (activeGeneration == generation) activeGeneration = 0
+            }
         } finally {
             mutex.unlock()
             armIdleTeardown()
@@ -333,12 +355,19 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
 
     /**
      * Asks the running generation to stop, if any. Safe to call with nothing loaded or
-     * nothing running - see the class doc for why this does not take [mutex].
+     * nothing running - see the class doc for why this does not take [mutex]. Returns
+     * whether a cancel was actually forwarded: with no run active there is nothing to
+     * stop, and forwarding a tokenless cancel would either be swallowed by the next
+     * run's startup or land on it, so it is dropped here and reported as not forwarded
+     * instead of silently pretending the stop took effect.
      */
-    fun cancelGeneration() {
+    fun cancelGeneration(): Boolean {
         synchronized(cancelFreeLock) {
             val ctx = contextHandle
-            if (ctx != 0L) native.cancelGeneration(ctx)
+            val generation = activeGeneration
+            if (ctx == 0L || generation == 0L) return false
+            native.cancelGeneration(ctx, generation)
+            return true
         }
     }
 
