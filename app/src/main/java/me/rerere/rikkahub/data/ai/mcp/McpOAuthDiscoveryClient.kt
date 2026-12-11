@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.oauth.OAuthEndpointPolicy
 import me.rerere.rikkahub.data.log.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,7 @@ internal class McpOAuthDiscoveryClient(
                 probeResourceMetadataUrl(serverUrl)?.let { add(it) }
                 addAll(wellKnownProtectedResourceUrls(serverUrl))
             }.distinct()
+            var sawInsecureAuthorizationServer = false
             for (url in candidates) {
                 val metadata = try {
                     getJson<ProtectedResourceMetadata>(url)
@@ -67,9 +69,29 @@ internal class McpOAuthDiscoveryClient(
                     null
                 }
                 if (metadata != null && metadata.authorizationServers.isNotEmpty()) {
-                    AppLog.i(TAG, "Protected resource metadata: $url -> ${metadata.authorizationServers}")
-                    return@withContext metadata
+                    // 元数据可被劫持：只保留可承载凭证的授权服务器（https / loopback http）
+                    val secureServers = metadata.authorizationServers.filter {
+                        OAuthEndpointPolicy.isSecureEndpoint(it)
+                    }
+                    if (secureServers.size != metadata.authorizationServers.size) {
+                        sawInsecureAuthorizationServer = true
+                        AppLog.w(
+                            TAG,
+                            "Ignoring insecure authorization servers from $url: " +
+                                (metadata.authorizationServers - secureServers.toSet()),
+                        )
+                    }
+                    if (secureServers.isNotEmpty()) {
+                        AppLog.i(TAG, "Protected resource metadata: $url -> $secureServers")
+                        return@withContext metadata.copy(authorizationServers = secureServers)
+                    }
                 }
+            }
+            if (sawInsecureAuthorizationServer) {
+                error(
+                    "Authorization server is only available over insecure http; " +
+                        "https is required (http is only allowed for loopback)"
+                )
             }
             error("Cannot discover protected resource metadata")
         }
@@ -77,6 +99,7 @@ internal class McpOAuthDiscoveryClient(
     /** 依次尝试 RFC 8414 与 OIDC Discovery 的 well-known 路径。 */
     suspend fun discoverAuthorizationServer(issuer: String): AuthorizationServerMetadata =
         withContext(Dispatchers.IO) {
+            OAuthEndpointPolicy.requireSecureEndpoint(issuer, "issuer")
             for (url in wellKnownAuthorizationServerUrls(issuer)) {
                 val metadata = try {
                     getJson<AuthorizationServerMetadata>(url)
@@ -86,12 +109,30 @@ internal class McpOAuthDiscoveryClient(
                     null
                 }
                 if (metadata?.authorizationEndpoint != null && metadata.tokenEndpoint != null) {
+                    // 校验失败是明确的安全拒绝，不换下一条 well-known 路径静默重试
+                    validateAuthorizationServerMetadata(issuer, metadata)
                     AppLog.i(TAG, "Authorization server metadata: $url")
                     return@withContext metadata
                 }
             }
             error("Cannot discover authorization server metadata: $issuer")
         }
+
+    private fun validateAuthorizationServerMetadata(
+        issuer: String,
+        metadata: AuthorizationServerMetadata,
+    ) {
+        OAuthEndpointPolicy.requireIssuerMatch(issuer, metadata.issuer)
+        metadata.authorizationEndpoint?.let {
+            OAuthEndpointPolicy.requireSecureEndpoint(it, "authorization_endpoint")
+        }
+        metadata.tokenEndpoint?.let {
+            OAuthEndpointPolicy.requireSecureEndpoint(it, "token_endpoint")
+        }
+        metadata.registrationEndpoint?.let {
+            OAuthEndpointPolicy.requireSecureEndpoint(it, "registration_endpoint")
+        }
+    }
 
     private suspend fun probeResourceMetadataUrl(serverUrl: String): String? {
         val request = Request.Builder()
@@ -103,7 +144,12 @@ internal class McpOAuthDiscoveryClient(
             executeRaw(request).use { response ->
                 if (response.code != 401) return null
                 val header = response.header("WWW-Authenticate") ?: return null
-                RESOURCE_METADATA_REGEX.find(header)?.groupValues?.getOrNull(1)
+                val metadataUrl = RESOURCE_METADATA_REGEX.find(header)?.groupValues?.getOrNull(1)
+                if (metadataUrl != null && !OAuthEndpointPolicy.isSecureEndpoint(metadataUrl)) {
+                    AppLog.w(TAG, "Ignoring insecure resource_metadata URL: $metadataUrl")
+                    return null
+                }
+                metadataUrl
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -163,4 +163,28 @@ class LogRedactorTest {
             assertTrue("should keep marker for $sample -> $out", out.contains("***"))
         }
     }
+
+    @Test
+    fun `oauth code and code verifier are masked in form bodies and queries`() {
+        val form = "grant_type=authorization_code&code=AbCdEf1234567890" +
+            "&code_verifier=ZyXwVu0987654321&client_secret=QwErTy1234567890" +
+            "&refresh_token=AsDfGh1234567890"
+        val formOut = LogRedactor.maskText(form)
+        assertFalse(formOut, formOut.contains("AbCdEf1234567890"))
+        assertFalse(formOut, formOut.contains("ZyXwVu0987654321"))
+        assertFalse(formOut, formOut.contains("QwErTy1234567890"))
+        assertFalse(formOut, formOut.contains("AsDfGh1234567890"))
+        assertTrue(formOut, formOut.contains("grant_type=authorization_code"))
+
+        val callback = "http://localhost:52134/oauth/callback?code=AbCdEf1234567890&state=xyz"
+        val callbackOut = LogRedactor.maskText(callback)
+        assertFalse(callbackOut, callbackOut.contains("AbCdEf1234567890"))
+        assertFalse(LogRedactor.maskUrl(callback).contains("AbCdEf1234567890"))
+    }
+
+    @Test
+    fun `short numeric business code is not masked`() {
+        val out = LogRedactor.maskText("{\"code\": 200, \"message\": \"ok\"}")
+        assertTrue(out, out.contains("200"))
+    }
 }

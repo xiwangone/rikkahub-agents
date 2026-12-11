@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.oauth.OAuthAuthorizationLauncher
+import me.rerere.oauth.OAuthEndpointPolicy
 import me.rerere.oauth.OAuthHttpClient
 import me.rerere.oauth.OAuthLoopbackCallbackServer
 import me.rerere.rikkahub.AppScope
@@ -104,6 +105,14 @@ internal class McpOAuthCoordinator(
             if (!oauth.accessToken.isNullOrBlank() && !expired) return@withLock config
 
             val tokenEndpoint = oauth.tokenEndpoint ?: return@withLock config
+            if (!OAuthEndpointPolicy.isSecureEndpoint(tokenEndpoint)) {
+                AppLog.w(
+                    TAG,
+                    "Refusing token refresh for ${config.commonOptions.name}: " +
+                        "stored token_endpoint is not https (http is only allowed for loopback)",
+                )
+                return@withLock config
+            }
             val clientId = oauth.clientId ?: return@withLock config
             try {
                 val token = oauthClient.refreshToken(
@@ -151,20 +160,38 @@ internal class McpOAuthCoordinator(
         }
     }
 
+    // 纵深校验：发现层已验，协调层在持久化与跳转前再验一次
+    private fun requireSecureEndpoints(
+        metadata: McpOAuthDiscoveryClient.AuthorizationServerMetadata,
+        authorizationEndpoint: String,
+        tokenEndpoint: String,
+    ) {
+        OAuthEndpointPolicy.requireSecureEndpoint(authorizationEndpoint, "authorization_endpoint")
+        OAuthEndpointPolicy.requireSecureEndpoint(tokenEndpoint, "token_endpoint")
+        metadata.registrationEndpoint?.let {
+            OAuthEndpointPolicy.requireSecureEndpoint(it, "registration_endpoint")
+        }
+    }
+
+    // If RFC 9728 protected-resource metadata is absent, probe the server origin
+    // as the authorization-server issuer (legacy MCP OAuth discovery fallback).
+    private suspend fun discoverProtectedResourceOrNull(
+        config: McpServerConfig,
+        serverUrl: String,
+    ): McpOAuthDiscoveryClient.ProtectedResourceMetadata? = try {
+        discoveryClient.discoverProtectedResource(serverUrl)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        AppLog.i(TAG, "Protected-resource discovery failed; trying server origin: ${failure.message}")
+        null
+    }
+
     private suspend fun authorize(config: McpServerConfig, context: Context) = withContext(Dispatchers.IO) {
         val serverUrl = config.serverUrl
         require(serverUrl.isNotBlank()) { "Server URL is empty, cannot authorize" }
 
-        // If RFC 9728 protected-resource metadata is absent, probe the server origin
-        // as the authorization-server issuer (legacy MCP OAuth discovery fallback).
-        val protectedResource = try {
-            discoveryClient.discoverProtectedResource(serverUrl)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            AppLog.i(TAG, "Protected-resource discovery failed; trying server origin: ${failure.message}")
-            null
-        }
+        val protectedResource = discoverProtectedResourceOrNull(config, serverUrl)
         val issuer = protectedResource?.authorizationServers?.firstOrNull()
             ?: McpOAuthDiscoveryClient.serverOrigin(serverUrl)
             ?: error("Cannot determine the authorization server")
@@ -173,6 +200,7 @@ internal class McpOAuthCoordinator(
             ?: error("Authorization server is missing authorization_endpoint")
         val tokenEndpoint = metadata.tokenEndpoint
             ?: error("Authorization server is missing token_endpoint")
+        requireSecureEndpoints(metadata, authorizationEndpoint, tokenEndpoint)
         val scope = config.commonOptions.oauth?.scope
             ?: protectedResource?.scopesSupported?.joinToString(" ")
             ?: metadata.scopesSupported?.joinToString(" ")

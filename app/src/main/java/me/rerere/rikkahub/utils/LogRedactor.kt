@@ -39,10 +39,14 @@ object LogRedactor {
     /** 文本脱敏的字符上限：超大文本直接跳过，避免连续正则替换在堆上复制数份等大字符串。 */
     private const val MAX_REDACT_CHARS = 1024 * 1024
 
+    // code / code_verifier 是 OAuth 授权码与 PKCE 校验值：表单体与回调 query 里以裸键名出现。
+    // 裸 code 会误掩长字符串形态的业务 code 字段（数值与短值不满足值长下限、不受影响），
+    // 脱敏场景宁可保守，与 query 后缀词表的取舍一致。长键名在前，避免 code 先行截断匹配。
     private const val KEYED_SECRET_KEYS =
         "authorization|proxy-authorization|x-api-key|api[-_]?key|apikey|x-auth-token|x-access-token|" +
             "access[-_]?token|auth[-_]?token|refresh[-_]?token|client[-_]?secret|secret|password|passwd|pwd|" +
-            "passphrase|credentials?|signature|private[-_]?key|bearer"
+            "passphrase|credentials?|signature|private[-_]?key|bearer|" +
+            "code[-_]?verifier|authorization[-_]?code|code"
 
     /**
      * 自由文本里 URL query 形态的敏感参数名（`?key=…` / `&token=…`）。
@@ -57,7 +61,8 @@ object LogRedactor {
      * 代价是轻微误掩（如 `monkey=`），脱敏场景下宁可保守。
      */
     private const val QUERY_SECRET_SUFFIXES =
-        "key|token|secret|password|passwd|pwd|auth|authorization|signature|sign|sig|credential"
+        "key|token|secret|password|passwd|pwd|auth|authorization|signature|sign|sig|credential|" +
+            "code|verifier"
 
     /**
      * 已知凭证前缀的 token（覆盖常见厂商），见 [KnownSecretPrefixes]。

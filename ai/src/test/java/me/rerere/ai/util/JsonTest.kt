@@ -403,4 +403,12 @@ class JsonTest {
         assertEquals(1, stop.size)
         assertEquals("HALT", stop[0].toString().trim('"'))
     }
+
+    @Test
+    fun `code verifier key is secret but bare code key is not`() {
+        assertEquals(true, isSecretKey("code_verifier"))
+        assertEquals(true, isSecretKey("codeVerifier"))
+        assertEquals(false, isSecretKey("code"))
+        assertEquals(false, isSecretKey("countryCode"))
+    }
 }

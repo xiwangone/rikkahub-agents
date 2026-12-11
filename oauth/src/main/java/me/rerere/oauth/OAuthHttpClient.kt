@@ -98,6 +98,7 @@ class OAuthHttpClient(
         registrationEndpoint: String,
         request: ClientRegistrationRequest,
     ): ClientRegistrationResponse = withContext(Dispatchers.IO) {
+        OAuthEndpointPolicy.requireSecureEndpoint(registrationEndpoint, "registration_endpoint")
         val body = json.encodeToString(ClientRegistrationRequest.serializer(), request)
         val httpRequest = Request.Builder()
             .url(registrationEndpoint)
@@ -122,6 +123,7 @@ class OAuthHttpClient(
     }
 
     fun buildAuthorizationUrl(request: AuthorizationRequest): String {
+        OAuthEndpointPolicy.requireSecureEndpoint(request.authorizationEndpoint, "authorization_endpoint")
         val base = request.authorizationEndpoint.toHttpUrlOrNull()
             ?: error("非法的授权端点: ${request.authorizationEndpoint}")
         return base.newBuilder()
@@ -175,6 +177,7 @@ class OAuthHttpClient(
         }
 
     private suspend fun postToken(tokenEndpoint: String, form: FormBody): TokenResponse {
+        OAuthEndpointPolicy.requireSecureEndpoint(tokenEndpoint, "token_endpoint")
         val request = Request.Builder()
             .url(tokenEndpoint)
             .header("Accept", "application/json")

@@ -51,6 +51,11 @@ private val SECRET_KEY_SUFFIXES: Set<String> = setOf(
     "passwd",
     "pwd",
     "signature",
+    // PKCE code_verifier (normalized: codeverifier). Bare `code` is deliberately
+    // absent here: structured JSON carries too many business `code` fields, and
+    // the authorization code itself travels in form bodies / callback queries,
+    // which the free-text redactor covers.
+    "verifier",
 )
 
 /** Strip separators and lowercase, so `X-Api-Key`, `api_key` and `apiKey` compare equal. */
