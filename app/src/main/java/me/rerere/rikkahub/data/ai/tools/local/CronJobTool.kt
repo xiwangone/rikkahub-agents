@@ -490,6 +490,27 @@ fun listJobsTool(repo: ScheduledJobRepository): Tool = Tool(
     },
 )
 
+/**
+ * Deletes a scheduled job and reports the outcome as tool-output JSON. The job
+ * row goes first, judged by affected rows: a missing id reports not_found
+ * without touching the scheduler or run history. A fire racing the delete
+ * finds no row and no-ops in the worker, so cancelling after the row delete
+ * cannot resurrect the job.
+ */
+internal suspend fun deleteScheduledJob(
+    repo: ScheduledJobRepository,
+    runRepo: ScheduledJobRunRepository,
+    cancelScheduled: (String) -> Unit,
+    id: String,
+): String {
+    if (repo.deleteById(id) == 0) {
+        return errEnvelope("not_found", "no job with id '$id'")
+    }
+    cancelScheduled(id)
+    runRepo.deleteAllForJob(id)
+    return buildJsonObject { put("success", true); put("id", id) }.toString()
+}
+
 fun deleteJobTool(
     repo: ScheduledJobRepository,
     runRepo: ScheduledJobRunRepository,
@@ -508,10 +529,7 @@ fun deleteJobTool(
     execute = { input ->
         val id = input.jsonObject.optString("id")
             ?: return@Tool textPart(errEnvelope("missing_id", "id is required"))
-        scheduler.cancel(id)
-        runRepo.deleteAllForJob(id)
-        repo.deleteById(id)
-        textPart(buildJsonObject { put("success", true); put("id", id) }.toString())
+        textPart(deleteScheduledJob(repo, runRepo, scheduler::cancel, id))
     },
 )
 

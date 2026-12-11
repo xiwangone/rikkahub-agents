@@ -66,20 +66,11 @@ interface ConversationDAO {
     @Delete
     suspend fun delete(conversation: ConversationEntity)
 
-    @Query("UPDATE conversationentity SET nodes = '[]' WHERE id = :id")
-    suspend fun resetConversationNodes(id: String): Int
-
-    @Query("DELETE FROM conversationentity WHERE id = :id")
-    suspend fun deleteById(id: String): Int
-
     @Query("DELETE FROM conversationentity")
     suspend fun deleteAll()
 
     @Query("SELECT * FROM conversationentity WHERE is_pinned = 1 ORDER BY CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun getPinnedConversations(sortByCreatedAt: Boolean = false): Flow<List<ConversationEntity>>
-
-    @Query("UPDATE conversationentity SET is_pinned = :isPinned WHERE id = :id")
-    suspend fun updatePinStatus(id: String, isPinned: Boolean): Int
 
     /** Toggle is_pinned atomically in a single UPDATE — avoids read→write TOCTOU. */
     @Query("UPDATE conversationentity SET is_pinned = NOT is_pinned WHERE id = :id")
@@ -87,9 +78,6 @@ interface ConversationDAO {
 
     @Query("UPDATE conversationentity SET folder_id = :folderId WHERE id = :id")
     suspend fun updateFolderId(id: String, folderId: String): Int
-
-    @Query("UPDATE conversationentity SET title = :title WHERE id = :id")
-    suspend fun updateTitle(id: String, title: String): Int
 
     @Query("UPDATE conversationentity SET folder_id = '' WHERE folder_id = :folderId")
     suspend fun clearFolder(folderId: String): Int
