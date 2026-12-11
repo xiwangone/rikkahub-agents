@@ -1091,6 +1091,9 @@ fun fileInfoTool(): Tool = Tool(
 
 private const val FIND_VISIT_CAP = 10_000
 
+/** 递归深度上限：防止深目录树或循环软链把递归推上万层而栈溢出。 */
+private const val FIND_MAX_DEPTH = 64
+
 fun findFilesTool(): Tool = Tool(
     name = "find_files",
     description = """
@@ -1149,7 +1152,16 @@ fun findFilesTool(): Tool = Tool(
         var visited = 0
         var truncated = false
 
-        fun walk(d: File) {
+        val seenDirs = HashSet<String>()
+        fun walk(d: File, depth: Int) {
+            // 深度上限防深目录树；软链照旧跟进（用户会把 /sdcard/… 软链进工作区让 AI 处理），
+            // 环和重复用 canonical 路径去重，不靠“不跟软链”这种会砍功能的手段。
+            if (depth > FIND_MAX_DEPTH) {
+                truncated = true
+                return
+            }
+            val canonical = try { d.canonicalPath } catch (_: Exception) { null }
+            if (canonical != null && !seenDirs.add(canonical)) return
             val entries = try { d.listFiles() ?: emptyArray() } catch (_: SecurityException) { emptyArray() }
             for (f in entries) {
                 if (visited >= FIND_VISIT_CAP || collected.size >= limit) {
@@ -1160,10 +1172,10 @@ fun findFilesTool(): Tool = Tool(
                 val matches = if (patternRegex != null) patternRegex.matches(f.name)
                               else f.name.contains(query, ignoreCase = true)
                 if (matches) collected.add(f)
-                if (recursive && f.isDirectory) walk(f)
+                if (recursive && f.isDirectory) walk(f, depth + 1)
             }
         }
-        walk(rootDir)
+        walk(rootDir, 0)
 
         fmTextPart(buildJsonObject {
             put("files", buildJsonArray { collected.forEach { add(fileEntryJson(it)) } })

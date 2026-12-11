@@ -400,6 +400,9 @@ fun unzipFileTool(context: Context): Tool = Tool(
         } else null
 
         var extracted = 0
+        // 目录条目同样计入条目上限：只数文件时，一份只含大量空目录条目的 zip
+        // 能绕过 UNZIP_MAX_ENTRIES（每个目录都会落一个 mkdir）。
+        var entryCount = 0
         // Remaining extraction budget — shared across all entries so a lying declared size
         // can't slip a bomb past the per-entry skip. Decremented as bytes are written.
         val budget = longArrayOf(UNZIP_MAX_TOTAL_BYTES)
@@ -412,12 +415,13 @@ fun unzipFileTool(context: Context): Tool = Tool(
                     if (isUnsafeZipEntry(name)) {
                         return@Tool arcErr("unsafe_zip_entry", "entry" to name)
                     }
-                    if (extracted >= UNZIP_MAX_ENTRIES) {
+                    if (entryCount >= UNZIP_MAX_ENTRIES) {
                         return@Tool arcErr(
                             "zip_bomb",
                             "detail" to "archive has more than $UNZIP_MAX_ENTRIES entries",
                         )
                     }
+                    entryCount++
                     // Declared (central-directory) size sanity check; -1 means unknown
                     // (streamed) and is enforced by the running budget below instead.
                     if (entry.size > UNZIP_MAX_ENTRY_BYTES) {

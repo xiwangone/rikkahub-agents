@@ -705,7 +705,10 @@ class WorkspaceManager(
     }
 
     private fun requireValidRoot(root: String) {
-        require(root.matches(ROOT_NAME_REGEX)) {
+        // root 既是磁盘目录名，也是删除路径的最后一段：`.`/`..` 能通过字符校验，
+        // 但 File(baseDir, "..") 指到 baseDir 的父目录，删除会越界。root 正常来自
+        // Uuid.random()，这里挡的是备份/DB 导入等异常来源。
+        require(root != "." && root != ".." && root.matches(ROOT_NAME_REGEX)) {
             "Invalid workspace root name: $root"
         }
     }
