@@ -443,11 +443,11 @@ class SubAgentEngine(
      * 助手级 > 全局默认。
      *
      * 【为何不能直接给 null】父模型的常见选法是聊天页选择器——它只写
-     * `conversation.chatModelId`（e2b run28 的 P7 走的就是这条路，助手级/全局两级
-     * 均为 null）。子代理会话若 `chatModelId=null`，生成链一路解析到全局默认仍为
+     * `conversation.chatModelId`（助手级/全局两级均为 null）。子代理会话若
+     * `chatModelId=null`，生成链一路解析到全局默认仍为
      * null → `IllegalStateException("No chat model selected")` 被 `sendMessageNow`
      * 的 catch 吞掉 → 0 trips / 0 tokens 空跑：旧代码误判 SUCCEEDED 空 result，
-     * 补丁 A 把它翻成真 FAILED，但根因是这条继承断链——在此补上。
+     * 现在翻成真 FAILED，但根因是这条继承断链——在此补上。
      */
     private suspend fun resolveInheritedChatModelId(
         parentAssistant: Assistant?,

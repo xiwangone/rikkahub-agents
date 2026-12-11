@@ -172,7 +172,7 @@ class ChrootShellRunner(
     /**
      * chroot 内要执行的命令：文件名取**实际写入的那个**（带 UUID），不能写死常量。
      * 写 `.chroot-exec-<UUID>`、却让 chroot 去读 `/.chroot-exec`，会让每条命令都以
-     * `cannot open /.chroot-exec` 失败（2026-09-29 记录）；本函数与下方回归用例把两者钉在一起。
+     * `cannot open /.chroot-exec` 失败；本函数与下方回归用例把两者钉在一起。
      */
     internal fun execCommandFor(cmdFile: File): String = "exec setsid /bin/sh /${cmdFile.name}"
 

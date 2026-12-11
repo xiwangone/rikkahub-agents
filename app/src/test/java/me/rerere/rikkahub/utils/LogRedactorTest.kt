@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 覆盖 2026-09-10 审计发现的脱敏缺口：
+ * 覆盖已发现的脱敏缺口：
  *  - 无固定前缀的 key（只靠「键名 = 值」形态识别）
  *  - 常见厂商前缀（AIza / ghp_ / AKIA / gsk_ …）
  *  - JWT

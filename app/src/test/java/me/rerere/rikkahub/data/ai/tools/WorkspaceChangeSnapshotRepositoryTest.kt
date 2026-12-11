@@ -20,7 +20,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * `takeWorkspaceChangeSnapshot` 回归（2026-11-12 快照修复面），走真实仓库链路：
+ * `takeWorkspaceChangeSnapshot` 回归（快照修复面），走真实仓库链路：
  *
  * - 本地工作区且未指定扫描根时用完整深度（[WorkspaceChangePolicy.MAX_DEPTH]），
  *   深层文件在快照里；

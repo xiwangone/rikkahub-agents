@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * `WorkspaceChangeDiff.takeSnapshot` 回归（2026-11-12 快照修复面）：
+ * `WorkspaceChangeDiff.takeSnapshot` 回归（快照修复面）：
  *
  * - 软链目录不入队（`!entry.isSymlink` 才下钻），避免沿软链循环下钻；
  * - `visited` 去重：同一目录只扫一次，防重复入队与软链循环；

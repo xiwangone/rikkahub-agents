@@ -90,7 +90,7 @@ class OutputRepetitionDetectorTest {
      * loop from a long-context run that legitimately re-quotes a fixed phrase, and therefore the
      * number the early-stop log line has to carry.
      *
-     * 期望值随 `repeatsFor` 的分级变化（2026-10-29 引入）：period=15 < 16 → `minRepeats + 1`，
+     * 期望值随 `repeatsFor` 的分级变化：period=15 < 16 → `minRepeats + 1`，
      * 默认 minRepeats=4 ⇒ repeats=5。
      */
     @Test
@@ -111,12 +111,12 @@ class OutputRepetitionDetectorTest {
     fun `reasoning profile trips on a whitespace-only run`() {
         val detector = OutputRepetitionDetector(minPeriod = 8, minRepeats = 3, minCheckIntervalChars = 48)
         assertTrue(detector.feed(" ".repeat(48)))
-        // period=8 < 16 → repeatsFor = minRepeats + 1 = 4（2026-10-29 的分级软化）
+        // period=8 < 16 → repeatsFor = minRepeats + 1 = 4（分级软化）
         assertEquals("period=8 repeats=4", detector.tripDetail())
     }
 
     /**
-     * 分级规则（2026-10-29 `repeatsFor`）：**周期越长要求越少**。
+     * 分级规则（`repeatsFor`）：**周期越长要求越少**。
      *
      * 短周期（<16）在正常写作/思考里本来就会碰撞（路径、标识符、数字）→ 要求 `minRepeats + 1`；
      * 中段（16–47）→ `minRepeats`；长周期（≥48）连续出现几乎不可能是正常输出 → `minRepeats - 1`（最少 2）。

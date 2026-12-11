@@ -110,7 +110,7 @@ fun telegramStatusTool(
     execute = {
         val cfg = prefs.current()
         val botInfo = if (cfg.token.isNotBlank()) {
-            // CE 必须放行：用户按停止时这里若把它转成失败信封，取消信号就丢了（1c 批次 1）。
+            // CE 必须放行：用户按停止时这里若把它转成失败信封，取消信号就丢了。
             try {
                 client.getMe()
             } catch (e: CancellationException) {

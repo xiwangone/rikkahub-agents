@@ -171,7 +171,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     private fun extractXmlToolCallParts(message: JsonObject): List<UIMessagePart>? {
         val content = message["content"]?.jsonPrimitiveOrNull?.contentOrNull ?: return null
         // 真正的标签必须以 '<' 开头（与 split() 的 `<\s*tag(?=[\s>])` 一致）。
-        // 普通文本尾巴被 split 的 remainder 扣住（2026-10-22 StreamTraceReplayTest：
+        // 普通文本尾巴被 split 的 remainder 扣住（StreamTraceReplayTest：
         // DeepSeek 回放的 "Compose Multiplatform." 被截成 "Compose Multip"）。
         val mightContainOpenTag = content.contains('<') && (
             content.contains("DSML") ||

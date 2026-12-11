@@ -34,7 +34,7 @@ private const val TAG = "S3Sync"
 /** 备份列表最多展示的条数：桶内更多时只取最近 N 个，UI 提示截断。 */
 private const val MAX_LISTED_BACKUP_FILES = 1000
 
-// 7 个构造依赖 = 既有 6 个 + 新增的逻辑备份段（2026-11 外部交付）；
+// 7 个构造依赖 = 既有 6 个 + 新增的逻辑备份段；
 // 拆成参数对象只会引入一层不必要的间接 —— 所有字段都是本类直接使用的稳定依赖。
 @Suppress("TooManyFunctions", "LongParameterList")
 class S3Sync(

@@ -17,7 +17,7 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 /**
  * 隧道会话守护：**跟随 App 生命周期**。
  *
- * 边界（按用户口径）：
+ * 边界：
  * - 连接由开关触发 —— 开 = 建连且落盘、关 = 断开且不再自动接；
  * - 进程被划掉 → 隧道随进程消失；下次启动时若开关仍为开，自动接回（本类开头那段）；
  * - 本进程内掉线仍自愈：每 [HEALTH_POLL_MS] 查一次 native 状态，

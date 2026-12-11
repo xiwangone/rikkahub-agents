@@ -9,7 +9,7 @@ import kotlin.uuid.Uuid
 /**
  * 会话级覆盖字段（工具白名单 / 工作区 / 生成步数）的「实体往返」测试。
  *
- * 【为何必须有】2026-09-20 装机实测的缺陷：子代理把这三项设在内存 [Conversation] 上，
+ * 【为何必须有】已确认的缺陷：子代理把这三项设在内存 [Conversation] 上，
  * `insertConversation` 落库后 `initializeConversation(id)` 会**按 id 重新加载**；而
  * ConversationEntity 少了这三列、映射也没带上 → 字段**静默丢失** → 权限收敛退化成
  * 「回显有、实效无」（探针实测：子代理声明 13 项只读集，实际拿到 139 个工具且写工具可用）。

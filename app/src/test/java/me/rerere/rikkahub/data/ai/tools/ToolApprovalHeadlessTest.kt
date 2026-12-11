@@ -13,8 +13,7 @@ import org.junit.Test
  * Unattended fires have no conversation, so they recognise exactly two
  * authorisations: global YOLO and a persistent "Always Allow" grant.
  * Session-scoped ("Allow for this chat") and one-shot approvals do not
- * apply, and the 16 NO_ALWAYS_ALLOW tools never pass (user decision
- * 2026-11-17: "16 个永不无人值守").
+ * apply, and the 16 NO_ALWAYS_ALLOW tools never pass.
  */
 class ToolApprovalHeadlessTest {
 

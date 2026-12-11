@@ -1273,11 +1273,11 @@ internal class GenerationAgentRun(
         // 用户在生成期间排队了补充消息：当前 step（工具执行完 / 一步回复完）已到边界。
         // 不再继续下一 step，让 turn-end 的 dispatchNextQueuedMessage 把它作为**新一轮**发出
         // —— 既不等整轮跑完，也不打断正在执行的工具（能走到这个边界时工具都已收尾）。
-        // ⚠ 只查不取：这里如果 drain，模型随后 stop 时消息会被吞没、永远没有回复
-        //   （2026-10-27 那次修复踩的就是这个坑）；消费统一由 turn-end 派发做。
+        // ⚠ 只查不取：这里如果 drain，模型随后 stop 时消息会被吞没、永远没有回复；
+        //   消费统一由 turn-end 派发做。
         // ⚠ 必须 `step.pendingTools.isEmpty()`：本轮刚发起的工具还没执行时不能停，
         //   否则它会被标成 interrupted_before_execution（用户侧现象：工具卡「已拒绝 / 有打断提示」）。
-        //   用户口径：未完成不要打断 —— 工具全部跑完才收尾。
+        //   未完成不要打断 —— 工具全部跑完才收尾。
         if (step.stepIndex > 0 && step.pendingTools.isEmpty() && hasQueuedMessages()) {
             AppLog.i(
                 TAG,
