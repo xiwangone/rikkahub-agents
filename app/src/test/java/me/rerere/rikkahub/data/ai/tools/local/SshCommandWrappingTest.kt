@@ -212,6 +212,52 @@ class SshCommandWrappingTest {
     }
 
     @Test
+    fun `resolveEnvWindows prefers explicit env_style over the candidate platform`() {
+        assertFalse(resolveEnvWindows("posix", true))
+        assertTrue(resolveEnvWindows("windows", false))
+        assertFalse(resolveEnvWindows("POSIX", true))
+        assertTrue(resolveEnvWindows("Windows", false))
+    }
+
+    @Test
+    fun `resolveEnvWindows follows the candidate platform when env_style is auto`() {
+        assertTrue(resolveEnvWindows("auto", true))
+        assertFalse(resolveEnvWindows("auto", false))
+        assertTrue(resolveEnvWindows(null, true))
+        assertFalse(resolveEnvWindows(null, false))
+    }
+
+    @Test
+    fun `resolveEnvWindows keeps the old windows default for an unknown candidate`() {
+        assertTrue(resolveEnvWindows(null, null))
+        assertTrue(resolveEnvWindows("auto", null))
+    }
+
+    @Test
+    fun `env prelude is rendered per dial target platform`() {
+        // F13：主 host Linux、fallback Windows 时，同一份 env 在两条拨号目标上
+        // 须是两种语法——循环外只拼一次会把其中一种送进对方 shell。
+        val env = mapOf("FOO" to "bar")
+        assertEquals(
+            listOf("FOO='bar'; export FOO"),
+            envPrelude(env, resolveEnvWindows(null, false)),
+        )
+        assertEquals(
+            listOf("\$env:FOO='bar'"),
+            envPrelude(env, resolveEnvWindows(null, true)),
+        )
+        // 显式 env_style 固定语法，不随候选平台变。
+        assertEquals(
+            listOf("FOO='bar'; export FOO"),
+            envPrelude(env, resolveEnvWindows("posix", true)),
+        )
+        assertEquals(
+            listOf("\$env:FOO='bar'"),
+            envPrelude(env, resolveEnvWindows("windows", false)),
+        )
+    }
+
+    @Test
     fun `readEnvParam coerces primitive values to strings`() = runBlocking {
         val p =
             kotlinx.serialization.json.buildJsonObject {

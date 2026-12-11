@@ -231,6 +231,19 @@ internal fun envPrelude(env: Map<String, String>, windows: Boolean): List<String
         }
 
 /**
+ * env 前置的语法选择：显式 env_style 优先（全候选通用）；auto 时按实际拨号目标
+ * 的平台解析，未解析出来时保持旧默认 Windows。
+ *
+ * 调用方须按每次拨号的目标各调一次——循环外只算一次会把主 host 的语法套到
+ * 异平台 fallback 身上，拼出的赋值语句在对方 shell 里是语法错误。
+ */
+internal fun resolveEnvWindows(envStyle: String?, candidateWindows: Boolean?): Boolean = when {
+    envStyle.equals("posix", ignoreCase = true) -> false
+    envStyle.equals("windows", ignoreCase = true) -> true
+    else -> candidateWindows ?: true
+}
+
+/**
  * 读取工具参数里的 `env` 并解析为注入映射 —— 统一走 [SecretInjector]（与 workspace_shell 同一条路径）。
  *
  * - 以 `$$` 开头 → 按名从凭证库解析（purpose = `ENV_INJECT`，走会话授权门 + 审计，caller = "ssh-env"）；

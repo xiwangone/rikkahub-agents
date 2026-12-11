@@ -6,6 +6,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
@@ -130,6 +131,29 @@ class SshHostSaveDeleteToolTest {
         val obj = Json.parseToJsonElement(out).jsonObject
         assertTrue(obj["success"]!!.jsonPrimitive.content.toBoolean())
         assertNull(runBlocking { repo.getByName("broken") })
+    }
+
+    @Test
+    fun `delete host clears references and reports cleaned hosts`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(name = "relay", host = "relay.example", user = "u", createdAtMs = 1L))
+            repo.upsert(SshHostEntity(name = "via", host = "via.example", user = "u", createdAtMs = 2L, jumpHost = "relay"))
+        }
+        val out = exec(deleteSshHostTool(repo), """{"name":"relay"}""")
+        val obj = Json.parseToJsonElement(out).jsonObject
+        assertTrue(obj["success"]!!.jsonPrimitive.content.toBoolean())
+        val cleaned = obj["references_cleaned_from"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("via"), cleaned)
+        assertNull(runBlocking { repo.getByName("via") }?.jumpHost)
+    }
+
+    @Test
+    fun `delete host without references omits cleaned field`() {
+        runBlocking { repo.upsert(SshHostEntity(name = "relay", host = "relay.example", user = "u", createdAtMs = 1L)) }
+        val out = exec(deleteSshHostTool(repo), """{"name":"relay"}""")
+        val obj = Json.parseToJsonElement(out).jsonObject
+        assertTrue(obj["success"]!!.jsonPrimitive.content.toBoolean())
+        assertNull(obj["references_cleaned_from"])
     }
 
     private class FakeSshHostDao : SshHostDao {

@@ -266,11 +266,7 @@ fun sshExecTool(context: Context, settingsStore: SettingsStore? = null): Tool = 
         // env_style 未显式指定时用已解析的平台（显式参数/缓存/全局默认）决定默认语法，
         // 仍未解析出来时保持旧默认 Windows。
         val envStyle = p.optString("env_style")
-        val envWindows = when {
-            envStyle.equals("posix", ignoreCase = true) -> false
-            envStyle.equals("windows", ignoreCase = true) -> true
-            else -> resolvedWindows ?: true
-        }
+        val envWindows = resolveEnvWindows(envStyle, resolvedWindows)
         val envPrefix =
             if (!background && env.isNotEmpty()) envPrelude(env, envWindows) else emptyList()
         val effectiveCommand =

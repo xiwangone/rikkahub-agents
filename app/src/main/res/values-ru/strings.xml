@@ -4705,6 +4705,7 @@
   <string name="setting_ssh_host_addr_required">Укажите адрес хоста</string>
   <string name="setting_ssh_host_delete_title">Удалить SSH-хост?</string>
   <string name="setting_ssh_host_deleted">Хост %1$s удалён</string>
+  <string name="setting_ssh_host_deleted_with_refs_cleaned">Хост %1$s удалён; ссылки на него удалены у %2$d хост(ов)</string>
   <string name="setting_ssh_host_name_required">Укажите имя</string>
   <string name="setting_ssh_host_name_exists">Хост с таким именем уже существует</string>
   <string name="setting_ssh_host_port_invalid">Порт должен быть в диапазоне 1–65535</string>

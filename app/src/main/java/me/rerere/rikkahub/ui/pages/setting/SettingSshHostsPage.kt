@@ -99,6 +99,7 @@ fun SettingSshHostsPage() {
     val loadFailedFormat = stringResource(R.string.setting_ssh_hosts_load_failed)
     val saveFailedFormat = stringResource(R.string.ssh_hosts_save_failed)
     val hostDeletedFormat = stringResource(R.string.setting_ssh_host_deleted)
+    val hostDeletedWithRefsFormat = stringResource(R.string.setting_ssh_host_deleted_with_refs_cleaned)
     val testOkFormat = stringResource(R.string.setting_ssh_host_test_ok)
     val testFailedFormat = stringResource(R.string.setting_ssh_host_test_failed)
     val lastConnectedFormat = stringResource(R.string.setting_ssh_host_last_connected)
@@ -513,9 +514,15 @@ fun SettingSshHostsPage() {
             deleteTarget = null
             if (target != null) {
                 scope.launch {
-                    sshHostRepository.deleteByName(target.name)
+                    val cleaned = sshHostRepository.deleteByName(target.name)
                     reload()
-                    toaster.show(hostDeletedFormat.format(target.name))
+                    if (cleaned.isEmpty()) {
+                        toaster.show(hostDeletedFormat.format(target.name))
+                    } else {
+                        // 引用被清理掉的主机配置变了，必须让用户知道（否则下次拨号
+                        // 走了别的通道却不知道为什么）。
+                        toaster.show(hostDeletedWithRefsFormat.format(target.name, cleaned.size))
+                    }
                 }
             }
         },

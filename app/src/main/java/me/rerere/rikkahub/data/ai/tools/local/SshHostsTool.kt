@@ -93,15 +93,32 @@ internal object SshPresets {
         // 先精确匹配用户自定义模板（未来 Room 扩展；当前仅内置平台模板）
         byHost[lower]?.let { return it }
         // 特征归类：主机名含 Windows 平台信号 → windows 模板；其余按 linux 模板
-        return if (PLATFORM_HINTS_WINDOWS.any { lower.contains(it) }) {
+        return if (matchesWindowsHint(lower)) {
             byHost.getValue("windows")
         } else {
             byHost.getValue("linux")
         }
     }
 
+    /**
+     * 主机名是否含 Windows 平台信号：按词元匹配，不用子串。
+     * 词元 = 按非字母数字切分后的片段；词元等于特征词、或特征词后只跟数字
+     * （win2022、pc01、windows11）才算命中。子串匹配会误伤 winston /
+     * twin-server / darwin（含 win）、mywinpc（含 win 与 pc）这类名字。
+     * 词元后跟字母的不命中（如 win10pro、winsrv2022）——名字本身只是弱信号，
+     * 真平台以显式参数与实体存量为准。
+     */
+    internal fun matchesWindowsHint(hostName: String): Boolean {
+        val tokens = hostName.lowercase().split(Regex("[^a-z0-9]+"))
+        return tokens.any { token ->
+            token.isNotEmpty() && PLATFORM_HINTS_WINDOWS.any { hint ->
+                token == hint || (token.startsWith(hint) && token.substring(hint.length).all { it.isDigit() })
+            }
+        }
+    }
+
     /** 判定主机属 Windows 平台的特征词（仅通用词，不含任何具体用户环境） */
-    private val PLATFORM_HINTS_WINDOWS = listOf("pc", "win", "windows", "microsoft", "ms-")
+    private val PLATFORM_HINTS_WINDOWS = listOf("pc", "win", "windows", "microsoft", "ms")
 }
 
 /**
@@ -524,10 +541,13 @@ fun deleteSshHostTool(repo: SshHostRepository): Tool = Tool(
                 ).toString(),
             ))
         }
-        repo.deleteByName(name)
+        val cleaned = repo.deleteByName(name)
         listOf(UIMessagePart.Text(buildJsonObject {
             put("success", true)
             put("name", name)
+            if (cleaned.isNotEmpty()) {
+                put("references_cleaned_from", buildJsonArray { cleaned.forEach { add(it) } })
+            }
         }.toString()))
     }
 )
@@ -670,7 +690,7 @@ fun sshExecSavedTool(
         }
         // preset 展开：按 saved host 名匹配预设集（显式平台优先 → 名字关键字归类）
         val explicitPlatform = p.optString("platform")?.let { SshPlatform.fromPreference(it) }
-        var finalCommand = if (presetKey != null) {
+        val finalCommand = if (presetKey != null) {
             val presets = SshPresets.forHost(name, explicitPlatform)
             val expanded = presets[presetKey]
             if (expanded == null) {
@@ -721,21 +741,10 @@ fun sshExecSavedTool(
         }
         // 全局默认平台（构造处传入 settingsStore 时才参与解析）
         val globalDefault = settingsStore?.settingsFlow?.value?.defaultSshPlatform
-        // env 前置：主 host 的平台决定默认语法（工具参数 > 实体平台 > banner 缓存 > 全局默认）；
-        // env_style=posix / windows 显式指定时优先；仍未解析出来时保持旧默认 Windows。
-        // 注意：env 前置用主 host 的平台（fallback 候选各有自己的平台，但 env 语句在循环外只拼一次）。
-        if (env.isNotEmpty() && !background) {
-            val mainExplicit = RemotePlatform.explicitOrStored(explicitPlatform, RemotePlatform.platformFromStored(h.platform))
-            val mainCached = probePreferredWindows(context, h.host, h.port, h.user)
-            val mainWindows = RemotePlatform.resolveWindows(mainExplicit, mainCached, globalDefault)
-            val envStyle = p.optString("env_style")
-            val envWindows = when {
-                envStyle.equals("posix", ignoreCase = true) -> false
-                envStyle.equals("windows", ignoreCase = true) -> true
-                else -> mainWindows ?: true
-            }
-            finalCommand = joinCommandBatch(envPrelude(env, envWindows) + listOf(finalCommand))
-        }
+        // env 前置不在循环外拼：显式 env_style 全候选通用，auto 时按实际拨号目标
+        // 的平台各拼一次（主 host Linux、fallback Windows 时，循环外只拼一次会把
+        // POSIX 赋值语句送进 pwsh，语法错误）。
+        val envStyle = p.optString("env_style")
 
         // 候选链：主 host → fallbackHostsJson 里的备用 host（按序）。连接类失败才沿链
         // 尝试（认证失败/主机密钥变化不换 host——换了也没用）。全部失败报聚合错误。
@@ -789,7 +798,14 @@ fun sshExecSavedTool(
                 val label = if (dialHost == cand.host && dialPort == cand.port) cand.name else "${cand.name} ($dialAddress)"
                 val candCached = probePreferredWindows(context, dialHost, dialPort, cand.user)
                 val candWindows = RemotePlatform.resolveWindows(candExplicit, candCached, globalDefault)
-                val (detachedCmd, candBgLogPath) = if (background) wrapDetachedCommandSmart(finalCommand, windows = candWindows) else (withUtf8ConsoleEncoding(finalCommand, candWindows) to null)
+                // env 前置按本次拨号目标的平台拼（与上方命令包装同口径）；background 时
+                // env 已在前置校验里拒绝，commandWithEnv 与 finalCommand 相同。
+                val commandWithEnv = if (env.isNotEmpty() && !background) {
+                    joinCommandBatch(envPrelude(env, resolveEnvWindows(envStyle, candWindows)) + listOf(finalCommand))
+                } else {
+                    finalCommand
+                }
+                val (detachedCmd, candBgLogPath) = if (background) wrapDetachedCommandSmart(commandWithEnv, windows = candWindows) else (withUtf8ConsoleEncoding(commandWithEnv, candWindows) to null)
                 val effectiveCommand = detachedCmd
                 val rawPayload = runCancellableSshOp(
                     timeoutSec * 1000L,

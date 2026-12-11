@@ -69,7 +69,7 @@ fun sshJobPollTool(
             SshPlatform.WINDOWS -> true
             SshPlatform.LINUX -> false
             else -> (logPath?.startsWith("C:") == true) ||
-                listOf("pc", "win", "windows").any { h.name.lowercase().contains(it) }
+                SshPresets.matchesWindowsHint(h.name)
         }
 
         val pollCmd = if (isWindows) {

@@ -2,6 +2,12 @@ package me.rerere.rikkahub.data.repository
 
 import me.rerere.rikkahub.data.log.AppLog
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
 import me.rerere.rikkahub.data.db.dao.SshHostDao
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
@@ -71,9 +77,61 @@ class SshHostRepository(private val dao: SshHostDao) {
         }
     }
 
-    suspend fun deleteByName(name: String) {
+    /**
+     * 删除一台主机，并清理其余主机里指向它的悬空引用（[SshHostEntity.jumpHost] 与
+     * [SshHostEntity.fallbackHostsJson] 里的同名条目）。本类是 ssh_hosts 的唯一出入口，
+     * 列表页与工具两条删除路径都走这里，一次清理即覆盖两处。
+     *
+     * 只清被删这个名字：此前已悬空的其他名字（指向从未存在的主机）不动，那是另一笔
+     * 脏数据，不在删除时顺手改写。顺序是先删行、再清理：清理中途失败也不影响删除
+     * 本身，残留的引用与修复前一致（不比修复前差）；清理失败记警告日志、不抛错，
+     * 不把一次成功的删除报成失败（与 [recordConnectionResult] 的次要写入口径一致）。
+     * 不存在的名字直接返回空列表：删一个不存在的名字不应顺带改写其他主机。
+     *
+     * 返回被清理到的主机名（按名字排序；无命中返回空列表），供调用方告知用户。
+     * 改名（[upsert] 传 previousName）不走这里：改名时引用应改写为新名而不是清掉。
+     */
+    suspend fun deleteByName(name: String): List<String> {
         AppLog.i("SshHostRepo", "delete: $name")
+        val existed = dao.getByName(name) != null
         dao.deleteByName(name)
+        return if (existed) clearDanglingReferences(name) else emptyList()
+    }
+
+    /**
+     * 清掉其余主机里指向 [deletedName] 的引用，返回被清理到的主机名。
+     * jumpHost 按拨号解析（resolveJump）的口径比对：去空白后精确相等；
+     * fallback 名单按执行候选链的口径比对：与名单条目精确相等。
+     * 名单 JSON 损坏时原样不动（解析不出来就没法安全改写，不猜）；
+     * 名单删空后置 null（与保存时“空名单存 null”的口径一致）。
+     * 只改引用字段：upsert 会把整行写回，凭据按既有加解密口径原样过一遍
+     * （宽容读取留下的密文原文带 ENC_PREFIX、不重复加密）。
+     */
+    private suspend fun clearDanglingReferences(deletedName: String): List<String> {
+        val cleaned = mutableListOf<String>()
+        runCatching {
+            for (host in getAll()) {
+                var updated = host
+                if (host.jumpHost?.trim() == deletedName) {
+                    updated = updated.copy(jumpHost = null)
+                }
+                val fallbackNames = parseFallbackHostNames(host.fallbackHostsJson)
+                if (fallbackNames != null && deletedName in fallbackNames) {
+                    val remaining = fallbackNames.filter { it != deletedName }
+                    updated = updated.copy(
+                        fallbackHostsJson = remaining.takeIf { it.isNotEmpty() }
+                            ?.let { buildFallbackHostsJson(it) },
+                    )
+                }
+                if (updated != host) {
+                    dao.upsert(updated.withSecretsEncrypted())
+                    cleaned += host.name
+                }
+            }
+        }.onFailure { e ->
+            AppLog.w("SshHostRepo", "clearing references to deleted host $deletedName failed", e)
+        }
+        return cleaned
     }
 
     /**
@@ -103,6 +161,23 @@ private fun SshHostEntity.withSecretsDecrypted(lenient: Boolean): SshHostEntity 
 
 private fun String.encryptSecret(): String =
     if (startsWith(ENC_PREFIX)) this else ENC_PREFIX + ProviderCredentialCipher.encrypt(this)
+
+/**
+ * 解析 fallbackHostsJson（主机名 JSON 数组）；空白或损坏返回 null，
+ * 调用方原样不动——解析不出来就没法安全改写。
+ */
+private fun parseFallbackHostNames(raw: String?): List<String>? {
+    if (raw.isNullOrBlank()) return null
+    return try {
+        Json.parseToJsonElement(raw).jsonArray.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** 把主机名列表写回 fallbackHostsJson 的 JSON 数组形态。 */
+private fun buildFallbackHostsJson(names: List<String>): String =
+    buildJsonArray { names.forEach { add(it) } }.toString()
 
 /**
  * 解密单个字段。解不开时绝不回退密文原文：
