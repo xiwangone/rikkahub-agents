@@ -235,7 +235,7 @@ class SshCommandWrappingTest {
 
     @Test
     fun `env prelude is rendered per dial target platform`() {
-        // F13：主 host Linux、fallback Windows 时，同一份 env 在两条拨号目标上
+        // 主 host Linux、fallback Windows 时，同一份 env 在两条拨号目标上
         // 须是两种语法——循环外只拼一次会把其中一种送进对方 shell。
         val env = mapOf("FOO" to "bar")
         assertEquals(

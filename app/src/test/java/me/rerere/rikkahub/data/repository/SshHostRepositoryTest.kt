@@ -363,7 +363,7 @@ class SshHostRepositoryTest {
     @Test
     fun `deleteByName failure propagates to the caller`() = runBlocking {
         repo.upsert(SshHostEntity(name = "doomed", host = "10.0.7.1", user = "tester", createdAtMs = 1L))
-        // 只让删除抛错、其余调用原样透传的替身（基类替身不动，避免与其他批次改动撞上）。
+        // 只让删除抛错、其余调用原样透传的替身（基类替身不动，避免与其它改动撞上）。
         class ThrowingDeleteDao(delegate: SshHostDao) : SshHostDao by delegate {
             override suspend fun deleteByName(name: String): Unit = error("delete failed for test")
         }
