@@ -68,9 +68,11 @@ class MemoryRepositoryCopyTest {
             return if (removed) 1 else 0
         }
 
-        override suspend fun deleteMemoriesOfAssistant(assistantId: String) {
+        override suspend fun deleteMemoriesOfAssistant(assistantId: String): Int {
+            val removed = rows.count { it.assistantId == assistantId }
             rows.removeAll { it.assistantId == assistantId }
             refresh()
+            return removed
         }
     }
 
@@ -145,5 +147,16 @@ class MemoryRepositoryCopyTest {
         val untouched = dao.getMemoryById(target, "a2")
         assertEquals("private memory", untouched?.content)
         assertEquals("conditional", untouched?.tier)
+    }
+
+    @Test
+    fun `deleteMemoriesOfAssistant returns removed row count`() = runBlocking {
+        dao.insertMemory(MemoryEntity(assistantId = "a1", content = "m1"))
+        dao.insertMemory(MemoryEntity(assistantId = "a1", content = "m2"))
+        dao.insertMemory(MemoryEntity(assistantId = "a9", content = "other"))
+
+        assertEquals(2, dao.deleteMemoriesOfAssistant("a1"))
+        assertEquals(0, dao.deleteMemoriesOfAssistant("a1"))
+        assertEquals(listOf("other"), dao.getAllMemories().map { it.content })
     }
 }

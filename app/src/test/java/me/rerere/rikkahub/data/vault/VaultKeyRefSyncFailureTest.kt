@@ -133,7 +133,7 @@ class VaultKeyRefSyncFailureTest {
             sinceMs: Long,
         ): VaultAuditLogEntity? = null
 
-        override suspend fun bumpCount(id: Long, nowMs: Long) = Unit
+        override suspend fun bumpCount(id: Long, nowMs: Long): Int = 0
         override suspend fun clearAll() = Unit
     }
 

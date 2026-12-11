@@ -335,6 +335,13 @@ class SshHostRepositoryTest {
     }
 
     @Test
+    fun `dao deleteByName returns affected row count`() = runBlocking {
+        dao.upsert(SshHostEntity(name = "counted", host = "10.0.8.1", user = "tester", createdAtMs = 1L))
+        assertEquals(1, dao.deleteByName("counted"))
+        assertEquals(0, dao.deleteByName("counted"))
+    }
+
+    @Test
     fun `deleteByName leaves malformed fallback JSON untouched`() = runBlocking {
         repo.upsert(SshHostEntity(name = "gone", host = "10.0.3.1", user = "tester", createdAtMs = 1L))
         dao.upsert(SshHostEntity(name = "messy", host = "10.0.3.2", user = "tester", createdAtMs = 2L, fallbackHostsJson = "[\"gone\""))
@@ -365,7 +372,7 @@ class SshHostRepositoryTest {
         repo.upsert(SshHostEntity(name = "doomed", host = "10.0.7.1", user = "tester", createdAtMs = 1L))
         // 只让删除抛错、其余调用原样透传的替身（基类替身不动，避免与其它改动撞上）。
         class ThrowingDeleteDao(delegate: SshHostDao) : SshHostDao by delegate {
-            override suspend fun deleteByName(name: String): Unit = error("delete failed for test")
+            override suspend fun deleteByName(name: String): Int = error("delete failed for test")
         }
         val failingRepo = SshHostRepository(ThrowingDeleteDao(dao))
         try {
@@ -390,9 +397,8 @@ class SshHostRepositoryTest {
         override suspend fun delete(host: SshHostEntity) {
             store.remove(host.name)
         }
-        override suspend fun deleteByName(name: String) {
-            store.remove(name)
-        }
+        override suspend fun deleteByName(name: String): Int =
+            if (store.remove(name) != null) 1 else 0
 
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int {
             val existing = store[name] ?: return 0

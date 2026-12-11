@@ -24,11 +24,11 @@ interface FolderDAO {
     suspend fun update(folder: FolderEntity)
 
     @Query("UPDATE conversation_folder SET name = :name WHERE id = :id")
-    suspend fun rename(id: String, name: String)
+    suspend fun rename(id: String, name: String): Int
 
     @Delete
     suspend fun delete(folder: FolderEntity)
 
     @Query("DELETE FROM conversation_folder WHERE id = :id")
-    suspend fun deleteById(id: String)
+    suspend fun deleteById(id: String): Int
 }

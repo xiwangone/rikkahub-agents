@@ -104,7 +104,7 @@ class WorkspaceResolveSshPlatformTest {
             if (throwOnSavedHostLookup) throw IllegalStateException("ssh host db unavailable") else hosts.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) = Unit
         override suspend fun delete(host: SshHostEntity) = Unit
-        override suspend fun deleteByName(name: String) = Unit
+        override suspend fun deleteByName(name: String): Int = 0
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 1
     }
 

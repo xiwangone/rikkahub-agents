@@ -105,7 +105,7 @@ class VaultReferenceSyncRenameEverywhereTest {
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = null
         override suspend fun upsert(host: SshHostEntity) = Unit
         override suspend fun delete(host: SshHostEntity) = Unit
-        override suspend fun deleteByName(name: String) = Unit
+        override suspend fun deleteByName(name: String): Int = 0
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
     }
 
@@ -331,9 +331,8 @@ class VaultReferenceSyncRenameEverywhereTest {
         override suspend fun delete(host: SshHostEntity) {
             store.remove(host.name)
         }
-        override suspend fun deleteByName(name: String) {
-            store.remove(name)
-        }
+        override suspend fun deleteByName(name: String): Int =
+            if (store.remove(name) != null) 1 else 0
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
     }
 

@@ -18,5 +18,5 @@ interface GenMediaDAO {
     suspend fun insert(media: GenMediaEntity)
 
     @Query("DELETE FROM genmediaentity WHERE id = :id")
-    suspend fun delete(id: Int)
+    suspend fun delete(id: Int): Int
 }

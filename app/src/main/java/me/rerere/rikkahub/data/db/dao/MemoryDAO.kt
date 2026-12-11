@@ -48,5 +48,5 @@ interface MemoryDAO {
     suspend fun deleteMemory(id: Int, assistantId: String): Int
 
     @Query("DELETE FROM memoryentity WHERE assistant_id = :assistantId")
-    suspend fun deleteMemoriesOfAssistant(assistantId: String)
+    suspend fun deleteMemoriesOfAssistant(assistantId: String): Int
 }

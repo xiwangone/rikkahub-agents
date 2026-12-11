@@ -118,7 +118,7 @@ class CredentialResolverTest {
                 ): VaultAuditLogEntity? =
                     if (auditThrows) throw IllegalStateException("audit db unavailable") else null
 
-                override suspend fun bumpCount(id: Long, nowMs: Long) = Unit
+                override suspend fun bumpCount(id: Long, nowMs: Long): Int = 0
                 override suspend fun clearAll() = Unit
             },
             vaultPreferences = VaultPreferences(context),

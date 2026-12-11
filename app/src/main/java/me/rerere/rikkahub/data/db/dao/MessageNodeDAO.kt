@@ -39,10 +39,10 @@ interface MessageNodeDAO {
     suspend fun update(node: MessageNodeEntity)
 
     @Query("DELETE FROM message_node WHERE conversation_id = :conversationId")
-    suspend fun deleteByConversation(conversationId: String)
+    suspend fun deleteByConversation(conversationId: String): Int
 
     @Query("DELETE FROM message_node WHERE id = :nodeId")
-    suspend fun deleteById(nodeId: String)
+    suspend fun deleteById(nodeId: String): Int
 
     // 使用 @RawQuery 绕过 Room 编译期校验，以便使用 json_each() 虚拟表
     @RawQuery

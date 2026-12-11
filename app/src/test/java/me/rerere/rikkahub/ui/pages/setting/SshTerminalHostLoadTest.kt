@@ -101,9 +101,8 @@ class SshTerminalHostLoadTest {
             store.remove(host.name)
         }
 
-        override suspend fun deleteByName(name: String) {
-            store.remove(name)
-        }
+        override suspend fun deleteByName(name: String): Int =
+            if (store.remove(name) != null) 1 else 0
 
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int {
             val existed = store.containsKey(name)

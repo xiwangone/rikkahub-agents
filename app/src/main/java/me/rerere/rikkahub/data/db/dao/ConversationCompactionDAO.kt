@@ -19,5 +19,5 @@ interface ConversationCompactionDAO {
     suspend fun upsert(compaction: ConversationCompactionEntity)
 
     @Query("DELETE FROM conversation_compaction WHERE conversation_id = :conversationId")
-    suspend fun deleteByConversationId(conversationId: String)
+    suspend fun deleteByConversationId(conversationId: String): Int
 }

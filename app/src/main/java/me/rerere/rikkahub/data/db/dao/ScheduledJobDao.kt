@@ -33,7 +33,7 @@ interface ScheduledJobDao {
     suspend fun delete(job: ScheduledJobEntity)
 
     @Query("DELETE FROM scheduled_jobs WHERE id = :id")
-    suspend fun deleteById(id: String)
+    suspend fun deleteById(id: String): Int
 
     @Query("SELECT * FROM scheduled_jobs WHERE " +
            "(:tag IS NULL OR (',' || COALESCE(tags,'') || ',') LIKE '%,' || :tag || ',%') AND " +

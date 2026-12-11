@@ -68,5 +68,5 @@ interface SshHostDao {
     suspend fun delete(host: SshHostEntity)
 
     @Query("DELETE FROM ssh_hosts WHERE name = :name")
-    suspend fun deleteByName(name: String)
+    suspend fun deleteByName(name: String): Int
 }

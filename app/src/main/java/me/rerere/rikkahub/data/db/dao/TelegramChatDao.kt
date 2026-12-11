@@ -18,8 +18,8 @@ interface TelegramChatDao {
     suspend fun upsert(row: TelegramChatEntity)
 
     @Query("DELETE FROM telegram_chats WHERE chatId = :chatId")
-    suspend fun deleteByChatId(chatId: Long)
+    suspend fun deleteByChatId(chatId: Long): Int
 
     @Query("UPDATE telegram_chats SET lastMessageAtMs = :ms WHERE chatId = :chatId")
-    suspend fun touch(chatId: Long, ms: Long)
+    suspend fun touch(chatId: Long, ms: Long): Int
 }

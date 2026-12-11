@@ -145,7 +145,7 @@ class VaultReferenceLocatorTest {
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
         override suspend fun upsert(host: SshHostEntity) = Unit
         override suspend fun delete(host: SshHostEntity) = Unit
-        override suspend fun deleteByName(name: String) = Unit
+        override suspend fun deleteByName(name: String): Int = 0
     }
 
     private fun sshHost(

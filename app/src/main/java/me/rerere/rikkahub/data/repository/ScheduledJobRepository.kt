@@ -11,7 +11,7 @@ class ScheduledJobRepository(private val dao: ScheduledJobDao) {
     suspend fun getEnabled(): List<ScheduledJobEntity> = dao.getEnabled()
     suspend fun upsert(job: ScheduledJobEntity) = dao.upsert(job)
     suspend fun update(job: ScheduledJobEntity) = dao.update(job)
-    suspend fun deleteById(id: String) = dao.deleteById(id)
+    suspend fun deleteById(id: String): Int = dao.deleteById(id)
     suspend fun listFiltered(tag: String?, mode: String?, enabled: Boolean?): List<ScheduledJobEntity> =
         dao.listFiltered(tag, mode, enabled)
 }

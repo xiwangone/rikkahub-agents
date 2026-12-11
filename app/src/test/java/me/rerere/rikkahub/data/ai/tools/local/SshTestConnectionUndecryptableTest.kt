@@ -119,9 +119,8 @@ class SshTestConnectionUndecryptableTest {
             store.remove(host.name)
         }
 
-        override suspend fun deleteByName(name: String) {
-            store.remove(name)
-        }
+        override suspend fun deleteByName(name: String): Int =
+            if (store.remove(name) != null) 1 else 0
 
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int {
             recordCalls += Triple(name, ok, address)
@@ -154,7 +153,7 @@ class SshTestConnectionUndecryptableTest {
         override suspend fun trimTo(keep: Int, protectedActions: List<String>) = Unit
         override suspend fun count(): Int = 0
         override suspend fun findRollupTarget(credentialName: String, caller: String, action: String, conversationId: String?, sinceMs: Long): VaultAuditLogEntity? = null
-        override suspend fun bumpCount(id: Long, nowMs: Long) = Unit
+        override suspend fun bumpCount(id: Long, nowMs: Long): Int = 0
         override suspend fun clearAll() = Unit
     }
 }

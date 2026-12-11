@@ -18,7 +18,7 @@ interface TranslationHistoryDao {
     suspend fun getById(id: Long): TranslationHistoryEntity?
 
     @Query("DELETE FROM translation_history WHERE id = :id")
-    suspend fun delete(id: Long)
+    suspend fun delete(id: Long): Int
 
     @Query("DELETE FROM translation_history WHERE id NOT IN (SELECT id FROM translation_history ORDER BY created_at DESC, id DESC LIMIT :limit)")
     suspend fun trimTo(limit: Int)

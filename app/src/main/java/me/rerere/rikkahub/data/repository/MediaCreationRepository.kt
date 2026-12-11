@@ -87,9 +87,9 @@ class MediaCreationRepository(
     suspend fun newSession(): MediaCreationSession =
         getOrCreateEmptySession(MediaCreationDraft(modelId = getLatestSession()?.draft?.modelId))
 
-    suspend fun renameSession(id: Uuid, title: String) = dao.renameSession(id.toString(), title)
+    suspend fun renameSession(id: Uuid, title: String): Int = dao.renameSession(id.toString(), title)
 
-    suspend fun saveDraft(id: Uuid, draft: MediaCreationDraft) =
+    suspend fun saveDraft(id: Uuid, draft: MediaCreationDraft): Int =
         dao.updateDraft(id.toString(), json.encodeToString(draft))
 
     suspend fun updateSession(id: Uuid, transform: (MediaCreationSession) -> MediaCreationSession) {

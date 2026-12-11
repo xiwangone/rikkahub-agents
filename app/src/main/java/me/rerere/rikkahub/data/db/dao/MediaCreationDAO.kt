@@ -52,13 +52,13 @@ interface MediaCreationDAO {
     suspend fun updateSession(session: MediaCreationSessionEntity)
 
     @Query("UPDATE media_creation_session SET title = :title WHERE id = :id")
-    suspend fun renameSession(id: String, title: String)
+    suspend fun renameSession(id: String, title: String): Int
 
     @Query("UPDATE media_creation_session SET draft = :draft WHERE id = :id")
-    suspend fun updateDraft(id: String, draft: String)
+    suspend fun updateDraft(id: String, draft: String): Int
 
     @Query("DELETE FROM media_creation_session WHERE id = :id")
-    suspend fun deleteSession(id: String)
+    suspend fun deleteSession(id: String): Int
 
     /**
      * 会话的时间线：每一项取它选中的记录，最新的一项排在最前。同一项里的版本按创建顺序编号。
@@ -106,10 +106,10 @@ interface MediaCreationDAO {
     suspend fun insertNode(node: MediaCreationNodeEntity)
 
     @Query("UPDATE media_creation_node SET selected_record_id = :recordId WHERE id = :id")
-    suspend fun selectRecord(id: String, recordId: String)
+    suspend fun selectRecord(id: String, recordId: String): Int
 
     @Query("DELETE FROM media_creation_node WHERE id = :id")
-    suspend fun deleteNode(id: String)
+    suspend fun deleteNode(id: String): Int
 
     @Query(
         """
@@ -147,5 +147,5 @@ interface MediaCreationDAO {
     suspend fun updateRecord(record: MediaCreationRecordEntity)
 
     @Query("DELETE FROM media_creation_record WHERE id = :id")
-    suspend fun deleteRecord(id: String)
+    suspend fun deleteRecord(id: String): Int
 }

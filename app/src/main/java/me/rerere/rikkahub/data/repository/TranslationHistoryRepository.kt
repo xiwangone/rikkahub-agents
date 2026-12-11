@@ -38,5 +38,5 @@ class TranslationHistoryRepository(
 
     suspend fun get(id: Long): TranslationHistoryEntity? = dao.getById(id)
 
-    suspend fun delete(id: Long) = dao.delete(id)
+    suspend fun delete(id: Long): Int = dao.delete(id)
 }
