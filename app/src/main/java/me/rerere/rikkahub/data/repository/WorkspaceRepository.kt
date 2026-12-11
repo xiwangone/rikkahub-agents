@@ -1107,13 +1107,16 @@ class WorkspaceRepository(
      *
      * 工作区的 `ssh_config` 存的是 `$$条目名` 文本；凭证改名不同步这里，引用会静默悬空，
      * 直到连接时才报「凭据不可用」。返回改动的条目数。
+     *
+     * 先算好全量再一次提交：逐工作区 upsert 时中途失败会留部分已改、部分未改的
+     * 混杂态；一次提交则要么全写、要么由 upsertAll 的事务整批回滚。连接池的
+     * 关闭是改写后的清理动作（让旧凭据的连接不再复用），不参与事务，批量写完后统一做。
      */
     suspend fun renameCredentialReferences(oldName: String, newName: String): Int {
         if (oldName.isBlank() || newName.isBlank() || oldName == newName) return 0
-        var changed = 0
-        dao.getAll().forEach { workspace ->
-            if (!workspace.isSsh()) return@forEach
-            val settings = workspace.sshSettings() ?: return@forEach
+        val renamed = dao.getAll().mapNotNull { workspace ->
+            if (!workspace.isSsh()) return@mapNotNull null
+            val settings = workspace.sshSettings() ?: return@mapNotNull null
             fun swap(ref: String?): String? {
                 val text = ref?.trim().orEmpty()
                 if (text.isEmpty()) return ref
@@ -1126,12 +1129,13 @@ class WorkspaceRepository(
                 privateKeyRef = swap(settings.privateKeyRef),
                 passphraseRef = swap(settings.passphraseRef),
             )
-            if (updated == settings) return@forEach
-            dao.upsert(workspace.copy(sshConfig = JsonInstant.encodeToString(updated)))
-            sshPool.close(workspace.id)
-            changed++
+            if (updated == settings) null
+            else workspace.copy(sshConfig = JsonInstant.encodeToString(updated))
         }
-        return changed
+        if (renamed.isEmpty()) return 0
+        dao.upsertAll(renamed)
+        renamed.forEach { sshPool.close(it.id) }
+        return renamed.size
     }
 
     suspend fun delete(id: String): Boolean {

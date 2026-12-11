@@ -4700,6 +4700,8 @@
   <string name="setting_provider_page_fetch_models">モデル一覧を取得</string>
   <string name="setting_ssh_host_addr_required">ホストアドレスは必須です</string>
   <string name="setting_ssh_host_delete_title">SSHホストを削除しますか？</string>
+  <string name="setting_ssh_host_not_found">ホスト %1$s が見つかりません</string>
+  <string name="setting_ssh_host_delete_failed">削除に失敗しました：%1$s</string>
   <string name="setting_ssh_host_deleted">ホスト %1$s を削除しました</string>
   <string name="setting_ssh_host_deleted_with_refs_cleaned">ホスト %1$s を削除しました。%2$d 台のホストからの参照を消去しました</string>
   <string name="setting_ssh_host_name_required">名前は必須です</string>

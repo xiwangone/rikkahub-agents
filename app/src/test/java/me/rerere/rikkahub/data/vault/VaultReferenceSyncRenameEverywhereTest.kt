@@ -298,4 +298,93 @@ class VaultReferenceSyncRenameEverywhereTest {
         }.getOrThrow()
         assertTrue(synced > 0)
     }
+
+    /**
+     * 内存 DAO：记录 upsertAll 调用次数；upsertAll 用快照模拟 Room 事务语义
+     * （中途失败回滚到调用前状态），验证仓储层只发一次批量调用——真实事务由
+     * Room 的 @Transaction 保证，单测只钉“一次全量提交”的调用形状。
+     */
+    private class RecordingSshHostDao(initial: List<SshHostEntity>) : SshHostDao {
+        private val store = initial.associateBy { it.name }.toMutableMap()
+        var upsertAllCalls = 0
+        var failOnUpsertName: String? = null
+        override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
+        override suspend fun getByName(name: String): SshHostEntity? = store[name]
+        override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
+        override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? =
+            store.values.firstOrNull { it.host == host && it.port == port }
+        override suspend fun upsert(host: SshHostEntity) {
+            if (host.name == failOnUpsertName) error("synthetic upsert failure for ${host.name}")
+            store[host.name] = host
+        }
+        override suspend fun upsertAll(hosts: List<SshHostEntity>) {
+            upsertAllCalls++
+            val snapshot = store.toMap()
+            try {
+                super<SshHostDao>.upsertAll(hosts)
+            } catch (e: Throwable) {
+                store.clear()
+                store.putAll(snapshot)
+                throw e
+            }
+        }
+        override suspend fun delete(host: SshHostEntity) {
+            store.remove(host.name)
+        }
+        override suspend fun deleteByName(name: String) {
+            store.remove(name)
+        }
+        override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
+    }
+
+    private fun sshHost(name: String, password: String? = null, vaultCredentialRef: String? = null) =
+        SshHostEntity(
+            name = name,
+            host = "10.0.0.${name.filter { it.isDigit() }}",
+            user = "tester",
+            createdAtMs = 0L,
+            password = password,
+            vaultCredentialRef = vaultCredentialRef,
+        )
+
+    @Test
+    fun `ssh host rename is committed in a single upsertAll batch`() {
+        val dao = RecordingSshHostDao(emptyList())
+        val repo = SshHostRepository(dao)
+        runBlocking {
+            repo.upsert(sshHost("h1", password = "\$\$OLD_NAME"))
+            repo.upsert(sshHost("h2", vaultCredentialRef = "OLD_NAME"))
+            repo.upsert(sshHost("h3", password = "plain"))
+        }
+        val synced = perform {
+            VaultReferenceSync.renameEverywhere(store, repo, telegramBotPreferences, "OLD_NAME", "NEW_NAME")
+        }.getOrThrow()
+        assertEquals(2, synced)
+        assertEquals(1, dao.upsertAllCalls)
+        assertEquals("\$\$NEW_NAME", runBlocking { repo.getByName("h1") }?.password)
+        assertEquals("NEW_NAME", runBlocking { repo.getByName("h2") }?.vaultCredentialRef)
+        assertEquals("plain", runBlocking { repo.getByName("h3") }?.password)
+    }
+
+    @Test
+    fun `ssh host rename failure leaves every host unchanged`() {
+        val dao = RecordingSshHostDao(emptyList())
+        val repo = SshHostRepository(dao)
+        runBlocking {
+            repo.upsert(sshHost("h1", password = "\$\$OLD_NAME"))
+            repo.upsert(sshHost("h2", password = "\$\$OLD_NAME"))
+        }
+        dao.failOnUpsertName = "h2"
+        val result = perform {
+            runCatching {
+                VaultReferenceSync.renameEverywhere(store, repo, telegramBotPreferences, "OLD_NAME", "NEW_NAME")
+            }
+        }.getOrThrow()
+        val error = result.exceptionOrNull() ?: fail("expected renameEverywhere to throw when the ssh batch fails")
+        assertTrue(error is IllegalStateException)
+        assertEquals(1, dao.upsertAllCalls)
+        // 批量提交失败：两台主机都还是旧引用（逐台 upsert 的旧实现会在此处留 h1 已改、h2 未改）。
+        assertEquals("\$\$OLD_NAME", runBlocking { repo.getByName("h1") }?.password)
+        assertEquals("\$\$OLD_NAME", runBlocking { repo.getByName("h2") }?.password)
+    }
 }

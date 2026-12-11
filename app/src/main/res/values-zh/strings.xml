@@ -2916,6 +2916,8 @@
   <string name="setting_ssh_hosts_title">SSH 主机</string>
   <string name="setting_ssh_host_delete">删除</string>
   <string name="setting_ssh_host_delete_title">删除 SSH 主机？</string>
+  <string name="setting_ssh_host_not_found">未找到主机 %1$s</string>
+  <string name="setting_ssh_host_delete_failed">删除失败：%1$s</string>
   <string name="setting_ssh_host_deleted">已删除主机 %1$s</string>
   <string name="setting_ssh_host_deleted_with_refs_cleaned">已删除主机 %1$s，并清理了 %2$d 台主机对它的引用</string>
   <string name="setting_ssh_hosts_load_failed">加载 SSH 主机失败：%1$s</string>

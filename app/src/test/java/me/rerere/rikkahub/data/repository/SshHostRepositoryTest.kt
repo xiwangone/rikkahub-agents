@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -183,6 +184,93 @@ class SshHostRepositoryTest {
     }
 
     @Test
+    fun `upsert with previousName rewrites jumpHost and fallback references to the new name`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        repo.upsert(SshHostEntity(name = "jumper", host = "10.0.0.2", user = "tester", createdAtMs = 2L, jumpHost = "old"))
+        repo.upsert(SshHostEntity(name = "fb", host = "10.0.0.3", user = "tester", createdAtMs = 3L, fallbackHostsJson = """["old","other"]"""))
+        repo.upsert(SshHostEntity(name = "other", host = "10.0.0.4", user = "tester", createdAtMs = 4L))
+        repo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        assertNull(repo.getByName("old"))
+        assertEquals("10.0.0.1", repo.getByName("new")?.host)
+        // 改名改写引用，不是清掉（与删除语义不同）。
+        assertEquals("new", repo.getByName("jumper")?.jumpHost)
+        assertEquals("""["new","other"]""", repo.getByName("fb")?.fallbackHostsJson)
+        // 未引用旧名的行原样不动。
+        assertNull(repo.getByName("other")?.jumpHost)
+        assertNull(repo.getByName("other")?.fallbackHostsJson)
+    }
+
+    @Test
+    fun `upsert with previousName drops the old name when the new name is already a fallback entry`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        // "new" 只是名单里的名字（尚未建主机），不是已存在的主机行，不触发撞名拒绝。
+        repo.upsert(SshHostEntity(name = "fb", host = "10.0.0.3", user = "tester", createdAtMs = 3L, fallbackHostsJson = """["old","new"]"""))
+        repo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        // 旧名换成新名后与已有的新名重复，只留一个。
+        assertEquals("""["new"]""", repo.getByName("fb")?.fallbackHostsJson)
+    }
+
+    @Test
+    fun `upsert with previousName rewrites the renamed host's own references`() = runBlocking {
+        repo.upsert(
+            SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L, jumpHost = "old", fallbackHostsJson = """["old"]"""),
+        )
+        repo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L, jumpHost = "old", fallbackHostsJson = """["old"]"""),
+            previousName = "old",
+        )
+        // 自指的引用同样跟随新名；fallback 只剩自己时改写后仍保留（不是删除场景）。
+        assertEquals("new", repo.getByName("new")?.jumpHost)
+        assertEquals("""["new"]""", repo.getByName("new")?.fallbackHostsJson)
+    }
+
+    @Test
+    fun `upsert with previousName leaves malformed fallback JSON untouched`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        dao.upsert(SshHostEntity(name = "messy", host = "10.0.0.2", user = "tester", createdAtMs = 2L, fallbackHostsJson = "[\"old\""))
+        repo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        assertEquals("[\"old\"", repo.getByName("messy")?.fallbackHostsJson)
+    }
+
+    @Test
+    fun `upsert with previousName issues a single renameHost batch call`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        repo.upsert(SshHostEntity(name = "jumper", host = "10.0.0.2", user = "tester", createdAtMs = 2L, jumpHost = "old"))
+        dao.renameHostCalls = 0
+        repo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        assertEquals(1, dao.renameHostCalls)
+        assertEquals("new", repo.getByName("jumper")?.jumpHost)
+    }
+
+    @Test
+    fun `upsertAll writes every host in one batch call`() = runBlocking {
+        val hosts = listOf(
+            SshHostEntity(name = "h1", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            SshHostEntity(name = "h2", host = "10.0.0.2", user = "tester", createdAtMs = 2L),
+        )
+        dao.upsertAllCalls = 0
+        repo.upsertAll(hosts)
+        assertEquals(1, dao.upsertAllCalls)
+        assertEquals("10.0.0.1", repo.getByName("h1")?.host)
+        assertEquals("10.0.0.2", repo.getByName("h2")?.host)
+        // 空批量不发调用。
+        repo.upsertAll(emptyList())
+        assertEquals(1, dao.upsertAllCalls)
+    }
+
+    @Test
     fun `upsert with previousName refuses to clobber another host`() = runBlocking {
         repo.upsert(SshHostEntity(name = "a", host = "10.0.0.1", user = "tester", createdAtMs = 1000L))
         repo.upsert(SshHostEntity(name = "b", host = "10.0.0.2", user = "tester", createdAtMs = 1000L))
@@ -206,8 +294,9 @@ class SshHostRepositoryTest {
         repo.upsert(SshHostEntity(name = "a", host = "10.0.1.2", user = "tester", createdAtMs = 2L, jumpHost = "b"))
         repo.upsert(SshHostEntity(name = "c", host = "10.0.1.3", user = "tester", createdAtMs = 3L, fallbackHostsJson = """["b","d"]"""))
         repo.upsert(SshHostEntity(name = "d", host = "10.0.1.4", user = "tester", createdAtMs = 4L))
-        val cleaned = repo.deleteByName("b")
-        assertEquals(listOf("a", "c"), cleaned)
+        val result = repo.deleteByName("b")
+        assertTrue(result.deleted)
+        assertEquals(listOf("a", "c"), result.cleanedReferences)
         assertNull(repo.getByName("b"))
         assertNull(repo.getByName("a")?.jumpHost)
         assertEquals("""["d"]""", repo.getByName("c")?.fallbackHostsJson)
@@ -220,21 +309,27 @@ class SshHostRepositoryTest {
     fun `deleteByName nulls the fallback list when its last entry is removed`() = runBlocking {
         repo.upsert(SshHostEntity(name = "last", host = "10.0.5.1", user = "tester", createdAtMs = 1L))
         repo.upsert(SshHostEntity(name = "only", host = "10.0.5.2", user = "tester", createdAtMs = 2L, fallbackHostsJson = """["last"]"""))
-        assertEquals(listOf("only"), repo.deleteByName("last"))
+        val result = repo.deleteByName("last")
+        assertTrue(result.deleted)
+        assertEquals(listOf("only"), result.cleanedReferences)
         assertNull(repo.getByName("only")?.fallbackHostsJson)
     }
 
     @Test
-    fun `deleteByName returns empty list when nothing references the deleted host`() = runBlocking {
+    fun `deleteByName on an existing host with no references reports deleted true and no cleaned hosts`() = runBlocking {
         repo.upsert(SshHostEntity(name = "solo", host = "10.0.2.1", user = "tester", createdAtMs = 1L))
-        assertEquals(emptyList<String>(), repo.deleteByName("solo"))
+        val result = repo.deleteByName("solo")
+        assertTrue(result.deleted)
+        assertEquals(emptyList<String>(), result.cleanedReferences)
         assertNull(repo.getByName("solo"))
     }
 
     @Test
-    fun `deleteByName on a missing name returns empty list and changes nothing`() = runBlocking {
+    fun `deleteByName on a missing name reports deleted false and changes nothing`() = runBlocking {
         repo.upsert(SshHostEntity(name = "kept", host = "10.0.6.1", user = "tester", createdAtMs = 1L, jumpHost = "ghost"))
-        assertEquals(emptyList<String>(), repo.deleteByName("ghost"))
+        val result = repo.deleteByName("ghost")
+        assertFalse(result.deleted)
+        assertEquals(emptyList<String>(), result.cleanedReferences)
         // 指向不存在名字的旧引用不是本次删除造成的，不顺手改写。
         assertEquals("ghost", repo.getByName("kept")?.jumpHost)
     }
@@ -243,8 +338,9 @@ class SshHostRepositoryTest {
     fun `deleteByName leaves malformed fallback JSON untouched`() = runBlocking {
         repo.upsert(SshHostEntity(name = "gone", host = "10.0.3.1", user = "tester", createdAtMs = 1L))
         dao.upsert(SshHostEntity(name = "messy", host = "10.0.3.2", user = "tester", createdAtMs = 2L, fallbackHostsJson = "[\"gone\""))
-        val cleaned = repo.deleteByName("gone")
-        assertEquals(emptyList<String>(), cleaned)
+        val result = repo.deleteByName("gone")
+        assertTrue(result.deleted)
+        assertEquals(emptyList<String>(), result.cleanedReferences)
         assertEquals("[\"gone\"", repo.getByName("messy")?.fallbackHostsJson)
     }
 
@@ -256,11 +352,30 @@ class SshHostRepositoryTest {
         assertTrue(storedBefore.startsWith("enc:v1:"))
         // 模拟 Keystore 密钥丢失：被清理主机的口令已解不开。
         SyntheticSettingsKeyStore.key = newKey()
-        val cleaned = repo.deleteByName("target")
-        assertEquals(listOf("refs"), cleaned)
+        val result = repo.deleteByName("target")
+        assertTrue(result.deleted)
+        assertEquals(listOf("refs"), result.cleanedReferences)
         // 盘上密文原样未动（没有把密文当明文再加密一遍，也没有丢掉）。
         assertEquals(storedBefore, dao.getByName("refs")?.password)
         assertNull(dao.getByName("refs")?.jumpHost)
+    }
+
+    @Test
+    fun `deleteByName failure propagates to the caller`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "doomed", host = "10.0.7.1", user = "tester", createdAtMs = 1L))
+        // 只让删除抛错、其余调用原样透传的替身（基类替身不动，避免与其他批次改动撞上）。
+        class ThrowingDeleteDao(delegate: SshHostDao) : SshHostDao by delegate {
+            override suspend fun deleteByName(name: String): Unit = error("delete failed for test")
+        }
+        val failingRepo = SshHostRepository(ThrowingDeleteDao(dao))
+        try {
+            failingRepo.deleteByName("doomed")
+            fail("expected deleteByName to throw")
+        } catch (_: IllegalStateException) {
+            // 仓储层不吞删除失败：列表页的 runCatching 才能报“删除失败”，而不是误报已删。
+        }
+        // 删除本身没提交，行还在。
+        assertNotNull(repo.getByName("doomed"))
     }
 
     private class FakeSshHostDao : SshHostDao {
@@ -283,6 +398,18 @@ class SshHostRepositoryTest {
             val existing = store[name] ?: return 0
             store[name] = existing.copy(lastConnectedAtMs = atMs, lastConnectedAddress = address, lastConnectionOk = ok)
             return 1
+        }
+
+        // 批量调用计数（改名原子性测试用）：仓储层改名/批量写回必须只发一次批量调用。
+        var renameHostCalls = 0
+        var upsertAllCalls = 0
+        override suspend fun upsertAll(hosts: List<SshHostEntity>) {
+            upsertAllCalls++
+            super<SshHostDao>.upsertAll(hosts)
+        }
+        override suspend fun renameHost(newHost: SshHostEntity, oldName: String, rewrittenHosts: List<SshHostEntity>) {
+            renameHostCalls++
+            super<SshHostDao>.renameHost(newHost, oldName, rewrittenHosts)
         }
     }
 }

@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 
 @Dao
@@ -39,6 +40,29 @@ interface SshHostDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(host: SshHostEntity)
+
+    /**
+     * 批量写回：调用方先算好全量再一次提交。改名同步（凭证引用改名、主机改名）逐台
+     * upsert 时中途失败会留新旧混杂的中间态；一次提交则要么全写、要么整批回滚。
+     * Room 会把带方法体的 @Transaction 方法包进事务；内存假 DAO 继承默认实现
+     * （逐条调 upsert），生产行为由 Room 保证。
+     */
+    @Transaction
+    suspend fun upsertAll(hosts: List<SshHostEntity>) {
+        hosts.forEach { upsert(it) }
+    }
+
+    /**
+     * 主机改名的一次性写集：新行落盘 + 旧行删除 + 其余主机引用改写，同一事务提交。
+     * 拆成三次 DAO 调用时，删旧行失败会留新旧两行（改名留旧行），引用改写失败会留
+     * 悬空引用；一次提交则三者同进同退。
+     */
+    @Transaction
+    suspend fun renameHost(newHost: SshHostEntity, oldName: String, rewrittenHosts: List<SshHostEntity>) {
+        upsert(newHost)
+        deleteByName(oldName)
+        rewrittenHosts.forEach { upsert(it) }
+    }
 
     @Delete
     suspend fun delete(host: SshHostEntity)

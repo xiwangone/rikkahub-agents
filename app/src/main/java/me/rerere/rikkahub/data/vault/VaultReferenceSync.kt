@@ -404,12 +404,18 @@ object VaultReferenceSync {
         }
 
         // 6) 已保存 SSH 主机：Vault 名称引用及四个支持 `$$name` 的认证字段。
-        sshHostRepository.getAll().forEach { host ->
+        // 先算好全量再一次提交：逐台 upsert 时中途失败会留部分已改、部分未改的
+        // 混杂态；一次提交则要么全写、要么由 upsertAll 的事务整批回滚。
+        // 注意：这里只保证 SSH 主机一侧是原子的——settings / Telegram / 工作区
+        // 是不同的存储，跨存储没有统一事务；中途失败时调用方按“部分同步”上报，
+        // 回滚（rollbackPartialRename）负责把已改的引用改回去。
+        val renamedHosts = sshHostRepository.getAll().mapNotNull { host ->
             val (renamedHost, changedFields) = renameSshHostReferences(host, oldName, newName)
-            if (changedFields > 0) {
-                sshHostRepository.upsert(renamedHost)
-                changed += changedFields
-            }
+            if (changedFields > 0) renamedHost to changedFields else null
+        }
+        if (renamedHosts.isNotEmpty()) {
+            sshHostRepository.upsertAll(renamedHosts.map { it.first })
+            changed += renamedHosts.sumOf { it.second }
         }
 
         // 7) SSH 工作区凭据引用（`workspaces.ssh_config` 里的 `$$NAME` 文本）

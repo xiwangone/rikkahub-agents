@@ -4705,6 +4705,8 @@
   <string name="setting_provider_page_fetch_models">取得模型清單</string>
   <string name="setting_ssh_host_addr_required">主機位址為必填項</string>
   <string name="setting_ssh_host_delete_title">刪除 SSH 主機？</string>
+  <string name="setting_ssh_host_not_found">未找到主機 %1$s</string>
+  <string name="setting_ssh_host_delete_failed">刪除失敗：%1$s</string>
   <string name="setting_ssh_host_deleted">已刪除主機 %1$s</string>
   <string name="setting_ssh_host_deleted_with_refs_cleaned">已刪除主機 %1$s，並清理了 %2$d 台主機對它的參照</string>
   <string name="setting_ssh_host_name_required">名稱為必填項</string>

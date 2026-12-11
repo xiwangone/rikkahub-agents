@@ -541,12 +541,12 @@ fun deleteSshHostTool(repo: SshHostRepository): Tool = Tool(
                 ).toString(),
             ))
         }
-        val cleaned = repo.deleteByName(name)
+        val result = repo.deleteByName(name)
         listOf(UIMessagePart.Text(buildJsonObject {
             put("success", true)
             put("name", name)
-            if (cleaned.isNotEmpty()) {
-                put("references_cleaned_from", buildJsonArray { cleaned.forEach { add(it) } })
+            if (result.cleanedReferences.isNotEmpty()) {
+                put("references_cleaned_from", buildJsonArray { result.cleanedReferences.forEach { add(it) } })
             }
         }.toString()))
     }

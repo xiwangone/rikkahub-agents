@@ -28,7 +28,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
-import android.database.sqlite.SQLiteException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -50,11 +49,7 @@ import me.rerere.rikkahub.data.vault.VaultReferenceSync
 import me.rerere.rikkahub.ui.components.setting.bringIntoViewOnFocus
 import me.rerere.rikkahub.ui.pages.setting.CredentialEditorDialog
 import me.rerere.rikkahub.ui.pages.setting.EditorMode
-import kotlinx.serialization.SerializationException
 import org.koin.compose.koinInject
-import java.io.IOException
-import java.security.GeneralSecurityException
-import java.security.ProviderException
 
 /** 引用前缀：与运行时解析层（provider 密钥解析）保持一致。 */
 private const val REF_PREFIX = "\$\$"
@@ -65,6 +60,10 @@ private const val TAG = "SecretRefField"
  * 改名同步中途失败时的回滚：renameEverywhere 不是原子的，settings 可能已经改成新名。
  * 先把引用改回旧名（新名 → 旧名），成功了才删新条目；改回失败就保留新条目，避免已改的引用悬空。
  * 返回是否删掉了新条目。
+ *
+ * 回滚本身绝不能再抛（除取消外）：调用方在无 handler 的 scope.launch 里调它，
+ * 逃出去的异常会变成未捕获异常。改名同步涉及 DataStore / Room / Keystore / Koin
+ * 多路，逐个枚举已知异常一定会漏——除取消外一律兜住，记日志、保留新条目。
  */
 internal suspend fun rollbackPartialRename(
     revertReferences: suspend () -> Unit,
@@ -74,29 +73,10 @@ internal suspend fun rollbackPartialRename(
         revertReferences()
     } catch (e: CancellationException) {
         throw e
-    } catch (e: IOException) {
-        // DataStore 读写失败：引用可能已部分改名，保留新条目避免悬空。
-        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
-        return false
-    } catch (e: SQLiteException) {
-        // Room 读写失败：同上。
-        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
-        return false
-    } catch (e: IllegalStateException) {
-        // DataStore/Room 未就绪或已关闭：同上。
-        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
-        return false
-    } catch (e: GeneralSecurityException) {
-        // Keystore 失败（锁住/损坏）：同上，保留新条目避免悬空。
-        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
-        return false
-    } catch (e: ProviderException) {
-        // Keystore 提供方失败：同上。
-        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
-        return false
-    } catch (e: SerializationException) {
-        // DataStore 载荷损坏：同上。
-        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", e)
+    } catch (expected: Exception) {
+        // 变量名 expected 是 TooGenericExceptionCaught 的放行口径：回滚失败是已预期的
+        // 失败模式（记日志、保留新条目），不是误捕；堆栈要留着，排障时才知道哪一路改名失败。
+        AppLog.w(TAG, "rollbackPartialRename: revert references failed, keeping new entry", expected)
         return false
     }
     return runCatching { deleteNewEntry() }.isSuccess

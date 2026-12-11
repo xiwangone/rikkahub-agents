@@ -100,6 +100,8 @@ fun SettingSshHostsPage() {
     val saveFailedFormat = stringResource(R.string.ssh_hosts_save_failed)
     val hostDeletedFormat = stringResource(R.string.setting_ssh_host_deleted)
     val hostDeletedWithRefsFormat = stringResource(R.string.setting_ssh_host_deleted_with_refs_cleaned)
+    val hostNotFoundFormat = stringResource(R.string.setting_ssh_host_not_found)
+    val deleteFailedFormat = stringResource(R.string.setting_ssh_host_delete_failed)
     val testOkFormat = stringResource(R.string.setting_ssh_host_test_ok)
     val testFailedFormat = stringResource(R.string.setting_ssh_host_test_failed)
     val lastConnectedFormat = stringResource(R.string.setting_ssh_host_last_connected)
@@ -514,14 +516,28 @@ fun SettingSshHostsPage() {
             deleteTarget = null
             if (target != null) {
                 scope.launch {
-                    val cleaned = sshHostRepository.deleteByName(target.name)
-                    reload()
-                    if (cleaned.isEmpty()) {
-                        toaster.show(hostDeletedFormat.format(target.name))
-                    } else {
-                        // 引用被清理掉的主机配置变了，必须让用户知道（否则下次拨号
-                        // 走了别的通道却不知道为什么）。
-                        toaster.show(hostDeletedWithRefsFormat.format(target.name, cleaned.size))
+                    // 与 onSave 同口径：删除失败（仓储抛错）不静默跳过，报“删除失败”；
+                    // 删一个不存在的名字报“未找到”，不再误报“已删除”。
+                    runCatching {
+                        sshHostRepository.deleteByName(target.name)
+                    }.onSuccess { result ->
+                        reload()
+                        if (!result.deleted) {
+                            toaster.show(hostNotFoundFormat.format(target.name))
+                        } else if (result.cleanedReferences.isEmpty()) {
+                            toaster.show(hostDeletedFormat.format(target.name))
+                        } else {
+                            // 引用被清理掉的主机配置变了，必须让用户知道（否则下次拨号
+                            // 走了别的通道却不知道为什么）。
+                            toaster.show(hostDeletedWithRefsFormat.format(target.name, result.cleanedReferences.size))
+                        }
+                    }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        AppLog.w(
+                            "SshHostsPage",
+                            "failed to delete SSH host: name=${target.name} err=${e.message}",
+                        )
+                        toaster.show(deleteFailedFormat.format(e.message ?: e.javaClass.simpleName))
                     }
                 }
             }

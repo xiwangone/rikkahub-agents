@@ -2909,6 +2909,8 @@
   <string name="setting_ssh_hosts_title">SSH hosts</string>
   <string name="setting_ssh_host_delete">Delete</string>
   <string name="setting_ssh_host_delete_title">Delete SSH host?</string>
+  <string name="setting_ssh_host_not_found">Host %1$s not found</string>
+  <string name="setting_ssh_host_delete_failed">Delete failed: %1$s</string>
   <string name="setting_ssh_host_deleted">Host %1$s deleted</string>
   <string name="setting_ssh_host_deleted_with_refs_cleaned">Host %1$s deleted; cleared references from %2$d host(s)</string>
   <string name="setting_ssh_hosts_load_failed">Failed to load SSH hosts: %1$s</string>

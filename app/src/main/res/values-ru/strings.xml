@@ -4704,6 +4704,8 @@
   <string name="setting_provider_page_fetch_models">Получить список моделей</string>
   <string name="setting_ssh_host_addr_required">Укажите адрес хоста</string>
   <string name="setting_ssh_host_delete_title">Удалить SSH-хост?</string>
+  <string name="setting_ssh_host_not_found">Хост %1$s не найден</string>
+  <string name="setting_ssh_host_delete_failed">Не удалось удалить: %1$s</string>
   <string name="setting_ssh_host_deleted">Хост %1$s удалён</string>
   <string name="setting_ssh_host_deleted_with_refs_cleaned">Хост %1$s удалён; ссылки на него удалены у %2$d хост(ов)</string>
   <string name="setting_ssh_host_name_required">Укажите имя</string>

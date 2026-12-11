@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 
@@ -17,6 +18,17 @@ interface WorkspaceDAO {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(workspace: WorkspaceEntity)
+
+    /**
+     * 批量写回：调用方先算好全量再一次提交。凭证引用改名逐工作区 upsert 时中途失败
+     * 会留新旧混杂的中间态；一次提交则要么全写、要么整批回滚。
+     * Room 会把带方法体的 @Transaction 方法包进事务；内存假 DAO 继承默认实现
+     * （逐条调 upsert），生产行为由 Room 保证。
+     */
+    @Transaction
+    suspend fun upsertAll(workspaces: List<WorkspaceEntity>) {
+        workspaces.forEach { upsert(it) }
+    }
 
     @Query("SELECT * FROM workspaces")
     suspend fun getAll(): List<WorkspaceEntity>

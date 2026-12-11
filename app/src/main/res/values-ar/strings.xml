@@ -4707,6 +4707,8 @@
   <string name="setting_provider_page_fetch_models">جلب قائمة النماذج</string>
   <string name="setting_ssh_host_addr_required">عنوان المضيف مطلوب</string>
   <string name="setting_ssh_host_delete_title">هل تريد حذف مضيف SSH؟</string>
+  <string name="setting_ssh_host_not_found">لم يتم العثور على المضيف %1$s</string>
+  <string name="setting_ssh_host_delete_failed">فشل الحذف: %1$s</string>
   <string name="setting_ssh_host_deleted">تم حذف المضيف %1$s</string>
   <string name="setting_ssh_host_deleted_with_refs_cleaned">تم حذف المضيف %1$s، وأُزيلت الإشارات إليه من %2$d مضيفًا</string>
   <string name="setting_ssh_host_name_required">الاسم مطلوب</string>
