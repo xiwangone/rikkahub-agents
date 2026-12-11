@@ -22,6 +22,7 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -48,7 +49,7 @@ import java.util.Date
 private const val WEB_JWT_ISSUER = "rikkahub-web"
 private const val WEB_JWT_AUDIENCE = "rikkahub-web-client"
 private const val WEB_JWT_SUBJECT = "web-access"
-private const val WEB_JWT_TTL_MILLIS = 30L * 24 * 60 * 60 * 1000
+internal const val WEB_JWT_TTL_MILLIS = 24L * 60 * 60 * 1000
 private const val WEB_ACCESS_TOKEN_QUERY_KEY = "access_token"
 private const val WEB_AUTH_PROVIDER_NAME = "auth-jwt"
 private const val WEB_AUTH_CHALLENGE_KEY = "rikkahub-web-api"
@@ -74,6 +75,8 @@ fun Application.configureWebApi(
     vaultRepository: me.rerere.rikkahub.data.vault.CredentialVaultRepository,
     vaultSessionManager: me.rerere.rikkahub.data.vault.VaultSessionManager,
 ) {
+    val authTokenRateLimiter = WebAuthTokenRateLimiter()
+
     // 网段白名单：webServerAllowedNetworks 非空时，仅放行匹配 CIDR 的来源 IP（默认空 = 不限制）
     // 用插件 + 异常终止（而非 intercept），避免 Ktor 3 pipeline 上下文写法差异
     install(
@@ -206,34 +209,7 @@ fun Application.configureWebApi(
 
     routing {
         route("/api") {
-            post("/auth/token") {
-                val settings = settingsStore.settingsFlow.value
-                if (!settings.webServerJwtEnabled) {
-                    throw BadRequestException("JWT auth is disabled")
-                }
-
-                // 支持 `$$凭证名` 引用；未命中不再降级为字面量——否则条目名即口令
-                val accessPassword =
-                    me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrNull(settings.webServerAccessPassword) ?: ""
-                if (accessPassword.isBlank()) {
-                    throw BadRequestException("Access password is not configured")
-                }
-
-                val request = call.receive<WebAuthTokenRequest>()
-                if (!secureEquals(request.password, accessPassword)) {
-                    throw UnauthorizedException("Invalid password")
-                }
-
-                val requestedScope = request.scope?.lowercase()?.takeIf { it == WEB_SCOPE_READ || it == WEB_SCOPE_FULL } ?: WEB_SCOPE_READ
-                val (token, expiresAt) = createWebJwt(accessPassword, requestedScope)
-                call.respond(
-                    HttpStatusCode.OK,
-                    WebAuthTokenResponse(
-                        token = token,
-                        expiresAt = expiresAt
-                    )
-                )
-            }
+            webAuthTokenRoute(settingsStore, authTokenRateLimiter)
 
             aiIconRoutes(context)
 
@@ -251,6 +227,50 @@ fun Application.configureWebApi(
                 assetsRoutes(context)
             }
         }
+    }
+}
+
+private fun Route.webAuthTokenRoute(
+    settingsStore: SettingsStore,
+    rateLimiter: WebAuthTokenRateLimiter,
+) {
+    post("/auth/token") {
+        val remoteHost = call.request.local.remoteHost
+        val retryAfterMillis = rateLimiter.tryAcquire(remoteHost)
+        if (retryAfterMillis > 0) {
+            call.response.headers.append(
+                HttpHeaders.RetryAfter,
+                ((retryAfterMillis + 999) / 1000).toString(),
+            )
+            call.respond(
+                HttpStatusCode.TooManyRequests,
+                ErrorResponse("Too many token requests", HttpStatusCode.TooManyRequests.value),
+            )
+            return@post
+        }
+
+        val settings = settingsStore.settingsFlow.value
+        if (!settings.webServerJwtEnabled) throw BadRequestException("JWT auth is disabled")
+
+        // Supports `$$credential-name` references; an unresolved reference is never a literal password.
+        val accessPassword =
+            me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrNull(settings.webServerAccessPassword) ?: ""
+        if (accessPassword.isBlank()) throw BadRequestException("Access password is not configured")
+
+        val request = call.receive<WebAuthTokenRequest>()
+        if (!secureEquals(request.password, accessPassword)) {
+            rateLimiter.recordFailure(remoteHost)
+            throw UnauthorizedException("Invalid password")
+        }
+        rateLimiter.recordSuccess(remoteHost)
+
+        val requestedScope =
+            request.scope?.lowercase()?.takeIf { it == WEB_SCOPE_READ || it == WEB_SCOPE_FULL } ?: WEB_SCOPE_READ
+        val (token, expiresAt) = createWebJwt(accessPassword, requestedScope)
+        call.respond(
+            HttpStatusCode.OK,
+            WebAuthTokenResponse(token = token, expiresAt = expiresAt),
+        )
     }
 }
 

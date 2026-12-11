@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
 import me.rerere.rikkahub.data.sync.MigrationPackage
 import me.rerere.rikkahub.data.sync.PendingDatabaseRestore
 import me.rerere.rikkahub.data.sync.PendingLogicalApply
+import me.rerere.rikkahub.data.sync.RestoreJsonReadBudget
 import me.rerere.rikkahub.data.sync.deleteTempOrLog
 import me.rerere.rikkahub.data.sync.BackupStats
 import me.rerere.rikkahub.data.sync.PreparedBackup
@@ -639,6 +640,7 @@ class WebDavSync(
         // 逻辑段（凭证/提供商/SSH/定时任务）先收集，恢复结束后暂存到启动期写回。
         // 不能在这里写库：新库要等下次启动才安装，现在写会被覆盖（迁移包凭证"消失"的根因）。
         val logicalEntries = mutableMapOf<String, String>()
+        val jsonBudget = RestoreJsonReadBudget()
 
         @Suppress("TooGenericExceptionCaught")
         try {
@@ -653,7 +655,7 @@ class WebDavSync(
                             // settings 恢复受 SETTINGS 控制；兼容旧包（老备份总是带 settings.json）。
                             // includeSettings 是**展开前**算好的，展开后 items 里已没有 FILES。
                             if (includeSettings) {
-                                val settingsJson = zipIn.readBytes().toString(Charsets.UTF_8)
+                                val settingsJson = jsonBudget.readSettings(zipIn)
                                 AppLog.i(TAG, "restoreFromBackupFile: Restoring settings")
                                 try {
                                     val migratedJson = SettingsJsonMigrator.migrate(settingsJson)
@@ -767,7 +769,7 @@ class WebDavSync(
                             val selectedNames = config.items.map { it.name }.toSet()
                             if (LogicalDomains.shouldRestoreEntry(normalizedName, selectedNames)) {
                                 logicalEntries[normalizedName] =
-                                    zipIn.readBytes().toString(Charsets.UTF_8)
+                                    jsonBudget.readMigrationEntry(zipIn, normalizedName)
                             } else {
                                 skipEntry(zipEntry, counts)
                             }

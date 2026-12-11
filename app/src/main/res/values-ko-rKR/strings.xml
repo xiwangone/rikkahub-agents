@@ -1084,6 +1084,9 @@
   <string name="setting_page_web_server_localhost_only_desc">localhost(127.0.0.1)에서만 수신, LAN 및 mDNS 접근 비활성화</string>
   <string name="web_server_listen_scope">수신 범위</string>
   <string name="web_server_listen_scope_desc">어떤 네트워크에서 휴대폰 웹 서비스에 접근할 수 있는지 결정합니다. 변경 후 서비스를 재시작하세요.</string>
+  <string name="setting_page_web_server_lan_warning_title">네트워크 액세스를 허용할까요?</string>
+  <string name="setting_page_web_server_lan_warning_message">이 웹 서버는 암호화되지 않은 HTTP를 사용합니다. 선택한 네트워크의 기기가 연결할 수 있으며, 트래픽을 관찰하는 사람이 전송 중인 비밀번호나 액세스 토큰을 읽을 수 있습니다. 인증이 꺼져 있으면 연결 가능한 기기가 비밀번호 없이 접근할 수 있습니다. \'모든 인터페이스\'를 선택하면 로컬 네트워크 밖에도 노출될 수 있습니다. 신뢰할 수 있는 네트워크에서만 계속하고, \'이 기기만\'을 선택하면 로컬 액세스로 제한할 수 있습니다.</string>
+  <string name="setting_page_web_server_lan_warning_confirm">네트워크 액세스 허용</string>
   <string name="net_scope_loopback">이 기기만(127.0.0.1)</string>
   <string name="net_scope_lan">LAN / 인트라넷</string>
   <string name="net_scope_any">모든 인터페이스</string>
@@ -4792,7 +4795,6 @@
   <string name="doctor_global_model_dangling">전역 기본 모델이 연결되어 있지 않음</string>
   <string name="doctor_model_unresolved">확인되지 않음</string>
   <string name="doctor_model_unconfigured">구성되지 않음</string>
- b/app/src/main/res/values-ko-rKR/strings.xml
   <string name="usage_pricing_title">사용자 지정 가격</string>
   <string name="usage_pricing_desc">모델 가격, 피크/오프피크 요금, 한도, 통화 및 포인트</string>
   <string name="usage_pricing_currency_title">통화 및 포인트</string>

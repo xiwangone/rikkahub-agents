@@ -73,12 +73,18 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.data.vault.CredentialType
 import androidx.compose.material3.TopAppBar
 
+private const val WEB_SERVER_SECURITY_PREFERENCES = "web_server_security"
+private const val LAN_ACCESS_WARNING_ACKNOWLEDGED = "lan_access_warning_acknowledged"
+
 /**
  * 清空密码是否需要先确认：只有“新值为空且身份验证当前开着”时才需要——
  * 此时保存会联动关掉身份验证，不能悄悄做。
  */
 internal fun passwordClearNeedsConfirm(newValue: String, jwtEnabled: Boolean): Boolean =
     newValue.isBlank() && jwtEnabled
+
+internal fun shouldConfirmListenScope(scope: String, acknowledged: Boolean): Boolean =
+    !acknowledged && (scope.equals("lan", ignoreCase = true) || scope.equals("any", ignoreCase = true))
 
 @Composable
 fun SettingWebServerPage() {
@@ -89,6 +95,19 @@ fun SettingWebServerPage() {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lanWarningPreferences = remember(context) {
+        context.getSharedPreferences(WEB_SERVER_SECURITY_PREFERENCES, android.content.Context.MODE_PRIVATE)
+    }
+    var lanRiskAcknowledged by remember(lanWarningPreferences, settings.webServerListenScope) {
+        val previouslySelectedNetworkScope =
+            settings.webServerListenScope.equals("lan", ignoreCase = true) ||
+                settings.webServerListenScope.equals("any", ignoreCase = true)
+        mutableStateOf(
+            lanWarningPreferences.getBoolean(LAN_ACCESS_WARNING_ACKNOWLEDGED, false) ||
+                previouslySelectedNetworkScope,
+        )
+    }
+    var pendingNetworkScope by remember { mutableStateOf<String?>(null) }
 
     @Suppress("DEPRECATION") // LocalClipboard requires a suspend-friendly callsite refactor
     val clipboardManager = LocalClipboardManager.current
@@ -119,6 +138,17 @@ fun SettingWebServerPage() {
     PermissionManager(permissionState = permissionState)
 
     var pendingStart by remember { mutableStateOf(false) }
+
+    fun persistListenScope(value: String) {
+        scope.launch {
+            settingsStore.update {
+                it.copy(
+                    webServerListenScope = value,
+                    webServerLocalhostOnly = value == "loopback",
+                )
+            }
+        }
+    }
 
     fun startWebServer() {
         val intent =
@@ -286,19 +316,16 @@ fun SettingWebServerPage() {
                                     "any" to stringResource(R.string.net_scope_any),
                                 ).forEach { (value, label) ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        RadioButton(
-                                            modifier = Modifier.testTag("web_server_scope_$value"),
-                                            selected = currentScope == value,
-                                            onClick = {
-                                                scope.launch {
-                                                    settingsStore.update {
-                                                        it.copy(
-                                                            webServerListenScope = value,
-                                                            webServerLocalhostOnly = value == "loopback",
-                                                        )
+                                            RadioButton(
+                                                modifier = Modifier.testTag("web_server_scope_$value"),
+                                                selected = currentScope == value,
+                                                onClick = {
+                                                    if (shouldConfirmListenScope(value, lanRiskAcknowledged)) {
+                                                        pendingNetworkScope = value
+                                                    } else {
+                                                        persistListenScope(value)
                                                     }
-                                                }
-                                            },
+                                                },
                                             enabled = !serverState.isRunning,
                                         )
                                         Text(label, style = MaterialTheme.typography.bodySmall)
@@ -452,5 +479,24 @@ fun SettingWebServerPage() {
         },
     ) {
         Text(stringResource(R.string.setting_page_web_server_clear_password_message))
+    }
+
+    RikkaConfirmDialog(
+        show = pendingNetworkScope != null,
+        title = stringResource(R.string.setting_page_web_server_lan_warning_title),
+        confirmText = stringResource(R.string.setting_page_web_server_lan_warning_confirm),
+        dismissText = stringResource(R.string.common_cancel),
+        onConfirm = {
+            val selectedScope = pendingNetworkScope
+            pendingNetworkScope = null
+            if (selectedScope != null) {
+                lanWarningPreferences.edit().putBoolean(LAN_ACCESS_WARNING_ACKNOWLEDGED, true).apply()
+                lanRiskAcknowledged = true
+                persistListenScope(selectedScope)
+            }
+        },
+        onDismiss = { pendingNetworkScope = null },
+    ) {
+        Text(stringResource(R.string.setting_page_web_server_lan_warning_message))
     }
 }

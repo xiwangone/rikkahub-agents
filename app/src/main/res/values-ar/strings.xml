@@ -1126,6 +1126,9 @@
   <string name="setting_page_web_server_localhost_only_desc">الاستماع فقط على localhost (127.0.0.1)، تعطيل الوصول عبر الشبكة المحلية وmDNS</string>
   <string name="web_server_listen_scope">نطاق الاستماع</string>
   <string name="web_server_listen_scope_desc">الشبكات التي يمكنها الوصول إلى خدمة الويب في الهاتف. أعد تشغيل الخدمة بعد التغيير.</string>
+  <string name="setting_page_web_server_lan_warning_title">السماح بالوصول عبر الشبكة؟</string>
+  <string name="setting_page_web_server_lan_warning_message">يستخدم خادم الويب هذا HTTP غير مشفّر. يمكن للأجهزة على الشبكة المحددة الاتصال، وقد يتمكن من يراقب حركة المرور من قراءة كلمات المرور أو رموز الوصول أثناء النقل. إذا كانت المصادقة متوقفة، يمكن للأجهزة التي تصل إلى الخادم استخدامه دون كلمة مرور. قد يؤدي اختيار «جميع الواجهات» إلى إتاحته خارج الشبكة المحلية. تابع فقط على شبكة موثوقة؛ اختر «هذا الجهاز فقط» لقصر الوصول على هذا الجهاز.</string>
+  <string name="setting_page_web_server_lan_warning_confirm">السماح بالوصول عبر الشبكة</string>
   <string name="net_scope_loopback">هذا الجهاز فقط (127.0.0.1)</string>
   <string name="net_scope_lan">الشبكة المحلية / الداخلية</string>
   <string name="net_scope_any">جميع الواجهات</string>
@@ -4799,7 +4802,6 @@
   <string name="workspace_terminal_reopen">إعادة الفتح</string>
   <string name="common_apply">تطبيق</string>
   <string name="common_move">نقل</string>
- b/app/src/main/res/values-ar/strings.xml
   <string name="usage_pricing_title">أسعار مخصصة</string>
   <string name="usage_pricing_desc">أسعار النماذج، أسعار الذروة وخارج الذروة، الحصص، العملة والنقاط</string>
   <string name="usage_pricing_currency_title">العملة والنقاط</string>

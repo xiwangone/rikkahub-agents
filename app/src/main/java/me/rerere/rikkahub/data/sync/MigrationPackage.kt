@@ -210,34 +210,67 @@ internal fun listZipEntryNames(zipFile: File): List<String> =
  * 优先走 [ZipFile] Central Directory 直接定位位于包尾的 `migration/` 条目，
  * 避免 [ZipInputStream] 顺序解压跳过前序 130MB+ 数据库与附件条目。
  */
-internal fun readTextEntry(zipFile: File, entryName: String): String? {
+internal fun readTextEntry(
+    zipFile: File,
+    entryName: String,
+    budget: RestoreJsonReadBudget = RestoreJsonReadBudget(),
+): String? {
     val normalizedTarget = entryName.trimStart('/')
-    return runCatching {
-        ZipFile(zipFile).use { zf ->
-            val entry =
-                zf.getEntry(normalizedTarget)
-                    ?: zf.getEntry("/$normalizedTarget")
-                    ?: zf.entries().asSequence().firstOrNull {
-                        !it.isDirectory && it.name.trimStart('/') == normalizedTarget
-                    }
-                    ?: return@use null
-            zf.getInputStream(entry).use { it.readBytes().decodeToString() }
-        }
-    }.getOrElse {
-        runCatching {
-            ZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
-                var entry = zipIn.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory && entry.name.trimStart('/') == normalizedTarget) {
-                        return@use zipIn.readBytes().decodeToString()
-                    }
-                    zipIn.closeEntry()
-                    entry = zipIn.nextEntry
-                }
-                null
-            }
-        }.getOrNull()
+    return try {
+        readTextEntryFromZipFile(zipFile, normalizedTarget, entryName, budget)
+    } catch (e: RestoreJsonReadException) {
+        throw e
+    } catch (_: Exception) {
+        readTextEntryFromZipStream(zipFile, normalizedTarget, entryName, budget)
     }
+}
+
+private fun readTextEntryFromZipFile(
+    zipFile: File,
+    normalizedTarget: String,
+    entryName: String,
+    budget: RestoreJsonReadBudget,
+): String? = ZipFile(zipFile).use { zf ->
+    val entry =
+        zf.getEntry(normalizedTarget)
+            ?: zf.getEntry("/$normalizedTarget")
+            ?: zf.entries().asSequence().firstOrNull {
+                !it.isDirectory && it.name.trimStart('/') == normalizedTarget
+            }
+            ?: return@use null
+    zf.getInputStream(entry).use { budget.readMigrationEntry(it, entryName) }
+}
+
+private fun readTextEntryFromZipStream(
+    zipFile: File,
+    normalizedTarget: String,
+    entryName: String,
+    budget: RestoreJsonReadBudget,
+): String? = try {
+    ZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
+        readMatchingTextEntry(zipIn, normalizedTarget, entryName, budget)
+    }
+} catch (e: RestoreJsonReadException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
+private fun readMatchingTextEntry(
+    zipIn: ZipInputStream,
+    normalizedTarget: String,
+    entryName: String,
+    budget: RestoreJsonReadBudget,
+): String? {
+    var entry = zipIn.nextEntry
+    while (entry != null) {
+        if (!entry.isDirectory && entry.name.trimStart('/') == normalizedTarget) {
+            return budget.readMigrationEntry(zipIn, entryName)
+        }
+        zipIn.closeEntry()
+        entry = zipIn.nextEntry
+    }
+    return null
 }
 
 /**

@@ -1302,6 +1302,9 @@
   <string name="setting_page_web_server_localhost_only_desc">仅监听 localhost (127.0.0.1)，禁用 LAN 和 mDNS 访问</string>
   <string name="web_server_listen_scope">监听范围</string>
   <string name="web_server_listen_scope_desc">手机 Web 服务对哪些网络可见；修改后需重启服务生效。</string>
+  <string name="setting_page_web_server_lan_warning_title">启用网络访问？</string>
+  <string name="setting_page_web_server_lan_warning_message">此 Web 服务使用未加密的 HTTP。所选网络中的设备可以连接，监听流量的人可能读取传输中的密码或访问令牌。若身份验证已关闭，可连接到服务的设备无需密码即可访问。选择“所有接口”还可能让服务暴露到局域网之外。仅在受信任的网络中继续；选择“仅本机”可限制为本设备访问。</string>
+  <string name="setting_page_web_server_lan_warning_confirm">启用网络访问</string>
   <string name="net_scope_loopback">仅本机（127.0.0.1）</string>
   <string name="net_scope_lan">局域网 / 内网</string>
   <string name="net_scope_any">所有接口</string>
@@ -4798,7 +4801,6 @@
   <string name="doctor_global_model_dangling">全局默认模型悬空</string>
   <string name="doctor_model_unresolved">未解析</string>
   <string name="doctor_model_unconfigured">未配置</string>
- b/app/src/main/res/values-zh/strings.xml
   <string name="usage_pricing_title">自定义价格</string>
   <string name="usage_pricing_desc">模型价格、峰谷价、额度、货币与积分</string>
   <string name="usage_pricing_currency_title">货币与积分</string>

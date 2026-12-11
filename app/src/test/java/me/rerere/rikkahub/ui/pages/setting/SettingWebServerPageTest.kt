@@ -17,6 +17,20 @@ class SettingWebServerPageTest {
     }
 
     @Test
+    fun `network scopes require confirmation until acknowledged`() {
+        assertTrue(shouldConfirmListenScope("lan", acknowledged = false))
+        assertTrue(shouldConfirmListenScope("any", acknowledged = false))
+        assertFalse(shouldConfirmListenScope("loopback", acknowledged = false))
+        assertFalse(shouldConfirmListenScope("lan", acknowledged = true))
+    }
+
+    @Test
+    fun `network scope confirmation is case insensitive`() {
+        assertTrue(shouldConfirmListenScope("LAN", acknowledged = false))
+        assertTrue(shouldConfirmListenScope("Any", acknowledged = false))
+    }
+
+    @Test
     fun `clearing password while jwt off needs no confirm`() {
         assertFalse(passwordClearNeedsConfirm("", jwtEnabled = false))
     }

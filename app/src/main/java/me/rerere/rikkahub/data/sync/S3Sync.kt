@@ -405,6 +405,7 @@ class S3Sync(
         fun stage(): File = databaseStage ?: PendingDatabaseRestore.createStage(context).also { databaseStage = it }
         // 逻辑段（明文，整包口令加密）只暂存，等新库安装、Room 打开后写回。
         val logicalEntries = mutableMapOf<String, String>()
+        val jsonBudget = RestoreJsonReadBudget()
 
         @Suppress("TooGenericExceptionCaught")
         try {
@@ -418,7 +419,7 @@ class S3Sync(
                             "settings.json" -> {
                                 // includeSettings 是**展开前**算好的；展开后 items 里已没有 FILES。
                                 if (includeSettings) {
-                                    val settingsJson = zipIn.readBytes().toString(Charsets.UTF_8)
+                                    val settingsJson = jsonBudget.readSettings(zipIn)
                                     AppLog.i(TAG, "restoreFromBackupFile: Restoring settings")
                                     try {
                                         val migratedJson = SettingsJsonMigrator.migrate(settingsJson)
@@ -451,7 +452,7 @@ class S3Sync(
                                 val selectedNames = config.items.map { it.name }.toSet()
                                 if (LogicalDomains.shouldRestoreEntry(normalizedName, selectedNames)) {
                                     logicalEntries[normalizedName] =
-                                        zipIn.readBytes().toString(Charsets.UTF_8)
+                                        jsonBudget.readMigrationEntry(zipIn, normalizedName)
                                 } else {
                                     skipEntry(zipEntry, counts)
                                 }

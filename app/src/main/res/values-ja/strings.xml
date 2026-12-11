@@ -1084,6 +1084,9 @@
   <string name="setting_page_web_server_localhost_only_desc">localhost (127.0.0.1) のみでリッスンし、LANおよびmDNSアクセスを無効化</string>
   <string name="web_server_listen_scope">リッスン範囲</string>
   <string name="web_server_listen_scope_desc">どのネットワークからスマホの Web サービスへ到達できるか。変更後はサービスを再起動してください。</string>
+  <string name="setting_page_web_server_lan_warning_title">ネットワークアクセスを有効にしますか？</string>
+  <string name="setting_page_web_server_lan_warning_message">この Web サーバーは暗号化されていない HTTP を使用します。選択したネットワーク上の端末が接続でき、通信を監視する人はパスワードやアクセストークンを読み取る可能性があります。認証がオフの場合、到達可能な端末はパスワードなしでアクセスできます。「すべてのインターフェース」を選ぶと、ローカルネットワーク外にも公開される可能性があります。信頼できるネットワークでのみ続行し、「この端末のみ」を選ぶとローカルに限定できます。</string>
+  <string name="setting_page_web_server_lan_warning_confirm">ネットワークアクセスを有効にする</string>
   <string name="net_scope_loopback">この端末のみ（127.0.0.1）</string>
   <string name="net_scope_lan">LAN / イントラネット</string>
   <string name="net_scope_any">すべてのインターフェース</string>
@@ -4792,7 +4795,6 @@
   <string name="doctor_global_model_dangling">グローバルデフォルトモデルが未解決です</string>
   <string name="doctor_model_unresolved">未解決</string>
   <string name="doctor_model_unconfigured">未設定</string>
- b/app/src/main/res/values-ja/strings.xml
   <string name="usage_pricing_title">カスタム価格</string>
   <string name="usage_pricing_desc">モデル価格、ピーク・オフピーク料金、枠、通貨とポイント</string>
   <string name="usage_pricing_currency_title">通貨とポイント</string>

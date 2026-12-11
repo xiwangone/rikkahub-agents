@@ -21,6 +21,30 @@ data class OptionalMounts(
     val onAccess: (target: String, path: String) -> Unit = { _, _ -> },
 )
 
+private fun isSafePathSegment(segment: String): Boolean {
+    if (segment.isEmpty()) return false
+    if (segment == "." || segment == "..") return false
+    if ('/' in segment || '\\' in segment) return false
+    return true
+}
+
+/**
+ * 清空目录内容但保留目录本身（含权限/粘滞位）；不跟随符号链接。
+ *
+ * 逐段 NOFOLLOW：任何一段是软链就停下，避免清理顺着链接删到工作区外。
+ * 放在类外是为了不把 WorkspaceManager 撑过 detekt 的 LargeClass 阈值。
+ */
+private fun clearContentsNoFollow(root: File, vararg pathSegments: String) {
+    var dir = root
+    if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+    for (segment in pathSegments) {
+        if (!isSafePathSegment(segment)) return
+        dir = File(dir, segment)
+        if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+    }
+    dir.listFiles()?.forEach { deleteRecursivelyNoFollow(it) }
+}
+
 @Suppress("LongParameterList", "TooManyFunctions")
 class WorkspaceManager(
     private val baseDir: File,
@@ -294,7 +318,16 @@ class WorkspaceManager(
 
     fun workspaceDir(root: String): File {
         requireValidRoot(root)
-        return File(baseDir, root)
+        // root 既是目录名也是删除路径的最后一段：拒绝软链与逃逸，避免 deleteWorkspace 删到 baseDir 之外。
+        val dir = File(baseDir, root)
+        require(!Files.isSymbolicLink(dir.toPath())) {
+            "Workspace root must not be a symbolic link: $root"
+        }
+        val canonicalBase = baseDir.canonicalFile
+        require(dir.canonicalFile.parentFile == canonicalBase) {
+            "Workspace root escaped base directory: $root"
+        }
+        return dir
     }
 
     fun filesDir(root: String): File = File(workspaceDir(root), FILES_DIR)
@@ -324,6 +357,8 @@ class WorkspaceManager(
         private set
 
     fun deleteWorkspace(root: String): Boolean = synchronized(backgroundLifecycleLock) {
+        // 先验 root：非法名或软链在这里就抛，不进入杀进程/卸载环节。
+        workspaceDir(root)
         // 先杀掉该 workspace 所有后台进程, 再删目录, 避免进程仍持有已删除目录下的 fd
         killAllBackground(root)
         // 常驻挂载先卸：bind 挂载在时 deleteRecursively 会 EBUSY；卸载失败要留痕，
@@ -723,24 +758,22 @@ class WorkspaceManager(
         }
 
     fun cleanupAllTempDirs() {
-        val roots = baseDir.listFiles()?.filter { it.isDirectory } ?: return
+        // 软链目录本身不当工作区：跳过而不是让整个清理抛错。
+        val roots = baseDir.listFiles()
+            ?.filter { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            ?: return
         for (dir in roots) {
             val root = dir.name
             if (!root.matches(ROOT_NAME_REGEX)) continue
+            val workspaceRoot = runCatching { workspaceDir(root) }.getOrNull() ?: continue
             // PRoot temp files：整个目录删（下次使用会自动重建）
             tempDir(root).let { if (it.exists()) deleteRecursivelyNoFollow(it) }
             // Rootfs 的 /tmp 与 /var/tmp：只清内容、**保留目录本身**。
             // 删目录会让容器里这两个路径消失（要等下一次 RootfsPatcher 才重建），
             // 期间依赖它们的程序（包管理器、编辑器备份文件）当场报错。
-            clearContentsNoFollow(File(linuxDir(root), "tmp"))
-            clearContentsNoFollow(File(linuxDir(root), "var/tmp"))
+            clearContentsNoFollow(workspaceRoot, LINUX_DIR, "tmp")
+            clearContentsNoFollow(workspaceRoot, LINUX_DIR, "var", "tmp")
         }
-    }
-
-    /** 清空目录内容但保留目录本身（含权限/粘滞位）；不跟随符号链接。 */
-    private fun clearContentsNoFollow(dir: File) {
-        if (!dir.isDirectory) return
-        dir.listFiles()?.forEach { deleteRecursivelyNoFollow(it) }
     }
 
     /**
@@ -751,7 +784,12 @@ class WorkspaceManager(
      */
     fun listOrphanWorkspaceDirs(knownRoots: Set<String>): List<File> =
         baseDir.listFiles()
-            ?.filter { it.isDirectory && it.name.matches(ROOT_NAME_REGEX) && it.name !in knownRoots }
+            ?.filter {
+                Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                    it.name.matches(ROOT_NAME_REGEX) &&
+                    it.name !in knownRoots &&
+                    runCatching { workspaceDir(it.name) }.isSuccess
+            }
             ?: emptyList()
 
     companion object {

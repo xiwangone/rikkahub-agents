@@ -90,7 +90,13 @@ class MigrationImporter(
             }
         try {
             // “文件不对”与“版本不兼容”分开报：前者没有可读清单，后者清单可读但版本超出本机支持范围。
-            val manifestRaw = readTextEntry(plainZip, "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}")
+            val migrationJsonBudget = RestoreJsonReadBudget()
+            val manifestRaw =
+                readTextEntry(
+                    plainZip,
+                    "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}",
+                    migrationJsonBudget,
+                )
             if (manifestRaw.isNullOrBlank()) throw NotMigrationPackageException()
             val declaredVersion =
                 runCatching { manifestJson.decodeFromString<MigrationManifest>(manifestRaw).version }.getOrNull()
@@ -104,6 +110,21 @@ class MigrationImporter(
             val manifest =
                 MigrationPackage.parseManifest(manifestRaw)
                     ?: throw NotMigrationPackageException()
+
+            // 统计也会解析 migration JSON：在动备份和恢复前读完，并与 manifest 共用预算。
+            val credentialsImported =
+                readTextEntry(
+                    plainZip,
+                    "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}",
+                    migrationJsonBudget,
+                )?.let { raw -> MigrationPackage.parseCredentials(raw)?.size }
+                    ?: 0
+            val providersRestored =
+                readTextEntry(
+                    plainZip,
+                    "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}",
+                    migrationJsonBudget,
+                ) != null
 
             // ① 回滚点：必须在覆盖之前完成（由调用方决定怎么做）
             createRollbackPoint()
@@ -122,19 +143,11 @@ class MigrationImporter(
                 )
             webDavSync.restoreFromLocalFile(plainZip, scope, password = password)
 
-            // ③ 只读统计（真正的写回发生在下次启动安装新库之后）
-            val credentials =
-                readTextEntry(plainZip, "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}")
-                    ?.let { raw -> MigrationPackage.parseCredentials(raw) }
-                    ?: emptyList()
-            val providers =
-                readTextEntry(plainZip, "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}") != null
-
             return MigrationImportResult(
-                credentialsImported = credentials.size,
+                credentialsImported = credentialsImported,
                 credentialsSkipped = 0,
                 credentialsOverwritten = emptyList(),
-                providersRestored = providers,
+                providersRestored = providersRestored,
             )
         } finally {
             if (plainZip.absolutePath != file.absolutePath && plainZip.exists()) plainZip.delete()

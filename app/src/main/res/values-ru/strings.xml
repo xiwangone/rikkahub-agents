@@ -1079,6 +1079,9 @@
   <string name="setting_page_web_server_localhost_only_desc">Принимать запросы только на localhost (127.0.0.1), отключить доступ по LAN и mDNS</string>
   <string name="web_server_listen_scope">Область прослушивания</string>
   <string name="web_server_listen_scope_desc">Какие сети могут обращаться к веб-службе телефона. После изменения перезапустите службу.</string>
+  <string name="setting_page_web_server_lan_warning_title">Разрешить сетевой доступ?</string>
+  <string name="setting_page_web_server_lan_warning_message">Этот веб-сервер использует незашифрованный HTTP. Устройства в выбранной сети могут подключаться, а наблюдающий за трафиком может прочитать передаваемые пароли или токены доступа. Если проверка подлинности отключена, доступные по сети устройства смогут пользоваться сервером без пароля. Режим «Все интерфейсы» может открыть доступ за пределы локальной сети. Продолжайте только в доверенной сети; выберите «Только это устройство», чтобы оставить доступ локальным.</string>
+  <string name="setting_page_web_server_lan_warning_confirm">Разрешить сетевой доступ</string>
   <string name="net_scope_loopback">Только это устройство (127.0.0.1)</string>
   <string name="net_scope_lan">Локальная сеть / интранет</string>
   <string name="net_scope_any">Все интерфейсы</string>
@@ -4796,7 +4799,6 @@
   <string name="doctor_global_model_dangling">Глобальная модель по умолчанию висит</string>
   <string name="doctor_model_unresolved">Не разрешено</string>
   <string name="doctor_model_unconfigured">Не настроено</string>
- b/app/src/main/res/values-ru/strings.xml
   <string name="usage_pricing_title">Своя цена</string>
   <string name="usage_pricing_desc">Цены моделей, пиковые и внепиковые тарифы, лимиты, валюта и баллы</string>
   <string name="usage_pricing_currency_title">Валюта и баллы</string>
