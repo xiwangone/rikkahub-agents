@@ -61,6 +61,23 @@ internal suspend fun <K : Any, V> awaitWithRetry(
 }
 
 /**
+ * Runs [play] for [key] and always evicts its cached synthesis afterwards, success or
+ * failure: played audio bytes must not stay resident in [cache] until stop(). Generic
+ * over the map only, so the eviction is unit testable without the Android runtime.
+ */
+internal suspend fun <K : Any, V> playAndEvict(
+    cache: java.util.concurrent.ConcurrentMap<K, kotlinx.coroutines.Deferred<V>>,
+    key: K,
+    play: suspend () -> Unit,
+) {
+    try {
+        play()
+    } finally {
+        cache.remove(key)
+    }
+}
+
+/**
  * TTS 控制器（重构版）
  * - 负责文本分片、预取合成、排队播放与状态上报
  * - 对外 API 与原版兼容
@@ -301,9 +318,9 @@ class TtsController(
                                 continue
                             }
 
-                        // 播放
+                        // 播放；播完（无论成功失败）立刻驱逐缓存条目，音频字节不驻留到 stop
                         try {
-                            audio.play(response)
+                            playAndEvict(cache, chunk.id) { audio.play(response) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -393,12 +410,13 @@ class TtsController(
     }
     // endregion
 
-    // skipNext's cache.remove(skipped.id) and the playback finally block's cache.remove(chunk.id)
-    // (both above) are one-line evictions against this controller's own live queue/cache/audio
-    // pipeline; exercising them meaningfully needs a real Context, TTSManager and ExoPlayer, none
-    // of which this JVM-only module can construct without Robolectric or mockk (neither is a
-    // dependency here). They stay covered by the awaitWithRetry test only insofar as that proves
-    // the eviction primitive itself is correct; the call sites are not separately unit tested.
+    // Cache eviction points: skipNext removes the skipped chunk, awaitOrCreate removes a
+    // failed synthesis, and the worker's playback finally removes each chunk right after it
+    // plays, so synthesized audio bytes never accumulate until stop(). Exercising those call
+    // sites meaningfully needs a real Context, TTSManager and ExoPlayer, none of which this
+    // JVM-only module can construct without Robolectric or mockk (neither is a dependency
+    // here). They stay covered by the awaitWithRetry test only insofar as that proves the
+    // eviction primitive itself is correct; the call sites are not separately unit tested.
 }
 
 private fun Exception.isRetryableSynthesisError(): Boolean {

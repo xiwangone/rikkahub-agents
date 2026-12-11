@@ -1,9 +1,12 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
@@ -22,6 +25,9 @@ import java.io.File
  * is it inside the upload folder, and if so what workspace path is advertised.
  */
 class DocumentAsPromptTransformerTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun `file inside the upload folder resolves to its workspace path`() {
@@ -99,12 +105,50 @@ class DocumentAsPromptTransformerTest {
     fun `excerpt is bounded per side and contiguous when the content is short`() {
         // 1_500 > M(1_000) 但 <= 2M：头尾相接，给全量、不插省略号
         val contiguous = "y".repeat(1_500)
-        assertEquals(contiguous, DocumentAsPromptTransformer.excerptOf(contiguous))
+        assertEquals(contiguous, excerptOf(contiguous))
 
         val long = "y".repeat(2_500)
-        val excerpt = DocumentAsPromptTransformer.excerptOf(long)
+        val excerpt = excerptOf(long)
         assertTrue(excerpt.length <= 1_000 + "\n...\n".length + 1_000)
         assertTrue(excerpt.startsWith("y".repeat(1_000)))
         assertTrue(excerpt.endsWith("y".repeat(1_000)))
+    }
+
+    // ---- Plain-text bounded reads: a huge text attachment must never be loaded whole ----
+
+    @Test
+    fun `bounded read caps retained chars and flags truncation`() {
+        val file = tempFolder.newFile("big.txt").apply { writeText("x".repeat(100_000)) }
+        val bounded = readTextBounded(file, maxChars = 1_000)
+        assertEquals(1_000, bounded.text.length)
+        assertTrue(bounded.truncated)
+    }
+
+    @Test
+    fun `bounded read returns short files whole without truncation flag`() {
+        val file = tempFolder.newFile("small.txt").apply { writeText("hello") }
+        val bounded = readTextBounded(file, maxChars = 1_000)
+        assertEquals("hello", bounded.text)
+        assertFalse(bounded.truncated)
+    }
+
+    @Test
+    fun `scan counts total chars and keeps only head and tail excerpts`() {
+        val content = "HEAD_MARK" + "x".repeat(50_000) + "TAIL_MARK"
+        val file = tempFolder.newFile("scan.txt").apply { writeText(content) }
+        val scan = scanTextFile(file, probeChars = 8_000)
+        assertEquals(content.length.toLong(), scan.totalChars)
+        assertNull("full text must not be retained past the probe bound", scan.fullText)
+        assertTrue(scan.excerpt().contains("HEAD_MARK"))
+        assertTrue(scan.excerpt().contains("TAIL_MARK"))
+        assertTrue(scan.excerpt().length <= 1_000 + "\n...\n".length + 1_000)
+    }
+
+    @Test
+    fun `scan retains full text while within the probe bound`() {
+        val file = tempFolder.newFile("within.txt").apply { writeText("y".repeat(500)) }
+        val scan = scanTextFile(file, probeChars = 8_000)
+        assertEquals(500L, scan.totalChars)
+        assertEquals("y".repeat(500), scan.fullText)
     }
 }

@@ -8,8 +8,6 @@ import androidx.core.net.toFile
 import androidx.core.net.toUri
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -20,11 +18,14 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.utils.exportImage
 import me.rerere.rikkahub.utils.exportImageFile
 import me.rerere.rikkahub.utils.getActivity
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -46,11 +47,9 @@ class FilesManager(
         val resolvedName = displayName ?: getFileNameFromUri(uri) ?: "file"
         val resolvedMime = mimeType ?: getFileMimeType(uri) ?: "application/octet-stream"
         val target = createTargetFile(folder, resolvedName, resolvedMime)
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("Failed to open input stream for $uri")
+        input.use { copyBounded(it, target) }
         createManagedFileEntity(
             folder = folder,
             file = target,
@@ -65,6 +64,9 @@ class FilesManager(
         displayName: String,
         mimeType: String = "application/octet-stream",
     ): ManagedFileEntity = withContext(Dispatchers.IO) {
+        require(bytes.size.toLong() <= MAX_ATTACHMENT_BYTES) {
+            "Attachment exceeds the $MAX_ATTACHMENT_BYTES byte limit"
+        }
         val target = createTargetFile(folder, displayName, mimeType)
         target.writeBytes(bytes)
         createManagedFileEntity(
@@ -111,13 +113,26 @@ class FilesManager(
         } else {
             "image/jpeg"
         }
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("Failed to read avatar source $uri")
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_AVATAR_BYTES) {
+                    error("Avatar image exceeds the $MAX_AVATAR_BYTES byte limit")
+                }
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        } ?: error("Failed to read avatar source $uri")
 
         // 内容去重：avatars 目录内已有同 SHA-256 文件则直接复用，不重复落盘
         val digest = sha256(bytes)
         val existing = dir.listFiles().orEmpty().firstOrNull { f ->
-            f.isFile && f.length() == bytes.size.toLong() && sha256(f.readBytes()) == digest
+            f.isFile && f.length() == bytes.size.toLong() && sha256File(f) == digest
         }
         if (existing != null) {
             trackManagedFileAwait(
@@ -161,10 +176,6 @@ class FilesManager(
         }
         removed
     }
-
-    private fun sha256(bytes: ByteArray): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(bytes).joinToString("") { "%02x".format(it) }
 
     fun observe(folder: String = FileFolders.UPLOAD): Flow<List<ManagedFileEntity>> =
         repository.listByFolder(folder)
@@ -221,6 +232,10 @@ data class ChatFilesCopyResult(
                             jpgFile.createNewFile()
                         }
                         val result = ImageCompressor.compressToFile(context, uri, jpgFile)
+                        if (result != null && jpgFile.length() > MAX_ATTACHMENT_BYTES) {
+                            jpgFile.delete()
+                            error("Attachment exceeds the $MAX_ATTACHMENT_BYTES byte limit")
+                        }
                         if (result != null) {
                             compressedCount++
                             jpgFile
@@ -245,11 +260,7 @@ data class ChatFilesCopyResult(
                     }
                     val inputStream = context.contentResolver.openInputStream(uri)
                         ?: error("Failed to open input stream for $uri")
-                    inputStream.use { input ->
-                        file.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
+                    inputStream.use { input -> copyBounded(input, file) }
                     guessedMime = sourceMime ?: guessMimeType(file, sourceName)
                     keptCount++
                 }
@@ -289,6 +300,9 @@ data class ChatFilesCopyResult(
             dir.mkdirs()
         }
         byteArrays.forEach { byteArray ->
+            require(byteArray.size.toLong() <= MAX_ATTACHMENT_BYTES) {
+                "Attachment exceeds the $MAX_ATTACHMENT_BYTES byte limit"
+            }
             val fileName = buildUuidFileName(displayName = displayName, mimeType = mimeType)
             val file = dir.resolve(fileName)
             if (!file.exists()) {
@@ -428,8 +442,13 @@ data class ChatFilesCopyResult(
                 // Malformed payload or non-image bytes must fail loudly: both callers
                 // show a failure toast on exception and a success toast only after this
                 // returns normally, so swallowing here would report a false success.
-                val byteArray = runCatching { Base64.decode(image.substringAfter("base64,").toByteArray()) }.getOrNull()
-                val bitmap = byteArray?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                val payload = image.substringAfter("base64,")
+                if (payload.length.toLong() > MAX_MESSAGE_IMAGE_BYTES / 3 * 4 + 4) {
+                    AppLog.e(TAG, "saveMessageImage: data:image payload exceeds the size limit")
+                    error("Image exceeds the ${MAX_MESSAGE_IMAGE_BYTES / (1024 * 1024)} MB limit")
+                }
+                val byteArray = runCatching { Base64.decode(payload.toByteArray()) }.getOrNull()
+                val bitmap = byteArray?.let { decodeSampled(it) }
                 if (bitmap == null) {
                     AppLog.e(TAG, "saveMessageImage: failed to decode data:image payload (${image.take(64)}…)")
                     error("Failed to decode data:image payload")
@@ -448,34 +467,34 @@ data class ChatFilesCopyResult(
             }
 
             image.startsWith("http") -> {
-                val url = URL(image)
-                val connection = url.openConnection() as HttpURLConnection
-                try {
-                    connection.connect()
-
-                    if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                        val bitmap = BitmapFactory.decodeStream(connection.inputStream)
-                        if (bitmap == null) {
-                            AppLog.e(TAG, "saveMessageImage: downloaded content is not a decodable image: $image")
-                            error("Downloaded content is not a decodable image: $image")
-                        } else {
-                            activityContext.exportImage(activity, bitmap)
-                        }
-                    } else {
+                // The URL comes from a model/provider reply: route it through the egress
+                // guard so it cannot reach LAN/loopback services, cap the download, and
+                // decode sampled so a huge image cannot OOM the save path.
+                val client = OkHttpClient().withEgressGuard()
+                val request = Request.Builder().url(image).build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
                         AppLog.e(
                             TAG,
-                            "saveMessageImage: Failed to download image from $image, response code: ${connection.responseCode}"
+                            "saveMessageImage: Failed to download image from $image, response code: ${response.code}"
                         )
-                        error("Failed to download image from $image, response code: ${connection.responseCode}")
+                        error("Failed to download image from $image, response code: ${response.code}")
                     }
-                } finally {
-                    connection.disconnect()
+                    val bytes = readBounded(response.body.byteStream(), MAX_MESSAGE_IMAGE_BYTES)
+                    val bitmap = decodeSampled(bytes)
+                    if (bitmap == null) {
+                        AppLog.e(TAG, "saveMessageImage: downloaded content is not a decodable image: $image")
+                        error("Downloaded content is not a decodable image: $image")
+                    } else {
+                        activityContext.exportImage(activity, bitmap)
+                    }
                 }
             }
 
             else -> error("Invalid image format")
         }
     }
+
 
     suspend fun syncFolder(folder: String = FileFolders.UPLOAD): SyncResult = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, folder)
@@ -738,3 +757,91 @@ suspend fun FilesManager.saveUploadText(
     displayName = displayName,
     mimeType = mimeType,
 )
+
+
+    /** Single attachment landing cap; oversized copies fail loudly instead of filling disk. */
+    internal const val MAX_ATTACHMENT_BYTES: Long = 100L * 1024 * 1024
+
+    /** Avatar source cap; avatars are images, anything larger is rejected before decoding. */
+    internal const val MAX_AVATAR_BYTES: Long = 20L * 1024 * 1024
+
+    /** Remote/data message-image cap, aligned with the encoder download bound. */
+    internal const val MAX_MESSAGE_IMAGE_BYTES: Long = 32L * 1024 * 1024
+
+    /** Longest edge kept when decoding a saved message image; bounds bitmap memory. */
+    internal const val MAX_MESSAGE_IMAGE_DIMENSION: Int = 8192
+
+    /**
+     * Stream-copy [input] to [target] refusing more than [maxBytes]; on overflow the
+     * partial file is deleted and an [IOException] is thrown so callers surface the
+     * failure instead of silently keeping a truncated attachment.
+     */
+    internal fun copyBounded(input: java.io.InputStream, target: File, maxBytes: Long = MAX_ATTACHMENT_BYTES) {
+        var completed = false
+        try {
+            target.outputStream().use { output -> copyStreamBounded(input, output, maxBytes) }
+            completed = true
+        } finally {
+            if (!completed) target.delete()
+        }
+    }
+
+    private fun copyStreamBounded(input: java.io.InputStream, output: java.io.OutputStream, maxBytes: Long) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IOException("Attachment exceeds the $maxBytes byte limit")
+            }
+            output.write(buffer, 0, read)
+        }
+    }
+
+    /** Bounded stream read for message images; overflow is an explicit failure. */
+    internal fun readBounded(input: java.io.InputStream, maxBytes: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) {
+                error("Image exceeds the ${maxBytes / (1024 * 1024)} MB limit")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+private fun sha256(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it) }
+
+private fun sha256File(file: File): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** Decode with power-of-two sampling so the longest edge stays within the cap. */
+internal fun decodeSampled(bytes: ByteArray): android.graphics.Bitmap? {
+    val probe = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, probe)
+    var sample = 1
+    while (maxOf(probe.outWidth, probe.outHeight) / sample > MAX_MESSAGE_IMAGE_DIMENSION) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}

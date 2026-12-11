@@ -4140,6 +4140,7 @@
   <string name="media_creation_error_asset_missing">Файл ресурса больше не существует. Удалите его и добавьте снова.</string>
   <string name="media_creation_error_cancelled_remotely">Задача была отменена на сервере</string>
   <string name="media_creation_error_download_failed">Не удалось загрузить результат (HTTP %1$d)</string>
+  <string name="media_creation_error_result_too_large">Файл результата превышает лимит %1$d МБ</string>
   <string name="media_creation_error_expired">Срок действия задачи истёк</string>
   <string name="media_creation_error_interrupted">Приложение было закрыто до завершения задачи</string>
   <string name="media_creation_error_kind_unsupported">%1$s не поддерживает этот тип модели</string>

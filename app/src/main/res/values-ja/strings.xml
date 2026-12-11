@@ -4136,6 +4136,7 @@
   <string name="media_creation_error_asset_missing">アセットファイルが存在しなくなりました。削除して再度追加してください。</string>
   <string name="media_creation_error_cancelled_remotely">タスクはサーバー側でキャンセルされました</string>
   <string name="media_creation_error_download_failed">結果のダウンロードに失敗しました (HTTP %1$d)</string>
+  <string name="media_creation_error_result_too_large">結果ファイルが %1$d MB の上限を超えています</string>
   <string name="media_creation_error_expired">タスクの有効期限が切れました</string>
   <string name="media_creation_error_interrupted">タスクが完了する前にアプリが閉じられました</string>
   <string name="media_creation_error_kind_unsupported">%1$s はこのタイプのモデルをサポートしていません</string>

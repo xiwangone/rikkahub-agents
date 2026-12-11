@@ -56,6 +56,144 @@ internal fun InputStream.readBytesBounded(maxBytes: Long): ByteArray {
     return out.toByteArray()
 }
 
+/**
+ * True when [address] is loopback, link-local, site-local, any-local, multicast,
+ * CGNAT (100.64.0.0/10), or IPv6 unique-local (fc00::/7): never a valid target for a
+ * model/provider-supplied media URL. Mirrors the app module's egress guard; duplicated
+ * here because the ai module cannot depend on the app module.
+ */
+internal fun java.net.InetAddress.isBlockedMediaTarget(): Boolean {
+    val localOrSpecial = isLoopbackAddress || isAnyLocalAddress || isLinkLocalAddress
+    if (localOrSpecial || isSiteLocalAddress || isMulticastAddress) return true
+    if (this is java.net.Inet4Address) {
+        val first = address[0].toInt() and 0xFF
+        val second = address[1].toInt() and 0xFF
+        if (first == 100 && second in 64..127) return true
+    }
+    if (this is java.net.Inet6Address) {
+        val first = address[0].toInt() and 0xFF
+        if (first and 0xFE == 0xFC) return true
+    }
+    return false
+}
+
+/**
+ * Parse a numeric IPv4 literal in `inet_aton` forms (single number, `a.b`, `a.b.c`,
+ * dotted quad; decimal, octal, or hex parts). Returns null for hostnames, which are
+ * never handed to a resolver here.
+ */
+internal fun parseNumericIpv4Literal(host: String): java.net.InetAddress? {
+    if (host.contains(':')) return null
+    val parts = host.split('.')
+    if (parts.size !in 1..4) return null
+    val values = LongArray(parts.size)
+    for ((index, part) in parts.withIndex()) {
+        values[index] = parseIpv4Part(part) ?: return null
+    }
+    val combined: Long = when (parts.size) {
+        1 -> values[0].takeIf { it <= 0xFFFFFFFFL } ?: return null
+        2 -> if (values[0] > 0xFF || values[1] > 0xFFFFFF) return null
+            else (values[0] shl 24) or values[1]
+        3 -> if (values[0] > 0xFF || values[1] > 0xFF || values[2] > 0xFFFF) return null
+            else (values[0] shl 24) or (values[1] shl 16) or values[2]
+        else -> {
+            if (values.any { it > 0xFF }) return null
+            (values[0] shl 24) or (values[1] shl 16) or (values[2] shl 8) or values[3]
+        }
+    }
+    val bytes = byteArrayOf(
+        ((combined shr 24) and 0xFF).toByte(),
+        ((combined shr 16) and 0xFF).toByte(),
+        ((combined shr 8) and 0xFF).toByte(),
+        (combined and 0xFF).toByte(),
+    )
+    return java.net.InetAddress.getByAddress(bytes)
+}
+
+private fun parseIpv4Part(part: String): Long? {
+    if (part.isEmpty()) return null
+    return when {
+        part.startsWith("0x", ignoreCase = true) -> {
+            val digits = part.substring(2)
+            val allHex = digits.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
+            if (digits.isEmpty() || !allHex) {
+                null
+            } else {
+                digits.toLongOrNull(16)
+            }
+        }
+        part.length > 1 && part[0] == '0' -> {
+            if (!part.all { it in '0'..'7' }) null else part.toLongOrNull(8)
+        }
+        part.all { it.isDigit() } -> part.toLongOrNull(10)
+        else -> null
+    }
+}
+
+private val NUMERIC_IPV4_ATTEMPT_RE =
+    Regex("""^(0[xX][0-9a-fA-F]+|[0-9]+)(\.(0[xX][0-9a-fA-F]+|[0-9]+)){0,3}$""")
+
+/**
+ * Refuse a media URL whose host is, or resolves to, a blocked target. Literal hosts
+ * are judged without DNS; hostnames are resolved and the whole answer set is rejected
+ * if any address is blocked. Numeric-looking hosts that do not parse fail closed.
+ */
+internal fun checkMediaUrlTarget(url: java.net.URL) {
+    require(url.protocol == "http" || url.protocol == "https") {
+        "Unsupported media URL scheme: ${url.protocol}"
+    }
+    val host = url.host.orEmpty()
+    require(host.isNotEmpty()) { "Media URL has no host" }
+    if (host.contains(':')) {
+        val address = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()
+        require(address != null && !address.isBlockedMediaTarget()) {
+            "blocked_private_address: $host"
+        }
+        return
+    }
+    parseNumericIpv4Literal(host)?.let { literal ->
+        require(!literal.isBlockedMediaTarget()) { "blocked_private_address: $host" }
+        return
+    }
+    require(!NUMERIC_IPV4_ATTEMPT_RE.matches(host)) { "blocked_private_address: $host" }
+    val addresses = java.net.InetAddress.getAllByName(host)
+    require(addresses.none { it.isBlockedMediaTarget() }) {
+        "blocked_private_address: $host"
+    }
+}
+
+/**
+ * Bounded HTTP(S) fetch for model/provider-supplied media URLs: every hop (including
+ * redirects, followed manually) passes [checkMediaUrlTarget] before dialing, and the
+ * body is capped at [maxBytes]. DNS rebinding between the check and the connect is a
+ * known residual; literal and normally-resolving private targets are refused.
+ */
+internal fun fetchHttpBounded(url: String, maxBytes: Long): ByteArray {
+    var current = java.net.URL(url)
+    repeat(6) { hop ->
+        checkMediaUrlTarget(current)
+        val conn = current.openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 8_000
+        conn.readTimeout = 15_000
+        conn.instanceFollowRedirects = false
+        try {
+            val code = conn.responseCode
+            if (code in 301..308) {
+                val location = conn.getHeaderField("Location")
+                    ?: throw java.io.IOException("Redirect without Location from $current")
+                check(hop < 5) { "Too many redirects fetching media" }
+                current = java.net.URL(current, location)
+                return@repeat
+            }
+            check(code in 200..299) { "Media download failed with HTTP $code" }
+            return conn.inputStream.use { it.readBytesBounded(maxBytes) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+    throw java.io.IOException("Too many redirects fetching media")
+}
+
 data class EncodedImage(
     val base64: String,
     val mimeType: String
@@ -211,14 +349,8 @@ fun UIMessagePart.Image.toBitmap(
                 // the app's OkHttp interceptors (auth, network-change pool eviction, etc).
                 // Callers that need those should resolve the URL upstream and hand us a
                 // file:// or data: instead.
-                val conn = java.net.URL(url).openConnection().apply {
-                    connectTimeout = 8_000
-                    readTimeout = 15_000
-                }
-                conn.getInputStream().use { stream ->
-                    val bytes = stream.readBytesBounded(MAX_HTTP_DOWNLOAD_BYTES)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampleOpts(bytes, maxDimension))
-                }
+                val bytes = fetchHttpBounded(url, MAX_HTTP_DOWNLOAD_BYTES)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampleOpts(bytes, maxDimension))
             }
             else -> null
         }
@@ -254,11 +386,7 @@ fun UIMessagePart.Audio.audioBytes(context: Context): ByteArray? {
                 context.contentResolver.openInputStream(url.toUri())?.use { it.readBytesBounded(MAX_LOCAL_READ_BYTES) }
             }
             url.startsWith("http://") || url.startsWith("https://") -> {
-                val conn = java.net.URL(url).openConnection().apply {
-                    connectTimeout = 8_000
-                    readTimeout = 15_000
-                }
-                conn.getInputStream().use { it.readBytesBounded(MAX_HTTP_DOWNLOAD_BYTES) }
+                fetchHttpBounded(url, MAX_HTTP_DOWNLOAD_BYTES)
             }
             else -> null
         }

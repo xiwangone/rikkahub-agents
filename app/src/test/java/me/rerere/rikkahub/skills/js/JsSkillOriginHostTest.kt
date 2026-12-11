@@ -63,6 +63,24 @@ class JsSkillOriginHostTest {
     }
 
     @Test
+    fun `entry url handed to loadUrl carries the per-skill host not the shared domain`() {
+        val url = JsSkillRunner.skillEntryUrl("qr-code", "scripts/index.html")
+        assertEquals(
+            "https://${JsSkillRunner.skillOriginHost("qr-code")}/skill/scripts/index.html",
+            url,
+        )
+        assertTrue(
+            "entry url must not use the shared asset domain: $url",
+            !url.startsWith("https://appassets.androidplatform.net/"),
+        )
+        // Two skills never share an origin, so their DOM storage cannot collide.
+        assertNotEquals(
+            JsSkillRunner.skillEntryUrl("qr-code", "index.html").substringBefore("/skill/"),
+            JsSkillRunner.skillEntryUrl("mood-tracker", "index.html").substringBefore("/skill/"),
+        )
+    }
+
+    @Test
     fun `fully non-ascii name falls back to skill prefix but stays distinct by hash`() {
         val a = JsSkillRunner.skillOriginHost("日本語")
         val b = JsSkillRunner.skillOriginHost("中文技能")

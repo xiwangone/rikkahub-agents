@@ -4143,6 +4143,7 @@
   <string name="media_creation_error_asset_missing">ملف المورد لم يعد موجودًا. قم بإزالته وإضافته مرة أخرى.</string>
   <string name="media_creation_error_cancelled_remotely">تم إلغاء المهمة على الخادم</string>
   <string name="media_creation_error_download_failed">فشل تنزيل النتيجة (HTTP %1$d)</string>
+  <string name="media_creation_error_result_too_large">يتجاوز ملف النتيجة حد %1$d ميغابايت</string>
   <string name="media_creation_error_expired">انتهت صلاحية المهمة</string>
   <string name="media_creation_error_interrupted">تم إغلاق التطبيق قبل انتهاء المهمة</string>
   <string name="media_creation_error_kind_unsupported">%1$s لا يدعم هذا النوع من النماذج</string>

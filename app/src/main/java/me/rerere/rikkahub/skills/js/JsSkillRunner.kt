@@ -36,7 +36,8 @@ private const val TAG = "JsSkillRunner"
  * Gallery's format (with `window['ai_edge_gallery_get_result'](data, secret)`) works
  * verbatim in this app.
  *
- * Lifecycle: create one WebView per invocation, load `file://<skillDir>/<scriptName>`,
+ * Lifecycle: create one WebView per invocation, load the script from the skill's own
+ * virtual https origin (see [skillOriginHost]),
  * wait for `onPageFinished`, evaluate the trigger script, await the result via the
  * `AiEdgeGallery.onResultReady(json)` JS-bridge callback, then destroy the WebView.
  *
@@ -140,12 +141,18 @@ class JsSkillRunner(private val context: Context) {
                         response
                     }
                 }
+                // Per-skill virtual origin: each skill directory gets its own host so DOM
+                // storage (localStorage) is isolated between skills. Skills previously all
+                // shared ASSET_DOMAIN, so any skill could read or overwrite another skill's
+                // stored state. Existing storage under the shared origin is not migrated.
+                val skillHost = skillOriginHost(rootDir.name)
                 val assetLoader = WebViewAssetLoader.Builder()
+                    .setDomain(skillHost)
                     .addPathHandler(SKILL_PATH, htmlEntryHandler)
                     .build()
-                // https://appassets.androidplatform.net/skill/<relPath> — intercepted by the
+                // https://<skill-host>/skill/<relPath> — intercepted by the
                 // asset loader and served from the skill root; never touches the network.
-                val skillUrl = "https://$ASSET_DOMAIN$SKILL_PATH$relPath"
+                val skillUrl = skillEntryUrl(rootDir.name, relPath)
                 val wv = WebView(context.applicationContext).apply {
                     @Suppress("SetJavaScriptEnabled")
                     settings.javaScriptEnabled = true
@@ -192,7 +199,7 @@ class JsSkillRunner(private val context: Context) {
                         // Keep the page on our virtual asset origin; anything else (redirect,
                         // window.open, anchor to external site) is refused outright.
                         val url = request?.url?.toString()
-                        if (url?.startsWith("https://$ASSET_DOMAIN$SKILL_PATH") == true) return false
+                        if (url?.startsWith("https://$skillHost$SKILL_PATH") == true) return false
                         AppLog.w(TAG, "blocked navigation to $url")
                         return true
                     }
@@ -323,6 +330,14 @@ class JsSkillRunner(private val context: Context) {
                 .joinToString("") { "%02x".format(it) }
             return "$slug-$hash.$ASSET_DOMAIN"
         }
+
+        /**
+         * Entry URL actually handed to `WebView.loadUrl` for a skill: the per-skill
+         * [skillOriginHost] (never the shared [ASSET_DOMAIN]) plus the skill path and the
+         * script's path relative to the skill root.
+         */
+        internal fun skillEntryUrl(skillDirName: String, relPath: String): String =
+            "https://${skillOriginHost(skillDirName)}$SKILL_PATH$relPath"
     }
 }
 

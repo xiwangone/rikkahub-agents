@@ -174,11 +174,16 @@ internal fun hostIsBlockedLiteral(host: String): Boolean {
  * Also sets a 30 s [OkHttpClient.Builder.callTimeout] bounding the entire call, including
  * trickling reads: a coroutine `withTimeoutOrNull` around a blocking `execute()` has no
  * suspension point to interrupt, so it cannot enforce a caller-side timeout on its own.
+ * Pass [callTimeoutSeconds] = 0 for large downloads that legitimately run longer; the
+ * private-target guard itself is unaffected.
  */
-internal fun OkHttpClient.withEgressGuard(allowPrivate: Boolean = false): OkHttpClient =
+internal fun OkHttpClient.withEgressGuard(
+    allowPrivate: Boolean = false,
+    callTimeoutSeconds: Long = 30,
+): OkHttpClient =
     newBuilder()
         .dns(GuardedDns(this.dns, allowPrivate))
-        .callTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
             val host = chain.request().url.host
             if (!allowPrivate && hostIsBlockedLiteral(host)) {

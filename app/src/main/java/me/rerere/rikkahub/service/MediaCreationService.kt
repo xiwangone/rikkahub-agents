@@ -36,6 +36,7 @@ import me.rerere.mediagen.provider.providers.MediaGenerationApiException
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.MEDIA_CREATION_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.MediaCreationFiles
 import me.rerere.rikkahub.data.files.RemoteFileStore
@@ -51,6 +52,7 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.vault.withResolvedVaultCredentials
 import me.rerere.rikkahub.utils.sendNotification
 import okhttp3.Headers.Companion.toHeaders
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -435,12 +437,21 @@ class MediaCreationService(
             val file = File(dir, "$OUTPUT_PREFIX$index.${output.fileExtension()}")
             val data = output.data
             val url = output.url
+            val maxBytes = if (isVideo) MAX_VIDEO_OUTPUT_BYTES else MAX_IMAGE_OUTPUT_BYTES
             when {
-                data != null -> file.writeBytes(data)
+                data != null -> {
+                    check(data.size.toLong() <= maxBytes) {
+                        context.getString(
+                            R.string.media_creation_error_result_too_large,
+                            (maxBytes / (1024 * 1024)).toInt(),
+                        )
+                    }
+                    file.writeBytes(data)
+                }
                 url != null -> {
                     // 产出地址可能带签名参数（预签名 URL）→ 日志只留去掉 query 的部分，避免把凭证写进可导出的日志
                     AppLog.i(TAG, "Downloading output $index (${output.mimeType}) from ${url.substringBefore('?')}")
-                    download(setting, url, file)
+                    download(setting, url, file, maxBytes = maxBytes)
                     AppLog.i(TAG, "Downloaded output $index: ${file.length()} bytes -> ${file.name}")
                 }
                 else -> return@mapIndexedNotNull null
@@ -452,7 +463,7 @@ class MediaCreationService(
                 // 尾帧只是「续写」时的捷径，下载不到就等用的时候再从视频里抽
                 val lastFrame = output.lastFrameUrl?.let { lastFrameUrl ->
                     File(dir, "$OUTPUT_PREFIX${index}_last.${lastFrameUrl.urlExtension() ?: "jpg"}")
-                        .takeIf { runCatching { download(setting, lastFrameUrl, it, attempts = 1) }.isSuccess }
+                        .takeIf { runCatching { download(setting, lastFrameUrl, it, attempts = 1, maxBytes = MAX_IMAGE_OUTPUT_BYTES) }.isSuccess }
                 }
                 val info = MediaCreationFiles.videoInfo(file)
                 MediaCreationOutput(
@@ -481,14 +492,26 @@ class MediaCreationService(
         url: String,
         target: File,
         attempts: Int = DOWNLOAD_ATTEMPTS,
+        maxBytes: Long = MAX_VIDEO_OUTPUT_BYTES,
     ) {
         // 个别厂商的结果地址没有签名，要带着密钥去取
         val request = Request.Builder().url(url).headers(setting.downloadHeaders(url).toHeaders()).build()
+        // Result URLs come from the provider response, so a hostile or compromised
+        // provider could point them at LAN services. Cross-origin downloads go through
+        // the egress guard; a URL on the user-configured baseUrl host itself is the
+        // endpoint the user explicitly configured (self-hosted LAN providers included).
+        val baseHost = setting.baseUrl.toHttpUrlOrNull()?.host?.lowercase()
+        val urlHost = url.toHttpUrlOrNull()?.host?.lowercase()
+        val client = if (urlHost != null && urlHost == baseHost) {
+            okHttpClient
+        } else {
+            okHttpClient.withEgressGuard(callTimeoutSeconds = 0)
+        }
         var attempt = 0
         while (true) {
             attempt++
             try {
-                downloadOnce(request, target)
+                downloadOnce(client, request, target, maxBytes)
                 return
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -503,9 +526,9 @@ class MediaCreationService(
         }
     }
 
-    private suspend fun downloadOnce(request: Request, target: File) {
+    private suspend fun downloadOnce(client: OkHttpClient, request: Request, target: File, maxBytes: Long) {
         val partial = File(target.parentFile, target.name + MediaCreationFiles.PARTIAL_SUFFIX)
-        val call = okHttpClient.newCall(request)
+        val call = client.newCall(request)
         try {
             coroutineScope {
                 // 断流时线程卡在 read() 里，走不到 ensureActive()：取消时关掉连接，让 read() 立刻抛出来
@@ -520,14 +543,20 @@ class MediaCreationService(
                     check(response.isSuccessful) {
                         context.getString(R.string.media_creation_error_download_failed, response.code)
                     }
+                    val declaredLength = response.body.contentLength()
+                    check(declaredLength < 0 || declaredLength <= maxBytes) {
+                        context.getString(
+                            R.string.media_creation_error_result_too_large,
+                            (maxBytes / (1024 * 1024)).toInt(),
+                        )
+                    }
                     response.body.byteStream().use { input ->
                         partial.outputStream().use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
+                            copyBoundedOrThrow(input, output, maxBytes) {
+                                context.getString(
+                                    R.string.media_creation_error_result_too_large,
+                                    (maxBytes / (1024 * 1024)).toInt(),
+                                )
                             }
                         }
                     }
@@ -574,6 +603,10 @@ class MediaCreationService(
 
     companion object {
         private const val OUTPUT_PREFIX = "out_"
+
+        // Result download caps: a hostile or broken provider must not fill the disk.
+        internal const val MAX_IMAGE_OUTPUT_BYTES: Long = 64L * 1024 * 1024
+        internal const val MAX_VIDEO_OUTPUT_BYTES: Long = 512L * 1024 * 1024
         private const val DOWNLOAD_ATTEMPTS = 3
         private const val MAX_QUERY_FAILURES = 20
         private val POLL_INTERVAL = 5.seconds
@@ -628,3 +661,25 @@ private fun String.urlExtension(): String? =
     substringBefore('?').substringAfterLast('/').substringAfterLast('.', "")
         .lowercase()
         .takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) }
+
+/**
+ * Stream-copy refusing more than [maxBytes] total; throws with [tooLargeMessage] on
+ * overflow so the caller deletes the partial file and reports the failure.
+ */
+internal suspend fun copyBoundedOrThrow(
+    input: java.io.InputStream,
+    output: java.io.OutputStream,
+    maxBytes: Long,
+    tooLargeMessage: () -> String,
+) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var total = 0L
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        check(total <= maxBytes) { tooLargeMessage() }
+        output.write(buffer, 0, read)
+    }
+}

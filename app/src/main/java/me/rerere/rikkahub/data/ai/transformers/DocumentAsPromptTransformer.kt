@@ -24,19 +24,17 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                         val documents = filterIsInstance<UIMessagePart.Document>()
                         if (documents.isNotEmpty()) {
                             documents.forEach { document ->
-                                val content = readDocumentContent(document)
                                 val path = resolveWorkspacePath(document.url)
                                 val pathAttr = path?.let { " path=\"$it\"" } ?: ""
-                                val prompt = buildReferencePrompt(
-                                    fileName = document.fileName,
+                                val prompt = documentPrompt(
+                                    document = document,
                                     workspacePath = path,
-                                    content = content,
                                     inlineLimitChars = ctx.settings.displaySetting.attachmentInlineThreshold,
                                     hasReadableFileTool = ctx.hasReadableFileTool,
                                 ) ?: """
                                   <UploadFile name="${document.fileName}"$pathAttr>
                                   ```
-                                  $content
+                                  ${readDocumentContent(document)}
                                   ```
                                   </UploadFile>
                                   """.trimMargin()
@@ -79,38 +77,65 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
     ): String? {
         if (!hasReadableFileTool || workspacePath == null) return null
         if (content.length <= inlineLimitChars.coerceAtLeast(1)) return null
-        return buildString {
-            append(
-                "This uploaded file is too large to inline, so its content is NOT included below. " +
-                    "Read it with the workspace file tools (workspace_read_file / workspace_shell) " +
-                    "at path `$workspacePath` whenever you need its contents.\n",
-            )
-            append("<UploadFile name=\"$fileName\" path=\"$workspacePath\">\n")
-            append("```\n")
-            append(excerptOf(content))
-            append("\n")
-            append("```\n")
-            append("</UploadFile>")
-        }
+        return referencePromptText(fileName, workspacePath, excerptOf(content))
     }
 
     /**
-     * 首尾摘要：单边上限 [EXCERPT_CHARS_PER_SIDE] 字符，总长有界（≤ 2×M+省略号）；
-     * 头尾相接（正文 ≤ 2M）时给全量、不插省略号。只为让模型知道「文件大致是什么」，
-     * 不是正文替代品。
+     * Plain-text attachments are read with a hard bound instead of `readText()` on the
+     * whole file: a several-hundred-MB text attachment must not be loaded into memory
+     * just to be excerpted or truncated afterwards.
+     *
+     * Returns the finished prompt for text documents, or null to fall back to
+     * [readDocumentContent] (parser-backed mimes, missing files, read failures).
+     * Reference mode only scans the file keeping head/tail excerpts; inline mode keeps
+     * at most [MAX_INLINE_TEXT_CHARS] and marks truncation explicitly in the prompt.
      */
-    internal fun excerptOf(content: String): String =
-        if (content.length <= EXCERPT_CHARS_PER_SIDE * 2) {
-            // 不超两侧之和：头与尾已覆盖全文，直接给原文；此处拼接会把重叠中段重复一遍。
-            content
-        } else {
-            val head = content.take(EXCERPT_CHARS_PER_SIDE)
-            val tail = content.takeLast(EXCERPT_CHARS_PER_SIDE)
-            "$head\n...\n$tail"
+    private fun documentPrompt(
+        document: UIMessagePart.Document,
+        workspacePath: String?,
+        inlineLimitChars: Int,
+        hasReadableFileTool: Boolean,
+    ): String? {
+        if (document.mime in PARSER_MIMES) {
+            val content = readDocumentContent(document)
+            return buildReferencePrompt(
+                fileName = document.fileName,
+                workspacePath = workspacePath,
+                content = content,
+                inlineLimitChars = inlineLimitChars,
+                hasReadableFileTool = hasReadableFileTool,
+            )
         }
+        val file = runCatching { document.url.toUri().toFile() }.getOrNull() ?: return null
+        if (!file.exists() || !file.isFile) return null
+        val pathAttr = workspacePath?.let { " path=\"$it\"" } ?: ""
+        return runCatching {
+            if (hasReadableFileTool && workspacePath != null) {
+                val scan = scanTextFile(file, probeChars = inlineLimitChars.coerceAtLeast(1))
+                if (scan.totalChars > inlineLimitChars.coerceAtLeast(1)) {
+                    referencePromptText(document.fileName, workspacePath, scan.excerpt())
+                } else {
+                    inlinePromptText(document.fileName, pathAttr, scan.fullText.orEmpty())
+                }
+            } else {
+                val bounded = readTextBounded(file, MAX_INLINE_TEXT_CHARS)
+                val content = if (bounded.truncated) {
+                    bounded.text + "\n[TRUNCATED: attachment exceeds $MAX_INLINE_TEXT_CHARS characters; " +
+                        "only the first $MAX_INLINE_TEXT_CHARS are included]"
+                } else {
+                    bounded.text
+                }
+                inlinePromptText(document.fileName, pathAttr, content)
+            }
+        }.getOrNull()
+    }
 
-    // 引用式摘要单边字符数上限。
-    private const val EXCERPT_CHARS_PER_SIDE = 1_000
+    private val PARSER_MIMES = setOf(
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/epub+zip",
+    )
 
     private fun parsePdfAsText(file: File): String {
         return PdfParser.parserPdf(file)
@@ -153,10 +178,128 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(file)
                 "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(file)
                 "application/epub+zip" -> parseEpubAsText(file)
-                else -> file.readText()
+                else -> readTextBounded(file, MAX_INLINE_TEXT_CHARS).let { bounded ->
+                    if (bounded.truncated) {
+                        bounded.text + "\n[TRUNCATED: attachment exceeds $MAX_INLINE_TEXT_CHARS characters]"
+                    } else {
+                        bounded.text
+                    }
+                }
             }
         }.getOrElse {
             "[ERROR, failed to read file: ${document.fileName}]"
         }
     }
 }
+
+/** Result of a bounded plain-text read: at most the requested chars are retained. */
+internal data class BoundedText(val text: String, val truncated: Boolean)
+
+internal fun readTextBounded(file: File, maxChars: Int): BoundedText {
+    val out = StringBuilder(minOf(maxChars, 8192))
+    var truncated = false
+    file.bufferedReader(Charsets.UTF_8).use { reader ->
+        val buffer = CharArray(8192)
+        while (true) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            val remaining = maxChars - out.length
+            if (read <= remaining) {
+                out.append(buffer, 0, read)
+                continue
+            }
+            if (remaining > 0) out.append(buffer, 0, remaining)
+            truncated = true
+            break
+        }
+    }
+    return BoundedText(out.toString(), truncated)
+}
+
+/** Head/tail scan of a text file: full text only retained while within [probeChars]. */
+internal data class TextScan(
+    val totalChars: Long,
+    val fullText: String?,
+    val head: String,
+    val tail: String,
+) {
+    fun excerpt(): String =
+        if (totalChars <= EXCERPT_CHARS_PER_SIDE * 2L) fullText.orEmpty() else "$head\n...\n$tail"
+}
+
+internal fun scanTextFile(file: File, probeChars: Int): TextScan {
+    // Retain enough to serve both the inline decision and a short-file excerpt.
+    val retainChars = maxOf(probeChars, EXCERPT_CHARS_PER_SIDE * 2)
+    val full = StringBuilder(minOf(retainChars, 8192))
+    val head = StringBuilder(EXCERPT_CHARS_PER_SIDE)
+    val tail = StringBuilder(EXCERPT_CHARS_PER_SIDE)
+    var total = 0L
+    file.bufferedReader(Charsets.UTF_8).use { reader ->
+        val buffer = CharArray(8192)
+        while (true) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            total += read
+            if (full.length < retainChars) {
+                full.append(buffer, 0, minOf(read, retainChars - full.length))
+            }
+            if (head.length < EXCERPT_CHARS_PER_SIDE) {
+                head.append(buffer, 0, minOf(read, EXCERPT_CHARS_PER_SIDE - head.length))
+            }
+            tail.append(buffer, 0, read)
+            if (tail.length > EXCERPT_CHARS_PER_SIDE) {
+                tail.delete(0, tail.length - EXCERPT_CHARS_PER_SIDE)
+            }
+        }
+    }
+    return TextScan(
+        totalChars = total,
+        fullText = if (total <= retainChars) full.toString() else null,
+        head = head.toString(),
+        tail = tail.toString(),
+    )
+}
+
+/**
+ * 首尾摘要：单边上限 [EXCERPT_CHARS_PER_SIDE] 字符，总长有界（≤ 2×M+省略号）；
+ * 头尾相接（正文 ≤ 2M）时给全量、不插省略号。只为让模型知道「文件大致是什么」，
+ * 不是正文替代品。
+ */
+internal fun excerptOf(content: String): String =
+    if (content.length <= EXCERPT_CHARS_PER_SIDE * 2) {
+        // 不超两侧之和：头与尾已覆盖全文，直接给原文；此处拼接会把重叠中段重复一遍。
+        content
+    } else {
+        val head = content.take(EXCERPT_CHARS_PER_SIDE)
+        val tail = content.takeLast(EXCERPT_CHARS_PER_SIDE)
+        "$head\n...\n$tail"
+    }
+
+// 引用式摘要单边字符数上限。
+internal const val EXCERPT_CHARS_PER_SIDE = 1_000
+
+// 无引用式退路时纯文本内联的硬上限：超限显式截断标记，不整份读入内存。
+internal const val MAX_INLINE_TEXT_CHARS = 1_000_000
+
+private fun inlinePromptText(fileName: String, pathAttr: String, content: String): String = """
+    <UploadFile name="$fileName"$pathAttr>
+    ```
+    $content
+    ```
+    </UploadFile>
+    """.trimMargin()
+
+private fun referencePromptText(fileName: String, workspacePath: String, excerpt: String): String =
+    buildString {
+        append(
+            "This uploaded file is too large to inline, so its content is NOT included below. " +
+                "Read it with the workspace file tools (workspace_read_file / workspace_shell) " +
+                "at path `$workspacePath` whenever you need its contents.\n",
+        )
+        append("<UploadFile name=\"$fileName\" path=\"$workspacePath\">\n")
+        append("```\n")
+        append(excerpt)
+        append("\n")
+        append("```\n")
+        append("</UploadFile>")
+    }

@@ -4261,6 +4261,7 @@
   <string name="media_creation_error_asset_missing">An asset file no longer exists. Remove it and add it again.</string>
   <string name="media_creation_error_cancelled_remotely">The task was cancelled on the server</string>
   <string name="media_creation_error_download_failed">Failed to download the result (HTTP %1$d)</string>
+  <string name="media_creation_error_result_too_large">Result file exceeds the %1$d MB limit</string>
   <string name="media_creation_error_expired">The task has expired</string>
   <string name="media_creation_error_interrupted">The app was closed before the task finished</string>
   <string name="media_creation_error_kind_unsupported">%1$s doesn\'t support this type of model</string>

@@ -4261,6 +4261,7 @@
   <string name="media_creation_error_asset_missing">某个资源文件已不存在。请移除后重新添加。</string>
   <string name="media_creation_error_cancelled_remotely">任务已在服务器上取消</string>
   <string name="media_creation_error_download_failed">下载结果失败（HTTP %1$d）</string>
+  <string name="media_creation_error_result_too_large">结果文件超过 %1$d MB 上限</string>
   <string name="media_creation_error_expired">任务已过期</string>
   <string name="media_creation_error_interrupted">任务完成前应用已关闭</string>
   <string name="media_creation_error_kind_unsupported">%1$s 不支持此类模型</string>

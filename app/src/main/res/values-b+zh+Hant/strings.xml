@@ -4141,6 +4141,7 @@
   <string name="media_creation_error_asset_missing">某個資產檔案已不存在。請移除後重新加入。</string>
   <string name="media_creation_error_cancelled_remotely">任務已在伺服器端取消</string>
   <string name="media_creation_error_download_failed">下載結果失敗（HTTP %1$d）</string>
+  <string name="media_creation_error_result_too_large">結果檔案超過 %1$d MB 上限</string>
   <string name="media_creation_error_expired">任務已過期</string>
   <string name="media_creation_error_interrupted">應用程式在任務完成前已關閉</string>
   <string name="media_creation_error_kind_unsupported">%1$s 不支援此類型的模型</string>

@@ -120,4 +120,32 @@ class TtsControllerAwaitWithRetryTest {
 
         assertTrue("An already-succeeded Deferred must be reused, not recreated", result == "cached")
     }
+
+    @Test
+    fun `played chunk is evicted from the cache after successful playback`() = runBlocking {
+        val cache: ConcurrentMap<String, Deferred<String>> = ConcurrentHashMap()
+        cache["chunk-1"] = CompletableDeferred<String>().apply { complete("audio") }
+        var played = false
+
+        playAndEvict(cache, "chunk-1") { played = true }
+
+        assertTrue(played)
+        assertFalse("Played audio must not stay cached until stop", cache.containsKey("chunk-1"))
+    }
+
+    @Test
+    fun `played chunk is evicted even when playback throws`() = runBlocking {
+        val cache: ConcurrentMap<String, Deferred<String>> = ConcurrentHashMap()
+        cache["chunk-1"] = CompletableDeferred<String>().apply { complete("audio") }
+
+        val error = try {
+            playAndEvict(cache, "chunk-1") { throw IllegalStateException("player died") }
+            null
+        } catch (e: IllegalStateException) {
+            e
+        }
+
+        assertEquals("player died", error?.message)
+        assertFalse(cache.containsKey("chunk-1"))
+    }
 }

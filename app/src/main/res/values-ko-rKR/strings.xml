@@ -4136,6 +4136,7 @@
   <string name="media_creation_error_asset_missing">에셋 파일이 더 이상 존재하지 않습니다. 제거한 후 다시 추가해 주세요.</string>
   <string name="media_creation_error_cancelled_remotely">작업이 서버에서 취소되었습니다</string>
   <string name="media_creation_error_download_failed">결과를 다운로드하지 못했습니다 (HTTP %1$d)</string>
+  <string name="media_creation_error_result_too_large">결과 파일이 %1$d MB 제한을 초과했습니다</string>
   <string name="media_creation_error_expired">작업이 만료되었습니다</string>
   <string name="media_creation_error_interrupted">작업이 끝나기 전에 앱이 종료되었습니다</string>
   <string name="media_creation_error_kind_unsupported">%1$s는 이 유형의 모델을 지원하지 않습니다</string>
