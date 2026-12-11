@@ -264,8 +264,6 @@ fun darkExtendColors() =
     )
 
 object CustomColors {
-    var black = false
-
     val topBarColors: TopAppBarColors
         @Composable get() {
             return if (!LocalDarkMode.current) {

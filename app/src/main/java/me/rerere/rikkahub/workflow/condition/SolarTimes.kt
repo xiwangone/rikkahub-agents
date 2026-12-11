@@ -139,7 +139,7 @@ object SolarTimes {
             }
 
         // 7. Local mean time.
-        var t = h + ra - (0.06571 * tApprox) - 6.622
+        val t = h + ra - (0.06571 * tApprox) - 6.622
 
         // 8. Adjust to UTC then to local zone.
         var utHours = t - lngHour
