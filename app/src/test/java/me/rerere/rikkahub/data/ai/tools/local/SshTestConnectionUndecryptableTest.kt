@@ -110,6 +110,7 @@ class SshTestConnectionUndecryptableTest {
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
         override suspend fun getByName(name: String): SshHostEntity? = store[name]
         override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
+        override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = store.values.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) {
             store[host.name] = host
         }

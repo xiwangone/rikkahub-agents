@@ -140,6 +140,8 @@ class VaultReferenceLocatorTest {
         override suspend fun getAll(): List<SshHostEntity> = hosts.toList()
         override suspend fun getByName(name: String): SshHostEntity? = hosts.find { it.name == name }
         override suspend fun getByHost(host: String): SshHostEntity? = hosts.find { it.host == host }
+        override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? =
+            hosts.find { it.host == host && it.port == port }
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
         override suspend fun upsert(host: SshHostEntity) = Unit
         override suspend fun delete(host: SshHostEntity) = Unit

@@ -102,6 +102,7 @@ class VaultReferenceSyncRenameEverywhereTest {
         override suspend fun getAll(): List<SshHostEntity> = emptyList()
         override suspend fun getByName(name: String): SshHostEntity? = null
         override suspend fun getByHost(host: String): SshHostEntity? = null
+        override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = null
         override suspend fun upsert(host: SshHostEntity) = Unit
         override suspend fun delete(host: SshHostEntity) = Unit
         override suspend fun deleteByName(name: String) = Unit

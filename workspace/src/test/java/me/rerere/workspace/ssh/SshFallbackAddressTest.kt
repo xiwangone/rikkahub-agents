@@ -101,6 +101,28 @@ class SshFallbackAddressTest {
     }
 
     @Test
+    fun `normalize dedupes host case-insensitively`() {
+        // DNS 与 IPv6 字面量不区分大小写：只留先出现的一行，存的值保持原样；
+        // 端口不同仍是两个地址。
+        assertEquals(
+            listOf(
+                SshFallbackAddress("EXAMPLE.com", 22),
+                SshFallbackAddress("example.com", 2222),
+                SshFallbackAddress("2001:DB8::1", null),
+            ),
+            normalizeFallbackAddresses(
+                listOf(
+                    SshFallbackAddress("EXAMPLE.com", 22),
+                    SshFallbackAddress("example.com", 22),
+                    SshFallbackAddress("example.com", 2222),
+                    SshFallbackAddress("2001:DB8::1", null),
+                    SshFallbackAddress("2001:db8::1", null),
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `json object array drops out of range ports`() {
         assertEquals(
             listOf(SshFallbackAddress("10.0.0.2", null), SshFallbackAddress("10.0.0.3", 2222)),
@@ -152,6 +174,27 @@ class SshFallbackAddressTest {
                     SshFallbackAddress("64.205.78.70", null),
                     SshFallbackAddress("2606:6680:5:1::1", 2222),
                     SshFallbackAddress("100.66.66.1", null),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `targets drop fallback duplicating primary only by case`() {
+        // 备选与主地址仅大小写不同时不重复拨号；端口不同仍是另一条路。
+        assertEquals(
+            listOf(
+                "example.com" to 22,
+                "Example.COM" to 2222,
+                "203.0.113.70" to 22,
+            ),
+            fallbackAddressTargets(
+                "example.com",
+                22,
+                listOf(
+                    SshFallbackAddress("EXAMPLE.com", null),
+                    SshFallbackAddress("Example.COM", 2222),
+                    SshFallbackAddress("203.0.113.70", null),
                 ),
             ),
         )

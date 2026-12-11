@@ -497,7 +497,9 @@ internal suspend fun WorkspaceRepository.toConnectionConfig(
         // 问题由 toConnectionConfig 的凭证解析按口径报出，不在这里提前炸掉。
         val savedHost = runCatching { getKoin().get<SshHostRepository>() }
             .getOrNull()?.let { repo ->
-                runCatching { repo.getByHost(host) }
+                // 按地址 + 端口精确匹配：同一地址可挂多台主机（不同端口），
+                // 只按地址查可能取到另一台主机的平台，走错平台预设 / 命令。
+                runCatching { repo.getByHostAndPort(host, port) }
                     .onFailure { e ->
                         if (e is CancellationException) throw e
                         AppLog.w("WorkspaceRepo", "saved host lookup failed, ignoring", e)

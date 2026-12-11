@@ -22,7 +22,7 @@ private const val ENC_PREFIX = "enc:v1:"
  * 兼容与失败语义：
  * - 历史明文（无前缀）读取时原样返回，不需要迁移；
  * - 密钥丢失（卸载重装、跨设备恢复备份）导致解密失败时**绝不把密文原文当密码发出**：
- *   单主机读取（[getByName]/[getByHost]，连接路径）抛 [UndecryptableCredentialException]，
+ *   单主机读取（[getByName]/[getByHost]/[getByHostAndPort]，连接路径）抛 [UndecryptableCredentialException]，
  *   调用方须向用户明示「凭证无法解密」并请其重填；
  *   列表读取（[getAll]，仅供展示/备份/引用扫描，不作认证材料）逐主机宽容：
  *   解不开的字段保留密文原文（保盘上数据与备份可还原性），并记一条警告日志。
@@ -41,7 +41,7 @@ class UndecryptableCredentialException(
 class SshHostRepository(private val dao: SshHostDao) {
     /**
      * 列表读取：仅供展示/备份/引用扫描。解不开的字段保留密文原文（见类注释分层口径），
-     * 绝不能把返回实体的 secret 字段当作认证材料——连接一律走 [getByName]/[getByHost]。
+     * 绝不能把返回实体的 secret 字段当作认证材料——连接一律走 [getByName]/[getByHost]/[getByHostAndPort]。
      */
     suspend fun getAll(): List<SshHostEntity> = dao.getAll().map { it.withSecretsDecrypted(lenient = true) }
 
@@ -50,6 +50,10 @@ class SshHostRepository(private val dao: SshHostDao) {
 
     /** 单主机读取（连接路径）：任一加密字段解不开即抛 [UndecryptableCredentialException]。 */
     suspend fun getByHost(host: String): SshHostEntity? = dao.getByHost(host)?.withSecretsDecrypted(lenient = false)
+
+    /** 单主机读取（连接路径）：按地址 + 端口精确取一行，任一加密字段解不开即抛 [UndecryptableCredentialException]。 */
+    suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? =
+        dao.getByHostAndPort(host, port)?.withSecretsDecrypted(lenient = false)
 
     /**
      * 保存一台主机。编辑页改名时传 [previousName]：先 upsert 新行再删旧行，不留重复行；

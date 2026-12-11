@@ -133,7 +133,10 @@ fun normalizeFallbackAddresses(input: List<SshFallbackAddress>): List<SshFallbac
         // 端口同样要拦住越界值：JSON 列可能来自导入的备份或手改的工作区配置，
         // 0 / 65536 之类会一路带到 JSch 拨号，报出的错与「不通」难分辨。
         if (entry.port != null && entry.port !in 1..65535) continue
-        if (!seen.add(host to entry.port)) continue
+        // 去重键用小写 host：DNS 与 IPv6 字面量不区分大小写，
+        // `EXAMPLE.com` 与 `example.com` 是同一台机器，只留先出现的一行。
+        // 存的值保持原样（只 trim），展示不改。
+        if (!seen.add(host.lowercase() to entry.port)) continue
         out += SshFallbackAddress(host, entry.port)
         if (out.size >= MAX_FALLBACK_ADDRESSES) break
     }
@@ -174,6 +177,9 @@ fun encodeFallbackAddresses(list: List<SshFallbackAddress>): String? {
 /**
  * 拨号候选顺序：主地址在先，备用地址按配置顺序跟后（端口缺省取主端口），
  * 与主地址重复的行去掉。调用方按序尝试，通一个即用。
+ *
+ * 与主地址比对同样不区分大小写：归一化只去备选之间的重，备选与主地址
+ * 仅大小写不同（如主 `example.com`、备选 `EXAMPLE.com`）仍会在这里撞上。
  */
 fun fallbackAddressTargets(
     primaryHost: String,
@@ -181,10 +187,13 @@ fun fallbackAddressTargets(
     fallbacks: List<SshFallbackAddress>,
 ): List<Pair<String, Int>> {
     val out = ArrayList<Pair<String, Int>>()
+    val seen = LinkedHashSet<Pair<String, Int>>()
     out += primaryHost to primaryPort
+    seen += primaryHost.lowercase() to primaryPort
     for (fb in normalizeFallbackAddresses(fallbacks)) {
         val target = fb.host to (fb.port ?: primaryPort)
-        if (target !in out) out += target
+        if (!seen.add(target.first.lowercase() to target.second)) continue
+        out += target
     }
     return out
 }

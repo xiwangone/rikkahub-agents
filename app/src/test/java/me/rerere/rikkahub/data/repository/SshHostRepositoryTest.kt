@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -83,6 +84,23 @@ class SshHostRepositoryTest {
         } catch (e: UndecryptableCredentialException) {
             assertTrue(e.message!!.contains("cannot be decrypted"))
         }
+        // 同一主机走 getByHostAndPort 同样抛错
+        try {
+            repo.getByHostAndPort("203.0.113.2", 22)
+            fail("expected UndecryptableCredentialException")
+        } catch (e: UndecryptableCredentialException) {
+            assertTrue(e.message?.contains("cannot be decrypted") == true)
+        }
+    }
+
+    @Test
+    fun `getByHostAndPort matches host and port exactly`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "linux-host", host = "203.0.113.9", port = 22, user = "tester", platform = "LINUX", createdAtMs = 0L))
+        repo.upsert(SshHostEntity(name = "windows-host", host = "203.0.113.9", port = 2222, user = "tester", platform = "WINDOWS", createdAtMs = 0L))
+        assertEquals("linux-host", repo.getByHostAndPort("203.0.113.9", 22)?.name)
+        assertEquals("windows-host", repo.getByHostAndPort("203.0.113.9", 2222)?.name)
+        assertNull(repo.getByHostAndPort("203.0.113.9", 2200))
+        assertNull(repo.getByHostAndPort("203.0.113.10", 22))
     }
 
     @Test
@@ -187,6 +205,7 @@ class SshHostRepositoryTest {
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
         override suspend fun getByName(name: String): SshHostEntity? = store[name]
         override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
+        override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = store.values.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) {
             store[host.name] = host
         }

@@ -44,6 +44,10 @@ import org.robolectric.annotation.Config
  * - 探针缓存文件损坏 → 按"无缓存"处理，不抛异常；
  * - 探针缓存健康时仍以探针结论为准（守卫没把正常路径改坏）。
  *
+ * F8 回归：同一地址挂多台主机时已保存主机按 host+port 精确匹配，
+ * 各端口取各自的平台；无精确端口匹配时不借用其他端口的平台，
+ * 按无已保存主机回退（AUTO / 探针 / 全局默认）。
+ *
  * Koin 在每个测试前后启停（测试用 Application 不是 RikkaHubApp，不会自己
  * 起 Koin；Robolectric 每个方法重建 Application，DataStore 委托也是每个
  * 方法一份新的，损坏文件测试不会污染其他方法）。
@@ -85,15 +89,19 @@ class WorkspaceResolveSshPlatformTest {
         return runBlocking { task.await() }
     }
 
-    /** getByHost 按构造参数抛错或返回固定实体；其余方法走空实现。 */
+    /** 已保存主机查找按构造参数抛错或按 host / host+port 精确匹配；其余方法走空实现。 */
     private class FakeSshHostDao(
         private val hostEntity: SshHostEntity? = null,
-        private val throwOnGetByHost: Boolean = false,
+        private val throwOnSavedHostLookup: Boolean = false,
+        private val extraHosts: List<SshHostEntity> = emptyList(),
     ) : SshHostDao {
-        override suspend fun getAll(): List<SshHostEntity> = listOfNotNull(hostEntity)
-        override suspend fun getByName(name: String): SshHostEntity? = hostEntity?.takeIf { it.name == name }
+        private val hosts: List<SshHostEntity> = listOfNotNull(hostEntity) + extraHosts
+        override suspend fun getAll(): List<SshHostEntity> = hosts
+        override suspend fun getByName(name: String): SshHostEntity? = hosts.firstOrNull { it.name == name }
         override suspend fun getByHost(host: String): SshHostEntity? =
-            if (throwOnGetByHost) throw IllegalStateException("ssh host db unavailable") else hostEntity
+            if (throwOnSavedHostLookup) throw IllegalStateException("ssh host db unavailable") else hosts.firstOrNull { it.host == host }
+        override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? =
+            if (throwOnSavedHostLookup) throw IllegalStateException("ssh host db unavailable") else hosts.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) = Unit
         override suspend fun delete(host: SshHostEntity) = Unit
         override suspend fun deleteByName(name: String) = Unit
@@ -139,7 +147,7 @@ class WorkspaceResolveSshPlatformTest {
     @Test
     fun `saved host lookup failure falls back to AUTO`() {
         perform {
-            val h = openHarness(SshHostRepository(FakeSshHostDao(throwOnGetByHost = true)))
+            val h = openHarness(SshHostRepository(FakeSshHostDao(throwOnSavedHostLookup = true)))
             assertEquals("AUTO", h.repository.resolveSshPlatform(HOST, 22))
         }
     }
@@ -147,7 +155,7 @@ class WorkspaceResolveSshPlatformTest {
     @Test
     fun `explicit workspace platform wins even when saved host lookup fails`() {
         perform {
-            val h = openHarness(SshHostRepository(FakeSshHostDao(throwOnGetByHost = true)))
+            val h = openHarness(SshHostRepository(FakeSshHostDao(throwOnSavedHostLookup = true)))
             assertEquals(
                 "WINDOWS",
                 h.repository.resolveSshPlatform(HOST, 22, workspacePlatform = SshPlatform.WINDOWS),
@@ -164,6 +172,26 @@ class WorkspaceResolveSshPlatformTest {
                 SshHostProbeResult(platform = "WINDOWS", probedAtMs = System.currentTimeMillis()),
             )
             assertEquals("WINDOWS", h.repository.resolveSshPlatform(PROBE_HOST, 22))
+        }
+    }
+
+    @Test
+    fun `same host on different ports resolves each port's own platform`() {
+        perform {
+            val linuxHost = SshHostEntity(name = "linux-host", host = HOST, port = 22, user = "tester", platform = "LINUX", createdAtMs = 0L)
+            val windowsHost = SshHostEntity(name = "windows-host", host = HOST, port = 2222, user = "tester", platform = "WINDOWS", createdAtMs = 0L)
+            val h = openHarness(SshHostRepository(FakeSshHostDao(hostEntity = linuxHost, extraHosts = listOf(windowsHost))))
+            assertEquals("LINUX", h.repository.resolveSshPlatform(HOST, 22))
+            assertEquals("WINDOWS", h.repository.resolveSshPlatform(HOST, 2222))
+        }
+    }
+
+    @Test
+    fun `no exact port match falls back instead of borrowing another port's platform`() {
+        perform {
+            val windowsHost = SshHostEntity(name = "windows-host", host = HOST, port = 2222, user = "tester", platform = "WINDOWS", createdAtMs = 0L)
+            val h = openHarness(SshHostRepository(FakeSshHostDao(hostEntity = windowsHost)))
+            assertEquals("AUTO", h.repository.resolveSshPlatform(HOST, 22))
         }
     }
 
