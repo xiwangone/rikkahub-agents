@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.data.db.entity
 
+import kotlinx.serialization.json.Json
 import me.rerere.workspace.ssh.SshFallbackAddress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -64,5 +67,28 @@ class SshHostEntityTest {
             listOf(SshFallbackAddress("10.0.0.2", null)),
             host(fallbackAddressesJson = """["10.0.0.2"]""").fallbackAddresses(),
         )
+    }
+
+    @Test
+    fun `legacy backup json without id decodes with a generated id`() {
+        // v52 及更早的逻辑备份 ssh_hosts.json 没有 id 字段：导入不能因此失败，
+        // 缺失时生成新 id，仓储层再按 name 与已有行对齐。
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val legacy = """[{"name":"old-host","host":"203.0.113.1","port":22,"user":"tester","createdAtMs":1}]"""
+        val decoded = json.decodeFromString<List<SshHostEntity>>(legacy)
+        assertEquals(1, decoded.size)
+        assertEquals("old-host", decoded[0].name)
+        assertTrue("generated id must not be blank", decoded[0].id.isNotBlank())
+    }
+
+    @Test
+    fun `id survives a json round trip and differs per new host`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val original = host()
+        val decoded = json.decodeFromString<List<SshHostEntity>>(
+            json.encodeToString(listOf(original)),
+        )
+        assertEquals(original.id, decoded[0].id)
+        assertNotEquals(host().id, host().id)
     }
 }

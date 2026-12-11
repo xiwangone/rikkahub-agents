@@ -385,17 +385,87 @@ class SshHostRepositoryTest {
         assertNotNull(repo.getByName("doomed"))
     }
 
+    @Test
+    fun `rename keeps the stable id and leaves a single row`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "203.0.113.1", user = "tester", createdAtMs = 1L))
+        val idBefore = requireNotNull(repo.getByName("old")).id
+        // 编辑对话框构造的是新实体（id 为新生成值），身份按 previousName 对齐。
+        repo.upsert(
+            SshHostEntity(name = "new", host = "203.0.113.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        assertEquals(1, repo.getAll().size)
+        assertEquals(idBefore, repo.getByName("new")?.id)
+    }
+
+    @Test
+    fun `save under the same name updates the same row and keeps its id`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "h1", host = "203.0.113.1", user = "tester", createdAtMs = 1L))
+        val idBefore = requireNotNull(repo.getByName("h1")).id
+        // 保存工具每次构造新实体（新 id）：同名保存必须更新同一行，不能拆行或换 id。
+        repo.upsert(SshHostEntity(name = "h1", host = "203.0.113.2", user = "tester", createdAtMs = 2L))
+        assertEquals(1, repo.getAll().size)
+        assertEquals(idBefore, repo.getByName("h1")?.id)
+        assertEquals("203.0.113.2", repo.getByName("h1")?.host)
+    }
+
+    @Test
+    fun `upsert with a known id and a new name renames and rewrites references`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "old", host = "203.0.113.1", user = "tester", createdAtMs = 1L))
+        repo.upsert(SshHostEntity(name = "jumper", host = "203.0.113.2", user = "tester", createdAtMs = 2L, jumpHost = "old"))
+        val stored = requireNotNull(repo.getByName("old"))
+        repo.upsert(stored.copy(name = "new"))
+        assertEquals(2, repo.getAll().size)
+        assertNull(repo.getByName("old"))
+        assertEquals(stored.id, repo.getByName("new")?.id)
+        assertEquals("new", repo.getByName("jumper")?.jumpHost)
+    }
+
+    @Test
+    fun `imported host with a foreign id merges by name and keeps the local id`() = runBlocking {
+        repo.upsert(SshHostEntity(name = "h1", host = "203.0.113.1", user = "tester", createdAtMs = 1L))
+        val localId = requireNotNull(repo.getByName("h1")).id
+        // 逻辑备份导入：异地 id + 同名 → 合并到本地行，本地 id 不变。
+        repo.upsert(
+            SshHostEntity(id = "foreign-id-0001", name = "h1", host = "203.0.113.9", user = "tester", createdAtMs = 1L),
+        )
+        assertEquals(1, repo.getAll().size)
+        assertEquals(localId, repo.getByName("h1")?.id)
+        assertEquals("203.0.113.9", repo.getByName("h1")?.host)
+        // 异地 id + 新名 → 新行保留传入 id，跨设备身份延续。
+        repo.upsert(
+            SshHostEntity(id = "foreign-id-0002", name = "h2", host = "203.0.113.3", user = "tester", createdAtMs = 2L),
+        )
+        assertEquals("foreign-id-0002", repo.getByName("h2")?.id)
+    }
+
+    @Test
+    fun `dao upsert refuses a duplicate name instead of overwriting`() = runBlocking {
+        dao.upsert(SshHostEntity(name = "h1", host = "203.0.113.1", user = "tester", createdAtMs = 1L))
+        try {
+            dao.upsert(SshHostEntity(name = "h1", host = "203.0.113.2", user = "tester", createdAtMs = 2L))
+            fail("expected upsert conflict for duplicate name")
+        } catch (_: IllegalStateException) {
+            // 假 DAO 用 check 模拟唯一索引冲突；生产 Room 抛 SQLiteConstraintException。
+        }
+        assertEquals("203.0.113.1", dao.getByName("h1")?.host)
+    }
+
     private class FakeSshHostDao : SshHostDao {
         private val store = LinkedHashMap<String, SshHostEntity>()
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
         override suspend fun getByName(name: String): SshHostEntity? = store[name]
+        override suspend fun getById(id: String): SshHostEntity? = store.values.firstOrNull { it.id == id }
         override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = store.values.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) {
+            // 主键是稳定 id、name 唯一：同 id 改名时旧名键必须消失；
+            // name 撞上另一行时像唯一索引一样抛错，不覆盖对方。
+            check(store.values.none { it.name == host.name && it.id != host.id }) {
+                "name conflict: ${host.name}"
+            }
+            store.entries.removeAll { it.value.id == host.id && it.key != host.name }
             store[host.name] = host
-        }
-        override suspend fun delete(host: SshHostEntity) {
-            store.remove(host.name)
         }
         override suspend fun deleteByName(name: String): Int =
             if (store.remove(name) != null) 1 else 0
@@ -413,9 +483,9 @@ class SshHostRepositoryTest {
             upsertAllCalls++
             super<SshHostDao>.upsertAll(hosts)
         }
-        override suspend fun renameHost(newHost: SshHostEntity, oldName: String, rewrittenHosts: List<SshHostEntity>) {
+        override suspend fun renameHost(newHost: SshHostEntity, rewrittenHosts: List<SshHostEntity>) {
             renameHostCalls++
-            super<SshHostDao>.renameHost(newHost, oldName, rewrittenHosts)
+            super<SshHostDao>.renameHost(newHost, rewrittenHosts)
         }
     }
 }

@@ -101,10 +101,10 @@ class VaultReferenceSyncRenameEverywhereTest {
     private fun emptySshHostDao(): SshHostDao = object : SshHostDao {
         override suspend fun getAll(): List<SshHostEntity> = emptyList()
         override suspend fun getByName(name: String): SshHostEntity? = null
+        override suspend fun getById(id: String): SshHostEntity? = null
         override suspend fun getByHost(host: String): SshHostEntity? = null
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = null
         override suspend fun upsert(host: SshHostEntity) = Unit
-        override suspend fun delete(host: SshHostEntity) = Unit
         override suspend fun deleteByName(name: String): Int = 0
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 0
     }
@@ -310,6 +310,7 @@ class VaultReferenceSyncRenameEverywhereTest {
         var failOnUpsertName: String? = null
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
         override suspend fun getByName(name: String): SshHostEntity? = store[name]
+        override suspend fun getById(id: String): SshHostEntity? = store.values.firstOrNull { it.id == id }
         override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? =
             store.values.firstOrNull { it.host == host && it.port == port }
@@ -327,9 +328,6 @@ class VaultReferenceSyncRenameEverywhereTest {
                 store.putAll(snapshot)
                 throw e
             }
-        }
-        override suspend fun delete(host: SshHostEntity) {
-            store.remove(host.name)
         }
         override suspend fun deleteByName(name: String): Int =
             if (store.remove(name) != null) 1 else 0

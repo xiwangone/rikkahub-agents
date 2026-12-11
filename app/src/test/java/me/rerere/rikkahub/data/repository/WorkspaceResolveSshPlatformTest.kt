@@ -98,12 +98,12 @@ class WorkspaceResolveSshPlatformTest {
         private val hosts: List<SshHostEntity> = listOfNotNull(hostEntity) + extraHosts
         override suspend fun getAll(): List<SshHostEntity> = hosts
         override suspend fun getByName(name: String): SshHostEntity? = hosts.firstOrNull { it.name == name }
+        override suspend fun getById(id: String): SshHostEntity? = hosts.firstOrNull { it.id == id }
         override suspend fun getByHost(host: String): SshHostEntity? =
             if (throwOnSavedHostLookup) throw IllegalStateException("ssh host db unavailable") else hosts.firstOrNull { it.host == host }
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? =
             if (throwOnSavedHostLookup) throw IllegalStateException("ssh host db unavailable") else hosts.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) = Unit
-        override suspend fun delete(host: SshHostEntity) = Unit
         override suspend fun deleteByName(name: String): Int = 0
         override suspend fun recordConnectionResult(name: String, atMs: Long, address: String, ok: Boolean): Int = 1
     }

@@ -144,6 +144,8 @@ internal fun SshHostEditDialog(
         val portV = port.toIntOrNull() ?: return null
         if (hostV.isBlank() || userV.isBlank()) return null
         return SshHostEntity(
+            // 编辑已有主机时带回稳定 id，保存按 id 对齐同一行；新建走默认值生成。
+            id = initial?.id ?: java.util.UUID.randomUUID().toString(),
             name = name.trim().ifBlank { hostV },
             host = hostV,
             port = portV,
@@ -168,7 +170,8 @@ internal fun SshHostEditDialog(
     }
 
     val nameInvalid = validationAttempted && name.trim().isBlank()
-    // 改名撞上另一台已保存主机的名字时不让保存：upsert 是 REPLACE，撞名会把对方整行覆盖掉。
+    // 改名撞上另一台已保存主机的名字时不让保存：name 有唯一索引，撞名保存会被拒绝，
+    // 先在界面上拦住给明确提示。
     val nameTaken = name.trim().isNotEmpty() &&
         name.trim() != (initial?.name ?: "") &&
         savedHosts.any { it.name == name.trim() }
@@ -682,6 +685,8 @@ internal fun SshHostEditDialog(
                     }
                     onSave(
                         SshHostEntity(
+                            // 编辑已有主机时带回稳定 id，改名也还是同一行；新建走默认值生成。
+                            id = initial?.id ?: java.util.UUID.randomUUID().toString(),
                             name = nameV,
                             host = hostV,
                             port = portV,

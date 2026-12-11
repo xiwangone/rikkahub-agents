@@ -56,32 +56,45 @@ class SshHostRepository(private val dao: SshHostDao) {
         dao.getByHostAndPort(host, port)?.withSecretsDecrypted(lenient = false)
 
     /**
-     * 保存一台主机。编辑页改名时传 [previousName]：新行落盘、旧行删除、其余主机里
-     * 指向旧名的引用改写为新名，三者同一事务提交（[SshHostDao.renameHost]），
-     * 中途失败不留新旧混杂的中间态。
-     * 新名已被另一台主机占用时拒绝，避免把对方整行覆盖掉（对话框里已先拦，这里是并发兜底）。
-     * 名字没变或 previousName 为空时就是普通 upsert（模型工具 / 导入 / 引用同步走这里）。
+     * 保存一台主机。身份是稳定 id，[host] 自带的 id 只是线索之一：编辑对话框
+     * 与保存工具构造的是新实体（id 为新生成值），真正的身份要按下面的顺序
+     * 对齐到已有行，保存才不会把一台主机拆成两行或盖掉另一台：
+     * 1. 传了 [previousName]（编辑页保存）：以旧名行或同 id 行为准；
+     * 2. 没传：先按 name 对齐（保存工具 / 逻辑备份导入的合并语义——同名即
+     *    同一台，沿用已有行的 id，传入的异地 id 丢弃），name 对不上再按
+     *    id 对齐（带真实 id 改名，引用随之改写）；
+     * 3. 都对不上：新行插入，保留传入 id（跨设备导入的身份得以延续）。
      *
-     * 改名与删除语义不同：删除清掉引用，改名把引用改写为新名。被改名主机自身的
-     * jumpHost/fallback 里若还指着旧名（改名前自指），同样改写为新名。
+     * 新名已被另一台主机占用时拒绝并抛错，避免把对方整行覆盖掉（对话框里
+     * 已先拦，这里是并发兜底；唯一索引是最后一道，冲突同样抛错可见）。
+     * 改名时其余主机里指向旧名的引用改写为新名，与改名行同一事务提交
+     * （[SshHostDao.renameHost]）；被改名主机自身的 jumpHost/fallback 里若
+     * 还指着旧名（改名前自指），同样改写为新名。
+     * 改名与删除语义不同：删除清掉引用，改名把引用改写为新名。
      */
     suspend fun upsert(host: SshHostEntity, previousName: String? = null) {
-        if (previousName != null && previousName != host.name && dao.getByName(host.name) != null) {
+        val existing = when {
+            previousName != null -> dao.getByName(previousName) ?: dao.getById(host.id)
+            else -> dao.getByName(host.name) ?: dao.getById(host.id)
+        }
+        val nameOwner = dao.getByName(host.name)
+        if (nameOwner != null && nameOwner.id != existing?.id) {
             error("SSH host name already exists: ${host.name}")
         }
         AppLog.i("SshHostRepo", "upsert: ${host.name} (${host.host}:${host.port})")
-        if (previousName != null && previousName != host.name) {
-            val rewrittenHost = rewriteHostReferences(host, previousName, host.name) ?: host
+        val resolved = if (existing != null) host.copy(id = existing.id) else host
+        val oldName = existing?.name
+        if (oldName != null && oldName != resolved.name) {
+            val rewrittenHost = rewriteHostReferences(resolved, oldName, resolved.name) ?: resolved
             val rewrittenOthers = getAll()
-                .filter { it.name != previousName }
-                .mapNotNull { rewriteHostReferences(it, previousName, host.name) }
+                .filter { it.id != resolved.id }
+                .mapNotNull { rewriteHostReferences(it, oldName, resolved.name) }
             dao.renameHost(
                 rewrittenHost.withSecretsEncrypted(),
-                previousName,
                 rewrittenOthers.map { it.withSecretsEncrypted() },
             )
         } else {
-            dao.upsert(host.withSecretsEncrypted())
+            dao.upsert(resolved.withSecretsEncrypted())
         }
     }
 

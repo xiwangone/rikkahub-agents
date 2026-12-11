@@ -438,8 +438,8 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
             ))
         }
         // 模型只给得出可编辑列（保存映射里列出的那些）。用户侧列——自定义标题、备用拨号
-        // 地址、最近连接记录、主机密钥轮换开关、来源样板、代理命令——upsert 是 REPLACE
-        // 整行覆盖，不在这里沿用原行，一次 save_ssh_host 就会把它们清空（设置页配好的
+        // 地址、最近连接记录、主机密钥轮换开关、来源样板、代理命令——保存是整行写回，
+        // 不在这里沿用原行，一次 save_ssh_host 就会把它们清空（设置页配好的
         // 备用地址与标题静默丢失）。模型拿不到这些列，沿用不会引入注入面。
         // 读原行失败（如密钥不可解）时按全新行处理：不能因为“读不到旧值”让保存整体失败。
         val existing = try {
@@ -453,6 +453,8 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
             entity
         } else {
             entity.copy(
+                // 沿用原行稳定 id：同名保存更新同一行，不拆成两行。
+                id = existing.id,
                 title = existing.title,
                 fallbackAddressesJson = existing.fallbackAddressesJson,
                 lastConnectedAtMs = existing.lastConnectedAtMs,

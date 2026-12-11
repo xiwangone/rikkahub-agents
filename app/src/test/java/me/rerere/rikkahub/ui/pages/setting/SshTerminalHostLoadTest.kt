@@ -91,15 +91,19 @@ class SshTerminalHostLoadTest {
         private val store = LinkedHashMap<String, SshHostEntity>()
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
         override suspend fun getByName(name: String): SshHostEntity? = store[name]
+        override suspend fun getById(id: String): SshHostEntity? = store.values.firstOrNull { it.id == id }
         override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = store.values.firstOrNull { it.host == host && it.port == port }
         override suspend fun upsert(host: SshHostEntity) {
+            // 主键是稳定 id、name 唯一：同 id 改名时旧名键必须消失；
+            // name 撞上另一行时像唯一索引一样抛错，不覆盖对方。
+            check(store.values.none { it.name == host.name && it.id != host.id }) {
+                "name conflict: ${host.name}"
+            }
+            store.entries.removeAll { it.value.id == host.id && it.key != host.name }
             store[host.name] = host
         }
 
-        override suspend fun delete(host: SshHostEntity) {
-            store.remove(host.name)
-        }
 
         override suspend fun deleteByName(name: String): Int =
             if (store.remove(name) != null) 1 else 0

@@ -168,11 +168,14 @@ import me.rerere.rikkahub.workflow.db.WorkflowRunEntity
         // （备用拨号地址）/ lastConnectedAtMs / lastConnectedAddress /
         // lastConnectionOk（最近一次连接尝试）五列，全部可空、纯加列可自动迁移
         AutoMigration(from = 51, to = 52),
+        // v53: ssh_hosts 身份从用户可改的 name 换成稳定 id（id 作主键、name 唯一
+        // 索引）。主键变更 + 存量行逐行生成 id，自动迁移推断不了，
+        // 由手写 Migration_52_53 重建表完成。
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
 abstract class AppDatabase : RoomDatabase() {
-    companion object { const val VERSION = 52 }
+    companion object { const val VERSION = 53 }
     abstract fun conversationDao(): ConversationDAO
 
     abstract fun conversationCompactionDao(): ConversationCompactionDAO

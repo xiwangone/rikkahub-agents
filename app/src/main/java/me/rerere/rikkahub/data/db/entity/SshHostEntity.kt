@@ -2,21 +2,34 @@ package me.rerere.rikkahub.data.db.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
 import kotlinx.serialization.Serializable
 
 /**
  * A saved SSH host the LLM (or user) can reference by name.
+ *
+ * Identity is the stable [id] (generated once, never changes on rename);
+ * [name] is the human/LLM lookup key and stays unique via an index. Keeping
+ * the two apart means a rename is a plain row update instead of
+ * delete-old-row + insert-new-row, and saving can no longer silently
+ * overwrite a different host that happens to share the name.
  *
  * Secrets (password, privateKey, passphrase) are stored in plaintext in Room. This is the
  * same posture as the rest of the app's stored credentials (provider API keys, etc.).
  * Encryption-at-rest via Android Keystore would be a future hardening.
  */
 @Serializable
-@Entity(tableName = "ssh_hosts")
+@Entity(tableName = "ssh_hosts", indices = [Index(value = ["name"], unique = true)])
 data class SshHostEntity(
-    /** Display name; also the lookup key from the LLM. */
-    @PrimaryKey val name: String,
+    /**
+     * 稳定身份 id（新建时生成，改名不变）。旧备份 JSON 没有这个字段，
+     * 反序列化时走默认值生成新 id，导入合并按 name 对齐已有行。
+     */
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    /** Display name; also the lookup key from the LLM. Unique (index), but not identity. */
+    val name: String,
     val host: String,
     val port: Int = 22,
     val user: String,
