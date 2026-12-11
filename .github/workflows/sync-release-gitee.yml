@@ -47,11 +47,12 @@ jobs:
 
       - name: 下载 APK 资产
         env:
+          TAG: ${{ steps.meta.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           mkdir -p dist
-          gh release download "${{ steps.meta.outputs.tag }}" --repo "$GH_REPO" --dir dist --pattern '*.apk'
+          gh release download "$TAG" --repo "$GH_REPO" --dir dist --pattern '*.apk'
           # 下载失败不再被吞掉：至少要有一个 APK，否则后面的 release 会是 0 资产
           if ! ls dist/*.apk >/dev/null 2>&1; then
             echo "没有下载到任何 APK，同步失败" >&2

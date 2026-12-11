@@ -225,11 +225,19 @@ class WorkspaceApplyEditsAtomicityTest {
     ) {
         fun tool() = createApplyEditsTool(
             workspaceId = WORKSPACE_ID,
-            layout = WorkspaceLayout(
-                workspaceDir = WorkspaceManager.ROOTFS_WORKSPACE_DIR,
-                writableRoots = listOf(WorkspaceManager.ROOTFS_WORKSPACE_DIR),
+            approval = WorkspaceApprovalContext(
+                boundId = WORKSPACE_ID,
+                targets = mapOf(
+                    WORKSPACE_ID to WorkspaceApprovalTarget(
+                        layout = WorkspaceLayout(
+                            workspaceDir = WorkspaceManager.ROOTFS_WORKSPACE_DIR,
+                            writableRoots = listOf(WorkspaceManager.ROOTFS_WORKSPACE_DIR),
+                        ),
+                        overrides = emptyMap(),
+                    ),
+                ),
+                nameToIds = emptyMap(),
             ),
-            needsApproval = { false },
             workspaceRepository = repository,
         )
     }

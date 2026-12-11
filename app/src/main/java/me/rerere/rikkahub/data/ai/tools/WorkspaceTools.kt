@@ -66,7 +66,20 @@ suspend fun createWorkspaceTools(
     val workspace = workspaceRepository.getById(workspaceId) ?: return emptyList()
     val layout = workspaceRepository.layout(workspaceId) ?: return emptyList()
     val approvalOverrides = workspace.toolApprovalOverrides()
-    fun needsApproval(name: String) = resolveWorkspaceToolApprovalWithCentral(name, approvalOverrides)
+    // 预载全部工作区的 layout/overrides：审批判定按调用参数里的目标工作区走，
+    // 不能只看绑定区——否则切到另一个工作区写入时，目标区的开关与可写区
+    // 都不生效，等于绕过审批。
+    val allWorkspaces = workspaceRepository.getAll()
+    val approval = WorkspaceApprovalContext(
+        boundId = workspaceId,
+        targets = allWorkspaces.associate { ws ->
+            ws.id to WorkspaceApprovalTarget(
+                layout = if (ws.id == workspaceId) layout else workspaceRepository.layout(ws.id),
+                overrides = ws.toolApprovalOverrides(),
+            )
+        } + (workspaceId to WorkspaceApprovalTarget(layout, approvalOverrides)),
+        nameToIds = allWorkspaces.groupBy({ it.name.lowercase() }, { it.id }),
+    )
 
     val shellCwd = cwd?.let(layout::relativeToWorkspace)
     val supportsBackground = workspace.capabilities().backgroundShell
@@ -74,22 +87,22 @@ suspend fun createWorkspaceTools(
 
     return buildList {
         add(createListTool(workspaceRepository))
-        add(createReadFileTool(workspaceId, layout, ::needsApproval, workspaceRepository, isRemote))
-        add(createWriteFileTool(workspaceId, layout, ::needsApproval, workspaceRepository, isRemote))
-        add(createEditFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
-        add(createApplyEditsTool(workspaceId, layout, ::needsApproval, workspaceRepository))
-        add(createDiffFileTool(workspaceId, layout, ::needsApproval, workspaceRepository))
-        add(createShellTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd, supportsBackground))
-        add(createCreateFolderTool(workspaceId, layout, ::needsApproval, workspaceRepository))
-        add(createReadFolderTool(workspaceId, layout, ::needsApproval, workspaceRepository))
+        add(createReadFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
+        add(createWriteFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
+        add(createEditFileTool(workspaceId, layout, approval, workspaceRepository))
+        add(createApplyEditsTool(workspaceId, approval, workspaceRepository))
+        add(createDiffFileTool(workspaceId, layout, approval, workspaceRepository))
+        add(createShellTool(workspaceId, layout, approval, workspaceRepository, shellCwd, supportsBackground))
+        add(createCreateFolderTool(workspaceId, layout, approval, workspaceRepository))
+        add(createReadFolderTool(workspaceId, layout, approval, workspaceRepository))
         // 后台任务：本地跑在本机进程里，远程走 SSH detached 进程（见 RemoteBackgroundTasks）；
         // 两边都由 backgroundShell 位开关，仓库层按类型分流，工具不用分本地/远程两套。
         if (supportsBackground) {
-            add(createRunBackgroundTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd))
-            add(createBackgroundStatusTool(workspaceId, ::needsApproval, workspaceRepository))
-            add(createBackgroundKillTool(workspaceId, ::needsApproval, workspaceRepository))
+            add(createRunBackgroundTool(workspaceId, layout, approval, workspaceRepository, shellCwd))
+            add(createBackgroundStatusTool(workspaceId, approval, workspaceRepository))
+            add(createBackgroundKillTool(workspaceId, approval, workspaceRepository))
         }
-        add(createSearchCodeTool(workspaceId, layout, ::needsApproval, workspaceRepository, shellCwd))
+        add(createSearchCodeTool(workspaceId, layout, approval, workspaceRepository, shellCwd))
     } + me.rerere.agenttools.createAgentTools(
         AppAgentWorkspaceIO(workspaceId, workspaceRepository),
         approvalOverrides,
@@ -112,7 +125,7 @@ private fun String.isImagePath(): Boolean =
 private fun createReadFileTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
     isRemote: Boolean = false,
 ) = Tool(
@@ -153,7 +166,7 @@ private fun createReadFileTool(
             required = listOf("path"),
         )
     },
-    needsApproval = { needsApproval("workspace_read_file") },
+    needsApproval = { approval.needsApproval("workspace_read_file", it) },
     execute = {
         val args = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val path = args.absolutePath("path")
@@ -228,7 +241,7 @@ private fun createReadFileTool(
 private fun createWriteFileTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
     isRemote: Boolean = false,
 ) = Tool(
@@ -263,7 +276,7 @@ private fun createWriteFileTool(
             required = listOf("path", "text"),
         )
     },
-    needsApproval = { needsApproval("workspace_write_file") || it.pathOutsideWritableRoots(layout, "path") },
+    needsApproval = { approval.needsApprovalForPath("workspace_write_file", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
@@ -289,7 +302,7 @@ private fun createWriteFileTool(
 private fun createEditFileTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_edit_file",
@@ -339,7 +352,7 @@ private fun createEditFileTool(
             required = listOf("path"),
         )
     },
-    needsApproval = { needsApproval("workspace_edit_file") || it.pathOutsideWritableRoots(layout, "path") },
+    needsApproval = { approval.needsApprovalForPath("workspace_edit_file", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
@@ -423,7 +436,7 @@ internal const val MAX_DIFF_TOTAL_CHARS = 32 * 1024
 private fun createDiffFileTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "diff_files",
@@ -449,7 +462,7 @@ private fun createDiffFileTool(
             required = listOf("a", "b"),
         )
     },
-    needsApproval = { needsApproval("diff_files") },
+    needsApproval = { approval.needsApproval("diff_files", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
@@ -491,7 +504,7 @@ private fun createDiffFileTool(
 private fun createShellTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
     defaultCwd: String? = null,
     supportsBackground: Boolean = true,
@@ -504,7 +517,7 @@ private fun createShellTool(
             required = emptyList(),
         )
     },
-    needsApproval = { needsApproval("workspace_shell") },
+    needsApproval = { approval.needsApproval("workspace_shell", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
@@ -599,7 +612,7 @@ private fun createShellTool(
 private fun createCreateFolderTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_create_folder",
@@ -613,7 +626,7 @@ private fun createCreateFolderTool(
             required = listOf("path"),
         )
     },
-    needsApproval = { needsApproval("workspace_create_folder") || it.pathOutsideWritableRoots(layout, "path") },
+    needsApproval = { approval.needsApprovalForPath("workspace_create_folder", it) },
     execute = {
         val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
         val path = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).absolutePath("path")
@@ -626,7 +639,7 @@ private fun createCreateFolderTool(
 private fun createReadFolderTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_read_folder",
@@ -640,7 +653,7 @@ private fun createReadFolderTool(
             required = listOf("path"),
         )
     },
-    needsApproval = { needsApproval("workspace_read_folder") },
+    needsApproval = { approval.needsApproval("workspace_read_folder", it) },
     execute = {
         val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
         val path = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).absolutePath("path")
@@ -653,7 +666,7 @@ private fun createReadFolderTool(
 private fun createRunBackgroundTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
     defaultCwd: String? = null,
 ) = Tool(
@@ -690,7 +703,7 @@ private fun createRunBackgroundTool(
             required = listOf("command"),
         )
     },
-    needsApproval = { needsApproval("workspace_run_background") },
+    needsApproval = { approval.needsApproval("workspace_run_background", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
@@ -737,7 +750,7 @@ private fun createRunBackgroundTool(
 
 private fun createBackgroundStatusTool(
     workspaceId: String,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_background_status",
@@ -754,7 +767,7 @@ private fun createBackgroundStatusTool(
             required = emptyList(),
         )
     },
-    needsApproval = { needsApproval("workspace_background_status") },
+    needsApproval = { approval.needsApproval("workspace_background_status", it) },
     execute = {
         val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
         val taskId = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).string("id")
@@ -784,7 +797,7 @@ private fun createBackgroundStatusTool(
 
 private fun createBackgroundKillTool(
     workspaceId: String,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_background_kill",
@@ -801,7 +814,7 @@ private fun createBackgroundKillTool(
             required = listOf("id"),
         )
     },
-    needsApproval = { needsApproval("workspace_background_kill") },
+    needsApproval = { approval.needsApproval("workspace_background_kill", it) },
     execute = {
         val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
         val taskId = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).string("id") ?: error("id is required")

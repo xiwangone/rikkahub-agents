@@ -109,10 +109,11 @@ jobs:
           echo "KVM 可用：$(ls -l /dev/kvm)"
 
       - name: 校验参数组合
+        env:
+          VARIANT: ${{ inputs.build_variant }}
+          MODE: ${{ inputs.mode }}
+          APK_URL: ${{ inputs.apk_url }}
         run: |
-          VARIANT="${{ inputs.build_variant }}"
-          MODE="${{ inputs.mode }}"
-          APK_URL="${{ inputs.apk_url }}"
           if [ "$VARIANT" = "release" ] && [ "$MODE" = "instrumentation" ]; then
             echo "::error::release + instrumentation 不支持：请改用 mode=ai_patrol（或 debug + instrumentation）。"
             exit 1
@@ -177,16 +178,21 @@ jobs:
 
       - name: 汇总写入 Job Summary
         if: always()
+        env:
+          BUILD_VARIANT: ${{ inputs.build_variant }}
+          MODE: ${{ inputs.mode }}
+          API_LEVEL: ${{ inputs.api_level }}
+          SCENARIOS: ${{ inputs.scenarios }}
         run: |
           {
             echo "## 模拟器 UI 测试"
             echo ""
             echo "| 项 | 值 |"
             echo "|---|---|"
-            echo "| 包类型 | \`${{ inputs.build_variant }}\` |"
-            echo "| 测试类型 | \`${{ inputs.mode }}\` |"
-            echo "| API 级别 | ${{ inputs.api_level }} |"
-            echo "| 指定场景 | \`${{ inputs.scenarios }}\` |"
+            echo "| variant | \`$BUILD_VARIANT\` |"
+            echo "| mode | \`$MODE\` |"
+            echo "| api level | $API_LEVEL |"
+            echo "| scenarios | \`$SCENARIOS\` |"
             echo ""
             if [ -f ai-patrol-skipped.txt ]; then
               echo "> ⚠️ AI 巡检已跳过：未配置视觉模型 Secrets"
@@ -197,7 +203,7 @@ jobs:
               cat cold-launch-summary.md
               echo ""
             fi
-            REPORT_MD="ai-patrol-reports-${{ inputs.build_variant }}/report.md"
+            REPORT_MD="ai-patrol-reports-${BUILD_VARIANT}/report.md"
             if [ -f "$REPORT_MD" ]; then
               echo "### AI 巡检报告（节选）"
               echo ""

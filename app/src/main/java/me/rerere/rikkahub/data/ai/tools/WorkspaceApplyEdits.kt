@@ -13,9 +13,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
-import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.workspace.WorkspaceLayout
 
 /**
  * 跨文件事务编辑工具（App 侧对应物：`工具/multi-edit.py` 的工作区版本）。
@@ -28,8 +26,7 @@ import me.rerere.workspace.WorkspaceLayout
  */
 internal fun createApplyEditsTool(
     workspaceId: String,
-    layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
 ) = Tool(
     name = "workspace_apply_edits",
@@ -43,17 +40,7 @@ internal fun createApplyEditsTool(
     // 与 workspace_write_file / edit_file / create_folder 一致：任一路径落在可写区之外就要审批。
     // 漏了这一条时，工具被自动放行后能直接写到可写区之外（免审批越界写）。
     // 参数是 JsonElement（不是 JsonObject），解析失败按“需要审批”处理，免得漏审。
-    needsApproval = { args ->
-        if (needsApproval("workspace_apply_edits")) {
-            true
-        } else {
-            runCatching {
-                args.jsonObjectOrNull?.get("files")
-                    ?.jsonArrayOrNull
-                    ?.any { it.pathOutsideWritableRoots(layout, "path") }
-            }.getOrNull() ?: true
-        }
-    },
+    needsApproval = { args -> approval.needsApprovalForApplyEdits(args) },
     execute = { args ->
         runApplyEdits(
             resolveTargetWorkspaceId(

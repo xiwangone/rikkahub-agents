@@ -37,13 +37,19 @@ jobs:
       - name: 校验新增资源的七语言覆盖（静态检查）
         run: python3 .github/scripts/check-port-resources.py
       - name: 校验新增本地化文案（拦截 Kotlin 硬编码）
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_SHA: ${{ github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-            HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE_SHA"
+            HEAD="$PR_HEAD_SHA"
           else
-            BASE="${{ github.event.before }}"
-            HEAD="${{ github.sha }}"
+            BASE="$EVENT_BEFORE"
+            HEAD="$EVENT_SHA"
           fi
           # 浅克隆里 base 可能不在本地：按 SHA 拉一次。取不到（如首推时 event.before 为全零，
           # 或 workflow_dispatch 没有 event.before）就退回与父提交比较；连父提交都拿不到则失败，不静默放行。

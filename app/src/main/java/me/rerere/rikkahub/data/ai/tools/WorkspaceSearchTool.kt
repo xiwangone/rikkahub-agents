@@ -24,7 +24,7 @@ import me.rerere.workspace.WorkspaceLayout
 internal fun createSearchCodeTool(
     workspaceId: String,
     layout: WorkspaceLayout,
-    needsApproval: (String) -> Boolean,
+    approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
     defaultCwd: String? = null,
 ) = Tool(
@@ -33,7 +33,7 @@ internal fun createSearchCodeTool(
         "Search file contents in the workspace and return structured matches (file, line, text) plus total count and a truncation flag. " +
             "Prefer this over a broad grep when you only need matching lines.",
     parameters = { searchCodeParameters(defaultCwd) },
-    needsApproval = { needsApproval("workspace_search_code") },
+    needsApproval = { approval.needsApproval("workspace_search_code", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)

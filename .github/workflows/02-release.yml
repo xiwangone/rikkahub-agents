@@ -31,11 +31,15 @@ concurrency:
 
 jobs:
   release:
+    # 只允许从 master 发布：非 master 分支 dispatch 直接跳过整个 job，
+    # 避免分支代码覆盖正式 Release 资产或把版本号推上 master。
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: master
           submodules: true
 
       - name: 准备构建环境
@@ -59,9 +63,21 @@ jobs:
 
       - name: 解析版本号（填了=发新版；留空=刷新当前版本）
         id: ver
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
         run: |
           CUR=$(awk -F'"' '/versionName = /{print $2; exit}' app/build.gradle.kts)
-          IN="${{ inputs.release_tag }}"
+          IN="$RELEASE_TAG_INPUT"
+          # 手动输入只经 env 进入脚本（禁止表达式插值进 Bash），且必须先过
+          # 严格的版本号正则：非法输入直接失败，不进入后续任何步骤。
+          if [ -n "$IN" ] && ! printf '%s' "$IN" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$'; then
+            echo "::error::release_tag must be an x.y.z version"
+            exit 1
+          fi
+          if ! printf '%s' "$CUR" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$'; then
+            echo "::error::current versionName must be an x.y.z version"
+            exit 1
+          fi
           if [ -z "$IN" ]; then
             echo "tag=$CUR" >> $GITHUB_OUTPUT
             echo "mode=refresh" >> $GITHUB_OUTPUT
@@ -77,8 +93,8 @@ jobs:
         if: ${{ steps.ver.outputs.mode == 'release' }}
         env:
           VC_OVERRIDE: ${{ inputs.version_code }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          TAG="${{ steps.ver.outputs.tag }}"
           OLD_CODE=$(awk '/versionCode = /{print $3; exit}' app/build.gradle.kts)
           if [ -n "${VC_OVERRIDE}" ]; then
             echo "${VC_OVERRIDE}" | grep -Eq '^[0-9]+$' || { echo "::error::version_code 必须为整数"; exit 1; }
@@ -130,8 +146,9 @@ jobs:
           if-no-files-found: ignore
 
       - name: 重命名 APK（RikkaHub-Agents-版本号-架构命名）
+        env:
+          VER: ${{ steps.ver.outputs.tag }}
         run: |
-          VER="${{ steps.ver.outputs.tag }}"
           cd app/build/outputs/apk
           for apk in release/*.apk */release/*.apk; do
             [ -f "$apk" ] || continue
@@ -148,8 +165,6 @@ jobs:
 
       - name: 创建/更新 Release 并上传
         run: |
-          TAG="${{ steps.ver.outputs.tag }}"
-          PRERELEASE="${{ inputs.prerelease }}"
           echo "Release TAG: $TAG (prerelease=$PRERELEASE)"
           # 发版说明：优先用仓库内描述文件 .github/release-notes/<tag>.md
           # （每次发版只新增一个描述文件，不必改本 workflow；文件缺失则回退通用说明）
@@ -178,3 +193,5 @@ jobs:
           done
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}

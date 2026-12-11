@@ -7,6 +7,10 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonElement
+import me.rerere.common.http.jsonArrayOrNull
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.workspace.WorkspaceLayout
 import kotlinx.serialization.json.put
 
 /**
@@ -59,4 +63,62 @@ internal suspend fun resolveTargetWorkspaceId(
             "unknown workspace id or name: $requested (use workspace_list to see available workspaces). known: $known"
         },
     )
+}
+
+/** 单个工作区的审批判定材料：布局（可写区）与该工作区自己的审批开关覆盖。 */
+internal data class WorkspaceApprovalTarget(
+    val layout: WorkspaceLayout?,
+    val overrides: Map<String, Boolean>,
+)
+
+/**
+ * 按**目标工作区**判定工具审批的上下文。
+ *
+ * 工具的 `needsApproval` 是同步闭包、拿不到仓库，所以装配工具时预载全部
+ * 工作区的 layout/overrides；调用时先从参数 `workspace` 解析目标（id 精确
+ * 命中、名字大小写不敏感唯一命中，与执行期 [resolveTargetWorkspaceId]
+ * 同口径），再用目标工作区的开关与可写区判定。未知/重名/畸形目标一律
+ * fail-closed 需要审批——执行期本来就会报错，审批层先拦住不放行。
+ */
+internal class WorkspaceApprovalContext(
+    private val boundId: String,
+    private val targets: Map<String, WorkspaceApprovalTarget>,
+    private val nameToIds: Map<String, List<String>>,
+) {
+    private fun targetFor(args: JsonElement): WorkspaceApprovalTarget? {
+        val obj = args.jsonObjectOrNull ?: return null
+        val raw = obj["workspace"] ?: return targets[boundId]
+        val primitive = raw as? JsonPrimitive ?: return null
+        if (!primitive.isString) return null
+        val requested = primitive.content.trim()
+        if (requested.isEmpty() || requested == boundId) return targets[boundId]
+        targets[requested]?.let { return it }
+        val ids = nameToIds[requested.lowercase()] ?: return null
+        return ids.singleOrNull()?.let { targets[it] }
+    }
+
+    /** 目标工作区的开关（含中央门）是否要求审批；目标解析不了时需要审批。 */
+    fun needsApproval(toolName: String, args: JsonElement): Boolean {
+        val target = targetFor(args) ?: return true
+        return resolveWorkspaceToolApprovalWithCentral(toolName, target.overrides)
+    }
+
+    /** 带单路径参数的写工具：开关要求审批，或路径落在目标工作区可写区之外。 */
+    fun needsApprovalForPath(toolName: String, args: JsonElement): Boolean {
+        val target = targetFor(args) ?: return true
+        if (resolveWorkspaceToolApprovalWithCentral(toolName, target.overrides)) return true
+        val layout = target.layout ?: return true
+        return args.pathOutsideWritableRoots(layout, "path")
+    }
+
+    /** 多文件编辑：任一文件路径落在目标工作区可写区之外就要审批，解析失败同样要。 */
+    fun needsApprovalForApplyEdits(args: JsonElement): Boolean {
+        val target = targetFor(args) ?: return true
+        if (resolveWorkspaceToolApprovalWithCentral("workspace_apply_edits", target.overrides)) {
+            return true
+        }
+        val layout = target.layout ?: return true
+        val files = args.jsonObjectOrNull?.get("files")?.jsonArrayOrNull ?: return true
+        return files.any { it.pathOutsideWritableRoots(layout, "path") }
+    }
 }

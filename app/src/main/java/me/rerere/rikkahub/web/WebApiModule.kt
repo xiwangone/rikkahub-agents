@@ -19,6 +19,7 @@ import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.auth.principal
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.post
@@ -182,6 +183,20 @@ fun Application.configureWebApi(
                         HttpStatusCode.Unauthorized,
                         "Unauthorized",
                     )
+                } else if (
+                    !webScopeAllowsMethod(
+                        method = call.request.httpMethod.value,
+                        scope = jwtPrincipal.payload.getClaim(WEB_JWT_SCOPE_CLAIM).asString(),
+                    )
+                ) {
+                    // 集中拦截：read 档只能走只读方法，写操作一律 403，
+                    // 不依赖每个写路由各自记得校验。JWT 关闭时 provider 被
+                    // skipWhen 整个跳过，不进这里，关闭态行为不变。
+                    authContext.denyWebAuth(
+                        AuthenticationFailedCause.InvalidCredentials,
+                        HttpStatusCode.Forbidden,
+                        "Full scope required",
+                    )
                 } else {
                     authContext.principal(WEB_AUTH_PROVIDER_NAME, jwtPrincipal)
                 }
@@ -238,6 +253,15 @@ fun Application.configureWebApi(
         }
     }
 }
+
+/**
+ * 权限档与请求方法的放行判定：只读方法（GET/HEAD/OPTIONS）read 档可用，
+ * 其余方法（POST/PUT/PATCH/DELETE 等写操作）必须 full 档；scope 缺失或
+ * 未知值按 read 处理，不意外获得写权限。
+ */
+internal fun webScopeAllowsMethod(method: String, scope: String?): Boolean =
+    method.uppercase() in setOf("GET", "HEAD", "OPTIONS") ||
+        scope?.lowercase() == WEB_SCOPE_FULL
 
 private fun createWebJwt(secret: String, scope: String = WEB_SCOPE_READ): Pair<String, Long> {
     val now = System.currentTimeMillis()
@@ -312,7 +336,8 @@ fun ApplicationCall.currentScope(): String =
         ?.takeIf { it == WEB_SCOPE_READ || it == WEB_SCOPE_FULL }
         ?: WEB_SCOPE_READ
 
-/** 写类路由前置校验：非 full 权限直接 403 并返回 true（调用方应 return） */
+/** 写类路由前置校验（纵深防御）：非 full 权限直接 403 并返回 true（调用方应 return）。
+ * 常规写路由已由 authenticate 层集中拦截，这里保留给需要显式校验的调用方。 */
 suspend fun ApplicationCall.denyUnlessFullScope(): Boolean {
     if (currentScope() == WEB_SCOPE_FULL) return false
     respond(

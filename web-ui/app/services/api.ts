@@ -192,7 +192,7 @@ const api = {
 };
 
 export async function requestWebAuthToken(password: string): Promise<WebAuthTokenResponse> {
-  const response = await api.post<WebAuthTokenResponse>("auth/token", { password });
+  const response = await api.post<WebAuthTokenResponse>("auth/token", { password, scope: "full" });
   setWebAuthToken(response.token, response.expiresAt);
   return response;
 }
