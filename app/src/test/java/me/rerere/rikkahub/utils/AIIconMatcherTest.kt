@@ -545,4 +545,23 @@ class AIIconMatcherTest {
         assertEquals("qwen-color.svg", resolve("happywan"))
         assertEquals("qwen-color.svg", resolveModel("happywan"))
     }
+
+    @Test
+    fun normalizeProviderNameLowercasesAndStripsSeparators() {
+        assertEquals("openai", normalizeProviderName("OpenAI"))
+        assertEquals("azureopenai", normalizeProviderName("Azure OpenAI"))
+        assertEquals("gpt54", normalizeProviderName("gpt-5.4"))
+        assertEquals("01ai", normalizeProviderName("01.AI"))
+        // Non-Latin letters are letters, so they survive normalization unchanged;
+        // mixed names keep them and lowercase the Latin part.
+        assertEquals("\u901A\u4E49\u5343\u95EE", normalizeProviderName("\u901A\u4E49\u5343\u95EE"))
+        assertEquals("\u817E\u8BAFhunyuan", normalizeProviderName("\u817E\u8BAF Hunyuan"))
+    }
+
+    @Test
+    fun normalizeProviderNameEmptyAndSymbolsOnlyYieldEmpty() {
+        assertEquals("empty name", "", normalizeProviderName(""))
+        assertEquals("blank name", "", normalizeProviderName("   "))
+        assertEquals("invalid symbols only", "", normalizeProviderName("-_./|"))
+    }
 }

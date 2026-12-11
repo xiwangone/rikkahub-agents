@@ -340,4 +340,111 @@ class RemoteBackgroundTaskTest {
         val tasks = listOf(task("rbg_1", 11, 1000))
         assertEquals(tasks, evictOldestExited(tasks, runningIds = emptySet()))
     }
+
+    @Test
+    fun `parse status output empty and out of block garbage yields empty map`() {
+        assertTrue(parseStatusOutput("").isEmpty())
+        assertTrue(parseStatusOutput("   \n\n").isEmpty())
+        val garbageOnly = listOf(
+            "Welcome to the remote host",
+            "BG_STATUS=RUNNING",
+            "BG_EXITCODE=0",
+            "BG_LOGSIZE=42",
+            "__RIKKAHUB_BG_LOG_BEGIN__",
+            "stray log line",
+            "__RIKKAHUB_BG_LOG_END__",
+            "__RIKKAHUB_BG_TASK_END__",
+        ).joinToString("\n")
+        assertTrue(parseStatusOutput(garbageOnly).isEmpty())
+    }
+
+    @Test
+    fun `parse status output malformed fields drop to null exit code`() {
+        val malformed = listOf(
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_1",
+            "BG_STATUS=EXITED",
+            "BG_EXITCODE=abc",
+            "BG_LOGSIZE=xyz",
+            "__RIKKAHUB_BG_LOG_BEGIN__",
+            "oops",
+            "__RIKKAHUB_BG_LOG_END__",
+            "__RIKKAHUB_BG_TASK_END__",
+        ).joinToString("\n")
+        val probe = parseStatusOutput(malformed).getValue("rbg_1")
+        assertFalse(probe.running)
+        assertNull(probe.exitCode)
+        assertEquals(-1L, probe.logSizeBytes)
+        assertTrue(probe.logTail.contains("oops"))
+
+        val badNumbers = listOf(
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_2",
+            "BG_STATUS=WEIRD",
+            "BG_EXITCODE=3.5",
+            "__RIKKAHUB_BG_TASK_END__",
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_3",
+            "BG_STATUS=EXITED",
+            "BG_EXITCODE=99999999999999999999",
+            "__RIKKAHUB_BG_TASK_END__",
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_4",
+            "BG_STATUS=RUNNING",
+            "BG_EXITCODE=5",
+            "__RIKKAHUB_BG_TASK_END__",
+        ).joinToString("\n")
+        val parsed = parseStatusOutput(badNumbers)
+        // An unknown status value leaves running unset, which flushes as exited.
+        assertFalse(parsed.getValue("rbg_2").running)
+        assertNull(parsed.getValue("rbg_2").exitCode)
+        assertNull(parsed.getValue("rbg_3").exitCode)
+        // A running task reports no exit code even if a stale value is present.
+        assertTrue(parsed.getValue("rbg_4").running)
+        assertNull(parsed.getValue("rbg_4").exitCode)
+    }
+
+    @Test
+    fun `parse status output malformed unclosed block still flushes`() {
+        val unclosed = listOf(
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_open",
+            "BG_STATUS=EXITED",
+            "BG_EXITCODE=7",
+            "BG_LOGSIZE=12",
+            "__RIKKAHUB_BG_LOG_BEGIN__",
+            "line1",
+            "line2",
+        ).joinToString("\n")
+        val malformedResult = parseStatusOutput(unclosed)
+        assertEquals(1, malformedResult.size)
+        val probe = malformedResult.getValue("rbg_open")
+        assertFalse(probe.running)
+        assertEquals(7, probe.exitCode)
+        assertEquals(12L, probe.logSizeBytes)
+        assertEquals("line1\nline2\n", probe.logTail)
+
+        // A following begin marker flushes the previous unclosed block.
+        val twoBlocks = listOf(
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_first",
+            "BG_STATUS=RUNNING",
+            "__RIKKAHUB_BG_TASK_BEGIN__ rbg_second",
+            "BG_STATUS=EXITED",
+            "BG_EXITCODE=0",
+            "__RIKKAHUB_BG_TASK_END__",
+        ).joinToString("\n")
+        val parsed = parseStatusOutput(twoBlocks)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed.getValue("rbg_first").running)
+        assertEquals(0, parsed.getValue("rbg_second").exitCode)
+    }
+
+    @Test
+    fun `parse kill output empty and invalid markers are false`() {
+        assertFalse(parseKillOutput(""))
+        assertFalse(parseKillOutput("   \n"))
+        assertFalse(parseKillOutput("no marker here\n"))
+        assertFalse(parseKillOutput("BG_KILL=FAILED\n"))
+        assertFalse(parseKillOutput("BG_KILL=OKAY\n"))
+        assertFalse(parseKillOutput("BG_KILL=OK extra\n"))
+        assertFalse(parseKillOutput("prefix BG_KILL=OK\n"))
+        assertFalse(parseKillOutput("BG_KILL=ok\n"))
+        assertTrue(parseKillOutput("some noise\nBG_KILL=OK\n"))
+        assertTrue(parseKillOutput("  BG_KILL=OK  \r\n"))
+    }
 }

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.telegram
 
 import me.rerere.common.android.SafeRequestLoggingInterceptor
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -474,11 +475,11 @@ data class TelegramMyChatMember(
 
 /** Returns the parsed my_chat_member transition if [update] is one, else null. */
 fun parseMyChatMember(update: JsonObject): TelegramMyChatMember? {
-    val updateId = update["update_id"]?.jsonPrimitive?.longOrNull ?: return null
-    val mcm = update["my_chat_member"]?.jsonObject ?: return null
-    val chatId = mcm["chat"]?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull ?: return null
-    val newStatus = mcm["new_chat_member"]?.jsonObject?.get("status")
-        ?.jsonPrimitive?.contentOrNull ?: return null
+    val updateId = update["update_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val mcm = (update["my_chat_member"] as? JsonObject) ?: return null
+    val chatId = (mcm["chat"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val newStatus = (mcm["new_chat_member"] as? JsonObject)?.get("status")
+        ?.jsonPrimitiveOrNull?.contentOrNull ?: return null
     return TelegramMyChatMember(updateId, chatId, newStatus)
 }
 
@@ -494,93 +495,93 @@ data class TelegramCallbackQuery(
 
 /** Returns the parsed callback_query if [update] is one, else null. */
 fun parseCallbackQuery(update: JsonObject): TelegramCallbackQuery? {
-    val updateId = update["update_id"]?.jsonPrimitive?.longOrNull ?: return null
-    val cq = update["callback_query"]?.jsonObject ?: return null
-    val cqId = cq["id"]?.jsonPrimitive?.contentOrNull ?: return null
-    val msg = cq["message"]?.jsonObject ?: return null
-    val messageId = msg["message_id"]?.jsonPrimitive?.longOrNull ?: return null
-    val chatId = msg["chat"]?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull ?: return null
-    val senderId = cq["from"]?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
-    val data = cq["data"]?.jsonPrimitive?.contentOrNull ?: ""
+    val updateId = update["update_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val cq = (update["callback_query"] as? JsonObject) ?: return null
+    val cqId = cq["id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return null
+    val msg = (cq["message"] as? JsonObject) ?: return null
+    val messageId = msg["message_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val chatId = (msg["chat"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val senderId = (cq["from"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull
+    val data = cq["data"]?.jsonPrimitiveOrNull?.contentOrNull ?: ""
     return TelegramCallbackQuery(updateId, cqId, chatId, messageId, senderId, data)
 }
 
 fun parseIncoming(update: JsonObject): TelegramIncomingMessage? {
-    val updateId = update["update_id"]?.jsonPrimitive?.longOrNull ?: return null
-    val msg = update["message"]?.jsonObject ?: return null
-    val messageId = msg["message_id"]?.jsonPrimitive?.longOrNull ?: return null
-    val chatId = msg["chat"]?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull ?: return null
-    val senderId = msg["from"]?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
+    val updateId = update["update_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val msg = (update["message"] as? JsonObject) ?: return null
+    val messageId = msg["message_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val chatId = (msg["chat"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val senderId = (msg["from"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull
 
     // Telegram sends photo as an array of PhotoSize entries, ordered smallest -> largest.
     // Take the last entry (highest resolution) from a single inbound photo. Multi-photo
     // messages arrive as separate "media group" updates, so this single-array shape is enough.
-    val photoFileIds = msg["photo"]?.jsonArray?.lastOrNull()?.jsonObject
-        ?.get("file_id")?.jsonPrimitive?.contentOrNull?.let { listOf(it) }
+    val photoFileIds = ((msg["photo"] as? JsonArray)?.lastOrNull() as? JsonObject)
+        ?.get("file_id")?.jsonPrimitiveOrNull?.contentOrNull?.let { listOf(it) }
         ?: emptyList()
 
     // Extract non-photo attachments (document, audio, video, voice, video_note).
     val attachments = buildList {
-        msg["document"]?.jsonObject?.let { doc ->
-            val fileId = doc["file_id"]?.jsonPrimitive?.contentOrNull ?: return@let
+        (msg["document"] as? JsonObject)?.let { doc ->
+            val fileId = doc["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.DOCUMENT,
-                originalFileName = doc["file_name"]?.jsonPrimitive?.contentOrNull,
-                mimeType = doc["mime_type"]?.jsonPrimitive?.contentOrNull,
-                sizeBytes = doc["file_size"]?.jsonPrimitive?.longOrNull,
+                originalFileName = doc["file_name"]?.jsonPrimitiveOrNull?.contentOrNull,
+                mimeType = doc["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
+                sizeBytes = doc["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
                 durationSec = null,
             ))
         }
-        msg["audio"]?.jsonObject?.let { audio ->
-            val fileId = audio["file_id"]?.jsonPrimitive?.contentOrNull ?: return@let
+        (msg["audio"] as? JsonObject)?.let { audio ->
+            val fileId = audio["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.AUDIO,
-                originalFileName = audio["file_name"]?.jsonPrimitive?.contentOrNull,
-                mimeType = audio["mime_type"]?.jsonPrimitive?.contentOrNull,
-                sizeBytes = audio["file_size"]?.jsonPrimitive?.longOrNull,
-                durationSec = audio["duration"]?.jsonPrimitive?.intOrNull,
+                originalFileName = audio["file_name"]?.jsonPrimitiveOrNull?.contentOrNull,
+                mimeType = audio["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
+                sizeBytes = audio["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
+                durationSec = audio["duration"]?.jsonPrimitiveOrNull?.intOrNull,
             ))
         }
-        msg["video"]?.jsonObject?.let { video ->
-            val fileId = video["file_id"]?.jsonPrimitive?.contentOrNull ?: return@let
+        (msg["video"] as? JsonObject)?.let { video ->
+            val fileId = video["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.VIDEO,
-                originalFileName = video["file_name"]?.jsonPrimitive?.contentOrNull,
-                mimeType = video["mime_type"]?.jsonPrimitive?.contentOrNull,
-                sizeBytes = video["file_size"]?.jsonPrimitive?.longOrNull,
-                durationSec = video["duration"]?.jsonPrimitive?.intOrNull,
+                originalFileName = video["file_name"]?.jsonPrimitiveOrNull?.contentOrNull,
+                mimeType = video["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
+                sizeBytes = video["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
+                durationSec = video["duration"]?.jsonPrimitiveOrNull?.intOrNull,
             ))
         }
-        msg["voice"]?.jsonObject?.let { voice ->
-            val fileId = voice["file_id"]?.jsonPrimitive?.contentOrNull ?: return@let
+        (msg["voice"] as? JsonObject)?.let { voice ->
+            val fileId = voice["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.VOICE,
                 originalFileName = null,  // Telegram does not provide a user-visible name
-                mimeType = voice["mime_type"]?.jsonPrimitive?.contentOrNull,
-                sizeBytes = voice["file_size"]?.jsonPrimitive?.longOrNull,
-                durationSec = voice["duration"]?.jsonPrimitive?.intOrNull,
+                mimeType = voice["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
+                sizeBytes = voice["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
+                durationSec = voice["duration"]?.jsonPrimitiveOrNull?.intOrNull,
             ))
         }
-        msg["video_note"]?.jsonObject?.let { vn ->
-            val fileId = vn["file_id"]?.jsonPrimitive?.contentOrNull ?: return@let
+        (msg["video_note"] as? JsonObject)?.let { vn ->
+            val fileId = vn["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.VIDEO_NOTE,
                 originalFileName = null,
                 mimeType = "video/mp4",
-                sizeBytes = vn["file_size"]?.jsonPrimitive?.longOrNull,
-                durationSec = vn["duration"]?.jsonPrimitive?.intOrNull,
+                sizeBytes = vn["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
+                durationSec = vn["duration"]?.jsonPrimitiveOrNull?.intOrNull,
             ))
         }
     }
 
     // Captions ride alongside photos/documents/etc. Plain-text messages use the "text" field.
-    val caption = msg["caption"]?.jsonPrimitive?.contentOrNull
-    val plain = msg["text"]?.jsonPrimitive?.contentOrNull
+    val caption = msg["caption"]?.jsonPrimitiveOrNull?.contentOrNull
+    val plain = msg["text"]?.jsonPrimitiveOrNull?.contentOrNull
     val text = caption ?: plain ?: ""
 
     // Drop the update only if there is nothing actionable: no text, no photos, no attachments.

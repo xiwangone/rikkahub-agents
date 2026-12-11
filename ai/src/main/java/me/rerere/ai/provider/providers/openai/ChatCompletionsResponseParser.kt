@@ -96,15 +96,19 @@ private fun parseImageParts(images: JsonArray): List<UIMessagePart.Image> =
 
 internal fun parseAnnotations(jsonArray: JsonArray): List<UIMessageAnnotation> {
         return jsonArray.mapNotNull { element ->
-            val type =
-                element.jsonObject["type"]?.jsonPrimitive?.contentOrNull
+            // Safe casts throughout: a malformed element (non-object, non-object
+            // url_citation, non-scalar fields) must be skipped or read as missing,
+            // never throw and take down the whole stream.
+            val obj = element.jsonObjectOrNull ?: return@mapNotNull null
+            val type = obj["type"]?.jsonPrimitiveOrNull?.contentOrNull
             when (type) {
                 "url_citation" -> {
+                    // A non-object url_citation reads as missing fields (empty
+                    // title/url), matching how absent fields were already handled.
+                    val citation = obj["url_citation"]?.jsonObjectOrNull
                     UIMessageAnnotation.UrlCitation(
-                        title = element.jsonObject["url_citation"]?.jsonObject?.get("title")?.jsonPrimitive?.contentOrNull
-                            ?: "",
-                        url = element.jsonObject["url_citation"]?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-                            ?: "",
+                        title = citation?.get("title")?.jsonPrimitiveOrNull?.contentOrNull ?: "",
+                        url = citation?.get("url")?.jsonPrimitiveOrNull?.contentOrNull ?: "",
                     )
                 }
 
@@ -122,18 +126,18 @@ internal fun parseAnnotations(jsonArray: JsonArray): List<UIMessageAnnotation> {
 internal fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
         if (jsonObject == null) return null
         return TokenUsage(
-            promptTokens = jsonObject["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            completionTokens = jsonObject["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+            promptTokens = jsonObject["prompt_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0,
+            completionTokens = jsonObject["completion_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0,
+            totalTokens = jsonObject["total_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0,
             // 各 provider 汇报缓存命中的字段形状不统一，按方言兜底解析（#1576）：
             // OpenAI 嵌套 -> Moonshot 顶层 cached_tokens -> DeepSeek prompt_cache_hit_tokens
-            cachedTokens = jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: jsonObject["cached_tokens"]?.jsonPrimitive?.intOrNull
-                ?: jsonObject["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
+            cachedTokens = jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitiveOrNull?.intOrNull
+                ?: jsonObject["cached_tokens"]?.jsonPrimitiveOrNull?.intOrNull
+                ?: jsonObject["prompt_cache_hit_tokens"]?.jsonPrimitiveOrNull?.intOrNull
                 ?: 0,
             // OpenRouter reports the generation cost (USD) here when the request asks for it
             // via usage:{include:true}. Other OpenAI-compatible providers omit it -> null.
-            cost = jsonObject["cost"]?.jsonPrimitive?.doubleOrNull
+            cost = jsonObject["cost"]?.jsonPrimitiveOrNull?.doubleOrNull
         )
     }
 

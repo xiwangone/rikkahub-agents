@@ -19,7 +19,11 @@ private val IPV4_LITERAL_RE = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 internal fun parseFixedAddress(value: String): InetAddress? {
     val text = value.trim()
     if (text.isEmpty()) return null
-    val isLiteral = IPV4_LITERAL_RE.matches(text) || text.contains(':')
+    // Regex only bounds digit count; an out-of-range octet would fall back to a
+    // real DNS lookup inside getByName, which an override must never trigger.
+    val isIpv4Literal = IPV4_LITERAL_RE.matches(text) &&
+        text.split('.').all { (it.toIntOrNull() ?: 256) <= 255 }
+    val isLiteral = isIpv4Literal || text.contains(':')
     if (!isLiteral) return null
     return runCatching { InetAddress.getByName(text) }.getOrNull()
 }

@@ -538,6 +538,42 @@ class InteractionsApiTest {
         assertEquals(listOf(UIMessagePart.Image(uri)), result.message.parts)
     }
 
+    @Test
+    fun `parseInteractionsUsage handles invalid and empty usage fields`() {
+        assertNull(parseInteractionsUsage(null))
+
+        val empty = parseInteractionsUsage(buildJsonObject {})
+        assertEquals(0, empty?.promptTokens)
+        assertEquals(0, empty?.completionTokens)
+        assertEquals(0, empty?.totalTokens)
+        assertEquals(0, empty?.cachedTokens)
+
+        val malformed = parseInteractionsUsage(
+            json.parseToJsonElement(
+                """{"total_input_tokens":"bad","total_output_tokens":true,"total_thought_tokens":{},""" +
+                    """"total_tokens":null,"total_cached_tokens":[]}""",
+            ).jsonObject,
+        )
+        assertEquals(0, malformed?.promptTokens)
+        assertEquals(0, malformed?.completionTokens)
+        assertEquals(0, malformed?.totalTokens)
+        assertEquals(0, malformed?.cachedTokens)
+    }
+
+    @Test
+    fun `parseInteractionsUsage adds thought tokens to completion tokens`() {
+        val usage = parseInteractionsUsage(
+            json.parseToJsonElement(
+                """{"total_input_tokens":10,"total_output_tokens":5,"total_thought_tokens":3,""" +
+                    """"total_tokens":18,"total_cached_tokens":2}""",
+            ).jsonObject,
+        )
+        assertEquals(10, usage?.promptTokens)
+        assertEquals(8, usage?.completionTokens)
+        assertEquals(18, usage?.totalTokens)
+        assertEquals(2, usage?.cachedTokens)
+    }
+
     private fun decode(vararg events: String): Pair<List<StreamChunk>, UIMessage> {
         val decoder = InteractionsStreamDecoder()
         val handler = StreamChunkHandler()

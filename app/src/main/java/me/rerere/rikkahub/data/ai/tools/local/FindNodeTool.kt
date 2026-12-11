@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -44,9 +45,10 @@ internal fun findMatches(
 }
 
 internal fun parseSelector(input: kotlinx.serialization.json.JsonElement): Triple<String?, String?, String?> {
-    val by = input.jsonObject.optString("by")
-    val value = input.jsonObject.optString("value")
-    val pkg = input.jsonObject.optString("package_name")
+    val obj = input as? JsonObject ?: return Triple(null, null, null)
+    val by = obj.optString("by")
+    val value = obj.optString("value")
+    val pkg = obj.optString("package_name")
     return Triple(by, value, pkg)
 }
 

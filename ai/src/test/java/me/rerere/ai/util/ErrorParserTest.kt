@@ -73,4 +73,33 @@ class ErrorParserTest {
         assertEquals("Stream failed", Exception("Stream failed").logSafeMessage())
         assertNull(Exception().logSafeMessage())
     }
+
+    @Test
+    fun `parseRetryAfterMs returns null for invalid values`() {
+        assertNull(parseRetryAfterMs(null))
+        assertNull(parseRetryAfterMs(""))
+        assertNull(parseRetryAfterMs("   "))
+        assertNull(parseRetryAfterMs("-5"))
+        assertNull(parseRetryAfterMs("abc"))
+        assertNull(parseRetryAfterMs("1.5"))
+        // HTTP-date form is not parsed; callers fall back to fixed backoff.
+        assertNull(parseRetryAfterMs("Wed, 21 Oct 2015 07:28:00 GMT"))
+        // Beyond Long range.
+        assertNull(parseRetryAfterMs("99999999999999999999999"))
+    }
+
+    @Test
+    fun `parseRetryAfterMs clamps overflow values to one day`() {
+        assertEquals(86_400_000L, parseRetryAfterMs("86401"))
+        assertEquals(86_400_000L, parseRetryAfterMs("999999999999"))
+        assertEquals(86_400_000L, parseRetryAfterMs("9223372036854775807"))
+    }
+
+    @Test
+    fun `parseRetryAfterMs parses plain second counts`() {
+        assertEquals(0L, parseRetryAfterMs("0"))
+        assertEquals(30_000L, parseRetryAfterMs("30"))
+        assertEquals(30_000L, parseRetryAfterMs(" 30 "))
+        assertEquals(86_400_000L, parseRetryAfterMs("86400"))
+    }
 }

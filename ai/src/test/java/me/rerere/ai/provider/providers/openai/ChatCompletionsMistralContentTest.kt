@@ -58,6 +58,41 @@ class ChatCompletionsMistralContentTest {
         assertEquals(ChatCompletionsContent("Hi", null), parsed)
     }
 
+    @Test
+    fun `parseChatCompletionsContent returns empty text for invalid content shapes`() {
+        assertEquals(ChatCompletionsContent("", null), parseChatCompletionsContent(null))
+        assertEquals(
+            ChatCompletionsContent("", null),
+            parseChatCompletionsContent(json.parseToJsonElement("null")),
+        )
+        assertEquals(
+            ChatCompletionsContent("", null),
+            parseChatCompletionsContent(json.parseToJsonElement("""{"type":"text","text":"hi"}""")),
+        )
+        assertEquals(
+            ChatCompletionsContent("", null),
+            parseChatCompletionsContent(json.parseToJsonElement("[]")),
+        )
+        // A bare scalar is read as its text form.
+        assertEquals(
+            ChatCompletionsContent("42", null),
+            parseChatCompletionsContent(json.parseToJsonElement("42")),
+        )
+    }
+
+    @Test
+    fun `parseChatCompletionsContent drops malformed chunks`() {
+        val parsed = parseChatCompletionsContent(
+            json.parseToJsonElement(
+                """["junk",42,null,{"type":"text","text":"a"},{"type":"unknown","text":"b"},""" +
+                    """{"type":"text"},{"type":"thinking","thinking":"not-an-array"},""" +
+                    """{"type":"thinking","thinking":[{"type":"text","text":"r"},""" +
+                    """"junk",{"type":"other","text":"z"}]}]""",
+            ),
+        )
+        assertEquals(ChatCompletionsContent("a", "r"), parsed)
+    }
+
     private fun invokeParseMessage(message: JsonObject): UIMessage =
         // parseMessage 已是顶层 internal 函数（ChatCompletionsResponseParser.kt），
         // 与 ChatCompletionsRequestMessageTest.invokeParseMessage 同口径，直接调用。

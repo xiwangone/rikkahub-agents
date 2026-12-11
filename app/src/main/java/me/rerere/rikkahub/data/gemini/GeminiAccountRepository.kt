@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.common.http.await
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -459,8 +460,8 @@ internal fun parseGeminiQuotaUsage(
         val model = modelElement as? JsonObject ?: continue
         for ((field, declaredWindow) in QUOTA_FIELDS) {
             for (info in quotaInfosIn(model[field])) {
-                val fraction = info["remainingFraction"]?.jsonPrimitive?.doubleOrNull ?: continue
-                val resetsAt = parseQuotaResetTime(info["resetTime"]?.jsonPrimitive?.contentOrNull)
+                val fraction = info["remainingFraction"]?.jsonPrimitiveOrNull?.doubleOrNull ?: continue
+                val resetsAt = parseQuotaResetTime(info["resetTime"]?.jsonPrimitiveOrNull?.contentOrNull)
                 val window = GeminiUsageWindow(fraction.coerceIn(0.0, 1.0), resetsAt)
                 val id = declaredWindow ?: classifyQuotaWindow(info, resetsAt, nowMillis)
                 if (id == WINDOW_WEEKLY) {
@@ -495,8 +496,8 @@ private fun classifyQuotaWindow(
     nowMillis: Long,
 ): String {
     val source = listOfNotNull(
-        info["windowId"]?.jsonPrimitive?.contentOrNull,
-        info["windowLabel"]?.jsonPrimitive?.contentOrNull,
+        info["windowId"]?.jsonPrimitiveOrNull?.contentOrNull,
+        info["windowLabel"]?.jsonPrimitiveOrNull?.contentOrNull,
     ).joinToString(" ").lowercase()
     if (source.contains("week") || source.contains("7d")) return WINDOW_WEEKLY
     if (source.contains("day") || source.contains("24h")) return WINDOW_DAILY

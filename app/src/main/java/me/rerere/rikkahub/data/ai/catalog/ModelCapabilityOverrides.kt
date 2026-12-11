@@ -10,7 +10,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.provider.Modality
@@ -301,7 +300,7 @@ private fun entryToJsonObject(entry: ModelCapabilityOverrides.Entry): JsonObject
 }
 
 private fun jsonStringList(obj: JsonObject, key: String): List<String>? =
-    (obj[key] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.lowercase() }
+    (obj[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.lowercase() }
 
 private fun jsonToModalities(obj: JsonObject, key: String): Set<Modality>? =
     jsonStringList(obj, key)?.mapNotNull { name ->

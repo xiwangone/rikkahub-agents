@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.ai.catalog
 
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ModelAbility
 import org.junit.Assert.assertEquals
@@ -156,6 +160,24 @@ class ModelCapabilityOverridesTest {
     fun longestMatchIgnoresNonMatchingEntries() {
         val entries = listOf(ModelCapabilityOverrides.Entry(match = "kimi-k3", contextLength = 1))
         assertNull(ModelCapabilityOverrides.longestMatch(entries, "gpt-4o"))
+    }
+
+    @Test
+    fun `parseEntry rejects invalid or blank match`() {
+        assertNull(parseEntry(buildJsonObject { }))
+        assertNull(parseEntry(buildJsonObject { put("match", JsonNull) }))
+        assertNull(parseEntry(buildJsonObject { put("match", 42) }))
+        assertNull(parseEntry(buildJsonObject { put("match", true) }))
+        assertNull(parseEntry(buildJsonObject { put("match", buildJsonObject { }) }))
+        assertNull(parseEntry(buildJsonObject { put("match", buildJsonArray { }) }))
+        assertNull(parseEntry(buildJsonObject { put("match", "") }))
+        assertNull(parseEntry(buildJsonObject { put("match", "   ") }))
+    }
+
+    @Test
+    fun `parseEntry trims a valid match`() {
+        val entry = parseEntry(buildJsonObject { put("match", "  model-a  ") })
+        assertEquals("model-a", entry?.match)
     }
 
     @Test

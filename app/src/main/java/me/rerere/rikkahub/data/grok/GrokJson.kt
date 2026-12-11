@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import java.time.OffsetDateTime
 import java.util.Base64
 
@@ -27,7 +27,7 @@ internal fun parseGrokIdentity(token: String, json: Json): GrokIdentity {
         json.parseToJsonElement(payload.decodeToString()).jsonObject
     }.getOrNull()
 
-    fun claim(key: String): String? = claims?.get(key)?.jsonPrimitive?.contentOrNull
+    fun claim(key: String): String? = claims?.get(key)?.jsonPrimitiveOrNull?.contentOrNull
 
     val email = claim("email").orEmpty()
     val userId = claim("sub") ?: claim("user_id") ?: email
@@ -47,16 +47,16 @@ private const val WEEKLY_PERIOD_TYPE = "USAGE_PERIOD_TYPE_WEEKLY"
  * current period is weekly — a legacy monthly-only account has no weekly pool.
  */
 internal fun parseGrokCreditsUsage(root: JsonObject): GrokUsageSnapshot {
-    val config = root["config"]?.jsonObject
-    val period = config?.get("currentPeriod")?.jsonObject
-    val periodType = period?.get("type")?.jsonPrimitive?.contentOrNull
-    val usedPercent = config?.get("creditUsagePercent")?.jsonPrimitive?.doubleOrNull ?: 0.0
-    val onDemandCap = config?.get("onDemandCap")?.jsonObject
-        ?.get("val")?.jsonPrimitive?.doubleOrNull ?: 0.0
+    val config = root["config"] as? JsonObject
+    val period = config?.get("currentPeriod") as? JsonObject
+    val periodType = period?.get("type")?.jsonPrimitiveOrNull?.contentOrNull
+    val usedPercent = config?.get("creditUsagePercent")?.jsonPrimitiveOrNull?.doubleOrNull ?: 0.0
+    val onDemandCap = (config?.get("onDemandCap") as? JsonObject)
+        ?.get("val")?.jsonPrimitiveOrNull?.doubleOrNull ?: 0.0
 
     val weekly = if (periodType == WEEKLY_PERIOD_TYPE) {
-        val start = period["start"]?.jsonPrimitive?.contentOrNull?.let(::parseIsoEpochSeconds)
-        val end = period["end"]?.jsonPrimitive?.contentOrNull?.let(::parseIsoEpochSeconds)
+        val start = period["start"]?.jsonPrimitiveOrNull?.contentOrNull?.let(::parseIsoEpochSeconds)
+        val end = period["end"]?.jsonPrimitiveOrNull?.contentOrNull?.let(::parseIsoEpochSeconds)
         GrokUsageWindow(
             usedPercent = usedPercent,
             resetsAt = end,
@@ -70,7 +70,7 @@ internal fun parseGrokCreditsUsage(root: JsonObject): GrokUsageSnapshot {
 
 /** The subscription tier name from `GET /v1/settings` (e.g. "SuperGrok"), or null if absent. */
 internal fun parseGrokPlanName(root: JsonObject): String? =
-    root["subscription_tier_display"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { null }
+    root["subscription_tier_display"]?.jsonPrimitiveOrNull?.contentOrNull?.trim()?.ifBlank { null }
 
 private fun parseIsoEpochSeconds(raw: String): Long? =
     runCatching { OffsetDateTime.parse(raw.trim()).toEpochSecond() }.getOrNull()

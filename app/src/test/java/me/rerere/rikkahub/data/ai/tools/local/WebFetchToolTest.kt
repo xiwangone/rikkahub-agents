@@ -116,6 +116,16 @@ class WebFetchToolTest {
     }
 
     @Test
+    fun `parseExtractMode falls back to raw for invalid or empty mode`() {
+        assertEquals(FetchExtract.RAW, parseExtractMode(null))
+        assertEquals(FetchExtract.RAW, parseExtractMode(""))
+        assertEquals(FetchExtract.RAW, parseExtractMode("   "))
+        assertEquals(FetchExtract.RAW, parseExtractMode("nonsense"))
+        assertEquals(FetchExtract.RAW, parseExtractMode("articles"))
+        assertEquals(FetchExtract.ARTICLE, parseExtractMode(" ARTICLE "))
+    }
+
+    @Test
     fun `extract envelope carries pagination fields`() {
         val html = "<html><body><article><p>${"Prose sentence here. ".repeat(30)}</p></article></body></html>"
 

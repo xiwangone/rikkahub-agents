@@ -88,7 +88,11 @@ internal fun parseIpv4Part(part: String): Long? {
     return when {
         part.startsWith("0x", ignoreCase = true) -> {
             if (part.length == 2) return null
-            part.substring(2).toLongOrNull(16)
+            val digits = part.substring(2)
+            // toLongOrNull accepts a sign; a negative part would wrap into a
+            // different address instead of being rejected.
+            if (!digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+            digits.toLongOrNull(16)
         }
         part.length > 1 && part[0] == '0' -> {
             if (!part.all { it in '0'..'7' }) return null

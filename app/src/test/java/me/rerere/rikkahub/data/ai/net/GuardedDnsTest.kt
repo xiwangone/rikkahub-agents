@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai.net
 import okhttp3.Dns
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -88,9 +89,70 @@ class GuardedDnsTest {
     }
 
     @Test
+    fun `parseIpv4Part rejects empty malformed and overflow parts`() {
+        assertNull(parseIpv4Part(""))
+        assertNull(parseIpv4Part("0x"))
+        assertNull(parseIpv4Part("0X"))
+        assertNull(parseIpv4Part("0xzz"))
+        assertNull(parseIpv4Part("08"))
+        assertNull(parseIpv4Part("09"))
+        assertNull(parseIpv4Part("018"))
+        assertNull(parseIpv4Part("abc"))
+        assertNull(parseIpv4Part("12a"))
+        assertNull(parseIpv4Part("-1"))
+        assertNull(parseIpv4Part("+1"))
+        assertNull(parseIpv4Part(" 1"))
+        assertNull(parseIpv4Part("1 "))
+        assertNull(parseIpv4Part("99999999999999999999"))
+        assertNull(parseIpv4Part("0xfffffffffffffffff"))
+    }
+
+    @Test
+    fun `parseIpv4Part reads decimal octal and hex parts`() {
+        assertEquals(0L, parseIpv4Part("0"))
+        assertEquals(0L, parseIpv4Part("00"))
+        assertEquals(255L, parseIpv4Part("255"))
+        assertEquals(127L, parseIpv4Part("0177"))
+        assertEquals(127L, parseIpv4Part("0x7f"))
+        assertEquals(16L, parseIpv4Part("0X10"))
+    }
+
+    @Test
+    fun `parseNumericIpv4Literal rejects invalid segment counts and overflow`() {
+        assertNull(parseNumericIpv4Literal(""))
+        assertNull(parseNumericIpv4Literal("1.2.3.4.5"))
+        assertNull(parseNumericIpv4Literal("256.0.0.1"))
+        assertNull(parseNumericIpv4Literal("1.2.3.256"))
+        assertNull(parseNumericIpv4Literal("1.2.65536"))
+        assertNull(parseNumericIpv4Literal("1.16777216"))
+        assertNull(parseNumericIpv4Literal("4294967296"))
+        assertNull(parseNumericIpv4Literal("::1"))
+        assertNull(parseNumericIpv4Literal("1.2.3."))
+        assertNull(parseNumericIpv4Literal(".1.2.3"))
+        assertNull(parseNumericIpv4Literal("example.com"))
+    }
+
+    @Test
+    fun `parseNumericIpv4Literal reads inet aton forms`() {
+        assertEquals("127.0.0.1", parseNumericIpv4Literal("127.0.0.1")?.hostAddress)
+        assertEquals("127.0.0.1", parseNumericIpv4Literal("127.1")?.hostAddress)
+        assertEquals("127.0.0.1", parseNumericIpv4Literal("2130706433")?.hostAddress)
+        assertEquals("127.0.0.1", parseNumericIpv4Literal("0x7f000001")?.hostAddress)
+        assertEquals("127.0.0.1", parseNumericIpv4Literal("0177.0.0.1")?.hostAddress)
+        assertEquals("255.255.255.255", parseNumericIpv4Literal("4294967295")?.hostAddress)
+    }
+
+    @Test
     fun `allowPrivate opt in permits private ranges`() {
         val dns = GuardedDns(fixedDns("192.168.1.10"), allowPrivate = true)
 
         assertEquals(1, dns.lookup("router.local").size)
+    }
+
+    @Test
+    fun `parseIpv4Part rejects invalid signed hex parts`() {
+        assertNull(parseIpv4Part("0x-1"))
+        assertNull(parseIpv4Part("0x+1"))
+        assertNull(parseNumericIpv4Literal("0x-1"))
     }
 }

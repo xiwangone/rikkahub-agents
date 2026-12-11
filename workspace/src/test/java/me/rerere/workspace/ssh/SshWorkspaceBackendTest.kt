@@ -98,4 +98,42 @@ class SshWorkspaceBackendTest {
         val script = decodedScript(backend.windowsShellCommand("C:\\Users\\o'brien"))
         assertEquals("Set-Location -LiteralPath 'C:\\Users\\o''brien'", script)
     }
+
+    @Test
+    fun `normalizeAbsolute rejects invalid relative and empty paths`() {
+        val invalidPaths = listOf("root/file", "./root", "../root", "", "   ", "C:\\Users\\x")
+        invalidPaths.forEach { path ->
+            try {
+                normalizeAbsolute(path)
+                throw AssertionError("expected IllegalArgumentException for invalid path: $path")
+            } catch (expected: IllegalArgumentException) {
+                // pass
+            }
+        }
+    }
+
+    @Test
+    fun `normalizeAbsolute rejects illegal nul character`() {
+        try {
+            normalizeAbsolute("/a\u0000b")
+            throw AssertionError("expected IllegalArgumentException for illegal nul character")
+        } catch (expected: IllegalArgumentException) {
+            // pass
+        }
+    }
+
+    @Test
+    fun `normalizeAbsolute clamps dotdot at root and folds separators`() {
+        assertEquals("/", normalizeAbsolute("/"))
+        assertEquals("/", normalizeAbsolute("/.."))
+        assertEquals("/etc", normalizeAbsolute("/../../etc"))
+        assertEquals("/b", normalizeAbsolute("/a/../../b"))
+        assertEquals("/a/b", normalizeAbsolute("//a///./b/./"))
+        assertEquals("/a/c", normalizeAbsolute("/a\\b\\..\\c"))
+        assertEquals("/a/b", normalizeAbsolute("\\a\\b"))
+        assertEquals("/C:/Users/x", normalizeAbsolute("\\C:\\Users\\x"))
+        assertEquals("/a/b", normalizeAbsolute("  /a/b  "))
+        assertEquals("/.../..a/a..", normalizeAbsolute("/.../..a/a.."))
+        assertEquals("/a b/c", normalizeAbsolute("/a b/c"))
+    }
 }

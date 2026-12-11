@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.data.codex
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.ReasoningLevel
 import okhttp3.Headers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -35,6 +37,44 @@ class CodexAccountTest {
         assertEquals("user-1", identity.userId)
         assertEquals("user@example.com", identity.email)
         assertEquals("Test User", identity.name)
+    }
+
+    @Test
+    fun `parseCodexIdentity rejects malformed tokens`() {
+        assertThrows(IllegalArgumentException::class.java) { parseCodexIdentity("", json) }
+        assertThrows(IllegalArgumentException::class.java) { parseCodexIdentity("only.two", json) }
+        assertThrows(IllegalArgumentException::class.java) { parseCodexIdentity("a.b.c.d", json) }
+        assertThrows(IllegalArgumentException::class.java) { parseCodexIdentity("header.%%%%.sig", json) }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseCodexIdentity(tokenWithPayload("not json"), json)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            parseCodexIdentity(tokenWithPayload("{}"), json)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            parseCodexIdentity(
+                tokenWithPayload("""{"https://api.openai.com/auth":{"chatgpt_user_id":"user-1"}}"""),
+                json,
+            )
+        }
+        assertThrows(IllegalStateException::class.java) {
+            parseCodexIdentity(
+                tokenWithPayload("""{"https://api.openai.com/auth":{"chatgpt_account_id":null}}"""),
+                json,
+            )
+        }
+    }
+
+    @Test
+    fun `parseCodexIdentity defaults optional claims when absent`() {
+        val identity = parseCodexIdentity(
+            tokenWithPayload("""{"https://api.openai.com/auth":{"chatgpt_account_id":"account-1"}}"""),
+            json,
+        )
+        assertEquals("account-1", identity.accountId)
+        assertEquals("", identity.userId)
+        assertEquals("", identity.email)
+        assertEquals("OpenAI", identity.name)
     }
 
     @Test
@@ -147,6 +187,32 @@ class CodexAccountTest {
     }
 
     @Test
+    fun `parseCodexIncompleteMessage defaults on missing or malformed details`() {
+        val default = "Codex response incomplete"
+        assertEquals(default, parseCodexIncompleteMessage(payloadOf("{}")))
+        assertEquals(default, parseCodexIncompleteMessage(payloadOf("""{"response":{}}""")))
+        assertEquals(default, parseCodexIncompleteMessage(payloadOf("""{"response":"bad"}""")))
+        assertEquals(
+            default,
+            parseCodexIncompleteMessage(payloadOf("""{"response":{"incomplete_details":"bad"}}""")),
+        )
+        assertEquals(
+            default,
+            parseCodexIncompleteMessage(
+                payloadOf("""{"response":{"incomplete_details":{"reason":"   "}}}"""),
+            ),
+        )
+        assertEquals(
+            default,
+            parseCodexIncompleteMessage(payloadOf("""{"incomplete_details":{"reason":null}}""")),
+        )
+        assertEquals(
+            "Codex response incomplete: content_filter",
+            parseCodexIncompleteMessage(payloadOf("""{"incomplete_details":{"reason":"content_filter"}}""")),
+        )
+    }
+
+    @Test
     fun `only authentication rejection invalidates refreshed account`() {
         assertTrue(
             isCodexRefreshAuthenticationFailure(
@@ -173,6 +239,13 @@ class CodexAccountTest {
             )
         )
     }
+
+    private fun tokenWithPayload(payload: String): String =
+        listOf("{}", payload, "signature")
+            .joinToString(".") { Base64.getUrlEncoder().withoutPadding().encodeToString(it.encodeToByteArray()) }
+
+    private fun payloadOf(text: String): JsonObject =
+        json.parseToJsonElement(text).let { it as JsonObject }
 
     private fun account(
         id: String,

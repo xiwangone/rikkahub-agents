@@ -454,7 +454,10 @@ internal fun parseAspectRatio(value: String): Float? {
     if (parts.size != 2) return null
     val width = parts[0].trim().toFloatOrNull() ?: return null
     val height = parts[1].trim().toFloatOrNull() ?: return null
-    return if (width > 0 && height > 0) width / height else null
+    if (width <= 0 || height <= 0) return null
+    if (!width.isFinite() || !height.isFinite()) return null
+    val ratio = width / height
+    return ratio.takeIf { it.isFinite() }
 }
 
 @Composable

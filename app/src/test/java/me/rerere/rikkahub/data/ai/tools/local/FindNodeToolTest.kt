@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +28,36 @@ class FindNodeToolTest {
         assertTrue(
             "expected service-not-active envelope, got: $result",
             result.contains("AccessibilityService not active")
+        )
+    }
+
+    @Test
+    fun `parseSelector returns an empty triple for malformed non-object input`() {
+        val empty = Triple<String?, String?, String?>(null, null, null)
+        assertEquals(empty, parseSelector(Json.parseToJsonElement("\"text\"")))
+        assertEquals(empty, parseSelector(Json.parseToJsonElement("[]")))
+        assertEquals(empty, parseSelector(Json.parseToJsonElement("null")))
+        assertEquals(empty, parseSelector(Json.parseToJsonElement("42")))
+        assertEquals(
+            empty,
+            parseSelector(Json.parseToJsonElement("""{"by":{},"value":[],"package_name":null}""")),
+        )
+        assertEquals(empty, parseSelector(Json.parseToJsonElement("{}")))
+    }
+
+    @Test
+    fun `parseSelector reads by value and package name`() {
+        assertEquals(
+            Triple("text", "OK", "com.example.app"),
+            parseSelector(
+                Json.parseToJsonElement(
+                    """{"by":"text","value":"OK","package_name":"com.example.app"}""",
+                ),
+            ),
+        )
+        assertEquals(
+            Triple<String?, String?, String?>("text", "OK", null),
+            parseSelector(Json.parseToJsonElement("""{"by":"text","value":"OK"}""")),
         )
     }
 

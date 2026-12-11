@@ -8,6 +8,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.ImageAspectRatio
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -273,5 +274,37 @@ class OpenRouterImagesApiTest {
         assertEquals(1, items.size)
         assertEquals("image/png", items[0].mimeType)
         assertEquals("AAA", items[0].data)
+    }
+
+    @Test
+    fun parseOpenRouterChatCompletionsImageResponse_rejects_malformed_bodies() {
+        assertThrows(Exception::class.java) {
+            parseOpenRouterChatCompletionsImageResponse("not json")
+        }
+        assertThrows(Exception::class.java) {
+            parseOpenRouterChatCompletionsImageResponse("")
+        }
+        assertThrows(Exception::class.java) {
+            parseOpenRouterChatCompletionsImageResponse("[]")
+        }
+        // No choices at all.
+        assertThrows(IllegalStateException::class.java) {
+            parseOpenRouterChatCompletionsImageResponse("{}")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            parseOpenRouterChatCompletionsImageResponse("""{"choices":[]}""")
+        }
+        // Choices present but the model returned text only, no image.
+        assertThrows(IllegalStateException::class.java) {
+            parseOpenRouterChatCompletionsImageResponse(
+                """{"choices":[{"message":{"content":"hello"}}]}""",
+            )
+        }
+        // Image entry whose url is not a data URI does not count as an image.
+        assertThrows(IllegalStateException::class.java) {
+            parseOpenRouterChatCompletionsImageResponse(
+                """{"choices":[{"message":{"images":[{"image_url":{"url":"https://example.com/x.png"}}]}}]}""",
+            )
+        }
     }
 }

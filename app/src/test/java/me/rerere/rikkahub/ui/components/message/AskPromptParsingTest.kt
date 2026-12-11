@@ -88,6 +88,28 @@ class AskPromptParsingTest {
         )
     }
 
+    @Test
+    fun backendEmptyQuestionListYieldsEmpty() {
+        assertTrue("empty backend question list", parseBackendAskQuestions(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun backendMultiFlagWinsEvenWithoutOptions() {
+        // The multi flag is checked before the empty-options text fallback.
+        val result = parseBackendAskQuestions(listOf(AskQuestion(id = "q1", prompt = "pick", multi = true)))
+        assertEquals("multi", result.first().selectionType)
+        assertTrue(result.first().options.isEmpty())
+    }
+
+    @Test
+    fun backendDefaultQuestionMapsToBlankTextQuestion() {
+        val result = parseBackendAskQuestions(listOf(AskQuestion()))
+        assertEquals("", result.first().id)
+        assertEquals("", result.first().question)
+        assertEquals("text", result.first().selectionType)
+        assertTrue(result.first().allowCustomInput)
+    }
+
     // ── 作答汇总 ──
 
     @Test

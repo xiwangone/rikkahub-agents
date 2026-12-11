@@ -265,7 +265,7 @@ internal suspend fun BrowserControllerHandle.WithControllerScope.withDiff(
  * name matches the spec verbatim so the LLM has one concept to learn.
  */
 internal fun parseFullArg(input: kotlinx.serialization.json.JsonElement): Boolean =
-    input.jsonObject.optBoolean("full") == true
+    (input as? JsonObject)?.optBoolean("full") == true
 
 /**
  * Parse the raw string evaluateJavascript returned. Our JS helpers always return a

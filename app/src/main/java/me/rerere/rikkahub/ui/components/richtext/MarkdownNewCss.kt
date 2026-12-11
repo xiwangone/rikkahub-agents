@@ -241,10 +241,12 @@ internal fun parseSpacing(
     return when {
         normalized.endsWith("sp") -> normalized.removeSuffix("sp").trim().toFloatOrNull()?.sp
         normalized.endsWith("px") -> normalized.removeSuffix("px").trim().toFloatOrNull()?.let { with(density) { it.toSp() } }
-        normalized.endsWith("em") -> normalized.removeSuffix("em").trim().toFloatOrNull()?.em
+        // rem must be checked before em: "1rem" also ends with "em", and stripping
+        // only "em" would leave "1r", which fails to parse.
         normalized.endsWith("rem") -> normalized.removeSuffix("rem").trim().toFloatOrNull()?.let {
             if (baseFontSize.isSpecified && baseFontSize.type == TextUnitType.Sp) (baseFontSize.value * it).sp else 16.sp * it
         }
+        normalized.endsWith("em") -> normalized.removeSuffix("em").trim().toFloatOrNull()?.em
         normalized.endsWith("%") -> normalized.removeSuffix("%").trim().toFloatOrNull()?.let {
             scaleBaseFontSize(baseFontSize, it / 100f)
         }
