@@ -29,7 +29,7 @@ interface AgentWorkspaceIO {
 ```
 
 宿主 App 提供实现：
-- `app/…/data/ai/tools/AppAgentWorkspaceIO.kt` —— 基于 `WorkspaceRepository`（LINUX 区）
+- `app/…/data/ai/tools/AppAgentWorkspaceIO.kt` —— 基于 `WorkspaceRepository`（FILES 区，写/读/列同区）
 
 聚合入口：
 ```kotlin

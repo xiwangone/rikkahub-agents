@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,8 +28,13 @@ import me.rerere.asr.ASRController
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.asr.ASRState
 import me.rerere.asr.ASRStatus
+import me.rerere.asr.SegmentFailureOutcome
+import me.rerere.asr.SegmentRetryQueue
+import me.rerere.asr.SegmentTranscribeException
 import me.rerere.asr.appendAmplitude
 import me.rerere.asr.calculateRmsAmplitude
+import me.rerere.asr.drainBufferedAudio
+import me.rerere.asr.joinRecorderWithTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,6 +54,9 @@ private const val TAG = "MiMoASR"
 // MiMo 官方限制: 单次请求 base64 不超过 10MB ≈ 7.5MB raw。
 // 16kHz / 16bit / mono 下 7.5MB ≈ 234 秒。提前在 6MB 触发自动 flush 留余量。
 private const val MAX_SEGMENT_BYTES = 6 * 1024 * 1024
+
+// MiMo 对短段无已知下限，非空尾块一律入队识别，不丢弃。
+private const val MIN_SEGMENT_BYTES = 1
 
 /**
  * 小米 MiMo ASR Controller。
@@ -73,7 +83,29 @@ class MiMoASRController(
     private var onTranscriptChange: ((String) -> Unit)? = null
 
     // 同一时刻只允许一个 flush 协程在跑, 避免乱序拼结果
+    @Volatile
     private var flushJob: Job? = null
+
+    // 待识别段队列: 失败段留在队头重试, 不丢弃、不越序
+    private val pendingSegments = SegmentRetryQueue()
+
+    // stop 后录音协程先读尽 AudioRecord 内部缓冲再退出, 尾部音频不截断
+    @Volatile
+    private var captureStopRequested = false
+
+    @Volatile
+    private var lostSegmentCount = 0
+
+    // 最近一次丢段提示: 后续段成功也不清掉, 保证用户能看到
+    @Volatile
+    private var lastLostSegmentError: String? = null
+
+    private var queueFullLogged = false
+    private val flushConsumerLock = Any()
+
+    // 会话代次: start 后旧消费者不得把上一会话的段发布进新会话
+    @Volatile
+    private var sessionGeneration = 0
 
     private val bufferLock = Any()
     private var currentBuffer = ByteArrayOutputStream()
@@ -104,7 +136,14 @@ class MiMoASRController(
         }
         completedTranscripts.clear()
         completedTranscriptText = ""
+        flushJob?.cancel()
         flushJob = null
+        pendingSegments.clear()
+        captureStopRequested = false
+        lostSegmentCount = 0
+        lastLostSegmentError = null
+        queueFullLogged = false
+        sessionGeneration += 1
 
         // MiMo 是 HTTP 一次性接口, 没有 WebSocket 连接阶段, 直接进入 Listening
         _state.update {
@@ -117,31 +156,62 @@ class MiMoASRController(
     }
 
     override fun stop() {
-        recorderJob?.cancel()
-        releaseRecorder()
         _state.update { it.copy(status = ASRStatus.Stopping) }
 
-        // 把剩余 PCM 做最后一次 flush, 完成后切回 Idle
+        // scope 已取消（dispose 先于 stop）时 launch 不会执行，状态会永远卡在 Stopping：
+        // 此时尾段已无从上传，直接回 Idle。
+        if (!scope.isActive) {
+            recorderJob?.cancel()
+            releaseRecorder()
+            _state.update { it.copy(status = ASRStatus.Idle, errorMessage = null) }
+            return
+        }
+
+        // 先通知录音协程读尽内部缓冲并退出，再把尾块入队识别；
+        // 直接取消协程或停录音会截断尾部音频，尾块也可能写回新缓冲区无人处理。
+        captureStopRequested = true
+        val recording = recorderJob
         scope.launch(Dispatchers.IO) {
-            try {
-                // 等当前正在跑的 flushJob 完成, 避免并发 flush 导致结果乱序
-                flushJob?.join()
-                flushSegment()
-            } catch (e: IOException) {
-                AppLogger.e(TAG, "Final flush failed", e)
-                setError(e.message ?: "MiMo ASR final flush failed")
-            } catch (e: IllegalStateException) {
-                AppLogger.e(TAG, "Final flush failed", e)
-                setError(e.message ?: "MiMo ASR final flush failed")
-            } finally {
-                _state.update { it.copy(status = ASRStatus.Idle) }
+            val recorderExited =
+                joinRecorderWithTimeout(recording) {
+                    recording?.cancel()
+                    runCatching { audioRecord?.stop() }
+                }
+            if (!recorderExited) {
+                AppLogger.e(TAG, "Recorder did not exit after stop; tail audio may be incomplete")
+                if (lastLostSegmentError == null) {
+                    lastLostSegmentError =
+                        "MiMo ASR recording tail could not be captured completely; " +
+                            "the end of the recording may be missing."
+                }
             }
+            flushJob?.join()
+            var tailEnqueued = enqueueCurrentBuffer(final = true)
+            if (!tailEnqueued) {
+                // 队列满时尾块留在缓冲区：等队列排空后再入队一次，仍失败则明确提示。
+                ensureFlushConsumer()
+                flushJob?.join()
+                tailEnqueued = enqueueCurrentBuffer(final = true)
+            }
+            ensureFlushConsumer()
+            flushJob?.join()
+            if (!tailEnqueued && synchronized(bufferLock) { currentBuffer.size() } >= MIN_SEGMENT_BYTES) {
+                AppLogger.e(TAG, "Tail segment could not be queued; tail transcript lost")
+                if (lastLostSegmentError == null) {
+                    lastLostSegmentError =
+                        "MiMo ASR tail segment could not be transcribed; " +
+                            "the end of the recording was lost."
+                }
+            }
+            // 丢段提示保留到 Idle，不能随 stop 清掉，否则用户无从知晓。
+            _state.update { it.copy(status = ASRStatus.Idle, errorMessage = lastLostSegmentError) }
         }
     }
 
     override fun dispose() {
         recorderJob?.cancel()
         flushJob?.cancel()
+        pendingSegments.clear()
         releaseRecorder()
         scope.cancel()
     }
@@ -177,67 +247,181 @@ class MiMoASRController(
                     recorder.startRecording()
                     val buffer = ByteArray(bufferSize)
                     val segmentMs = provider.segmentDurationSec.coerceAtLeast(0) * 1000L
+
+                    fun processChunk(read: Int) {
+                        val amplitude = calculateRmsAmplitude(buffer, read)
+                        _state.update { it.copy(amplitudes = it.amplitudes.appendAmplitude(amplitude)) }
+                        val shouldFlush =
+                            synchronized(bufferLock) {
+                                currentBuffer.write(buffer, 0, read)
+                                if (segmentMs <= 0) {
+                                    currentBuffer.size() >= MAX_SEGMENT_BYTES
+                                } else {
+                                    val elapsed = SystemClock.elapsedRealtime() - segmentStartElapsedMs
+                                    currentBuffer.size() >= MAX_SEGMENT_BYTES || elapsed >= segmentMs
+                                }
+                            }
+                        if (shouldFlush) {
+                            triggerFlush()
+                        }
+                    }
+
                     while (isActive) {
                         val read = recorder.read(buffer, 0, buffer.size)
                         if (read > 0) {
-                            val amplitude = calculateRmsAmplitude(buffer, read)
-                            _state.update { it.copy(amplitudes = it.amplitudes.appendAmplitude(amplitude)) }
-
-                            val shouldFlush =
-                                synchronized(bufferLock) {
-                                    currentBuffer.write(buffer, 0, read)
-                                    if (segmentMs <= 0) {
-                                        currentBuffer.size() >= MAX_SEGMENT_BYTES
-                                    } else {
-                                        val elapsed = SystemClock.elapsedRealtime() - segmentStartElapsedMs
-                                        currentBuffer.size() >= MAX_SEGMENT_BYTES || elapsed >= segmentMs
-                                    }
-                                }
-
-                            if (shouldFlush) {
-                                // 用单独协程异步 flush, 不阻塞录音主循环
-                                triggerFlush()
-                            }
-                        } else if (read < 0) {
+                            processChunk(read)
+                        } else if (read < 0 && !captureStopRequested) {
                             throw IllegalStateException("AudioRecord read error: $read")
+                        }
+                        if (captureStopRequested) {
+                            // 读尽内部缓冲里已采集的尾部音频再退出，松手不截字。
+                            drainBufferedAudio(maxBytes = bufferSize * 2) { maxBytes ->
+                                val drained =
+                                    recorder.read(
+                                        buffer,
+                                        0,
+                                        minOf(buffer.size, maxBytes),
+                                        AudioRecord.READ_NON_BLOCKING,
+                                    )
+                                if (drained > 0) processChunk(drained)
+                                drained
+                            }
+                            break
                         }
                     }
                 } catch (e: IllegalStateException) {
-                    AppLogger.e(TAG, "Audio recording failed", e)
-                    setError(e.message ?: "Audio recording failed")
+                    if (isActive && !captureStopRequested) {
+                        AppLogger.e(TAG, "Audio recording failed", e)
+                        setError(e.message ?: "Audio recording failed")
+                    }
                 } catch (e: SecurityException) {
-                    AppLogger.e(TAG, "Audio recording failed", e)
-                    setError(e.message ?: "Audio recording failed")
+                    if (isActive && !captureStopRequested) {
+                        AppLogger.e(TAG, "Audio recording failed", e)
+                        setError(e.message ?: "Audio recording failed")
+                    }
                 } finally {
-                    releaseRecorder()
+                    releaseRecorder(recorder)
                 }
             }
     }
 
     private fun triggerFlush() {
-        // 同一时刻只跑一个 flush, 避免后发先至导致结果乱序
-        if (flushJob?.isActive == true) return
-        flushJob =
-            scope.launch(Dispatchers.IO) {
-                runCatching { flushSegment() }
-                    .onFailure { AppLogger.e(TAG, "Segment flush failed", it) }
-            }
+        if (enqueueCurrentBuffer(final = false)) {
+            ensureFlushConsumer()
+        }
     }
 
     /**
-     * 取出当前缓冲区里的 PCM, 转 WAV 后 POST 到 MiMo; 把识别结果加到 completedTranscripts。
-     * 在 bufferLock 内拷贝出 PCM 并立刻重置缓冲区, 不持有锁等待网络, 避免阻塞录音写。
+     * 把当前缓冲区作为一段入队。队列满时保留缓冲区不取走，段合并进下一段，
+     * 录音循环后续触发时再入队；短于最小段长的尾部碎片按既有口径丢弃并记日志。
      */
-    private suspend fun flushSegment() {
-        val pcmBytes =
-            synchronized(bufferLock) {
-                if (currentBuffer.size() == 0) return
-                val bytes = currentBuffer.toByteArray()
-                currentBuffer = ByteArrayOutputStream()
-                segmentStartElapsedMs = SystemClock.elapsedRealtime()
-                bytes
+    private fun enqueueCurrentBuffer(final: Boolean): Boolean {
+        synchronized(bufferLock) {
+            val size = currentBuffer.size()
+            if (size < MIN_SEGMENT_BYTES) {
+                if (final && size > 0) {
+                    AppLogger.d(TAG, "Skip final segment: PCM too short ($size bytes)")
+                    currentBuffer = ByteArrayOutputStream()
+                    segmentStartElapsedMs = SystemClock.elapsedRealtime()
+                }
+                return false
             }
+            if (!pendingSegments.canAccept(size)) {
+                if (!queueFullLogged) {
+                    queueFullLogged = true
+                    AppLogger.w(TAG, "Segment queue full; keeping audio in the recording buffer")
+                }
+                return false
+            }
+            val bytes = currentBuffer.toByteArray()
+            if (!pendingSegments.enqueue(bytes)) return false
+            currentBuffer = ByteArrayOutputStream()
+            segmentStartElapsedMs = SystemClock.elapsedRealtime()
+            queueFullLogged = false
+            return true
+        }
+    }
 
+    private fun ensureFlushConsumer() {
+        synchronized(flushConsumerLock) {
+            if (flushJob?.isActive == true) return
+            val generation = sessionGeneration
+            flushJob =
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        drainPendingSegments(generation)
+                    } finally {
+                        // 入队与消费者退出竞态时段可能 stranded：退出前在锁内复查，
+                        // 队列非空就再起一个消费者。ensure 与此处共用同一把锁。
+                        synchronized(flushConsumerLock) {
+                            flushJob = null
+                            if (pendingSegments.head() != null && scope.isActive) {
+                                ensureFlushConsumer()
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    /**
+     * 按录制顺序逐段识别。失败段留在队头退避重试，后续段不越序；
+     * 尝试耗尽才出队并提示用户该段丢失，绝不静默丢弃。
+     */
+    private suspend fun drainPendingSegments(generation: Int) {
+        while (true) {
+            if (generation != sessionGeneration) return
+            val segment = pendingSegments.head() ?: return
+            try {
+                val text = transcribeSegment(segment.pcm)
+                pendingSegments.completeHead()
+                if (text.isNotEmpty() && generation == sessionGeneration && currentCoroutineContext().isActive) {
+                    synchronized(completedTranscripts) {
+                        completedTranscripts.add(text)
+                        completedTranscriptText =
+                            if (completedTranscriptText.isEmpty()) text else "$completedTranscriptText $text"
+                    }
+                    publishTranscript()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                // 取消要重抛：吞掉会破坏结构化并发（如 stop() 里 flushJob?.join() 等的取消语义）
+                throw ce
+            } catch (e: Exception) {
+                val retryable = (e as? SegmentTranscribeException)?.retryable ?: true
+                when (val outcome = pendingSegments.failHead(retryable)) {
+                    is SegmentFailureOutcome.Retry -> {
+                        AppLogger.w(
+                            TAG,
+                            "Segment transcribe attempt ${outcome.attempt} failed: ${e.message}; retrying",
+                        )
+                        delay(outcome.delayMs)
+                    }
+
+                    is SegmentFailureOutcome.Exhausted ->
+                        notifySegmentLost(outcome.segment.attempts, segment.pcm.size, e)
+                }
+            }
+        }
+    }
+
+    private fun notifySegmentLost(
+        attempts: Int,
+        pcmBytes: Int,
+        cause: Exception,
+    ) {
+        lostSegmentCount += 1
+        val seconds = pcmBytes / (provider.sampleRate * 2)
+        val message =
+            "MiMo ASR could not transcribe a ${seconds}s segment " +
+                "(attempts: $attempts, lost segments: $lostSegmentCount); " +
+                "that part of the recording was lost. ${cause.message ?: ""}".trim()
+        AppLogger.e(TAG, message, cause)
+        lastLostSegmentError = message
+        // 只写 errorMessage 触发用户提示，不改 status：录音与后续段识别继续。
+        _state.update { it.copy(errorMessage = message) }
+    }
+
+    private suspend fun transcribeSegment(pcmBytes: ByteArray): String {
         val wavBytes =
             pcm16ToWav(
                 pcm = pcmBytes,
@@ -284,7 +468,10 @@ class MiMoASRController(
                 httpClient.newCall(request).execute().use { resp ->
                     val respBody = resp.body.readBoundedString(MAX_ASR_RESPONSE_BYTES)
                     if (!resp.isSuccessful) {
-                        throw IOException("MiMo ASR HTTP ${resp.code}: ${respBody.truncateForError()}")
+                        throw SegmentTranscribeException(
+                            "MiMo ASR HTTP ${resp.code}: ${respBody.truncateForError()}",
+                            retryable = resp.code == 408 || resp.code == 429 || resp.code >= 500,
+                        )
                     }
                     val json =
                         runCatching { JSONObject(respBody) }.getOrElse {
@@ -300,19 +487,13 @@ class MiMoASRController(
                 }
             }
 
-        if (text.isNotEmpty()) {
-            synchronized(completedTranscripts) {
-                completedTranscripts.add(text)
-                completedTranscriptText =
-                    if (completedTranscriptText.isEmpty()) text else "$completedTranscriptText $text"
-            }
-            publishTranscript()
-        }
+        return text
     }
 
     private fun publishTranscript() {
         val transcript = completedTranscriptText
-        _state.update { it.copy(transcript = transcript, errorMessage = null) }
+        // 丢段提示不被后续成功段清掉，保证用户能看到；下次 start 时重置。
+        _state.update { it.copy(transcript = transcript, errorMessage = it.errorMessage ?: lastLostSegmentError) }
         scope.launch { onTranscriptChange?.invoke(transcript) }
     }
 
@@ -325,11 +506,14 @@ class MiMoASRController(
         }
     }
 
-    private fun releaseRecorder() {
-        recorderJob = null
-        runCatching { audioRecord?.stop() }
-        runCatching { audioRecord?.release() }
-        audioRecord = null
+    private fun releaseRecorder(recording: AudioRecord? = audioRecord) {
+        runCatching { recording?.stop() }
+        runCatching { recording?.release() }
+        // 只清自己这一代的字段，避免旧录音协程的收尾误清新会话的录音器。
+        if (audioRecord === recording) {
+            audioRecord = null
+            recorderJob = null
+        }
     }
 
     companion object {

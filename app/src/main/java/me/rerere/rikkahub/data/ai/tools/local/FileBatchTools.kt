@@ -16,6 +16,7 @@ import me.rerere.common.http.optString
 import me.rerere.common.http.jsonObjectOrEmpty
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 private const val TAG = "FileBatchTools"
 
@@ -305,12 +306,14 @@ fun batchDeleteTool(): Tool = Tool(
             val v = PathSafetyGuard.check(path)
             if (v != null) { failed += path to v.detail; continue }
             val file = File(path)
-            if (!file.exists()) { failed += path to "not_found"; continue }
-            if (file.isDirectory && !file.listFiles().isNullOrEmpty() && !recursive) {
+            // 存在性与目录判定不跟随软链：断链可删，指向目录的链接只删链接
+            // 本身（不要求 recursive、不展开目标内容）。
+            if (!file.existsNoFollow()) { failed += path to "not_found"; continue }
+            if (file.isNonEmptyRealDirectory() && !recursive) {
                 failed += path to "not_empty"; continue
             }
             try {
-                val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
+                val ok = deleteRecursivelyNoFollow(file)
                 if (ok) success++ else failed += path to "delete_failed"
             } catch (e: SecurityException) {
                 failed += path to (e.message ?: "permission_denied")

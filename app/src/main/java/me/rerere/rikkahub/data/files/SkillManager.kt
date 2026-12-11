@@ -389,7 +389,8 @@ class SkillManager(
 
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
         val skillDir = resolveUserSkillDir(skillName)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile } ?: return false
-        val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
+        // 删除按末级字面分量定位：末级是软链时只删链接本身，不删目标文件。
+        val target = SkillPaths.resolveSkillFileForDelete(skillDir, relativePath) ?: return false
         return target.delete()
     }
 

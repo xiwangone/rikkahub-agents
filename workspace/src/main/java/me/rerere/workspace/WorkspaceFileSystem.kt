@@ -191,9 +191,12 @@ class WorkspaceFileSystem(
         recursive: Boolean = false,
     ): Boolean {
         require(path.isNotBlank() && path != ".") { "Refusing to delete workspace root" }
-        val file = resolvePath(root, path)
-        if (!file.exists()) return false
-        return if (file.isDirectory) {
+        // 删除目标按末级字面分量定位（见 resolveDeleteTarget）：末级是软链时
+        // 只删链接本身，不跟随到目标；存在性与目录判定同样不跟随链接，
+        // 断链可删，指向目录的链接不要求 recursive。
+        val file = resolveDeleteTarget(root, path)
+        if (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        return if (Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             require(recursive) { "Directory delete requires recursive = true" }
             deleteRecursivelyNoFollow(file)
         } else {
@@ -642,6 +645,54 @@ class WorkspaceFileSystem(
 }
 
 /**
+ * 解析删除目标：父目录 canonical 化后校验仍在 [root] 内，末级分量按字面拼接。
+ *
+ * 不能对整条路径做 canonical 化：末级分量是软链时会被解析成真实目标，
+ * 删除就落到目标内容上，链接本身反而留下来。父目录 canonical 化保留了
+ * 逃逸检查——经父目录分量里的软链或 `..` 落到区外的删除仍被拒绝；
+ * 末级软链指向区外时只删链接本身、不触碰区外内容，故允许删除，
+ * 否则指向区外与已断开的链接在区内永远删不掉。`.` 与 `..` 按字面逐段
+ * 消解（不跟随软链），消解后为空即删除根目录本身，拒绝。
+ *
+ * [backslashAsSeparator] 为 false 时反斜杠按普通文件名字符处理，
+ * 供路径来自文件系统枚举（而非用户输入）的调用方使用。
+ */
+fun resolveDeleteTarget(
+    root: File,
+    path: String,
+    backslashAsSeparator: Boolean = true,
+): File {
+    if (!root.mkdirs() && !root.isDirectory) {
+        error("Failed to create workspace root directory: ${root.path}")
+    }
+    val normalized = (if (backslashAsSeparator) path.replace('\\', '/') else path).trimStart('/')
+    require(!normalized.contains('\u0000')) { "Path contains invalid character" }
+    val segments = ArrayDeque<String>()
+    normalized.split('/').forEach { segment ->
+        when (segment) {
+            "", "." -> Unit
+            ".." -> require(segments.removeLastOrNull() != null) {
+                "Path escapes workspace root: $path"
+            }
+            else -> segments.addLast(segment)
+        }
+    }
+    require(segments.isNotEmpty()) { "Refusing to delete workspace root" }
+    val leaf = segments.removeLast()
+    val rootFile = root.canonicalFile
+    val parent =
+        if (segments.isEmpty()) {
+            rootFile
+        } else {
+            File(rootFile, segments.joinToString(File.separator)).canonicalFile
+        }
+    require(parent.path == rootFile.path || parent.path.startsWith(rootFile.path + File.separator)) {
+        "Path escapes workspace root: $path"
+    }
+    return File(parent, leaf)
+}
+
+/**
  * 不跟随符号链接地删除一棵目录树：目录符号链接只删链接本身，不删目标内容。
  *
  * [File.deleteRecursively] 会穿透目录软链（内部自底向上遍历，未关跟随），工作区里
@@ -653,7 +704,7 @@ class WorkspaceFileSystem(
  * 权限再重试一次该子树；仍失败则记下来继续遍历其余条目，最后返回 false，
  * 调用方据此保留数据库记录，不留孤儿目录。
  */
-internal fun deleteRecursivelyNoFollow(file: File): Boolean {
+fun deleteRecursivelyNoFollow(file: File): Boolean {
     if (Files.isSymbolicLink(file.toPath())) return file.delete()
     if (!file.isDirectory) return file.delete()
     val visitor = DeleteTreeVisitor()

@@ -249,6 +249,9 @@ class Migration_47_48Test {
 
                 database.sshHostDao().upsert(
                     migrated.copy(
+                        // Stable id is identity: a new host needs a fresh id,
+                        // otherwise upsert updates the migrated row in place.
+                        id = java.util.UUID.randomUUID().toString(),
                         name = "windows-host",
                         host = "win.example.com",
                         platform = "WINDOWS",

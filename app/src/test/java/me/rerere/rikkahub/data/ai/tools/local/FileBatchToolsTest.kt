@@ -190,6 +190,24 @@ class FileBatchToolsTest {
         assertFalse(dir.exists())
     }
 
+    @Test fun `batch_delete removes symlinks themselves and keeps target contents`() {
+        assumePosix()
+        val real = tmp.newFolder("real")
+        File(real, "keep.txt").writeText("keep")
+        val alias = File(tmp.root, "alias")
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), real.toPath())
+        val dangling = File(tmp.root, "dangling")
+        java.nio.file.Files.createSymbolicLink(dangling.toPath(), File(tmp.root, "missing").toPath())
+        val res = invoke(
+            batchDeleteTool(),
+            """{"paths":["${jp(alias.absolutePath)}","${jp(dangling.absolutePath)}"]}""",
+        )
+        assertEquals(2, res.success())
+        assertFalse(java.nio.file.Files.exists(alias.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertFalse(java.nio.file.Files.exists(dangling.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep", File(real, "keep.txt").readText())
+    }
+
     @Test fun `batch_delete blocks a system path`() {
         assumePosix()
         val res = invoke(batchDeleteTool(), """{"paths":["/system/x","/proc/1"]}""")

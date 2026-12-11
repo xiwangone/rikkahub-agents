@@ -24,10 +24,18 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
     private var responseModel: String? = null
     private var finishReason: String? = null
     private var finished = false
+    // Set by message_stop, the [DONE] sentinel, or a reported stop_reason
+    // (message_delta is ordered after every content block, so a stop_reason
+    // means no block input is still in flight). Clean EOF with none of these
+    // is a truncated stream.
+    private var terminalSeen = false
 
     override fun accept(event: SseEvent): DecodeResult {
         if (finished) return DecodeResult(completed = true)
-        if (event.data == "[DONE]") return DecodeResult(finish(), completed = true)
+        if (event.data == "[DONE]") {
+            terminalSeen = true
+            return DecodeResult(finish(), completed = true)
+        }
 
         val dataJson = json.parseToJsonElement(event.data).jsonObject
         if (event.event == "error") {
@@ -55,6 +63,7 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
         }
 
         return if (event.event == "message_stop") {
+            terminalSeen = true
             DecodeResult(chunks + finish(), completed = true)
         } else {
             DecodeResult(chunks)
@@ -68,6 +77,7 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
         }
         dataJson["delta"]?.jsonObject?.get("stop_reason")?.jsonPrimitive?.contentOrNull?.let {
             finishReason = it
+            terminalSeen = true
         }
     }
 
@@ -207,7 +217,12 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
         return buildList {
             blocks.values.mapNotNull(::endBlock).forEach(::add)
             blocks.clear()
-            add(StreamChunk.Finish(finishReason, responseId, responseModel))
+            add(StreamChunk.Finish(
+                finishReason ?: if (terminalSeen) "stop" else null,
+                responseId,
+                responseModel,
+                truncated = !terminalSeen,
+            ))
         }
     }
 

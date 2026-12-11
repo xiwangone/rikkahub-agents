@@ -37,6 +37,11 @@ data class UIMessage(
     // 上报的终止原因（stop/length/tool_calls 等）；null = 流结束但模型端未报告，
     // 多为中途断开被伪装成正常关闭——排查「回复截断」的关键线索
     val finishReason: String? = null,
+    // True when the last model stream for this message ended without a protocol
+    // terminal marker. Persisted so an incomplete reply (and any tool call cut
+    // off with it) stays marked incomplete across restarts instead of reading
+    // as a normal completion; cleared when a later step finishes normally.
+    val streamTruncated: Boolean = false,
     val translation: String? = null,
     // 上下文压缩检查点：此消息是它之前全部历史的摘要，组装请求时从最后一个检查点开始取
     val isContextCheckpoint: Boolean = false,

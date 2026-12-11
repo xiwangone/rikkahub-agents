@@ -12,9 +12,12 @@ internal class GenerationStreamProgress {
         private set
     var receivedMeaningfulOutput: Boolean = false
         private set
+    var receivedTruncatedFinish: Boolean = false
+        private set
 
     fun record(chunk: StreamChunk): Boolean {
         receivedAnyChunk = true
+        if (chunk is StreamChunk.Finish && chunk.truncated) receivedTruncatedFinish = true
         val meaningful = isMeaningfulStreamChunk(chunk)
         if (meaningful) receivedMeaningfulOutput = true
         return meaningful
@@ -23,6 +26,7 @@ internal class GenerationStreamProgress {
     fun reset() {
         receivedAnyChunk = false
         receivedMeaningfulOutput = false
+        receivedTruncatedFinish = false
     }
 }
 
@@ -36,8 +40,21 @@ internal fun Flow<StreamChunk>.trackGenerationStreamProgress(
 }.onCompletion { cause ->
     // Never replace a provider/downstream failure or cancellation with an empty-stream error.
     if (cause == null) {
-        if (shouldReportEmptyGenerationStream(progress.receivedAnyChunk)) {
-            throw IOException("Model stream closed without meaningful output")
+        if (shouldReportEmptyGenerationStream(
+                receivedAnyChunk = progress.receivedAnyChunk,
+                truncated = progress.receivedTruncatedFinish,
+                receivedMeaningfulOutput = progress.receivedMeaningfulOutput,
+            )
+        ) {
+            // A truncated empty stream must fail (and retry while attempts
+            // remain) instead of being recorded as a successful empty reply.
+            throw IOException(
+                if (progress.receivedTruncatedFinish) {
+                    "Model stream truncated before meaningful output"
+                } else {
+                    "Model stream closed without meaningful output"
+                },
+            )
         }
         if (!progress.receivedMeaningfulOutput) onNonMeaningfulCompletion()
     }

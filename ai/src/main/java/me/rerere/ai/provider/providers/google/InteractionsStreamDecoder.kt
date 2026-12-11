@@ -28,6 +28,9 @@ internal class InteractionsStreamDecoder(
     private var model: String? = null
     private var status: String? = null
     private var finished = false
+    // Only interaction.completed is a terminal marker; a clean EOF or a bare
+    // [DONE] before it means the interaction was cut off mid-step.
+    private var terminalSeen = false
 
     override fun accept(event: SseEvent): DecodeResult {
         if (finished) return DecodeResult(completed = true)
@@ -46,6 +49,7 @@ internal class InteractionsStreamDecoder(
             "step.stop" -> DecodeResult(stopStep(payload))
 
             "interaction.completed" -> {
+                terminalSeen = true
                 val interaction = payload["interaction"]?.jsonObjectOrNull
                 captureInteraction(interaction)
                 DecodeResult(
@@ -265,7 +269,12 @@ internal class InteractionsStreamDecoder(
             // 连接提前断开时，未完成的服务端工具结果没有可回传的内容，不物化
             steps.values.filterNot { isInteractionsServerToolResult(it.type) }.forEach { addAll(closeStep(it)) }
             steps.clear()
-            add(StreamChunk.Finish(status, interactionId, model ?: fallbackModel))
+            add(StreamChunk.Finish(
+                status,
+                interactionId,
+                model ?: fallbackModel,
+                truncated = !terminalSeen,
+            ))
         }
     }
 

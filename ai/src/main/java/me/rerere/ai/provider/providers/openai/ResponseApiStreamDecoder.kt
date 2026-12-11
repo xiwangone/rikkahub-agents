@@ -207,6 +207,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                 finishReason = finishReason,
                 responseId = response?.get("id")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content,
                 model = response?.get("model")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content,
+                truncated = false,
             ))
         }
     }
@@ -337,10 +338,14 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
             return listOf(StreamChunk.ServerToolEnd(id, input, output, status, metadata))
         }
 
+        // The default is the EOF path (onClosed / bare [DONE]): without a
+        // response.completed or response.incomplete event the stream was cut
+        // off, so it is truncated unless the terminal event says otherwise.
         fun finish(
             finishReason: String? = null,
             responseId: String? = null,
             model: String? = null,
+            truncated: Boolean = true,
         ): List<StreamChunk> {
             if (finished) return emptyList()
             finished = true
@@ -353,7 +358,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                 openImageIds.toList().forEach { addAll(endImage(it)) }
                 openToolIds.toList().forEach { addAll(endTool(it)) }
                 openServerToolIds.clear()
-                add(StreamChunk.Finish(finishReason, responseId, model))
+                add(StreamChunk.Finish(finishReason, responseId, model, truncated = truncated))
             }
         }
     }

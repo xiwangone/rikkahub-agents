@@ -2,6 +2,7 @@ package me.rerere.workspace
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -10,9 +11,11 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Paths
 
 /**
+ * [WorkspaceFileSystem.delete] 入口的软链语义（只删链接本身）与
  * [deleteRecursivelyNoFollow] 的删除容错：权限被收紧的目录不再让整棵树夭折；
  * 单个条目失败记下来继续遍历，最后如实返回 false。
  *
@@ -128,5 +131,106 @@ class WorkspaceFileSystemDeleteTest {
         assertEquals(FileVisitResult.CONTINUE, result)
         assertTrue(visitor.failed)
         assertFalse(dir.exists())
+    }
+
+    @Test
+    fun `delete entry removes directory symlink itself and keeps target contents`() {
+        val root = tempFolder.newFolder("workspace")
+        val real = File(root, "real").apply { mkdirs() }
+        File(real, "keep.txt").writeText("keep")
+        val alias = File(root, "alias")
+        Files.createSymbolicLink(alias.toPath(), real.toPath())
+
+        assertTrue(WorkspaceFileSystem().delete(root, "alias", recursive = true))
+        assertFalse(Files.exists(alias.toPath(), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep", File(real, "keep.txt").readText())
+    }
+
+    @Test
+    fun `delete entry removes file symlink itself and keeps target file`() {
+        val root = tempFolder.newFolder("workspace")
+        val real = File(root, "real.txt").apply { writeText("keep") }
+        val alias = File(root, "alias.txt")
+        Files.createSymbolicLink(alias.toPath(), real.toPath())
+
+        assertTrue(WorkspaceFileSystem().delete(root, "alias.txt"))
+        assertFalse(Files.exists(alias.toPath(), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep", real.readText())
+    }
+
+    @Test
+    fun `delete entry removes broken symlink`() {
+        val root = tempFolder.newFolder("workspace")
+        val alias = File(root, "dangling")
+        Files.createSymbolicLink(alias.toPath(), File(root, "missing").toPath())
+
+        assertTrue(WorkspaceFileSystem().delete(root, "dangling"))
+        assertFalse(Files.exists(alias.toPath(), LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test
+    fun `delete entry removes symlink pointing outside root and keeps outside contents`() {
+        val root = tempFolder.newFolder("workspace")
+        val outside = tempFolder.newFolder("outside")
+        File(outside, "keep.txt").writeText("keep")
+        val alias = File(root, "alias")
+        Files.createSymbolicLink(alias.toPath(), outside.toPath())
+
+        assertTrue(WorkspaceFileSystem().delete(root, "alias"))
+        assertFalse(Files.exists(alias.toPath(), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep", File(outside, "keep.txt").readText())
+    }
+
+    @Test
+    fun `delete entry still deletes plain directory recursively`() {
+        val root = tempFolder.newFolder("workspace")
+        val tree = File(root, "tree").apply { mkdirs() }
+        val nested = File(tree, "nested").apply { mkdirs() }
+        File(nested, "a.txt").writeText("a")
+        File(tree, "b.txt").writeText("b")
+
+        assertTrue(WorkspaceFileSystem().delete(root, "tree", recursive = true))
+        assertFalse(tree.exists())
+        assertTrue(root.exists())
+    }
+
+    @Test
+    fun `delete entry keeps nested symlink targets when deleting a tree`() {
+        val root = tempFolder.newFolder("workspace")
+        val real = File(root, "real").apply { mkdirs() }
+        File(real, "keep.txt").writeText("keep")
+        val tree = File(root, "tree").apply { mkdirs() }
+        File(tree, "own.txt").writeText("own")
+        Files.createSymbolicLink(File(tree, "alias").toPath(), real.toPath())
+        Files.createSymbolicLink(File(tree, "alias.txt").toPath(), File(real, "keep.txt").toPath())
+
+        assertTrue(WorkspaceFileSystem().delete(root, "tree", recursive = true))
+        assertFalse(tree.exists())
+        assertEquals("keep", File(real, "keep.txt").readText())
+    }
+
+    @Test
+    fun `delete entry refuses paths that resolve to the root itself`() {
+        val root = tempFolder.newFolder("workspace")
+        File(root, "keep.txt").writeText("keep")
+        File(root, "sub").mkdirs()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileSystem().delete(root, "sub/..", recursive = true)
+        }
+        assertTrue(File(root, "keep.txt").exists())
+    }
+
+    @Test
+    fun `delete entry refuses deleting through a parent symlink to outside`() {
+        val root = tempFolder.newFolder("workspace")
+        val outside = tempFolder.newFolder("outside")
+        File(outside, "keep.txt").writeText("keep")
+        Files.createSymbolicLink(File(root, "alias").toPath(), outside.toPath())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileSystem().delete(root, "alias/keep.txt")
+        }
+        assertEquals("keep", File(outside, "keep.txt").readText())
     }
 }

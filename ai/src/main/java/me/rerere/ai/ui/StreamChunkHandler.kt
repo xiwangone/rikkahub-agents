@@ -346,6 +346,7 @@ class StreamChunkHandler(private val model: Model? = null) {
         copy(
             finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
             finishReason = chunk.finishReason,
+            streamTruncated = chunk.truncated,
         ).finishReasoning().also {
             // Finish 同时结束尚未显式结束的 reasoning，并释放本次响应流的索引状态。
             textPartIndexes.clear()

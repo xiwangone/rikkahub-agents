@@ -446,7 +446,7 @@ class InteractionsApiTest {
         val done = decoder.accept(SseEvent(event = "done", data = "[DONE]"))
         assertTrue(done.completed)
         assertTrue(done.chunks.any { it is StreamChunk.TextEnd })
-        assertEquals(StreamChunk.Finish(null, null, "gemini-3.8-flash"), done.chunks.last())
+        assertEquals(StreamChunk.Finish(null, null, "gemini-3.8-flash", truncated = true), done.chunks.last())
         assertTrue(decoder.onClosed().isEmpty())
     }
 

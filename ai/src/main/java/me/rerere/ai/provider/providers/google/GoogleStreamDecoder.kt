@@ -60,7 +60,15 @@ internal class GoogleStreamDecoder(
     private fun finish(): List<StreamChunk> {
         if (finished) return emptyList()
         finished = true
-        return streamState.finish(finishReason, responseId, model)
+        // Completeness is judged by a non-empty finishReason alone: this
+        // protocol has no done sentinel, so a bare [DONE] or a clean EOF
+        // without finishReason means the reply was cut off.
+        return streamState.finish(
+            finishReason,
+            responseId,
+            model,
+            truncated = finishReason.isNullOrBlank(),
+        )
     }
 
     private fun parseMessage(content: JsonObject, groundingMetadata: JsonObject?): UIMessage = UIMessage(
@@ -246,9 +254,14 @@ internal class GoogleStreamDecoder(
             if (message.annotations.isNotEmpty()) add(StreamChunk.Annotations(message.annotations))
         }
 
-        fun finish(reason: String?, responseId: String, model: String): List<StreamChunk> = buildList {
+        fun finish(
+            reason: String?,
+            responseId: String,
+            model: String,
+            truncated: Boolean,
+        ): List<StreamChunk> = buildList {
             addAll(closeText()); addAll(closeReasoning()); addAll(closeImage()); addAll(closeTools())
-            add(StreamChunk.Finish(reason, responseId, model))
+            add(StreamChunk.Finish(reason, responseId, model, truncated = truncated))
         }
 
         /**

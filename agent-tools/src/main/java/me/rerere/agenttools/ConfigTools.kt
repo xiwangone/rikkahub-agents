@@ -138,17 +138,25 @@ private class ConfigStore(private val io: AgentWorkspaceIO) {
     /**
      * 用 listFiles 判断文件是否存在: readText 在"文件不存在"与"读失败"时都抛
      * 异常, 无法仅凭异常区分, 因此读失败后用列表核对.
+     *
+     * 列表失败时按存在处理 (fail-closed): 调用方据此抛错拒绝覆盖, 宁可报错
+     * 也不把读不出来的已有文件误判成不存在再全量覆盖. 唯一例外是父目录
+     * 本身不存在——两个后端列缺失目录都抛 IllegalArgumentException
+     * ("Path does not exist: <dir>"), 此时文件必然不存在 (首次使用时
+     * config/ 尚未创建), 按不存在处理, 否则首次写入会被误拦.
      */
     private suspend fun fileExists(path: String): Boolean {
         val dir = path.substringBeforeLast('/', "")
         return runCatching { io.listFiles(dir) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrElse {
-            // 列表失败时无法区分「文件不存在」与「读失败」：按不存在处理，
-            // 但记一条 w，否则损坏的配置会被静默当成空配置。
-            AppLogger.w(TAG, "fileExists check failed for $path, treating as not-exists", it)
-            null
-        }?.any { it.path == path } ?: false
+                if (it is IllegalArgumentException && it.message == "Path does not exist: $dir") {
+                    return false
+                }
+                AppLogger.w(TAG, "fileExists check failed for $path, treating as exists", it)
+                return true
+            }
+            .any { it.path == path }
     }
 
     suspend fun set(key: String, valueJson: String, note: String?): JsonObject {

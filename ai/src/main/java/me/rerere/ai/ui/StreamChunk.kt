@@ -154,6 +154,11 @@ sealed class StreamChunk {
         val finishReason: String? = null,
         val responseId: String? = null,
         val model: String? = null,
+        // True when the transport closed cleanly but no protocol terminal marker
+        // (done sentinel / stop reason / completed event) was ever seen: the reply
+        // may be cut mid-text, mid-reasoning, or mid-tool-call and must not be
+        // recorded as a normal completion. Defaults keep historical chunks valid.
+        val truncated: Boolean = false,
     ) : StreamChunk()
 
     /** 一个 turn 开始（多 turn 自动任务的轮次边界）。 */

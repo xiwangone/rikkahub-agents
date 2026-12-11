@@ -3,8 +3,10 @@ package me.rerere.rikkahub.data.files
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SkillPathsTest {
@@ -114,6 +116,31 @@ class SkillPathsTest {
             assertEquals(File(imagesDir, "foo.png").canonicalFile, SkillPaths.resolveSkillFile(imagesDir, safeName))
             assertNull(SkillPaths.resolveSkillFile(imagesDir, traversalName))
             assertNull(SkillPaths.resolveSkillFile(imagesDir, "/data/local/tmp/evil"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `resolve delete target keeps final symlink literal and rejects parent escape`() {
+        val root = Files.createTempDirectory("skills-root").toFile()
+        val skillDir = File(root, "foo").apply { mkdirs() }
+        val outside = File(root, "outside.txt").apply { writeText("keep") }
+        val alias = File(skillDir, "alias.txt")
+        Files.createSymbolicLink(alias.toPath(), outside.toPath())
+        val dirAlias = File(skillDir, "dir-alias")
+        Files.createSymbolicLink(dirAlias.toPath(), root.toPath())
+
+        try {
+            val target = SkillPaths.resolveSkillFileForDelete(skillDir, "alias.txt")
+            assertEquals(File(skillDir.canonicalFile, "alias.txt"), target)
+            assertTrue(target?.delete() == true)
+            assertFalse(Files.exists(alias.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            assertEquals("keep", outside.readText())
+            // Deleting through a parent symlink to outside stays rejected.
+            assertNull(SkillPaths.resolveSkillFileForDelete(skillDir, "dir-alias/outside.txt"))
+            assertNull(SkillPaths.resolveSkillFileForDelete(skillDir, "../outside.txt"))
+            assertNull(SkillPaths.resolveSkillFileForDelete(skillDir, "/outside.txt"))
         } finally {
             root.deleteRecursively()
         }

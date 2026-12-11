@@ -224,6 +224,75 @@ internal fun settleGenerationFailedTools(message: UIMessage, cause: Throwable): 
     return if (newParts == message.parts) message else message.copy(parts = newParts)
 }
 
+/** What a step whose stream ended without a terminal marker needs next. */
+internal enum class TruncatedStreamAction { NONE, AUTO_CONTINUE, MARK_INCOMPLETE }
+
+/**
+ * Truncation decision for one finished step (pure, unit-testable).
+ *
+ * A step is truncated when the decoder reported a clean EOF without a protocol
+ * terminal marker ([UIMessage.streamTruncated]), or - for producers that emit
+ * no Finish chunk at all - when it produced content but no finish reason.
+ * Content includes reasoning-only and tool-call steps, not just text: a reply
+ * cut off while thinking or while streaming tool arguments is just as
+ * incomplete as one cut off mid-sentence, and an empty truncated reply must
+ * continue or fail explicitly instead of being recorded as success.
+ */
+internal fun truncatedStreamAction(
+    message: UIMessage,
+    newPartsFrom: Int,
+    autoContinueCount: Int,
+    maxAutoContinue: Int = MAX_AUTO_CONTINUE,
+): TruncatedStreamAction {
+    val newParts = message.parts.drop(newPartsFrom.coerceIn(0, message.parts.size))
+    val hasContent = newParts.any { part ->
+        when (part) {
+            is UIMessagePart.Text -> part.text.isNotBlank()
+            is UIMessagePart.Reasoning -> part.reasoning.isNotBlank()
+            is UIMessagePart.Tool -> true
+            is UIMessagePart.ServerTool -> true
+            is UIMessagePart.Image -> part.url.isNotBlank()
+            else -> false
+        }
+    }
+    val truncated = message.streamTruncated || (message.finishReason == null && hasContent)
+    return when {
+        !truncated -> TruncatedStreamAction.NONE
+        autoContinueCount < maxAutoContinue -> TruncatedStreamAction.AUTO_CONTINUE
+        else -> TruncatedStreamAction.MARK_INCOMPLETE
+    }
+}
+
+/**
+ * Settle tool calls from a truncated step as interrupted without executing
+ * them: their input may be cut mid-JSON, so they must never reach approval or
+ * execution with partial arguments. Only the named calls are touched; tools
+ * from earlier steps keep their state.
+ */
+internal fun settleTruncatedStreamTools(message: UIMessage, toolCallIds: Set<String>): UIMessage {
+    if (toolCallIds.isEmpty()) return message
+    var changed = false
+    val newParts = message.parts.map { part ->
+        if (part is UIMessagePart.Tool && part.toolCallId in toolCallIds && !part.isExecuted) {
+            changed = true
+            part.copy(
+                output = ToolErrors.partsFor(
+                    ToolErrors.INTERRUPTED,
+                    "The model stream ended before this tool call was complete; " +
+                        "the tool was not executed.",
+                    hint = "Re-issue the tool call with complete arguments if it is still needed.",
+                ),
+                approvalState = ToolApprovalState.Interrupted(
+                    "The model stream ended before this tool call was complete.",
+                ),
+            )
+        } else {
+            part
+        }
+    }
+    return if (!changed) message else message.copy(parts = newParts)
+}
+
 /**
  * 拒绝输出的分流：只有硬线拦截（安全底线）才返回信封，其余拒绝返回 null 走默认
  * `permission_denied`。
@@ -489,6 +558,12 @@ internal class GenerationAgentRun(
                         is AgentEvent.Finished -> {
                             accountCompletedUsage(event.message)
                             runCtx.finishReason = event.message.finishReason ?: runCtx.finishReason
+                            if ((event.reason is AgentFinishReason.StreamTruncated ||
+                                    event.message.streamTruncated) &&
+                                runCtx.abortReason == null
+                            ) {
+                                runCtx.abortReason = GenerationOutcome.STREAM_TRUNCATED
+                            }
                         }
                     }
                 }
@@ -1172,7 +1247,8 @@ internal class GenerationAgentRun(
         if (wrapUpFinalRequestInFlight) {
             // 总结那一步已经产出：正常结束。不再标成「被预算砍断」——
             // 否则界面会显示超时中断，而用户实际看到的是完整总结。
-            return StepDecision.Stop(AgentFinishReason.Completed)
+            // 总结流本身被截断时例外：仍按未完成收尾，不记成功。
+            return StepDecision.Stop(completedOrTruncated(pendingAutoContinue, messages))
         }
         if (wrapUpFinalRequestPending) {
             wrapUpFinalRequestPending = false
@@ -1186,7 +1262,7 @@ internal class GenerationAgentRun(
             wrapUpSteps += 1
             if (wrapUpSteps > MAX_WRAP_UP_STEPS) {
                 AppLog.w(TAG, "generateText: wrap-up step limit ($MAX_WRAP_UP_STEPS) reached; ending turn")
-                return StepDecision.Stop(AgentFinishReason.Completed)
+                return StepDecision.Stop(completedOrTruncated(pendingAutoContinue, messages))
             }
         }
 
@@ -1319,7 +1395,7 @@ internal class GenerationAgentRun(
                 TAG,
                 "generateText: queued message pending at step boundary #${step.stepIndex}; ending turn so it is sent as a new one",
             )
-            return StepDecision.Stop(AgentFinishReason.Completed)
+            return StepDecision.Stop(completedOrTruncated(pendingAutoContinue, messages))
         }
         // 步数上限后同样先给一次无工具总结机会，再停；收尾已注入时直接停。
         if (step.stepIndex >= maxSteps && !wrapUpTerminalStep) {
@@ -1442,22 +1518,51 @@ internal class GenerationAgentRun(
             assistant = assistant,
             settings = settings,
         )
-        val withFinishedAt = messages.last().copy(
-            finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
+        // 断流处置：正文/纯思考/工具调用/空回复截断都走同一判定。先定案本步
+        // 未执行的工具（半截参数绝不进审批执行），再决定续写还是标未完成；
+        // 续写再截断时 autoContinueCount 已达上限，落 MARK_INCOMPLETE 明确
+        // 标未完成并记 STREAM_TRUNCATED 归因，不静默记成功。已有显式中止
+        // 归因（墙钟/循环保护）时不再续写，归因也不被覆盖。
+        val action = truncatedStreamAction(message, newPartsFrom, autoContinueCount)
+        val effectiveAction = when {
+            action == TruncatedStreamAction.AUTO_CONTINUE && runCtx.abortReason != null ->
+                TruncatedStreamAction.MARK_INCOMPLETE
+            else -> action
+        }
+        val truncatedToolIds = if (effectiveAction == TruncatedStreamAction.NONE) {
+            emptySet()
+        } else {
+            message.parts.drop(newPartsFrom.coerceIn(0, message.parts.size))
+                .filterIsInstance<UIMessagePart.Tool>()
+                .filter { !it.isExecuted }
+                .mapTo(mutableSetOf()) { it.toolCallId }
+        }
+        val withFinishedAt = settleTruncatedStreamTools(
+            messages.last().copy(
+                finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
+                streamTruncated = messages.last().streamTruncated ||
+                    effectiveAction != TruncatedStreamAction.NONE,
+            ),
+            truncatedToolIds,
         )
         messages = upsertMessage(messages, withFinishedAt)
         val finished = messages.last()
         emitter.emit(GenerationChunk.Messages(messages))
         pendingOutputFlush.clear()
 
-        // 断流续写：服务端没给出结束原因、文本非空且没有待执行工具 → 判定为中途被切断
-        val truncatedNoFinish = finished.role == MessageRole.ASSISTANT &&
-            finished.finishedAt != null &&
-            finished.finishReason == null &&
-            finished.getTools().isEmpty() &&
-            finished.parts.any { it is UIMessagePart.Text && it.text.isNotBlank() }
-        if (truncatedNoFinish && autoContinueCount < MAX_AUTO_CONTINUE) {
-            pendingAutoContinue = true
+        when (effectiveAction) {
+            TruncatedStreamAction.AUTO_CONTINUE -> pendingAutoContinue = true
+            TruncatedStreamAction.MARK_INCOMPLETE -> {
+                if (runCtx.abortReason == null) {
+                    runCtx.abortReason = GenerationOutcome.STREAM_TRUNCATED
+                }
+                AppLog.w(
+                    TAG,
+                    "generateText: stream truncated and auto-continue exhausted " +
+                        "($autoContinueCount/$MAX_AUTO_CONTINUE); marking reply incomplete",
+                )
+            }
+            TruncatedStreamAction.NONE -> Unit
         }
         return finished
     }
@@ -1488,3 +1593,16 @@ internal fun isSafeToolOutputRead(toolName: String, inputJson: String): Boolean 
 /** Rejects NUL, backslash separators and percent-encoded dots before any path check. */
 private fun hasEncodedTraversal(raw: String): Boolean =
     '\u0000' in raw || '\\' in raw || raw.contains("%2e", ignoreCase = true)
+
+/** 截断且不再续写时以未完成收尾；其余情况正常完成。 */
+private fun completedOrTruncated(
+    pendingAutoContinue: Boolean,
+    messages: List<UIMessage>,
+): AgentFinishReason =
+    if (!pendingAutoContinue &&
+        messages.lastOrNull { it.role == MessageRole.ASSISTANT }?.streamTruncated == true
+    ) {
+        AgentFinishReason.StreamTruncated
+    } else {
+        AgentFinishReason.Completed
+    }

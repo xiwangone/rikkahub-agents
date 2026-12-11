@@ -17,6 +17,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
@@ -670,6 +672,17 @@ fun writeBinaryFileTool(): Tool = Tool(
 
 // ---------- delete_file ----------
 
+/** 存在性按条目本身判定（不跟随软链）：断链也算存在、可删。 */
+internal fun File.existsNoFollow(): Boolean =
+    Files.exists(toPath(), LinkOption.NOFOLLOW_LINKS)
+
+/** 条目本身是否为软链（不看目标类型）。 */
+internal fun File.isSymlinkEntry(): Boolean = Files.isSymbolicLink(toPath())
+
+/** 非空真实目录（软链指向目录不算，只删链接本身）。 */
+internal fun File.isNonEmptyRealDirectory(): Boolean =
+    !isSymlinkEntry() && isDirectory && !listFiles().isNullOrEmpty()
+
 fun deleteFileTool(): Tool = Tool(
     name = "delete_file",
     description = """
@@ -699,16 +712,18 @@ fun deleteFileTool(): Tool = Tool(
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
         val file = File(rawPath!!)
-        if (!file.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Path does not exist: $rawPath"))
+        if (!file.existsNoFollow()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Path does not exist: $rawPath"))
 
         val recursive = obj.optBoolean("recursive") ?: false
-        if (file.isDirectory && !file.listFiles().isNullOrEmpty() && !recursive) {
+        // 指向目录的软链只删链接本身，不要求 recursive，也不展开目标内容。
+        if (file.isNonEmptyRealDirectory() && !recursive) {
             return@Tool fmTextPart(fmErrEnvelope("not_empty", "Directory is not empty. Pass recursive=true to delete it and its contents."))
         }
 
         var count = 0
         fun deleteRecursive(f: File) {
-            if (f.isDirectory) f.listFiles()?.forEach { deleteRecursive(it) }
+            // 软链（顶层或嵌套）只删链接本身，绝不进入目标目录。
+            if (!f.isSymlinkEntry() && f.isDirectory) f.listFiles()?.forEach { deleteRecursive(it) }
             if (f.delete()) count++
         }
         try {
@@ -717,8 +732,9 @@ fun deleteFileTool(): Tool = Tool(
             return@Tool fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
         }
         // If the top-level path still exists, the delete failed (or only partially removed
-        // a directory's contents) — don't report success.
-        if (file.exists()) {
+        // a directory's contents) — don't report success. Existence is checked without
+        // following links so a leftover broken link is not reported as deleted.
+        if (file.existsNoFollow()) {
             return@Tool fmTextPart(
                 me.rerere.rikkahub.data.ai.tools.ToolErrors.envelopeFor(
                     error = if (count > 0) "partial_delete" else "delete_failed",

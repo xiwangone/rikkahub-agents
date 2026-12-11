@@ -205,6 +205,38 @@ class GenerationStreamProgressTest {
         assertTrue(r.meaningful)
     } }
 
+    @Test fun truncatedEmptyStreamRetriesThenRecovers() { runBlocking {
+        var attempt=0
+        val r=exercise(maxRetries=2) { flow {
+            if(attempt++==0) { emit(StreamChunk.Finish(truncated=true));delay(30) }
+            else { emit(StreamChunk.TextDelta("text","synthetic recovered output"));delay(30) }
+        } }
+        assertNull(r.failure)
+        assertEquals(2,r.calls)
+        assertEquals(listOf(1),r.retries)
+        assertTrue(r.meaningful)
+    } }
+
+    @Test fun truncatedEmptyStreamFailsExplicitlyWhenRetriesExhausted() { runBlocking {
+        val r=exercise(maxRetries=1) { flow { emit(StreamChunk.Finish(truncated=true));delay(30) } }
+        assertTrue(r.failure is IOException)
+        assertEquals("Model stream truncated before meaningful output",r.failure?.message)
+        assertEquals(2,r.calls)
+        assertEquals(listOf(1),r.retries)
+        assertFalse(r.meaningful)
+    } }
+
+    @Test fun truncatedStreamWithMeaningfulOutputIsNotReplayed() { runBlocking {
+        val r=exercise(maxRetries=2) { flow {
+            emit(StreamChunk.TextDelta("text","synthetic partial answer"));delay(30)
+            emit(StreamChunk.Finish(truncated=true));delay(30)
+        } }
+        assertNull(r.failure)
+        assertEquals(1,r.calls)
+        assertTrue(r.retries.isEmpty())
+        assertTrue(r.meaningful)
+    } }
+
     private class ProgressHooks(private val model: Model, private val maxRetries: Int) : AgentHooks {
         val progress = GenerationStreamProgress()
         private var attempt = 0

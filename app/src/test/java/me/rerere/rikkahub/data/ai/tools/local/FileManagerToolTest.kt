@@ -281,6 +281,27 @@ class FileManagerToolTest {
         assertFalse(dir.exists())
     }
 
+    @Test fun `delete_file removes directory symlink itself and keeps target contents`() {
+        assumePosix()
+        val real = tmp.newFolder("real")
+        File(real, "keep.txt").writeText("keep")
+        val alias = File(tmp.root, "alias")
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), real.toPath())
+        val result = invokeTool(deleteFileTool(), """{"path":"${jp(alias.absolutePath)}"}""")
+        assertEquals(true, result["success"]?.jsonPrimitive?.boolean)
+        assertFalse(java.nio.file.Files.exists(alias.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep", File(real, "keep.txt").readText())
+    }
+
+    @Test fun `delete_file removes broken symlink`() {
+        assumePosix()
+        val alias = File(tmp.root, "dangling")
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), File(tmp.root, "missing").toPath())
+        val result = invokeTool(deleteFileTool(), """{"path":"${jp(alias.absolutePath)}"}""")
+        assertEquals(true, result["success"]?.jsonPrimitive?.boolean)
+        assertFalse(java.nio.file.Files.exists(alias.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    }
+
     @Test fun `delete_file returns not_found for missing path`() {
         val result = invokeTool(deleteFileTool(),
             """{"path":"${jp(tmp.root.absolutePath)}/ghost.txt"}""")

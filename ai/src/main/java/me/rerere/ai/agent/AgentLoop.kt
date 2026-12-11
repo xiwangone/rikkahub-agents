@@ -29,6 +29,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.ModelSnapshot
+import me.rerere.ai.ui.abandonUnexecutedTools
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.util.json
 import me.rerere.common.log.AppLogger
@@ -96,6 +97,24 @@ internal class AgentLoop(
             }
             val current = workingMessage
             val pending = current?.getTools()?.filter { !it.isExecuted }.orEmpty()
+            // A truncated step must never reach approval or execution: the tool
+            // input may be cut mid-JSON, and approving it would run partial
+            // arguments. Hooks may reissue the step (auto-continue) instead;
+            // otherwise settle the unexecuted calls and end explicitly
+            // incomplete rather than as a normal completion.
+            // An appended message means another step is about to run and can
+            // complete the reply, so only unexecuted tools block that path.
+            val truncatedStep = !reissueStep && current != null && current.streamTruncated
+            val blocksCompletion = pending.isNotEmpty() || (steps > 0 && !appended)
+            if (truncatedStep && blocksCompletion) {
+                if (pending.isNotEmpty()) {
+                    update(current.abandonUnexecutedTools(
+                        "The model stream ended before this tool call was complete; " +
+                            "the tool was not executed.",
+                    ))
+                }
+                return finish(AgentFinishReason.StreamTruncated)
+            }
             if (!reissueStep && current != null && pending.isNotEmpty()) {
                 val awaiting = requestApprovals(current)
                 if (awaiting.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(awaiting))
@@ -206,6 +225,7 @@ internal class AgentLoop(
             generationTimeMs = null,
             finishedAt = null,
             finishReason = null,
+            streamTruncated = false,
         )
         var subscriptions = 0
         return try {
@@ -255,6 +275,7 @@ internal class AgentLoop(
                                 generationTimeMs = (base.generationTimeMs ?: 0L) + mark.elapsedNow().inWholeMilliseconds,
                                 finishedAt = base.finishedAt,
                                 finishReason = base.finishReason,
+                                streamTruncated = base.streamTruncated,
                             ),
                             newPartsFrom = base.parts.size,
                         )
@@ -301,6 +322,7 @@ internal class AgentLoop(
             modelSnapshot = ModelSnapshot(params.model.modelId, params.model.displayName),
             finishedAt = now(),
             finishReason = result.finishReason,
+            streamTruncated = false,
             usage = result.usage,
             lastUsage = result.lastUsage,
         ).finishReasoning().withStepStats(

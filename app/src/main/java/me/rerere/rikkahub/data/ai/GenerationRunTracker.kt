@@ -39,6 +39,9 @@ enum class GenerationOutcome {
     /** token 预算越过硬上限（助手级 soft/hard cap），被强制收尾。 */
     TOKEN_BUDGET,
 
+    /** 流在协议终止标记到达前关闭，续写后仍未完成，回复不完整。 */
+    STREAM_TRUNCATED,
+
     /** 网络 / 传输层失败。 */
     NETWORK_ERROR,
 

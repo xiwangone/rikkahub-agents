@@ -29,6 +29,8 @@ import me.rerere.asr.ASRState
 import me.rerere.asr.ASRStatus
 import me.rerere.asr.appendAmplitude
 import me.rerere.asr.calculateRmsAmplitude
+import me.rerere.asr.drainBufferedAudio
+import me.rerere.asr.joinRecorderWithTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -88,6 +90,10 @@ class OpenAIRealtimeASRController(
     private var recorderJob: Job? = null
     private var audioRecord: AudioRecord? = null
 
+    // stop/pause 后录音协程先读尽 AudioRecord 内部缓冲再退出, 尾部音频不截断
+    @Volatile
+    private var captureStopRequested = false
+
     // 丢帧节流：WebSocket 队满时音频循环每帧 1 条 w 会刷屏，5 秒窗口内只记
     // 首条，其余计数后在下一条汇总行里带上（见 ThrottleGate）。
     private val frameDropThrottle = ThrottleGate(5_000L)
@@ -114,6 +120,7 @@ class OpenAIRealtimeASRController(
         }
 
         this.onTranscriptChange = onTranscriptChange
+        captureStopRequested = false
         completedTranscripts.clear()
         completedTranscriptText = ""
         partialTranscripts.clear()
@@ -170,20 +177,33 @@ class OpenAIRealtimeASRController(
     }
 
     override fun pauseCapture() {
-        recorderJob?.cancel()
-        runCatching { audioRecord?.stop() }
+        val activeRecorderJob = recorderJob
+        // Signal the recorder to drain its internal buffer and exit on its own;
+        // cancelling or stopping it here would truncate the tail audio.
+        captureStopRequested = true
+        scope.launch(Dispatchers.IO) {
+            joinRecorderWithTimeout(activeRecorderJob) {
+                activeRecorderJob?.cancel()
+                runCatching { audioRecord?.stop() }
+            }
+        }
     }
 
     override fun stop() {
         val recorder = recorderJob
-        recorder?.cancel()
-        releaseRecorder()
         val socket = webSocket
         if (socket != null) {
             _state.update { it.copy(status = ASRStatus.Stopping) }
+            // The recorder drains its internal buffer and exits on its own;
+            // cancelling or stopping it here would truncate the tail audio.
+            captureStopRequested = true
             scope.launch {
                 // Make sure no audio frame is appended after the final commit.
-                recorder?.join()
+                joinRecorderWithTimeout(recorder) {
+                    recorder?.cancel()
+                    runCatching { audioRecord?.stop() }
+                }
+                releaseRecorder()
                 // Backends without server VAD (e.g. llama.cpp) only transcribe what the client commits;
                 // with server VAD this flushes the unfinished turn, or is answered with a commit-empty error.
                 pending.update { it.copy(awaitingCommit = true) }
@@ -199,6 +219,8 @@ class OpenAIRealtimeASRController(
                 }
             }
         } else {
+            recorder?.cancel()
+            releaseRecorder()
             _state.update { it.copy(status = ASRStatus.Idle) }
         }
     }
@@ -240,43 +262,63 @@ class OpenAIRealtimeASRController(
             try {
                 recorder.startRecording()
                 val buffer = ByteArray(bufferSize)
+
+                fun processFrame(read: Int) {
+                    val amplitude = calculateRmsAmplitude(buffer, read)
+                    _state.update { it.copy(amplitudes = it.amplitudes.appendAmplitude(amplitude)) }
+                    if (socket.queueSize() < MAX_WEBSOCKET_QUEUE_BYTES) {
+                        val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
+                        val event = JSONObject()
+                            .put("type", "input_audio_buffer.append")
+                            .put("audio", encoded)
+                        socket.send(event.toString())
+                    } else {
+                        if (frameDropThrottle.shouldLog()) {
+                            val suppressed = frameDropThrottle.takeSuppressedCount()
+                            AppLogger.w(
+                                TAG,
+                                "WebSocket queue full, dropping audio frame" +
+                                    if (suppressed > 0) " (+$suppressed suppressed in the last 5s)" else "",
+                            )
+                        }
+                    }
+                }
+
                 while (isActive) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read > 0) {
-                        val amplitude = calculateRmsAmplitude(buffer, read)
-                        _state.update { it.copy(amplitudes = it.amplitudes.appendAmplitude(amplitude)) }
-                        if (socket.queueSize() < MAX_WEBSOCKET_QUEUE_BYTES) {
-                            val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
-                            val event = JSONObject()
-                                .put("type", "input_audio_buffer.append")
-                                .put("audio", encoded)
-                            socket.send(event.toString())
-                        } else {
-                            if (frameDropThrottle.shouldLog()) {
-                                val suppressed = frameDropThrottle.takeSuppressedCount()
-                                AppLogger.w(
-                                    TAG,
-                                    "WebSocket queue full, dropping audio frame" +
-                                        if (suppressed > 0) " (+$suppressed suppressed in the last 5s)" else "",
-                                )
-                            }
-                        }
-                    } else if (read < 0) {
+                        processFrame(read)
+                    } else if (read < 0 && !captureStopRequested) {
                         throw IllegalStateException("AudioRecord read error: $read")
+                    }
+                    if (captureStopRequested) {
+                        // 读尽内部缓冲里已采集的尾部音频再退出，松手不截字。
+                        drainBufferedAudio(maxBytes = bufferSize * 2) { maxBytes ->
+                            val drained =
+                                recorder.read(
+                                    buffer,
+                                    0,
+                                    minOf(buffer.size, maxBytes),
+                                    AudioRecord.READ_NON_BLOCKING,
+                                )
+                            if (drained > 0) processFrame(drained)
+                            drained
+                        }
+                        break
                     }
                 }
             } catch (e: IllegalStateException) {
-                if (isActive) {
+                if (isActive && !captureStopRequested) {
                     AppLogger.e(TAG, "Audio recording failed", e)
                     setError(e.message ?: "Audio recording failed")
                 }
             } catch (e: SecurityException) {
-                if (isActive) {
+                if (isActive && !captureStopRequested) {
                     AppLogger.e(TAG, "Audio recording failed", e)
                     setError(e.message ?: "Audio recording failed")
                 }
             } finally {
-                releaseRecorder()
+                releaseRecorder(recorder)
             }
         }
     }
@@ -382,11 +424,14 @@ class OpenAIRealtimeASRController(
         }
     }
 
-    private fun releaseRecorder() {
-        recorderJob = null
-        runCatching { audioRecord?.stop() }
-        runCatching { audioRecord?.release() }
-        audioRecord = null
+    private fun releaseRecorder(recording: AudioRecord? = audioRecord) {
+        runCatching { recording?.stop() }
+        runCatching { recording?.release() }
+        // 只清自己这一代的字段，避免旧录音协程的收尾误清新会话的录音器。
+        if (audioRecord === recording) {
+            audioRecord = null
+            recorderJob = null
+        }
     }
 }
 

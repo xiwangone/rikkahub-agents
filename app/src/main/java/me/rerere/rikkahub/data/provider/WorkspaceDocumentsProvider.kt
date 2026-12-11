@@ -13,6 +13,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.deleteRecursivelyNoFollow
+import me.rerere.workspace.resolveDeleteTarget
 import org.koin.core.context.GlobalContext
 import java.io.File
 
@@ -144,8 +146,14 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) {
         val target = parseDocId(documentId)
         require(!target.isRoot && target.relPath.isNotEmpty()) { "Cannot delete this document" }
-        val file = resolveFile(target.root, target.relPath)
-        val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
+        // 删除按末级字面分量定位且不跟随软链：末级是链接时只删链接本身，
+        // 不能先 canonical 化再删（会删到链接目标内容）。
+        val file = resolveDeleteTarget(
+            manager().filesDir(target.root),
+            target.relPath,
+            backslashAsSeparator = false,
+        )
+        val ok = deleteRecursivelyNoFollow(file)
         require(ok) { "Failed to delete: $documentId" }
         notifyChange(buildDocId(target.root, target.relPath.substringBeforeLast('/', "")))
     }

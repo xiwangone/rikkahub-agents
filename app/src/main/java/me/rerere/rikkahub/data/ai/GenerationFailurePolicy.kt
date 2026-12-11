@@ -83,14 +83,21 @@ internal fun Throwable.isFlowTransparencyViolation(): Boolean =
         }
 
 /**
- * A clean stream close only signals a transport failure worth retrying when NOTHING was ever
- * received. If at least one chunk arrived but none of them yielded parseable parts (e.g. every
- * part shape was unrecognized), that is a permanent condition - retrying the whole generation
- * cannot help, so the caller should log it and let the generation end normally instead of
- * synthesizing a retryable failure.
+ * A clean stream close signals a transport failure worth retrying when NOTHING was ever
+ * received, or when the stream was truncated (no protocol terminal marker) before any
+ * meaningful output arrived: in both cases there is no partial reply to preserve, so
+ * replaying the request cannot duplicate content. If chunks arrived, none yielded
+ * parseable parts, and the stream still ended with its terminal marker (e.g. every part
+ * shape was unrecognized), that is a permanent condition - retrying cannot help, so the
+ * caller should log it and let the generation end instead of synthesizing a failure.
+ * A truncated stream that already produced meaningful output is not reported here:
+ * the partial reply is kept and handled by auto-continue / incomplete marking.
  */
-internal fun shouldReportEmptyGenerationStream(receivedAnyChunk: Boolean): Boolean =
-    !receivedAnyChunk
+internal fun shouldReportEmptyGenerationStream(
+    receivedAnyChunk: Boolean,
+    truncated: Boolean = false,
+    receivedMeaningfulOutput: Boolean = false,
+): Boolean = !receivedAnyChunk || (truncated && !receivedMeaningfulOutput)
 
 /**
  * 图片能力不匹配时的失败驱动降级判据（纯函数，便于单测）。

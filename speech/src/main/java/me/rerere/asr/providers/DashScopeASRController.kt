@@ -30,6 +30,8 @@ import me.rerere.asr.ASRState
 import me.rerere.asr.ASRStatus
 import me.rerere.asr.appendAmplitude
 import me.rerere.asr.calculateRmsAmplitude
+import me.rerere.asr.drainBufferedAudio
+import me.rerere.asr.joinRecorderWithTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -60,6 +62,10 @@ class DashScopeASRController(
     private var finishTimeoutJob: Job? = null
     private var audioRecord: AudioRecord? = null
 
+    // stop/pause 后录音协程先读尽 AudioRecord 内部缓冲再退出, 尾部音频不截断
+    @Volatile
+    private var captureStopRequested = false
+
     // 丢帧节流：WebSocket 队满时音频循环每帧 1 条 w 会刷屏，5 秒窗口内只记
     // 首条，其余计数后在下一条汇总行里带上（见 ThrottleGate）。
     private val frameDropThrottle = ThrottleGate(5_000L)
@@ -85,6 +91,7 @@ class DashScopeASRController(
         }
 
         this.onTranscriptChange = onTranscriptChange
+        captureStopRequested = false
         completedTranscripts.clear()
         completedTranscriptText = ""
         partialTranscripts.clear()
@@ -165,11 +172,14 @@ class DashScopeASRController(
 
     override fun pauseCapture() {
         val activeRecorderJob = recorderJob
-        activeRecorderJob?.cancel()
-        // AudioRecord.read() blocks; stop it so cancellation can reach the recorder's finally block.
-        runCatching { audioRecord?.stop() }
+        // Signal the recorder to drain its internal buffer and exit on its own;
+        // cancelling or stopping it here would truncate the tail audio.
+        captureStopRequested = true
         scope.launch(Dispatchers.IO) {
-            activeRecorderJob?.join()
+            joinRecorderWithTimeout(activeRecorderJob) {
+                activeRecorderJob?.cancel()
+                runCatching { audioRecord?.stop() }
+            }
             releaseRecorder()
         }
     }
@@ -185,13 +195,15 @@ class DashScopeASRController(
         }
 
         _state.update { it.copy(status = ASRStatus.Stopping) }
-        activeRecorderJob?.cancel()
-        // AudioRecord.read() is blocking: stop it before joining, then send session.finish only
-        // after no producer can enqueue another audio frame.
-        runCatching { audioRecord?.stop() }
+        // The recorder drains its internal buffer and exits on its own; session.finish
+        // is sent only after no producer can enqueue another audio frame.
+        captureStopRequested = true
         finishTimeoutJob?.cancel()
         finishTimeoutJob = scope.launch {
-            activeRecorderJob?.join()
+            joinRecorderWithTimeout(activeRecorderJob) {
+                activeRecorderJob?.cancel()
+                runCatching { audioRecord?.stop() }
+            }
             releaseRecorder()
             if (socket == null) {
                 _state.update { it.copy(status = ASRStatus.Idle) }
@@ -261,38 +273,60 @@ class DashScopeASRController(
                 try {
                     recorder.startRecording()
                     val buffer = ByteArray(bufferSize)
+
+                    fun processFrame(read: Int) {
+                        val amplitude = calculateRmsAmplitude(buffer, read)
+                        _state.update { it.copy(amplitudes = it.amplitudes.appendAmplitude(amplitude)) }
+                        if (socket.queueSize() < MAX_WEBSOCKET_QUEUE_BYTES) {
+                            val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
+                            val event =
+                                JSONObject()
+                                    .put("event_id", "evt_${System.currentTimeMillis()}")
+                                    .put("type", "input_audio_buffer.append")
+                                    .put("audio", encoded)
+                            socket.send(event.toString())
+                        } else {
+                            if (frameDropThrottle.shouldLog()) {
+                                val suppressed = frameDropThrottle.takeSuppressedCount()
+                                AppLogger.w(
+                                    TAG,
+                                    "WebSocket queue full, dropping audio frame" +
+                                        if (suppressed > 0) " (+$suppressed suppressed in the last 5s)" else "",
+                                )
+                            }
+                        }
+                    }
+
                     while (isActive) {
                         val read = recorder.read(buffer, 0, buffer.size)
                         if (read > 0) {
-                            val amplitude = calculateRmsAmplitude(buffer, read)
-                            _state.update { it.copy(amplitudes = it.amplitudes.appendAmplitude(amplitude)) }
-                            if (socket.queueSize() < MAX_WEBSOCKET_QUEUE_BYTES) {
-                                val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
-                                val event =
-                                    JSONObject()
-                                        .put("event_id", "evt_${System.currentTimeMillis()}")
-                                        .put("type", "input_audio_buffer.append")
-                                        .put("audio", encoded)
-                                socket.send(event.toString())
-                            } else {
-                                if (frameDropThrottle.shouldLog()) {
-                                    val suppressed = frameDropThrottle.takeSuppressedCount()
-                                    AppLogger.w(
-                                        TAG,
-                                        "WebSocket queue full, dropping audio frame" +
-                                            if (suppressed > 0) " (+$suppressed suppressed in the last 5s)" else "",
-                                    )
-                                }
-                            }
-                        } else if (read < 0) {
+                            processFrame(read)
+                        } else if (read < 0 && !captureStopRequested) {
                             throw IllegalStateException("AudioRecord read error: $read")
+                        }
+                        if (captureStopRequested) {
+                            // 读尽内部缓冲里已采集的尾部音频再退出，松手不截字。
+                            drainBufferedAudio(maxBytes = bufferSize * 2) { maxBytes ->
+                                val drained =
+                                    recorder.read(
+                                        buffer,
+                                        0,
+                                        minOf(buffer.size, maxBytes),
+                                        AudioRecord.READ_NON_BLOCKING,
+                                    )
+                                if (drained > 0) processFrame(drained)
+                                drained
+                            }
+                            break
                         }
                     }
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    AppLogger.e(TAG, "Audio recording failed", e)
-                    setError(e.message ?: "Audio recording failed")
+                    if (isActive && !captureStopRequested) {
+                        AppLogger.e(TAG, "Audio recording failed", e)
+                        setError(e.message ?: "Audio recording failed")
+                    }
                 } finally {
                     releaseRecorder(recorder)
                 }

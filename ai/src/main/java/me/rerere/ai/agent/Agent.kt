@@ -291,6 +291,9 @@ sealed interface AgentFinishReason {
     /** 达到 [AgentRequest.maxSteps]，最后一步调用的工具已经执行，但模型还没有回复 */
     data object StepLimitReached : AgentFinishReason
 
+    /** 最后一步的流在协议终止标记到达前关闭，回复未完成；截断的工具调用不会被审批或执行 */
+    data object StreamTruncated : AgentFinishReason
+
     /** 生成前预算判定结束本次运行（由 [AgentHooks.beforeStep] 返回 [StepDecision.Stop] 产生） */
     data class BudgetExhausted(val kind: Kind) : AgentFinishReason
 

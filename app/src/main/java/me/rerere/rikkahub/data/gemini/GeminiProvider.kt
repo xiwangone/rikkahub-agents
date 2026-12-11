@@ -317,6 +317,9 @@ internal class GeminiStreamChunkAdapter {
     private var openKind: OpenKind? = null
     private var openId: String = ""
     private var nextId = 0
+    // Last candidate finishReason seen; completeness is judged by it alone,
+    // matching the generate-content stream decoder.
+    private var finishReason: String? = null
 
     private fun startNew(kind: OpenKind): String {
         openKind = kind
@@ -327,6 +330,7 @@ internal class GeminiStreamChunkAdapter {
     fun translate(chunk: MessageChunk): List<StreamChunk> {
         val out = mutableListOf<StreamChunk>()
         val choice = chunk.choices.getOrNull(0)
+        choice?.finishReason?.takeIf { it.isNotBlank() }?.let { finishReason = it }
         val delta = choice?.delta ?: choice?.message
         if (delta != null) {
             // Google never sends an explicit "thought finished" signal; infer it the same way
@@ -395,8 +399,14 @@ internal class GeminiStreamChunkAdapter {
         return out
     }
 
-    /** Sent once, right before the underlying event source closes normally. */
-    fun finish(): StreamChunk = StreamChunk.Finish()
+    /**
+     * Sent once when the underlying event source closes. A close without any
+     * candidate finishReason is a truncated reply, not a normal completion.
+     */
+    fun finish(): StreamChunk = StreamChunk.Finish(
+        finishReason = finishReason,
+        truncated = finishReason.isNullOrBlank(),
+    )
 }
 
 // Errors are small; this only bounds a pathological body, unlike PAYLOAD_LOG_LIMIT above which

@@ -39,6 +39,9 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     private var responseModel: String? = null
     private var finishReason: String? = null
     private var finished = false
+    // Set by the [DONE] sentinel or a non-null finish_reason. A clean EOF with
+    // neither is a truncated stream, not a normal completion.
+    private var terminalSeen = false
 
     /** XML tool_call 文本兜底：跨 SSE delta 的未闭合残串缓冲 */
     private val pendingXml = StringBuilder()
@@ -48,7 +51,10 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     @Suppress("CyclomaticComplexMethod") // 流式解码各字段平铺直叙；拆分成多段反而不好与既有实现对照
     override fun accept(event: SseEvent): DecodeResult {
         if (finished) return DecodeResult(completed = true)
-        if (event.data == "[DONE]") return DecodeResult(finish(), completed = true)
+        if (event.data == "[DONE]") {
+            terminalSeen = true
+            return DecodeResult(finish(), completed = true)
+        }
 
         val chunks = buildList {
             parsePayloads(event.data).forEach { payload ->
@@ -105,7 +111,10 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                             ))
                         }
                     }
-                    choice["finish_reason"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content?.let { finishReason = it }
+                    choice["finish_reason"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content?.let {
+                        finishReason = it
+                        terminalSeen = true
+                    }
                 }
                 parseUsage(payload["usage"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
             }
@@ -154,8 +163,14 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
             }
             // 兜底解析出过 tool call 时把 finish_reason 归一为 tool_calls，
             // 与结构化 tool_calls 路径的上层表现保持一致
-            val effectiveReason = if (xmlToolCallSeen) "tool_calls" else finishReason
-            addAll(streamState.finish(effectiveReason, responseId, responseModel))
+            val effectiveReason = when {
+                xmlToolCallSeen -> "tool_calls"
+                finishReason != null -> finishReason
+                // Explicit [DONE] with no finish_reason is still a normal end.
+                terminalSeen -> "stop"
+                else -> null
+            }
+            addAll(streamState.finish(effectiveReason, responseId, responseModel, truncated = !terminalSeen))
         }
     }
 
@@ -371,9 +386,14 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
             if (message.annotations.isNotEmpty()) add(StreamChunk.Annotations(message.annotations))
         }
 
-        fun finish(reason: String?, responseId: String?, model: String?): List<StreamChunk> = buildList {
+        fun finish(
+            reason: String?,
+            responseId: String?,
+            model: String?,
+            truncated: Boolean,
+        ): List<StreamChunk> = buildList {
             addAll(closeText()); addAll(closeReasoning()); addAll(closeImage()); addAll(closeTools())
-            add(StreamChunk.Finish(reason, responseId, model))
+            add(StreamChunk.Finish(reason, responseId, model, truncated = truncated))
         }
 
         private fun closeText() = textId?.let { textId = null; listOf(StreamChunk.TextEnd(it)) }.orEmpty()

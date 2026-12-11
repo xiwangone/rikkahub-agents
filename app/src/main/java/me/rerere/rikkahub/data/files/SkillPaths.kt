@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.files
 
 import java.io.File
+import me.rerere.workspace.resolveDeleteTarget
 
 internal object SkillPaths {
     fun resolveSkillDir(skillsRoot: File, skillName: String): File? {
@@ -25,6 +26,20 @@ internal object SkillPaths {
         val canonicalTarget = canonicalSkillDir.resolve(relativePath).canonicalFile
 
         return canonicalTarget.takeIf { it.isSameOrInside(canonicalSkillDir) }
+    }
+
+    /**
+     * Resolve a deletion target inside [skillDir]: the parent directory is
+     * canonicalised and must stay inside, the final component stays literal
+     * so deleting a symbolic link removes the link itself, not its target.
+     * Absolute paths and parent-directory escapes resolve to null.
+     */
+    fun resolveSkillFileForDelete(skillDir: File, relativePath: String): File? {
+        if (relativePath.isBlank()) return null
+        if (relativePath.startsWith('/') || relativePath.startsWith('\\')) return null
+        return runCatching {
+            resolveDeleteTarget(skillDir, relativePath, backslashAsSeparator = false)
+        }.getOrNull()
     }
 
     /**

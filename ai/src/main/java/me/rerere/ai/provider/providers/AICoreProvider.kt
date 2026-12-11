@@ -113,6 +113,7 @@ class AICoreProvider(private val context: Context) : Provider<ProviderSetting.AI
             }
 
             val streamId = "aicore-${System.currentTimeMillis()}"
+            var finishEmitted = false
             val parser = ToolTagParser(params.tools)
             var textId: String? = null
             val openToolIds = linkedSetOf<String>()
@@ -166,6 +167,7 @@ class AICoreProvider(private val context: Context) : Provider<ProviderSetting.AI
                         emitParts(parser.flushPending())
                     }
                     if (rawFinish != null) {
+                        finishEmitted = true
                         closeOpenParts()
                         // If a tool tag was closed in this delta, signal tool_calls so the
                         // GenerationHandler dispatches the tool and resumes the conversation.
@@ -178,6 +180,14 @@ class AICoreProvider(private val context: Context) : Provider<ProviderSetting.AI
                             )
                         )
                     }
+                }
+                if (!finishEmitted) {
+                    // The flow closed without any candidate finishReason: flush
+                    // the partial buffer so received text is kept, then mark
+                    // the reply truncated instead of ending it silently.
+                    emitParts(parser.flushPending())
+                    closeOpenParts()
+                    emit(StreamChunk.Finish(responseId = streamId, model = params.model.modelId, truncated = true))
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
