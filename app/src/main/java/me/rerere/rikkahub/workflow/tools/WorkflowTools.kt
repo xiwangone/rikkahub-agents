@@ -4,12 +4,13 @@ import me.rerere.common.http.optString
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.workflow.execution.WorkflowEngine
 import me.rerere.rikkahub.workflow.model.WorkflowDefinition
 import me.rerere.rikkahub.workflow.model.WorkflowJson
@@ -115,7 +116,7 @@ fun workflowCreateTool(
         needsApproval = { true },
         execute = { json ->
             val definitionEl =
-                json.jsonObject["definition"]
+                json.jsonObjectOrNull?.get("definition")
                     ?: return@Tool errorResponse("missing_definition", "definition object required")
             val parsed = WorkflowJson.parse(definitionEl.toString(), knownToolNamesProvider().toSet())
             when (parsed) {
@@ -190,7 +191,7 @@ fun workflowListTool(repository: WorkflowRepository): Tool =
         },
         execute = { json ->
             val enabledOnly =
-                json.jsonObject.optString("enabled_only")
+                json.jsonObjectOrNull?.optString("enabled_only")
                     ?.toBooleanStrictOrNull() ?: false
             val all = if (enabledOnly) repository.listEnabled() else repository.listAll()
             val payload =
@@ -245,7 +246,7 @@ fun workflowGetTool(repository: WorkflowRepository): Tool =
         },
         execute = { json ->
             val id =
-                json.jsonObject.optString("id")
+                json.jsonObjectOrNull?.optString("id")
                     ?: return@Tool errorResponse("missing_id", "id is required")
             val loaded =
                 repository.getById(id)
@@ -322,7 +323,7 @@ fun workflowUpdateTool(
         needsApproval = { true },
         execute = { json ->
             val definitionEl =
-                json.jsonObject["definition"]
+                json.jsonObjectOrNull?.get("definition")
                     ?: return@Tool errorResponse("missing_definition", "definition object required")
             val parsed = WorkflowJson.parse(definitionEl.toString(), knownToolNamesProvider().toSet())
             when (parsed) {
@@ -397,7 +398,7 @@ fun workflowDeleteTool(repository: WorkflowRepository): Tool =
         needsApproval = { true },
         execute = { json ->
             val id =
-                json.jsonObject.optString("id")
+                json.jsonObjectOrNull?.optString("id")
                     ?: return@Tool errorResponse("missing_id", "id is required")
             val ok = repository.deleteCascading(id)
             if (ok) {
@@ -447,7 +448,7 @@ fun workflowSetEnabledTool(repository: WorkflowRepository): Tool =
         },
         needsApproval = { true },
         execute = { json ->
-            val obj = json.jsonObject
+            val obj = (json.jsonObjectOrNull ?: JsonObject(emptyMap()))
             val id =
                 obj.optString("id")
                     ?: return@Tool errorResponse("missing_id", "id is required")
@@ -504,7 +505,7 @@ fun workflowRunTool(
         needsApproval = { true },
         execute = { json ->
             val id =
-                json.jsonObject.optString("id")
+                json.jsonObjectOrNull?.optString("id")
                     ?: return@Tool errorResponse("missing_id", "id is required")
             if (repository.getById(id) == null) {
                 return@Tool errorResponse("not_found", "no workflow with id=$id")
@@ -528,8 +529,8 @@ private fun triggerTypeKey(def: WorkflowDefinition): String {
     return runCatching {
         kotlinx.serialization.json.Json
             .parseToJsonElement(flat)
-            .jsonObject["trigger"]
-            ?.jsonObject
+            .jsonObjectOrNull?.get("trigger")
+            ?.jsonObjectOrNull
             ?.optString("type")
     }.getOrNull() ?: "unknown"
 }

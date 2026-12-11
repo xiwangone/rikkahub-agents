@@ -6,12 +6,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 fun mediaScannerTool(context: Context): Tool = Tool(
@@ -35,9 +36,9 @@ fun mediaScannerTool(context: Context): Tool = Tool(
         )
     },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val pathsArray: JsonArray = (params["paths"] as? JsonArray)
-            ?: params["paths"]?.jsonArray
+            ?: params["paths"]?.jsonArrayOrNull
             ?: error("paths is required")
         val paths = pathsArray.mapNotNull { entry -> (entry as? JsonPrimitive)?.contentOrNull }
             .filter { p -> p.isNotEmpty() }

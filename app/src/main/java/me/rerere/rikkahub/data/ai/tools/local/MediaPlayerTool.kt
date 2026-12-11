@@ -3,12 +3,13 @@ package me.rerere.rikkahub.data.ai.tools.local
 import android.content.Context
 import androidx.core.content.ContextCompat
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 import me.rerere.rikkahub.service.MediaPlaybackService
@@ -50,7 +51,7 @@ fun playMediaTool(
     },
     execute = {
         wakeScreenIfNeeded(context)
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val source = params.optString("source")
             ?: error("source is required")
         val title = params.optString("title")
@@ -195,7 +196,7 @@ fun seekMediaTool(context: Context): Tool = Tool(
         )
     },
     execute = {
-        val posMs = it.jsonObject.optString("position_ms")?.toLongOrNull()
+        val posMs = it.jsonObjectOrNull?.optString("position_ms")?.toLongOrNull()
             ?: error("position_ms is required")
         val svc = MediaPlaybackService.instance
         if (svc == null) {

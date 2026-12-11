@@ -91,9 +91,7 @@ object EditFileToolUI : ToolUIRenderer {
 
     /** diff 里的新增行（去掉行首 `+`）—— 纯新增场景当正文用。 */
     private fun addedLinesOf(diff: String): String =
-        diff.lineSequence()
-            .filter { it.startsWith("+") && !it.startsWith("+++") }
-            .joinToString("\n") { it.removePrefix("+") }
+        me.rerere.rikkahub.utils.diffAddedLines(diff).joinToString("\n")
 
     override fun hasSummary(context: ToolUIContext): Boolean = diffOf(context) != null
 

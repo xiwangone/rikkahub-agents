@@ -1,15 +1,14 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
+import me.rerere.rikkahub.data.repository.buildFallbackNameListJson
 
 /**
  * Required-field check, aligned with the settings dialog (which rejects blank
@@ -44,7 +43,7 @@ internal fun sshHostEntityFromSaveInput(p: JsonObject, nowMs: Long): SshHostEnti
     val vaultCredential = p.optString("vault_credential")
     val certificate = p.optString("certificate")
     val vaultCertificate = p.optString("vault_certificate")
-    val fallbackHosts = p["fallback_hosts"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    val fallbackHosts = p["fallback_hosts"]?.jsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     val jumpHost = p.optString("jump_host")
     val platformParam = p.optString("platform")
     val sshOptions = p.optString("ssh_options")
@@ -57,7 +56,7 @@ internal fun sshHostEntityFromSaveInput(p: JsonObject, nowMs: Long): SshHostEnti
         certificate = if (vaultCertificate.isNullOrBlank()) certificate else null,
         vaultCertificateRef = vaultCertificate,
         fallbackHostsJson = fallbackHosts?.takeIf { it.isNotEmpty() }
-            ?.let { buildJsonArray { it.forEach { f -> add(f) } }.toString() },
+            ?.let { buildFallbackNameListJson(it) },
         jumpHost = jumpHost,
         platform = platformParam?.let { SshPlatform.fromPreference(it).name } ?: "AUTO",
         sshOptions = sshOptions,

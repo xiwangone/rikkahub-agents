@@ -5,13 +5,14 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 
 fun toastTool(
@@ -41,7 +42,7 @@ fun toastTool(
     },
     execute = {
         wakeScreenIfNeeded(context)
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val text = params.optString("text")
             ?: error("text is required")
         val long = params.optBoolean("long") ?: false

@@ -2,11 +2,12 @@ package me.rerere.rikkahub.data.vault
 
 import me.rerere.common.http.optString
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.local.AgentWorkspace
 import me.rerere.rikkahub.data.ai.tools.local.PathSafetyGuard
 
@@ -149,7 +150,7 @@ fun vaultPgpSignTool(repository: CredentialVaultRepository, context: android.con
         )
     },
     execute = { params ->
-        val o = params.jsonObject
+        val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-sign", context = context)
         if (keyRes is PgpKeyResolution.Err) return@Tool pgpFail(keyRes.message)
         val material = (keyRes as PgpKeyResolution.Ok).material
@@ -187,7 +188,7 @@ fun vaultPgpVerifyTool(repository: CredentialVaultRepository): Tool = Tool(
         )
     },
     execute = { params ->
-        val o = params.jsonObject
+        val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-verify")
         if (keyRes is PgpKeyResolution.Err) return@Tool pgpFail(keyRes.message)
         val material = (keyRes as PgpKeyResolution.Ok).material
@@ -239,7 +240,7 @@ fun vaultPgpEncryptTool(repository: CredentialVaultRepository): Tool = Tool(
         )
     },
     execute = { params ->
-        val o = params.jsonObject
+        val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-encrypt")
         if (keyRes is PgpKeyResolution.Err) return@Tool pgpFail(keyRes.message)
         val material = (keyRes as PgpKeyResolution.Ok).material
@@ -277,7 +278,7 @@ fun vaultPgpDecryptTool(repository: CredentialVaultRepository, context: android.
         )
     },
     execute = { params ->
-        val o = params.jsonObject
+        val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-decrypt", context = context)
         if (keyRes is PgpKeyResolution.Err) return@Tool pgpFail(keyRes.message)
         val material = (keyRes as PgpKeyResolution.Ok).material

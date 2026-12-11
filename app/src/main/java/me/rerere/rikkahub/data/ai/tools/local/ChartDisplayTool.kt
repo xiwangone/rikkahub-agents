@@ -9,11 +9,11 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 private val CHART_STYLES = listOf("line", "bar", "scatter", "pie", "donut", "area")
@@ -99,7 +99,7 @@ internal fun buildChartDisplayTool(): Tool = Tool(
         )
     },
     execute = { args ->
-        val error = validateChartArgs(args.jsonObject)
+        val error = validateChartArgs((args.jsonObjectOrNull ?: JsonObject(emptyMap())))
         val payload = if (error != null) {
             ToolErrors.envelopeFor(error = "invalid_argument", message = "INVALID_CHART", hint = "Check the parameter values and retry with corrected arguments.", extra = ToolErrors.extraOf("message" to error))
         } else {

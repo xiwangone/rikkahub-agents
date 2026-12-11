@@ -4,11 +4,11 @@ import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillLocale
 import me.rerere.rikkahub.data.files.SkillManager
@@ -190,7 +190,7 @@ fun createSkillTools(
                         ).toString()
                     )
                 )
-                val name = (it.jsonObject["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() }
+                val name = (it.jsonObjectOrNull?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() }
                     ?: return@Tool err(
                         "missing_required_arg",
                         "use_skill requires a 'name' argument identifying which skill to load.",
@@ -201,7 +201,7 @@ fun createSkillTools(
                         "Skill '$name' is not in the enabled-skills set for this assistant.",
                     )
                 }
-                val path = (it.jsonObject["path"] as? JsonPrimitive)?.contentOrNull
+                val path = (it.jsonObjectOrNull?.get("path") as? JsonPrimitive)?.contentOrNull
                 if (path.isNullOrBlank()) {
                     val skillDir = skillManager?.getSkillDir(name) ?: metaDir(name)
                     val skillMd = skillDir?.let {

@@ -1,10 +1,10 @@
 package me.rerere.rikkahub.data.codex
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.Headers
@@ -21,17 +21,20 @@ internal fun parseCodexIdentity(idToken: String, json: Json): CodexIdentity {
     val parts = idToken.split('.')
     require(parts.size == 3) { "Invalid ID token" }
     val payload = Base64.getUrlDecoder().decode(parts[1])
-    val claims = json.parseToJsonElement(payload.decodeToString()).jsonObject
-    val auth = claims["https://api.openai.com/auth"]?.jsonObject ?: JsonObject(emptyMap())
-    val accountId = auth["chatgpt_account_id"]?.jsonPrimitive?.contentOrNull
+    val claims = runCatching { json.parseToJsonElement(payload.decodeToString()) }
+        .getOrNull() as? JsonObject
+        ?: throw IllegalArgumentException("Invalid ID token")
+    val auth = claims["https://api.openai.com/auth"] as? JsonObject ?: JsonObject(emptyMap())
+    // accountId 是凭据键：空串/数字/布尔读作的伪 id 不许落盘，必须是真字符串。
+    val accountId = auth["chatgpt_account_id"].stringOrNull()?.takeIf { it.isNotBlank() }
         ?: error("Missing ChatGPT account ID")
     return CodexIdentity(
         accountId = accountId,
-        userId = auth["chatgpt_user_id"]?.jsonPrimitive?.contentOrNull
-            ?: claims["sub"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-        email = claims["email"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-        name = claims["name"]?.jsonPrimitive?.contentOrNull
-            ?: claims["email"]?.jsonPrimitive?.contentOrNull
+        userId = auth["chatgpt_user_id"].stringOrNull()
+            ?: claims["sub"].stringOrNull().orEmpty(),
+        email = claims["email"].stringOrNull().orEmpty(),
+        name = claims["name"].stringOrNull()
+            ?: claims["email"].stringOrNull()
             ?: "OpenAI",
     )
 }
@@ -74,3 +77,7 @@ private fun JsonObject.toUsageWindow(): CodexUsageWindow? {
         resetsAt = this["reset_at"]?.jsonPrimitive?.longOrNull,
     )
 }
+
+/** 字符串字段守卫：JsonNull/数字/布尔/非标量一律降级为 null。 */
+internal fun JsonElement?.stringOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.content

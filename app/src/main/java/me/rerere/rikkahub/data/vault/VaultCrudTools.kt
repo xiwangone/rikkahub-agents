@@ -7,11 +7,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 
 /**
  * Vault 凭证工具（App 内 AI 凭证中枢）。
@@ -72,7 +72,7 @@ fun vaultCredentialUpdateTool(
     },
     needsApproval = { true },
     execute = { params ->
-        val o = params.jsonObject
+        val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val name = o.optString("name")?.ifBlank { null }
         if (name == null) {
             listOf(UIMessagePart.Text("❌ name is required"))
@@ -259,7 +259,7 @@ fun vaultCredentialBulkUpdateTool(
     },
     needsApproval = { true },
     execute = { params ->
-        val items = params.jsonObject["updates"] as? JsonArray
+        val items = params.jsonObjectOrNull?.get("updates") as? JsonArray
         if (items == null || items.isEmpty()) {
             listOf(UIMessagePart.Text("❌ updates is required and must not be empty (array)"))
         } else {
@@ -556,7 +556,7 @@ fun vaultCredentialDeleteTool(
     },
     needsApproval = { true },
     execute = { params ->
-        val name = params.jsonObject.optString("name")?.ifBlank { null }
+        val name = params.jsonObjectOrNull?.optString("name")?.ifBlank { null }
         if (name == null) {
             listOf(UIMessagePart.Text("❌ name is required"))
         } else {
@@ -595,7 +595,7 @@ fun vaultCredentialMetaTool(repository: CredentialVaultRepository): Tool = Tool(
         )
     },
     execute = { params ->
-        val name = params.jsonObject.optString("name")?.ifBlank { null }
+        val name = params.jsonObjectOrNull?.optString("name")?.ifBlank { null }
         if (name == null) {
             listOf(UIMessagePart.Text("❌ name is required"))
         } else {
@@ -653,8 +653,8 @@ fun vaultCredentialAuditTool(repository: CredentialVaultRepository): Tool = Tool
         )
     },
     execute = { params ->
-        val name = params.jsonObject.optString("name")?.ifBlank { null }
-        val limit = (params.jsonObject.optInt("limit") ?: 50).coerceIn(1, 200)
+        val name = params.jsonObjectOrNull?.optString("name")?.ifBlank { null }
+        val limit = (params.jsonObjectOrNull?.optInt("limit") ?: 50).coerceIn(1, 200)
         val logs = repository.recentAudit(limit)
             .filter { name == null || it.credentialName == name }
             .sortedByDescending { it.tsMs }

@@ -6,9 +6,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 
 /**
  * Vault 凭证工具（App 内 AI 凭证中枢）。
@@ -75,10 +77,10 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
     execute = { params ->
         // 存量条目类型回填（幂等、便宜）：保证 AI 首次调用就能读到类型，而不是等用户逐条重存
         runCatching { repository.backfillMissingTypes() }
-        val group = params.jsonObject.optString("group")
-        val keyword = params.jsonObject.optString("keyword")?.trim()?.lowercase()
-        val sort = params.jsonObject.optString("sort")
-        val showDupes = params.jsonObject.optString("duplicates")?.toBooleanStrictOrNull() ?: false
+        val group = params.jsonObjectOrNull?.optString("group")
+        val keyword = params.jsonObjectOrNull?.optString("keyword")?.trim()?.lowercase()
+        val sort = params.jsonObjectOrNull?.optString("sort")
+        val showDupes = params.jsonObjectOrNull?.optString("duplicates")?.toBooleanStrictOrNull() ?: false
         val all = repository.getAll()
         val filtered =
             all
@@ -174,7 +176,7 @@ fun vaultCredentialPrepareTool(repository: CredentialVaultRepository): Tool = To
         )
     },
     execute = { params ->
-        val o = params.jsonObject
+        val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawName = o.optString("name")?.ifBlank { null }
         val finalName = rawName?.let { CredentialVaultRepository.normalizeName(it) }.orEmpty()
         when {
@@ -293,11 +295,11 @@ fun vaultGenKeyTool(
         if (!VaultSessionManager(context).hasActiveAuthorization()) {
             return@Tool listOf(UIMessagePart.Text("❌ Not authorized: complete Vault authorization first (30 minutes or always valid), then call this tool"))
         }
-        val rawName = params.jsonObject.optString("name")?.ifBlank { null }
-        val rawGroup = params.jsonObject.optString("group")?.ifBlank { null }
-        val rawComment = params.jsonObject.optString("comment")?.ifBlank { null }
-        val typeStr = params.jsonObject.optString("type")?.ifBlank { null }
-        val uidStr = params.jsonObject.optString("uid")?.ifBlank { null }
+        val rawName = params.jsonObjectOrNull?.optString("name")?.ifBlank { null }
+        val rawGroup = params.jsonObjectOrNull?.optString("group")?.ifBlank { null }
+        val rawComment = params.jsonObjectOrNull?.optString("comment")?.ifBlank { null }
+        val typeStr = params.jsonObjectOrNull?.optString("type")?.ifBlank { null }
+        val uidStr = params.jsonObjectOrNull?.optString("uid")?.ifBlank { null }
         val keyType = parseVaultKeyType(typeStr)
             ?: return@Tool listOf(
                 UIMessagePart.Text(

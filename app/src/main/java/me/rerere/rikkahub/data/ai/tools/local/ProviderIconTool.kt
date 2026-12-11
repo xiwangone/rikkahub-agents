@@ -5,12 +5,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -127,7 +128,7 @@ fun updateProviderIconTool(
     },
     needsApproval = { true },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val providerQuery = params.optString("provider")?.trim().orEmpty()
         val icon = params.optString("icon")?.trim()
         if (providerQuery.isBlank()) {

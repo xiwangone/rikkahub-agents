@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -16,6 +15,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.AgentTurnTracker
 import me.rerere.common.http.optDouble
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 import me.rerere.rikkahub.service.ActionLogEntry
@@ -60,7 +60,7 @@ private suspend fun runScroll(
 ): List<UIMessagePart> {
     AgentTurnTracker.recordAutomationAction()
     me.rerere.rikkahub.service.RikkaAccessibilityService.instance?.let { wakeScreenIfNeeded(it) }
-    val direction = input.jsonObject.optString("direction")
+    val direction = input.jsonObjectOrNull?.optString("direction")
     if (direction == null || direction !in ALLOWED_DIRECTIONS) {
         return listOf(
             UIMessagePart.Text(
@@ -68,8 +68,8 @@ private suspend fun runScroll(
             )
         )
     }
-    val anchorX = input.jsonObject.optDouble("x")?.takeIf { it.isFinite() }
-    val anchorY = input.jsonObject.optDouble("y")?.takeIf { it.isFinite() }
+    val anchorX = input.jsonObjectOrNull?.optDouble("x")?.takeIf { it.isFinite() }
+    val anchorY = input.jsonObjectOrNull?.optDouble("y")?.takeIf { it.isFinite() }
 
     val payload = AccessibilityServiceHandle.withService { svc ->
         val root = svc.rootInActiveWindow
@@ -155,7 +155,7 @@ fun scrollTool(
     },
     execute = { input ->
         blockedForegroundEnvelope()?.let { return@Tool listOf(UIMessagePart.Text(it.toString())) }
-        runScroll(input.jsonObject, invocationContext, streamer)
+        runScroll((input.jsonObjectOrNull ?: JsonObject(emptyMap())), invocationContext, streamer)
     }
 )
 

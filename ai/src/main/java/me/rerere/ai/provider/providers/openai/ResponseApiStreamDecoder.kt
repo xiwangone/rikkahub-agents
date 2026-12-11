@@ -19,6 +19,7 @@ import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.json
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonPrimitiveOrNull
 
 internal class ResponseApiStreamDecoder : StreamChunkDecoder {
     private val state = ResponseStreamState()
@@ -187,11 +188,13 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
         this["id"]?.jsonPrimitive?.contentOrNull ?: this["call_id"]?.jsonPrimitive?.contentOrNull
 
     private fun parseTerminalResponse(payload: JsonObject): List<StreamChunk> {
-        val response = payload["response"]?.jsonObject
-        val status = response?.get("status")?.jsonPrimitive?.contentOrNull
-            ?: payload["type"]?.jsonPrimitive?.contentOrNull?.removePrefix("response.")
+        // 畸形终止事件降级为无 reason 的 finish，不抛裸转型把整条流判失败。
+        val response = payload["response"] as? JsonObject
+        val status = response?.get("status")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content
+            ?: payload["type"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content
+                ?.removePrefix("response.")
         val incompleteReason = response?.get("incomplete_details")?.jsonObjectOrNull
-            ?.get("reason")?.jsonPrimitive?.contentOrNull
+            ?.get("reason")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content
         val finishReason = if (status == "incomplete" && incompleteReason != null) {
             "$status:$incompleteReason"
         } else {
@@ -202,14 +205,14 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
             parseUsage(response?.get("usage") as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
             addAll(state.finish(
                 finishReason = finishReason,
-                responseId = response?.get("id")?.jsonPrimitive?.contentOrNull,
-                model = response?.get("model")?.jsonPrimitive?.contentOrNull,
+                responseId = response?.get("id")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content,
+                model = response?.get("model")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content,
             ))
         }
     }
 
     private fun failWithResponseError(payload: JsonObject): Nothing {
-        val response = payload["response"]?.jsonObject
+        val response = payload["response"] as? JsonObject
         return failWithError(response?.get("error")?.takeUnless { it is JsonNull }
             ?: response
             ?: payload)

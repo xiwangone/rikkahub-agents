@@ -9,12 +9,13 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 
@@ -83,7 +84,7 @@ fun createCalendarEventTool(
     needsApproval = { true },
     execute = { args ->
         wakeScreenIfNeeded(context)
-        val params = args.jsonObject
+        val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val title = params.optString("title")
             ?: return@Tool err("missing_title", "title is required")
         val intent = Intent(Intent.ACTION_INSERT).apply {
@@ -151,7 +152,7 @@ fun createContactTool(
     needsApproval = { true },
     execute = { args ->
         wakeScreenIfNeeded(context)
-        val params = args.jsonObject
+        val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val firstName = params.optString("first_name").orEmpty()
         val lastName = params.optString("last_name").orEmpty()
         val displayName = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ")
@@ -211,7 +212,7 @@ fun sendEmailIntentTool(
     needsApproval = { true },
     execute = { args ->
         wakeScreenIfNeeded(context)
-        val params = args.jsonObject
+        val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val to = params.optString("to")
             ?: return@Tool err("missing_to", "to is required")
         val subject = params.optString("subject").orEmpty()
@@ -260,7 +261,7 @@ fun sendSmsIntentTool(
     needsApproval = { true },
     execute = { args ->
         wakeScreenIfNeeded(context)
-        val params = args.jsonObject
+        val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val phone = params.optString("phone_number")
             ?: return@Tool err("missing_phone_number", "phone_number is required")
         val body = params.optString("body").orEmpty()
@@ -326,7 +327,7 @@ fun showLocationOnMapTool(
     needsApproval = { true },
     execute = { args ->
         wakeScreenIfNeeded(context)
-        val query = args.jsonObject.optString("query")
+        val query = args.jsonObjectOrNull?.optString("query")
             ?: return@Tool err("missing_query", "query is required")
         val intent = Intent(Intent.ACTION_VIEW).apply {
             data = "geo:0,0?q=${Uri.encode(query)}".toUri()

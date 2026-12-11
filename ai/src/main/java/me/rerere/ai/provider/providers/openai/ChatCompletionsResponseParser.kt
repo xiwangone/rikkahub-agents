@@ -67,28 +67,43 @@ private fun extractReasoningText(jsonObject: JsonObject): String? =
 
 private fun parseToolCallParts(toolCalls: JsonArray): List<UIMessagePart.Tool> =
     toolCalls.mapNotNull { tc ->
-        val obj = tc.jsonObject
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull
+        // 畸形分片跳过单个，不抛裸转型异常拖垮整轮；name 非字符串/为空同样跳过
+        // （空名 Tool 下游无法执行，只会产出幽灵调用）。
+        val obj = tc as? JsonObject ?: return@mapNotNull null
+        val type = obj["type"].stringOrNull()
         if (!type.isNullOrEmpty() && type != "function") {
             AppLogger.w("ChatCompletionsAPI", "skipping unsupported tool call type: $type")
             return@mapNotNull null
         }
-        val fnObj = obj["function"]?.jsonObject
+        val fnObj = obj["function"] as? JsonObject
+        val toolName = fnObj?.get("name").stringOrNull()
+        if (toolName.isNullOrBlank()) {
+            AppLogger.w("ChatCompletionsAPI", "skipping tool call without name")
+            return@mapNotNull null
+        }
         val thoughtSignature = extractGoogleThoughtSignature(obj)
         UIMessagePart.Tool(
-            toolCallId = obj["id"]?.jsonPrimitive?.contentOrNull ?: "",
-            toolName = fnObj?.get("name")?.jsonPrimitive?.contentOrNull ?: "",
-            input = fnObj?.get("arguments")?.jsonPrimitive?.contentOrNull ?: "",
+            toolCallId = obj["id"].stringOrNull() ?: "",
+            toolName = toolName,
+            // arguments 偶有服务端直接给对象/数组：编码回 JSON 文本保真，不置空。
+            input = fnObj?.get("arguments").stringOrNull()
+                ?: fnObj?.get("arguments")?.takeIf { it is JsonObject || it is JsonArray }
+                    ?.let { me.rerere.ai.util.json.encodeToString(it) }
+                ?: "",
             output = emptyList(),
             metadata = thoughtSignature?.let { GoogleThoughtMetadata(thoughtSignature = it).toMetadata() },
         )
     }
 
+/** 字符串字段守卫：JsonNull/数字/布尔/非标量一律降级为 null。 */
+private fun kotlinx.serialization.json.JsonElement?.stringOrNull(): String? =
+    (this as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+
 private fun parseImageParts(images: JsonArray): List<UIMessagePart.Image> =
     images.mapNotNull { image ->
         val imageObject = image.jsonObjectOrNull ?: return@mapNotNull null
-        if (imageObject["type"]?.jsonPrimitive?.contentOrNull != "image_url") return@mapNotNull null
-        val url = imageObject["image_url"]?.jsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull
+        if (imageObject["type"].stringOrNull() != "image_url") return@mapNotNull null
+        val url = imageObject["image_url"]?.jsonObjectOrNull?.get("url").stringOrNull()
             ?: return@mapNotNull null
         val parsed = parseImageDataUri(url) ?: return@mapNotNull null
         UIMessagePart.Image(parsed.base64)

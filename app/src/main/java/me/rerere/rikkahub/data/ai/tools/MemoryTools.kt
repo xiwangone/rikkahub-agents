@@ -4,13 +4,14 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.model.AssistantMemory
 
 private fun memoryPayload(
@@ -70,7 +71,7 @@ fun buildMemoryTools(
         """.trimIndent(),
         parameters = { memoryToolSchema() },
         execute = {
-            val params = it.jsonObject
+            val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
             val action = params.optString("action") ?: error("action is required")
             val tier = params.optString("tier")
             val payload = when (action) {
@@ -142,7 +143,7 @@ fun buildMemoryTools(
             )
         },
         execute = {
-            val keyword = it.jsonObject.optString("keyword") ?: error("keyword is required")
+            val keyword = it.jsonObjectOrNull?.optString("keyword") ?: error("keyword is required")
             val results = onSearch(keyword)
             val payload = buildJsonObject {
                 put("keyword", keyword)

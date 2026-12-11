@@ -8,12 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 
 /**
  * 按需检索工具说明的元工具（渐进式披露）。
@@ -79,7 +79,7 @@ private fun listToolsTool(
             )
         },
         execute = { input ->
-            val keyword = input.jsonObject.optString("keyword")?.trim().orEmpty()
+            val keyword = input.jsonObjectOrNull?.optString("keyword")?.trim().orEmpty()
             val matched =
                 allTools.filter { tool ->
                     keyword.isBlank() ||
@@ -150,7 +150,7 @@ private fun getToolSchemaTool(
             )
         },
         execute = { input ->
-            val obj = input.jsonObject
+            val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
             val singleName = obj.optString("name")?.trim()?.takeIf { it.isNotEmpty() }
             val batchNames =
                 (obj["names"] as? JsonArray)

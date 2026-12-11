@@ -3,11 +3,11 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.inject.BackgroundInjectedSecrets
 import me.rerere.rikkahub.data.ai.tools.inject.InjectedSecret
 import me.rerere.rikkahub.data.ai.tools.inject.maskInjectedValues
@@ -35,7 +35,7 @@ internal fun createSearchCodeTool(
     parameters = { searchCodeParameters(defaultCwd) },
     needsApproval = { needsApproval("workspace_search_code") },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
         val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, wsId, layout)
         val pattern =

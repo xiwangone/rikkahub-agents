@@ -3,11 +3,11 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.provider.Model
+import me.rerere.common.http.jsonObjectOrEmpty
 import me.rerere.rikkahub.costguards.runToolSurfaceReport
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.buildMcpToolName
@@ -112,7 +112,7 @@ class ChatToolFactory(
                         ToolApprovalDefaults.mcpRelayNeedsApproval(mcpToolName, tool.needsApproval)
                     },
                     execute = {
-                        mcpManager.callTool(serverId, tool.name, it.jsonObject)
+                        mcpManager.callTool(serverId, tool.name, it.jsonObjectOrEmpty)
                     },
                 )
             )

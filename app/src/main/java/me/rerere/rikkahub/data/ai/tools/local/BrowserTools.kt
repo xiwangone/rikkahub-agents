@@ -133,7 +133,7 @@ fun browserDoneTool(invocationContext: ToolInvocationContext? = null): Tool = To
         }, required = listOf("summary"))
     },
     execute = { input ->
-        val summary = input.jsonObject.optString("summary")?.takeIf { it.isNotBlank() }
+        val summary = (input as? JsonObject)?.optString("summary")?.takeIf { it.isNotBlank() }
         val out = if (summary == null) {
             missingArgEnvelope("summary", "summary is required")
         } else {
@@ -298,11 +298,11 @@ internal suspend fun runReadHelper(
     defaultMax: Int,
     jsBuilder: (selector: String, maxChars: Int) -> String,
 ): JsonObject {
-    val selector = (input.jsonObject.optString("selector")
+    val selector = ((input as? JsonObject)?.optString("selector")
         ?.takeIf { it.isNotBlank() }) ?: "body"
     // Clamp max_chars at 100 (anything smaller is unhelpful) and 64 KB (so a runaway
     // model can't tell us to grab a megabyte of HTML).
-    val maxChars = (input.jsonObject.optInt("max_chars") ?: defaultMax)
+    val maxChars = ((input as? JsonObject)?.optInt("max_chars") ?: defaultMax)
         .coerceIn(100, 64 * 1024)
     return withTimeoutOrNull(toolTimeoutMs) {
         BrowserControllerHandle.withController {
@@ -327,11 +327,11 @@ internal suspend fun runReadHelper(
 internal const val READABILITY_MIN_CHARS = 200
 
 internal suspend fun runGetText(input: kotlinx.serialization.json.JsonElement): JsonObject {
-    val explicitSelector = input.jsonObject.optString("selector")
+    val explicitSelector = (input as? JsonObject)?.optString("selector")
         ?.takeIf { it.isNotBlank() }
-    val maxChars = (input.jsonObject.optInt("max_chars") ?: 8000)
+    val maxChars = ((input as? JsonObject)?.optInt("max_chars") ?: 8000)
         .coerceIn(100, 64 * 1024)
-    val mode = input.jsonObject.optString("extract_mode")?.lowercase()
+    val mode = (input as? JsonObject)?.optString("extract_mode")?.lowercase()
         ?.takeIf { it in setOf("auto", "readability", "raw") } ?: "auto"
 
     return withTimeoutOrNull(toolTimeoutMs) {

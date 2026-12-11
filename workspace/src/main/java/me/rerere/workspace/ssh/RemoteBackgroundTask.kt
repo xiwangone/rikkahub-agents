@@ -239,7 +239,9 @@ fun parseStatusOutput(stdout: String): Map<String, RemoteTaskProbe> {
         when {
             line.startsWith("__RIKKAHUB_BG_TASK_BEGIN__ ") -> {
                 flush()
+                // 空 id 段不建条目：按 id 查表永远查不到空键，只会留幽灵条目。
                 currentId = line.removePrefix("__RIKKAHUB_BG_TASK_BEGIN__ ").trim()
+                    .takeIf { it.isNotEmpty() }
                 running = null
                 exitCode = null
                 logSizeBytes = -1

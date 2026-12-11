@@ -7,12 +7,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceLayout
 
@@ -47,14 +48,22 @@ internal fun createApplyEditsTool(
             true
         } else {
             runCatching {
-                args.jsonObject["files"]
-                    ?.jsonArray
+                args.jsonObjectOrNull?.get("files")
+                    ?.jsonArrayOrNull
                     ?.any { it.pathOutsideWritableRoots(layout, "path") }
             }.getOrNull() ?: true
         }
     },
     execute = { args ->
-        runApplyEdits(resolveTargetWorkspaceId(workspaceRepository, args.jsonObject, workspaceId), workspaceRepository, args)
+        runApplyEdits(
+            resolveTargetWorkspaceId(
+                workspaceRepository,
+                (args.jsonObjectOrNull ?: JsonObject(emptyMap())),
+                workspaceId,
+            ),
+            workspaceRepository,
+            args,
+        )
     },
 )
 
@@ -112,7 +121,7 @@ private suspend fun runApplyEdits(
     workspaceRepository: WorkspaceRepository,
     args: JsonElement,
 ): List<UIMessagePart> {
-    val filesJson = args.jsonObject["files"] as? JsonArray
+    val filesJson = args.jsonObjectOrNull?.get("files") as? JsonArray
         ?: return ToolErrors.partsFor(ToolErrors.INVALID_ARGUMENT,
             "files is required (array of {path, edits})",
         )
@@ -125,7 +134,10 @@ private suspend fun runApplyEdits(
     // path -> 写盘前原文；写盘中途失败时用于把已写文件写回。
     val originals = LinkedHashMap<String, String>()
     filesJson.forEachIndexed { fileIndex, element ->
-        val file = element.jsonObject
+        val file = element.jsonObjectOrNull ?: return ToolErrors.partsFor(
+            ToolErrors.INVALID_ARGUMENT,
+            "files[$fileIndex] must be an object",
+        )
         val path = file.absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, workspaceId, path)
         val edits = file["edits"] as? JsonArray
@@ -142,7 +154,10 @@ private suspend fun runApplyEdits(
             ?: workspaceRepository.readAbsoluteText(workspaceId, path).also { originals[path] = it }
         var count = staged[path]?.second ?: 0
         edits.forEachIndexed { editIndex, editElement ->
-            val item = editElement.jsonObject
+            val item = editElement.jsonObjectOrNull ?: return ToolErrors.partsFor(
+                ToolErrors.INVALID_ARGUMENT,
+                "files[$fileIndex].edits[$editIndex] must be an object",
+            )
             val oldText = item.string("old_text")
                 ?: return ToolErrors.partsFor(ToolErrors.INVALID_ARGUMENT,
                     "files[$fileIndex].edits[$editIndex].old_text is required",

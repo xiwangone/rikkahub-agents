@@ -4,12 +4,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.workflow.model.ConditionSpec
 import me.rerere.rikkahub.workflow.model.TriggerSpec
 import me.rerere.rikkahub.workflow.model.WorkflowAction
 import me.rerere.rikkahub.workflow.model.WorkflowDefinition
 import me.rerere.rikkahub.workflow.model.WorkflowJson
+import me.rerere.common.http.jsonPrimitiveOrNull
 
 /**
  * Phase 12 — human-readable approval prompt renderer for `workflow_create` /
@@ -379,7 +379,7 @@ object WorkflowApprovalRenderer {
             runCatching {
                 (Json.parseToJsonElement(argsJson) as? JsonObject)
                     ?.get("id")
-                    ?.jsonPrimitive
+                    ?.jsonPrimitiveOrNull
                     ?.contentOrNull
             }.getOrNull() ?: "?"
         val msg = "Delete workflow id=$id"
@@ -391,8 +391,8 @@ object WorkflowApprovalRenderer {
         html: Boolean,
     ): String {
         val obj = runCatching { Json.parseToJsonElement(argsJson) as? JsonObject }.getOrNull()
-        val id = obj?.get("id")?.jsonPrimitive?.contentOrNull ?: "?"
-        val enabled = obj?.get("enabled")?.jsonPrimitive?.contentOrNull
+        val id = obj?.get("id")?.jsonPrimitiveOrNull?.contentOrNull ?: "?"
+        val enabled = obj?.get("enabled")?.jsonPrimitiveOrNull?.contentOrNull
         val verb = if (enabled == "true") "Enable" else "Disable"
         val msg = "$verb workflow id=$id"
         return if (html) "<b>${escapeHtml(msg)}</b>" else msg
@@ -406,7 +406,7 @@ object WorkflowApprovalRenderer {
             runCatching {
                 (Json.parseToJsonElement(argsJson) as? JsonObject)
                     ?.get("id")
-                    ?.jsonPrimitive
+                    ?.jsonPrimitiveOrNull
                     ?.contentOrNull
             }.getOrNull() ?: "?"
         val msg = "Run workflow now id=$id"

@@ -1,11 +1,10 @@
 package me.rerere.rikkahub.service
 
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.telegram.AttachmentKind
 import me.rerere.rikkahub.data.telegram.TelegramAttachment
 import me.rerere.rikkahub.data.telegram.TelegramBotClient
+import me.rerere.rikkahub.data.telegram.telegramStringOrNull
 import java.io.File
 import me.rerere.rikkahub.data.log.AppLog
 
@@ -93,7 +92,7 @@ internal suspend fun downloadInboundPhotos(
     for (fileId in fileIds) {
         try {
             val info = client.getFile(fileId)
-            val filePath = info["file_path"]?.jsonPrimitive?.contentOrNull
+            val filePath = info["file_path"].telegramStringOrNull()
             if (filePath == null) {
                 AppLog.w(TAG, "downloadInboundPhotos: getFile returned no file_path for id=$fileId")
                 continue
@@ -155,7 +154,7 @@ internal suspend fun downloadInboundAttachments(
 
         try {
             val info = client.getFile(att.fileId)
-            val filePath = info["file_path"]?.jsonPrimitive?.contentOrNull
+            val filePath = info["file_path"].telegramStringOrNull()
             if (filePath == null) {
                 AppLog.w(TAG, "downloadInboundAttachments: no file_path for ${att.fileId}")
                 continue

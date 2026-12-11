@@ -4,11 +4,12 @@ import me.rerere.common.http.optString
 import android.content.Context
 import androidx.core.net.toUri
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.files.SkillManager
 
 /**
@@ -70,7 +71,7 @@ fun runJsTool(
     },
     needsApproval = { true },
     execute = { args ->
-        val params = args.jsonObject
+        val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val skillName = params.optString("skill_name")
             ?: return@Tool err("missing_skill_name", "skill_name is required")
         val scriptName = params.optString("script")?.takeIf { it.isNotBlank() }

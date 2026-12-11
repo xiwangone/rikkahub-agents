@@ -26,6 +26,9 @@ import androidx.compose.ui.util.fastForEach
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.rememberRenderProfile
+import me.rerere.rikkahub.utils.DiffLineKind
+import me.rerere.rikkahub.utils.classifyDiffLines
+import me.rerere.rikkahub.utils.diffLineCounts
 
 internal val DiffAddedColor = Color(0xFF4CAF50)
 internal val DiffRemovedColor = Color(0xFFEF5350)
@@ -49,21 +52,7 @@ internal data class DiffStats(
 )
 
 internal fun parseDiffStats(diff: String): DiffStats {
-    var additions = 0
-    var deletions = 0
-    diff.lineSequence().forEach { line ->
-        when {
-            line.startsWith("+++") || line.startsWith("---") -> {}
-
-            line.startsWith("+") -> {
-                additions++
-            }
-
-            line.startsWith("-") -> {
-                deletions++
-            }
-        }
-    }
+    val (additions, deletions) = diffLineCounts(diff)
     return DiffStats(additions, deletions)
 }
 
@@ -88,13 +77,14 @@ fun DiffView(
     val collapseAt = maxLines ?: minOf(renderProfile.diffDefaultLines, MAX_RENDER_LINES)
     val allLines =
         remember(diff, showFileHeader) {
-            val lines = diff.lines()
-            if (!showFileHeader && lines.size >= 2 &&
-                lines[0].startsWith("---") && lines[1].startsWith("+++")
-            ) {
-                lines.drop(2)
+            val classified = classifyDiffLines(diff)
+            // 文件头两行都是 HEADER 时才摘：拆成具名条件，避免复杂条件规则触发
+            val headerPairOnly =
+                classified.size >= 2 && classified.take(2).all { it.second == DiffLineKind.HEADER }
+            if (!showFileHeader && headerPairOnly) {
+                classified.drop(2)
             } else {
-                lines
+                classified
             }
         }
     // 大 diff 默认只渲染前 collapseAt 行; 用户主动展开后放宽到硬上限（仍不是无限）
@@ -102,8 +92,9 @@ fun DiffView(
     val limit = if (showAll) MAX_RENDER_LINES else collapseAt
     val lines =
         remember(allLines, limit) {
-            allLines.take(limit).map { line ->
-                if (line.length > MAX_LINE_CHARS) line.take(MAX_LINE_CHARS) + "…" else line
+            allLines.take(limit).map { (line, kind) ->
+                val text = if (line.length > MAX_LINE_CHARS) line.take(MAX_LINE_CHARS) + "…" else line
+                text to kind
             }
         }
     val truncated = allLines.size - lines.size
@@ -118,8 +109,8 @@ fun DiffView(
                 .then(if (autoWrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                 .padding(vertical = 4.dp),
     ) {
-        lines.fastForEach { line ->
-            DiffLine(line, autoWrap)
+        lines.fastForEach { (line, kind) ->
+            DiffLine(line, kind, autoWrap)
         }
         if (truncated > 0) {
             // 展开后仍被硬上限拦住 → 说明内容超长，不再给"展开"入口（只会更卡）
@@ -164,27 +155,28 @@ private fun DiffToggleHint(
 @Composable
 private fun DiffLine(
     line: String,
+    kind: DiffLineKind,
     autoWrap: Boolean,
 ) {
     val (textColor, background) =
-        when {
-            line.startsWith("+++") || line.startsWith("---") -> {
+        when (kind) {
+            DiffLineKind.HEADER -> {
                 MaterialTheme.colorScheme.onSurfaceVariant to Color.Transparent
             }
 
-            line.startsWith("@@") -> {
+            DiffLineKind.HUNK -> {
                 MaterialTheme.colorScheme.primary to Color.Transparent
             }
 
-            line.startsWith("+") -> {
+            DiffLineKind.ADDED -> {
                 DiffAddedColor to DiffAddedColor.copy(alpha = 0.12f)
             }
 
-            line.startsWith("-") -> {
+            DiffLineKind.REMOVED -> {
                 DiffRemovedColor to DiffRemovedColor.copy(alpha = 0.12f)
             }
 
-            else -> {
+            DiffLineKind.CONTEXT, DiffLineKind.OTHER -> {
                 MaterialTheme.colorScheme.onSurface to Color.Transparent
             }
         }

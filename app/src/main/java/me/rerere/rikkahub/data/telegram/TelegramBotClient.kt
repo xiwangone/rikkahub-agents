@@ -2,25 +2,22 @@ package me.rerere.rikkahub.data.telegram
 
 import me.rerere.common.android.SafeRequestLoggingInterceptor
 import me.rerere.rikkahub.data.log.AppLog
-import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Call
@@ -57,6 +54,59 @@ class TelegramApiException(
     val description: String,
     val retryAfterSec: Int? = null,
 ) : RuntimeException("Telegram API $errorCode: $description")
+
+/**
+ * 解析 Bot API 响应信封并返回 `result`。信封形状畸形（非 JSON、顶层非对象、
+ * ok/error_code/description/parameters 类型错位）一律收敛为 [TelegramApiException]，
+ * 不让裸转型异常绕过调用方按 errorCode/retryAfter 的分流。
+ */
+internal fun parseTelegramEnvelope(raw: String, method: String, json: Json): JsonElement {
+    val obj = runCatching { json.parseToJsonElement(raw) }.getOrNull() as? JsonObject
+        ?: throw TelegramApiException(-1, "malformed response for $method")
+    if (obj["ok"].telegramBooleanOrNull() != true) {
+        val code = obj["error_code"].telegramIntOrNull() ?: -1
+        val desc = obj["description"].telegramStringOrNull() ?: "unknown"
+        val retryAfter = (obj["parameters"] as? JsonObject)?.get("retry_after")
+            .telegramIntOrNull()
+        throw TelegramApiException(code, desc, retryAfter)
+    }
+    return obj["result"]
+        ?: throw TelegramApiException(-1, "Telegram API returned ok:true without result for $method")
+}
+
+/** 真字符串字段读取：数字/布尔/JsonNull/容器一律降级为缺失，不读作 "123"/"true"/"null"。 */
+internal fun JsonElement?.telegramStringOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/** 真数字字段读取：带引号的数字串是形状畸形，降级为缺失而非按数值采信。 */
+internal fun JsonElement?.telegramLongOrNull(): Long? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+
+internal fun JsonElement?.telegramIntOrNull(): Int? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
+internal fun JsonElement?.telegramBooleanOrNull(): Boolean? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+
+/**
+ * `result` 形状解包：与方法契约不符（对象方法回了布尔、数组方法回了对象等）
+ * 统一收敛为 [TelegramApiException]，不让裸转型异常绕过调用方的错误分流。
+ */
+internal fun telegramResultObject(result: JsonElement, method: String): JsonObject =
+    result as? JsonObject
+        ?: throw TelegramApiException(-1, "malformed result for $method: expected object")
+
+internal fun telegramResultArray(result: JsonElement, method: String): JsonArray =
+    result as? JsonArray
+        ?: throw TelegramApiException(-1, "malformed result for $method: expected array")
+
+internal fun telegramResultBoolean(result: JsonElement, method: String): Boolean =
+    result.telegramBooleanOrNull()
+        ?: throw TelegramApiException(-1, "malformed result for $method: expected boolean")
+
+/** 单条 update 非对象时跳过该条，不拖垮整批（其余 update 的 offset 照常推进）。 */
+internal fun telegramUpdateObjects(updates: JsonArray): List<JsonObject> =
+    updates.mapNotNull { it as? JsonObject }
 
 /**
  * Resolves a [TelegramBotConfig]'s proxy fields to a [Proxy], scoped to TelegramBotClient's
@@ -175,7 +225,8 @@ class TelegramBotClient(
     }
 
     /** Verify the token by calling getMe. Returns the bot info JSON. */
-    suspend fun getMe(): JsonObject = call(shortClient, "getMe", buildJsonObject {}).jsonObject
+    suspend fun getMe(): JsonObject =
+        telegramResultObject(call(shortClient, "getMe", buildJsonObject {}), "getMe")
 
     /**
      * Long-poll for new updates. Suspends up to ~50s on the server side. Returns the array
@@ -196,8 +247,7 @@ class TelegramBotClient(
                 add("my_chat_member")
             })
         }
-        val res = call(pollClient, "getUpdates", body)
-        return res.jsonArray
+        return telegramResultArray(call(pollClient, "getUpdates", body), "getUpdates")
     }
 
     suspend fun sendMessage(
@@ -223,7 +273,7 @@ class TelegramBotClient(
         // Format: {"inline_keyboard": [[{"text": "...", "callback_data": "..."}, ...]]}.
         // Telegram caps callback_data at 64 bytes per button.
         if (replyMarkup != null) put("reply_markup", replyMarkup)
-    }).jsonObject
+    }).let { telegramResultObject(it, "sendMessage") }
 
     /**
      * Acknowledge a callback_query (inline-keyboard tap). Telegram REQUIRES this within
@@ -239,7 +289,7 @@ class TelegramBotClient(
             put("callback_query_id", callbackQueryId)
             if (text != null) put("text", text)
             put("show_alert", showAlert)
-        }).jsonPrimitive.boolean
+        }).let { telegramResultBoolean(it, "answerCallbackQuery") }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -254,7 +304,7 @@ class TelegramBotClient(
         call(shortClient, "sendChatAction", buildJsonObject {
             put("chat_id", chatId)
             put("action", action)
-        }).jsonPrimitive.boolean
+        }).let { telegramResultBoolean(it, "sendChatAction") }
 
     suspend fun sendPhoto(chatId: Long, file: File, caption: String? = null): JsonObject =
         callMultipart(shortClient, "sendPhoto", chatId, "photo", file, "image/jpeg", caption)
@@ -274,13 +324,13 @@ class TelegramBotClient(
                     }
                 }
             })
-        }).jsonPrimitive.boolean
+        }).let { telegramResultBoolean(it, "setMyCommands") }
 
     suspend fun getMyCommands(): JsonArray =
-        call(shortClient, "getMyCommands", buildJsonObject {}).jsonArray
+        telegramResultArray(call(shortClient, "getMyCommands", buildJsonObject {}), "getMyCommands")
 
     suspend fun deleteMyCommands(): Boolean =
-        call(shortClient, "deleteMyCommands", buildJsonObject {}).jsonPrimitive.boolean
+        telegramResultBoolean(call(shortClient, "deleteMyCommands", buildJsonObject {}), "deleteMyCommands")
 
     /**
      * Edit the text of a previously sent bot message in place. Returns the message object on
@@ -302,7 +352,7 @@ class TelegramBotClient(
             put("text", text)
             if (parseMode != null) put("parse_mode", parseMode)
             if (replyMarkup != null) put("reply_markup", replyMarkup)
-        }).jsonObject
+        }).let { telegramResultObject(it, "editMessageText") }
     } catch (e: TelegramApiException) {
         // Soft failures the streaming consumer should treat as "skip this edit":
         //   * "message is not modified" — the rendered text equals the previous chunk;
@@ -325,7 +375,7 @@ class TelegramBotClient(
         call(shortClient, "deleteMessage", buildJsonObject {
             put("chat_id", chatId)
             put("message_id", messageId)
-        }).jsonPrimitive.boolean
+        }).let { telegramResultBoolean(it, "deleteMessage") }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -334,7 +384,10 @@ class TelegramBotClient(
 
     /** Resolve a file_id to a downloadable file_path (Telegram returns it under .result.file_path). */
     suspend fun getFile(fileId: String): JsonObject =
-        call(shortClient, "getFile", buildJsonObject { put("file_id", fileId) }).jsonObject
+        telegramResultObject(
+            call(shortClient, "getFile", buildJsonObject { put("file_id", fileId) }),
+            "getFile",
+        )
 
     /** Download a Telegram-hosted file by its relative file_path (returned from getFile). */
     suspend fun downloadFile(filePath: String, dest: File): Unit = withContext(Dispatchers.IO) {
@@ -363,16 +416,7 @@ class TelegramBotClient(
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         val raw = client.newCall(req).awaitString()
-        val obj = json.parseToJsonElement(raw).jsonObject
-        if (obj["ok"]?.jsonPrimitive?.boolean != true) {
-            val code = obj["error_code"]?.jsonPrimitive?.intOrNull ?: -1
-            val desc = obj["description"]?.jsonPrimitive?.contentOrNull ?: "unknown"
-            val retryAfter = obj["parameters"]?.jsonObject?.get("retry_after")
-                ?.jsonPrimitive?.intOrNull
-            throw TelegramApiException(code, desc, retryAfter)
-        }
-        return obj["result"]
-            ?: throw TelegramApiException(-1, "Telegram API returned ok:true without result for $method")
+        return parseTelegramEnvelope(raw, method, json)
     }
 
     private suspend fun callMultipart(
@@ -395,16 +439,7 @@ class TelegramBotClient(
             .post(multipart)
             .build()
         val raw = client.newCall(req).awaitString()
-        val obj = json.parseToJsonElement(raw).jsonObject
-        if (obj["ok"]?.jsonPrimitive?.boolean != true) {
-            val code = obj["error_code"]?.jsonPrimitive?.intOrNull ?: -1
-            val desc = obj["description"]?.jsonPrimitive?.contentOrNull ?: "unknown"
-            val retryAfter = obj["parameters"]?.jsonObject?.get("retry_after")
-                ?.jsonPrimitive?.intOrNull
-            throw TelegramApiException(code, desc, retryAfter)
-        }
-        return obj["result"] as? JsonObject
-            ?: throw TelegramApiException(-1, "Telegram API returned ok:true without result for $method")
+        return telegramResultObject(parseTelegramEnvelope(raw, method, json), method)
     }
 
     private suspend fun Call.awaitString(): String = withContext(Dispatchers.IO) {
@@ -475,11 +510,11 @@ data class TelegramMyChatMember(
 
 /** Returns the parsed my_chat_member transition if [update] is one, else null. */
 fun parseMyChatMember(update: JsonObject): TelegramMyChatMember? {
-    val updateId = update["update_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val updateId = update["update_id"].telegramLongOrNull() ?: return null
     val mcm = (update["my_chat_member"] as? JsonObject) ?: return null
-    val chatId = (mcm["chat"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val chatId = (mcm["chat"] as? JsonObject)?.get("id").telegramLongOrNull() ?: return null
     val newStatus = (mcm["new_chat_member"] as? JsonObject)?.get("status")
-        ?.jsonPrimitiveOrNull?.contentOrNull ?: return null
+        .telegramStringOrNull() ?: return null
     return TelegramMyChatMember(updateId, chatId, newStatus)
 }
 
@@ -495,93 +530,93 @@ data class TelegramCallbackQuery(
 
 /** Returns the parsed callback_query if [update] is one, else null. */
 fun parseCallbackQuery(update: JsonObject): TelegramCallbackQuery? {
-    val updateId = update["update_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val updateId = update["update_id"].telegramLongOrNull() ?: return null
     val cq = (update["callback_query"] as? JsonObject) ?: return null
-    val cqId = cq["id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return null
+    val cqId = cq["id"].telegramStringOrNull() ?: return null
     val msg = (cq["message"] as? JsonObject) ?: return null
-    val messageId = msg["message_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
-    val chatId = (msg["chat"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull ?: return null
-    val senderId = (cq["from"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull
-    val data = cq["data"]?.jsonPrimitiveOrNull?.contentOrNull ?: ""
+    val messageId = msg["message_id"].telegramLongOrNull() ?: return null
+    val chatId = (msg["chat"] as? JsonObject)?.get("id").telegramLongOrNull() ?: return null
+    val senderId = (cq["from"] as? JsonObject)?.get("id").telegramLongOrNull()
+    val data = cq["data"].telegramStringOrNull() ?: ""
     return TelegramCallbackQuery(updateId, cqId, chatId, messageId, senderId, data)
 }
 
 fun parseIncoming(update: JsonObject): TelegramIncomingMessage? {
-    val updateId = update["update_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
+    val updateId = update["update_id"].telegramLongOrNull() ?: return null
     val msg = (update["message"] as? JsonObject) ?: return null
-    val messageId = msg["message_id"]?.jsonPrimitiveOrNull?.longOrNull ?: return null
-    val chatId = (msg["chat"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull ?: return null
-    val senderId = (msg["from"] as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.longOrNull
+    val messageId = msg["message_id"].telegramLongOrNull() ?: return null
+    val chatId = (msg["chat"] as? JsonObject)?.get("id").telegramLongOrNull() ?: return null
+    val senderId = (msg["from"] as? JsonObject)?.get("id").telegramLongOrNull()
 
     // Telegram sends photo as an array of PhotoSize entries, ordered smallest -> largest.
     // Take the last entry (highest resolution) from a single inbound photo. Multi-photo
     // messages arrive as separate "media group" updates, so this single-array shape is enough.
     val photoFileIds = ((msg["photo"] as? JsonArray)?.lastOrNull() as? JsonObject)
-        ?.get("file_id")?.jsonPrimitiveOrNull?.contentOrNull?.let { listOf(it) }
+        ?.get("file_id").telegramStringOrNull()?.let { listOf(it) }
         ?: emptyList()
 
     // Extract non-photo attachments (document, audio, video, voice, video_note).
     val attachments = buildList {
         (msg["document"] as? JsonObject)?.let { doc ->
-            val fileId = doc["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
+            val fileId = doc["file_id"].telegramStringOrNull() ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.DOCUMENT,
-                originalFileName = doc["file_name"]?.jsonPrimitiveOrNull?.contentOrNull,
-                mimeType = doc["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
-                sizeBytes = doc["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
+                originalFileName = doc["file_name"].telegramStringOrNull(),
+                mimeType = doc["mime_type"].telegramStringOrNull(),
+                sizeBytes = doc["file_size"].telegramLongOrNull(),
                 durationSec = null,
             ))
         }
         (msg["audio"] as? JsonObject)?.let { audio ->
-            val fileId = audio["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
+            val fileId = audio["file_id"].telegramStringOrNull() ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.AUDIO,
-                originalFileName = audio["file_name"]?.jsonPrimitiveOrNull?.contentOrNull,
-                mimeType = audio["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
-                sizeBytes = audio["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
-                durationSec = audio["duration"]?.jsonPrimitiveOrNull?.intOrNull,
+                originalFileName = audio["file_name"].telegramStringOrNull(),
+                mimeType = audio["mime_type"].telegramStringOrNull(),
+                sizeBytes = audio["file_size"].telegramLongOrNull(),
+                durationSec = audio["duration"].telegramIntOrNull(),
             ))
         }
         (msg["video"] as? JsonObject)?.let { video ->
-            val fileId = video["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
+            val fileId = video["file_id"].telegramStringOrNull() ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.VIDEO,
-                originalFileName = video["file_name"]?.jsonPrimitiveOrNull?.contentOrNull,
-                mimeType = video["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
-                sizeBytes = video["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
-                durationSec = video["duration"]?.jsonPrimitiveOrNull?.intOrNull,
+                originalFileName = video["file_name"].telegramStringOrNull(),
+                mimeType = video["mime_type"].telegramStringOrNull(),
+                sizeBytes = video["file_size"].telegramLongOrNull(),
+                durationSec = video["duration"].telegramIntOrNull(),
             ))
         }
         (msg["voice"] as? JsonObject)?.let { voice ->
-            val fileId = voice["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
+            val fileId = voice["file_id"].telegramStringOrNull() ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.VOICE,
                 originalFileName = null,  // Telegram does not provide a user-visible name
-                mimeType = voice["mime_type"]?.jsonPrimitiveOrNull?.contentOrNull,
-                sizeBytes = voice["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
-                durationSec = voice["duration"]?.jsonPrimitiveOrNull?.intOrNull,
+                mimeType = voice["mime_type"].telegramStringOrNull(),
+                sizeBytes = voice["file_size"].telegramLongOrNull(),
+                durationSec = voice["duration"].telegramIntOrNull(),
             ))
         }
         (msg["video_note"] as? JsonObject)?.let { vn ->
-            val fileId = vn["file_id"]?.jsonPrimitiveOrNull?.contentOrNull ?: return@let
+            val fileId = vn["file_id"].telegramStringOrNull() ?: return@let
             add(TelegramAttachment(
                 fileId = fileId,
                 kind = AttachmentKind.VIDEO_NOTE,
                 originalFileName = null,
                 mimeType = "video/mp4",
-                sizeBytes = vn["file_size"]?.jsonPrimitiveOrNull?.longOrNull,
-                durationSec = vn["duration"]?.jsonPrimitiveOrNull?.intOrNull,
+                sizeBytes = vn["file_size"].telegramLongOrNull(),
+                durationSec = vn["duration"].telegramIntOrNull(),
             ))
         }
     }
 
     // Captions ride alongside photos/documents/etc. Plain-text messages use the "text" field.
-    val caption = msg["caption"]?.jsonPrimitiveOrNull?.contentOrNull
-    val plain = msg["text"]?.jsonPrimitiveOrNull?.contentOrNull
+    val caption = msg["caption"].telegramStringOrNull()
+    val plain = msg["text"].telegramStringOrNull()
     val text = caption ?: plain ?: ""
 
     // Drop the update only if there is nothing actionable: no text, no photos, no attachments.

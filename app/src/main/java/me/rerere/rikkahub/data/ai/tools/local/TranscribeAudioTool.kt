@@ -4,13 +4,14 @@ import android.content.Context
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
@@ -79,7 +80,7 @@ fun transcribeAudioFileTool(context: Context): Tool = Tool(
     },
     needsApproval = { true },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawPath = params.optString("path")
         val language = params.optString("language")
             ?.takeIf { it.isNotBlank() && it != "auto" }

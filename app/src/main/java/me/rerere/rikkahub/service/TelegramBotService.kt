@@ -18,8 +18,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -28,6 +26,8 @@ import me.rerere.rikkahub.data.telegram.TelegramApiException
 import me.rerere.rikkahub.data.telegram.TelegramBotClient
 import me.rerere.rikkahub.data.telegram.TelegramBotPreferences
 import me.rerere.rikkahub.data.telegram.TelegramMyChatMember
+import me.rerere.rikkahub.data.telegram.telegramLongOrNull
+import me.rerere.rikkahub.data.telegram.telegramUpdateObjects
 import me.rerere.rikkahub.data.telegram.parseCallbackQuery
 import me.rerere.rikkahub.data.telegram.parseIncoming
 import me.rerere.rikkahub.data.telegram.parseMyChatMember
@@ -326,14 +326,21 @@ class TelegramBotService : Service() {
                     AppLog.i(TAG, "pollLoop: cycle=$cycle offset=$offset updates=${updates.size}")
                 }
                 val offsetBefore = offset
-                for (u in updates.map { it as kotlinx.serialization.json.JsonObject }) {
+                val updateObjects = telegramUpdateObjects(updates)
+                if (updateObjects.size != updates.size) {
+                    AppLog.w(
+                        TAG,
+                        "pollLoop: skipped ${updates.size - updateObjects.size} malformed non-object updates",
+                    )
+                }
+                for (u in updateObjects) {
                     // Bump the offset BEFORE deciding whether to dispatch this update.
                     // Without this, any update parseIncoming returns null for (callback_query,
                     // edited_message, content-less message, etc.) keeps its update_id, so
                     // Telegram returns the same update on the next getUpdates and the loop
                     // re-processes it forever. This caused an infinite re-poll the first
                     // time a non-message update slipped past the allowed_updates filter.
-                    val updateId = u["update_id"]?.jsonPrimitive?.longOrNull
+                    val updateId = u["update_id"].telegramLongOrNull()
                     if (updateId != null && updateId >= offset) offset = updateId + 1
                     val incoming = parseIncoming(u)
                     if (incoming != null) {

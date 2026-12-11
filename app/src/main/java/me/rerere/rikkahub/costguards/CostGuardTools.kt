@@ -4,12 +4,13 @@ import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 import me.rerere.rikkahub.data.datastore.resolveAssistantFor
@@ -85,8 +86,8 @@ fun checkTokenUsageTool(
             )
         },
         execute = { args ->
-            val params = args.jsonObject
-            val rawConvId = params["conversation_id"]?.jsonPrimitive?.contentOrNull
+            val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
+            val rawConvId = params["conversation_id"]?.jsonPrimitiveOrNull?.contentOrNull
             val settings = settingsStore.settingsFlow.first()
             val explicitConvId = rawConvId?.let { runCatching { Uuid.parse(it) }.getOrNull() }
             val targetConvId = explicitConvId ?: invocationContext.callerConversationUuid

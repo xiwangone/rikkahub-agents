@@ -196,7 +196,9 @@ internal fun parseCssDeclarations(style: String): Map<String, String> =
         .split(";")
         .mapNotNull { property ->
             val parts = property.split(":", limit = 2)
-            if (parts.size == 2) parts[0].trim().lowercase() to parts[1].trim() else null
+            val key = parts[0].trim().lowercase()
+            // 空键声明（形如 ": red"）直接丢弃，不产出空字符串键的条目。
+            if (parts.size == 2 && key.isNotEmpty()) key to parts[1].trim() else null
         }.toMap()
 
 private fun scaleBaseFontSize(baseFontSize: TextUnit, multiplier: Float): TextUnit? {

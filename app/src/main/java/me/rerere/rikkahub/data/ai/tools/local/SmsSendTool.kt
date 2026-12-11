@@ -4,12 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.telephony.SmsManager
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.log.AppLog
 
 private const val TAG = "SmsSendTool"
@@ -64,7 +65,7 @@ fun smsSendTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val recipient = obj.optString("recipient")
         val body = obj.optString("body")
         validateSmsArgs(recipient, body)?.let { return@Tool smsErr(it) }

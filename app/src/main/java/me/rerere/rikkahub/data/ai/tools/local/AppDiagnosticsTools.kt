@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.common.http.optString
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
@@ -28,6 +27,7 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findChatModelFor
@@ -122,7 +122,7 @@ fun testModelTool(
         )
     },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val providerName = params.optString("provider")?.trim()?.takeIf { s -> s.isNotEmpty() }
         val modelId = params.optString("model_id")?.trim()?.takeIf { s -> s.isNotEmpty() }
         val force = params.optString("force")?.toBooleanStrictOrNull() ?: false
@@ -441,7 +441,7 @@ fun diagnosticsTool(
             "`observed_models` lists the models seen in this conversation's messages.",
     parameters = { diagnosticsParameters() },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val kind = params.optString("kind").orEmpty().trim().lowercase()
         val text = when (kind) {
             "health" -> appHealthPayload(doctorChecks, context)

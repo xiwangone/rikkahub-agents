@@ -8,14 +8,15 @@ import android.provider.Telephony
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optLong
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 private fun querySmsInbox(
@@ -72,7 +73,7 @@ fun listSmsInboxTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val limit = (params.optInt("limit") ?: 20).coerceIn(1, 200)
         val sinceMs = params.optLong("since_ms")
 
@@ -122,7 +123,7 @@ fun searchSmsTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val query = params.optString("query")
             ?: error("query is required")
         val limit = (params.optInt("limit") ?: 20).coerceIn(1, 200)

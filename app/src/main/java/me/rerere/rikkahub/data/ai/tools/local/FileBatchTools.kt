@@ -6,8 +6,6 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -15,6 +13,8 @@ import java.io.File
 import java.io.IOException
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrEmpty
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.log.AppLog
 
 private const val TAG = "FileBatchTools"
@@ -37,7 +37,7 @@ private const val BATCH_PATH_CAP = 500
  * direct child of root). Returns the resolved list or an error envelope string.
  */
 private fun resolveBatchSources(obj: JsonObject): Result<List<String>> {
-    val explicit = obj["paths"]?.jsonArray
+    val explicit = obj["paths"]?.jsonArrayOrNull
         ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
     if (!explicit.isNullOrEmpty()) {
         if (explicit.size > BATCH_PATH_CAP) {
@@ -120,7 +120,7 @@ fun batchCopyTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = input.jsonObjectOrEmpty
         val dstDir = obj.optString("dst_dir")?.takeIf { it.isNotBlank() }
             ?.let(AgentWorkspace::expand)
             ?: return@Tool batchErr("dst_dir is required")
@@ -180,7 +180,7 @@ fun batchMoveTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = input.jsonObjectOrEmpty
         val dstDir = obj.optString("dst_dir")?.takeIf { it.isNotBlank() }
             ?.let(AgentWorkspace::expand)
             ?: return@Tool batchErr("dst_dir is required")
@@ -295,7 +295,7 @@ fun batchDeleteTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = input.jsonObjectOrEmpty
         val recursive = obj.optBoolean("recursive") ?: false
         val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
 

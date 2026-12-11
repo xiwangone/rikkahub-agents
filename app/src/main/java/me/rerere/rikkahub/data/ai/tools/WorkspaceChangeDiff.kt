@@ -341,8 +341,9 @@ internal fun JsonObjectBuilder.putTouchedFilesSummary(changes: List<FileChange>)
                 put("change", WorkspaceChangeDiff.kindLabel(c.kind))
                 val d = c.diff
                 if (!d.isNullOrBlank()) {
-                    put("added", d.lineSequence().count { it.startsWith("+") && !it.startsWith("+++") })
-                    put("removed", d.lineSequence().count { it.startsWith("-") && !it.startsWith("---") })
+                    val (added, removed) = me.rerere.rikkahub.utils.diffLineCounts(d)
+                    put("added", added)
+                    put("removed", removed)
                 }
             })
         }

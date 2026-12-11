@@ -11,12 +11,12 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
 import me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
 import me.rerere.rikkahub.service.MAX_HISTORY_RETENTION
@@ -349,7 +349,7 @@ fun scheduleJobDirectTool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         ScheduleJobValidator.validateDirect(obj, knownToolNamesProvider(), approvalSnapshot())?.let { err ->
             return@Tool textPart(errEnvelope(err.code, err.detail, err.extra))
         }
@@ -389,7 +389,7 @@ fun scheduleJobLlmTool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         ScheduleJobValidator.validateLlm(obj)?.let { err ->
             return@Tool textPart(errEnvelope(err.code, err.detail, err.extra))
         }
@@ -453,7 +453,7 @@ fun scheduleJobTool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         ScheduleJobValidator.validate(obj, knownToolNamesProvider(), approvalSnapshot())?.let { err ->
             return@Tool textPart(errEnvelope(err.code, err.detail, err.extra))
         }
@@ -479,7 +479,7 @@ fun listJobsTool(repo: ScheduledJobRepository): Tool = Tool(
         })
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val tag = (obj["tag"] as? JsonPrimitive)?.contentOrNull
         val mode = (obj["mode"] as? JsonPrimitive)?.contentOrNull
         val enabled = (obj["enabled"] as? JsonPrimitive)?.booleanOrNull
@@ -527,7 +527,7 @@ fun deleteJobTool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optString("id")
+        val id = input.jsonObjectOrNull?.optString("id")
             ?: return@Tool textPart(errEnvelope("missing_id", "id is required"))
         textPart(deleteScheduledJob(repo, runRepo, scheduler::cancel, id))
     },
@@ -543,7 +543,7 @@ fun pauseJobTool(repo: ScheduledJobRepository, scheduler: CronJobScheduler): Too
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optString("id")
+        val id = input.jsonObjectOrNull?.optString("id")
             ?: return@Tool textPart(errEnvelope("missing_id", "id is required"))
         val job = repo.getById(id)
             ?: return@Tool textPart(errEnvelope("not_found", "no job with id '$id'"))
@@ -563,7 +563,7 @@ fun resumeJobTool(repo: ScheduledJobRepository, scheduler: CronJobScheduler): To
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optString("id")
+        val id = input.jsonObjectOrNull?.optString("id")
             ?: return@Tool textPart(errEnvelope("missing_id", "id is required"))
         val job = repo.getById(id)
             ?: return@Tool textPart(errEnvelope("not_found", "no job with id '$id'"))
@@ -587,7 +587,7 @@ fun triggerJobNowTool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optString("id")
+        val id = input.jsonObjectOrNull?.optString("id")
             ?: return@Tool textPart(errEnvelope("missing_id", "id is required"))
         val job = repo.getById(id)
             ?: return@Tool textPart(errEnvelope("not_found", "no job with id '$id'"))
@@ -620,11 +620,11 @@ fun getJobHistoryTool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optString("id")
+        val id = input.jsonObjectOrNull?.optString("id")
             ?: return@Tool textPart(errEnvelope("missing_id", "id is required"))
         repo.getById(id)
             ?: return@Tool textPart(errEnvelope("not_found", "no job with id '$id'"))
-        val limit = (input.jsonObject["limit"] as? JsonPrimitive)?.intOrNull?.coerceIn(1, 100) ?: 20
+        val limit = (input.jsonObjectOrNull?.get("limit") as? JsonPrimitive)?.intOrNull?.coerceIn(1, 100) ?: 20
         val rows = runRepo.getRecent(id, limit)
         textPart(buildJsonObject {
             put("runs", buildJsonArray {

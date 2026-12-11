@@ -46,6 +46,17 @@ class SshHostFallbackNamesTest {
     }
 
     @Test
+    fun `encode then parse round-trips names in order`() {
+        val names = listOf("host-a", "host-b")
+        assertEquals(names, parseFallbackNameList(buildFallbackNameListJson(names)))
+    }
+
+    @Test
+    fun `encode empty list produces empty array json`() {
+        assertEquals("[]", buildFallbackNameListJson(emptyList()))
+    }
+
+    @Test
     fun `nested arrays and objects are dropped`() {
         assertEquals(listOf("a"), parseFallbackNameList("[\"a\", [\"b\"], {\"k\": 1}]"))
     }

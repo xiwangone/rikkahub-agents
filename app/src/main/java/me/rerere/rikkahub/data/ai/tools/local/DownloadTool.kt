@@ -5,14 +5,15 @@ import android.content.Context
 import android.os.Environment
 import androidx.core.net.toUri
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.net.GuardedDns
 import me.rerere.rikkahub.data.ai.net.hostIsBlockedLiteral
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 fun downloadTool(context: Context): Tool = Tool(
@@ -38,7 +39,7 @@ fun downloadTool(context: Context): Tool = Tool(
         )
     },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val url = params.optString("url")
             ?: error("url is required")
         val filenameParam = params.optString("filename")?.takeIf { s -> s.isNotEmpty() }

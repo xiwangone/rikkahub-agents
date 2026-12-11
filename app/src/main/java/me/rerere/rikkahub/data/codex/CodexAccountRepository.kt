@@ -44,7 +44,7 @@ class CodexAccountRepository internal constructor(
     suspend fun saveLogin(tokenJson: String): CodexAccount = mutex.withLock {
         val token = json.parseToJsonElement(tokenJson).jsonObject
         val identity = parseCodexIdentity(
-            idToken = token["id_token"]?.jsonPrimitive?.contentOrNull
+            idToken = token["id_token"].stringOrNull()
                 ?: error("Missing ID token"),
             json = json,
         )
@@ -63,9 +63,9 @@ class CodexAccountRepository internal constructor(
             name = identity.name,
             email = identity.email,
             chatgptAccountId = identity.accountId,
-            accessToken = token["access_token"]?.jsonPrimitive?.contentOrNull
+            accessToken = token["access_token"].stringOrNull()
                 ?: error("Missing access token"),
-            refreshToken = token["refresh_token"]?.jsonPrimitive?.contentOrNull
+            refreshToken = token["refresh_token"].stringOrNull()
                 ?: existing?.refreshToken
                 ?: error("Missing refresh token"),
             expiresAt = now + (
@@ -166,9 +166,9 @@ class CodexAccountRepository internal constructor(
         }
         val token = json.parseToJsonElement(responseBody).jsonObject
         val updated = account.copy(
-            accessToken = token["access_token"]?.jsonPrimitive?.contentOrNull
+            accessToken = token["access_token"].stringOrNull()
                 ?: error("Missing refreshed access token"),
-            refreshToken = token["refresh_token"]?.jsonPrimitive?.contentOrNull
+            refreshToken = token["refresh_token"].stringOrNull()
                 ?: account.refreshToken,
             expiresAt = System.currentTimeMillis() + (
                 token["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L

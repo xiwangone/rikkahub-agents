@@ -1,14 +1,11 @@
 package me.rerere.ai.provider.providers.google
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.GoogleThoughtMetadata
@@ -25,6 +22,16 @@ import kotlin.uuid.Uuid
 import me.rerere.common.android.Logging
 import me.rerere.common.log.AppLogger
 
+
+/**
+ * 字符串字段守卫：只有真正的 JSON 字符串才读作字符串。JsonNull 不读作字面
+ * "null"，数字/布尔不读作其文本，非标量不抛裸转型异常——形状畸形一律降级为 null。
+ */
+internal fun JsonElement?.stringOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+internal fun JsonElement?.boolOrNull(): Boolean? =
+    (this as? JsonPrimitive)?.booleanOrNull
 
 internal fun commonRoleToGoogleRole(role: MessageRole): String {
         return when (role) {
@@ -51,12 +58,12 @@ internal fun googleRoleToCommonRole(role: String): MessageRole {
 
 internal fun parseGoogleMessage(message: JsonObject): UIMessage {
         val role = googleRoleToCommonRole(
-            message["role"]?.jsonPrimitive?.contentOrNull ?: "model"
+            message["role"].stringOrNull() ?: "model"
         )
-        val content = message["content"]?.jsonObject ?: error("No content")
-        val parts = parseMessageParts(content["parts"]?.jsonArray)
+        val content = message["content"] as? JsonObject ?: error("No content")
+        val parts = parseMessageParts(content["parts"] as? JsonArray)
 
-        val groundingMetadata = message["groundingMetadata"]?.jsonObject
+        val groundingMetadata = message["groundingMetadata"] as? JsonObject
         // Grounding metadata carries search-result snippets verbatim: only log
         // it on debug builds; release builds get the citation count.
         if (Logging.isDebugLoggingEnabled()) {
@@ -76,7 +83,8 @@ internal fun parseGoogleMessage(message: JsonObject): UIMessage {
 
 private fun parseMessageParts(parts: JsonArray?): List<UIMessagePart> = buildList {
     parts.orEmpty().forEachIndexed { index, element ->
-        val part = parseMessagePart(element.jsonObject, index) ?: return@forEachIndexed
+        val partObject = element as? JsonObject ?: return@forEachIndexed
+        val part = parseMessagePart(partObject, index) ?: return@forEachIndexed
         if (part is UIMessagePart.Text && part.text.isEmpty() && part.metadata != null) {
             // 不带文本的签名 part：挂到前一个还没有签名的文本/思考 part 上，否则单独保留
             val previous = lastOrNull()
@@ -97,11 +105,11 @@ private fun parseMessageParts(parts: JsonArray?): List<UIMessagePart> = buildLis
 
 internal fun parseSearchGroundingMetadata(jsonObject: JsonObject?): List<UIMessageAnnotation> {
         if (jsonObject == null) return emptyList()
-        val groundingChunks = jsonObject["groundingChunks"]?.jsonArray ?: emptyList()
+        val groundingChunks = jsonObject["groundingChunks"] as? JsonArray ?: emptyList()
         val chunks = groundingChunks.mapNotNull { chunk ->
-            val web = chunk.jsonObject["web"]?.jsonObject ?: return@mapNotNull null
-            val uri = web["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val title = web["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val web = (chunk as? JsonObject)?.get("web") as? JsonObject ?: return@mapNotNull null
+            val uri = web["uri"].stringOrNull() ?: return@mapNotNull null
+            val title = web["title"].stringOrNull() ?: return@mapNotNull null
             UIMessageAnnotation.UrlCitation(
                 title = title,
                 url = uri
@@ -121,9 +129,9 @@ internal fun parseSearchGroundingMetadata(jsonObject: JsonObject?): List<UIMessa
 internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessagePart? {
         return when {
             jsonObject.containsKey("text") -> {
-                val thought = jsonObject["thought"]?.jsonPrimitive?.booleanOrNull ?: false
-                val thoughtSignature = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull
-                val text = jsonObject["text"]?.jsonPrimitive?.content ?: ""
+                val thought = jsonObject["thought"].boolOrNull() ?: false
+                val thoughtSignature = jsonObject["thoughtSignature"].stringOrNull()
+                val text = jsonObject["text"].stringOrNull() ?: ""
                 if (thought) UIMessagePart.Reasoning(
                     reasoning = text,
                     createdAt = Clock.System.now(),
@@ -139,18 +147,18 @@ internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessage
 
             jsonObject.containsKey("functionCall") -> {
                 val functionCall = jsonObject["functionCall"] as? JsonObject
-                val toolName = (functionCall?.get("name") as? JsonPrimitive)?.contentOrNull
+                val toolName = functionCall?.get("name").stringOrNull()
                 if (functionCall == null || toolName.isNullOrBlank()) {
                     AppLogger.w("GoogleProvider", "parseMessagePart: skipping functionCall without name")
                     return null
                 }
                 UIMessagePart.Tool(
-                    toolCallId = (functionCall["id"] as? JsonPrimitive)?.contentOrNull ?: Uuid.random().toString(),
+                    toolCallId = functionCall["id"].stringOrNull() ?: Uuid.random().toString(),
                     toolName = toolName,
                     input = json.encodeToString(functionCall["args"] ?: buildJsonObject {}),
                     output = emptyList(),
                     metadata = GoogleThoughtMetadata(
-                        thoughtSignature = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull
+                        thoughtSignature = jsonObject["thoughtSignature"].stringOrNull()
                     ).toMetadata()
                 )
             }
@@ -162,7 +170,7 @@ internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessage
                     AppLogger.w("GoogleProvider", "parseMessagePart: skipping toolCall with null value")
                     return null
                 }
-                UIMessagePart.ServerTool(call["id"]?.jsonPrimitive?.contentOrNull ?: "google-server-$index", call["toolType"]?.jsonPrimitive?.contentOrNull ?: "", call["args"], status = ServerToolStatus.IN_PROGRESS, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, call = jsonObject, callIndex = index).toMetadata())
+                UIMessagePart.ServerTool(call["id"].stringOrNull() ?: "google-server-$index", call["toolType"].stringOrNull() ?: "", call["args"], status = ServerToolStatus.IN_PROGRESS, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, call = jsonObject, callIndex = index).toMetadata())
             }
             jsonObject.containsKey("toolResponse") -> {
                 val response = jsonObject["toolResponse"] as? JsonObject
@@ -170,7 +178,7 @@ internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessage
                     AppLogger.w("GoogleProvider", "parseMessagePart: skipping toolResponse with null value")
                     return null
                 }
-                UIMessagePart.ServerTool(response["id"]?.jsonPrimitive?.contentOrNull ?: "google-server-$index", response["toolType"]?.jsonPrimitive?.contentOrNull ?: "", output = response["response"], status = ServerToolStatus.COMPLETED, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, result = jsonObject, resultIndex = index).toMetadata())
+                UIMessagePart.ServerTool(response["id"].stringOrNull() ?: "google-server-$index", response["toolType"].stringOrNull() ?: "", output = response["response"], status = ServerToolStatus.COMPLETED, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, result = jsonObject, resultIndex = index).toMetadata())
             }
             jsonObject.containsKey("inlineData") -> {
                 val inlineData = jsonObject["inlineData"] as? JsonObject
@@ -178,10 +186,10 @@ internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessage
                     AppLogger.w("GoogleProvider", "parseMessagePart: skipping inlineData with null value")
                     return null
                 }
-                val mime = inlineData["mimeType"]?.jsonPrimitive?.content ?: "image/png"
-                val data = inlineData["data"]?.jsonPrimitive?.content ?: ""
-                val thought = jsonObject["thought"]?.jsonPrimitive?.booleanOrNull ?: false
-                val thoughtSignature = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull
+                val mime = inlineData["mimeType"].stringOrNull() ?: "image/png"
+                val data = inlineData["data"].stringOrNull() ?: ""
+                val thought = jsonObject["thought"].boolOrNull() ?: false
+                val thoughtSignature = jsonObject["thoughtSignature"].stringOrNull()
                 require(mime.startsWith("image/")) {
                     "Only image mime type is supported"
                 }
@@ -192,6 +200,10 @@ internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessage
                         createdAt = Clock.System.now(),
                         finishedAt = null
                     )
+                }
+                if (data.isBlank()) {
+                    AppLogger.w("GoogleProvider", "parseMessagePart: skipping inlineData without data")
+                    return null
                 }
                 UIMessagePart.Image(
                     // Every other producer/consumer in this codebase (Base64ImageToLocalFileTransformer,
@@ -205,7 +217,7 @@ internal fun parseMessagePart(jsonObject: JsonObject, index: Int = 0): UIMessage
             // Gemini 可能单独下发只含 thoughtSignature 的 part
             jsonObject.containsKey("thoughtSignature") -> UIMessagePart.Text(
                 text = "",
-                metadata = jsonObject["thoughtSignature"]?.jsonPrimitive?.contentOrNull?.let {
+                metadata = jsonObject["thoughtSignature"].stringOrNull()?.let {
                     GoogleThoughtMetadata(thoughtSignature = it).toMetadata()
                 },
             )

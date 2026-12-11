@@ -3,12 +3,13 @@ package me.rerere.rikkahub.data.ai.tools.local
 import android.content.Context
 import android.content.Intent
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 
@@ -42,7 +43,7 @@ fun shareTool(
     },
     execute = {
         wakeScreenIfNeeded(context)
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val text = params.optString("text")?.takeIf { s -> s.isNotEmpty() }
         val url = params.optString("url")?.takeIf { s -> s.isNotEmpty() }
         val subject = params.optString("subject")

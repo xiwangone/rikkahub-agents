@@ -6,11 +6,11 @@ import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import android.content.Context
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import java.io.File
 
 /**
@@ -61,7 +61,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val params: JsonObject = input.jsonObject
+        val params: JsonObject = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
 
         val rawPath = params.optString("path")
         if (rawPath.isNullOrBlank()) {

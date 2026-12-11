@@ -4,13 +4,14 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import java.io.File
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.log.AppLog
 
 private const val TAG = "SetWallpaperTool"
@@ -62,7 +63,7 @@ fun setWallpaperTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val fileUri = obj.optString("file_uri")
         val target = obj.optString("target") ?: "both"
         validateWallpaperArgs(fileUri, target)?.let { return@Tool wallpaperErr(it) }

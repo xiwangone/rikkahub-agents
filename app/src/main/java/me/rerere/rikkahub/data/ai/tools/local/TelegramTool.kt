@@ -6,13 +6,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.common.http.optLong
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.telegram.TelegramApiException
 import me.rerere.rikkahub.data.telegram.TelegramBotClient
@@ -70,7 +70,7 @@ fun telegramSetTokenTool(prefs: TelegramBotPreferences, client: TelegramBotClien
         )
     },
     execute = { input ->
-        val token = input.jsonObject.optString("token")
+        val token = input.jsonObjectOrNull?.optString("token")
             ?: error("token is required")
         // Provisionally persist; the client uses tokenProvider() lazily so getMe will use it.
         val previousToken = prefs.current().token
@@ -179,7 +179,7 @@ fun telegramAddWhitelistTool(prefs: TelegramBotPreferences): Tool = Tool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optLong("id")
+        val id = input.jsonObjectOrNull?.optLong("id")
             ?: error("id is required")
         prefs.update { it.copy(whitelist = it.whitelist + id) }
         textPart(buildJsonObject { put("success", true); put("whitelist", buildJsonArray { prefs.current().whitelist.sorted().forEach { add(it) } }) })
@@ -199,7 +199,7 @@ fun telegramRemoveWhitelistTool(prefs: TelegramBotPreferences): Tool = Tool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optLong("id")
+        val id = input.jsonObjectOrNull?.optLong("id")
             ?: error("id is required")
         prefs.update { it.copy(whitelist = it.whitelist - id) }
         textPart(buildJsonObject { put("success", true); put("whitelist", buildJsonArray { prefs.current().whitelist.sorted().forEach { add(it) } }) })
@@ -219,7 +219,7 @@ fun telegramSetDefaultChatTool(prefs: TelegramBotPreferences): Tool = Tool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optLong("chat_id")
+        val id = input.jsonObjectOrNull?.optLong("chat_id")
             ?: error("chat_id is required")
         prefs.update { it.copy(defaultChatId = if (id == 0L) null else id) }
         textPart(buildJsonObject { put("success", true); put("default_chat_id", prefs.current().defaultChatId ?: 0L) })
@@ -239,7 +239,7 @@ fun telegramSetAssistantTool(prefs: TelegramBotPreferences): Tool = Tool(
         )
     },
     execute = { input ->
-        val id = input.jsonObject.optString("assistant_id")
+        val id = input.jsonObjectOrNull?.optString("assistant_id")
             ?: error("assistant_id is required")
         prefs.update { it.copy(assistantId = id.ifBlank { null }) }
         textPart(buildJsonObject { put("success", true); put("assistant_id", prefs.current().assistantId ?: "") })
@@ -261,7 +261,7 @@ fun telegramSendMessageTool(prefs: TelegramBotPreferences, client: TelegramBotCl
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val text = p.optString("text") ?: error("text is required")
         val chatId = p.optLong("chat_id") ?: prefs.current().defaultChatId
             ?: return@Tool textPart(ToolErrors.envelopeFor(error = "invalid_argument", message = "no chat_id and no default_chat_id set", hint = "Check the parameter values and retry with corrected arguments."))
@@ -309,7 +309,7 @@ fun telegramSendPhotoTool(prefs: TelegramBotPreferences, client: TelegramBotClie
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawPath = p.optString("path") ?: error("path is required")
         val path = AgentWorkspace.expand(rawPath)
         PathSafetyGuard.check(path)?.let { v ->
@@ -355,7 +355,7 @@ fun telegramSendDocumentTool(prefs: TelegramBotPreferences, client: TelegramBotC
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawPath = p.optString("path") ?: error("path is required")
         val path = AgentWorkspace.expand(rawPath)
         PathSafetyGuard.check(path)?.let { v ->
@@ -415,8 +415,8 @@ fun telegramSetCommandsTool(prefs: TelegramBotPreferences, client: TelegramBotCl
         )
     },
     execute = { input ->
-        val arr = input.jsonObject["commands"]?.jsonArray ?: error("commands is required")
-        val userList = arr.map { it.jsonObject }.mapNotNull { o ->
+        val arr = input.jsonObjectOrNull?.get("commands")?.jsonArrayOrNull ?: error("commands is required")
+        val userList = arr.mapNotNull { it.jsonObjectOrNull }.mapNotNull { o ->
             val c = o.optString("command")?.removePrefix("/")
             val d = o.optString("description")
             if (c.isNullOrBlank() || d.isNullOrBlank()) null else c to d

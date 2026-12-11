@@ -8,12 +8,13 @@ import android.content.pm.PackageManager
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -45,7 +46,7 @@ internal fun buildScreenTimeTool(context: Context, eventBus: AppEventBus): Tool 
             return@Tool listOf(UIMessagePart.Text(payload.toString()))
         }
 
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val top = params.optString("top")?.toIntOrNull()?.coerceIn(1, 50) ?: 10
 
         val now = ZonedDateTime.now()

@@ -5,12 +5,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.utils.AppIconManager
@@ -47,7 +48,7 @@ fun updateAppIconTool(
         )
     },
     execute = { params ->
-        val obj = params.jsonObject
+        val obj = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val presetQuery = obj.optString("preset")?.trim().orEmpty()
         val rawAction = obj.optString("action")?.trim()?.lowercase().orEmpty()
         val action = rawAction.ifEmpty { if (presetQuery.isNotEmpty()) "set" else "list" }

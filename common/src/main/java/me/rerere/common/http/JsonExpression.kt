@@ -178,6 +178,7 @@ private class Lexer(
         i++ // skip opening quote
         val sb = StringBuilder()
         var escaped = false
+        var closed = false
         while (i < src.length) {
             val ch = src[i]
             i++
@@ -195,13 +196,16 @@ private class Lexer(
                 if (ch == '\\') {
                     escaped = true
                 } else if (ch == '"') {
+                    closed = true
                     break
                 } else {
                     sb.append(ch)
                 }
             }
         }
-        if (i > src.length || (i <= src.length && src[i - 1] != '"')) {
+        // 闭合判定只认真正跳出循环的未转义引号：单个引号、结尾转义引号
+        // 都不是闭合（只看末字符会把两者误判为合法字符串）。
+        if (!closed) {
             throw ParseException("Unterminated string starting at $start")
         }
         return Token(TokenType.STRING, sb.toString(), start)
@@ -318,6 +322,9 @@ private class Parser(
     }
 
     private fun parseUnary(depth: Int): Expr {
+        // 一元链递归同样查深度：不查时超长链在解析阶段先栈溢出，
+        // 求值器的深度检查轮不到执行。
+        checkDepth(depth)
         if (match(TokenType.PLUS) || match(TokenType.MINUS)) {
             val op = previous()
             val right = parseUnary(depth + 1)

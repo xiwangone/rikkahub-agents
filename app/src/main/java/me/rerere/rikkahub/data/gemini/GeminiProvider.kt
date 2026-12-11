@@ -16,14 +16,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ImageGenerationParams
@@ -208,13 +204,16 @@ class GeminiProvider(
                 data: String,
             ) {
                 try {
-                    val payload = json.parseToJsonElement(data).jsonObject
-                    payload["error"]?.jsonObject?.let { error ->
+                    val payload = json.parseToJsonElement(data) as? JsonObject
+                    if (payload == null) {
+                        AppLog.w(TAG, "onEvent: chunk is not a JSON object, payload=${data.take(PAYLOAD_LOG_LIMIT)}")
+                        return
+                    }
+                    parseGeminiStreamErrorMessage(payload)?.let { errorMessage ->
                         resumeOnce(
                             GeminiStreamAttemptOutcome.Failure(
                                 cause = IllegalStateException(
-                                    "Cloud Code Assist error: " +
-                                        (error["message"]?.jsonPrimitive?.contentOrNull ?: "unknown")
+                                    "Cloud Code Assist error: $errorMessage"
                                 ),
                                 emitted = emitted,
                                 classification = classifyGeminiError(null, data, json),
@@ -225,9 +224,8 @@ class GeminiProvider(
                     }
                     // Cloud Code Assist nests the ordinary Gemini payload one level down; a
                     // chunk that carries only bookkeeping has no `response` at all.
-                    val inner = payload["response"]?.jsonObject ?: return
-                    val reason = inner["promptFeedback"]?.jsonObject
-                        ?.get("blockReason")?.jsonPrimitive?.contentOrNull
+                    val inner = payload["response"] as? JsonObject ?: return
+                    val reason = geminiBlockReason(inner)
                     if (reason != null) {
                         resumeOnce(
                             GeminiStreamAttemptOutcome.Failure(
@@ -405,12 +403,34 @@ internal class GeminiStreamChunkAdapter {
 // bounds streamed candidate text. Caps the rendered error detail appended to the thrown message.
 private const val ERROR_DETAIL_LOG_LIMIT = 2000
 
+/**
+ * Reads the `error` member of a streamed chunk. Returns null when there is no error to report
+ * (absent or null); an object contributes its string `message`, a bare string is the message
+ * itself, and any other shape still reports an error rather than dropping the chunk and
+ * leaving the stream waiting.
+ */
+internal fun parseGeminiStreamErrorMessage(payload: JsonObject): String? =
+    when (val error = payload["error"]) {
+        null, is JsonNull -> null
+        is JsonObject -> error["message"].geminiStringOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+        else -> error.geminiStringOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+    }
+
+/** Reads `promptFeedback.blockReason`; a malformed shape degrades to no block reason. */
+internal fun geminiBlockReason(inner: JsonObject): String? =
+    (inner["promptFeedback"] as? JsonObject)?.get("blockReason")
+        .geminiStringOrNull()?.takeIf { it.isNotBlank() }
+
 private fun parseErrorMessage(body: String?, json: Json): String? {
     if (body.isNullOrBlank()) return null
     return runCatching {
-        val error = json.parseToJsonElement(body).jsonObject["error"]?.jsonObject
-        val message = error?.get("message")?.jsonPrimitive?.contentOrNull ?: return null
-        val code = error["code"]?.jsonPrimitive?.intOrNull
+        val root = json.parseToJsonElement(body) as? JsonObject ?: return null
+        val errorElement = root["error"]
+        val error = errorElement as? JsonObject
+            ?: return errorElement.geminiStringOrNull()?.takeIf { it.isNotBlank() }
+        val message = error["message"].geminiStringOrNull()?.takeIf { it.isNotBlank() }
+            ?: return null
+        val code = error["code"].geminiIntOrNull()
         val prefix = if (code != null) "Cloud Code Assist error ($code): $message" else message
         prefix + formatErrorDetail(error).take(ERROR_DETAIL_LOG_LIMIT)
     }.getOrNull()
@@ -430,19 +450,27 @@ internal val DENIED_MODEL_IDS = setOf("gemini-3.1-pro-high")
 /**
  * Parses the `fetchAvailableModels` response body's `models` object into the list of [Model]s the
  * provider offers, filtering out internal-only entries and [DENIED_MODEL_IDS]. An absent or empty
- * `models` object yields an empty list.
+ * `models` object yields an empty list; a malformed top level or `models` member fails with an
+ * explicit message, while malformed per-model fields degrade to their defaults.
  */
 private fun mapAvailableModels(body: String, json: Json): List<Model> {
-    val models = json.parseToJsonElement(body).jsonObject["models"]?.jsonObject
-        ?: return emptyList()
+    val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        ?: error("fetchAvailableModels returned a malformed response")
+    val modelsElement = root["models"]
+    if (modelsElement == null || modelsElement is JsonNull) {
+        return emptyList()
+    }
+    val models = modelsElement as? JsonObject
+        ?: error("fetchAvailableModels returned a malformed response")
     return models.mapNotNull { (modelId, element) ->
         val item = element as? JsonObject ?: return@mapNotNull null
-        if (item["isInternal"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
+        if (item["isInternal"].geminiBooleanOrNull() == true) return@mapNotNull null
         if (modelId in DENIED_MODEL_IDS) return@mapNotNull null
-        val supportsImages = item["supportsImages"]?.jsonPrimitive?.booleanOrNull == true
+        val supportsImages = item["supportsImages"].geminiBooleanOrNull() == true
         Model(
             modelId = modelId,
-            displayName = item["displayName"]?.jsonPrimitive?.contentOrNull ?: modelId,
+            displayName = item["displayName"].geminiStringOrNull()
+                ?.takeIf { it.isNotBlank() } ?: modelId,
             inputModalities = if (supportsImages) {
                 listOf(Modality.TEXT, Modality.IMAGE)
             } else {
@@ -450,7 +478,7 @@ private fun mapAvailableModels(body: String, json: Json): List<Model> {
             },
             abilities = buildList {
                 add(ModelAbility.TOOL)
-                if (item["supportsThinking"]?.jsonPrimitive?.booleanOrNull == true &&
+                if (item["supportsThinking"].geminiBooleanOrNull() == true &&
                     !isGptOssModelId(modelId)
                 ) {
                     add(ModelAbility.REASONING)
@@ -469,7 +497,7 @@ private fun mapAvailableModels(body: String, json: Json): List<Model> {
  * rather than thrown, so a malformed body degrades to just the prefix.
  */
 private fun formatErrorDetail(error: JsonObject): String {
-    val status = (error["status"] as? JsonPrimitive)?.contentOrNull
+    val status = error["status"].geminiStringOrNull()
     val details = (error["details"] as? JsonArray)
         ?.mapNotNull { it as? JsonObject }
         ?.mapNotNull(::formatDetailEntry)
@@ -486,8 +514,8 @@ private fun formatDetailEntry(entry: JsonObject): String? {
     val violations = (entry["fieldViolations"] as? JsonArray)
         ?.mapNotNull { it as? JsonObject }
         ?.mapNotNull { violation ->
-            val field = (violation["field"] as? JsonPrimitive)?.contentOrNull
-            val description = (violation["description"] as? JsonPrimitive)?.contentOrNull
+            val field = violation["field"].geminiStringOrNull()
+            val description = violation["description"].geminiStringOrNull()
             if (field == null && description == null) {
                 null
             } else {
@@ -497,10 +525,15 @@ private fun formatDetailEntry(entry: JsonObject): String? {
     if (!violations.isNullOrEmpty()) {
         return violations.joinToString("; ")
     }
-    val type = (entry["@type"] as? JsonPrimitive)?.contentOrNull
+    val type = entry["@type"].geminiStringOrNull()
+    // Scalar detail values render as their text form on purpose: this is diagnostic output,
+    // and a numeric or boolean detail is still information worth showing.
     val scalars = entry.entries
         .filter { it.key != "@type" && it.key != "fieldViolations" }
-        .mapNotNull { (key, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { "$key=$it" } }
+        .mapNotNull { (key, value) ->
+            (value as? JsonPrimitive)?.takeUnless { it is JsonNull }
+                ?.content?.let { "$key=$it" }
+        }
     if (type == null && scalars.isEmpty()) return null
     return buildString {
         append(type ?: "unknown detail type")
@@ -576,7 +609,7 @@ private fun stripThinkingConfigForGptOss(modelId: String, request: JsonObject): 
 private fun raiseThinkingBudgetToClaudeFloor(request: JsonObject): JsonObject {
     val config = request["generationConfig"] as? JsonObject ?: return request
     val thinkingConfig = config["thinkingConfig"] as? JsonObject ?: return request
-    val budget = thinkingConfig["thinkingBudget"]?.jsonPrimitive?.intOrNull ?: return request
+    val budget = thinkingConfig["thinkingBudget"].geminiIntOrNull() ?: return request
     if (budget !in 1..1023) return request
     val raisedThinkingConfig = JsonObject(
         thinkingConfig + ("thinkingBudget" to JsonPrimitive(CLAUDE_MIN_THINKING_BUDGET))
@@ -601,9 +634,9 @@ private const val CLAUDE_MIN_THINKING_BUDGET = 1024
 private fun raiseMaxTokensAboveThinkingBudget(request: JsonObject): JsonObject {
     val config = request["generationConfig"] as? JsonObject ?: return request
     val budget = (config["thinkingConfig"] as? JsonObject)
-        ?.get("thinkingBudget")?.jsonPrimitive?.intOrNull ?: return request
+        ?.get("thinkingBudget").geminiIntOrNull() ?: return request
     if (budget <= 0) return request
-    val maxTokens = config["maxOutputTokens"]?.jsonPrimitive?.intOrNull
+    val maxTokens = config["maxOutputTokens"].geminiIntOrNull()
     if (maxTokens != null && maxTokens > budget) return request
     val raised = JsonObject(
         config + ("maxOutputTokens" to JsonPrimitive(budget + THINKING_ANSWER_HEADROOM))

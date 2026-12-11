@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.toLocalString
@@ -54,7 +55,7 @@ fun createSearchTools(settings: Settings): Set<Tool> {
                     val options = configuredOptions.withResolvedVaultCredentials()
                     val service = SearchService.getService(options)
                     val result = service.search(
-                        params = it.jsonObject,
+                        params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
                         commonOptions = settings.searchCommonOptions,
                         serviceOptions = options,
                     ).getOrThrow().copy(retrievedAt = Clock.System.now().toString())
@@ -116,7 +117,7 @@ fun createSearchTools(settings: Settings): Set<Tool> {
                         val options = configuredOptions.withResolvedVaultCredentials()
                         val service = SearchService.getService(options)
                         val result = service.scrape(
-                            params = it.jsonObject,
+                            params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
                             commonOptions = settings.searchCommonOptions,
                             serviceOptions = options,
                         ).getOrThrow().copy(retrievedAt = Clock.System.now().toString())

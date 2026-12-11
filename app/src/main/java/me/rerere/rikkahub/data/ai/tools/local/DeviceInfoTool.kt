@@ -5,13 +5,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 /**
@@ -63,7 +63,7 @@ fun deviceInfoTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val kind = params.optString("kind").orEmpty().trim().lowercase()
         val sensor = params.optString("sensor")
         val durationMs = params.optInt("duration_ms")

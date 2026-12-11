@@ -13,7 +13,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
@@ -254,14 +253,17 @@ internal fun codexReasoningEffort(level: ReasoningLevel): String? {
     }
 }
 
+/**
+ * 不完整响应的原因文案。两条取 reason 的链各自安全转型、独立求值：
+ * response 形状畸形时不遮蔽顶层 incomplete_details 的后备分支。
+ * 生产路径走流式终止事件解析，本函数保留为同口径的纯函数。
+ */
 internal fun parseCodexIncompleteMessage(payload: JsonObject): String {
-    val reason = runCatching {
-        payload["response"]?.jsonObject
-            ?.get("incomplete_details")?.jsonObject
-            ?.get("reason")?.jsonPrimitive?.contentOrNull
-            ?: payload["incomplete_details"]?.jsonObject
-                ?.get("reason")?.jsonPrimitive?.contentOrNull
-    }.getOrNull()
+    val reason = (payload["response"] as? JsonObject)
+        ?.get("incomplete_details")?.let { it as? JsonObject }
+        ?.get("reason").stringOrNull()
+        ?: (payload["incomplete_details"] as? JsonObject)
+            ?.get("reason").stringOrNull()
     return if (reason.isNullOrBlank()) {
         "Codex response incomplete"
     } else {

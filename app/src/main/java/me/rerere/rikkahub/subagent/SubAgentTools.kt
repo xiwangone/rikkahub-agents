@@ -10,12 +10,13 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 
 private fun errEnv(error: String, detail: String): List<UIMessagePart> =
     ToolErrors.partsFor(error, detail)
@@ -211,7 +212,7 @@ private suspend fun runSubAgentDispatch(
             "sub-agent dispatch is not allowed from inside a headless run (cron / workflow / sub-agent / external automation). Run the work inline instead.",
         )
     }
-    val params = args.jsonObject
+    val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
     val task = params.optString("task")
         ?: return errEnv("invalid_task", "task is required")
     val request = SubAgentRequest(
@@ -219,7 +220,7 @@ private suspend fun runSubAgentDispatch(
         modelId = params.optString("model_id"),
         agentName = params.optString("agent"),
         systemPrompt = params.optString("system_prompt"),
-        tools = params["tools"]?.let { runCatching { it.jsonArray }.getOrNull() }
+        tools = params["tools"]?.jsonArrayOrNull
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
         runInBackground = params.optBoolean("run_in_background") ?: false,
         noResult = params.optBoolean("no_result") ?: false,
@@ -256,7 +257,7 @@ fun subagentListTool(registry: SubAgentRegistry): Tool = Tool(
         )
     },
     execute = { args ->
-        val activeOnly = args.jsonObject.optBoolean("active_only") ?: false
+        val activeOnly = args.jsonObjectOrNull?.optBoolean("active_only") ?: false
         val list = registry.list(activeOnly)
         val arr = buildJsonArray {
             list.forEach { addJsonObject {
@@ -286,7 +287,7 @@ fun subagentGetTool(registry: SubAgentRegistry): Tool = Tool(
         )
     },
     execute = { args ->
-        val id = args.jsonObject.optString("id")
+        val id = args.jsonObjectOrNull?.optString("id")
             ?: return@Tool errEnv("invalid_id", "id is required")
         val run = registry.get(id)
             ?: return@Tool errEnv("unknown_id", "no sub-agent run with id $id")
@@ -310,7 +311,7 @@ fun subagentCancelTool(registry: SubAgentRegistry): Tool = Tool(
         )
     },
     execute = { args ->
-        val id = args.jsonObject.optString("id")
+        val id = args.jsonObjectOrNull?.optString("id")
             ?: return@Tool errEnv("invalid_id", "id is required")
         val cancelled = registry.requestCancel(id)
         if (cancelled) {

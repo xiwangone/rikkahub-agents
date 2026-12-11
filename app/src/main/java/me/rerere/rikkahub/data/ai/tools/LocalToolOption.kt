@@ -15,11 +15,11 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.local.AccessibilityServiceHandle
 import java.util.Locale
 
@@ -187,13 +187,13 @@ internal fun appendTopToolExample(tool: Tool): Tool {
 internal fun appendHumanErrorToToolResult(part: UIMessagePart): UIMessagePart {
     if (part !is UIMessagePart.Text) return part
     val jsonObject = runCatching {
-        Json.parseToJsonElement(part.text).jsonObject
+        Json.parseToJsonElement(part.text).jsonObjectOrNull
     }.getOrNull() ?: return part
 
     // New envelope shape: {"code","message","data":{"error","recovery","hint",...}}.
     // The message field is already human-readable; mirror it as human_error for
     // consumers that key off that field.
-    val data = jsonObject["data"]?.jsonObject
+    val data = jsonObject["data"]?.jsonObjectOrNull
     val newShapeError = data?.optString("error")
     if (newShapeError != null) {
         if (data.containsKey("human_error")) return part

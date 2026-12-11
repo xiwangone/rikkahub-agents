@@ -1,12 +1,7 @@
 package me.rerere.ai.provider.providers.google
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.stream.DecodeResult
@@ -41,16 +36,19 @@ internal class GoogleStreamDecoder(
         if (finished) return DecodeResult(completed = true)
         if (event.data == "[DONE]") return DecodeResult(finish(), completed = true)
 
-        val jsonData = json.parseToJsonElement(event.data).jsonObject
-        val blockedReason = jsonData["promptFeedback"]?.jsonObject
-            ?.get("blockReason")?.jsonPrimitiveOrNull?.contentOrNull
+        // 畸形 chunk 跳过而不是抛错：抛错会被上层误判为解码器主动终止而关流。
+        val jsonData = runCatching { json.parseToJsonElement(event.data) }.getOrNull()
+            as? JsonObject ?: return DecodeResult(emptyList())
+        val blockedReason = (jsonData["promptFeedback"] as? JsonObject)
+            ?.get("blockReason").stringOrNull()
         if (blockedReason != null) error("Prompt feedback blocked")
 
         val chunks = buildList {
             parseUsage(jsonData["usageMetadata"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
-            val candidate = jsonData["candidates"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@buildList
-            candidate["finishReason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
-            val content = candidate["content"]?.jsonObject ?: return@buildList
+            val candidate = (jsonData["candidates"] as? kotlinx.serialization.json.JsonArray)
+                ?.firstOrNull() as? JsonObject ?: return@buildList
+            candidate["finishReason"].stringOrNull()?.let { finishReason = it }
+            val content = candidate["content"] as? JsonObject ?: return@buildList
             val message = parseMessage(content, candidate["groundingMetadata"] as? JsonObject)
             addAll(streamState.append(message, responseId))
         }
@@ -67,16 +65,17 @@ internal class GoogleStreamDecoder(
 
     private fun parseMessage(content: JsonObject, groundingMetadata: JsonObject?): UIMessage = UIMessage(
         role = MessageRole.ASSISTANT,
-        parts = content["parts"]?.jsonArray?.mapIndexedNotNull { i, part -> parsePart(part.jsonObject, i) }.orEmpty(),
+        parts = (content["parts"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapIndexedNotNull { i, part -> (part as? JsonObject)?.let { parsePart(it, i) } }.orEmpty(),
         annotations = parseAnnotations(groundingMetadata),
     )
 
     @Suppress("CyclomaticComplexMethod") // 流式分片解析各字段平铺直叙，与同目录既有解码器同型
     private fun parsePart(part: JsonObject, index: Int = 0): UIMessagePart? = when {
         part.containsKey("text") -> {
-            val text = part["text"]?.jsonPrimitive?.contentOrNull ?: ""
-            if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
-                val thoughtSignature = part["thoughtSignature"]?.jsonPrimitive?.contentOrNull
+            val text = part["text"].stringOrNull() ?: ""
+            if (part["thought"].boolOrNull() == true) {
+                val thoughtSignature = part["thoughtSignature"].stringOrNull()
                 UIMessagePart.Reasoning(
                     reasoning = text,
                     createdAt = Clock.System.now(),
@@ -95,13 +94,18 @@ internal class GoogleStreamDecoder(
                 AppLogger.w(TAG, "parsePart: skipping functionCall with null value")
                 return null
             }
+            val toolName = functionCall["name"].stringOrNull()
+            if (toolName.isNullOrBlank()) {
+                AppLogger.w(TAG, "parsePart: skipping functionCall without name")
+                return null
+            }
             UIMessagePart.Tool(
-                toolCallId = functionCall["id"]?.jsonPrimitive?.contentOrNull ?: "$responseId:tool-${++toolSequence}",
-                toolName = functionCall["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                toolCallId = functionCall["id"].stringOrNull() ?: "$responseId:tool-${++toolSequence}",
+                toolName = toolName,
                 input = functionCall["args"]?.let(json::encodeToString) ?: "",
                 output = emptyList(),
                 metadata = GoogleThoughtMetadata(
-                    thoughtSignature = part["thoughtSignature"]?.jsonPrimitive?.contentOrNull,
+                    thoughtSignature = part["thoughtSignature"].stringOrNull(),
                 ).toMetadata(),
             )
         }
@@ -111,7 +115,7 @@ internal class GoogleStreamDecoder(
                 AppLogger.w(TAG, "parsePart: skipping toolCall with null value")
                 return null
             }
-            UIMessagePart.ServerTool(call["id"]?.jsonPrimitive?.contentOrNull ?: "$responseId:server-${++toolSequence}", call["toolType"]?.jsonPrimitive?.contentOrNull ?: "", call["args"], status = ServerToolStatus.IN_PROGRESS, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, call = part, callIndex = index).toMetadata())
+            UIMessagePart.ServerTool(call["id"].stringOrNull() ?: "$responseId:server-${++toolSequence}", call["toolType"].stringOrNull() ?: "", call["args"], status = ServerToolStatus.IN_PROGRESS, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, call = part, callIndex = index).toMetadata())
         }
         part.containsKey("toolResponse") -> {
             val response = part["toolResponse"] as? JsonObject
@@ -119,7 +123,7 @@ internal class GoogleStreamDecoder(
                 AppLogger.w(TAG, "parsePart: skipping toolResponse with null value")
                 return null
             }
-            UIMessagePart.ServerTool(response["id"]?.jsonPrimitive?.contentOrNull ?: "$responseId:server-${++toolSequence}", response["toolType"]?.jsonPrimitive?.contentOrNull ?: "", output = response["response"], status = ServerToolStatus.COMPLETED, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, result = part, resultIndex = index).toMetadata())
+            UIMessagePart.ServerTool(response["id"].stringOrNull() ?: "$responseId:server-${++toolSequence}", response["toolType"].stringOrNull() ?: "", output = response["response"], status = ServerToolStatus.COMPLETED, metadata = ServerToolMetadata(protocol = ServerToolProtocol.GOOGLE_GENERATE_CONTENT, result = part, resultIndex = index).toMetadata())
         }
         part.containsKey("inlineData") -> {
             val inlineData = part["inlineData"] as? JsonObject
@@ -127,15 +131,15 @@ internal class GoogleStreamDecoder(
                 AppLogger.w(TAG, "parsePart: skipping inlineData with null value")
                 return null
             }
-            val mimeType = inlineData["mimeType"]?.jsonPrimitive?.contentOrNull ?: "image/png"
+            val mimeType = inlineData["mimeType"].stringOrNull() ?: "image/png"
             require(mimeType.startsWith("image/")) { "Only image mime type is supported" }
-            if (part["thought"]?.jsonPrimitive?.booleanOrNull == true) {
+            if (part["thought"].boolOrNull() == true) {
                 UIMessagePart.Reasoning("[Draft Image]\n", Clock.System.now(), null)
             } else {
                 UIMessagePart.Image(
-                    url = "data:$mimeType;base64,${inlineData["data"]?.jsonPrimitive?.contentOrNull ?: ""}",
+                    url = "data:$mimeType;base64,${inlineData["data"].stringOrNull() ?: ""}",
                     metadata = GoogleThoughtMetadata(
-                        thoughtSignature = part["thoughtSignature"]?.jsonPrimitive?.contentOrNull,
+                        thoughtSignature = part["thoughtSignature"].stringOrNull(),
                     ).toMetadata(),
                 )
             }
@@ -150,10 +154,10 @@ internal class GoogleStreamDecoder(
     }
 
     private fun parseAnnotations(metadata: JsonObject?): List<UIMessageAnnotation> =
-        metadata?.get("groundingChunks")?.jsonArray.orEmpty().mapNotNull { chunk ->
-            val web = chunk.jsonObject["web"]?.jsonObject ?: return@mapNotNull null
-            val url = web["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val title = web["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        (metadata?.get("groundingChunks") as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { chunk ->
+            val web = (chunk as? JsonObject)?.get("web") as? JsonObject ?: return@mapNotNull null
+            val url = web["uri"].stringOrNull() ?: return@mapNotNull null
+            val title = web["title"].stringOrNull() ?: return@mapNotNull null
             UIMessageAnnotation.UrlCitation(title, url)
         }
 
@@ -298,6 +302,6 @@ internal class GoogleStreamDecoder(
 }
 
 private fun JsonObject.toGoogleThoughtMetadata() =
-    this["thoughtSignature"]?.jsonPrimitive?.contentOrNull?.let {
+    this["thoughtSignature"].stringOrNull()?.let {
         GoogleThoughtMetadata(thoughtSignature = it).toMetadata()
     }

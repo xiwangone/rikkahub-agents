@@ -8,7 +8,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessagePart
@@ -16,6 +15,8 @@ import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.telegram.TelegramCallbackQuery
 import me.rerere.rikkahub.data.telegram.TelegramHtmlRenderer
 import me.rerere.rikkahub.data.telegram.TelegramIncomingMessage
+import me.rerere.rikkahub.data.telegram.telegramStringOrNull
+import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.rikkahub.service.TelegramBotRegistries.ApprovalPromptRegistry
 import me.rerere.rikkahub.service.TelegramBotRegistries.BUILT_IN_COMMANDS
 import me.rerere.rikkahub.service.TelegramBotService.Companion.DOCTOR_FIX_CB_PREFIX
@@ -766,17 +767,15 @@ internal suspend fun TelegramBotService.tryRescueImageFromTurn(
         // a quoted-string boolean. JsonPrimitive.booleanOrNull handles the boolean
         // case; toBooleanStrictOrNull catches the string case. Either path = ok.
         val ok =
-            parsed["success"]?.jsonPrimitive?.let { p ->
+            parsed["success"]?.jsonPrimitiveOrNull?.let { p ->
                 p.booleanOrNull ?: p.contentOrNull?.toBooleanStrictOrNull()
             } == true
         if (!ok) continue
         val path =
-            parsed["gallery_path"]
-                ?.jsonPrimitive
-                ?.contentOrNull
+            parsed["gallery_path"].telegramStringOrNull()
                 ?.takeIf { it.isNotBlank() && !it.startsWith("(") }
-                ?: parsed["file_path"]?.jsonPrimitive?.contentOrNull
-                ?: parsed["path"]?.jsonPrimitive?.contentOrNull
+                ?: parsed["file_path"].telegramStringOrNull()
+                ?: parsed["path"].telegramStringOrNull()
                 ?: continue
         val file = java.io.File(path)
         if (!file.exists() || !file.isFile) continue

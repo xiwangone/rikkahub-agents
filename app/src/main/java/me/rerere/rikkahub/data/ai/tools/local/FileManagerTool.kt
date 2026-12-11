@@ -10,8 +10,8 @@ import java.util.Base64 as JBase64
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -21,6 +21,7 @@ import java.security.MessageDigest
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.CREDENTIAL_WITHHELD_NOTE
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.isSensitiveCredentialPath
@@ -386,7 +387,7 @@ fun listFilesTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool listFilesContent(fmContext(), rawArg!!, obj)
@@ -520,7 +521,7 @@ fun readFileTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool readFileContent(fmContext(), rawArg!!, obj)
@@ -630,7 +631,7 @@ fun writeBinaryFileTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool writeBinaryFileContent(fmContext(), rawArg!!, obj)
@@ -688,7 +689,7 @@ fun deleteFileTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool deleteFileContent(fmContext(), rawArg!!, obj)
@@ -777,7 +778,7 @@ fun moveFileTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawSrcArg = obj.optString("src")
         val rawDstArg = obj.optString("dst")
         if (ContentUriSafetyGuard.isContentUri(rawSrcArg) || ContentUriSafetyGuard.isContentUri(rawDstArg)) {
@@ -910,7 +911,7 @@ fun copyFileTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawSrcArg = obj.optString("src")
         val rawDstArg = obj.optString("dst")
         if (ContentUriSafetyGuard.isContentUri(rawSrcArg) || ContentUriSafetyGuard.isContentUri(rawDstArg)) {
@@ -981,9 +982,9 @@ fun createDirectoryTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val rawArg = input.jsonObject.optString("path")
-        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
-            return@Tool createDirectoryContent(fmContext(), rawArg!!, input.jsonObject)
+        val rawArg = input.jsonObjectOrNull?.optString("path")
+        if (rawArg != null && ContentUriSafetyGuard.isContentUri(rawArg)) {
+            return@Tool createDirectoryContent(fmContext(), rawArg, (input.jsonObjectOrNull ?: JsonObject(emptyMap())))
         }
         val rawPath = rawArg?.let(AgentWorkspace::expand)
         PathSafetyGuard.check(rawPath)?.let { v ->
@@ -1030,7 +1031,7 @@ fun fileInfoTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool fileInfoContent(fmContext(), rawArg!!, obj)
@@ -1105,7 +1106,7 @@ fun findFilesTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawRootArg = obj.optString("root")
         if (ContentUriSafetyGuard.isContentUri(rawRootArg)) {
             return@Tool findFilesContent(fmContext(), rawRootArg!!, obj)

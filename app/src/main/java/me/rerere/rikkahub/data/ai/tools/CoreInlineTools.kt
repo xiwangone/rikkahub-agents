@@ -6,9 +6,8 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.common.http.optString
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
@@ -19,6 +18,8 @@ import org.koin.java.KoinJavaComponent.getKoin
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.utils.readClipboardText
@@ -84,7 +85,7 @@ internal fun buildAppBackupTool(settingsStore: me.rerere.rikkahub.data.datastore
                 )
             },
             needsApproval = { true },
-            execute = { executeAppBackup(it.jsonObject, settingsStore) },
+            execute = { executeAppBackup((it.jsonObjectOrNull ?: JsonObject(emptyMap())), settingsStore) },
         )
     }
 
@@ -93,7 +94,7 @@ private suspend fun executeAppBackup(
     settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore,
 ): List<UIMessagePart> {
                 val requested =
-                    params["items"]?.jsonArray
+                    params["items"]?.jsonArrayOrNull
                         ?.mapNotNull { e -> (e as? JsonPrimitive)?.contentOrNull }
                         ?.mapNotNull { n -> runCatching { S3Config.BackupItem.valueOf(n.uppercase()) }.getOrNull() }
                         .orEmpty()
@@ -263,7 +264,7 @@ internal fun buildClipboardTool(context: Context): Tool = run {
             // token, password, or card number — into model context.
             needsApproval = { true },
             execute = {
-                val params = it.jsonObject
+                val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
                 val action = params.optString("action") ?: error("action is required")
                 when (action) {
                     "read" -> {
@@ -324,7 +325,7 @@ internal fun buildTtsTool(eventBus: AppEventBus): Tool = run {
                 )
             },
             execute = {
-                val text = it.jsonObject.optString("text")
+                val text = it.jsonObjectOrNull?.optString("text")
                     ?: error("text is required")
                 eventBus.emit(AppEvent.Speak(text))
                 val payload = buildJsonObject {

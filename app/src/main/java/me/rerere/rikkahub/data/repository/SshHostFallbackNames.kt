@@ -8,9 +8,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 
 /**
- * `fallbackHostsJson`（主机名 JSON 数组）的编解码：改名改写引用、删除清理引用
- * 两处都要解析/回写同一字段，口径统一在这里——损坏的 JSON 一律视为不可改写
- * （返回 null，调用方原样不动），不猜、不丢条目。
+ * `fallbackHostsJson`（主机名 JSON 数组）的编解码：改名改写引用、删除清理引用、
+ * 工具层候选链解析与保存映射编码都要读写同一字段，口径统一在这里——损坏的
+ * JSON 一律视为不可改写（返回 null，调用方原样不动或按无备用 host 处理），
+ * 不猜、不丢条目。只吞 Exception：Error 类问题不静默降级。
  */
 internal fun parseFallbackNameList(raw: String?): List<String>? {
     if (raw.isNullOrBlank()) return null

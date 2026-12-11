@@ -6,8 +6,8 @@ import android.media.MediaRecorder
 import android.os.Build
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -15,6 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import me.rerere.common.http.optInt
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 fun micRecorderTool(context: Context): Tool = Tool(
@@ -42,7 +43,7 @@ fun micRecorderTool(context: Context): Tool = Tool(
             )
         }
 
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val durationMs = (params.optInt("duration_ms") ?: 10_000)
             .coerceIn(1_000, 300_000)
 

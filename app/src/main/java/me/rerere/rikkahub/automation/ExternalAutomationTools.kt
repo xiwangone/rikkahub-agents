@@ -7,12 +7,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 
 /**
  * Phase 13 — External Automation config tools.
@@ -90,7 +90,7 @@ fun externalAutomationSetEnabledTool(config: ExternalAutomationConfig): Tool = T
     },
     needsApproval = { true },
     execute = { args ->
-        val enabled = args.jsonObject.optBoolean("enabled")
+        val enabled = args.jsonObjectOrNull?.optBoolean("enabled")
             ?: return@Tool errEnv("invalid_enabled", "enabled is required (true or false)")
         config.setEnabled(enabled)
         okEnv {
@@ -118,7 +118,7 @@ fun externalAutomationAddTrustedPackageTool(config: ExternalAutomationConfig): T
     },
     needsApproval = { true },
     execute = { args ->
-        val pkg = args.jsonObject.optString("package_name")?.trim()
+        val pkg = args.jsonObjectOrNull?.optString("package_name")?.trim()
             ?: return@Tool errEnv("invalid_package_name", "package_name is required")
         if (pkg.isEmpty()) {
             return@Tool errEnv("invalid_package_name", "package_name may not be blank")
@@ -156,7 +156,7 @@ fun externalAutomationRemoveTrustedPackageTool(config: ExternalAutomationConfig)
     },
     needsApproval = { true },
     execute = { args ->
-        val pkg = args.jsonObject.optString("package_name")?.trim()
+        val pkg = args.jsonObjectOrNull?.optString("package_name")?.trim()
             ?: return@Tool errEnv("invalid_package_name", "package_name is required")
         if (pkg.isEmpty()) {
             return@Tool errEnv("invalid_package_name", "package_name may not be blank")

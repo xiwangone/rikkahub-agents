@@ -5,9 +5,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 
 /**
  * The "hardline" tier — unconditional command blocklist.
@@ -230,7 +230,7 @@ object HardlineCommandGuard {
     private fun checkSingleOrBatchCommands(input: JsonObject): String? {
         val single = input.optString("command")
         single?.let { checkCommand(it) }?.let { return it }
-        return input["commands"]?.jsonArray
+        return input["commands"]?.jsonArrayOrNull
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.firstNotNullOfOrNull { checkCommand(it) }
     }
@@ -238,7 +238,7 @@ object HardlineCommandGuard {
     fun checkTool(toolName: String, inputJson: String): String? {
         if (inputJson.isBlank()) return null
         val obj = runCatching {
-            kotlinx.serialization.json.Json.parseToJsonElement(inputJson).jsonObject
+            kotlinx.serialization.json.Json.parseToJsonElement(inputJson).jsonObjectOrNull
         }.getOrNull() ?: return null
         return checkToolParsed(toolName, obj)
     }
@@ -253,7 +253,7 @@ object HardlineCommandGuard {
                 val cmd = input.optString("command")
                 checkCommand(cmd)?.let { return it }
                 val exe = input.optString("executable")
-                val args = input["arguments"]?.jsonArray
+                val args = input["arguments"]?.jsonArrayOrNull
                     ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                     ?.joinToString(" ")
                 if (exe != null || args != null) {

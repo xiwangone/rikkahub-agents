@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -167,7 +166,7 @@ fun clickNodeTool(
         AgentTurnTracker.recordAutomationAction()
         me.rerere.rikkahub.service.RikkaAccessibilityService.instance?.let { wakeScreenIfNeeded(it) }
         val (by, value, pkgFilter) = parseSelector(input)
-        val nth = input.jsonObject.optInt("nth") ?: 0
+        val nth = (input as? kotlinx.serialization.json.JsonObject)?.optInt("nth") ?: 0
         if (by == null || by !in ALLOWED_BY || value == null) {
             return@Tool listOf(
                 UIMessagePart.Text(
@@ -281,8 +280,8 @@ fun setTextTool(
         AgentTurnTracker.recordAutomationAction()
         me.rerere.rikkahub.service.RikkaAccessibilityService.instance?.let { wakeScreenIfNeeded(it) }
         val (by, value, pkgFilter) = parseSelector(input)
-        val nth = input.jsonObject.optInt("nth") ?: 0
-        val newText = input.jsonObject.optString("text")
+        val nth = (input as? kotlinx.serialization.json.JsonObject)?.optInt("nth") ?: 0
+        val newText = (input as? kotlinx.serialization.json.JsonObject)?.optString("text")
         if (by == null || by !in ALLOWED_BY || value == null || newText == null) {
             return@Tool listOf(
                 UIMessagePart.Text(

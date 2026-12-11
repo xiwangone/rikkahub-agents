@@ -5,11 +5,11 @@ import android.nfc.NdefRecord
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.nio.charset.Charset
 import java.util.Base64
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 
 /**
  * Phase 25 — NDEF <-> LLM-friendly record JSON codec. Shared by [ToolHostActivity]'s NFC
@@ -65,7 +65,7 @@ object NfcNdefCodec {
     fun encode(records: JsonArray): NdefMessage {
         require(records.isNotEmpty()) { "records must not be empty" }
         val ndefRecords = records.map { element ->
-            val obj = element.jsonObject
+            val obj = element.jsonObjectOrNull ?: error("record must be an object")
             when (val kind = obj.optString("kind")) {
                 "text" -> {
                     val value = obj.optString("value")

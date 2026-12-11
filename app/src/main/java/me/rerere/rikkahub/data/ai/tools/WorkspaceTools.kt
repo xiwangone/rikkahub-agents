@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -13,6 +12,7 @@ import me.rerere.ai.ui.DiffMetadata
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
 import me.rerere.common.log.AppLogger
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.inject.BackgroundInjectedSecrets
 import me.rerere.rikkahub.data.ai.tools.inject.maskInjectedValues
@@ -155,7 +155,7 @@ private fun createReadFileTool(
     },
     needsApproval = { needsApproval("workspace_read_file") },
     execute = {
-        val args = it.jsonObject
+        val args = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val path = args.absolutePath("path")
         val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, args, workspaceId)
         if (path.isImagePath()) {
@@ -265,7 +265,7 @@ private fun createWriteFileTool(
     },
     needsApproval = { needsApproval("workspace_write_file") || it.pathOutsideWritableRoots(layout, "path") },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
         val path = params.absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
@@ -341,7 +341,7 @@ private fun createEditFileTool(
     },
     needsApproval = { needsApproval("workspace_edit_file") || it.pathOutsideWritableRoots(layout, "path") },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
         val path = params.absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
@@ -360,7 +360,7 @@ private fun createEditFileTool(
             var working = original
             var count = 0
             batch.forEachIndexed { index, element ->
-                val item = element.jsonObject
+                val item = element.jsonObjectOrNull ?: error("edits[$index] must be an object")
                 val oldText = item.string("old_text") ?: error("edits[$index].old_text is required")
                 val newText = item.string("new_text") ?: error("edits[$index].new_text is required")
                 require(oldText.isNotEmpty()) { "edits[$index].old_text must not be empty" }
@@ -451,7 +451,7 @@ private fun createDiffFileTool(
     },
     needsApproval = { needsApproval("diff_files") },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
         val a = params.absolutePath("a")
         val b = params.absolutePath("b")
@@ -464,8 +464,7 @@ private fun createDiffFileTool(
             )
         val isSame = diff.isEmpty()
         // 增量摘要：只给数字，不占上下文（正文仍走 diff 字段与落盘机制）
-        val added = diff.lineSequence().count { it.startsWith("+") && !it.startsWith("+++") }
-        val removed = diff.lineSequence().count { it.startsWith("-") && !it.startsWith("---") }
+        val (added, removed) = me.rerere.rikkahub.utils.diffLineCounts(diff)
         val hunks = diff.lineSequence().count { it.startsWith("@@") }
         listOf(
             UIMessagePart.Text(
@@ -507,7 +506,7 @@ private fun createShellTool(
     },
     needsApproval = { needsApproval("workspace_shell") },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
         val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, targetWorkspaceId, layout)
         val presetsPath = shellPresetsPath(targetLayout)
@@ -616,8 +615,8 @@ private fun createCreateFolderTool(
     },
     needsApproval = { needsApproval("workspace_create_folder") || it.pathOutsideWritableRoots(layout, "path") },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, it.jsonObject, workspaceId)
-        val path = it.jsonObject.absolutePath("path")
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val path = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val entry = workspaceRepository.createAbsoluteFolder(wsId, path)
         listOf(UIMessagePart.Text(entry.toJson().toString()))
@@ -643,8 +642,8 @@ private fun createReadFolderTool(
     },
     needsApproval = { needsApproval("workspace_read_folder") },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, it.jsonObject, workspaceId)
-        val path = it.jsonObject.absolutePath("path")
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val path = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val result = workspaceRepository.readFolderTree(wsId, path)
         listOf(UIMessagePart.Text(formatWorkspaceTree(path, result)))
@@ -693,7 +692,7 @@ private fun createRunBackgroundTool(
     },
     needsApproval = { needsApproval("workspace_run_background") },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
         val rawCommand = params.string("command") ?: error("command is required")
         val trimmedCmd = rawCommand.trimEnd()
@@ -757,8 +756,8 @@ private fun createBackgroundStatusTool(
     },
     needsApproval = { needsApproval("workspace_background_status") },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, it.jsonObject, workspaceId)
-        val taskId = it.jsonObject.string("id")
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val taskId = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).string("id")
         val statuses = if (taskId != null) {
             listOfNotNull(workspaceRepository.backgroundStatus(wsId, taskId))
         } else {
@@ -804,8 +803,8 @@ private fun createBackgroundKillTool(
     },
     needsApproval = { needsApproval("workspace_background_kill") },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, it.jsonObject, workspaceId)
-        val taskId = it.jsonObject.string("id") ?: error("id is required")
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val taskId = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).string("id") ?: error("id is required")
         val killed = workspaceRepository.killBackground(wsId, taskId)
         // 任务已从进程表移除：其注入值登记一并丢弃
         if (killed) BackgroundInjectedSecrets.remove(wsId, taskId)
@@ -853,10 +852,10 @@ private fun createListTool(
     },
     // 删除是破坏性动作：只有带 delete_orphans 时才要审批，纯列举仍免审批
     needsApproval = { params ->
-        (params.jsonObject["delete_orphans"] as? JsonArray)?.isNotEmpty() == true
+        (params.jsonObjectOrNull?.get("delete_orphans") as? JsonArray)?.isNotEmpty() == true
     },
     execute = { params ->
-        val json = params.jsonObject
+        val json = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val workspaces = workspaceRepository.getAll()
         val includeOrphans = (json["include_orphans"] as? JsonPrimitive)?.content?.toBoolean() == true
         val wanted =

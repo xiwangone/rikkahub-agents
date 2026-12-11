@@ -2,13 +2,13 @@ package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.utils.JsonInstantPretty
@@ -43,7 +43,7 @@ fun createConversationTools(
             )
         },
         execute = {
-            val limit = (it.jsonObject.optInt("limit") ?: 10).coerceIn(1, 30)
+            val limit = (it.jsonObjectOrNull?.optInt("limit") ?: 10).coerceIn(1, 30)
             val recent = conversationRepo.getRecentConversations(
                 assistantId = assistantId,
                 limit = limit,
@@ -86,9 +86,9 @@ fun createConversationTools(
             )
         },
         execute = {
-            val query = it.jsonObject.optString("query")
+            val query = it.jsonObjectOrNull?.optString("query")
                 ?: error("query is required")
-            val limit = (it.jsonObject.optInt("limit") ?: 15).coerceIn(1, 50)
+            val limit = (it.jsonObjectOrNull?.optInt("limit") ?: 15).coerceIn(1, 50)
             // 和 recent_chats 一样只查当前助手的对话，否则会搜到其他助手的私人聊天（官方 #2372）
             val results = conversationRepo
                 .searchMessages(query, MessageSearchSort.RELEVANCE, assistantId)

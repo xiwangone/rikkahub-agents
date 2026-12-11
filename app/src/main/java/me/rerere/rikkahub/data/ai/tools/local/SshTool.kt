@@ -24,11 +24,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -212,7 +212,7 @@ fun sshExecTool(context: Context, settingsStore: SettingsStore? = null): Tool = 
         )
     },
     execute = {
-        val p = it.jsonObject
+        val p = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val host = p.optString("host") ?: error("host is required")
         val user = p.optString("user") ?: error("user is required")
         // command / commands 二选一（可同给，commands 追加在 command 之后），合并成一次连接里的单条脚本

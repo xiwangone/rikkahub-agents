@@ -15,6 +15,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.service.ActionLogEntry
 import me.rerere.rikkahub.service.RikkaAccessibilityService
@@ -51,7 +52,7 @@ fun takeScreenshotTool(context: Context): Tool = Tool(
     },
     execute = { input ->
         blockedForegroundEnvelope()?.let { return@Tool listOf(UIMessagePart.Text(it.toString())) }
-        val displayId = input.jsonObject.optInt("display_id") ?: 0
+        val displayId = input.jsonObjectOrNull?.optInt("display_id") ?: 0
 
         val outcome = AccessibilityServiceHandle.withService { svc ->
             val cacheDir = File(context.cacheDir, SCREENSHOT_CACHE_DIR).apply { mkdirs() }

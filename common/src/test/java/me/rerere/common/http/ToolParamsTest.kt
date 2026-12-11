@@ -1,6 +1,7 @@
 package me.rerere.common.http
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -84,5 +85,27 @@ class ToolParamsTest {
         assertNull(args.optStringList("c"))
         assertEquals(emptyList<String>(), args.optStringList("d"))
         assertNull(args.optStringList("missing"))
+    }
+
+    @Test
+    fun `safe shape readers return the node only when the shape matches`() {
+        assertEquals("x", Json.parseToJsonElement("""{"a":"x"}""").jsonObjectOrNull?.optString("a"))
+        assertEquals(2, Json.parseToJsonElement("[1,2]").jsonArrayOrNull?.size)
+        assertEquals("x", Json.parseToJsonElement("\"x\"").jsonPrimitiveOrNull?.contentOrNull)
+    }
+
+    @Test
+    fun `safe shape readers return null for wrong shapes and json null`() {
+        for (json in listOf("[]", "\"x\"", "42", "true", "null")) {
+            assertNull("$json as object", Json.parseToJsonElement(json).jsonObjectOrNull)
+        }
+        for (json in listOf("{}", "\"x\"", "42", "null")) {
+            assertNull("$json as array", Json.parseToJsonElement(json).jsonArrayOrNull)
+        }
+        for (json in listOf("{}", "[]")) {
+            assertNull("$json as primitive", Json.parseToJsonElement(json).jsonPrimitiveOrNull)
+        }
+        // JsonNull is a primitive node, but its content reads as null, never "null".
+        assertNull(Json.parseToJsonElement("null").jsonPrimitiveOrNull?.contentOrNull)
     }
 }

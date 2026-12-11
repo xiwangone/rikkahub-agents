@@ -5,14 +5,15 @@ import android.content.Intent
 import androidx.biometric.BiometricManager
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import java.util.UUID
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 fun fingerprintTool(context: Context, buffer: BiometricResultBuffer): Tool = Tool(
@@ -41,7 +42,7 @@ fun fingerprintTool(context: Context, buffer: BiometricResultBuffer): Tool = Too
         )
     },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val title = params.optString("title")
             ?: error("title is required")
         val subtitle = params.optString("subtitle")

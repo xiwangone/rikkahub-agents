@@ -17,12 +17,12 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.phoneuse.PhoneController
 import me.rerere.rikkahub.phoneuse.PhoneElement
 import me.rerere.rikkahub.phoneuse.PhoneKey
@@ -63,7 +63,7 @@ private val ACTIONS = listOf(
 
 /** 悬浮窗和通知里显示当前在做哪个动作；参数还在流式输出时解析不出来，返回 null */
 fun phoneUseActionOf(input: String): String? = runCatching {
-    Json.parseToJsonElement(input).jsonObject.optString("action")
+    Json.parseToJsonElement(input).jsonObjectOrNull?.optString("action")
 }.getOrNull()
 
 /**
@@ -157,7 +157,7 @@ internal fun buildPhoneUseTool(
                 required = listOf("action"),
             )
         },
-        execute = { session.execute(it.jsonObject) },
+        execute = { session.execute((it.jsonObjectOrNull ?: JsonObject(emptyMap()))) },
     )
 }
 

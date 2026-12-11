@@ -6,13 +6,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.net.hostIsBlockedLiteral
 import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.search.extract.ExtractMode
 import me.rerere.search.extract.WebExtractor
@@ -177,7 +178,7 @@ fun webFetchTool(client: OkHttpClient): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val url = obj.optString("url")?.trim()
         if (url.isNullOrBlank()) {
             return@Tool fmTextPart(fmErrEnvelope("missing_url", "url is required"))

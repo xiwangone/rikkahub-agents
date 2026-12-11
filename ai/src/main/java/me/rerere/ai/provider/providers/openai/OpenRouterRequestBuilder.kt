@@ -2,13 +2,14 @@ package me.rerere.ai.provider.providers.openai
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -274,6 +275,10 @@ fun extractOpenRouterErrorMessage(responseCode: Int, bodyStr: String): String {
     return "Failed to generate image: $responseCode ${message ?: bodyStr}"
 }
 
+/** 字符串字段守卫：JsonNull/数字/布尔/非标量一律降级为 null，不读作其文本、不抛裸转型。 */
+private fun JsonElement?.stringOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
 /**
  * Parse `POST {baseUrl}/images`'s non-stream response: `data[].{b64_json, media_type}`.
  * SVG items (`image/svg+xml`, from Recraft `*-vector` models reached by an explicit model
@@ -281,13 +286,14 @@ fun extractOpenRouterErrorMessage(responseCode: Int, bodyStr: String): String {
  * if every item was SVG that's surfaced as an error instead of an empty gallery.
  */
 fun parseOpenRouterImagesResponse(bodyStr: String): List<ImageGenerationItem> {
-    val body = json.parseToJsonElement(bodyStr).jsonObject
-    val data = body["data"]?.jsonArray ?: error("No data in image response")
+    // 形状畸形降级到友好报错，不抛裸转型异常给用户看类名原文。
+    val body = runCatching { json.parseToJsonElement(bodyStr) }.getOrNull() as? JsonObject
+    val data = body?.get("data") as? JsonArray ?: error("No data in image response")
     var svgSkipped = 0
     val items = data.mapNotNull { element ->
-        val obj = element.jsonObject
-        val b64 = obj["b64_json"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-        val mediaType = obj["media_type"]?.jsonPrimitive?.contentOrNull ?: "image/png"
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val b64 = obj["b64_json"].stringOrNull() ?: return@mapNotNull null
+        val mediaType = obj["media_type"].stringOrNull() ?: "image/png"
         if (mediaType.equals("image/svg+xml", ignoreCase = true)) {
             svgSkipped++
             return@mapNotNull null
@@ -353,18 +359,26 @@ fun buildOpenRouterChatCompletionsImageBody(
 
 /** Parse `/chat/completions`'s `choices[0].message.images[].image_url.url` data URIs into items. */
 fun parseOpenRouterChatCompletionsImageResponse(bodyStr: String): List<ImageGenerationItem> {
-    val message = json.parseToJsonElement(bodyStr).jsonObject["choices"]?.jsonArray
-        ?.getOrNull(0)?.jsonObject?.get("message")?.jsonObject
+    val root = runCatching { json.parseToJsonElement(bodyStr) }.getOrNull() as? JsonObject
+    val message = (root?.get("choices") as? JsonArray)
+        ?.getOrNull(0)?.let { it as? JsonObject }?.get("message") as? JsonObject
         ?: error("No choices in image response")
-    val images = message["images"]?.jsonArray ?: JsonArray(emptyList())
+    val images = message["images"] as? JsonArray ?: JsonArray(emptyList())
     val items = images.mapNotNull { img ->
-        val url = img.jsonObject["image_url"]?.jsonObject?.get("url")
-            ?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val url = ((img as? JsonObject)?.get("image_url") as? JsonObject)?.get("url")
+            .stringOrNull() ?: return@mapNotNull null
         val parsed = parseImageDataUri(url) ?: return@mapNotNull null
         ImageGenerationItem(data = parsed.base64, mimeType = parsed.mime)
     }
     if (items.isEmpty()) {
-        val text = message["content"]?.jsonPrimitive?.contentOrNull
+        // content 可能是 content parts 数组：抽 text 分片拼接，友好文案才走得到。
+        val text = message["content"].stringOrNull()
+            ?: (message["content"] as? JsonArray)
+                ?.mapNotNull { part ->
+                    val obj = part as? JsonObject ?: return@mapNotNull null
+                    if (obj["type"].stringOrNull() == "text") obj["text"].stringOrNull() else null
+                }
+                ?.joinToString("")?.takeIf { it.isNotBlank() }
         error(
             "No image returned. The model may not support image output or returned text only." +
                 (text?.takeIf { it.isNotBlank() }?.let { " Model said: $it" } ?: "")

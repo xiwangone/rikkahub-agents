@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -81,10 +80,10 @@ fun readWindowTreeTool(
     execute = { input ->
         blockedForegroundEnvelope()?.let { return@Tool listOf(UIMessagePart.Text(it.toString())) }
         me.rerere.rikkahub.service.RikkaAccessibilityService.instance?.let { wakeScreenIfNeeded(it) }
-        val verbose = input.jsonObject.optBoolean("verbose") ?: false
-        val maxNodesRaw = input.jsonObject.optInt("max_nodes") ?: DEFAULT_MAX_NODES
+        val verbose = (input as? JsonObject)?.optBoolean("verbose") ?: false
+        val maxNodesRaw = (input as? JsonObject)?.optInt("max_nodes") ?: DEFAULT_MAX_NODES
         val maxNodes = maxNodesRaw.coerceIn(1, MAX_NODES_HARD_CEILING)
-        val pkgFilter = input.jsonObject.optString("package_name")
+        val pkgFilter = (input as? JsonObject)?.optString("package_name")
 
         val payload = AccessibilityServiceHandle.withService { svc ->
             val root = svc.rootInActiveWindow

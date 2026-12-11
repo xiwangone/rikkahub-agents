@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -62,8 +61,8 @@ fun clickAndReadTool(
         AgentTurnTracker.recordAutomationAction()
         RikkaAccessibilityService.instance?.let { wakeScreenIfNeeded(it) }
         val (by, value, pkgFilter) = parseSelector(input)
-        val nth = input.jsonObject.optInt("nth") ?: 0
-        val maxNodes = (input.jsonObject.optInt("max_nodes") ?: CLICK_AND_READ_DEFAULT_MAX_NODES)
+        val nth = (input as? JsonObject)?.optInt("nth") ?: 0
+        val maxNodes = ((input as? JsonObject)?.optInt("max_nodes") ?: CLICK_AND_READ_DEFAULT_MAX_NODES)
             .coerceIn(1, MAX_NODES_HARD_CEILING)
         if (by == null || by !in ALLOWED_BY || value == null) {
             return@Tool listOf(
@@ -298,8 +297,8 @@ fun waitForTool(
     execute = { input ->
         blockedForegroundEnvelope()?.let { return@Tool listOf(UIMessagePart.Text(it.toString())) }
         val (by, value, pkgFilter) = parseSelector(input)
-        val timeoutMs = input.jsonObject.optLong("timeout_ms") ?: WAIT_FOR_DEFAULT_TIMEOUT_MS
-        val intervalMs = input.jsonObject.optLong("interval_ms") ?: WAIT_FOR_DEFAULT_INTERVAL_MS
+        val timeoutMs = (input as? JsonObject)?.optLong("timeout_ms") ?: WAIT_FOR_DEFAULT_TIMEOUT_MS
+        val intervalMs = (input as? JsonObject)?.optLong("interval_ms") ?: WAIT_FOR_DEFAULT_INTERVAL_MS
         if (by == null || by !in ALLOWED_BY || value == null) {
             return@Tool listOf(
                 UIMessagePart.Text(

@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -61,7 +62,7 @@ fun browserOpenTool(context: Context, invocationContext: ToolInvocationContext? 
         )
     },
     execute = { input ->
-        val url = input.jsonObject.optString("url")?.takeIf { it.isNotBlank() }
+        val url = (input as? JsonObject)?.optString("url")?.takeIf { it.isNotBlank() }
         // Heuristic exfil-shape check: if the URL's QUERY (not path — CDN asset hashes
         // would false-positive) carries something that looks like an opaque blob, JWT,
         // API key, or credit-card-shaped digit run, attach a warning so the LLM treats
@@ -214,7 +215,7 @@ fun browserScreenshotTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val fullPage = input.jsonObject.optBoolean("full_page") == true
+        val fullPage = (input as? JsonObject)?.optBoolean("full_page") == true
         val parts = mutableListOf<UIMessagePart>()
         val out = withTimeoutOrNull(toolTimeoutMs) {
             BrowserControllerHandle.withController {
@@ -297,7 +298,7 @@ fun browserGetLinksTool(): Tool = Tool(
         })
     },
     execute = { input ->
-        val selector = (input.jsonObject.optString("selector")
+        val selector = ((input as? JsonObject)?.optString("selector")
             ?.takeIf { it.isNotBlank() }) ?: "body"
         val out = withTimeoutOrNull(toolTimeoutMs) {
             BrowserControllerHandle.withController {
@@ -417,8 +418,8 @@ fun browserWaitForTool(): Tool = Tool(
         }, required = listOf("selector"))
     },
     execute = { input ->
-        val selector = input.jsonObject.optString("selector")?.takeIf { it.isNotBlank() }
-        val rawState = input.jsonObject.optString("state")?.lowercase()
+        val selector = (input as? JsonObject)?.optString("selector")?.takeIf { it.isNotBlank() }
+        val rawState = (input as? JsonObject)?.optString("state")?.lowercase()
         val out = when {
             selector == null ->
                 missingArgEnvelope("selector", "selector is required and must be a non-empty CSS selector")
@@ -426,13 +427,13 @@ fun browserWaitForTool(): Tool = Tool(
                 missingArgEnvelope("state", "state must be one of [attached, detached, visible, hidden]")
             else -> {
                 val state = rawState ?: "attached"
-                val containsText = input.jsonObject.optString("contains_text")
+                val containsText = (input as? JsonObject)?.optString("contains_text")
                     ?.takeIf { it.isNotEmpty() }
                 // Cap the user-supplied timeout at our per-tool budget so the LLM can't ask for a
                 // longer wait and starve every other tool call. The withTimeoutOrNull below would
                 // catch this anyway, but capping here gives a clean envelope. The cap tracks the
                 // user-configured per-tool timeout (Settings → Browser).
-                val timeoutMs = (input.jsonObject.optInt("timeout_ms") ?: 10_000)
+                val timeoutMs = ((input as? JsonObject)?.optInt("timeout_ms") ?: 10_000)
                     .toLong()
                     .coerceIn(200L, toolTimeoutMs)
                 withTimeoutOrNull(toolTimeoutMs) {

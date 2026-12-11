@@ -6,8 +6,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -16,6 +14,8 @@ import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.shizuku.ShizukuManager
 
@@ -68,9 +68,9 @@ fun shizukuExecTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val single = input.jsonObject.optString("command")
+        val single = input.jsonObjectOrNull?.optString("command")
         val batch =
-            input.jsonObject["commands"]?.jsonArray
+            input.jsonObjectOrNull?.get("commands")?.jsonArrayOrNull
                 ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 ?.take(MAX_BATCH_COMMANDS)
                 ?: emptyList()
@@ -93,9 +93,9 @@ fun shizukuExecTool(context: Context): Tool = Tool(
         }
         val commands = combined
         val timeoutMs =
-            (input.jsonObject.optInt("timeout_ms") ?: DEFAULT_TIMEOUT_MS)
+            (input.jsonObjectOrNull?.optInt("timeout_ms") ?: DEFAULT_TIMEOUT_MS)
                 .coerceIn(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
-        val probeRoot = input.jsonObject.optBoolean("probe_root") ?: false
+        val probeRoot = input.jsonObjectOrNull?.optBoolean("probe_root") ?: false
 
         val results = buildJsonArray {
             commands.forEach { cmd ->

@@ -13,9 +13,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.telegram.telegramLongOrNull
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import me.rerere.rikkahub.data.telegram.AttachmentKind
@@ -201,7 +200,7 @@ internal suspend fun TelegramBotService.handleLlmTurn(
                         text = STREAM_PLACEHOLDER,
                         replyToMessageId = m.messageId,
                     )
-                res["message_id"]?.jsonPrimitive?.longOrNull
+                res["message_id"].telegramLongOrNull()
             }.onFailure { e ->
                 if (e is CancellationException) throw e
                 AppLog.e(TAG, "handleIncoming: placeholder send failed", e)

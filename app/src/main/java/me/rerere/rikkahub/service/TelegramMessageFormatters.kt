@@ -6,10 +6,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 
 /**
  * Pure presentation helpers shared by TelegramBotService when rendering assistant messages,
@@ -154,47 +153,47 @@ internal fun classifyToolOutput(executed: Boolean, raw: String): Pair<String, St
     // The output is conventionally a single JSON object string. Best-effort parse;
     // if it's not JSON we fall back to a length-capped preview.
     val obj = runCatching {
-        Json.parseToJsonElement(raw).jsonObject
+        Json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
     }.getOrNull()
     if (obj == null) {
         val preview = raw.take(80).replace("\n", " ").trim()
         return "✅" to preview
     }
     // Error envelope wins: error key OR success:false.
-    val errorVal = obj["error"]?.jsonPrimitive?.contentOrNull
+    val errorVal = obj["error"]?.jsonPrimitiveOrNull?.contentOrNull
     if (!errorVal.isNullOrBlank()) {
-        val reason = obj["reason"]?.jsonPrimitive?.contentOrNull
+        val reason = obj["reason"]?.jsonPrimitiveOrNull?.contentOrNull
         val tail = if (!reason.isNullOrBlank()) "$errorVal ($reason)" else errorVal
         return "❌" to tail.take(100)
     }
-    val successPrim = obj["success"]?.jsonPrimitive?.contentOrNull
+    val successPrim = obj["success"]?.jsonPrimitiveOrNull?.contentOrNull
     val explicitFalse = successPrim == "false"
     // Exit-code based: shell tools surface a numeric exit_code. Non-zero is a soft fail.
-    val exit = obj["exit_code"]?.jsonPrimitive?.intOrNull
+    val exit = obj["exit_code"]?.jsonPrimitiveOrNull?.intOrNull
     if (exit != null && exit != 0) {
-        val stderr = obj["stderr"]?.jsonPrimitive?.contentOrNull?.lineSequence()
+        val stderr = obj["stderr"]?.jsonPrimitiveOrNull?.contentOrNull?.lineSequence()
             ?.firstOrNull { it.isNotBlank() }
             ?.let { trimShellPrefix(it) }
             ?.take(80)
         return "⚠️" to ("exit $exit" + (if (!stderr.isNullOrBlank()) " · $stderr" else ""))
     }
     if (explicitFalse) {
-        val reason = obj["reason"]?.jsonPrimitive?.contentOrNull
+        val reason = obj["reason"]?.jsonPrimitiveOrNull?.contentOrNull
         return "❌" to ("failed" + (if (!reason.isNullOrBlank()) " ($reason)" else ""))
     }
     // Success path: surface the most informative scalar we can find without dumping JSON.
-    val count = obj["count"]?.jsonPrimitive?.intOrNull
-        ?: obj["total_in_buffer"]?.jsonPrimitive?.intOrNull
+    val count = obj["count"]?.jsonPrimitiveOrNull?.intOrNull
+        ?: obj["total_in_buffer"]?.jsonPrimitiveOrNull?.intOrNull
         ?: (obj["jobs"] as? JsonArray)?.size
         ?: (obj["notifications"] as? JsonArray)?.size
         ?: (obj["matches"] as? JsonArray)?.size
         ?: (obj["apps"] as? JsonArray)?.size
         ?: (obj["nodes"] as? JsonArray)?.size
-    val stdoutSnippet = obj["stdout"]?.jsonPrimitive?.contentOrNull
+    val stdoutSnippet = obj["stdout"]?.jsonPrimitiveOrNull?.contentOrNull
         ?.lineSequence()?.firstOrNull { it.isNotBlank() }
         ?.let { trimShellPrefix(it) }
         ?.take(80)
-    val filePath = obj["file_path"]?.jsonPrimitive?.contentOrNull
+    val filePath = obj["file_path"]?.jsonPrimitiveOrNull?.contentOrNull
     val hint = when {
         count != null -> if (count == 1) "1 result" else "$count results"
         !stdoutSnippet.isNullOrBlank() -> stdoutSnippet

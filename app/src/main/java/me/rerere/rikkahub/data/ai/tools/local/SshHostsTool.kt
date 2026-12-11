@@ -10,20 +10,20 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.workspace.ssh.SshFallbackAddress
 import me.rerere.rikkahub.data.repository.SshHostRepository
+import me.rerere.rikkahub.data.repository.parseFallbackNameList
 import me.rerere.rikkahub.data.repository.UndecryptableCredentialException
 import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.rikkahub.data.vault.CredentialPurpose
@@ -402,7 +402,7 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val sshOptions = p.optString("ssh_options")
         // 主机密钥信任键不接受按主机覆盖（模型可写 ssh_options）→ 显式拒绝，不静默丢弃。
         // 连接期仍会过滤一次作为历史数据兜底（SshNetworkSession），但那条路径只记日志、模型看不到，
@@ -515,7 +515,7 @@ fun deleteSshHostTool(repo: SshHostRepository): Tool = Tool(
         )
     },
     execute = { input ->
-        val name = input.jsonObject.optString("name")?.takeIf { it.isNotBlank() }
+        val name = input.jsonObjectOrNull?.optString("name")?.takeIf { it.isNotBlank() }
         if (name == null) {
             return@Tool listOf(UIMessagePart.Text(
                 ToolErrors.envelopeFor(
@@ -578,7 +578,7 @@ fun forgetSshHostKeyTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val host = input.jsonObject.optString("host")
+        val host = input.jsonObjectOrNull?.optString("host")
             ?: error("host is required")
             val removed =
             try {
@@ -674,7 +674,7 @@ fun sshExecSavedTool(
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val name = p.optString("name") ?: error("name is required")
         val command = p.optString("command")
         val presetKey = p.optString("preset")
@@ -750,10 +750,9 @@ fun sshExecSavedTool(
         // 尝试（认证失败/主机密钥变化不换 host——换了也没用）。全部失败报聚合错误。
         val candidates = buildList {
             add(h)
-            val fb = h.fallbackHostsJson?.let { raw ->
-                try { kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonArray.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } }
-                catch (_: Throwable) { emptyList() }
-            }.orEmpty()
+            // 损坏的 JSON 解析为 null、按无备用 host 处理（与仓储层同一口径）；
+            // 只吞 Exception，Error 类问题不静默降级成「没有备用通道」。
+            val fb = parseFallbackNameList(h.fallbackHostsJson).orEmpty()
             fb.forEach { fname ->
                 if (fname != name) repo.getByName(fname)?.let { add(it) }
             }
@@ -878,7 +877,7 @@ fun sshPresetsTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val hostFilter = input.jsonObject.optString("host")
+        val hostFilter = input.jsonObjectOrNull?.optString("host")
         val out = buildJsonObject {
             put("platform_templates", SshPresets.byHost.keys.sorted().toString())
             if (hostFilter != null) {
@@ -926,7 +925,7 @@ fun vaultDeployKeyTool(
     },
     needsApproval = { true },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val fail: (String) -> List<UIMessagePart> = { msg ->
             listOf(
                 UIMessagePart.Text(

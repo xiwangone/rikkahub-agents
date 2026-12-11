@@ -8,13 +8,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 private fun phoneTypeName(type: Int): String = when (type) {
@@ -114,7 +114,7 @@ fun searchContactsTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val query = params.optString("query")
             ?: error("query is required")
         val limit = (params.optInt("limit") ?: 20).coerceIn(1, 100)
@@ -145,7 +145,7 @@ fun listContactsTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val params = input.jsonObject
+        val params = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val limit = (params.optInt("limit") ?: 50).coerceIn(1, 500)
         val payload = contactsErrorOrRun(context) {
             val uri = ContactsContract.Contacts.CONTENT_URI.buildUpon()

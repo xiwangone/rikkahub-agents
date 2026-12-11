@@ -53,8 +53,8 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
         val chunks = buildList {
             parsePayloads(event.data).forEach { payload ->
                 payload["error"]?.let { throw it.parseErrorDetail() }
-                responseId = payload["id"]?.jsonPrimitive?.contentOrNull ?: responseId
-                responseModel = payload["model"]?.jsonPrimitive?.contentOrNull ?: responseModel
+                responseId = payload["id"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content ?: responseId
+                responseModel = payload["model"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content ?: responseModel
 
                 payload["choices"]?.jsonArrayOrNull?.firstOrNull()?.jsonObjectOrNull?.let { choice ->
                     (choice["delta"]?.jsonObjectOrNull ?: choice["message"]?.jsonObjectOrNull)?.let { message ->
@@ -83,8 +83,8 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
                         message["tool_calls"]?.jsonArrayOrNull?.forEachIndexed { fallbackIndex, element ->
                             val toolCall = element.jsonObjectOrNull ?: return@forEachIndexed
-                            val index = toolCall["index"]?.jsonPrimitive?.intOrNull ?: fallbackIndex
-                            val toolId = toolCall["id"]?.jsonPrimitive?.contentOrNull
+                            val index = toolCall["index"]?.jsonPrimitiveOrNull?.intOrNull ?: fallbackIndex
+                            val toolId = toolCall["id"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content
                                 ?.also { toolIdsByIndex[index] = it }
                                 ?: toolIdsByIndex.getOrPut(index) {
                                     "${responseId ?: "response"}:tool-$index"
@@ -95,8 +95,8 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                                     role = MessageRole.ASSISTANT,
                                     parts = listOf(UIMessagePart.Tool(
                                         toolCallId = toolId,
-                                        toolName = function?.get("name")?.jsonPrimitive?.contentOrNull ?: "",
-                                        input = function?.get("arguments")?.jsonPrimitive?.contentOrNull ?: "",
+                                        toolName = function?.get("name")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content ?: "",
+                                        input = function?.get("arguments")?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content ?: "",
                                         output = emptyList(),
                                         metadata = googleThoughtMetadata(toolCall),
                                     )),
@@ -105,7 +105,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                             ))
                         }
                     }
-                    choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
+                    choice["finish_reason"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content?.let { finishReason = it }
                 }
                 parseUsage(payload["usage"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
             }

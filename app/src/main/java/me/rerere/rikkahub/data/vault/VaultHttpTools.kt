@@ -10,10 +10,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.SafeRequestLoggingInterceptor
+import me.rerere.common.http.jsonObjectOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -187,7 +189,7 @@ fun vaultHttpExecTool(
         )
     },
     needsApproval = { true },
-    execute = { params -> runVaultHttpExec(context, repository, params.jsonObject) },
+    execute = { params -> runVaultHttpExec(context, repository, (params.jsonObjectOrNull ?: JsonObject(emptyMap()))) },
 )
 
 private const val MAX_RESPONSE_BODY = 8192

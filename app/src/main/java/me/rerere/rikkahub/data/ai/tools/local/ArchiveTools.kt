@@ -7,9 +7,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -24,6 +23,8 @@ import java.util.zip.ZipOutputStream
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 
 private fun arcErr(code: String, vararg extra: Pair<String, String>) =
     listOf(
@@ -172,10 +173,10 @@ fun zipFilesTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         // `~`-expand every path arg up-front so the guard and the collectors see the same
         // concrete path the streams will open.
-        val sources = obj["sources"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        val sources = obj["sources"]?.jsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.map { AgentWorkspace.expand(it) }
             ?: emptyList()
         if (sources.isEmpty()) return@Tool arcErr("sources is required")
@@ -361,7 +362,7 @@ fun unzipFileTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val source = (obj.optString("source")
             ?: return@Tool arcErr("source is required")).let { AgentWorkspace.expand(it) }
         val destDir = (obj.optString("destination_dir")
@@ -539,7 +540,7 @@ fun listZipContentsTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val source = input.jsonObject.optString("source")
+        val source = input.jsonObjectOrNull?.optString("source")
             ?: return@Tool arcErr("source is required")
         return@Tool try {
             if (!isContent(source)) {

@@ -7,13 +7,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
 fun vibrateTool(context: Context): Tool = Tool(
@@ -38,10 +39,10 @@ fun vibrateTool(context: Context): Tool = Tool(
         )
     },
     execute = {
-        val params = it.jsonObject
+        val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val durationParam = params.optInt("duration_ms")
         val patternParam: JsonArray? = (params["pattern"] as? JsonArray)
-            ?: params["pattern"]?.let { el -> runCatching { el.jsonArray }.getOrNull() }
+            ?: params["pattern"]?.jsonArrayOrNull
 
         if (durationParam != null && patternParam != null) {
             return@Tool listOf(

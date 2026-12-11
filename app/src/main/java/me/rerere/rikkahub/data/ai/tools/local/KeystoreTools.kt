@@ -10,9 +10,8 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -28,6 +27,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 
 /**
  * `keystore_*` — seven LLM-callable tools over the Android Keystore. RSA-2048 keys cover
@@ -129,11 +130,11 @@ fun keystoreGenerateKeyTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val alias = obj.optString("alias")
         validateKeystoreAlias(alias)?.let { return@Tool ksErr(it) }
         val type = obj.optString("type")
-        val purposes = obj["purposes"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        val purposes = obj["purposes"]?.jsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?: emptyList()
         if (purposes.isEmpty()) return@Tool ksErr("purposes is required")
         validateKeystoreType(type, purposes)?.let { return@Tool ksErr(it) }
@@ -224,7 +225,7 @@ fun keystoreSignTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val alias = obj.optString("alias")
         validateKeystoreAlias(alias)?.let { return@Tool ksErr(it) }
         val dataB64 = obj.optString("data_b64")
@@ -274,7 +275,7 @@ fun keystoreVerifyTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val alias = obj.optString("alias")
         validateKeystoreAlias(alias)?.let { return@Tool ksErr(it) }
         val dataB64 = obj.optString("data_b64")
@@ -323,7 +324,7 @@ fun keystoreEncryptTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val alias = obj.optString("alias")
         validateKeystoreAlias(alias)?.let { return@Tool ksErr(it) }
         val plaintextB64 = obj.optString("plaintext_b64")
@@ -373,7 +374,7 @@ fun keystoreDecryptTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val obj = input.jsonObject
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val alias = obj.optString("alias")
         validateKeystoreAlias(alias)?.let { return@Tool ksErr(it) }
         val ciphertextB64 = obj.optString("ciphertext_b64")
@@ -420,7 +421,7 @@ fun keystoreDeleteKeyTool(): Tool = Tool(
         )
     },
     execute = { input ->
-        val alias = input.jsonObject.optString("alias")
+        val alias = input.jsonObjectOrNull?.optString("alias")
         validateKeystoreAlias(alias)?.let { return@Tool ksErr(it) }
         return@Tool try {
             val ks = loadKeyStore()

@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -18,9 +19,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.common.http.await
@@ -62,16 +60,18 @@ class GeminiAccountRepository internal constructor(
      * every concurrent generate request behind a sign-in.
      */
     suspend fun saveLogin(tokenJson: String): GeminiAccount {
-        val token = json.parseToJsonElement(tokenJson).jsonObject
-        val accessToken = token["access_token"]?.jsonPrimitive?.contentOrNull
-            ?: error("Missing access token")
-        val refreshToken = token["refresh_token"]?.jsonPrimitive?.contentOrNull
+        val token = parseGeminiTokenResponse(
+            body = tokenJson,
+            json = json,
+            accessTokenError = "Missing access token",
+            refreshTokenError = "Missing refresh token. Sign in again and grant offline access.",
+        )
+        val accessToken = token.accessToken
+        val refreshToken = token.refreshToken
             ?: error("Missing refresh token. Sign in again and grant offline access.")
         val identity = fetchIdentity(accessToken)
         val projectId = discoverProject(accessToken)
-        val expiresAt = System.currentTimeMillis() + (
-            token["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
-            ) * 1000
+        val expiresAt = System.currentTimeMillis() + token.expiresInSeconds * 1000
 
         return mutex.withLock {
             val id = identity.email.ifBlank { projectId }
@@ -173,15 +173,16 @@ class GeminiAccountRepository internal constructor(
             }
             error("Token refresh failed: ${response.code}")
         }
-        val token = json.parseToJsonElement(responseBody).jsonObject
+        val token = parseGeminiTokenResponse(
+            body = responseBody,
+            json = json,
+            accessTokenError = "Missing refreshed access token",
+            refreshTokenError = null,
+        )
         val updated = account.copy(
-            accessToken = token["access_token"]?.jsonPrimitive?.contentOrNull
-                ?: error("Missing refreshed access token"),
-            refreshToken = token["refresh_token"]?.jsonPrimitive?.contentOrNull
-                ?: account.refreshToken,
-            expiresAt = System.currentTimeMillis() + (
-                token["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
-                ) * 1000,
+            accessToken = token.accessToken,
+            refreshToken = token.refreshToken ?: account.refreshToken,
+            expiresAt = System.currentTimeMillis() + token.expiresInSeconds * 1000,
             tokenStatus = GeminiTokenStatus.AVAILABLE,
         )
         replaceAccount(account.id) { updated }
@@ -206,7 +207,11 @@ class GeminiAccountRepository internal constructor(
             }
             error("Failed to fetch Gemini usage: ${outcome.code} ${outcome.body}")
         }
-        val snapshot = parseGeminiQuotaUsage(json.parseToJsonElement(outcome.body).jsonObject)
+        // A malformed top level reads as no quota, so the previous snapshot is kept and the
+        // log line below says why instead of a bare cast escaping.
+        val snapshot = runCatching { json.parseToJsonElement(outcome.body) as? JsonObject }
+            .getOrNull()
+            ?.let { parseGeminiQuotaUsage(it) }
         if (snapshot == null) {
             // Keeping the previous snapshot beats blanking the card, but the user is then looking
             // at a stale reading, so say why rather than failing silently.
@@ -235,13 +240,9 @@ class GeminiAccountRepository internal constructor(
                 response.close()
                 return@withContext GeminiIdentity()
             }
-            val body = runCatching {
-                json.parseToJsonElement(response.body.string()).jsonObject
-            }.getOrNull() ?: return@withContext GeminiIdentity()
-            GeminiIdentity(
-                email = body["email"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                name = body["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            )
+            val body = runCatching { response.body.string() }.getOrNull()
+                ?: return@withContext GeminiIdentity()
+            parseGeminiIdentity(body, json)
         }
 
     /**
@@ -269,12 +270,13 @@ class GeminiAccountRepository internal constructor(
         if (!loadResponse.isSuccessful) {
             error("loadCodeAssist failed: ${loadResponse.code} $loadBody")
         }
-        val load = json.parseToJsonElement(loadBody).jsonObject
+        val load = runCatching { json.parseToJsonElement(loadBody) }.getOrNull() as? JsonObject
+            ?: error("loadCodeAssist returned a malformed response")
 
         readProjectId(load["cloudaicompanionProject"])
             ?.let { return@withContext it }
 
-        val tierId = selectGeminiTier(load)?.get("id")?.jsonPrimitive?.contentOrNull ?: TIER_LEGACY
+        val tierId = selectGeminiTier(load)?.get("id").geminiStringOrNull()?.takeIf { it.isNotBlank() } ?: TIER_LEGACY
 
         // onboardUser returns a long-running operation that is usually already finished. When it
         // is not, Antigravity re-sends the same request rather than polling the operation by name,
@@ -300,13 +302,14 @@ class GeminiAccountRepository internal constructor(
             if (!response.isSuccessful) {
                 error("onboardUser failed: ${response.code} $body")
             }
-            val parsed = json.parseToJsonElement(body).jsonObject
+            val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonObject
+                ?: error("onboardUser returned a malformed response")
             operation = parsed
-            if (parsed["done"]?.jsonPrimitive?.booleanOrNull == true) break
+            if (parsed["done"].geminiBooleanOrNull() == true) break
         }
 
         val finished = operation ?: error("onboardUser returned nothing")
-        readProjectId(finished["response"]?.jsonObject?.get("cloudaicompanionProject"))
+        readProjectId((finished["response"] as? JsonObject)?.get("cloudaicompanionProject"))
             ?: error("onboardUser finished without returning a project: $finished")
     }
 
@@ -343,10 +346,74 @@ class GeminiAccountRepository internal constructor(
     }
 }
 
-private data class GeminiIdentity(
+internal data class GeminiIdentity(
     val email: String = "",
     val name: String = "",
 )
+
+/**
+ * Reads a field that must be a JSON string. Numbers and booleans are not read as their text
+ * form, and objects, arrays, and null degrade to absent so callers reach their existing
+ * fallback instead of a bare cast throwing first.
+ */
+internal fun JsonElement?.geminiStringOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+/** Reads a field that must be a JSON boolean; a quoted "true" degrades to absent. */
+internal fun JsonElement?.geminiBooleanOrNull(): Boolean? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+
+/** Reads a field that must be a JSON number; a quoted number degrades to absent. */
+internal fun JsonElement?.geminiIntOrNull(): Int? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
+internal data class GeminiTokenSet(
+    val accessToken: String,
+    val refreshToken: String?,
+    val expiresInSeconds: Long,
+)
+
+private const val DEFAULT_EXPIRES_IN_SECONDS = 3600L
+private const val MAX_EXPIRES_IN_SECONDS = 365L * 24 * 60 * 60
+
+/**
+ * Parses an OAuth token response. A malformed top level, or a required token that is absent,
+ * blank, or not a JSON string, fails with an explicit message; an optional refresh token in
+ * the same shape degrades to absent so the caller keeps the stored one. `expires_in` accepts
+ * the numeric form and a numeric string, and anything else, non-positive, or implausibly
+ * large falls back or clamps instead of producing a past or overflowing expiry.
+ */
+internal fun parseGeminiTokenResponse(
+    body: String,
+    json: Json,
+    accessTokenError: String,
+    refreshTokenError: String?,
+): GeminiTokenSet {
+    val token = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        ?: error("Token response was malformed")
+    val accessToken = token["access_token"].geminiStringOrNull()?.takeIf { it.isNotBlank() }
+        ?: error(accessTokenError)
+    val refreshToken = token["refresh_token"].geminiStringOrNull()?.takeIf { it.isNotBlank() }
+        ?: refreshTokenError?.let { error(it) }
+    val expiresIn = token["expires_in"]?.jsonPrimitiveOrNull?.contentOrNull?.toLongOrNull()
+        ?.takeIf { it > 0 }
+        ?.coerceAtMost(MAX_EXPIRES_IN_SECONDS)
+        ?: DEFAULT_EXPIRES_IN_SECONDS
+    return GeminiTokenSet(accessToken, refreshToken, expiresIn)
+}
+
+/**
+ * Parses a userinfo response. Identity is informational next to the tokens, so a malformed
+ * top level or a non-string field degrades to an empty identity rather than failing sign-in.
+ */
+internal fun parseGeminiIdentity(body: String, json: Json): GeminiIdentity {
+    val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        ?: return GeminiIdentity()
+    return GeminiIdentity(
+        email = root["email"].geminiStringOrNull().orEmpty(),
+        name = root["name"].geminiStringOrNull().orEmpty(),
+    )
+}
 
 /**
  * The Cloud Code Assist backend gates model routing and quota on the client it believes it is
@@ -409,7 +476,7 @@ internal fun isGeminiRefreshAuthenticationFailure(
     if (statusCode == 401) return true
     if (statusCode != 400) return false
     val errorCode = runCatching {
-        json.parseToJsonElement(responseBody).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+        (json.parseToJsonElement(responseBody) as? JsonObject)?.get("error").geminiStringOrNull()
     }.getOrNull()
     return errorCode == "invalid_grant" || errorCode == "invalid_token"
 }
@@ -423,10 +490,12 @@ internal fun isGeminiRefreshAuthenticationFailure(
  * fallback Antigravity uses.
  */
 internal fun selectGeminiTier(load: JsonObject): JsonObject? =
-    load["currentTier"]?.jsonObject
-        ?: load["allowedTiers"]?.jsonArray
-            ?.map { it.jsonObject }
-            ?.firstOrNull { it["isDefault"]?.jsonPrimitive?.booleanOrNull == true }
+    // 形状畸形（currentTier 非对象、allowedTiers 非数组或含非对象元素）按读不到
+    // 降级，调用方回落 legacy 档位，不在降级前先抛裸转型异常。
+    (load["currentTier"] as? JsonObject)
+        ?: (load["allowedTiers"] as? JsonArray)
+            ?.filterIsInstance<JsonObject>()
+            ?.firstOrNull { it["isDefault"].geminiBooleanOrNull() == true }
 
 private const val WINDOW_DAILY = "daily"
 private const val WINDOW_WEEKLY = "weekly"
@@ -461,7 +530,7 @@ internal fun parseGeminiQuotaUsage(
         for ((field, declaredWindow) in QUOTA_FIELDS) {
             for (info in quotaInfosIn(model[field])) {
                 val fraction = info["remainingFraction"]?.jsonPrimitiveOrNull?.doubleOrNull ?: continue
-                val resetsAt = parseQuotaResetTime(info["resetTime"]?.jsonPrimitiveOrNull?.contentOrNull)
+                val resetsAt = parseQuotaResetTime(info["resetTime"].geminiStringOrNull())
                 val window = GeminiUsageWindow(fraction.coerceIn(0.0, 1.0), resetsAt)
                 val id = declaredWindow ?: classifyQuotaWindow(info, resetsAt, nowMillis)
                 if (id == WINDOW_WEEKLY) {
@@ -476,10 +545,10 @@ internal fun parseGeminiQuotaUsage(
     return GeminiUsageSnapshot(daily = daily, weekly = weekly, updatedAt = nowMillis)
 }
 
-private fun quotaInfosIn(element: kotlinx.serialization.json.JsonElement?): List<JsonObject> =
+private fun quotaInfosIn(element: JsonElement?): List<JsonObject> =
     when (element) {
         is JsonObject -> listOf(element)
-        is kotlinx.serialization.json.JsonArray -> element.filterIsInstance<JsonObject>()
+        is JsonArray -> element.filterIsInstance<JsonObject>()
         else -> emptyList()
     }
 
@@ -496,8 +565,8 @@ private fun classifyQuotaWindow(
     nowMillis: Long,
 ): String {
     val source = listOfNotNull(
-        info["windowId"]?.jsonPrimitiveOrNull?.contentOrNull,
-        info["windowLabel"]?.jsonPrimitiveOrNull?.contentOrNull,
+        info["windowId"].geminiStringOrNull(),
+        info["windowLabel"].geminiStringOrNull(),
     ).joinToString(" ").lowercase()
     if (source.contains("week") || source.contains("7d")) return WINDOW_WEEKLY
     if (source.contains("day") || source.contains("24h")) return WINDOW_DAILY
@@ -517,9 +586,9 @@ private fun parseQuotaResetTime(raw: String?): Long? {
  * Read a `cloudaicompanionProject` value, which comes back either as a bare string or as an
  * object carrying an `id` depending on the tier, so accept both rather than assuming one shape.
  */
-internal fun readProjectId(element: kotlinx.serialization.json.JsonElement?): String? =
-    ((element as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull
-        ?: (element as? JsonPrimitive)?.contentOrNull)
+internal fun readProjectId(element: JsonElement?): String? =
+    ((element as? JsonObject)?.get("id").geminiStringOrNull()
+        ?: element.geminiStringOrNull())
         ?.takeIf { it.isNotBlank() }
 
 internal fun selectGeminiAccountIndex(
@@ -586,28 +655,28 @@ internal data class GeminiErrorClassification(
  */
 internal fun classifyGeminiError(statusCode: Int?, body: String?, json: Json): GeminiErrorClassification {
     val error = runCatching {
-        body?.let { json.parseToJsonElement(it).jsonObject["error"]?.jsonObject }
+        body?.let { (json.parseToJsonElement(it) as? JsonObject)?.get("error") as? JsonObject }
     }.getOrNull()
-    val effectiveStatus = statusCode ?: (error?.get("code") as? JsonPrimitive)?.intOrNull
+    val effectiveStatus = statusCode ?: error?.get("code").geminiIntOrNull()
     val transientStatus = effectiveStatus == 408 || effectiveStatus == 429 ||
         (effectiveStatus != null && effectiveStatus >= 500)
-    val rpcStatus = (error?.get("status") as? JsonPrimitive)?.contentOrNull
+    val rpcStatus = error?.get("status").geminiStringOrNull()
     val details = (error?.get("details") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
     var reason = if (rpcStatus?.uppercase() == "RESOURCE_EXHAUSTED") {
-        (details.firstOrNull { (it["@type"] as? JsonPrimitive)?.contentOrNull == GOOGLE_RPC_ERROR_INFO_TYPE }
-            ?.get("reason") as? JsonPrimitive)?.contentOrNull
+        details.firstOrNull { it["@type"].geminiStringOrNull() == GOOGLE_RPC_ERROR_INFO_TYPE }
+            ?.get("reason").geminiStringOrNull()
     } else {
         null
     }
-    val message = (error?.get("message") as? JsonPrimitive)?.contentOrNull
+    val message = error?.get("message").geminiStringOrNull()
     if (reason == "RATE_LIMIT_EXCEEDED" && message != null &&
         ANTIGRAVITY_MODEL_QUOTA_PATTERN.containsMatchIn(message)
     ) {
         reason = "QUOTA_EXHAUSTED"
     }
-    val retryDelayMs = (details
-        .firstOrNull { (it["@type"] as? JsonPrimitive)?.contentOrNull == GOOGLE_RPC_RETRY_INFO_TYPE }
-        ?.get("retryDelay") as? JsonPrimitive)?.contentOrNull
+    val retryDelayMs = details
+        .firstOrNull { it["@type"].geminiStringOrNull() == GOOGLE_RPC_RETRY_INFO_TYPE }
+        ?.get("retryDelay").geminiStringOrNull()
         ?.let(::parseGeminiRetryDelayMs)
     val quotaExhausted = reason == "QUOTA_EXHAUSTED" ||
         (reason == "RATE_LIMIT_EXCEEDED" && retryDelayMs != null && retryDelayMs >= GEMINI_RETRY_DELAY_CAP_MS)

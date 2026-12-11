@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.skills.js
 
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import android.content.Context
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -21,7 +22,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -261,7 +261,7 @@ class JsSkillRunner(private val context: Context) {
     }
 
     private fun parseResultJson(json: String): ParsedResult {
-        val obj = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull()
+        val obj = runCatching { Json.parseToJsonElement(json).jsonObjectOrNull }.getOrNull()
             ?: return ParsedResult(error = "JS skill returned non-JSON: $json")
         val errorRaw = obj.optString("error")
         val text = obj.optString("result")

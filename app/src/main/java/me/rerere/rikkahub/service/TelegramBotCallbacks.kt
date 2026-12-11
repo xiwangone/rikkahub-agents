@@ -8,39 +8,41 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.telegram.TelegramCallbackQuery
 import me.rerere.rikkahub.data.telegram.TelegramHtmlRenderer
+import me.rerere.rikkahub.data.telegram.telegramLongOrNull
+import me.rerere.rikkahub.data.telegram.telegramStringOrNull
 import me.rerere.rikkahub.service.TelegramBotService.Companion.DOCTOR_FIX_CB_PREFIX
 import me.rerere.rikkahub.service.TelegramBotService.Companion.PARSE_MODE_HTML
 import kotlin.uuid.Uuid
 
 
-internal fun TelegramBotService.parseClarifyQuestions(input: String): List<TelegramBotService.ClarifyQuestion> {
+internal fun TelegramBotService.parseClarifyQuestions(input: String): List<TelegramBotService.ClarifyQuestion> =
+        parseClarifyQuestionsJson(input)
+
+/**
+ * ask_user 入参解析：顶层/questions/options 形状畸形或字段类型错位一律降级为
+ * 跳过该条/空列表（上层据此拒绝并要求纯文本提问），不抛裸转型异常。
+ */
+internal fun parseClarifyQuestionsJson(input: String): List<TelegramBotService.ClarifyQuestion> {
         val obj =
             runCatching {
                 kotlinx.serialization.json.Json
                     .parseToJsonElement(input.ifBlank { "{}" })
-                    .jsonObject
-            }.getOrNull() ?: return emptyList()
-        val arr = obj["questions"]?.jsonArray ?: return emptyList()
+            }.getOrNull() as? kotlinx.serialization.json.JsonObject ?: return emptyList()
+        val arr = obj["questions"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
         return arr.mapIndexedNotNull { i, el ->
             val q = (el as? kotlinx.serialization.json.JsonObject) ?: return@mapIndexedNotNull null
             val text =
-                q["question"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                q["question"].telegramStringOrNull()?.takeIf { it.isNotBlank() }
                     ?: return@mapIndexedNotNull null
-            val id = q["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "q$i"
+            val id = q["id"].telegramStringOrNull()?.takeIf { it.isNotBlank() } ?: "q$i"
             val options =
-                q["options"]
-                    ?.jsonArray
-                    ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { o -> o.isNotBlank() } }
+                (q["options"] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { it.telegramStringOrNull()?.takeIf { o -> o.isNotBlank() } }
                     ?: emptyList()
             TelegramBotService.ClarifyQuestion(id, text, options)
         }
@@ -107,7 +109,7 @@ internal suspend fun TelegramBotService.sendClarifyQuestion(entry: TelegramBotSe
                     .onFailure { if (it is CancellationException) throw it }
                     .getOrNull()
             }
-        entry.questionMessageId = res?.get("message_id")?.jsonPrimitive?.longOrNull
+        entry.questionMessageId = res?.get("message_id").telegramLongOrNull()
     }
 
 internal suspend fun TelegramBotService.handleClarifyCallback(cq: TelegramCallbackQuery) {
@@ -285,9 +287,8 @@ internal suspend fun TelegramBotService.sendApprovalPrompt(
                         runCatching {
                             kotlinx.serialization.json.Json
                                 .parseToJsonElement(tool.input.ifBlank { "{}" })
-                                .jsonObject
-                        }.getOrNull()
-                    val mode = jobInput?.get("mode")?.jsonPrimitive?.contentOrNull
+                        }.getOrNull() as? kotlinx.serialization.json.JsonObject
+                    val mode = jobInput?.get("mode").telegramStringOrNull()
                         ?: when (tool.toolName) {
                             "schedule_job_direct" -> "direct"
                             "schedule_job_llm" -> "llm"
@@ -305,7 +306,7 @@ internal suspend fun TelegramBotService.sendApprovalPrompt(
                                 append("\n\n<b>Actions:</b>")
                                 actions.forEachIndexed { i, el ->
                                     val obj = el as? JsonObject
-                                    val toolName = obj?.get("tool")?.jsonPrimitive?.contentOrNull ?: "?"
+                                    val toolName = obj?.get("tool").telegramStringOrNull() ?: "?"
                                     val args = obj?.get("args")?.toString().orEmpty()
                                     val truncatedArgs = if (args.length > 120) args.take(120) + "…" else args
                                     append("\n  ${i + 1}. <code>")
@@ -317,7 +318,7 @@ internal suspend fun TelegramBotService.sendApprovalPrompt(
                         }
 
                         "llm" -> {
-                            val prompt = jobInput?.get("prompt")?.jsonPrimitive?.contentOrNull ?: ""
+                            val prompt = jobInput?.get("prompt").telegramStringOrNull() ?: ""
                             if (prompt.isNotEmpty()) {
                                 val truncatedPrompt = if (prompt.length > 200) prompt.take(200) + "…" else prompt
                                 append("\n\n<b>Prompt:</b> ")
@@ -339,7 +340,7 @@ internal suspend fun TelegramBotService.sendApprovalPrompt(
                 if (e is CancellationException) throw e
                 AppLog.w(TelegramBotService.TAG, "approval prompt send failed", e)
             }.getOrNull()
-        val msgId = res?.get("message_id")?.jsonPrimitive?.longOrNull
+        val msgId = res?.get("message_id").telegramLongOrNull()
         if (msgId != null) {
             TelegramBotRegistries.ApprovalPromptRegistry.register(tool.toolCallId, chatId, msgId)
         }

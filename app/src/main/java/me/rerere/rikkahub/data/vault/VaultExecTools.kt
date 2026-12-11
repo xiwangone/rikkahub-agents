@@ -8,18 +8,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.jsonArray
 import me.rerere.rikkahub.data.log.AppLog
 import org.koin.java.KoinJavaComponent.getKoin
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.local.RemotePlatform
 import me.rerere.rikkahub.data.ai.tools.local.SshConnection
@@ -102,7 +102,7 @@ fun vaultExportEnvTool(
         )
     },
     needsApproval = { true },
-    execute = { params -> runVaultExportEnv(context, repository, params.jsonObject) },
+    execute = { params -> runVaultExportEnv(context, repository, (params.jsonObjectOrNull ?: JsonObject(emptyMap()))) },
 )
 
 private suspend fun runVaultExportEnv(
@@ -115,7 +115,7 @@ private suspend fun runVaultExportEnv(
     if (!sessionManager.hasActiveAuthorization()) {
         return fail("Not authorized: complete Vault authorization first (next to the session input box, 30 minutes or always valid), then call this tool")
     }
-    val requested = o["names"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+    val requested = o["names"]?.jsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     val entries = repository.getAll()
     val selected = if (requested.isNullOrEmpty()) entries else entries.filter { it.name in requested }
     if (selected.isEmpty()) return fail("No credentials to export (use vault_credential_names to list available names)")
@@ -213,7 +213,7 @@ fun vaultSshExecTool(
         )
     },
     needsApproval = { true },
-    execute = { params -> runVaultSshExec(context, repository, params.jsonObject) },
+    execute = { params -> runVaultSshExec(context, repository, (params.jsonObjectOrNull ?: JsonObject(emptyMap()))) },
 )
 
 /** vault_ssh_exec 执行体（独立函数避免 lambda label 问题）。 */

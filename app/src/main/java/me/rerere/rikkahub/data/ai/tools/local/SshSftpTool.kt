@@ -7,13 +7,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.repository.SshHostRepository
@@ -222,7 +222,7 @@ fun sshUploadTool(
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val name = p.optString("name") ?: error("name is required")
         val rawLocalPath = p.optString("local_path") ?: error("local_path is required")
         val localPath = resolveSshLocalPath(rawLocalPath)
@@ -309,7 +309,7 @@ fun sshDownloadTool(
         )
     },
     execute = { input ->
-        val p = input.jsonObject
+        val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val name = p.optString("name") ?: error("name is required")
         val remotePath = p.optString("remote_path") ?: error("remote_path is required")
         val rawLocalPath = p.optString("local_path") ?: error("local_path is required")

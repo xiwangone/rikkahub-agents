@@ -7,14 +7,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import me.rerere.common.http.optInt
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 import java.util.UUID
 import kotlin.uuid.ExperimentalUuidApi
@@ -82,7 +83,7 @@ fun nfcReadTagTool(
         if (isHeadless(invocationContext)) {
             return@Tool nfcErr("feature unavailable in headless mode")
         }
-        val timeoutSeconds = input.jsonObject.optInt("timeout_seconds") ?: 30
+        val timeoutSeconds = input.jsonObjectOrNull?.optInt("timeout_seconds") ?: 30
         validateNfcTimeout(timeoutSeconds)?.let { return@Tool nfcErr(it) }
         nfcAvailability(context)?.let { return@Tool nfcErr(it) }
 
@@ -168,8 +169,8 @@ fun nfcWriteTagTool(
         if (isHeadless(invocationContext)) {
             return@Tool nfcErr("feature unavailable in headless mode")
         }
-        val obj = input.jsonObject
-        val records: JsonArray = obj["records"]?.jsonArray
+        val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
+        val records: JsonArray = obj["records"]?.jsonArrayOrNull
             ?: return@Tool nfcErr("records is required")
         if (records.isEmpty()) return@Tool nfcErr("records must not be empty")
         // Structural pre-validation so a bad record fails fast before opening the Activity.
