@@ -36,7 +36,7 @@ import kotlin.uuid.Uuid
  *
  * 安全门控：
  * 1. 仅允许 `SHELL_UID`、`ROOT_UID` 或本应用自身 UID 调用，第三方 App 一律拒绝；
- * 2. 写操作（`configure_provider`、`enable_local_tools`、`setup_workspace`、`set_yolo`、`restore_backup`）
+ * 2. 写操作（`configure_provider`、`enable_local_tools`、`setup_workspace`、`set_yolo`）
  *    与 `dismiss_test_warning` 在 debug / FLAG_TEST_ONLY 构建中自动放行；在普通正式包中必须先由用户
  *    在设置中手动开启「AI 自动化模式（实验）」后才放行。`dismiss_test_warning` 只对测试包有意义
  *    （警告弹窗只在测试包渲染），测试包里门控恒过，正式包开关关时返回 `ai_automation_mode_disabled`；
