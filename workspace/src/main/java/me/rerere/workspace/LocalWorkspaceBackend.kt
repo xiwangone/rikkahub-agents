@@ -5,6 +5,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import me.rerere.common.log.AppLogger
+import me.rerere.workspace.ssh.findWritableRootForAbsolutePath
+import me.rerere.workspace.ssh.isSameOrChildPath
+import me.rerere.workspace.ssh.normalizeAbsolute
 
 /** 本机上的工作区: 文件落在 [WorkspaceManager] 管理的目录下, 命令在 PRoot Rootfs 内执行 */
 class LocalWorkspaceBackend(
@@ -80,6 +83,7 @@ class LocalWorkspaceBackend(
         overwrite: Boolean,
         mode: String?,
     ): WorkspaceFileEntry {
+        requireWritableRootNotEscaped(path)
         require(mode == null || mode.matches(OCTAL_MODE)) { "mode must be 3-4 octal digits, got: $mode" }
         val bytes = text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= manager.maxWriteBytes) {
@@ -114,6 +118,7 @@ class LocalWorkspaceBackend(
     }
 
     override fun createAbsoluteFolder(path: String): WorkspaceFileEntry {
+        requireWritableRootNotEscaped(path)
         val pathArg = path.shellQuote()
         val result = runCommand(
             action = "Create folder",
@@ -170,6 +175,37 @@ class LocalWorkspaceBackend(
      * "Collection has more than one element"）看不出是元数据解析失败；
      * 包一层动作名并附原始输出片段。只改报错文案，不改解析逻辑本身。
      */
+    /**
+     * 写根复核：只对落在免审批写根内的绝对路径做软链展开校验。
+     *
+     * 与 SSH 后端同语义（[findWritableRootForAbsolutePath]）：根外路径不在这里拦，
+     * 仍由工具层审批决定是否允许写入。这里防的是“以为在写根内、实际经软链落到根外”。
+     * 目标不存在时逐级上溯到存在的祖先再拼回剩余分量（与 SFTP realpath 同口径）。
+     */
+    private fun requireWritableRootNotEscaped(path: String) {
+        val matchedRoot = findWritableRootForAbsolutePath(path, layout.writableRoots) ?: return
+        val hostBase = manager.linuxDir(root)
+        val canonicalRoot = canonicalizeHost(File(hostBase, normalizeAbsolute(matchedRoot)))
+        val canonicalTarget = canonicalizeHost(File(hostBase, normalizeAbsolute(path)))
+        require(isSameOrChildPath(canonicalRoot.path, canonicalTarget.path)) {
+            "Path escapes writable root through a symbolic link: $path (root: $matchedRoot). " +
+                "Write inside the workspace area, or resolve the symlink first."
+        }
+    }
+
+    private fun canonicalizeHost(file: File): File {
+        if (file.exists() || file.parentFile == null) return file.canonicalFile
+        val missing = ArrayDeque<String>()
+        var current: File? = file
+        while (current != null && !current.exists()) {
+            missing.addFirst(current.name)
+            current = current.parentFile
+        }
+        var resolved = current?.canonicalFile ?: return file.absoluteFile
+        missing.forEach { resolved = File(resolved, it) }
+        return resolved
+    }
+
     private fun parseSingleEntry(output: String, action: String): WorkspaceFileEntry =
         try {
             output.parseShellEntries().single()

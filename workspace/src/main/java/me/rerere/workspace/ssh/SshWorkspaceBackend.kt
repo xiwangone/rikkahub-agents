@@ -107,15 +107,17 @@ class SshWorkspaceBackend(
     }
 
     override fun writeText(path: String, text: String, overwrite: Boolean): WorkspaceFileEntry {
-        val bytes = text.toByteArray(Charsets.UTF_8)
-        require(bytes.size <= workspaceConfig.maxWriteBytes) {
-            "Content is too large to write: ${bytes.size} bytes (limit ${workspaceConfig.maxWriteBytes} bytes). " +
-                "Split it into smaller writes, or write it via shell in chunks."
-        }
-        val file = resolve(WorkspaceStorageArea.FILES, path)
-        return withSftp(WorkspaceStorageArea.FILES, retry = false) { sftp ->
-            sftp.writeSftpBytes(file, bytes, overwrite, path, area = WorkspaceStorageArea.FILES)
-                .toWorkspaceEntry(relativePath(WorkspaceStorageArea.FILES, file), file.fileName())
+        return pool.withWorkspaceMutationLock(id) {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= workspaceConfig.maxWriteBytes) {
+                "Content is too large to write: ${bytes.size} bytes (limit ${workspaceConfig.maxWriteBytes} bytes). " +
+                    "Split it into smaller writes, or write it via shell in chunks."
+            }
+            val file = resolve(WorkspaceStorageArea.FILES, path)
+            withSftp(WorkspaceStorageArea.FILES, retry = false) { sftp ->
+                sftp.writeSftpBytes(file, bytes, overwrite, path, area = WorkspaceStorageArea.FILES)
+                    .toWorkspaceEntry(relativePath(WorkspaceStorageArea.FILES, file), file.fileName())
+            }
         }
     }
 
@@ -125,36 +127,44 @@ class SshWorkspaceBackend(
         fileName: String,
         inputStream: InputStream,
     ): WorkspaceFileEntry {
-        // fileName 是单个文件名，不是路径：含 / 时会静默建成嵌套子目录。
-        // 需要子目录请走 destinationPath。
-        require(fileName.isNotBlank()) { "File name is required" }
-        require(!fileName.contains('/') && !fileName.contains('\\')) {
-            "File name must not contain path separators: $fileName"
-        }
-        val targetPath = if (destinationPath.isBlank()) fileName else "$destinationPath/$fileName"
-        val file = resolve(area, targetPath)
-        return inputStream.use { input ->
-            withSftp(area, retry = false) { sftp ->
-                // mkdirs 会跟随父目录软链，先校验父目录的实际位置。
-                sftp.requireWithinRoot(area, file.parentPath(), targetPath)
-                sftp.mkdirs(file.parentPath())
-                val target = if (sftp.lstatOrNull(file) == null) file else sftp.resolveConflict(file)
-                require(sftp.lstatOrNull(target)?.isLink != true) {
-                    "Refusing to import through symbolic link: $targetPath"
+        return pool.withWorkspaceMutationLock(id) {
+            // fileName 是单个文件名，不是路径：含 / 时会静默建成嵌套子目录。
+            // 需要子目录请走 destinationPath。
+            require(fileName.isNotBlank()) { "File name is required" }
+            require(!fileName.contains('/') && !fileName.contains('\\')) {
+                "File name must not contain path separators: $fileName"
+            }
+            val targetPath = if (destinationPath.isBlank()) fileName else "$destinationPath/$fileName"
+            val file = resolve(area, targetPath)
+            inputStream.use { input ->
+                withSftp(area, retry = false) { sftp ->
+                    // mkdirs 会跟随父目录软链，先校验父目录的实际位置。
+                    sftp.requireWithinRoot(areaRoot(area), file.parentPath(), targetPath)
+                    sftp.mkdirs(file.parentPath())
+                    val target = if (sftp.lstatOrNull(file) == null) file else sftp.resolveConflict(file)
+                    require(sftp.lstatOrNull(target)?.isLink != true) {
+                        "Refusing to import through symbolic link: $targetPath"
+                    }
+                    val counting = CountingInputStream(input, workspaceConfig.maxImportBytes)
+                    // 原子写入：先传同目录临时文件再 rename，避免中断留下半截文件
+                    val tempTarget = target.parentPath().joinChild(".${target.fileName()}.import-tmp-${System.nanoTime()}")
+                    try {
+                        sftp.requireWithinRoot(areaRoot(area), tempTarget, targetPath)
+                        sftp.put(counting, tempTarget.sftpQuote(), ChannelSftp.OVERWRITE)
+                        if (sftp.lstatOrNull(target) != null) {
+                            sftp.requireWithinRoot(areaRoot(area), target.parentPath(), targetPath)
+                            runCatching { sftp.rm(target.sftpQuote()) }
+                        }
+                        sftp.requireWithinRoot(areaRoot(area), target.parentPath(), targetPath)
+                        sftp.requireWithinRoot(areaRoot(area), tempTarget, targetPath)
+                        sftp.rename(tempTarget.sftpQuote(), target.sftpQuote())
+                    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                        runCatching { sftp.removeTemporaryFile(tempTarget, areaRoot(area), targetPath) }
+                        AppLogger.e(TAG, "importBytes failed: $targetPath", e)
+                        throw e
+                    }
+                    sftp.requireStat(target, targetPath).toWorkspaceEntry(relativePath(area, target), target.fileName())
                 }
-                val counting = CountingInputStream(input, workspaceConfig.maxImportBytes)
-                // 原子写入：先传同目录临时文件再 rename，避免中断留下半截文件
-                val tempTarget = target.parentPath().joinChild(".${target.fileName()}.import-tmp-${System.nanoTime()}")
-                try {
-                    sftp.put(counting, tempTarget.sftpQuote(), ChannelSftp.OVERWRITE)
-                    if (sftp.lstatOrNull(target) != null) runCatching { sftp.rm(target.sftpQuote()) }
-                    sftp.rename(tempTarget.sftpQuote(), target.sftpQuote())
-                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                    runCatching { sftp.rm(tempTarget.sftpQuote()) }
-                    AppLogger.e(TAG, "importBytes failed: $targetPath", e)
-                    throw e
-                }
-                sftp.requireStat(target, targetPath).toWorkspaceEntry(relativePath(area, target), target.fileName())
             }
         }
     }
@@ -170,27 +180,30 @@ class SshWorkspaceBackend(
     }
 
     override fun deleteFile(area: WorkspaceStorageArea, path: String, recursive: Boolean): Boolean {
-        require(path.isNotBlank() && path != ".") { "Refusing to delete workspace root" }
-        val target = resolve(area, path)
-        require(target != areaRoot(area)) { "Refusing to delete workspace root" }
-        return withSftp(area, retry = false) { sftp ->
-            // 删的是链接本身还是目标由 lstat 决定；父目录分量里的软链会让 rm 落到根外，
-            // 先校验父目录的实际位置。
-            sftp.requireWithinRoot(area, target.parentPath(), path)
-            // 用 lstat: 删除指向目录的软链时只删链接本身
-            val attrs = try {
-                sftp.lstat(target.sftpQuote())
-            } catch (e: SftpException) {
-                if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) return@withSftp false
-                throw e.wrap(path)
+        return pool.withWorkspaceMutationLock(id) {
+            require(path.isNotBlank() && path != ".") { "Refusing to delete workspace root" }
+            val target = resolve(area, path)
+            require(target != areaRoot(area)) { "Refusing to delete workspace root" }
+            withSftp(area, retry = false) { sftp ->
+                // 删的是链接本身还是目标由 lstat 决定；父目录分量里的软链会让 rm 落到根外，
+                // 先校验父目录的实际位置。
+                sftp.requireWithinRoot(areaRoot(area), target.parentPath(), path)
+                // 用 lstat: 删除指向目录的软链时只删链接本身
+                val attrs = try {
+                    sftp.lstat(target.sftpQuote())
+                } catch (e: SftpException) {
+                    if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) return@withSftp false
+                    throw e.wrap(path)
+                }
+                if (attrs.isDir && !attrs.isLink) {
+                    require(recursive) { "Directory delete requires recursive = true" }
+                    sftp.deleteRecursively(target, areaRoot(area), path)
+                } else {
+                    sftp.requireWithinRoot(areaRoot(area), target.parentPath(), path)
+                    sftp.rm(target.sftpQuote())
+                }
+                true
             }
-            if (attrs.isDir && !attrs.isLink) {
-                require(recursive) { "Directory delete requires recursive = true" }
-                sftp.deleteRecursively(target)
-            } else {
-                sftp.rm(target.sftpQuote())
-            }
-            true
         }
     }
 
@@ -220,8 +233,9 @@ class SshWorkspaceBackend(
         text: String,
         overwrite: Boolean,
         mode: String?,
-    ): WorkspaceFileEntry {
+    ): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
         val file = normalizeAbsolute(path)
+        val boundaryRoot = findWritableRootForAbsolutePath(file, layout.writableRoots)
         // mode 先校验再写：之前是写完才校验，非法 mode 报错时文件已落地。
         require(mode == null || mode.matches(OCTAL_MODE)) { "mode must be 3-4 octal digits, got: $mode" }
         val bytes = text.toByteArray(Charsets.UTF_8)
@@ -229,23 +243,30 @@ class SshWorkspaceBackend(
             "Content is too large to write: ${bytes.size} bytes (limit ${workspaceConfig.maxWriteBytes} bytes). " +
                 "Split it into smaller writes, or write it via shell in chunks."
         }
-        return pool.use(id, config, retry = false) { connection ->
+        pool.use(id, config, retry = false) { connection ->
             connection.sftp { sftp ->
-                sftp.writeSftpBytes(file, bytes, overwrite, path, mode)
+                sftp.writeSftpBytes(file, bytes, overwrite, path, mode, root = boundaryRoot)
                     .toWorkspaceEntry(file, file.fileName())
             }
         }
     }
 
-    override fun createAbsoluteFolder(path: String): WorkspaceFileEntry {
+    override fun createAbsoluteFolder(path: String): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
         val dir = normalizeAbsolute(path)
-        return withSftp(areaOfAbsolute(dir).first, retry = false) { sftp ->
-            val existing = sftp.statOrNull(dir)
+        val boundaryRoot = findWritableRootForAbsolutePath(dir, layout.writableRoots)
+        withSftp(areaOfAbsolute(dir).first, retry = false) { sftp ->
+            val safeDir = boundaryRoot?.let { sftp.requireWithinRoot(it, dir, path) } ?: dir
+            require(sftp.lstatOrNull(dir)?.isLink != true) {
+                "Refusing to create a folder through symbolic link: $path"
+            }
+            val existing = sftp.statOrNull(safeDir)
             require(existing == null || existing.isDir) {
                 "Path already exists and is not a directory: $path"
             }
-            sftp.mkdirs(dir)
-            sftp.requireStat(dir, path).toWorkspaceEntry(dir, dir.fileName())
+            boundaryRoot?.let { sftp.requireWithinRoot(it, safeDir, path) }
+            sftp.mkdirs(safeDir)
+            boundaryRoot?.let { sftp.requireWithinRoot(it, safeDir, path) }
+            sftp.requireStat(safeDir, path).toWorkspaceEntry(dir, dir.fileName())
         }
     }
 
@@ -339,6 +360,7 @@ class SshWorkspaceBackend(
                 overwrite = true,
                 displayPath = path,
                 mode = "600",
+                root = workspaceDir,
             )
         }
         return path
@@ -543,7 +565,7 @@ class SshWorkspaceBackend(
         target: String,
         overwrite: Boolean,
         copy: Boolean,
-    ): WorkspaceFileEntry {
+    ): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
         require(source.isNotBlank() && source != ".") { "Refusing to move workspace root" }
         val src = resolve(area, source)
         val dst = resolve(area, target)
@@ -557,8 +579,8 @@ class SshWorkspaceBackend(
         // 先用 realpath 展开源与目标父目录的实际位置，越界即拒绝。只校验父目录：
         // 移动/复制的最终分量本身是软链时，mv/cp -a 只搬链接本身，不跟随。
         withSftp(area, retry = true) { sftp ->
-            sftp.requireWithinRoot(area, src.parentPath(), source)
-            sftp.requireWithinRoot(area, dst.parentPath(), target)
+            sftp.requireWithinRoot(areaRoot(area), src.parentPath(), source)
+            sftp.requireWithinRoot(areaRoot(area), dst.parentPath(), target)
         }
         val transfer = if (copy) "cp -a" else "mv -f"
         val result = runShell(
@@ -576,7 +598,7 @@ class SshWorkspaceBackend(
             timeoutMillis = if (copy) RELOCATE_COPY_TIMEOUT_MS else WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
             action = if (copy) "Copy" else "Move",
         )
-        return parseSingleEntry(result.stdout, if (copy) "Copy" else "Move").let {
+        parseSingleEntry(result.stdout, if (copy) "Copy" else "Move").let {
             it.copy(path = relativePath(area, dst), name = dst.fileName())
         }
     }
@@ -641,49 +663,6 @@ class SshWorkspaceBackend(
             throw e.wrap(displayPath)
         } ?: throw IllegalArgumentException("Path does not exist: $displayPath")
 
-    /**
-     * 校验 [path] 经软链解析后的实际位置仍在 [area] 根目录内。
-     *
-     * [resolve] 只做字面规范化，看不到父目录分量里的软链；lstat 也只看得到最终分量。
-     * 这里用 SFTP realpath 把路径（不存在时逐级上溯到存在的祖先再拼回剩余分量）展开成
-     * 实际位置，再与根目录的实际位置比对：父目录里任何一条指向根外的软链都会让展开
-     * 结果越界，从而被拒绝。根目录本身也取 realpath，避免根目录自身含软链时误判。
-     * LINUX 区根即文件系统根，无可越界之处，直接放行。
-     */
-    private fun ChannelSftp.requireWithinRoot(area: WorkspaceStorageArea, path: String, displayPath: String) {
-        val root = areaRoot(area)
-        val canonicalRoot = runCatching { realpath(root) }.getOrNull() ?: root
-        if (canonicalRoot == "/") return
-        val canonical = canonicalize(path)
-            ?: throw IOException("Cannot resolve path: $displayPath")
-        require(canonical == canonicalRoot || canonical.startsWith("$canonicalRoot/")) {
-            "Path escapes workspace root through a symbolic link: $displayPath"
-        }
-    }
-
-    /** realpath 展开路径；不存在的分量逐级上溯到存在的祖先，展开后再把剩余分量拼回。 */
-    private fun ChannelSftp.canonicalize(path: String): String? {
-        var current = path
-        val suffix = ArrayDeque<String>()
-        while (true) {
-            val resolved = try {
-                realpath(current)
-            } catch (e: SftpException) {
-                if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw e
-                null
-            }
-            if (resolved != null) {
-                var result = resolved
-                while (suffix.isNotEmpty()) result += "/" + suffix.removeFirst()
-                return normalizeAbsolute(result)
-            }
-            val parent = current.parentPath()
-            if (parent == current) return null
-            suffix.addFirst(current.fileName())
-            current = parent
-        }
-    }
-
     private fun ChannelSftp.requireFile(
         path: String,
         displayPath: String,
@@ -700,7 +679,7 @@ class SshWorkspaceBackend(
         } ?: throw IllegalArgumentException("File does not exist: $displayPath")
         require(attrs.isReg) { "Path is not a file: $displayPath" }
         // 父目录分量里的软链 lstat 看不到：用 realpath 展开后比对根目录，越界即拒绝。
-        if (area != null) requireWithinRoot(area, path, displayPath)
+        if (area != null) requireWithinRoot(areaRoot(area), path, displayPath)
         return attrs
     }
 
@@ -721,6 +700,7 @@ class SshWorkspaceBackend(
         displayPath: String,
         mode: String? = null,
         area: WorkspaceStorageArea? = null,
+        root: String? = null,
     ): SftpATTRS {
         // 用 lstat：目标是软链时拒绝写穿，只写链接本身指向的远端文件是越权
         val existing = lstatOrNull(path)
@@ -729,31 +709,38 @@ class SshWorkspaceBackend(
         require(existing?.isLink != true) { "Refusing to write through symbolic link: $displayPath" }
         // 父目录分量里的软链 lstat 看不到：用 realpath 展开后比对根目录，越界即拒绝。
         // 目标不存在时取父目录展开（逐级上溯到存在的祖先）。
-        if (area != null) requireWithinRoot(area, path, displayPath)
-        mkdirs(path.parentPath())
+        val boundaryRoot = root ?: area?.let { areaRoot(it) }
+        val safePath = boundaryRoot?.let { requireWithinRoot(it, path, displayPath) } ?: path
+        mkdirs(safePath.parentPath())
+        if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath.parentPath(), displayPath)
         // 先写同目录临时文件、chmod 后再改名到位：目标文件从不以默认权限或半成品形态落地
-        val temp = path.parentPath().joinChild(".${path.fileName()}.tmp-${java.util.UUID.randomUUID()}")
+        val temp = safePath.parentPath().joinChild(".${safePath.fileName()}.tmp-${java.util.UUID.randomUUID()}")
         try {
+            if (boundaryRoot != null) requireWithinRoot(boundaryRoot, temp, displayPath)
             put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.OVERWRITE)
-            if (mode != null) {
-                try {
-                    chmod(mode.toInt(8), temp.sftpQuote())
-                } catch (e: Exception) {
-                    // chmod 失败要单独说明，否则会被当成普通的写失败
-                    AppLogger.e(TAG, "Failed to set permissions $mode for $displayPath", e)
-                    throw IllegalStateException(
-                        "Failed to set permissions $mode for $displayPath: ${e.message}",
-                        e,
-                    )
-                }
-            }
-            rename(temp.sftpQuote(), path.sftpQuote())
+            if (mode != null) setTemporaryFileMode(temp, mode, boundaryRoot, displayPath)
+            if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath, displayPath)
+            rename(temp.sftpQuote(), safePath.sftpQuote())
         } catch (e: Exception) {
-            runCatching { rm(temp.sftpQuote()) }
+            runCatching { removeTemporaryFile(temp, boundaryRoot, displayPath) }
             AppLogger.e(TAG, "writeAtomic failed: $displayPath", e)
             throw e
         }
-        return requireStat(path, displayPath)
+        return requireStat(safePath, displayPath)
+    }
+
+    private fun ChannelSftp.setTemporaryFileMode(path: String, mode: String, root: String?, displayPath: String) {
+        try {
+            if (root != null) requireWithinRoot(root, path, displayPath)
+            chmod(mode.toInt(8), path.sftpQuote())
+        } catch (e: Exception) {
+            // chmod 失败要单独说明，否则会被当成普通的写失败
+            AppLogger.e(TAG, "Failed to set permissions $mode for $displayPath", e)
+            throw IllegalStateException(
+                "Failed to set permissions $mode for $displayPath: ${e.message}",
+                e,
+            )
+        }
     }
 
     private fun ChannelSftp.resolveConflict(path: String): String {
@@ -777,17 +764,20 @@ class SshWorkspaceBackend(
         return candidate
     }
 
-    private fun ChannelSftp.deleteRecursively(dir: String) {
+    private fun ChannelSftp.deleteRecursively(dir: String, root: String, displayPath: String) {
+        requireWithinRoot(root, dir, displayPath)
         ls(dir.sftpQuote())
             .filter { it.filename != "." && it.filename != ".." }
             .forEach { entry ->
                 val child = dir.joinChild(entry.filename)
                 if (entry.attrs.isDir && !entry.attrs.isLink) {
-                    deleteRecursively(child)
+                    deleteRecursively(child, root, displayPath)
                 } else {
+                    requireWithinRoot(root, child.parentPath(), displayPath)
                     rm(child.sftpQuote())
                 }
             }
+        requireWithinRoot(root, dir.parentPath(), displayPath)
         rmdir(dir.sftpQuote())
     }
 
@@ -808,8 +798,65 @@ class SshWorkspaceBackend(
     }
 }
 
+/**
+ * 校验 [path] 经软链解析后的实际位置仍在 [root] 内，并返回该真实路径供后续操作使用。
+ * SFTP realpath 会解析父目录链接；路径不存在时逐级上溯到存在的祖先，再拼回剩余分量。
+ */
+private fun ChannelSftp.requireWithinRoot(root: String, path: String, displayPath: String): String {
+    val canonicalRoot = canonicalize(root)
+        ?: throw IOException("Cannot resolve workspace root: $root")
+    val canonical = canonicalize(path)
+        ?: throw IOException("Cannot resolve path: $displayPath")
+    require(isSameOrChildPath(canonicalRoot, canonical)) {
+        "Path escapes workspace root through a symbolic link: $displayPath"
+    }
+    return canonical
+}
+
+/** 清理同目录临时文件前再校验父目录，避免失败路径的清理请求穿过已替换的父软链。 */
+private fun ChannelSftp.removeTemporaryFile(path: String, root: String?, displayPath: String) {
+    if (root != null) requireWithinRoot(root, path, displayPath)
+    rm(path.sftpQuote())
+}
+
+/** realpath 展开路径；不存在的分量逐级上溯到存在的祖先，展开后再把剩余分量拼回。 */
+private fun ChannelSftp.canonicalize(path: String): String? {
+    var current = path
+    val suffix = ArrayDeque<String>()
+    while (true) {
+        val resolved = try {
+            realpath(current)
+        } catch (e: SftpException) {
+            if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw e
+            null
+        }
+        if (resolved != null) {
+            var result = resolved
+            while (suffix.isNotEmpty()) result += "/" + suffix.removeFirst()
+            return normalizeAbsolute(result)
+        }
+        val parent = current.parentPath()
+        if (parent == current) return null
+        suffix.addFirst(current.fileName())
+        current = parent
+    }
+}
+
 /** 按字面规范化绝对路径: 去掉 . 和多余的 /, 解析 .., 不跟随软链 */
 internal fun normalizeAbsolute(path: String): String = normalizeWorkspacePath(path.replace('\\', '/').trim())
+
+/** 返回绝对路径命中的最具体免审批写根；其他路径仍由上层审批决定是否允许写入。 */
+internal fun findWritableRootForAbsolutePath(path: String, writableRoots: List<String>): String? {
+    val normalizedPath = normalizeAbsolute(path)
+    return writableRoots.asSequence()
+        .map(::normalizeAbsolute)
+        .filter { isSameOrChildPath(it, normalizedPath) }
+        .maxByOrNull { it.length }
+}
+
+/** 两个已规范化绝对路径之间的根/后代判断，避免 `/tmp2` 被误认作 `/tmp` 的子路径。 */
+internal fun isSameOrChildPath(root: String, path: String): Boolean =
+    root == "/" || path == root || path.startsWith("$root/")
 
 /** 不跟随软链的 stat：不存在返回 null，其他错误照常抛出 */
 internal fun ChannelSftp.lstatOrNull(path: String): SftpATTRS? =

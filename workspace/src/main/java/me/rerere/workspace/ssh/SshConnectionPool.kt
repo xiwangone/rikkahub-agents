@@ -62,6 +62,20 @@ class SshConnectionPool(
     fun probe(config: SshConnectionConfig, includeHostProbe: Boolean = true): SshProbeResult =
         SshConnection.probe(config, includeHostProbe)
 
+    /**
+     * 将“校验远端路径后再修改”的文件 API 操作按工作区串行化。
+     * 重用连接登记锁；ReentrantLock 允许 block 内的 pool.use 再次获取同一工作区连接。
+     */
+    internal fun <T> withWorkspaceMutationLock(id: String, block: () -> T): T {
+        val lock = lockOf(id)
+        lock.lockInterruptibly()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
     fun close(id: String) {
         lockOf(id).withLock {
             val pooled = connections.remove(id) ?: return@withLock

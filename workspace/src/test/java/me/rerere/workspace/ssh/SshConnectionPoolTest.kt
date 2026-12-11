@@ -1,7 +1,11 @@
 package me.rerere.workspace.ssh
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Pins the R4 contract for the landed lazy sweeper: constructing a pool must not
@@ -21,6 +25,37 @@ class SshConnectionPoolTest {
             assertEquals(before, sweeperThreadCount())
         }
         assertEquals(before, sweeperThreadCount())
+    }
+
+    @Test
+    fun `workspace mutation lock serializes operations with the same id`() {
+        val pool = SshConnectionPool()
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondEntered = CountDownLatch(1)
+        val first = Thread {
+            pool.withWorkspaceMutationLock("workspace") {
+                firstEntered.countDown()
+                check(releaseFirst.await(5, TimeUnit.SECONDS))
+            }
+        }
+        first.start()
+        assertTrue(firstEntered.await(2, TimeUnit.SECONDS))
+
+        val second = Thread {
+            pool.withWorkspaceMutationLock("workspace") { secondEntered.countDown() }
+        }
+        try {
+            second.start()
+            assertFalse(secondEntered.await(100, TimeUnit.MILLISECONDS))
+        } finally {
+            releaseFirst.countDown()
+        }
+
+        assertTrue(secondEntered.await(2, TimeUnit.SECONDS))
+        first.join(2_000)
+        second.join(2_000)
+        pool.close()
     }
 
     private fun sweeperThreadCount(): Int =

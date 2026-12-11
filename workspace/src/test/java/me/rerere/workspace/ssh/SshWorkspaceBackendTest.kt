@@ -2,6 +2,7 @@ package me.rerere.workspace.ssh
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -97,6 +98,29 @@ class SshWorkspaceBackendTest {
     fun `single quote in dir is doubled`() {
         val script = decodedScript(backend.windowsShellCommand("C:\\Users\\o'brien"))
         assertEquals("Set-Location -LiteralPath 'C:\\Users\\o''brien'", script)
+    }
+
+    @Test
+    fun `absolute writable root matching uses the most specific path boundary`() {
+        val roots = listOf("/workspace", "/tmp", "/workspace/project")
+
+        assertEquals("/workspace", findWritableRootForAbsolutePath("/workspace/src/Main.kt", roots))
+        assertEquals("/workspace/project", findWritableRootForAbsolutePath("/workspace/project/out", roots))
+        assertEquals("/tmp", findWritableRootForAbsolutePath("/tmp/output.txt", roots))
+        assertNull(findWritableRootForAbsolutePath("/workspace2/file", roots))
+        assertNull(findWritableRootForAbsolutePath("/etc/passwd", roots))
+    }
+
+    @Test
+    fun `absolute writable root matching normalizes dot dot before checking`() {
+        assertEquals(
+            "/tmp",
+            findWritableRootForAbsolutePath("/workspace/../tmp/generated.txt", listOf("/workspace", "/tmp")),
+        )
+        assertEquals(
+            "/workspace",
+            findWritableRootForAbsolutePath("/workspace/src/../notes.txt", listOf("/workspace")),
+        )
     }
 
     @Test
