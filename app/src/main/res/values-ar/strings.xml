@@ -813,6 +813,8 @@
   <string name="setting_display_page_chat_font_family_monospace">أحادي المسافة</string>
   <string name="setting_display_page_chat_font_family_serif">مذيّل</string>
   <string name="ai_wrap_up_notice">【تنبيه الميزانية الزمنية】اقترب وقت هذه الجولة من الانتهاء. توقّف عن بدء استدعاءات أدوات جديدة، وأنهِ العمل الجاري، ولخّص بإيجاز ما تم إنجازه وما تبقّى.</string>
+  <string name="ai_budget_plan_notice">【تنبيه الميزانية الزمنية】تبقّى نحو %1$d دقائق من وقت هذه الجولة. خطّط للعمل المتبقي بما يناسب الوقت: لا تبدأ مهام تستغرق وقتًا أطول من المتبقي.</string>
+  <string name="ai_budget_wrap_up_notice">【تنبيه الميزانية الزمنية】تبقّى نحو %1$d دقائق من وقت هذه الجولة. أنهِ العمل الجاري، ولا تبدأ مهام جديدة، وجهّز ملخصًا نهائيًا موجزًا.</string>
   <string name="ai_auto_continue_prompt">【متابعة تلقائية】قُطع ردّك السابق في منتصفه. تابع من حيث توقّف، ولا تُعِد ما كتبته، وأكمل الإجابة.</string>
   <string name="notification_channel_scheduled_jobs">المهام المجدولة</string>
   <string name="notification_scheduled_job_failed_title">فشلت مهمة مجدولة</string>

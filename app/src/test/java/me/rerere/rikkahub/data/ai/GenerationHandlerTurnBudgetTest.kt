@@ -110,6 +110,109 @@ class GenerationHandlerTurnBudgetTest {
         assertEquals(2 * 60_000L, wrapUpGraceMsForBudget(10 * 60_000L))
     }
 
+    // ── 分档预算提醒（10 分钟规划 / 5 分钟收尾）─────────────────────────
+
+    private fun graceFor(budgetMs: Long) = wrapUpGraceMsForBudget(budgetMs)
+
+    @Test
+    fun budgetTier_30min_firesPlanAt10Min() {
+        val budget = 30 * 60_000L
+        val grace = graceFor(budget) // 5 分钟
+        assertEquals(null, nextBudgetReminderTier(700_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(600_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(599_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(301_000L, budget, grace, emptySet()))
+    }
+
+    @Test
+    fun budgetTier_30min_wrapUpTierSkippedAsGraceCoversIt() {
+        // 30 分钟预算的宽限窗就是 5 分钟：5 分钟档与收尾提醒重合，不另发。
+        val budget = 30 * 60_000L
+        val grace = graceFor(budget)
+        assertEquals(null, nextBudgetReminderTier(301_000L, budget, grace, setOf(BudgetReminderTier.PLAN_10_MIN)))
+        assertEquals(null, nextBudgetReminderTier(300_000L, budget, grace, emptySet()))
+        assertEquals(null, nextBudgetReminderTier(299_000L, budget, grace, emptySet()))
+    }
+
+    @Test
+    fun budgetTier_20min_bothTiersFireAndMostUrgentWinsOnJump() {
+        val budget = 20 * 60_000L
+        val grace = graceFor(budget) // 4 分钟
+        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(600_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(400_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(300_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(299_000L, budget, grace, emptySet()))
+        assertEquals(null, nextBudgetReminderTier(240_000L, budget, grace, emptySet()))
+        // 一次跳过两档只发最紧急的：10 分钟档没发过、5 分钟档也跨过了 → 只发 5 分钟档。
+        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(280_000L, budget, grace, emptySet()))
+        // 10 分钟档已发过，剩 280 秒 → 补 5 分钟档。
+        assertEquals(
+            BudgetReminderTier.WRAP_UP_5_MIN,
+            nextBudgetReminderTier(280_000L, budget, grace, setOf(BudgetReminderTier.PLAN_10_MIN)),
+        )
+        // 两档都发过 → 不再发。
+        assertEquals(
+            null,
+            nextBudgetReminderTier(
+                280_000L,
+                budget,
+                grace,
+                setOf(BudgetReminderTier.PLAN_10_MIN, BudgetReminderTier.WRAP_UP_5_MIN),
+            ),
+        )
+    }
+
+    @Test
+    fun budgetTier_10min_planSkipped_wrapUpFires() {
+        // 10 分钟预算：600 秒阈值不小于预算，10 分钟档不生效；5 分钟档生效。
+        val budget = 10 * 60_000L
+        val grace = graceFor(budget) // 2 分钟
+        assertEquals(null, nextBudgetReminderTier(600_000L, budget, grace, emptySet()))
+        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(300_000L, budget, grace, emptySet()))
+        assertEquals(null, nextBudgetReminderTier(120_000L, budget, grace, emptySet()))
+    }
+
+    @Test
+    fun budgetTier_1min_noTierFires() {
+        // 1 分钟预算：两档阈值都不小于预算，都不生效；只剩宽限窗内的收尾提醒。
+        val budget = 1 * 60_000L
+        val grace = graceFor(budget) // 30 秒
+        assertEquals(null, nextBudgetReminderTier(59_000L, budget, grace, emptySet()))
+        assertEquals(null, nextBudgetReminderTier(31_000L, budget, grace, emptySet()))
+    }
+
+    // ── 预算撞线处置（收尾已触发时不再标超时中断）───────────────────────
+
+    @Test
+    fun budgetExhaustedAction_notInjectedYet_injectsNotice() {
+        assertEquals(
+            BudgetExhaustedAction.INJECT_WRAP_UP_NOTICE,
+            budgetExhaustedAction(wrapUpInjected = false, wrapUpTerminalStep = false),
+        )
+        assertEquals(
+            BudgetExhaustedAction.INJECT_WRAP_UP_NOTICE,
+            budgetExhaustedAction(wrapUpInjected = false, wrapUpTerminalStep = true),
+        )
+    }
+
+    @Test
+    fun budgetExhaustedAction_wrapUpTriggered_endsAsCompleted() {
+        // 收尾已触发（终端总结步已跑过或在途）：按正常收尾结束，不标 TIMEOUT。
+        assertEquals(
+            BudgetExhaustedAction.END_AS_COMPLETED,
+            budgetExhaustedAction(wrapUpInjected = true, wrapUpTerminalStep = true),
+        )
+    }
+
+    @Test
+    fun budgetExhaustedAction_injectedButNotTerminal_hardStops() {
+        // 防御性分支：按现有调用关系到不了（发提醒必进收尾态），留作硬停兜底。
+        assertEquals(
+            BudgetExhaustedAction.HARD_STOP_TIMEOUT,
+            budgetExhaustedAction(wrapUpInjected = true, wrapUpTerminalStep = false),
+        )
+    }
+
     @Test
     fun wrapUpSummaryHasText_onlyNonBlankTextCounts() {
         assertFalse(wrapUpSummaryHasText(emptyList()))

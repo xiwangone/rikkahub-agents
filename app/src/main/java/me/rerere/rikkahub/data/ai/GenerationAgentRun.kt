@@ -362,6 +362,9 @@ internal class GenerationAgentRun(
     private var loopGuardTripCount = 0
     private var wrapUpInjected = false
 
+    /** 分档预算提醒（10 分钟规划 / 5 分钟收尾）中已发过的档：每档整轮只发一次。 */
+    private var budgetReminderTiersSent = mutableSetOf<BudgetReminderTier>()
+
     /** 收尾提醒已安排但最终请求尚未开始（工具结果附提醒或步边界注入）。 */
     private var wrapUpFinalRequestPending = false
 
@@ -1197,16 +1200,49 @@ internal class GenerationAgentRun(
                 return appendWrapUpSystemNotice()
             }
             if (elapsedMs > ToolRuntimeLimits.turnBudgetMs) {
-                // 预算已耗尽：步边界是按步采样的，一次长工具执行就可能整段跨过 120s 宽限窗口，
+                // 预算已耗尽：步边界是按步采样的，一次长工具执行就可能整段跨过宽限窗口，
                 // 此时若直接 Stop，用户看到的是一次没有任何总结的硬切断。这里补一次收尾生成机会，
                 // 且整轮只补一次（wrapUpInjected 已置位时不再续命）。
-                if (!wrapUpInjected) {
-                    AppLog.w(TAG, "generateText: turn budget exhausted at step #${step.stepIndex}; injecting wrap-up reminder for a final reply")
-                    return appendWrapUpSystemNotice()
+                when (budgetExhaustedAction(wrapUpInjected, wrapUpTerminalStep)) {
+                    BudgetExhaustedAction.INJECT_WRAP_UP_NOTICE -> {
+                        AppLog.w(TAG, "generateText: turn budget exhausted at step #${step.stepIndex}; injecting wrap-up reminder for a final reply")
+                        return appendWrapUpSystemNotice()
+                    }
+                    BudgetExhaustedAction.END_AS_COMPLETED -> {
+                        // 收尾已触发：终端总结步无工具，总结已产出（或零文本兜底已补行说明），
+                        // 本轮按正常收尾结束，不再标成超时中断。落到后面的 Continue，由循环
+                        // 的 canFinishTurn 正常结束；模型若继续幻觉调工具，由收尾步数上限兜底。
+                        AppLog.w(TAG, "generateText: wall-clock cap (${ToolRuntimeLimits.turnBudgetMs}ms) hit at step #${step.stepIndex} after wrap-up; ending as completed")
+                    }
+                    BudgetExhaustedAction.HARD_STOP_TIMEOUT -> {
+                        AppLog.w(TAG, "generateText: wall-clock cap (${ToolRuntimeLimits.turnBudgetMs}ms) hit at step #${step.stepIndex}; force-ending turn")
+                        runCtx.abortReason = GenerationOutcome.TIMEOUT
+                        return StepDecision.Stop(AgentFinishReason.BudgetExhausted(AgentFinishReason.Kind.WALL_CLOCK))
+                    }
                 }
-                AppLog.w(TAG, "generateText: wall-clock cap (${ToolRuntimeLimits.turnBudgetMs}ms) hit at step #${step.stepIndex}; force-ending turn")
-                runCtx.abortReason = GenerationOutcome.TIMEOUT
-                return StepDecision.Stop(AgentFinishReason.BudgetExhausted(AgentFinishReason.Kind.WALL_CLOCK))
+            }
+            // 分档预算提醒：宽限窗之上、预算之内的固定档位（10 分钟规划 / 5 分钟收尾），
+            // 每档整轮只发一次；长步跳过两档时只发最紧急的一档。宽限窗内由收尾提醒接管，
+            // 这里不发。只发建议性提醒，不改变工具可用性。
+            nextBudgetReminderTier(
+                remainingMs = remainingBudgetMs,
+                turnBudgetMs = turnBudgetMs,
+                wrapUpGraceMs = wrapUpGraceMs,
+                sent = budgetReminderTiersSent,
+            )?.let { tier ->
+                budgetReminderTiersSent += tier
+                val remainingMinutes = (remainingBudgetMs / 60_000L).toInt().coerceAtLeast(1)
+                val text = when (tier) {
+                    BudgetReminderTier.PLAN_10_MIN ->
+                        context.resources.getString(R.string.ai_budget_plan_notice, remainingMinutes)
+                    BudgetReminderTier.WRAP_UP_5_MIN ->
+                        context.resources.getString(R.string.ai_budget_wrap_up_notice, remainingMinutes)
+                }
+                AppLog.w(TAG, "generateText: turn budget tier ${tier.name} crossed (${remainingBudgetMs}ms left); injecting advisory reminder")
+                val notice = UIMessage.system(text).copy(isSynthetic = true)
+                // 与收尾提醒同款：两份历史都同步，否则提醒进不了下一次模型请求。
+                messages = messages + notice
+                return StepDecision.Append(notice)
             }
             if (assistant.tokenBudgetSoftCap != null || assistant.tokenBudgetHardCap != null) {
                 val budgetStatus = TokenBudgetTracker.classify(

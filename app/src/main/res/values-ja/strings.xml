@@ -756,6 +756,8 @@
   <string name="setting_display_page_chat_font_family_monospace">等幅</string>
   <string name="setting_display_page_chat_font_family_serif">明朝体</string>
   <string name="ai_wrap_up_notice">【時間予算の通知】このターンの実行時間がまもなく上限に達します。新しいツール呼び出しを始めず、進行中の作業を終わらせ、完了した内容と残りの作業を簡潔にまとめてください。</string>
+  <string name="ai_budget_plan_notice">【時間予算の通知】このターンの残り時間は約 %1$d 分です。残りの作業を時間内に収まるよう計画し、残り時間を超える作業は始めないでください。</string>
+  <string name="ai_budget_wrap_up_notice">【時間予算の通知】このターンの残り時間は約 %1$d 分です。進行中の作業をまとめ、新しいタスクは始めず、簡潔な最終要約の準備をしてください。</string>
   <string name="ai_auto_continue_prompt">【自動継続】前回の返信が途中で途切れました。途切れた箇所から続け、すでに書いた内容を繰り返さずに回答を最後まで書いてください。</string>
   <string name="notification_channel_scheduled_jobs">定期実行</string>
   <string name="notification_scheduled_job_failed_title">定期実行に失敗しました</string>

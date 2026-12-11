@@ -750,6 +750,8 @@
   <string name="setting_display_page_chat_font_family_monospace">等寬字體</string>
   <string name="setting_display_page_chat_font_family_serif">Serif</string>
   <string name="ai_wrap_up_notice">【時間預算提醒】本輪可用時間即將耗盡。請停止發起新的工具呼叫，結束正在進行的工作，並簡要總結已完成的內容與剩餘事項。</string>
+  <string name="ai_budget_plan_notice">【時間預算提醒】本輪還剩約 %1$d 分鐘。請合理安排剩餘工作，不要啟動耗時超過剩餘時間的任務。</string>
+  <string name="ai_budget_wrap_up_notice">【時間預算提醒】本輪還剩約 %1$d 分鐘。請收尾手頭工作，不要再啟動新任務，並準備簡要總結。</string>
   <string name="ai_auto_continue_prompt">【自動續寫】你上一則回覆在中途被截斷。請從中斷處繼續，不要重複已寫過的內容，把回覆寫完。</string>
   <string name="notification_channel_scheduled_jobs">定時任務</string>
   <string name="notification_scheduled_job_failed_title">定時任務失敗</string>
