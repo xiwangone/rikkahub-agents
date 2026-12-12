@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.vault
 
-import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import com.jcraft.jsch.ChannelExec

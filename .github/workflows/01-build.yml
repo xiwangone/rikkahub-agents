@@ -95,7 +95,8 @@ jobs:
         run: |
           # 报告缺失说明上一步没跑出结果：直接失败，不静默放行
           [ -f ktlint-report.txt ] || { echo "::error::ktlint 报告缺失（ktlint-report.txt 不存在）"; exit 1; }
-          COUNT=$(grep -c 'no-unused-imports' ktlint-report.txt || true)
+          # 精确计数：报告末尾的汇总行「standard:no-unused-imports: N」不是一条告警
+          COUNT=$(grep -c 'Unused import (standard:no-unused-imports)' ktlint-report.txt || true)
           echo "未使用 import 告警数: ${COUNT:-0}"
           LIMIT=0
           if [ -s .github/ktlint-unused-imports.baseline ]; then

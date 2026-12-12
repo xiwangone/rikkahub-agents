@@ -27,6 +27,22 @@ import org.koin.core.context.GlobalContext
 import java.io.File
 import kotlin.uuid.Uuid
 
+internal fun <T : Any> setupWorkspaceAfterBackendValidation(
+    backend: String?,
+    createWorkspace: () -> T,
+    setBackend: (WorkspaceShellBackend) -> Unit,
+): T? {
+    val targetBackend =
+        backend?.let { value ->
+            WorkspaceShellBackend.entries.firstOrNull { it.name.equals(value.trim(), ignoreCase = true) }
+        }
+    if (backend != null && targetBackend == null) return null
+
+    val workspace = createWorkspace()
+    targetBackend?.let(setBackend)
+    return workspace
+}
+
 /**
  * ADB CLI 自动化桥接 ContentProvider（authority = `${applicationId}.qa_bridge`）。
  *
@@ -318,16 +334,16 @@ class QaBridgeProvider : ContentProvider() {
         val backendStr = payload["backend"]?.jsonPrimitive?.contentOrNull
 
         val entity =
-            runBlocking {
-                val existing = wsRepo.getAll().firstOrNull { it.name.equals(name, ignoreCase = true) }
-                existing ?: wsRepo.create(name)
-            }
-        if (backendStr != null) {
-            val targetBackend =
-                WorkspaceShellBackend.entries.firstOrNull { it.name.equals(backendStr.trim(), ignoreCase = true) }
-                    ?: return errorBundle("invalid_backend", "Supported backends: PROOT, ROOT_CHROOT, DISABLED")
-            runBlocking { wsRepo.setShellBackend(targetBackend) }
-        }
+            setupWorkspaceAfterBackendValidation(
+                backend = backendStr,
+                createWorkspace = {
+                    runBlocking {
+                        val existing = wsRepo.getAll().firstOrNull { it.name.equals(name, ignoreCase = true) }
+                        existing ?: wsRepo.create(name)
+                    }
+                },
+                setBackend = { targetBackend -> runBlocking { wsRepo.setShellBackend(targetBackend) } },
+            ) ?: return errorBundle("invalid_backend", "Supported backends: PROOT, ROOT_CHROOT, DISABLED")
         return okBundle(
             mapOf(
                 "workspace_id" to JsonPrimitive(entity.id),
