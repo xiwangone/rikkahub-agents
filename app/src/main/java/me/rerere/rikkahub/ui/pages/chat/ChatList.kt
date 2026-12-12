@@ -66,6 +66,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -582,8 +584,10 @@ private fun ChatListNormal(
                         targetOffsetY = { it * 2 },
                     ),
             ) {
+                val selectionToolbarTitle = stringResource(R.string.chat_list_selection_toolbar)
                 HorizontalFloatingToolbar(
                     expanded = true,
+                    modifier = Modifier.semantics { paneTitle = selectionToolbarTitle },
                 ) {
                     Tooltip(
                         tooltip = {

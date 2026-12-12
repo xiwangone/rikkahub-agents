@@ -82,6 +82,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.appTempFolder
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
@@ -414,6 +415,8 @@ internal fun ChatFilesPickerSheet(
 
 @Composable
 internal fun TopBar(
+    showBack: Boolean = false,
+    onBackClick: () -> Unit = {},
     settings: Settings,
     conversation: Conversation,
     drawerState: DrawerState,
@@ -470,6 +473,14 @@ internal fun TopBar(
                     .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (showBack) {
+                IconButton(onClick = onBackClick) {
+                    Icon(
+                        imageVector = HugeIcons.ArrowLeft01,
+                        contentDescription = stringResource(R.string.back),
+                    )
+                }
+            }
             if (!bigScreen) {
                 val drawerDesc = stringResource(R.string.accessibility_messages)
                 IconButton(

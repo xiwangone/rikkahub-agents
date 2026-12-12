@@ -18,16 +18,21 @@ interface ConversationDAO {
     @Query("SELECT * FROM conversationentity ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun getAllPaging(sortByCreatedAt: Boolean = false): PagingSource<Int, ConversationEntity>
 
+    // Whole-account list for the IM home page: sub-agent runs are dispatch
+    // records rather than user conversations, so they never appear here.
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, is_sub_agent_run as isSubAgentRun, preview FROM conversationentity WHERE is_sub_agent_run = 0 ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
+    fun getAllConversationsPaging(sortByCreatedAt: Boolean = false): PagingSource<Int, LightConversationEntity>
+
     @Query("SELECT * FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun getConversationsOfAssistant(assistantId: String, sortByCreatedAt: Boolean = false): Flow<List<ConversationEntity>>
 
-    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, is_sub_agent_run as isSubAgentRun, preview FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun getConversationsOfAssistantPaging(assistantId: String, sortByCreatedAt: Boolean = false): PagingSource<Int, LightConversationEntity>
 
-    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, is_sub_agent_run as isSubAgentRun, preview FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun getUnfiledConversationsOfAssistantPaging(assistantId: String, sortByCreatedAt: Boolean = false): PagingSource<Int, LightConversationEntity>
 
-    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, is_sub_agent_run as isSubAgentRun, preview FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun getConversationsOfFolderPaging(folderId: String, sortByCreatedAt: Boolean = false): PagingSource<Int, LightConversationEntity>
 
     @Query("SELECT * FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC LIMIT :limit")
@@ -36,13 +41,13 @@ interface ConversationDAO {
     @Query("SELECT * FROM conversationentity WHERE title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun searchConversations(searchText: String, sortByCreatedAt: Boolean = false): Flow<List<ConversationEntity>>
 
-    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, is_sub_agent_run as isSubAgentRun, preview FROM conversationentity WHERE title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun searchConversationsPaging(searchText: String, sortByCreatedAt: Boolean = false): PagingSource<Int, LightConversationEntity>
 
     @Query("SELECT * FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun searchConversationsOfAssistant(assistantId: String, searchText: String, sortByCreatedAt: Boolean = false): Flow<List<ConversationEntity>>
 
-    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId, is_sub_agent_run as isSubAgentRun, preview FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, CASE WHEN :sortByCreatedAt THEN create_at ELSE update_at END DESC, id ASC")
     fun searchConversationsOfAssistantPaging(assistantId: String, searchText: String, sortByCreatedAt: Boolean = false): PagingSource<Int, LightConversationEntity>
 
     @Query("SELECT * FROM conversationentity WHERE id = :id")

@@ -782,7 +782,7 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             showTypeSheet = true
         },
     ) {
-        Icon(HugeIcons.Add01, "Add")
+        Icon(HugeIcons.Add01, stringResource(R.string.accessibility_add_provider))
     }
 
     if (showTypeSheet) {

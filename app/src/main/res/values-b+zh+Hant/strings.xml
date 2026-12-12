@@ -3172,6 +3172,7 @@
     <string name="mcp_oauth_authorize">OAuth 授權</string>
     <string name="mcp_oauth_cancel">取消授權</string>
     <string name="chat_list_clear_selection">清除選擇</string>
+    <string name="chat_list_selection_toolbar">訊息選擇工具列</string>
     <string name="chat_list_select_all">全選</string>
     <string name="chat_list_confirm">確認</string>
     <string name="tts_stepfun_key_desc">從階躍星辰官網獲取金鑰: platform.stepfun.com/interface-key</string>
@@ -4986,4 +4987,13 @@
   <string name="vault_export_approval_target">目標：%1$s · %2$s</string>
   <string name="vault_export_approval_warning">此操作會在工作區檔案中寫入明文憑證。</string>
   <string name="vault_export_approval_default_workspace">第一個本機工作區（預設）</string>
+  <string name="home_tab_chats">聊天</string>
+  <string name="home_tab_assistants">助手</string>
+  <string name="home_new_chat_pick_assistant">選擇助手</string>
+  <string name="home_empty_conversations">尚無對話</string>
+  <string name="home_generating">正在回覆…</string>
+  <string name="home_preview_format">%1$s: %2$s</string>
+  <string name="home_manage_assistants">管理</string>
+  <string name="setting_im_mode_title">IM 模式首頁</string>
+  <string name="setting_im_mode_desc">啟動後先顯示對話列表和助手網格，類似即時通訊應用</string>
 </resources>

@@ -71,6 +71,7 @@ import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.ui.context.navigateToChatInStack
 import me.rerere.rikkahub.ui.hooks.readBooleanPreference
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
@@ -88,6 +89,7 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
+import me.rerere.rikkahub.ui.pages.home.HomePage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.developer.DeveloperPage
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
@@ -152,6 +154,9 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 private const val TAG = "RouteActivity"
+
+/** SharedPreferences key for IM mode; read synchronously at startup. */
+const val IM_MODE_PREFERENCE = "im_mode"
 private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val ACTION_IMAGE_GEN = "me.rerere.rikkahub.action.IMAGE_GEN"
 
@@ -164,6 +169,7 @@ class RouteActivity : ComponentActivity() {
 
         /** 保存/恢复导航栈中的会话 id，避免界面重建后落到新会话。 */
         private const val KEY_CHAT_STACK = "rikkahub_chat_stack"
+        private const val KEY_IM_HOME = "rikkahub_im_home"
     }
 
     private val okHttpClient by inject<OkHttpClient>()
@@ -174,6 +180,7 @@ class RouteActivity : ComponentActivity() {
     // 界面被系统回收后重建时，用这里带回原来的会话栈；
     // null 表示真正的冷启动（按偏好决定是否新建会话）。
     private var restoredChatIds: List<String>? = null
+    private var restoredImHome: Boolean = false
 
     // Volume key listener registry — last registered handler wins
     internal val volumeKeyListeners = mutableListOf<(isVolumeUp: Boolean) -> Boolean>()
@@ -204,6 +211,7 @@ class RouteActivity : ComponentActivity() {
             handleIntent(intent)
         } else {
             restoredChatIds = savedInstanceState.getStringArrayList(KEY_CHAT_STACK)?.toList()
+            restoredImHome = savedInstanceState.getBoolean(KEY_IM_HOME, false)
         }
         setContent {
             RikkahubTheme {
@@ -259,7 +267,13 @@ class RouteActivity : ComponentActivity() {
             else -> validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
-            backStack.add(destination)
+            if (destination is Screen.Chat && backStack.firstOrNull() == Screen.Home) {
+                // IM mode: the opened chat sits directly above Home so Back
+                // returns to the list, not to whatever page was on top.
+                navigateToChatInStack(backStack, destination)
+            } else {
+                backStack.add(destination)
+            }
         }
     }
 
@@ -319,6 +333,7 @@ class RouteActivity : ComponentActivity() {
         if (ids.isNotEmpty()) {
             outState.putStringArrayList(KEY_CHAT_STACK, ArrayList(ids))
         }
+        outState.putBoolean(KEY_IM_HOME, navStack?.firstOrNull() == Screen.Home)
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -348,20 +363,38 @@ class RouteActivity : ComponentActivity() {
         // 界面重建（非冷启动）时回到原来的会话，不因"启动时新建对话"偏好而跳到新会话；
         // 冷启动仍按偏好执行。Chat 的附加字段（分享文本/文件）在重建场景已提交，不再带回。
         val restored = restoredChatIds?.takeIf { it.isNotEmpty() }
+        // IM mode decides the stack bottom synchronously from preferences,
+        // before settings finish loading; classic mode is unchanged.
+        val imModeOnStart = remember {
+            restoredImHome || (restored == null && readBooleanPreference(IM_MODE_PREFERENCE, false))
+        }
         val initialChatIds = remember {
-            restored
-                ?: resolveInitialChatStack(
+            when {
+                restored != null -> restored
+                imModeOnStart -> listOfNotNull(
+                    deepLinkConversationId?.takeIf { Uuid.parseOrNull(it) != null },
+                )
+                else -> resolveInitialChatStack(
                     deepLinkConversationId = deepLinkConversationId,
                     createNewOnStart = readBooleanPreference("create_new_conversation_on_start", true),
                     lastConversationId = readStringPreference("lastConversationId", null),
                     newId = { Uuid.random().toString() },
                 )
+            }
         }
 
-        val backStack = if (initialChatIds.size > 1) {
-            rememberNavBackStack(Screen.Chat(initialChatIds[0]), Screen.Chat(initialChatIds[1]))
-        } else {
-            rememberNavBackStack(Screen.Chat(initialChatIds[0]))
+        val initialStack: List<NavKey> = remember {
+            buildList {
+                if (imModeOnStart) add(Screen.Home)
+                initialChatIds.forEach { add(Screen.Chat(it)) }
+                if (isEmpty()) add(Screen.Chat(Uuid.random().toString()))
+            }
+        }
+        // At most Home plus two chats (deep link over the default chat).
+        val backStack = when (initialStack.size) {
+            1 -> rememberNavBackStack(initialStack[0])
+            2 -> rememberNavBackStack(initialStack[0], initialStack[1])
+            else -> rememberNavBackStack(initialStack[0], initialStack[1], initialStack[2])
         }
         SideEffect {
             navStack = backStack
@@ -463,8 +496,13 @@ class RouteActivity : ComponentActivity() {
                                     id = Uuid.parseOrNull(key.id) ?: Uuid.random(),
                                     text = key.text,
                                     files = key.files.map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parseOrNull(it) }
+                                    nodeId = key.nodeId?.let { Uuid.parseOrNull(it) },
+                                    assistantId = key.assistantId?.let { Uuid.parseOrNull(it) }
                                 )
+                            }
+
+                            entry<Screen.Home> {
+                                HomePage()
                             }
 
                             entry<Screen.ShareHandler> { key ->
@@ -842,8 +880,15 @@ sealed interface Screen : NavKey {
         val id: String,
         val text: String? = null,
         val files: List<String> = emptyList(),
-        val nodeId: String? = null
+        val nodeId: String? = null,
+        // Explicit assistant for a brand-new conversation (IM home picker);
+        // null keeps the current-assistant behavior.
+        val assistantId: String? = null
     ) : Screen
+
+    /** IM mode home: conversation list plus assistant grid, stack bottom. */
+    @Serializable
+    data object Home : Screen
 
     @Serializable
     data class ShareHandler(val text: String, val streamUri: String? = null) : Screen

@@ -56,4 +56,8 @@ data class ConversationEntity(
     val maxToolStepsOverride: Int = 0,
     @ColumnInfo("is_sub_agent_run", defaultValue = "0")
     val isSubAgentRun: Boolean = false,
+    // Last-message summary for list rows, maintained on save; empty until the
+    // conversation is saved again after this column was added.
+    @ColumnInfo("preview", defaultValue = "")
+    val preview: String = "",
 )

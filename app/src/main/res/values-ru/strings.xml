@@ -2775,6 +2775,7 @@
   <string name="mcp_oauth_authorize">Авторизация OAuth</string>
   <string name="mcp_oauth_cancel">Отменить авторизацию</string>
   <string name="chat_list_clear_selection">Снять выделение</string>
+  <string name="chat_list_selection_toolbar">Панель выбора сообщений</string>
   <string name="chat_list_select_all">Выбрать все</string>
   <string name="chat_list_confirm">Подтвердить</string>
   <string name="tts_stepfun_key_desc">Получите ключ на сайте StepFun: platform.stepfun.com/interface-key</string>
@@ -4991,4 +4992,13 @@
   <string name="vault_export_approval_target">Цель: %1$s · %2$s</string>
   <string name="vault_export_approval_warning">В файл рабочей области будут записаны открытые учётные данные.</string>
   <string name="vault_export_approval_default_workspace">первая локальная рабочая область (по умолчанию)</string>
+  <string name="home_tab_chats">Чаты</string>
+  <string name="home_tab_assistants">Ассистенты</string>
+  <string name="home_new_chat_pick_assistant">Выберите ассистента</string>
+  <string name="home_empty_conversations">Пока нет разговоров</string>
+  <string name="home_generating">Отвечает…</string>
+  <string name="home_preview_format">%1$s: %2$s</string>
+  <string name="home_manage_assistants">Управление</string>
+  <string name="setting_im_mode_title">Домашний экран IM</string>
+  <string name="setting_im_mode_desc">Начинать со списка разговоров и сетки ассистентов, как в мессенджере</string>
 </resources>

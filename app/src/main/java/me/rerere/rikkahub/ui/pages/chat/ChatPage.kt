@@ -82,12 +82,13 @@ fun ChatPage(
     text: String?,
     files: List<Uri>,
     nodeId: Uuid? = null,
+    assistantId: Uuid? = null,
 ) {
     val vm: ChatVM =
         koinViewModel(
             key = id.toString(),
             parameters = {
-                parametersOf(id.toString())
+                parametersOf(chatVmKey(id.toString(), assistantId?.toString()))
             },
         )
     val navController = LocalNavController.current
@@ -202,6 +203,7 @@ fun ChatPage(
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = true,
+                    showBack = navController.isImMode,
                     errors = errors,
                     onDismissError = { vm.dismissError(it) },
                     onClearAllErrors = { vm.clearAllErrors() },
@@ -237,6 +239,7 @@ fun ChatPage(
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = false,
+                    showBack = navController.isImMode,
                     errors = errors,
                     onDismissError = { vm.dismissError(it) },
                     onClearAllErrors = { vm.clearAllErrors() },
@@ -307,6 +310,7 @@ private fun ChatPageContent(
     processingStatus: String? = null,
     setting: Settings,
     bigScreen: Boolean,
+    showBack: Boolean = false,
     conversation: Conversation,
     drawerState: DrawerState,
     navController: Navigator,
@@ -458,6 +462,8 @@ private fun ChatPageContent(
         Scaffold(
             topBar = {
                 TopBar(
+                    showBack = showBack,
+                    onBackClick = { navController.popBackStack() },
                     settings = setting,
                     conversation = conversation,
                     bigScreen = bigScreen,

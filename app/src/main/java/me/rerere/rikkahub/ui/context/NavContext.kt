@@ -37,6 +37,28 @@ class Navigator(
         backStack.add(screen)
     }
 
+    /** IM mode is expressed by the stack itself: Home sits at the bottom. */
+    val isImMode: Boolean get() = isImModeStack(backStack)
+
+    /**
+     * Opens a chat as the only page above the stack bottom. In IM mode the
+     * Home bottom is kept so Back returns to the conversation list; in the
+     * classic layout the stack is cleared exactly as before.
+     */
+    fun navigateToChat(screen: Screen.Chat) {
+        navigateToChatInStack(backStack, screen)
+    }
+
+    /**
+     * Applies an IM mode toggle to the live stack without a restart.
+     * [fallbackChat] becomes the bottom when leaving IM mode with no chat
+     * anywhere in the stack (for example toggling from settings opened
+     * straight from Home), so Back never lands on an empty stack.
+     */
+    fun applyImMode(enabled: Boolean, fallbackChat: Screen.Chat) {
+        applyImModeToStack(backStack, enabled, fallbackChat)
+    }
+
     fun popBackStack() {
         if (backStack.size > 1) backStack.removeLastOrNull()
     }
@@ -87,3 +109,35 @@ val LocalNavController =
  */
 val LocalActivityResultRegistryOrNull =
     compositionLocalOf<ActivityResultRegistryOwner?> { null }
+
+internal fun isImModeStack(backStack: List<NavKey>): Boolean =
+    backStack.firstOrNull() == Screen.Home
+
+internal fun navigateToChatInStack(backStack: MutableList<NavKey>, screen: Screen.Chat) {
+    if (isImModeStack(backStack)) {
+        while (backStack.size > 1) {
+            backStack.removeLastOrNull()
+        }
+        backStack.add(screen)
+    } else {
+        backStack.clear()
+        backStack.add(screen)
+    }
+}
+
+internal fun applyImModeToStack(
+    backStack: MutableList<NavKey>,
+    enabled: Boolean,
+    fallbackChat: Screen.Chat,
+) {
+    if (enabled) {
+        if (!isImModeStack(backStack)) {
+            backStack.add(0, Screen.Home)
+        }
+    } else if (isImModeStack(backStack)) {
+        backStack.removeAt(0)
+        if (backStack.none { it is Screen.Chat }) {
+            backStack.add(0, fallbackChat)
+        }
+    }
+}

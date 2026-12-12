@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.filter
-import androidx.paging.insertSeparators
 import androidx.paging.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +31,6 @@ import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.generateTitle
 import me.rerere.rikkahub.utils.toLocalString
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.uuid.Uuid
 
 class ChatDrawerVM(
@@ -111,60 +109,15 @@ class ChatDrawerVM(
                 }
 
             pagingSource.map { pagingData ->
-                // ⚠ 顺序不可调换：insertSeparators 只能从「传入的项」推导分组标题。
-                // 若先按折叠态过滤，被折叠分组内无存活项 → 标题不生成 → 整组连标题一起消失，
-                // 且没有可点击的标题（折叠不可逆）。故先生成标题，再过滤。
+                // Headers are generated before collapse filtering (see
+                // withConversationHeaders): filtering first would drop the
+                // header of a fully collapsed group and hide it for good.
                 pagingData
-                    .map { ConversationListItem.Item(it) }
-                    .insertSeparators<ConversationListItem.Item, ConversationListItem> { before, after ->
-                        when {
-                            // 跨越「子代理运行 / 普通会话」边界时插入子代理分组标题
-                            before is ConversationListItem.Item &&
-                                after is ConversationListItem.Item &&
-                                before.conversation.isSubAgentRun != after.conversation.isSubAgentRun -> {
-                                ConversationListItem.SubAgentHeader
-                            }
-
-                            // 子代理运行分组位于列表最前时也要有标题
-                            before == null &&
-                                after is ConversationListItem.Item &&
-                                after.conversation.isSubAgentRun -> {
-                                ConversationListItem.SubAgentHeader
-                            }
-
-                            before == null && after is ConversationListItem.Item -> {
-                                if (after.conversation.isPinned) {
-                                    ConversationListItem.PinnedHeader
-                                } else {
-                                    dateHeaderOf(after.conversation, query.sortByCreatedAt)
-                                }
-                            }
-
-                            before is ConversationListItem.Item && after is ConversationListItem.Item -> {
-                                if (before.conversation.isPinned && !after.conversation.isPinned) {
-                                    dateHeaderOf(after.conversation, query.sortByCreatedAt)
-                                } else if (!after.conversation.isPinned) {
-                                    val beforeDate =
-                                        before.conversation.localDate(query.sortByCreatedAt)
-                                    val afterDate =
-                                        after.conversation.localDate(query.sortByCreatedAt)
-
-                                    if (beforeDate != afterDate) {
-                                        dateHeaderOf(after.conversation, query.sortByCreatedAt)
-                                    } else {
-                                        null
-                                    }
-                                } else {
-                                    null
-                                }
-                            }
-
-                            else -> {
-                                null
-                            }
-                        }
-                    }
-                    // 折叠过滤放在标题生成之后：分组标题恒保留（可再次点击展开），只滤掉组内会话。
+                    .withConversationHeaders(
+                        sortByCreatedAt = query.sortByCreatedAt,
+                        includeSubAgentHeader = true,
+                        dateLabel = { date -> getDateLabel(date) },
+                    )
                     .filter { item ->
                         isConversationListItemVisible(
                             item = item,
@@ -295,12 +248,6 @@ class ChatDrawerVM(
         return targets.size
     }
 
-    /** 会话所属日期的分组标题（折叠 key 与标签均取自该日期）。 */
-    private fun dateHeaderOf(conversation: Conversation, sortByCreatedAt: Boolean): ConversationListItem.DateHeader {
-        val date = conversation.localDate(sortByCreatedAt)
-        return ConversationListItem.DateHeader(date = date, label = getDateLabel(date))
-    }
-
     private fun getDateLabel(date: LocalDate): String {
         val today = LocalDate.now()
         val yesterday = today.minusDays(1)
@@ -347,6 +294,3 @@ internal fun isConversationListItemVisible(
         else -> true
     }
 
-/** 会话所属的本地日期（列表分组与折叠 key 都用它）。 */
-private fun Conversation.localDate(sortByCreatedAt: Boolean = false): LocalDate =
-    (if (sortByCreatedAt) createAt else updateAt).atZone(ZoneId.systemDefault()).toLocalDate()

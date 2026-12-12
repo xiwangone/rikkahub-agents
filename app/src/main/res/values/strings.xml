@@ -3347,6 +3347,7 @@
   <string name="mcp_oauth_authorize">Authorize OAuth</string>
   <string name="mcp_oauth_cancel">Cancel authorization</string>
   <string name="chat_list_clear_selection">Clear selection</string>
+  <string name="chat_list_selection_toolbar">Message selection toolbar</string>
   <string name="chat_list_select_all">Select all</string>
   <string name="chat_list_confirm">Confirm</string>
   <string name="tts_stepfun_key_desc">Get the key from the StepFun console: platform.stepfun.com/interface-key</string>
@@ -4984,4 +4985,13 @@
   <string name="vault_export_approval_target">Target: %1$s · %2$s</string>
   <string name="vault_export_approval_warning">This writes plaintext credentials to a workspace file.</string>
   <string name="vault_export_approval_default_workspace">first local workspace (default)</string>
+  <string name="home_tab_chats">Chats</string>
+  <string name="home_tab_assistants">Assistants</string>
+  <string name="home_new_chat_pick_assistant">Choose an assistant</string>
+  <string name="home_empty_conversations">No conversations yet</string>
+  <string name="home_generating">Replying…</string>
+  <string name="home_preview_format">%1$s: %2$s</string>
+  <string name="home_manage_assistants">Manage</string>
+  <string name="setting_im_mode_title">IM mode home</string>
+  <string name="setting_im_mode_desc">Start on a conversation list with an assistant grid, like a messaging app</string>
 </resources>

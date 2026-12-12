@@ -105,7 +105,10 @@ class ChatVM(
     private val draftStore: ChatDraftStore,
     private val appScope: AppScope,
 ) : ViewModel() {
-    private val _conversationId: Uuid = Uuid.parse(id)
+    // The DI key packs conversation id and the optional explicitly requested
+    // assistant id (see chatVmKey); plain ids keep working unchanged.
+    private val _conversationId: Uuid = Uuid.parse(id.substringBefore('|'))
+    private val requestedAssistantId: String? = id.substringAfter('|', "").ifEmpty { null }
     val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
 
     // 会话级 token 累计（当前分支所有消息 usage 之和），供聊天底部统计条展示
@@ -226,7 +229,7 @@ class ChatVM(
 
     @OptIn(FlowPreview::class)
     private fun launchDraftSync() = viewModelScope.launch {
-        chatService.initializeConversation(_conversationId)
+        chatService.initializeConversation(_conversationId, requestedAssistantId?.let { Uuid.parseOrNull(it) })
         draftRestored.complete(restoreDraft())
         launch {
             chatService.conversationDeletedFlow.collect { id ->
@@ -1035,3 +1038,7 @@ class ChatVM(
         _autoTaskActive.value = false
     }
 }
+
+/** Packs a conversation id and optional requested assistant id into one DI key. */
+internal fun chatVmKey(conversationId: String, assistantId: String?): String =
+    if (assistantId == null) conversationId else "$conversationId|$assistantId"

@@ -60,7 +60,11 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.IM_MODE_PREFERENCE
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
+import kotlin.uuid.Uuid
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.AppLocale
 import me.rerere.rikkahub.utils.plus
@@ -148,6 +152,11 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     AgentOverlay.PREF_ENABLED,
                     true,
                 )
+                var imModeEnabled by rememberSharedPreferenceBoolean(
+                    IM_MODE_PREFERENCE,
+                    false,
+                )
+                val navController = LocalNavController.current
                 CardGroup {
                     item(
                         onClick = { showLanguageDialog = true },
@@ -170,6 +179,22 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         },
                         supportingContent = {
                             Text(stringResource(R.string.setting_display_page_create_new_conversation_on_start_desc))
+                        },
+                    )
+                    switchItem(
+                        checked = imModeEnabled,
+                        onCheckedChange = { enabled ->
+                            imModeEnabled = enabled
+                            navController.applyImMode(
+                                enabled = enabled,
+                                fallbackChat = Screen.Chat(Uuid.random().toString()),
+                            )
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_im_mode_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_im_mode_desc))
                         },
                     )
                     switchItem(

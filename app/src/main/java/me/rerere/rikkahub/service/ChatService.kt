@@ -66,6 +66,7 @@ import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.MessageNode
@@ -732,7 +733,7 @@ class ChatService(
 
     // ---- 初始化对话 ----
 
-    suspend fun initializeConversation(conversationId: Uuid) {
+    suspend fun initializeConversation(conversationId: Uuid, assistantId: Uuid? = null) {
         val session = getOrCreateSession(conversationId)
         session.initMutex.withLock {
             if (session.isInitialized || session.isGenerating || session.state.value.messageNodes.isNotEmpty()) {
@@ -748,7 +749,17 @@ class ChatService(
             } else {
                 // 新建对话, 并添加预设消息
                 val currentSettings = settingsStore.settingsFlowRaw.first()
-                val assistant = currentSettings.getCurrentAssistant()
+                // An explicit assistant (picked on the IM home page) wins over
+                // the global current one without pre-switching it, so a
+                // concurrent switch cannot steal the new conversation.
+                val assistant = resolveNewConversationAssistant(
+                    assistants = currentSettings.assistants,
+                    currentAssistantId = currentSettings.assistantId,
+                    requestedAssistantId = assistantId,
+                )
+                if (assistant.id != currentSettings.assistantId) {
+                    settingsStore.updateAssistant(assistant.id)
+                }
                 val newConversation =
                     Conversation
                         .ofId(
@@ -932,3 +943,17 @@ class ChatService(
 
     suspend fun stopGeneration(conversationId: Uuid) = stopGenerationImpl(conversationId)
 }
+
+/**
+ * Picks the assistant for a brand-new conversation: an explicitly requested
+ * assistant that still exists wins, otherwise the current assistant (falling
+ * back to the first one, mirroring Settings.getCurrentAssistant).
+ */
+internal fun resolveNewConversationAssistant(
+    assistants: List<Assistant>,
+    currentAssistantId: Uuid,
+    requestedAssistantId: Uuid?,
+): Assistant =
+    assistants.firstOrNull { it.id == requestedAssistantId }
+        ?: assistants.firstOrNull { it.id == currentAssistantId }
+        ?: assistants.first()

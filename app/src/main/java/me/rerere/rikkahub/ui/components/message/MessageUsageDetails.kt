@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -67,8 +66,6 @@ internal fun MessageUsageDetails(
     multipleModelRequestCount: Int?,
     contextWindowTokens: Long?,
     durationMillis: Long?,
-    maxWidth: androidx.compose.ui.unit.Dp,
-    maxHeight: androidx.compose.ui.unit.Dp,
     sessionTotals: TokenBudgetTracker.Totals? = null,
     toolSurfaceEstimate: Pair<Int, Int>? = null,
 ) {
@@ -87,11 +84,9 @@ internal fun MessageUsageDetails(
     Column(
         modifier =
             Modifier
-                .widthIn(max = 360.dp)
-                .widthIn(max = maxWidth)
-                .heightIn(max = maxHeight)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 2.dp, vertical = 4.dp),
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ContextUsageBar(
@@ -500,6 +495,10 @@ private fun UsageDetailRow(
             )
             Text(
                 text = value,
+                style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.End,
             )
@@ -516,6 +515,10 @@ private fun UsageDetailRow(
             )
             Text(
                 text = value,
+                style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
                 modifier = Modifier.weight(0.45f),
                 textAlign = TextAlign.End,
             )

@@ -599,6 +599,13 @@ private fun CodeBlockPreview(
     )
 }
 
+// 输入框逐键在主线程全量高亮，超限降级纯文本避免大段脚本编辑卡顿。
+// 阈值与 :highlight 的缓存上限（20,000 字）对齐：超过后高亮结果本就不进缓存，
+// 逐键同步分词与 span 排版的开销随长度线性增长，纯文本不影响编辑与提交。
+internal const val MAX_INPUT_HIGHLIGHT_LENGTH = 20_000
+
+internal fun shouldHighlightInput(length: Int): Boolean = length in 1..MAX_INPUT_HIGHLIGHT_LENGTH
+
 class HighlightCodeVisualTransformation(
     val language: String,
     val highlighter: CodeHighlighter,
@@ -609,8 +616,8 @@ class HighlightCodeVisualTransformation(
         val annotatedString =
             try {
                 val colorPalette = if (darkMode) AtomOneDarkPalette else AtomOneLightPalette
-                if (text.text.isEmpty()) {
-                    AnnotatedString("")
+                if (!shouldHighlightInput(text.text.length)) {
+                    AnnotatedString(text.text)
                 } else {
                     // 缓存由 :highlight 的 CodeHighlighter 单点负责（容量 = highlightCacheCapacity，
                     // 跟随渲染档位，见 RememberRenderProfile.kt）；app 侧不再另建一套 LRU

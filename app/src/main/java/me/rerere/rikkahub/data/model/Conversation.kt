@@ -49,7 +49,11 @@ data class Conversation(
     // 所属文件夹（助手内分组），null 表示未归入任何文件夹
     val folderId: Uuid? = null,
     @Transient
-    val newConversation: Boolean = false
+    val newConversation: Boolean = false,
+    // Read-only list summary carried from storage; recomputed from the
+    // messages on every save, never serialized with the conversation.
+    @Transient
+    val preview: String = ""
 ) {
     val files: List<Uri>
         get() = messageNodes

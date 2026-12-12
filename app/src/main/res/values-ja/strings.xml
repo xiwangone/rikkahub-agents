@@ -2780,6 +2780,7 @@
   <string name="mcp_oauth_authorize">OAuth 認証</string>
   <string name="mcp_oauth_cancel">認証をキャンセル</string>
   <string name="chat_list_clear_selection">選択をクリア</string>
+  <string name="chat_list_selection_toolbar">メッセージ選択ツールバー</string>
   <string name="chat_list_select_all">すべて選択</string>
   <string name="chat_list_confirm">確認</string>
   <string name="tts_stepfun_key_desc">StepFun 公式サイトでキーを取得: platform.stepfun.com/interface-key</string>
@@ -4987,4 +4988,13 @@
   <string name="vault_export_approval_target">対象：%1$s · %2$s</string>
   <string name="vault_export_approval_warning">ワークスペースのファイルに平文の資格情報を書き込みます。</string>
   <string name="vault_export_approval_default_workspace">既定の最初のローカルワークスペース</string>
+  <string name="home_tab_chats">チャット</string>
+  <string name="home_tab_assistants">アシスタント</string>
+  <string name="home_new_chat_pick_assistant">アシスタントを選択</string>
+  <string name="home_empty_conversations">会話はまだありません</string>
+  <string name="home_generating">返信中…</string>
+  <string name="home_preview_format">%1$s: %2$s</string>
+  <string name="home_manage_assistants">管理</string>
+  <string name="setting_im_mode_title">IM モードホーム</string>
+  <string name="setting_im_mode_desc">メッセージアプリのように会話リストとアシスタント一覧から開始します</string>
 </resources>

@@ -171,11 +171,15 @@ import me.rerere.rikkahub.workflow.db.WorkflowRunEntity
         // v53: ssh_hosts 身份从用户可改的 name 换成稳定 id（id 作主键、name 唯一
         // 索引）。主键变更 + 存量行逐行生成 id，自动迁移推断不了，
         // 由手写 Migration_52_53 重建表完成。
+        // v54: conversationentity adds preview (last-message summary for list
+        // rows), non-null with an empty default; pure column addition, and
+        // existing rows are not backfilled -- the next save fills it in.
+        AutoMigration(from = 53, to = 54),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
 abstract class AppDatabase : RoomDatabase() {
-    companion object { const val VERSION = 53 }
+    companion object { const val VERSION = 54 }
     abstract fun conversationDao(): ConversationDAO
 
     abstract fun conversationCompactionDao(): ConversationCompactionDAO

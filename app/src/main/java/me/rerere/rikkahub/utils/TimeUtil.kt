@@ -5,10 +5,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeFormatterBuilder
 import java.time.format.FormatStyle
-import java.time.format.TextStyle
-import java.time.temporal.ChronoField
 import java.util.Locale
 
 fun Instant.toLocalDate(): String {
@@ -61,39 +58,90 @@ fun LocalDateTime.toMessageTimeString(): String {
 
 fun LocalDate.toLocalString(includeYear: Boolean): String {
     val locale = Locale.getDefault()
-    val formatter =
-        if (includeYear) {
-            DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
-        } else {
-            if (isMonthFirstLocale(locale)) {
-                // Month-day format (e.g., "Sep 20" for US English)
-                DateTimeFormatterBuilder()
-                    .appendText(ChronoField.MONTH_OF_YEAR, TextStyle.SHORT)
-                    .appendLiteral(' ')
-                    .appendValue(ChronoField.DAY_OF_MONTH)
-                    .toFormatter(locale)
-            } else {
-                // Day-month format (e.g., "20 sep" for Swedish)
-                DateTimeFormatterBuilder()
-                    .appendValue(ChronoField.DAY_OF_MONTH)
-                    .appendLiteral(' ')
-                    .appendText(ChronoField.MONTH_OF_YEAR, TextStyle.SHORT)
-                    .toFormatter(locale)
-            }
-        }
-
-    return formatter.format(this)
+    return if (includeYear) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(this)
+    } else {
+        formatMonthDay(this, locale)
+    }
 }
 
-private fun isMonthFirstLocale(locale: Locale): Boolean {
-    val monthFirstCountries =
-        setOf(
-            "US", // 美国
-            "PH", // 菲律宾
-            "CA", // 加拿大(虽然魁北克可能使用日-月格式)
-            "CN", // 中国
-        )
-    return monthFirstCountries.contains(locale.country)
+/**
+ * Month-day label in the locale's own field order and literals (for example
+ * a Chinese locale yields the month before the day with its unit characters,
+ * a German locale yields day before month). The order is derived from the
+ * locale's medium date pattern instead of a hand-maintained country list,
+ * which misordered locales whose country was missing from the list.
+ */
+internal fun formatMonthDay(date: LocalDate, locale: Locale): String {
+    val pattern = monthDayPattern(locale)
+    return DateTimeFormatter.ofPattern(pattern, locale).format(date)
+}
+
+private val CJK_RANGES = listOf(0x4E00..0x9FFF, 0x3040..0x30FF, 0xAC00..0xD7AF)
+
+private operator fun List<IntRange>.contains(code: Int): Boolean = any { code in it }
+
+private data class PatternToken(val text: String, val field: Char?)
+
+private fun Char.isPatternLetter(): Boolean = this in 'A'..'Z' || this in 'a'..'z'
+
+/** Splits a date pattern into field runs and literal runs (quoted or not). */
+private fun tokenizeDatePattern(pattern: String): List<PatternToken> {
+    val tokens = mutableListOf<PatternToken>()
+    var i = 0
+    while (i < pattern.length) {
+        val c = pattern[i]
+        when {
+            c == '\'' -> {
+                val end = pattern.indexOf('\'', i + 1)
+                val stop = if (end < 0) pattern.length else end + 1
+                tokens.add(PatternToken(pattern.substring(i, stop), null))
+                i = stop
+            }
+            c.isPatternLetter() -> {
+                var j = i
+                while (j < pattern.length && pattern[j] == c) j++
+                tokens.add(PatternToken(pattern.substring(i, j), c))
+                i = j
+            }
+            else -> {
+                var j = i
+                while (j < pattern.length && !pattern[j].isPatternLetter() && pattern[j] != '\'') j++
+                tokens.add(PatternToken(pattern.substring(i, j), null))
+                i = j
+            }
+        }
+    }
+    return tokens
+}
+
+private fun PatternToken.render(): String = when (field) {
+    'M' -> "M".repeat(text.length.coerceIn(1, 4))
+    'd' -> "d"
+    null ->
+        if (text.startsWith("'") || text.none { it.isLetter() }) {
+            text
+        } else {
+            "'" + text.replace("'", "''") + "'"
+        }
+    else -> ""
+}
+
+internal fun monthDayPattern(locale: Locale): String {
+    val medium = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
+    val fullPattern = (medium as? java.text.SimpleDateFormat)?.toPattern() ?: return "MMM d"
+    val tokens = tokenizeDatePattern(fullPattern)
+    val first = tokens.indexOfFirst { it.field == 'M' || it.field == 'd' }
+    val last = tokens.indexOfLast { it.field == 'M' || it.field == 'd' }
+    if (first < 0 || last < first) return "MMM d"
+    val segment = tokens.subList(first, last + 1).toMutableList()
+    // Keep a trailing unit literal (for example the day unit in CJK locales)
+    // but drop separators that belonged to the removed year field.
+    val trailing = tokens.getOrNull(last + 1)
+    if (trailing != null && trailing.field == null && trailing.text.any { it.code in CJK_RANGES }) {
+        segment.add(trailing)
+    }
+    return segment.joinToString("") { it.render() }.ifBlank { "MMM d" }
 }
 
 /**

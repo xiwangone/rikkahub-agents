@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerializationException
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
@@ -81,6 +83,20 @@ class ConversationRepository(
             enablePlaceholders = false
         ),
         pagingSourceFactory = { conversationDAO.getConversationsOfAssistantPaging(assistantId.toString(), sortByCreatedAt) }
+    ).flow.map { pagingData ->
+        pagingData.map { entity ->
+            conversationSummaryToConversation(entity)
+        }
+    }
+
+    /** Whole-account paging for the IM home list (sub-agent runs excluded in SQL). */
+    fun getAllConversationsPaging(sortByCreatedAt: Boolean = false): Flow<PagingData<Conversation>> = Pager(
+        config = PagingConfig(
+            pageSize = PAGE_SIZE,
+            initialLoadSize = INITIAL_LOAD_SIZE,
+            enablePlaceholders = false
+        ),
+        pagingSourceFactory = { conversationDAO.getAllConversationsPaging(sortByCreatedAt) }
     ).flow.map { pagingData ->
         pagingData.map { entity ->
             conversationSummaryToConversation(entity)
@@ -447,6 +463,8 @@ class ConversationRepository(
             updateAt = Instant.ofEpochMilli(entity.updateAt),
             messageNodes = emptyList(),
             folderId = entity.folderId.ifEmpty { null }?.let { Uuid.parse(it) },
+            isSubAgentRun = entity.isSubAgentRun,
+            preview = entity.preview,
         )
     }
 
@@ -543,6 +561,8 @@ data class LightConversationEntity(
     val createAt: Long,
     val updateAt: Long,
     val folderId: String = "",
+    val isSubAgentRun: Boolean = false,
+    val preview: String = "",
 )
 
 data class ConversationPageResult(
@@ -572,6 +592,7 @@ internal fun conversationToConversationEntityImpl(conversation: Conversation): C
         isSubAgentRun = conversation.isSubAgentRun,
         // 会话级模型：空串 = 跟随所属助手（旧的空字段行沿用助手模型，行为不变）
         chatModelId = encodeChatModelId(conversation.chatModelId),
+        preview = computeConversationPreview(conversation),
     )
 }
 
@@ -602,7 +623,46 @@ internal fun conversationEntityToConversationImpl(
         maxToolStepsOverride = conversationEntity.maxToolStepsOverride.takeIf { it > 0 },
         isSubAgentRun = conversationEntity.isSubAgentRun,
         chatModelId = decodeChatModelId(conversationEntity.chatModelId),
+        preview = conversationEntity.preview,
     )
+}
+
+/**
+ * Last-message summary stored on the conversation row for list display.
+ *
+ * Walks the current branch backwards for the newest user/assistant message
+ * with text, strips common Markdown markers, collapses whitespace to one
+ * line and caps the result at 100 characters. When no such message exists
+ * (for example a light conversation loaded without nodes) the summary
+ * already carried by [conversation] is kept, so a metadata-only save does
+ * not wipe a stored preview.
+ */
+internal fun computeConversationPreview(conversation: Conversation): String {
+    for (node in conversation.messageNodes.asReversed()) {
+        val message = node.messages.getOrNull(node.selectIndex) ?: continue
+        if (message.role != MessageRole.USER && message.role != MessageRole.ASSISTANT) continue
+        val text = message.parts
+            .filterIsInstance<UIMessagePart.Text>()
+            .joinToString(separator = "\n") { it.text }
+        val summary = summarizePreviewText(text)
+        if (summary.isNotEmpty()) return summary
+    }
+    return conversation.preview
+}
+
+internal fun summarizePreviewText(raw: String): String {
+    var text = raw
+    text = text.replace(Regex("(?s)```[a-zA-Z0-9_-]*\\n?"), " ")
+    text = text.replace("```", " ")
+    text = text.replace(Regex("!\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
+    text = text.replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+    text = text.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s+"), "")
+    text = text.replace(Regex("(?m)^\\s*>\\s?"), "")
+    text = text.replace(Regex("(?m)^\\s*(?:[-*+]|\\d+[.)])\\s+"), "")
+    text = text.replace(Regex("<[^>]+>"), " ")
+    text = text.replace(Regex("(\\*\\*|__|~~|\\*|_|`)"), "")
+    text = text.replace(Regex("\\s+"), " ").trim()
+    return text.take(100)
 }
 
 /**

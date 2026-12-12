@@ -2247,6 +2247,7 @@
   <string name="mcp_oauth_authorize">تفويض OAuth</string>
   <string name="mcp_oauth_cancel">إلغاء التفويض</string>
   <string name="chat_list_clear_selection">مسح التحديد</string>
+  <string name="chat_list_selection_toolbar">شريط أدوات تحديد الرسائل</string>
   <string name="chat_list_select_all">تحديد الكل</string>
   <string name="chat_list_confirm">تأكيد</string>
   <string name="tts_stepfun_key_desc">احصل على المفتاح من موقع StepFun: platform.stepfun.com/interface-key</string>
@@ -4994,4 +4995,13 @@
   <string name="vault_export_approval_target">الوجهة: %1$s · %2$s</string>
   <string name="vault_export_approval_warning">سيُكتب ملف بيانات اعتماد نصي غير مشفّر في مساحة العمل.</string>
   <string name="vault_export_approval_default_workspace">أول مساحة عمل محلية (افتراضيًا)</string>
+  <string name="home_tab_chats">المحادثات</string>
+  <string name="home_tab_assistants">المساعدون</string>
+  <string name="home_new_chat_pick_assistant">اختر مساعدًا</string>
+  <string name="home_empty_conversations">لا محادثات بعد</string>
+  <string name="home_generating">يرد الآن…</string>
+  <string name="home_preview_format">%1$s: %2$s</string>
+  <string name="home_manage_assistants">إدارة</string>
+  <string name="setting_im_mode_title">الشاشة الرئيسية IM</string>
+  <string name="setting_im_mode_desc">ابدأ بقائمة المحادثات وشبكة المساعدين، مثل تطبيقات المراسلة</string>
 </resources>
