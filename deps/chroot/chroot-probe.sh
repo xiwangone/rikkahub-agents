@@ -16,7 +16,9 @@ info() { [ "$v" = 1 ] && echo "INFO: $1"; return 0; }
 if [ -r /proc/self/status ]; then
     grep -E '^(Uid|Gid|CapEff|CapBnd|Seccomp|NoNewPrivs):' /proc/self/status 2>/dev/null || true
 fi
-selinux_domain="$(cat /proc/self/attr/current 2>/dev/null | tr -d '\0\n' || id -Z 2>/dev/null || echo 'unknown')"
+# 管道退出码取 tr 的，cat 失败时 || 回退不会触发：先取值，空了再跑 id -Z
+selinux_domain="$(cat /proc/self/attr/current 2>/dev/null | tr -d '\0\n')"
+[ -n "$selinux_domain" ] || selinux_domain="$(id -Z 2>/dev/null)"
 echo "SELinux domain : ${selinux_domain:-unknown}"
 
 # 1. unshare -m private mount namespace capability (Branch A prerequisite)
@@ -31,7 +33,7 @@ if command -v unshare >/dev/null 2>&1; then
     elif unshare -m /system/bin/true 2>/dev/null || unshare -m /bin/true 2>/dev/null; then
         warn_ "unshare -m ran but namespace id unchanged/unreadable (chroot-run.sh will refuse to mount)"
     else
-        warn_ "unshare -m failed (will rely on trap unmount fallback)"
+        warn_ "unshare -m failed (chroot-run.sh will refuse to start)"
     fi
 else
     warn_ "unshare binary not found"

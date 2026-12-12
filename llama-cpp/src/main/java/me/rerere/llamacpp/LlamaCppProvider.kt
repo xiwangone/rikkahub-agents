@@ -310,6 +310,9 @@ class LlamaCppProvider(
             // closed, so a later delta with text but no reasoning can close it - mirrors the
             // old merge logic's "a delta with no reasoning part closes any open reasoning part".
             var reasoningOpen = false
+            // 已发出的工具调用数：结束时据此报 finishReason（有工具 → "tool_calls"，否则 "stop"），
+            // 与 LiteRtProvider 同口径。发 null 会被上层当成断流。
+            var toolCallCount = 0
 
             val sendDelta: (ChatDelta, Boolean) -> Boolean = { delta, isFinal ->
                 val textDelta = textWatermark.advance(delta.textDelta, delta.textReset, isFinal)
@@ -330,6 +333,7 @@ class LlamaCppProvider(
                 }
                 delta.completedToolCalls.forEach { call ->
                     sentAny = true
+                    toolCallCount++
                     allOk = trySend(StreamChunk.ToolCallStart(id = call.id, toolName = call.name)).isSuccess && allOk
                     allOk = trySend(StreamChunk.ToolCallDelta(id = call.id, inputDelta = call.arguments)).isSuccess && allOk
                 }
@@ -348,7 +352,7 @@ class LlamaCppProvider(
                     // were still settling when generation stopped (see ChatDeltaTracker.consume).
                     val finalParsed = runtime.parse(accumulated.toString(), false, appliedTemplateJson)
                     sendDelta(tracker.consume(finalParsed, isPartial = false), true)
-                    trySend(StreamChunk.Finish())
+                    trySend(StreamChunk.Finish(finishReason = if (toolCallCount > 0) "tool_calls" else "stop"))
                 } finally {
                     finished.set(true)
                     close()

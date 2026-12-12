@@ -67,7 +67,8 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/getprop"
 # readlink 桩：容器里 /proc/1/ns/mnt 可能读不到，这里给"宿主"固定值，让命名空间闸门可测
 cat > "$T/bin/readlink" <<'EOF'
 #!/bin/sh
-if [ "${CT_READLINK_EMPTY:-0}" = "1" ]; then echo ""; exit 0; fi
+# CT_READLINK_EMPTY=1 模拟 readlink 失败（非 0 退出、无输出），覆盖 chroot-run.sh 的 `|| return 1` 分支
+if [ "${CT_READLINK_EMPTY:-0}" = "1" ]; then exit 1; fi
 case "$1" in
     /proc/1/ns/mnt) echo "mnt:[$CT_INIT_NS]" ;;
     /proc/self/ns/mnt) echo "mnt:[$CT_SELF_NS]" ;;

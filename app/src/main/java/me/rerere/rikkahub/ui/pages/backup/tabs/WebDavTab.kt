@@ -42,10 +42,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
@@ -121,6 +124,10 @@ fun WebDavTab(
     // 备份缺口令：弹加密设置框；设好口令后自动重试备份
     var showEncryptionDialog by remember { mutableStateOf(false) }
     var pendingBackupRetryAfterPassword by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    // 最近一次字段提交写入的配置（见 runWithCommittedFields）
+    var pendingCommit by remember { mutableStateOf<WebDavConfig?>(null) }
 
     /** 发起一次 WebDAV 备份（备份按钮与"设好口令后自动重试"共用）。 */
     fun startBackup() {
@@ -202,7 +209,29 @@ fun WebDavTab(
     }
 
     fun updateWebDavConfig(newConfig: WebDavConfig) {
+        pendingCommit = newConfig
         vm.updateSettings { current -> mergeWebDavConfig(current, newConfig) }
+    }
+
+    /**
+     * 按钮动作前先提交仍在编辑的字段：文本框失焦才写回，点按钮不抢焦点，直接跑会用旧配置。
+     * clearFocus() 同步触发失焦提交，但设置写 DataStore 是异步的，而 VM 动作立即读
+     * settings.value，所以等刚提交的配置落盘（最多 2 秒）再执行。
+     */
+    fun runWithCommittedFields(action: () -> Unit) {
+        focusManager.clearFocus()
+        val expected = pendingCommit
+        pendingCommit = null
+        if (expected == null) {
+            action()
+            return
+        }
+        scope.launch {
+            withTimeoutOrNull(2_000L) {
+                vm.settings.first { it.activeWebDavConfig().copy(id = expected.id) == expected }
+            }
+            action()
+        }
     }
 
     /** 切换当前配置。 */
@@ -427,20 +456,22 @@ fun WebDavTab(
             OutlinedButton(
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    vm.runTestWebDav { result ->
-                        result.onSuccess {
-                            toaster.show(
-                                context.getString(R.string.backup_page_connection_success),
-                                type = ToastType.Success,
-                            )
-                        }.onFailure { e ->
-                            toaster.show(
-                                context.getString(
-                                    R.string.backup_page_connection_failed,
-                                    webDavErrorText(resources, e),
-                                ),
-                                type = ToastType.Error,
-                            )
+                    runWithCommittedFields {
+                        vm.runTestWebDav { result ->
+                            result.onSuccess {
+                                toaster.show(
+                                    context.getString(R.string.backup_page_connection_success),
+                                    type = ToastType.Success,
+                                )
+                            }.onFailure { e ->
+                                toaster.show(
+                                    context.getString(
+                                        R.string.backup_page_connection_failed,
+                                        webDavErrorText(resources, e),
+                                    ),
+                                    type = ToastType.Error,
+                                )
+                            }
                         }
                     }
                 },
@@ -458,7 +489,7 @@ fun WebDavTab(
             }
             }
             Button(
-                onClick = { startBackup() },
+                onClick = { runWithCommittedFields { startBackup() } },
                 enabled = !isBackingUp,
                 modifier = Modifier.fillMaxWidth(),
             ) {

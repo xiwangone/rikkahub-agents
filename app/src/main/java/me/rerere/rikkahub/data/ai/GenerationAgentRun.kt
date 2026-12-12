@@ -255,7 +255,11 @@ internal fun truncatedStreamAction(
             else -> false
         }
     }
-    val truncated = message.streamTruncated || (message.finishReason == null && hasContent)
+    // finishReason 为空的兜底不适用于带工具调用的步（恢复旧 truncatedNoFinish 语义）：
+    // 部分提供商正常结束也不报 finishReason，带工具的步若因此判断流，工具会被定案为中断、永不执行。
+    // 真正的断流由 streamTruncated 标出，仍按截断处理。
+    val hasTool = newParts.any { it is UIMessagePart.Tool }
+    val truncated = message.streamTruncated || (message.finishReason == null && hasContent && !hasTool)
     return when {
         !truncated -> TruncatedStreamAction.NONE
         autoContinueCount < maxAutoContinue -> TruncatedStreamAction.AUTO_CONTINUE

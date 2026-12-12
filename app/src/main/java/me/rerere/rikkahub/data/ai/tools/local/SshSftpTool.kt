@@ -177,6 +177,8 @@ private suspend fun withSavedHostSession(
     // 跳板经 connectSshWithRetry 建连（与 exec 同款，跳板优先、代理命令被忽略时记警告），
     // 缓存键含跳板描述；直连时跳板段为 null。缓存键按地址算：各地址各走各的缓存条目。
     var lastError: Throwable? = null
+    // 最后一次握手错误对应的拨号地址：包装错误信封时用它，而不是主地址
+    var lastErrorHost = h.host
     var lastUnreachable: Triple<String, Int, ProbeOutcome>? = null
     val dial = SftpDialContext(context, repo, h, auth, jumpSpec, jumpOutcome, timeoutMs, sessionRef, block)
     for ((dialHost, dialPort) in h.dialTargets()) {
@@ -184,15 +186,19 @@ private suspend fun withSavedHostSession(
             is SftpAddressOutcome.Done -> return attempted.result
             is SftpAddressOutcome.Abort -> return attempted.envelope
             is SftpAddressOutcome.Next -> {
-                lastError = attempted.lastError
-                lastUnreachable = attempted.lastUnreachable
+                // 探测失败的 Next 不带握手错误：不能拿 null 盖掉前面地址的握手错误
+                attempted.lastError?.let {
+                    lastError = it
+                    lastErrorHost = dialHost
+                }
+                attempted.lastUnreachable?.let { lastUnreachable = it }
             }
         }
     }
     // 全部地址都失败：优先报最后一次握手错误；若全是探测失败，报最后一次探测信封。
     lastError?.let { e ->
         AppLog.w(TAG_SFTP, "ssh handshake failed", e)
-        return wrapConnectError(h.host, e)
+        return wrapConnectError(lastErrorHost, e)
     }
     lastUnreachable?.let { (uh, up, outcome) -> return unreachableEnvelope(uh, up, outcome) }
     return ToolErrors.envelopeFor(error = "connect_failed", message = "SSH connection to ${h.host}:${h.port} failed: no address tried")

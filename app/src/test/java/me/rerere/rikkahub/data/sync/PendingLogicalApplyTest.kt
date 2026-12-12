@@ -239,4 +239,63 @@ class PendingLogicalApplyTest {
         assertTrue(remaining.contains("providers"))
         assertFalse(remaining.contains("ssh_hosts"))
     }
+
+    private fun applyPendingNow(): PendingLogicalApply.Outcome = perform {
+        PendingLogicalApply.applyPending(
+            context,
+            settingsStore,
+            vaultRepository(),
+            SshHostRepository(db.sshHostDao()),
+            ScheduledJobRepository(db.scheduledJobDao()),
+        )
+    }
+
+    private fun seedLocalProvider(): kotlin.uuid.Uuid {
+        val localId = kotlin.uuid.Uuid.parse("88888888-8888-4888-8888-888888888888")
+        perform {
+            settingsStore.update { current ->
+                current.copy(
+                    providers = listOf(
+                        me.rerere.ai.provider.ProviderSetting.OpenAI(
+                            id = localId,
+                            name = "LocalOpenAI",
+                            baseUrl = "https://local.example.invalid/v1",
+                            apiKey = "synthetic-local-secret",
+                        ),
+                    ),
+                )
+            }
+        }
+        return localId
+    }
+
+    // B3 回归：整段解析失败 / 全部条目解不出时不能把本机提供商清空并报成功。
+    @Test
+    fun `unparseable providers section fails and keeps local providers and staging`() {
+        val localId = seedLocalProvider()
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[{\"truncated"))
+
+        assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
+        assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == localId })
+        assertTrue(stagedPayloadText().contains("providers"))
+    }
+
+    @Test
+    fun `providers section whose every entry is undecodable fails and keeps local providers`() {
+        val localId = seedLocalProvider()
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[\"not-a-provider\", 42]"))
+
+        assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
+        assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == localId })
+        assertTrue(stagedPayloadText().contains("providers"))
+    }
+
+    @Test
+    fun `blank providers section fails instead of clearing providers`() {
+        val localId = seedLocalProvider()
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "   "))
+
+        assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
+        assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == localId })
+    }
 }

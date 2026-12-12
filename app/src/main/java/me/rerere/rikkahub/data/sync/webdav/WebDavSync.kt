@@ -642,6 +642,8 @@ class WebDavSync(
         // 不能在这里写库：新库要等下次启动才安装，现在写会被覆盖（迁移包凭证"消失"的根因）。
         val logicalEntries = mutableMapOf<String, String>()
         val jsonBudget = BackupJsonBudget()
+        // 本次调用是否已成功暂存逻辑段（失败回滚时只丢本次的暂存，见 catch）
+        var stagedLogicalThisCall = false
 
         @Suppress("TooGenericExceptionCaught")
         try {
@@ -791,15 +793,19 @@ class WebDavSync(
             // 也不会在下次启动装一个「库已换、逻辑段丢了」的半成品。
             if (logicalEntries.isNotEmpty()) {
                 PendingLogicalApply.stage(context, logicalEntries)
+                stagedLogicalThisCall = true
             }
             databaseStage?.let { stage ->
                 PendingDatabaseRestore.prepareForPublish(context, stage)
                 PendingDatabaseRestore.publish(context, stage)
             }
         } catch (failure: Throwable) {
+            // 只清理本次调用自己产生的东西：上一次已成功、等重启生效的 pending/ 与逻辑段暂存不能删。
+            // 暂存目录已不存在 = 已被 publish 移成 pending/（publish 内移动之后的步骤失败），才算本次发布。
+            val publishedThisCall = databaseStage?.exists() == false
             databaseStage?.let { PendingDatabaseRestore.discardStage(it) }
-            PendingDatabaseRestore.discardPending(context)
-            PendingLogicalApply.discardStaged(context)
+            if (publishedThisCall) PendingDatabaseRestore.discardPending(context)
+            if (stagedLogicalThisCall) PendingLogicalApply.discardStaged(context)
             throw failure
         }
 

@@ -364,7 +364,8 @@ class BackupVM(
             )
         val plainFile = prepared.file
         var ephemeralPassword: String? = null
-        val encryptedFile =
+        // 任一加密分支失败都要删掉明文包（含明文密钥），与 backup() 同口径。
+        val encryptedFile = runCatching {
             if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
                 val encFile = backupEncryptionManager.maybeEncrypt(plainFile)
                 if (encFile != plainFile && plainFile.exists()) plainFile.delete()
@@ -377,6 +378,7 @@ class BackupVM(
                 ephemeralPassword = password
                 encFile
             }
+        }.onFailure { if (plainFile.exists()) plainFile.delete() }.getOrThrow()
         val rollbackFile = renameToRollbackPoint(encryptedFile)
         ephemeralPassword?.let { writeRollbackPasswordSidecar(rollbackFile, it) }
         recordBackupTime()

@@ -376,7 +376,8 @@ object VaultReferenceSync {
         // 设置侧的全部改名都在 update 的 lambda 里从 current 派生：改名执行期间
         // 另一路写设置会先拿到锁提交，update 的 current 是最新值，不会被改名前
         // 的快照覆盖。改名幂等，lambda 即使被重试也不会重复计数。
-        settingsStore.update { current ->
+        // updateOrThrow：Keystore 不可用时写入作废要上抛，不能当作已改名继续（否则留下悬空引用）。
+        settingsStore.updateOrThrow { current ->
             val (renamed, count) = renameSettingsReferences(current, oldName, newName)
             changed = count
             renamed

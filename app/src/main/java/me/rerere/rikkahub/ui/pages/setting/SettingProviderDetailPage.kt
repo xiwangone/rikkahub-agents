@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -528,6 +529,16 @@ private fun SettingProviderConfigPage(
     }
     // 草稿由父级持有（切页不丢）；同 id 的草稿优先于已保存的配置展示。
     val internalProvider = draft?.takeIf { it.id == provider.id } ?: provider
+    // API Key / Base URL 等字段失焦才提交：保存前先 clearFocus() 让它们同步提交，
+    // 提交经 updateDraft 写进 latestProvider；onClick 闭包里的 internalProvider 是组合期快照，
+    // 要等重组才会更新，所以保存时读 latestProvider 而不是它。
+    val focusManager = LocalFocusManager.current
+    val latestProvider = remember { LatestProviderRef(internalProvider) }
+    latestProvider.value = internalProvider
+    val updateDraft: (ProviderSetting) -> Unit = {
+        latestProvider.value = it
+        onDraftChange(it)
+    }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTestDialog by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -554,7 +565,7 @@ private fun SettingProviderConfigPage(
             ProviderConfigure(
                 provider = internalProvider,
                 onEdit = {
-                    onDraftChange(it)
+                    updateDraft(it)
                 },
             )
 
@@ -562,7 +573,7 @@ private fun SettingProviderConfigPage(
                 SettingProviderBalanceOption(
                     provider = internalProvider,
                     balanceOption = internalProvider.balanceOption,
-                    onEdit = { onDraftChange(internalProvider.copyProvider(balanceOption = it)) },
+                    onEdit = { updateDraft(internalProvider.copyProvider(balanceOption = it)) },
                 )
                 ProviderBalanceText(providerSetting = provider, style = MaterialTheme.typography.labelSmall)
             }
@@ -606,7 +617,7 @@ private fun SettingProviderConfigPage(
                     if (!internalProvider.isUsingDefaultBaseUrl()) {
                         IconButton(
                             onClick = {
-                                onDraftChange(internalProvider.resetBaseUrlToDefault())
+                                updateDraft(internalProvider.resetBaseUrlToDefault())
                             },
                         ) {
                             Icon(
@@ -619,7 +630,8 @@ private fun SettingProviderConfigPage(
             ) {
                 Button(
                     onClick = {
-                        val providerToSave: ProviderSetting = internalProvider
+                        focusManager.clearFocus()
+                        val providerToSave: ProviderSetting = latestProvider.value
                         // 模型列表与自定义请求头以已保存的为准（模型页/高级页直接写库），
                         // 避免保存草稿时把刚加的模型或请求头覆盖掉。
                         onEdit(
@@ -875,6 +887,7 @@ internal fun ProviderOverrideSettings(
                     ),
             ) {
                 var internalProvider by remember(editingProvider) { mutableStateOf(editingProvider!!) }
+                val focusManager = LocalFocusManager.current
 
                 Column(
                     modifier =
@@ -919,6 +932,8 @@ internal fun ProviderOverrideSettings(
                         }
                         TextButton(
                             onClick = {
+                                // 先清焦点让失焦才提交的字段同步写回 internalProvider（state 委托，读的是最新值）
+                                focusManager.clearFocus()
                                 onUpdateProviderOverride(internalProvider.copyProvider(name = internalProvider.name.trim()))
                                 showProviderConfig = false
                                 editingProvider = null
@@ -944,3 +959,6 @@ internal fun ProviderOverrideSettings(
         onDismiss = { showRemoveOverrideDialog = false },
     )
 }
+
+/** 保存按钮读最新草稿用的持有者：普通字段，不触发重组。 */
+private class LatestProviderRef(var value: ProviderSetting)

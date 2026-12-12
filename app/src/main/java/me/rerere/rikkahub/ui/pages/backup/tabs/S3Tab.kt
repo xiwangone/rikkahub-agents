@@ -42,15 +42,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
@@ -102,6 +105,10 @@ fun S3Tab(
     // 备份缺口令：弹加密设置框；设好口令后自动重试备份
     var showEncryptionDialog by remember { mutableStateOf(false) }
     var pendingBackupRetryAfterPassword by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    // 最近一次字段提交写入的配置（见 runWithCommittedFields）
+    var pendingCommit by remember { mutableStateOf<S3Config?>(null) }
 
     /** 发起一次 S3 备份（备份按钮与"设好口令后自动重试"共用）。 */
     fun startBackup() {
@@ -191,7 +198,29 @@ fun S3Tab(
 
     /** 编辑当前配置：同步到列表与单字段兼容槽。 */
     fun updateS3Config(newConfig: S3Config) {
+        pendingCommit = newConfig
         vm.updateSettings { current -> mergeS3Config(current, newConfig) }
+    }
+
+    /**
+     * 按钮动作前先提交仍在编辑的字段：文本框失焦才写回，点按钮不抢焦点，直接跑会用旧配置。
+     * clearFocus() 同步触发失焦提交，但设置写 DataStore 是异步的，而 VM 动作立即读
+     * settings.value，所以等刚提交的配置落盘（最多 2 秒）再执行。
+     */
+    fun runWithCommittedFields(action: () -> Unit) {
+        focusManager.clearFocus()
+        val expected = pendingCommit
+        pendingCommit = null
+        if (expected == null) {
+            action()
+            return
+        }
+        scope.launch {
+            withTimeoutOrNull(2_000L) {
+                vm.settings.first { it.activeS3Config().copy(id = expected.id) == expected }
+            }
+            action()
+        }
     }
 
     /** 路径样式开关：取反读最新持久值，快速连点不写错末态。 */
@@ -454,20 +483,22 @@ fun S3Tab(
             OutlinedButton(
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    vm.runTestS3 { result ->
-                        result.onSuccess {
-                            toaster.show(
-                                resources.getString(R.string.backup_page_connection_success),
-                                type = ToastType.Success,
-                            )
-                        }.onFailure { e ->
-                            toaster.show(
-                                resources.getString(
-                                    R.string.backup_page_connection_failed,
-                                    e.message ?: "",
-                                ),
-                                type = ToastType.Error,
-                            )
+                    runWithCommittedFields {
+                        vm.runTestS3 { result ->
+                            result.onSuccess {
+                                toaster.show(
+                                    resources.getString(R.string.backup_page_connection_success),
+                                    type = ToastType.Success,
+                                )
+                            }.onFailure { e ->
+                                toaster.show(
+                                    resources.getString(
+                                        R.string.backup_page_connection_failed,
+                                        e.message ?: "",
+                                    ),
+                                    type = ToastType.Error,
+                                )
+                            }
                         }
                     }
                 },
@@ -485,7 +516,7 @@ fun S3Tab(
             }
             }
             Button(
-                onClick = { startBackup() },
+                onClick = { runWithCommittedFields { startBackup() } },
                 enabled = !isBackingUp,
                 modifier = Modifier.fillMaxWidth(),
             ) {

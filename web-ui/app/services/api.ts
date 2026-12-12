@@ -28,6 +28,8 @@ export class ApiError extends Error {
 const WEB_AUTH_STORAGE_KEY = "rikkahub:web-auth";
 const WEB_AUTH_REQUIRED_EVENT = "rikkahub:web-auth-required";
 const WEB_AUTH_EXPIRY_SKEW_MILLIS = 10_000;
+// 与服务端 WebApiModule 集中 scope 拦截返回的 ErrorResponse.error 文案一致
+const WEB_FULL_SCOPE_REQUIRED_MESSAGE = "Full scope required";
 const WEB_AUTH_QUERY_KEY = "access_token";
 
 function isBrowser(): boolean {
@@ -95,7 +97,10 @@ async function handleError(error: unknown): Promise<never> {
     const code = errorData?.code ?? response.status;
     const message = errorData?.error ?? error.message;
     const isAuthTokenEndpoint = response.url.includes("/api/auth/token");
-    if (code === 401 && !isAuthTokenEndpoint) {
+    // 403 + scope 不足：多为升级前保存的 read 档旧 token，写操作全被拒；与 401 一样清 token 让用户重新登录换 full 档。
+    const isScopeInsufficient =
+      code === 403 && errorData?.error === WEB_FULL_SCOPE_REQUIRED_MESSAGE;
+    if ((code === 401 || isScopeInsufficient) && !isAuthTokenEndpoint) {
       clearWebAuthToken();
       dispatchWebAuthRequired({ message, code });
     }

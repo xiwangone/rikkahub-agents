@@ -236,8 +236,10 @@ object PendingLogicalApply {
 
         section(MigrationPackage.PROVIDERS_NAME) { raw ->
             // 逐条容忍：一个坏条目不该让整段永远失败重试、其余好的提供商永不恢复。
-            val providers = me.rerere.rikkahub.data.datastore.decodeProvidersLenient(raw)
-            settingsStore.update { current -> current.copy(providers = providers) }
+            // 但整段解析失败 / 全部条目失败要抛错：段落记失败、暂存保留，不能把本机提供商清空。
+            val providers = me.rerere.rikkahub.data.datastore.decodeProvidersLenientOrThrow(raw)
+            // updateOrThrow：Keystore 不可用时写入作废要上抛，段落记失败、暂存保留（update 会静默回滚）。
+            settingsStore.updateOrThrow { current -> current.copy(providers = providers) }
             AppLog.i(TAG, "providers: restored ${providers.size}")
         }
 

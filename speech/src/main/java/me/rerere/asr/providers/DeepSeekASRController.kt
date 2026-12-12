@@ -354,10 +354,14 @@ class DeepSeekASRController(
                     } finally {
                         // 入队与消费者退出竞态时段可能 stranded：退出前在锁内复查，
                         // 队列非空就再起一个消费者。ensure 与此处共用同一把锁。
+                        // 只清/重启自己：start() 已换上新会话的消费者时（旧消费者卡在阻塞的
+                        // HTTP 上、cancel 打断不了），不能把新的 flushJob 清掉再起一个并发消费者。
                         synchronized(flushConsumerLock) {
-                            flushJob = null
-                            if (pendingSegments.head() != null && scope.isActive) {
-                                ensureFlushConsumer()
+                            if (flushJob === coroutineContext[Job]) {
+                                flushJob = null
+                                if (pendingSegments.head() != null && scope.isActive) {
+                                    ensureFlushConsumer()
+                                }
                             }
                         }
                     }

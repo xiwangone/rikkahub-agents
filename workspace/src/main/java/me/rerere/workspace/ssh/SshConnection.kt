@@ -254,6 +254,8 @@ internal class SshConnection private constructor(
         // Channel.sendChannelOpen 失败时的异常信息片段, 此时 exec 请求还没发出
         private val CHANNEL_OPEN_FAILURE_MESSAGES = setOf("session is down", "channel is not opened")
 
+        private const val EXTRA_VERIFICATION_MESSAGE = "SSH authentication failed: server requested additional verification"
+
         // 认证 / 凭据类失败换地址也没用：出现这些消息片段即不换备用地址
         private val NON_FALLBACK_MESSAGE_MARKERS = setOf(
             "auth",
@@ -289,9 +291,12 @@ internal class SshConnection private constructor(
             }
             val jumpJsch = jump?.let { it to it.newJSch() }
             // 隧道的读超时同时充当握手超时（直连时是 CONNECT_TIMEOUT_MS）和 keepalive 间隔，两者一致
-            val proxy = jumpJsch?.let { (endpoint, jsch) ->
+            fun newJumpProxy(): JumpHostProxy? = jumpJsch?.let { (endpoint, jsch) ->
                 JumpHostProxy(connectSession(endpoint, jsch, proxy = null).session, KEEPALIVE_INTERVAL_MS.toLong())
             }
+            // 每个候选地址用独立的跳板会话：某地址隧道已通但握手失败时 JSch 会断开 proxy
+            // （连带跳板会话），复用它会让后续备用地址全部报“跳板开不了隧道”并盖掉真实错误。
+            var proxy = newJumpProxy()
             // 拨号候选：主地址在先，备用地址按序跟后。认证失败 / 主机密钥问题是
             // 目标本身的问题（换地址也没用），直接抛；只有连接类失败才换下一个地址。
             var lastError: Exception? = null
@@ -307,6 +312,16 @@ internal class SshConnection private constructor(
                     jumpHost = false,
                 )
                 val targetJsch = if (index == 0) primaryJsch else target.newJSch()
+                if (index > 0 && jumpJsch != null) {
+                    proxy = try {
+                        newJumpProxy()
+                    } catch (e: Exception) {
+                        // 跳板机本身重连失败：停止回退，保留前一个地址的真实错误
+                        AppLogger.w(TAG, "jump host reconnect failed, stop trying fallback addresses: ${e.message}")
+                        lastError?.addSuppressed(e)
+                        break
+                    }
+                }
                 try {
                     val connected = connectSession(target, targetJsch, proxy)
                     return SshConnection(config, connected.session, connected.hostKey, channelTimeoutMillis, proxy)
@@ -321,11 +336,13 @@ internal class SshConnection private constructor(
                 } catch (e: Exception) {
                     // 认证失败 / 凭据配错换地址也没用（同一套凭据），直接抛；
                     // 其余连接类失败记下来换下一个。
-                    if (!isFallbackEligible(e)) {
+                    if (!isFallbackEligible(e, target)) {
                         proxy?.close()
                         throw e
                     }
                     lastError = e
+                    // 本地址的跳板会话不再复用（隧道未通时 JSch 不会替我们关）
+                    proxy?.close()
                     AppLogger.w(TAG, "connect to $dialHost:$dialPort failed, trying next address: ${e.message}")
                 }
             }
@@ -338,8 +355,13 @@ internal class SshConnection private constructor(
          * 连接类失败才值得换备用地址：认证失败、凭据配错、主机密钥问题、口令二次验证
          * 都是目标本身的问题，换地址也一样。跳板隧道失败属连接类，可换。
          */
-        private fun isFallbackEligible(e: Exception): Boolean {
-            val msg = e.message.orEmpty().lowercase()
+        private fun isFallbackEligible(e: Exception, target: SshEndpoint): Boolean {
+            if (e.message.orEmpty().startsWith(EXTRA_VERIFICATION_MESSAGE)) return false
+            // 只看 JSch 原始消息：包装消息里拼了 user@host:port，用户名 / 主机名带 auth 等字样
+            // 会被误判为认证失败。原始消息里也可能带主机名（如 UnknownHostException），一并去掉。
+            val raw = ((e as? JSchException) ?: (e.cause as? JSchException))?.message
+                ?: e.message.orEmpty().replace(target.label, " ")
+            val msg = raw.lowercase().replace(target.host.lowercase(), " ")
             return NON_FALLBACK_MESSAGE_MARKERS.none { msg.contains(it) }
         }
 
@@ -414,7 +436,7 @@ internal class SshConnection private constructor(
                 AppLogger.e(TAG, "connectSession failed: ${endpoint.label}", e)
                 hostKeys.rejection?.let { throw it }
                 if (passwordUserInfo?.sawExtraVerificationPrompt == true) {
-                    throw IOException("SSH authentication failed: server requested additional verification (for example a one-time code)", e)
+                    throw IOException("$EXTRA_VERIFICATION_MESSAGE (for example a one-time code)", e)
                 }
                 throw IOException("SSH connection to ${endpoint.label} failed: ${e.message}", e)
             }

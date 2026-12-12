@@ -79,7 +79,7 @@ class TruncatedStreamActionTest {
     }
 
     @Test
-    fun legacyNoFinishReasonWithReasoningOrToolContentIsTruncated() {
+    fun legacyNoFinishReasonWithReasoningContentIsTruncated() {
         val reasoning = assistant(
             parts = listOf(UIMessagePart.Reasoning(reasoning = "thinking")),
         )
@@ -87,12 +87,52 @@ class TruncatedStreamActionTest {
             TruncatedStreamAction.AUTO_CONTINUE,
             truncatedStreamAction(reasoning, newPartsFrom = 0, autoContinueCount = 0),
         )
+        assertEquals(
+            TruncatedStreamAction.MARK_INCOMPLETE,
+            truncatedStreamAction(reasoning, newPartsFrom = 0, autoContinueCount = MAX_AUTO_CONTINUE),
+        )
+    }
+
+    @Test
+    fun noFinishReasonWithToolCallIsNotTruncated() {
+        // 部分提供商（旧版 llama.cpp 等）正常结束不报 finishReason：带工具的步不能因此判断流，
+        // 否则工具会被定案为中断、永不执行。
+        val tool = assistant(
+            parts = listOf(
+                UIMessagePart.Text("calling"),
+                UIMessagePart.Tool(toolCallId = "c1", toolName = "work", input = "{}"),
+            ),
+        )
+        assertEquals(
+            TruncatedStreamAction.NONE,
+            truncatedStreamAction(tool, newPartsFrom = 0, autoContinueCount = 0),
+        )
+    }
+
+    @Test
+    fun streamTruncatedToolStepIsStillTruncated() {
         val tool = assistant(
             parts = listOf(UIMessagePart.Tool(toolCallId = "c1", toolName = "work", input = "{")),
+            streamTruncated = true,
         )
         assertEquals(
             TruncatedStreamAction.MARK_INCOMPLETE,
             truncatedStreamAction(tool, newPartsFrom = 0, autoContinueCount = MAX_AUTO_CONTINUE),
+        )
+    }
+
+    @Test
+    fun toolFromEarlierStepDoesNotExemptNewNoFinishContent() {
+        val earlier = UIMessagePart.Tool(
+            toolCallId = "earlier",
+            toolName = "work",
+            input = "{}",
+            output = listOf(UIMessagePart.Text("done")),
+        )
+        val message = assistant(parts = listOf(earlier, UIMessagePart.Text("partial")))
+        assertEquals(
+            TruncatedStreamAction.AUTO_CONTINUE,
+            truncatedStreamAction(message, newPartsFrom = 1, autoContinueCount = 0),
         )
     }
 

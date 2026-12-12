@@ -50,10 +50,35 @@ internal fun decodeProvidersFieldEncrypted(raw: String?): List<ProviderSetting> 
  * 其余好的提供商照常恢复。主设置解码路径绝不能用它——那里的 fail-loud 是有意设计
  * （坏值失败会阻止下一次写盘用默认值覆盖尚可恢复的密文）。
  */
-internal fun decodeProvidersLenient(raw: String?): List<ProviderSetting> {
-    if (raw == null) return emptyList()
+internal fun decodeProvidersLenient(raw: String?): List<ProviderSetting> =
+    decodeProvidersLenientDetailed(raw).providers
+
+/**
+ * 迁移暂存写回专用的宽容解码：单个坏条目仍跳过，但「整段解析失败」（空白、非数组、JSON 损坏、
+ * 解不开的旧密文）或「数组非空而全部条目都解不出」时抛错，让该段记失败、暂存保留、本机提供商不动。
+ * 只有至少解出一条，或原文就是合法空数组 `[]` 时才返回（可能为空的）列表。
+ */
+internal fun decodeProvidersLenientOrThrow(raw: String?): List<ProviderSetting> {
+    val result = decodeProvidersLenientDetailed(raw)
+    result.wholeFailure?.let { error(it) }
+    check(result.entryCount == 0 || result.providers.isNotEmpty()) {
+        "All ${result.entryCount} provider entries failed to decode"
+    }
+    return result.providers
+}
+
+private class LenientProvidersDecode(
+    val providers: List<ProviderSetting>,
+    /** 整段解析失败的原因；为 null 表示拿到了 JSON 数组 */
+    val wholeFailure: String? = null,
+    /** 原数组条目数 */
+    val entryCount: Int = 0,
+)
+
+private fun decodeProvidersLenientDetailed(raw: String?): LenientProvidersDecode {
+    if (raw == null) return LenientProvidersDecode(emptyList(), "Providers section is missing")
     val trimmed = raw.trimStart { it.isWhitespace() || it == '\uFEFF' }
-    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed.isEmpty()) return LenientProvidersDecode(emptyList(), "Providers section is blank")
     val jsonText =
         if (trimmed.startsWith("[")) {
             trimmed
@@ -61,18 +86,22 @@ internal fun decodeProvidersLenient(raw: String?): List<ProviderSetting> {
             ProviderCredentialCipher.decrypt(trimmed)
                 ?.trimStart { it.isWhitespace() || it == '\uFEFF' }
                 ?.takeIf { it.startsWith("[") }
-                ?: return emptyList()
+                ?: return LenientProvidersDecode(
+                    emptyList(),
+                    "Providers section is neither a JSON array nor a decryptable legacy provider ciphertext",
+                )
         }
     val array =
         runCatching { JsonInstant.parseToJsonElement(jsonText) as? JsonArray }.getOrNull()
-            ?: return emptyList()
-    return array.mapNotNull { element ->
+            ?: return LenientProvidersDecode(emptyList(), "Providers section is not a valid JSON array")
+    val providers = array.mapNotNull { element ->
         runCatching {
             JsonInstant.decodeFromJsonElement<ProviderSetting>(element).withDecryptedSecrets()
         }.onFailure {
             AppLog.w(TAG_PROVIDER_CRYPTO, "Skipping undecodable provider entry during restore", it)
         }.getOrNull()
     }
+    return LenientProvidersDecode(providers, entryCount = array.size)
 }
 
 internal fun encodeProvidersFieldEncrypted(

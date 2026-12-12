@@ -363,6 +363,15 @@ internal fun isFallbackEligible(errorText: String): Boolean {
 }
 
 /**
+ * 地址级回退（同一台机器换条路拨号）只认握手前 / 握手中的连接类错误码：
+ * 此时命令一定还没在远端执行。timeout（整次操作超时，可能已在执行）、tool_failed
+ * （握手后 exec 失败）、command_timeout 等执行期 / 执行后错误不在此列。
+ */
+internal val ADDRESS_FALLBACK_ERROR_CODES = setOf("tcp_unreachable", "connect_failed", FAKE_IP_ERROR)
+
+internal fun isAddressFallbackEligible(errorCode: String): Boolean = errorCode in ADDRESS_FALLBACK_ERROR_CODES
+
+/**
  * Save an SSH host so it can be referenced by name in subsequent calls instead of passing
  * credentials every time. Replaces any existing host with the same name.
  */
@@ -827,8 +836,10 @@ fun sshExecSavedTool(
                     break@candidateLoop
                 }
                 lastError = err
-                // 连接类错误才继续试下一个地址 / 下一台 host；认证/密钥类直接停（换地址无意义）
-                if (isFallbackEligible(err)) continue
+                // 只有握手前 / 握手中的失败才继续试下一个地址 / 下一台 host（命令肯定没跑）；
+                // 认证/密钥类直接停（换地址无意义）；timeout、tool_failed、command_timeout 等
+                // 可能已在远端执行过，换地址重跑会让非幂等命令跑两遍，也直接停。
+                if (isAddressFallbackEligible(err)) continue
                 // 非连接类错误：终止
                 result = payload
                 usedBgLogPath = candBgLogPath

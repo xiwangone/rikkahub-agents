@@ -34,6 +34,10 @@ class SshConnectionPool(
     // 按工作区串行化建连; 可中断地等待, 前一个建连卡住时被取消的调用方能及时返回
     private val locks = ConcurrentHashMap<String, ReentrantLock>()
 
+    // 按工作区串行化“校验后再修改”的文件操作; 与上面的连接登记锁分开,
+    // 长时间写入/导入/复制期间不挡同工作区的读、命令、终端, 也不挡空闲回收
+    private val mutationLocks = ConcurrentHashMap<String, ReentrantLock>()
+
     // 关闭与新连接登记共用这把锁: close() 在锁内标记关闭并取走已登记的连接,
     // 登记前在锁内检查 closed, 关闭期间才建好的连接会自行释放, 不会遗留在已关闭的池里
     private val sweepIntervalMs = sweepIntervalMillis
@@ -64,10 +68,11 @@ class SshConnectionPool(
 
     /**
      * 将“校验远端路径后再修改”的文件 API 操作按工作区串行化。
-     * 重用连接登记锁；ReentrantLock 允许 block 内的 pool.use 再次获取同一工作区连接。
+     * 使用单独的按工作区变更锁，不复用连接登记锁：只让写操作之间互斥，
+     * block 内的 pool.use 照常短暂获取登记锁，不会长时间占住它。
      */
     internal fun <T> withWorkspaceMutationLock(id: String, block: () -> T): T {
-        val lock = lockOf(id)
+        val lock = mutationLocks.computeIfAbsent(id) { ReentrantLock() }
         lock.lockInterruptibly()
         try {
             return block()

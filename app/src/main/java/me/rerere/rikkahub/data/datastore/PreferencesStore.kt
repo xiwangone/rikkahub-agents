@@ -859,7 +859,11 @@ class SettingsStore(
     suspend fun resetStoredField(keyName: String) = oversizedFields.resetStoredField(keyName)
 
     @Suppress("LongMethod") // 逐字段平铺落盘，拆分会把同一份键清单割裂成多段（与仓内既有写法口径一致）
-    private suspend fun persistSettings(settings: Settings, forceFullWrite: Boolean = false) {
+    private suspend fun persistSettings(
+        settings: Settings,
+        forceFullWrite: Boolean = false,
+        rethrowKeystoreUnavailable: Boolean = false,
+    ) {
         if (settings.init) error("Cannot persist dummy Settings")
         val previous = settingsFlow.value
         // 内存基线仍是 warm seed（磁盘从未成功解码）时绝不能落盘：此时的 Settings
@@ -877,15 +881,17 @@ class SettingsStore(
             if (settings.providers.size != previous.providers.size) {
                 AppLog.i(TAG, "persist ok: providers ${previous.providers.size} -> ${settings.providers.size}")
             }
-        } catch (_: KeystoreWriteUnavailableException) {
+        } catch (keystoreFailure: KeystoreWriteUnavailableException) {
             // 失败必记：写盘失败是低频事件，但用户看到的是“改了没生效”，没日志无从定位
             AppLog.w(
                 TAG,
                 "persist aborted(keystore unavailable): providers ${previous.providers.size} <- ${settings.providers.size}",
             )
             rollbackTo(previous)
-            // 密钥不可用：整次保存已作废且内存已回滚（改动 visibly 不生效），不再上抛；
+            // 密钥不可用：整次保存已作废且内存已回滚（改动 visibly 不生效），UI 保存不再上抛；
             // 失败日志已在加密守卫处记下，用户可在密钥恢复后重试。
+            // 后台调用方（updateOrThrow）需要知道没写进去，据此判失败、保留待重试的数据。
+            if (rethrowKeystoreUnavailable) throw keystoreFailure
         } catch (failure: Throwable) {
             AppLog.e(
                 TAG,
@@ -1056,6 +1062,18 @@ class SettingsStore(
             // 用户刚做的修改会被静默吞掉（保存后立刻返回上一页即此场景：
             // 页面 ViewModel 销毁 → viewModelScope 取消 → dataStore.edit 抛 JobCancellationException）。
             withContext(NonCancellable) { persistSettings(after) }
+        }
+    }
+
+    /**
+     * 与 [update] 相同，但 Keystore 不可用导致整次保存作废时上抛 [KeystoreWriteUnavailableException]
+     * （内存已回滚）。供后台写入（迁移暂存写回、凭证改名等）判失败用；UI 保存继续用 [update]。
+     */
+    suspend fun updateOrThrow(fn: (Settings) -> Settings) {
+        initialization.await()
+        transformLock.withLock {
+            val after = fn(settingsFlow.value)
+            withContext(NonCancellable) { persistSettings(after, rethrowKeystoreUnavailable = true) }
         }
     }
 

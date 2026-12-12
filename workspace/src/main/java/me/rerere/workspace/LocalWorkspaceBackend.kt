@@ -205,16 +205,9 @@ class LocalWorkspaceBackend(
 
     /** 在 PRoot 的 rootfs 和 bind mounts 视角下解析路径，并容忍尚不存在的尾部。 */
     private fun resolveGuestPath(path: String): String {
-        val quotedPath = normalizeAbsolute(path).shellQuote()
         val output = runCommand(
             action = "Resolve workspace write path",
-            command = """
-                printf '%s\n' 'RKH_CANONICAL_PATH_BEGIN'
-                resolved=${'$'}(realpath -m -- $quotedPath 2>/dev/null) ||
-                  resolved=${'$'}(readlink -m -- $quotedPath 2>/dev/null) || exit 1
-                printf '%s\n' "${'$'}resolved"
-                printf '%s\n' 'RKH_CANONICAL_PATH_END'
-            """.trimIndent(),
+            command = canonicalGuestPathCommand(normalizeAbsolute(path)),
             stdin = null,
         ).stdout
         return parseCanonicalGuestPath(output)
@@ -261,6 +254,54 @@ class LocalWorkspaceBackend(
         /** 权限串会拼进 shell 命令, 先限定成 3-4 位八进制 */
         val OCTAL_MODE = Regex("^[0-7]{3,4}$")
     }
+}
+
+/**
+ * 生成在 rootfs 内解析写路径的 shell 命令，输出格式见 [parseCanonicalGuestPath]。
+ *
+ * 不用 `realpath -m` / `readlink -m`：busybox（Alpine rootfs）不支持 `-m`。
+ * 改为只用 POSIX 能力：从目标向上找最近一个已存在的祖先，目录用 `cd -P && pwd -P`
+ * 取规范路径，已存在的非目录（文件/软链，含悬空软链）先规范其父目录、软链再用
+ * `readlink -f`（GNU 与 busybox 都支持）跟随，最后拼回不存在的尾部。
+ * 入参已经过 [normalizeAbsolute] 词法规范化，尾部不含 `.`/`..`，且尾部各级都不存在
+ * （不可能是软链），所以结果与 `realpath -m` 对同一入参等价。
+ * 解析失败（如软链链条无法跟随）时 exit 1，按失败处理（fail closed）。
+ */
+internal fun canonicalGuestPathCommand(normalizedPath: String): String {
+    val quotedPath = normalizedPath.shellQuote()
+    return """
+        printf '%s\n' 'RKH_CANONICAL_PATH_BEGIN'
+        cur=$quotedPath
+        tail=''
+        while :; do
+          if [ -d "${'$'}cur" ]; then
+            base=${'$'}(cd -P -- "${'$'}cur" && pwd -P) || exit 1
+            break
+          fi
+          if [ -e "${'$'}cur" ] || [ -L "${'$'}cur" ]; then
+            if [ -L "${'$'}cur" ]; then
+              base=${'$'}(readlink -f -- "${'$'}cur") || exit 1
+            else
+              dir=${'$'}{cur%/*}
+              [ -n "${'$'}dir" ] || dir=/
+              dir=${'$'}(cd -P -- "${'$'}dir" && pwd -P) || exit 1
+              base="${'$'}{dir%/}/${'$'}{cur##*/}"
+            fi
+            [ -n "${'$'}base" ] || exit 1
+            break
+          fi
+          tail="/${'$'}{cur##*/}${'$'}tail"
+          cur=${'$'}{cur%/*}
+          [ -n "${'$'}cur" ] || cur=/
+        done
+        if [ -n "${'$'}tail" ]; then
+          resolved="${'$'}{base%/}${'$'}tail"
+        else
+          resolved=${'$'}base
+        fi
+        printf '%s\n' "${'$'}resolved"
+        printf '%s\n' 'RKH_CANONICAL_PATH_END'
+    """.trimIndent()
 }
 
 /** Parse the bounded marker pair emitted by the rootfs realpath command. */

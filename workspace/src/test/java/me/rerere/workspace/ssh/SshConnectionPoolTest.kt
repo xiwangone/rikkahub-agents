@@ -58,6 +58,36 @@ class SshConnectionPoolTest {
         pool.close()
     }
 
+    @Test
+    fun `workspace mutation lock does not block connection registration lock`() {
+        val pool = SshConnectionPool()
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val closeDone = CountDownLatch(1)
+        val first = Thread {
+            pool.withWorkspaceMutationLock("workspace") {
+                firstEntered.countDown()
+                check(releaseFirst.await(5, TimeUnit.SECONDS))
+            }
+        }
+        first.start()
+        assertTrue(firstEntered.await(2, TimeUnit.SECONDS))
+        // close(id) 取的是连接登记锁; 变更进行中也应立即返回
+        val closer = Thread {
+            pool.close("workspace")
+            closeDone.countDown()
+        }
+        try {
+            closer.start()
+            assertTrue(closeDone.await(2, TimeUnit.SECONDS))
+        } finally {
+            releaseFirst.countDown()
+        }
+        first.join(2_000)
+        closer.join(2_000)
+        pool.close()
+    }
+
     private fun sweeperThreadCount(): Int =
         Thread.getAllStackTraces().keys.count { it.name == "ssh-idle-sweeper" }
 }
