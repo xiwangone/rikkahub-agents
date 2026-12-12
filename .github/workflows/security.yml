@@ -103,7 +103,10 @@ jobs:
       - name: 扫描依赖漏洞
         run: |
           set -o pipefail
-          ./osv-scanner scan -r . --config osv-scanner.toml --format table 2>&1 | tee osv-scan.log
+          # 排除上游子模块：llama-cpp/native 与 material3 自带的 package-lock.json 是
+          # 第三方开发工具链的锁文件，不属于本仓依赖，纳入会让门禁长期无意义地红。
+          ./osv-scanner scan -r . --config osv-scanner.toml --format table \
+            --x-exclude llama-cpp/native --x-exclude material3 2>&1 | tee osv-scan.log
 
       - name: 上传扫描日志
         if: always()
