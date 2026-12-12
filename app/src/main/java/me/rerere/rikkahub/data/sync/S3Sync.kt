@@ -26,7 +26,6 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 private const val TAG = "S3Sync"
@@ -405,11 +404,11 @@ class S3Sync(
         fun stage(): File = databaseStage ?: PendingDatabaseRestore.createStage(context).also { databaseStage = it }
         // 逻辑段（明文，整包口令加密）只暂存，等新库安装、Room 打开后写回。
         val logicalEntries = mutableMapOf<String, String>()
-        val jsonBudget = RestoreJsonReadBudget()
+        val jsonBudget = BackupJsonBudget()
 
         @Suppress("TooGenericExceptionCaught")
         try {
-            ZipInputStream(BufferedInputStream(FileInputStream(backupFile), 64 * 1024)).use { zipIn ->
+            BoundedBackupZipInputStream(BufferedInputStream(FileInputStream(backupFile), 64 * 1024)).use { zipIn ->
                 var entry: ZipEntry?
                 while (zipIn.nextEntry.also { entry = it } != null) {
                     entry?.let { zipEntry ->
@@ -419,7 +418,7 @@ class S3Sync(
                             "settings.json" -> {
                                 // includeSettings 是**展开前**算好的；展开后 items 里已没有 FILES。
                                 if (includeSettings) {
-                                    val settingsJson = jsonBudget.readSettings(zipIn)
+                                    val settingsJson = jsonBudget.readText(zipIn)
                                     AppLog.i(TAG, "restoreFromBackupFile: Restoring settings")
                                     try {
                                         val migratedJson = SettingsJsonMigrator.migrate(settingsJson)
@@ -452,7 +451,7 @@ class S3Sync(
                                 val selectedNames = config.items.map { it.name }.toSet()
                                 if (LogicalDomains.shouldRestoreEntry(normalizedName, selectedNames)) {
                                     logicalEntries[normalizedName] =
-                                        jsonBudget.readMigrationEntry(zipIn, normalizedName)
+                                        jsonBudget.readText(zipIn)
                                 } else {
                                     skipEntry(zipEntry, counts)
                                 }

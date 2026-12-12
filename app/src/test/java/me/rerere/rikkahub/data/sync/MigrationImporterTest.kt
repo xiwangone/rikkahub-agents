@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.sync
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -48,6 +49,21 @@ class MigrationImporterTest {
             readTextEntry(zip, "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}"),
         )
         assertNull(readTextEntry(zip, "${MigrationPackage.DIR}/not-there.json"))
+    }
+
+    @Test
+    fun `text entries share the supplied aggregate JSON budget`() {
+        val zip = tmp.newFile("bounded-pkg.zip")
+        writeZip(zip, mapOf("first.json" to "1234", "second.json" to "567"))
+        val budget = BackupJsonBudget(maxEntryBytes = 4, maxTotalBytes = 6)
+
+        assertEquals("1234", readTextEntry(zip, "first.json", budget))
+        try {
+            readTextEntry(zip, "second.json", budget)
+            fail("expected shared JSON budget to reject the second entry")
+        } catch (_: BackupCorruptException) {
+            // expected
+        }
     }
 
     @Test

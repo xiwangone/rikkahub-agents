@@ -179,31 +179,52 @@ private fun writeZipTextEntries(
  * 优先走 [ZipFile] 读取文件末尾 Central Directory（130MB+ 包 O(1) 毫秒级完成），
  * 仅在流式无索引归档时回退到 [ZipInputStream]。
  */
-internal fun listZipEntryNames(zipFile: File): List<String> =
-    runCatching {
-        ZipFile(zipFile).use { zf ->
-            val names = mutableListOf<String>()
-            val entries = zf.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (!entry.isDirectory) names += entry.name.trimStart('/')
-            }
-            names
-        }
-    }.getOrElse {
-        runCatching {
-            val names = mutableListOf<String>()
-            ZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
-                var entry = zipIn.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) names += entry.name.trimStart('/')
-                    zipIn.closeEntry()
-                    entry = zipIn.nextEntry
-                }
-            }
-            names
-        }.getOrDefault(emptyList())
+internal fun listZipEntryNames(zipFile: File): List<String> {
+    return try {
+        listZipEntryNamesFromZipFile(zipFile)
+    } catch (e: BackupCorruptException) {
+        throw e
+    } catch (_: Exception) {
+        listZipEntryNamesFromStream(zipFile)
     }
+}
+
+private fun listZipEntryNamesFromZipFile(zipFile: File): List<String> =
+    ZipFile(zipFile).use { zf ->
+        val names = mutableListOf<String>()
+        val entries = zf.entries()
+        var entryCount = 0
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            if (entryCount >= MAX_BACKUP_ARCHIVE_ENTRIES) {
+                throw BackupCorruptException("Backup ZIP contains more than $MAX_BACKUP_ARCHIVE_ENTRIES entries")
+            }
+            entryCount++
+            if (!entry.isDirectory) names += entry.name.trimStart('/')
+        }
+        names
+    }
+
+private fun listZipEntryNamesFromStream(zipFile: File): List<String> =
+    try {
+        BoundedBackupZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE))
+            .use(::collectZipEntryNames)
+    } catch (e: BackupCorruptException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+private fun collectZipEntryNames(zipIn: ZipInputStream): List<String> {
+    val names = mutableListOf<String>()
+    var entry = zipIn.nextEntry
+    while (entry != null) {
+        if (!entry.isDirectory) names += entry.name.trimStart('/')
+        zipIn.closeEntry()
+        entry = zipIn.nextEntry
+    }
+    return names
+}
 
 /**
  * 读取 zip 内某个文本条目的内容；不存在或读取失败返回 null。
@@ -213,59 +234,58 @@ internal fun listZipEntryNames(zipFile: File): List<String> =
 internal fun readTextEntry(
     zipFile: File,
     entryName: String,
-    budget: RestoreJsonReadBudget = RestoreJsonReadBudget(),
+    budget: BackupJsonBudget = BackupJsonBudget(),
 ): String? {
     val normalizedTarget = entryName.trimStart('/')
     return try {
-        readTextEntryFromZipFile(zipFile, normalizedTarget, entryName, budget)
-    } catch (e: RestoreJsonReadException) {
+        readTextEntryFromZipFile(zipFile, normalizedTarget, budget)
+    } catch (e: BackupCorruptException) {
         throw e
     } catch (_: Exception) {
-        readTextEntryFromZipStream(zipFile, normalizedTarget, entryName, budget)
+        readTextEntryFromStream(zipFile, normalizedTarget, budget)
     }
 }
 
 private fun readTextEntryFromZipFile(
     zipFile: File,
     normalizedTarget: String,
-    entryName: String,
-    budget: RestoreJsonReadBudget,
-): String? = ZipFile(zipFile).use { zf ->
-    val entry =
-        zf.getEntry(normalizedTarget)
-            ?: zf.getEntry("/$normalizedTarget")
-            ?: zf.entries().asSequence().firstOrNull {
-                !it.isDirectory && it.name.trimStart('/') == normalizedTarget
-            }
-            ?: return@use null
-    zf.getInputStream(entry).use { budget.readMigrationEntry(it, entryName) }
-}
+    budget: BackupJsonBudget,
+): String? =
+    ZipFile(zipFile).use { zf ->
+        val entry =
+            zf.getEntry(normalizedTarget)
+                ?: zf.getEntry("/$normalizedTarget")
+                ?: zf.entries().asSequence().firstOrNull {
+                    !it.isDirectory && it.name.trimStart('/') == normalizedTarget
+                }
+                ?: return@use null
+        zf.getInputStream(entry).use { budget.readText(it) }
+    }
 
-private fun readTextEntryFromZipStream(
+private fun readTextEntryFromStream(
     zipFile: File,
     normalizedTarget: String,
-    entryName: String,
-    budget: RestoreJsonReadBudget,
-): String? = try {
-    ZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
-        readMatchingTextEntry(zipIn, normalizedTarget, entryName, budget)
+    budget: BackupJsonBudget,
+): String? =
+    try {
+        BoundedBackupZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
+            findTextEntry(zipIn, normalizedTarget, budget)
+        }
+    } catch (e: BackupCorruptException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
-} catch (e: RestoreJsonReadException) {
-    throw e
-} catch (_: Exception) {
-    null
-}
 
-private fun readMatchingTextEntry(
+private fun findTextEntry(
     zipIn: ZipInputStream,
     normalizedTarget: String,
-    entryName: String,
-    budget: RestoreJsonReadBudget,
+    budget: BackupJsonBudget,
 ): String? {
     var entry = zipIn.nextEntry
     while (entry != null) {
         if (!entry.isDirectory && entry.name.trimStart('/') == normalizedTarget) {
-            return budget.readMigrationEntry(zipIn, entryName)
+            return budget.readText(zipIn)
         }
         zipIn.closeEntry()
         entry = zipIn.nextEntry

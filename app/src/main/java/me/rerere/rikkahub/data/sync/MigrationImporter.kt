@@ -90,12 +90,12 @@ class MigrationImporter(
             }
         try {
             // “文件不对”与“版本不兼容”分开报：前者没有可读清单，后者清单可读但版本超出本机支持范围。
-            val migrationJsonBudget = RestoreJsonReadBudget()
+            val jsonBudget = BackupJsonBudget()
             val manifestRaw =
                 readTextEntry(
                     plainZip,
                     "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}",
-                    migrationJsonBudget,
+                    jsonBudget,
                 )
             if (manifestRaw.isNullOrBlank()) throw NotMigrationPackageException()
             val declaredVersion =
@@ -111,19 +111,20 @@ class MigrationImporter(
                 MigrationPackage.parseManifest(manifestRaw)
                     ?: throw NotMigrationPackageException()
 
-            // 统计也会解析 migration JSON：在动备份和恢复前读完，并与 manifest 共用预算。
-            val credentialsImported =
+            // 迁移 JSON 共用同一总预算，并在修改恢复目标前读完，超限包不应先覆盖用户数据。
+            val credentials =
                 readTextEntry(
                     plainZip,
                     "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}",
-                    migrationJsonBudget,
-                )?.let { raw -> MigrationPackage.parseCredentials(raw)?.size }
-                    ?: 0
-            val providersRestored =
+                    jsonBudget,
+                )
+                    ?.let { raw -> MigrationPackage.parseCredentials(raw) }
+                    ?: emptyList()
+            val providers =
                 readTextEntry(
                     plainZip,
                     "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}",
-                    migrationJsonBudget,
+                    jsonBudget,
                 ) != null
 
             // ① 回滚点：必须在覆盖之前完成（由调用方决定怎么做）
@@ -143,11 +144,12 @@ class MigrationImporter(
                 )
             webDavSync.restoreFromLocalFile(plainZip, scope, password = password)
 
+            // ③ 只读统计（真正的写回发生在下次启动安装新库之后）
             return MigrationImportResult(
-                credentialsImported = credentialsImported,
+                credentialsImported = credentials.size,
                 credentialsSkipped = 0,
                 credentialsOverwritten = emptyList(),
-                providersRestored = providersRestored,
+                providersRestored = providers,
             )
         } finally {
             if (plainZip.absolutePath != file.absolutePath && plainZip.exists()) plainZip.delete()

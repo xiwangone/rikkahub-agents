@@ -15,6 +15,8 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
 import me.rerere.rikkahub.data.sync.BackupCorruptException
+import me.rerere.rikkahub.data.sync.BackupJsonBudget
+import me.rerere.rikkahub.data.sync.BoundedBackupZipInputStream
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
 import me.rerere.rikkahub.data.sync.DatabaseBackup
@@ -43,7 +45,6 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 private const val TAG = "WebDavSync"
@@ -640,11 +641,11 @@ class WebDavSync(
         // 逻辑段（凭证/提供商/SSH/定时任务）先收集，恢复结束后暂存到启动期写回。
         // 不能在这里写库：新库要等下次启动才安装，现在写会被覆盖（迁移包凭证"消失"的根因）。
         val logicalEntries = mutableMapOf<String, String>()
-        val jsonBudget = RestoreJsonReadBudget()
+        val jsonBudget = BackupJsonBudget()
 
         @Suppress("TooGenericExceptionCaught")
         try {
-            ZipInputStream(BufferedInputStream(FileInputStream(backupFile), 64 * 1024)).use { zipIn ->
+            BoundedBackupZipInputStream(BufferedInputStream(FileInputStream(backupFile), 64 * 1024)).use { zipIn ->
             var entry: ZipEntry?
             while (zipIn.nextEntry.also { entry = it } != null) {
                 entry?.let { zipEntry ->
@@ -655,7 +656,7 @@ class WebDavSync(
                             // settings 恢复受 SETTINGS 控制；兼容旧包（老备份总是带 settings.json）。
                             // includeSettings 是**展开前**算好的，展开后 items 里已没有 FILES。
                             if (includeSettings) {
-                                val settingsJson = jsonBudget.readSettings(zipIn)
+                                val settingsJson = jsonBudget.readText(zipIn)
                                 AppLog.i(TAG, "restoreFromBackupFile: Restoring settings")
                                 try {
                                     val migratedJson = SettingsJsonMigrator.migrate(settingsJson)
@@ -769,7 +770,7 @@ class WebDavSync(
                             val selectedNames = config.items.map { it.name }.toSet()
                             if (LogicalDomains.shouldRestoreEntry(normalizedName, selectedNames)) {
                                 logicalEntries[normalizedName] =
-                                    jsonBudget.readMigrationEntry(zipIn, normalizedName)
+                                    jsonBudget.readText(zipIn)
                             } else {
                                 skipEntry(zipEntry, counts)
                             }

@@ -336,4 +336,30 @@ class BackupCryptoTest {
         }
     }
 
+    @Test
+    fun `decrypt enforces actual plaintext output limit and removes partial file`() {
+        val dir = Files.createTempDirectory("backup_crypto_plain_limit").toFile()
+        try {
+            val plainFile = File(dir, "plain.bin").apply { writeBytes(ByteArray(10_000) { 7 }) }
+            val encFile = File(dir, "enc.bin")
+            val decFile = File(dir, "dec.bin")
+            BackupCrypto.encryptFile(
+                plainFile = plainFile,
+                encFile = encFile,
+                password = "limit-test-password",
+                iterations = testIter,
+                chunkSize = 4096,
+            )
+
+            try {
+                BackupCrypto.decryptFile(encFile, decFile, "limit-test-password", maxPlainBytes = 9_999)
+                fail("Expected BackupCorruptException for plaintext over the limit")
+            } catch (_: BackupCorruptException) {
+                assertFalse("Failed decrypt must remove partial output", decFile.exists())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 }

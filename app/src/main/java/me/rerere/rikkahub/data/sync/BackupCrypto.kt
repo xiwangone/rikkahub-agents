@@ -90,7 +90,7 @@ object BackupCrypto {
         iterations: Int = PBKDF2_ITER,
         chunkSize: Int = CHUNK_SIZE,
     ) {
-        require(chunkSize in 1024..(16 * 1024 * 1024)) { "Invalid chunkSize: $chunkSize" }
+        require(chunkSize in MIN_BACKUP_CRYPTO_CHUNK_SIZE_BYTES..(16 * 1024 * 1024)) { "Invalid chunkSize: $chunkSize" }
         val usable = (encFile.parentFile ?: encFile).usableSpace
         if (usable in 1 until (plainFile.length() + 16L * 1024 * 1024)) {
             throw IOException("Insufficient disk space to encrypt backup")
@@ -127,12 +127,18 @@ object BackupCrypto {
      *   调用方据此区分"文件坏了"与"口令错了"）。
      * 支持 V2 分块流式格式并向后兼容 V1。
      */
-    fun decryptFile(encFile: File, plainFile: File, password: String) {
+    fun decryptFile(
+        encFile: File,
+        plainFile: File,
+        password: String,
+        maxPlainBytes: Long = MAX_BACKUP_ARCHIVE_BYTES,
+    ) {
+        require(maxPlainBytes >= 0) { "maxPlainBytes must be non-negative" }
         var success = false
         try {
             BufferedInputStream(FileInputStream(encFile), IO_BUFFER_SIZE).use { input ->
                 BufferedOutputStream(FileOutputStream(plainFile), IO_BUFFER_SIZE).use { out ->
-                    decryptStream(input, out, password)
+                    decryptStream(input, LimitedBackupOutputStream(out, maxPlainBytes), password)
                 }
             }
             success = true
