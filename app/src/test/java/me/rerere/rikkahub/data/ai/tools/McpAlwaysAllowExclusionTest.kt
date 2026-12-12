@@ -87,6 +87,16 @@ class McpAlwaysAllowExclusionTest {
         }
         assertTrue(ToolApprovalDefaults.isAutoApprovable("ssh_exec"))
         assertTrue(ToolApprovalDefaults.isAutoApprovable("termux_run_command"))
-        assertTrue(ToolApprovalDefaults.isAutoApprovable("vault_export_env"))
+        assertFalse(ToolApprovalDefaults.isAutoApprovable("vault_export_env"))
+        assertFalse(ToolApprovalDefaults.isAutoApprovable("vault_export_loadcreds"))
+    }
+
+    @Test fun `plaintext Vault exports require explicit approval and reject persistent or chat grants`() {
+        for (name in listOf("vault_export_env", "vault_export_loadcreds")) {
+            assertTrue("$name must require approval", ToolApprovalDefaults.requiresApproval(name))
+            assertFalse("$name must not offer Always Allow", ToolApprovalDefaults.allowsAlwaysAllow(name))
+            assertFalse("$name must not be auto-approvable", ToolApprovalDefaults.isAutoApprovable(name))
+            assertFalse("$name must require a fresh decision on every call", ToolApprovalDefaults.allowsChatScope(name))
+        }
     }
 }

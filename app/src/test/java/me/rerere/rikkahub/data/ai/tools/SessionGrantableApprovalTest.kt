@@ -10,7 +10,8 @@ import org.junit.Test
 /**
  * 审批分级的两条边界：
  *
- * 1. **本会话允许（💬）对任何工具都生效** —— 包括 NO_ALWAYS_ALLOW 里的高危工具；
+ * 1. **本会话允许（💬）对可授予会话范围的工具生效** —— 包括部分 NO_ALWAYS_ALLOW 高危工具；
+ *    Vault 明文导出是例外，必须每次重新确认；
  * 2. **但全局 YOLO / 持久「总是允许」对 NO_ALWAYS_ALLOW 仍然无效** ——
  *    长期或无人值守式的放行不允许覆盖这些工具。
  *
@@ -28,9 +29,20 @@ class SessionGrantableApprovalTest {
 
     @Test
     fun `chat scope accepts every tool including high-risk ones`() {
-        val all = ToolApprovalDefaults.NO_ALWAYS_ALLOW + listOf("workspace_shell", "ssh_exec_saved", "read_file")
+        val all = (ToolApprovalDefaults.NO_ALWAYS_ALLOW - ToolApprovalDefaults.NO_CHAT_SCOPE) +
+            listOf("workspace_shell", "ssh_exec_saved", "read_file")
         for (tool in all) {
             assertTrue("$tool should accept chat scope", ToolApprovalDefaults.allowsChatScope(tool))
+        }
+    }
+
+    @Test
+    fun `plaintext Vault exports require a fresh explicit decision for every call`() {
+        for (tool in listOf("vault_export_env", "vault_export_loadcreds")) {
+            assertTrue(ToolApprovalDefaults.requiresApproval(tool))
+            assertFalse(ToolApprovalDefaults.allowsChatScope(tool))
+            assertFalse(ToolApprovalDefaults.allowsAlwaysAllow(tool))
+            assertFalse(ToolApprovalDefaults.isAutoApprovable(tool))
         }
     }
 

@@ -421,6 +421,7 @@ object ToolUIRegistry {
             VaultCredentialPrepareToolUI,
             VaultCredentialUpdateToolUI,
             VaultExportEnvToolUI,
+            VaultExportLoadCredsToolUI,
             VaultHttpExecToolUI,
             VaultSshExecToolUI,
             DiagnosticsToolUI,
@@ -544,6 +545,8 @@ fun DefaultToolPreview(
     headerActions: (@Composable () -> Unit)? = null,
     title: String? = null,
 ) {
+    val displayArguments =
+        vaultExportSafeArguments(context.tool.toolName, context.arguments) ?: context.arguments
     Column(
         modifier =
             Modifier
@@ -572,7 +575,7 @@ fun DefaultToolPreview(
             },
         ) {
             HighlightCodeBlock(
-                code = JsonInstantPretty.encodeToString(context.arguments),
+                code = JsonInstantPretty.encodeToString(displayArguments),
                 language = "json",
                 style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp),
             )

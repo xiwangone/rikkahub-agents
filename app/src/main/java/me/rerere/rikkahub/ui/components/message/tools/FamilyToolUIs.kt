@@ -1,6 +1,19 @@
 package me.rerere.rikkahub.ui.components.message.tools
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.vault.VAULT_EXPORT_TARGET_NAME_ARG
+import me.rerere.rikkahub.data.vault.VAULT_EXPORT_TARGET_PATH_ARG
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -98,6 +111,9 @@ internal val VaultCredentialUpdateToolUI =
 internal val VaultExportEnvToolUI =
     TitledToolUI("vault_export_env", R.string.tool_ui_vault_export, HugeIcons.Bash)
 
+internal val VaultExportLoadCredsToolUI =
+    TitledToolUI("vault_export_loadcreds", R.string.tool_ui_vault_export_loadcreds, HugeIcons.Bash)
+
 internal val VaultHttpExecToolUI =
     TitledToolUI("vault_http_exec", R.string.tool_ui_vault_http, HugeIcons.Api)
 
@@ -188,4 +204,59 @@ internal object McpToolUI : ToolUIRenderer {
 private fun mcpToolLabel(raw: String): String {
     val rest = raw.removePrefix(McpToolUI.PREFIX)
     return rest.substringAfter("__", rest)
+}
+
+
+internal data class VaultExportApprovalDetails(
+    val targetWorkspaceName: String,
+    val targetPath: String,
+)
+
+internal fun isVaultPlaintextExportTool(toolName: String): Boolean =
+    toolName == "vault_export_env" || toolName == "vault_export_loadcreds"
+
+/** Reads only target metadata; credential arguments and values never enter the approval summary. */
+internal fun vaultExportApprovalDetails(
+    toolName: String,
+    input: JsonElement,
+): VaultExportApprovalDetails? {
+    if (!isVaultPlaintextExportTool(toolName)) return null
+    val params = input as? JsonObject
+    val targetName =
+        (params?.get(VAULT_EXPORT_TARGET_NAME_ARG) as? JsonPrimitive)?.contentOrNull
+            ?: (params?.get("workspace") as? JsonPrimitive)?.contentOrNull
+    val defaultPath =
+        if (toolName == "vault_export_env") "tmp/vault-env.sh" else "tmp/load-creds-export.sh"
+    val targetPath =
+        (params?.get(VAULT_EXPORT_TARGET_PATH_ARG) as? JsonPrimitive)?.contentOrNull
+            ?: defaultPath
+    return VaultExportApprovalDetails(targetName.orEmpty(), targetPath)
+}
+
+internal fun vaultExportSafeArguments(toolName: String, input: JsonElement): JsonObject? {
+    val details = vaultExportApprovalDetails(toolName, input) ?: return null
+    return buildJsonObject {
+        put(VAULT_EXPORT_TARGET_NAME_ARG, JsonPrimitive(details.targetWorkspaceName))
+        put(VAULT_EXPORT_TARGET_PATH_ARG, JsonPrimitive(details.targetPath))
+    }
+}
+
+@Composable
+internal fun VaultExportApprovalSummary(toolName: String, input: JsonElement) {
+    val details = vaultExportApprovalDetails(toolName, input) ?: return
+    val targetName = details.targetWorkspaceName.ifBlank {
+        stringResource(R.string.vault_export_approval_default_workspace)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(R.string.vault_export_approval_target, targetName, details.targetPath),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(R.string.vault_export_approval_warning),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
 }

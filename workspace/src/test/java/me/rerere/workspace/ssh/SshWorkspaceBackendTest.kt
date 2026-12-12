@@ -101,6 +101,18 @@ class SshWorkspaceBackendTest {
     }
 
     @Test
+    fun `SFTP reported permissions must match the requested private mode`() {
+        // Synthetic S_IFREG plus 0600; no SSH connection or real credentials.
+        requireSftpFileMode(0x8000 or 0x180, "600")
+        try {
+            requireSftpFileMode(0x8000 or 0x1A4, "600") // 0644
+            throw AssertionError("expected a mode mismatch to fail")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message.orEmpty().contains("does not match"))
+        }
+    }
+
+    @Test
     fun `absolute writable root matching uses the most specific path boundary`() {
         val roots = listOf("/workspace", "/tmp", "/workspace/project")
 

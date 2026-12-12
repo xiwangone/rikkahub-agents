@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -33,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -65,6 +69,8 @@ import me.rerere.rikkahub.ui.components.message.tools.resolveToolFailureKind
 import me.rerere.rikkahub.ui.components.message.tools.ToolSummarySurface
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
+import me.rerere.rikkahub.ui.components.message.tools.VaultExportApprovalSummary
+import me.rerere.rikkahub.ui.components.message.tools.isVaultPlaintextExportTool
 import me.rerere.rikkahub.ui.components.message.tools.approvalScopeStringRes
 import me.rerere.rikkahub.ui.components.message.tools.getErrorCode
 import me.rerere.rikkahub.ui.components.message.tools.ToolInterruptKind
@@ -187,8 +193,26 @@ internal fun pendingToolSummaryLine(tool: UIMessagePart.Tool): String {
             text.take(PENDING_TOOL_SUMMARY_MAX_CHARS) + "…"
         } else {
             text
-        }
+    }
     return "${tool.toolName}: $truncated"
+}
+
+@Composable
+private fun ShellApprovalCommandSummary(command: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(R.string.workspace_shell_approval_command),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = command,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -408,8 +432,16 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         // 通用工具没有专用审批体时，补一行「工具名 + 入参」摘要（折叠态也可见），
                         // 让用户不用点开展开就能看到这次调用要干什么。
                         // 已有专用体的工具（schedule_job / mcp_ / workflow_*）用专用体，不再补通用摘要。
+                        val isVaultPlaintextExport = isVaultPlaintextExportTool(tool.toolName)
+                        val shellCommand =
+                            if (tool.toolName == "workspace_shell") {
+                                tool.inputAsJson().getStringContent("command")
+                            } else {
+                                null
+                            }
                         val showGenericSummary =
-                            !isScheduleJob && mcpRendered.isNullOrBlank() && workflowRendered.isNullOrBlank()
+                            !isScheduleJob && !isVaultPlaintextExport && shellCommand.isNullOrBlank() &&
+                                mcpRendered.isNullOrBlank() && workflowRendered.isNullOrBlank()
                         if (showGenericSummary) {
                             Text(
                                 text = pendingToolSummaryLine(tool),
@@ -418,6 +450,12 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (isVaultPlaintextExport) {
+                            VaultExportApprovalSummary(tool.toolName, tool.inputAsJson())
+                        }
+                        if (!shellCommand.isNullOrBlank()) {
+                            ShellApprovalCommandSummary(shellCommand)
                         }
                         // schedule_job family is the one approval that AUTHORISES future autonomous
                         // execution, not just one tool. Surface the consequence here so the
@@ -501,9 +539,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         val allowAlwaysButton =
                             me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
                                 .allowsAlwaysAllow(tool.toolName)
+                        val allowChatScopeButton =
+                            me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
+                                .allowsChatScope(tool.toolName)
                         ApprovalDecisionRow(
                             inFlight = inFlight,
                             showAlwaysAllow = allowAlwaysButton,
+                            showChatScope = allowChatScopeButton,
                             onDecision = { decision ->
                                 when (decision) {
                                     ApprovalDecision.Deny -> showDenyDialog = true

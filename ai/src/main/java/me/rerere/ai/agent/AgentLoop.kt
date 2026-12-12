@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.StreamChunk
@@ -166,14 +167,27 @@ internal class AgentLoop(
         )
     }
 
-    // 新的工具调用按定义判断是否需要审批，需要的标为 Pending；返回仍在等待审批的调用
+    // 新的工具调用先冻结审批将展示的参数，再按该参数判断审批；执行也复用消息中冻结的参数。
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
         val updated = current.copy(
             parts = current.parts.map { part ->
                 if (part is UIMessagePart.Tool && !part.isExecuted) {
-                    val declared = findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
-                    val decided = hooks.decideApproval(part, declared)
-                    if (decided == part.approvalState) part else part.copy(approvalState = decided)
+                    val definition = findTool(part.toolName)
+                    val originalInput = part.inputAsJson()
+                    val preparation = definition?.prepareForApproval?.invoke(originalInput)
+                        ?: ToolApprovalPreparation.Prepared(originalInput)
+                    when (preparation) {
+                        is ToolApprovalPreparation.Failed -> part.copy(output = preparation.output)
+                        is ToolApprovalPreparation.Prepared -> {
+                            val approvalPart =
+                                if (preparation.input == originalInput) part
+                                else part.copy(input = preparation.input.toString())
+                            val declared = definition?.needsApproval?.invoke(preparation.input) == true
+                            val decided = hooks.decideApproval(approvalPart, declared)
+                            if (decided == approvalPart.approvalState) approvalPart
+                            else approvalPart.copy(approvalState = decided)
+                        }
+                    }
                 } else {
                     part
                 }

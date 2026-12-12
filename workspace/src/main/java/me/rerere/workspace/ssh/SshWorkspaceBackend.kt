@@ -329,8 +329,8 @@ class SshWorkspaceBackend(
     // 所以本地仍用 -l，远程这里只用 -c。
     // 命令通过位置参数传入, eval "$3" 对命令文本只求值一次。
     // env 改走远端 0600 临时文件（P2-11）：旧形态把值放在外层 env 命令参数里，
-    // 同台机器的其他用户 ps 可见。文件由 SFTP 上传（写后 chmod 600 再改名，
-    // 见 writeSftpBytes），命令结束时 shell 的 EXIT trap 删除；上传失败直接
+    // 同台机器的其他用户 ps 可见。文件由 SFTP 先设 600 并回读验证，再写入内容，
+    // 见 writeSftpBytes；命令结束时 shell 的 EXIT trap 删除；上传失败直接
     // 报错，绝不回退到命令行传值。
     private fun executePosixCommand(
         connection: SshConnection,
@@ -717,12 +717,21 @@ class SshWorkspaceBackend(
         val safePath = boundaryRoot?.let { requireWithinRoot(it, path, displayPath) } ?: path
         mkdirs(safePath.parentPath())
         if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath.parentPath(), displayPath)
-        // 先写同目录临时文件、chmod 后再改名到位：目标文件从不以默认权限或半成品形态落地
+        // 同目录临时文件先按请求设置并验证权限，再写敏感内容，最后原子改名到位。
         val temp = safePath.parentPath().joinChild(".${safePath.fileName()}.tmp-${java.util.UUID.randomUUID()}")
         try {
             if (boundaryRoot != null) requireWithinRoot(boundaryRoot, temp, displayPath)
-            put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.OVERWRITE)
-            if (mode != null) setTemporaryFileMode(temp, mode, boundaryRoot, displayPath)
+            if (mode == null) {
+                put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.OVERWRITE)
+            } else {
+                // Create only an empty file with the server's default mode, then protect and verify it
+                // before any sensitive bytes are sent. JSch reopens the path for APPEND with CREAT;
+                // concurrent replacement between checks is not atomic in path-based SFTP.
+                put(ByteArrayInputStream(byteArrayOf()), temp.sftpQuote(), ChannelSftp.OVERWRITE)
+                setTemporaryFileMode(temp, mode, boundaryRoot, displayPath)
+                put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.APPEND)
+                requireTemporaryFileMode(temp, mode, boundaryRoot, displayPath)
+            }
             if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath, displayPath)
             rename(temp.sftpQuote(), safePath.sftpQuote())
         } catch (e: Exception) {
@@ -730,21 +739,9 @@ class SshWorkspaceBackend(
             AppLogger.e(TAG, "writeAtomic failed: $displayPath", e)
             throw e
         }
-        return requireStat(safePath, displayPath)
-    }
-
-    private fun ChannelSftp.setTemporaryFileMode(path: String, mode: String, root: String?, displayPath: String) {
-        try {
-            if (root != null) requireWithinRoot(root, path, displayPath)
-            chmod(mode.toInt(8), path.sftpQuote())
-        } catch (e: Exception) {
-            // chmod 失败要单独说明，否则会被当成普通的写失败
-            AppLogger.e(TAG, "Failed to set permissions $mode for $displayPath", e)
-            throw IllegalStateException(
-                "Failed to set permissions $mode for $displayPath: ${e.message}",
-                e,
-            )
-        }
+        val attributes = requireStat(safePath, displayPath)
+        if (mode != null) requireSftpFileMode(attributes.permissions, mode)
+        return attributes
     }
 
     private fun ChannelSftp.resolveConflict(path: String): String {
@@ -800,6 +797,29 @@ class SshWorkspaceBackend(
         ChannelSftp.SSH_FX_PERMISSION_DENIED -> IOException("Permission denied: $displayPath", this)
         else -> IOException("SFTP error on $displayPath: $message", this)
     }
+}
+
+/** chmod then lstat a temporary file before writing sensitive bytes; failures are closed. */
+@Suppress("TooGenericExceptionCaught") // Wrap SFTP transport and validation failures in one fail-closed permission error.
+private fun ChannelSftp.setTemporaryFileMode(path: String, mode: String, root: String?, displayPath: String) {
+    try {
+        if (root != null) requireWithinRoot(root, path, displayPath)
+        chmod(mode.toInt(8), path.sftpQuote())
+        requireTemporaryFileMode(path, mode, root, displayPath)
+    } catch (e: Exception) {
+        AppLogger.e("SshWorkspaceBackend", "Failed to set permissions $mode for $displayPath", e)
+        throw IllegalStateException(
+            "Failed to set permissions $mode for $displayPath: ${e.message}",
+            e,
+        )
+    }
+}
+
+private fun ChannelSftp.requireTemporaryFileMode(path: String, mode: String, root: String?, displayPath: String) {
+    if (root != null) requireWithinRoot(root, path, displayPath)
+    val attributes = lstatOrNull(path)
+        ?: throw IllegalStateException("Temporary file disappeared while setting permissions: $displayPath")
+    requireSftpFileMode(attributes.permissions, mode)
 }
 
 /**
@@ -1055,5 +1075,17 @@ internal fun buildRemotePosixCommand(
                 command,
             )
         ).joinToString(" ") { it.shellQuote() }
+    }
+}
+
+
+/** Verifies the SFTP-reported permission bits, excluding the file-type bits. */
+internal fun requireSftpFileMode(actualPermissions: Int, expectedMode: String) {
+    val actualMode = actualPermissions and 0x0FFF
+    val expectedBits = expectedMode.toInt(8)
+    if (actualMode != expectedBits) {
+        throw IllegalStateException(
+            "Remote file mode ${actualMode.toString(8)} does not match requested mode $expectedMode",
+        )
     }
 }

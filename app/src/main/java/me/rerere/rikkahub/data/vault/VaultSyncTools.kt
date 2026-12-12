@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 
@@ -67,6 +68,15 @@ fun vaultExportLoadCredsTool(
         )
     },
     needsApproval = { true },
+    prepareForApproval = { input ->
+        val wsRepository =
+            runCatching { getKoin().get<me.rerere.rikkahub.data.repository.WorkspaceRepository>() }.getOrNull()
+        if (wsRepository == null) {
+            ToolApprovalPreparation.Failed(listOf(UIMessagePart.Text("❌ Workspace unavailable")))
+        } else {
+            prepareVaultExportApprovalInput(wsRepository, input, "tmp/load-creds-export.sh")
+        }
+    },
     execute = { params ->
         val sessionManager = VaultSessionManager(context)
         if (!sessionManager.hasActiveAuthorization()) {
@@ -96,21 +106,25 @@ fun vaultExportLoadCredsTool(
                 val wsRepository =
                     runCatching { getKoin().get<me.rerere.rikkahub.data.repository.WorkspaceRepository>() }.getOrNull()
                         ?: return@Tool listOf(UIMessagePart.Text("❌ Workspace unavailable"))
-                val target =
-                    resolveVaultWorkspace(wsRepository, params.jsonObjectOrNull?.optString("workspace"))
+                val exportParams = params.jsonObjectOrNull ?: kotlinx.serialization.json.JsonObject(emptyMap())
+                val destination =
+                    resolveVaultExportDestination(wsRepository, exportParams, "tmp/load-creds-export.sh")
                         .getOrElse { e -> return@Tool listOf(UIMessagePart.Text("❌ ${e.message ?: "Cannot resolve workspace"}")) }
-                // 远程目标二次确认：显式指向 SSH 工作区时必须传 confirm=true。
-                remoteTargetNeedsConfirm(target, params.jsonObjectOrNull?.optBoolean("confirm") ?: false)
-                    ?.let { reason -> return@Tool listOf(UIMessagePart.Text("❌ $reason")) }
-                runCatching { wsRepository.writeText(target.id, "tmp/load-creds-export.sh", script, overwrite = true) }
+                val target = destination.target
+                val path = destination.path
+                runCatching {
+                    writeVaultExportFile(target.id, path, script) { id, absolutePath, content, overwrite, mode ->
+                        wsRepository.writeAbsoluteText(id, absolutePath, content, overwrite, mode)
+                    }
+                }
                     .onFailure { AppLog.w("VaultTools", "Failed to write load-creds-export.sh", it) }
                     .getOrNull()
                     ?: return@Tool listOf(UIMessagePart.Text("❌ Failed to write the workspace file"))
                 quads.forEach { q -> repository.logAccess(q.name, "ai-tool", "export_loadcreds") }
                 listOf(
                     UIMessagePart.Text(
-                        "✅ Exported ${quads.size} credentials to /workspace/tmp/load-creds-export.sh\n" +
-                            "Target: ${vaultTargetNote(target, "/workspace/tmp/load-creds-export.sh")}\n" +
+                        "✅ Exported ${quads.size} credentials to $path\n" +
+                            "Target: ${vaultTargetNote(target, path)}\n" +
                             "expires_at: $expiresLabel\n" +
                             "Includes group/description/SSH公钥 comments. After editing, sync it back with vault_import_loadcreds or the UI import.\n" +
                             "⚠️ This file contains plaintext secrets; delete it when done.",

@@ -94,14 +94,29 @@ internal fun BackendApprovalCard(
             // 按钮样式与对话内工具审批保持一致（同组件、同尺寸、同图标）
             ApprovalDecisionRow(
                 inFlight = inFlight || resolved,
+                showAlwaysAllow =
+                    me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsAlwaysAllow(tool),
+                showChatScope =
+                    me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(tool),
                 onDecision = { decision ->
                     if (!(inFlight || resolved)) {
                         inFlight = true
-                        val approved = decision != ApprovalDecision.Deny
+                        val effectiveDecision =
+                            when {
+                                decision == ApprovalDecision.ChatScope &&
+                                    !me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(tool) ->
+                                    ApprovalDecision.Once
+                                decision == ApprovalDecision.Always &&
+                                    !me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsAlwaysAllow(tool) ->
+                                    ApprovalDecision.Once
+                                else -> decision
+                            }
+                        val approved = effectiveDecision != ApprovalDecision.Deny
                         // 决策 → 应答参数：本会话允许用 session，总是允许再加 persist
                         val session =
-                            decision == ApprovalDecision.ChatScope || decision == ApprovalDecision.Always
-                        val persist = decision == ApprovalDecision.Always
+                            effectiveDecision == ApprovalDecision.ChatScope ||
+                                effectiveDecision == ApprovalDecision.Always
+                        val persist = effectiveDecision == ApprovalDecision.Always
                         // 先等投递结果再定状态：投递失败时请求仍在待处理，按钮保持可用可重试，
                         // 只有确认不在待处理时才回退到通用审批回调。
                         scope.launch {
@@ -123,7 +138,7 @@ internal fun BackendApprovalCard(
                                         requestId,
                                         approved,
                                         "",
-                                        when (decision) {
+                                        when (effectiveDecision) {
                                             ApprovalDecision.Always ->
                                                 me.rerere.rikkahub.service.ChatService.ApprovalScope.Always
                                             ApprovalDecision.ChatScope ->

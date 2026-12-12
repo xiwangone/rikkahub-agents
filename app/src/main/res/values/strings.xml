@@ -4979,4 +4979,9 @@
   <string name="setting_ssh_deploy_verify_failed">Key written but login re-check failed: %1$s</string>
   <string name="setting_app_icon_hint">Applies after you return to the home screen. If an old icon lingers on the home screen or sidebar, delete it and add the app again.</string>
   <string name="setting_ssh_deploy_auth_failed_hint">Cannot log in with the credentials in this form. A freshly generated key is not on the server yet, so it cannot deploy itself. Fill in the password or pick a key that already works, then deploy again.</string>
+  <string name="workspace_shell_approval_command">Final command to execute:</string>
+  <string name="tool_ui_vault_export_loadcreds">Export vault to load-creds script</string>
+  <string name="vault_export_approval_target">Target: %1$s · %2$s</string>
+  <string name="vault_export_approval_warning">This writes plaintext credentials to a workspace file.</string>
+  <string name="vault_export_approval_default_workspace">first local workspace (default)</string>
 </resources>

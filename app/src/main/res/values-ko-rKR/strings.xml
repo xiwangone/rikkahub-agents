@@ -4982,4 +4982,9 @@
   <string name="safe_mode_importing">가져오는 중…</string>
   <string name="safe_mode_import_failed">가져오기 실패: %s</string>
   <string name="safe_mode_import_staged">복구 아카이브가 준비되었습니다. 다음 앱 시작 시 적용됩니다</string>
+  <string name="workspace_shell_approval_command">실행될 최종 명령:</string>
+  <string name="tool_ui_vault_export_loadcreds">자격 증명을 load-creds 스크립트로 내보내기</string>
+  <string name="vault_export_approval_target">대상: %1$s · %2$s</string>
+  <string name="vault_export_approval_warning">워크스페이스 파일에 평문 자격 증명을 씁니다.</string>
+  <string name="vault_export_approval_default_workspace">기본 첫 번째 로컬 워크스페이스</string>
 </resources>

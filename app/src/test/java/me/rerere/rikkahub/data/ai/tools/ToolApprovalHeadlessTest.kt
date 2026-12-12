@@ -13,7 +13,7 @@ import org.junit.Test
  * Unattended fires have no conversation, so they recognise exactly two
  * authorisations: global YOLO and a persistent "Always Allow" grant.
  * Session-scoped ("Allow for this chat") and one-shot approvals do not
- * apply, and the 16 NO_ALWAYS_ALLOW tools never pass.
+ * apply, and tools in NO_ALWAYS_ALLOW never pass.
  */
 class ToolApprovalHeadlessTest {
 
@@ -46,6 +46,24 @@ class ToolApprovalHeadlessTest {
     fun `deny-all snapshot passes nothing`() {
         assertFalse(ToolApprovalDefaults.isHeadlessAutoApproved("ssh_exec", none))
         assertFalse(ToolApprovalDefaults.isHeadlessAutoApproved("post_notification", none))
+    }
+
+    @Test
+    fun `plaintext Vault exports reject YOLO and persistent grants`() {
+        for (name in listOf("vault_export_env", "vault_export_loadcreds")) {
+            assertFalse(
+                "$name must require per-call confirmation under YOLO",
+                ToolApprovalDefaults.isHeadlessAutoApproved(name, yolo),
+            )
+            val grant = ToolApprovalDefaults.HeadlessApprovalSnapshot(
+                yoloEnabled = false,
+                alwaysAllowGrants = setOf(name),
+            )
+            assertFalse(
+                "$name must reject its own persistent grant",
+                ToolApprovalDefaults.isHeadlessAutoApproved(name, grant),
+            )
+        }
     }
 
     @Test

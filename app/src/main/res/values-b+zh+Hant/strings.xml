@@ -4981,4 +4981,9 @@
   <string name="safe_mode_importing">正在匯入…</string>
   <string name="safe_mode_import_failed">匯入失敗：%s</string>
   <string name="safe_mode_import_staged">救援包已暫存，重新啟動應用程式後生效</string>
+  <string name="workspace_shell_approval_command">即將執行的最終命令：</string>
+  <string name="tool_ui_vault_export_loadcreds">匯出憑證為 load-creds 指令碼</string>
+  <string name="vault_export_approval_target">目標：%1$s · %2$s</string>
+  <string name="vault_export_approval_warning">此操作會在工作區檔案中寫入明文憑證。</string>
+  <string name="vault_export_approval_default_workspace">第一個本機工作區（預設）</string>
 </resources>

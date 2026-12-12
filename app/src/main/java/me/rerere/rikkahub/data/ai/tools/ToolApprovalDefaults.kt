@@ -258,6 +258,9 @@ object ToolApprovalDefaults {
         // web_extract performs the same outbound GET as web_fetch, so it carries the same
         // trust footprint and inherits the same approval gate.
         "web_extract",
+        // Plaintext Vault exports write recoverable credentials to a workspace file.
+        "vault_export_env",
+        "vault_export_loadcreds",
 
         // Phase 25 — Phase 3 second cut. Every mutating tool is approval-gated; the
         // read-only tools (keystore_verify, keystore_list_keys, list_storage_volumes,
@@ -307,6 +310,7 @@ object ToolApprovalDefaults {
      * surfaces — adding an MCP server is exactly that, since a hostile server can exfiltrate
      * anything reachable through the assistant's tool set. Both in-app and Telegram surfaces
      * read this set when rendering the keyboard.
+     * A per-chat grant is separate; tools that also reject that scope are listed in [NO_CHAT_SCOPE].
      */
     val NO_ALWAYS_ALLOW: Set<String> = setOf(
         "mcp_add",
@@ -351,6 +355,9 @@ object ToolApprovalDefaults {
         // arbitrary hosts. Per-call confirmation every time; see [isAutoApprovable].
         "vault_ssh_exec",
         "vault_http_exec",
+        // Plaintext exports require per-call approval and are excluded from all grant scopes below.
+        "vault_export_env",
+        "vault_export_loadcreds",
         // save_ssh_host 决定已保存主机的 host/port/user/ssh_options，而 ssh_exec_saved 等会把
         // 主机条目里引用的 vault 凭证（`$$` 口令、vault_credential 私钥）发往该主机。若保存可被
         // blanket 放行，一个无人值守的回合就能"先改条目指向别处、再 ssh_exec_saved"，等于绕开
@@ -365,28 +372,17 @@ object ToolApprovalDefaults {
         "external_automation_remove_trusted_package",
     )
 
-    /**
-     * 「本会话允许」(💬) 作用域：**所有工具都接受**，包括 [NO_ALWAYS_ALLOW]。
-     *
-     * 分界只在**授权持久度**上，不在工具种类上：
-     *  · YOLO（全局）/ 持久「总是允许」/ 无界面自动审批 → 对 NO_ALWAYS_ALLOW 一律无效
-     *    （这三条都是长期或无人值守的放行，一次误批会一直生效）；
-     *  · 本会话允许 → 对任何工具都有效：在场点一次，(conversationId, toolName) 粒度、
-     *    内存态、/new 清零、可单条撤销（[ToolApprovalAllowList]）。
-     *
-     * 取舍：**已权衡过风险与便利，这里有意选择可用性优先**（不是疏漏，也不是待办）。
-     * 若强制逐次点击，实际结果往往是把人推向全局 YOLO —— 全覆盖、长期有效、更危险；
-     * 会话级授权把暴露面限制在一次对话内，且 "撤销 / 新建对话" 成本极低。
-     * ⚠ 不要出于"看起来更安全"就改回逐次确认：那样只是把风险挪到 YOLO；
-     *   真要收紧，请连同 YOLO 一起改，并在提交信息里说明权衡。
-     */
-    fun allowsChatScope(@Suppress("UNUSED_PARAMETER") toolName: String): Boolean = true
+    /** Plaintext exports contain recoverable credentials and therefore require a fresh choice per call. */
+    val NO_CHAT_SCOPE: Set<String> = setOf("vault_export_env", "vault_export_loadcreds")
+
+    /** Whether a tool may be granted once for the current conversation. */
+    fun allowsChatScope(toolName: String): Boolean = toolName !in NO_CHAT_SCOPE
 
     fun allowsAlwaysAllow(toolName: String): Boolean = toolName !in NO_ALWAYS_ALLOW
 
     /**
-     * Whether a tool may ever be auto-approved by a blanket path (global YOLO,
-     * headless auto-approve, per-chat allow-list, persistent "Always Allow").
+     * Whether a tool may ever be auto-approved by YOLO, headless auto-approve, or a persistent grant.
+     * Per-chat grants are separately gated by [allowsChatScope].
      *
      * This is exactly [allowsAlwaysAllow]: the NO_ALWAYS_ALLOW contract is "confirm
      * every single call", and a blanket path that auto-approves the tool breaks that
@@ -495,8 +491,8 @@ object ToolApprovalDefaults {
      *
      * Known gap (by design; the fire-time check is authoritative and catches
      * it): a tool whose factory lambda returns true but which is in neither
-     * set (e.g. vault_export_env) is NOT flagged here — creation succeeds,
-     * and the runner skips it at fire time with a visible record. There are
+     * set is NOT flagged here — creation succeeds, and the runner skips it at
+     * fire time with a visible record. There are
      * no false positives today: every tool this returns true for has
      * needsApproval { true } in its factory or via the LocalTools opt-in.
      */

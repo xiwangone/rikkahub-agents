@@ -2,12 +2,14 @@ package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.ui.DiffMetadata
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
@@ -501,6 +503,66 @@ private fun createDiffFileTool(
 )
 
 
+internal const val SHELL_APPROVAL_IGNORED_COMMAND_ARG = "_approval_ignored_command"
+private val SHELL_APPROVAL_EXCLUDED_ARGUMENTS =
+    setOf("preset", "preset_args", "workspace", SHELL_APPROVAL_IGNORED_COMMAND_ARG)
+
+internal fun shellIgnoredCommandFromPreparedArgs(params: JsonObject): Boolean =
+    params.boolean(SHELL_APPROVAL_IGNORED_COMMAND_ARG)
+        ?: (!params.string("preset").isNullOrBlank() && !params.string("command").isNullOrBlank())
+
+@Suppress("TooGenericExceptionCaught") // Convert resolver failures into visible tool output; cancellation is rethrown.
+private suspend fun prepareShellApprovalInput(
+    input: JsonElement,
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    workspaceRepository: WorkspaceRepository,
+): ToolApprovalPreparation {
+    val params = input.jsonObjectOrNull ?: JsonObject(emptyMap())
+    if (params.string("preset").isNullOrBlank()) {
+        return ToolApprovalPreparation.Prepared(JsonObject(params - SHELL_APPROVAL_IGNORED_COMMAND_ARG))
+    }
+
+    return try {
+        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, targetWorkspaceId, layout)
+        val presetsPath = shellPresetsPath(targetLayout)
+        val (resolvedCommand, presetError) =
+            resolveShellCommandOrError(workspaceRepository, targetWorkspaceId, presetsPath, params)
+        when {
+            presetError != null -> ToolApprovalPreparation.Failed(listOf(UIMessagePart.Text(presetError)))
+            resolvedCommand == null -> {
+                val error = ToolErrors.envelopeFor(
+                    error = "invalid_argument",
+                    message = "command is required (or provide `preset`)",
+                ).toString()
+                ToolApprovalPreparation.Failed(listOf(UIMessagePart.Text(error)))
+            }
+            else -> {
+                val prepared = buildJsonObject {
+                    params.forEach { (key, value) ->
+                        if (key !in SHELL_APPROVAL_EXCLUDED_ARGUMENTS) put(key, value)
+                    }
+                    // Freeze the target resolved while reading the preset; a name can be reassigned
+                    // while approval is pending, so execution must not resolve it a second time.
+                    put("workspace", JsonPrimitive(targetWorkspaceId))
+                    put("command", JsonPrimitive(resolvedCommand))
+                    put(SHELL_APPROVAL_IGNORED_COMMAND_ARG, JsonPrimitive(!params.string("command").isNullOrBlank()))
+                }
+                ToolApprovalPreparation.Prepared(prepared)
+            }
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val message = e.message?.takeIf { it.isNotBlank() }
+        val error = ToolErrors.classifyMessage(message.orEmpty())
+        ToolApprovalPreparation.Failed(
+            ToolErrors.partsFor(error, message ?: ToolErrors.messageFor(error)),
+        )
+    }
+}
+
 private fun createShellTool(
     workspaceId: String,
     layout: WorkspaceLayout,
@@ -518,6 +580,9 @@ private fun createShellTool(
         )
     },
     needsApproval = { approval.needsApproval("workspace_shell", it) },
+    prepareForApproval = { input ->
+        prepareShellApprovalInput(input, workspaceId, layout, workspaceRepository)
+    },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
@@ -528,7 +593,7 @@ private fun createShellTool(
             resolveShellCommandOrError(workspaceRepository, targetWorkspaceId, presetsPath, params)
         if (presetError != null) return@Tool listOf(UIMessagePart.Text(presetError))
         val command = resolvedCommand ?: error("command is required (or provide `preset`)")
-        val ignoredCommand = !params.string("preset").isNullOrBlank() && !params.string("command").isNullOrBlank()
+        val ignoredCommand = shellIgnoredCommandFromPreparedArgs(params)
         HardlineCommandGuard.checkCommand(command)?.let { blockedReason ->
             return@Tool listOf(
                 UIMessagePart.Text(

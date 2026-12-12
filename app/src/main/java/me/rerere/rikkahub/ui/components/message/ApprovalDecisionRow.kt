@@ -66,6 +66,7 @@ internal fun ApprovalDecisionRow(
     onDecision: (ApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
     showAlwaysAllow: Boolean = true,
+    showChatScope: Boolean = true,
 ) {
     val enabled = !inFlight
     val compactPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
@@ -73,12 +74,12 @@ internal fun ApprovalDecisionRow(
     val chatLabel = stringResource(R.string.chat_message_tool_approve_chat)
     val alwaysLabel = stringResource(R.string.chat_message_tool_approve_always)
     val onceLabel = stringResource(R.string.chat_message_tool_approve_once)
-    val visibleLabels =
-        if (showAlwaysAllow) {
-            listOf(denyLabel, chatLabel, alwaysLabel, onceLabel)
-        } else {
-            listOf(denyLabel, chatLabel, onceLabel)
-        }
+    val visibleLabels = buildList {
+        add(denyLabel)
+        if (showChatScope) add(chatLabel)
+        if (showAlwaysAllow) add(alwaysLabel)
+        add(onceLabel)
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val useTwoRows =
@@ -95,29 +96,31 @@ internal fun ApprovalDecisionRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    FilledTonalButton(
-                        onClick = { if (enabled) onDecision(ApprovalDecision.ChatScope) },
-                        enabled = enabled,
-                        contentPadding = compactPadding,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .testTag("approval_btn_chat")
-                                .semantics { contentDescription = chatLabel },
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.BubbleChat,
-                            contentDescription = null,
-                            modifier = Modifier.size(APPROVAL_ICON_SIZE),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = chatLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                    if (showChatScope) {
+                        FilledTonalButton(
+                            onClick = { if (enabled) onDecision(ApprovalDecision.ChatScope) },
+                            enabled = enabled,
+                            contentPadding = compactPadding,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .testTag("approval_btn_chat")
+                                    .semantics { contentDescription = chatLabel },
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.BubbleChat,
+                                contentDescription = null,
+                                modifier = Modifier.size(APPROVAL_ICON_SIZE),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = chatLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                     if (showAlwaysAllow) {
                         FilledTonalButton(
@@ -238,29 +241,31 @@ internal fun ApprovalDecisionRow(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                FilledTonalButton(
-                    onClick = { if (enabled) onDecision(ApprovalDecision.ChatScope) },
-                    enabled = enabled,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    modifier =
-                        Modifier
-                            .weight(1.1f)
-                            .height(40.dp)
-                            .testTag("approval_btn_chat")
-                            .semantics { contentDescription = chatLabel },
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.BubbleChat,
-                        contentDescription = null,
-                        modifier = Modifier.size(APPROVAL_ICON_SIZE),
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Text(
-                        text = chatLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
+                if (showChatScope) {
+                    FilledTonalButton(
+                        onClick = { if (enabled) onDecision(ApprovalDecision.ChatScope) },
+                        enabled = enabled,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier =
+                            Modifier
+                                .weight(1.1f)
+                                .height(40.dp)
+                                .testTag("approval_btn_chat")
+                                .semantics { contentDescription = chatLabel },
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.BubbleChat,
+                            contentDescription = null,
+                            modifier = Modifier.size(APPROVAL_ICON_SIZE),
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = chatLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
                 if (showAlwaysAllow) {
                     FilledTonalButton(

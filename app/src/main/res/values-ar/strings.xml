@@ -4989,4 +4989,9 @@
   <string name="safe_mode_importing">جارٍ الاستيراد…</string>
   <string name="safe_mode_import_failed">فشل الاستيراد: %s</string>
   <string name="safe_mode_import_staged">تم تجهيز حزمة الإنقاذ؛ ستُطبَّق عند بدء التطبيق في المرة القادمة</string>
+  <string name="workspace_shell_approval_command">الأمر النهائي الذي سيتم تنفيذه:</string>
+  <string name="tool_ui_vault_export_loadcreds">تصدير الخزنة إلى برنامج load-creds النصي</string>
+  <string name="vault_export_approval_target">الوجهة: %1$s · %2$s</string>
+  <string name="vault_export_approval_warning">سيُكتب ملف بيانات اعتماد نصي غير مشفّر في مساحة العمل.</string>
+  <string name="vault_export_approval_default_workspace">أول مساحة عمل محلية (افتراضيًا)</string>
 </resources>

@@ -277,7 +277,7 @@ Entry("browser_back", "browser/BrowserToolDefaults.kt#ALL_TOOLS", "LocalToolOpti
         Entry("vault_dangling_refs", "data/vault/VaultReferenceLocator.kt#vaultDanglingRefsTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
         Entry("vault_deploy_ssh_key", "local/SshHostsTool.kt#vaultDeployKeyTool", "LocalToolOption.Ssh", "REMOTE", null, InvocationKind.STANDARD),
         Entry("vault_export_env", "data/vault/VaultExecTools.kt#vaultExportEnvTool", "LocalToolOption.VaultExportEnv", "VAULT", "TitledToolUI", InvocationKind.STANDARD),
-        Entry("vault_export_loadcreds", "data/vault/VaultSyncTools.kt#vaultExportLoadCredsTool", "LocalToolOption.VaultExportEnv", "VAULT", null, InvocationKind.STANDARD),
+        Entry("vault_export_loadcreds", "data/vault/VaultSyncTools.kt#vaultExportLoadCredsTool", "LocalToolOption.VaultExportEnv", "VAULT", "TitledToolUI", InvocationKind.STANDARD),
         Entry("vault_gen_key", "data/vault/VaultTools.kt#vaultGenKeyTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
         Entry("vault_http_exec", "data/vault/VaultHttpTools.kt#vaultHttpExecTool", "LocalToolOption.VaultTools", "VAULT", "TitledToolUI", InvocationKind.STANDARD),
         Entry("vault_import_loadcreds", "data/vault/VaultSyncTools.kt#vaultImportLoadCredsTool", "LocalToolOption.VaultExportEnv", "VAULT", null, InvocationKind.STANDARD),

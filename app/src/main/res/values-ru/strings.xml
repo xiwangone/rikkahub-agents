@@ -4986,4 +4986,9 @@
   <string name="safe_mode_importing">Импорт…</string>
   <string name="safe_mode_import_failed">Не удалось импортировать: %s</string>
   <string name="safe_mode_import_staged">Архив для восстановления подготовлен; применится при следующем запуске приложения</string>
+  <string name="workspace_shell_approval_command">Итоговая команда для выполнения:</string>
+  <string name="tool_ui_vault_export_loadcreds">Экспорт хранилища в скрипт load-creds</string>
+  <string name="vault_export_approval_target">Цель: %1$s · %2$s</string>
+  <string name="vault_export_approval_warning">В файл рабочей области будут записаны открытые учётные данные.</string>
+  <string name="vault_export_approval_default_workspace">первая локальная рабочая область (по умолчанию)</string>
 </resources>

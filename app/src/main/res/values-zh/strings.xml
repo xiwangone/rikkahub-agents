@@ -4979,4 +4979,9 @@
   <string name="setting_ssh_deploy_verify_failed">公钥已写入，但用该密钥登录复验失败：%1$s</string>
   <string name="setting_app_icon_hint">切换后回到桌面生效；桌面或侧边栏若出现旧图标，删掉重新添加即可。</string>
   <string name="setting_ssh_deploy_auth_failed_hint">当前凭证登录不了这台服务器：新生成的密钥还没被部署上去时必然如此（它无法给自己开门）。请先填密码或换成一把已能登录的密钥，再点部署。</string>
+  <string name="workspace_shell_approval_command">最终将执行的命令：</string>
+  <string name="tool_ui_vault_export_loadcreds">导出凭证为 load-creds 脚本</string>
+  <string name="vault_export_approval_target">目标：%1$s · %2$s</string>
+  <string name="vault_export_approval_warning">此操作会在工作区文件中写入明文凭据。</string>
+  <string name="vault_export_approval_default_workspace">第一个本地工作区（默认）</string>
 </resources>

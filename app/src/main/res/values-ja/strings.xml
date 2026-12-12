@@ -4982,4 +4982,9 @@
   <string name="safe_mode_importing">インポート中…</string>
   <string name="safe_mode_import_failed">インポートに失敗しました: %s</string>
   <string name="safe_mode_import_staged">救済アーカイブをステージしました。次回アプリ起動時に適用されます</string>
+  <string name="workspace_shell_approval_command">実行される最終コマンド：</string>
+  <string name="tool_ui_vault_export_loadcreds">資格情報を load-creds スクリプトに書き出す</string>
+  <string name="vault_export_approval_target">対象：%1$s · %2$s</string>
+  <string name="vault_export_approval_warning">ワークスペースのファイルに平文の資格情報を書き込みます。</string>
+  <string name="vault_export_approval_default_workspace">既定の最初のローカルワークスペース</string>
 </resources>
