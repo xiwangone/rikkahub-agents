@@ -1125,6 +1125,9 @@
   <string name="setting_mcp_page_import_desc">Paste MCP Server JSON config, supports standard mcpServers format</string>
   <string name="setting_mcp_page_import_no_valid_config">No valid MCP Server configuration found</string>
   <string name="setting_mcp_page_import_parse_error">JSON parse failed: %1$s</string>
+  <string name="setting_mcp_page_import_rejected">%1$d server(s) were skipped because the name is empty or the URL is invalid</string>
+  <string name="setting_mcp_page_name_required">Enter a server name</string>
+  <string name="setting_mcp_page_url_invalid">Enter a valid server URL starting with http:// or https://</string>
   <string name="setting_mcp_page_import_title">Import MCP Server</string>
   <string name="setting_mcp_page_name">Name</string>
   <string name="setting_mcp_page_name_desc">Display name for the MCP server</string>

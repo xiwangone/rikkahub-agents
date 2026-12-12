@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai.mcp
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.InputSchema
+import me.rerere.rikkahub.data.ai.mcp.control.McpUrlGuard
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -106,3 +107,30 @@ val McpServerConfig.serverUrl: String
         is McpServerConfig.SseTransportServer -> url
         is McpServerConfig.StreamableHTTPServer -> url
     }
+
+/** MCP Server 名称字符集：英文字母、数字、下划线、连字符（空串不在此判，见保存校验）。 */
+fun isValidMcpName(name: String): Boolean =
+    name.isEmpty() ||
+        name.all {
+            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
+        }
+
+/** MCP Server 配置保存校验的失败原因（UI 据此给可见提示，不静默不保存）。 */
+enum class McpServerConfigValidationError {
+    NAME_BLANK,
+    NAME_INVALID,
+    URL_INVALID,
+}
+
+/**
+ * 保存前校验：名称非空且字符集合法，URL 过 [McpUrlGuard]（非空、http/https、
+ * 有 host）。UI 交互场景传 headless=false，本机 loopback 地址保持可用。
+ * @return 首个失败原因；全部通过返回 null。
+ */
+fun McpServerConfig.validationError(): McpServerConfigValidationError? = when {
+    commonOptions.name.isBlank() -> McpServerConfigValidationError.NAME_BLANK
+    !isValidMcpName(commonOptions.name) -> McpServerConfigValidationError.NAME_INVALID
+    McpUrlGuard.check(serverUrl, headless = false) is McpUrlGuard.Result.Reject ->
+        McpServerConfigValidationError.URL_INVALID
+    else -> null
+}

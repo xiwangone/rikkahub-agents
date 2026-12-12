@@ -17,7 +17,7 @@ import java.io.File
  *   临时 zip 再交给 restoreFromBackupFile；明文 zip 原样放行。
  *
  * 口令来源：[Settings.backupEncryptionPasswordEnc]（AndroidKeyStore 包裹的"记住口令"）。
- * 启用加密但无可用口令（新设备恢复/用户清除了记住）→ 抛 [IllegalStateException]，
+ * 启用加密但无可用口令（新设备恢复/用户清除了记住）→ 抛 [BackupMissingPassphraseException]，
  * 由 UI 捕获并弹框要求输入口令后重试（[decryptWithPassword] 走显式口令路径）。
  */
 /**
@@ -43,6 +43,27 @@ class BackupEncryptionManager(
             if (enc.isBlank()) return null
             return BackupPasswordCipher.decrypt(enc)
         }
+
+    /**
+     * 本机是否有**可用**的记住口令：密文非空不等于可解（密钥丢失时密文还在、
+     * 解密返回 null）。状态展示与重试等待都以此为准，避免显示「已记住」
+     * 却在备份时才发现口令不可用。
+     */
+    val hasUsablePassword: Boolean
+        get() = rememberedPassword != null
+
+    /**
+     * 含明文密钥的备份包前置校验（WebDAV / S3 / 迁移包共用同一入口）：
+     * - 未开启加密：抛普通 [IllegalStateException]，消息为调用方给的
+     *   [notEnabledMessage]（提示先开启加密）；
+     * - 已开启但无可用口令：抛 [BackupMissingPassphraseException]，
+     *   调用方据此弹框让用户设置口令后重试；
+     * - 已开启且口令可用：放行。
+     */
+    fun requireUsablePassphrase(notEnabledMessage: String) {
+        if (!isEnabled) throw IllegalStateException(notEnabledMessage)
+        if (rememberedPassword == null) throw BackupMissingPassphraseException()
+    }
 
     /**
      * 备份侧：按全局开关加密 [plainZip]。

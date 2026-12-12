@@ -49,7 +49,8 @@ fun BackupEncryptionSection(
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val enabled = settings.backupEncryptionEnabled
-    val hasPassword = settings.backupEncryptionPasswordEnc.isNotBlank()
+    // 以「口令可解」为准：密文还在但解不开时显示未记住，与备份前置校验一致。
+    val hasPassword = vm.hasUsableBackupEncryptionPassword
     var showDialog by remember { mutableStateOf(false) }
 
     Surface(
@@ -133,7 +134,8 @@ internal fun BackupEncryptionDialog(
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val enabled = settings.backupEncryptionEnabled
-    val hasPassword = settings.backupEncryptionPasswordEnc.isNotBlank()
+    // 以「口令可解」为准：密文还在但解不开时显示未记住，与备份前置校验一致。
+    val hasPassword = vm.hasUsableBackupEncryptionPassword
     var pwd by remember { mutableStateOf("") }
     var pwdConfirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }

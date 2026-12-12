@@ -902,6 +902,9 @@
   <string name="setting_mcp_page_import_desc">MCPサーバーJSON設定を貼り付けます。標準のmcpServers形式に対応</string>
   <string name="setting_mcp_page_import_no_valid_config">有効なMCPサーバー設定が見つかりません</string>
   <string name="setting_mcp_page_import_parse_error">JSON解析に失敗しました: %1$s</string>
+  <string name="setting_mcp_page_import_rejected">名前が空、またはURLが無効なため、%1$d 件のサーバーがスキップされました</string>
+  <string name="setting_mcp_page_name_required">サーバー名を入力してください</string>
+  <string name="setting_mcp_page_url_invalid">http:// または https:// で始まる有効なサーバーURLを入力してください</string>
   <string name="setting_mcp_page_import_title">MCPサーバーをインポート</string>
   <string name="setting_mcp_page_name">名前</string>
   <string name="setting_mcp_page_name_desc">MCPサーバーの表示名</string>

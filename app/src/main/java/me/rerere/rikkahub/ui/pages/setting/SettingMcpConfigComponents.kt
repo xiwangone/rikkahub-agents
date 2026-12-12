@@ -49,6 +49,9 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.mcp.control.McpUrlGuard
+import me.rerere.rikkahub.data.ai.mcp.isValidMcpName
+import me.rerere.rikkahub.data.ai.mcp.serverUrl
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.ui.components.ui.FormItem
 import me.rerere.rikkahub.ui.components.ui.Switch
@@ -253,12 +256,11 @@ internal fun McpCommonOptionsConfigure(
                 )
             },
         ) {
+            // 空 URL 不在打开时就标红（保存时有提示兜底）；已填写但不合法立即标出。
+            val urlInvalid = config.serverUrl.isNotBlank() &&
+                McpUrlGuard.check(config.serverUrl, headless = false) is McpUrlGuard.Result.Reject
             SettingTextField(
-                value =
-                    when (config) {
-                        is McpServerConfig.SseTransportServer -> config.url
-                        is McpServerConfig.StreamableHTTPServer -> config.url
-                    },
+                value = config.serverUrl,
                 onValueChange = { url ->
                     update(
                         when (config) {
@@ -286,6 +288,13 @@ internal fun McpCommonOptionsConfigure(
                         },
                     )
                 },
+                isError = urlInvalid,
+                supportingText =
+                    if (urlInvalid) {
+                        { Text(stringResource(R.string.setting_mcp_page_url_invalid)) }
+                    } else {
+                        null
+                    },
             )
         }
 

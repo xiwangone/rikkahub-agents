@@ -22,34 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import com.dokar.sonner.ToastType
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
-
-private fun parseMcpServersFromJson(json: String): List<McpServerConfig> {
-    val root = Json.parseToJsonElement(json).jsonObject
-    val mcpServers = root["mcpServers"]?.jsonObject ?: return emptyList()
-    return mcpServers.entries.mapNotNull { (name, element) ->
-        val obj = element.jsonObject
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: "streamable_http"
-        val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-        val headers =
-            obj["headers"]?.jsonObject?.entries?.map { (k, v) ->
-                k to (v.jsonPrimitive.contentOrNull ?: "")
-            } ?: emptyList()
-        val commonOptions = McpCommonOptions(name = name, headers = headers)
-        when (type) {
-            "sse" -> McpServerConfig.SseTransportServer(commonOptions = commonOptions, url = url)
-            else -> McpServerConfig.StreamableHTTPServer(commonOptions = commonOptions, url = url)
-        }
-    }
-}
+import me.rerere.rikkahub.data.ai.mcp.parseMcpServersFromJson
+import me.rerere.rikkahub.ui.context.LocalToaster
 
 @Composable
 internal fun McpImportModal(
@@ -60,6 +40,8 @@ internal fun McpImportModal(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val noValidConfigMsg = stringResource(R.string.setting_mcp_page_import_no_valid_config)
     val parseErrorMsg = stringResource(R.string.setting_mcp_page_import_parse_error)
+    val resources = LocalResources.current
+    val toaster = LocalToaster.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,11 +90,28 @@ internal fun McpImportModal(
                 Button(
                     onClick = {
                         try {
-                            val configs = parseMcpServersFromJson(jsonText.trim())
-                            if (configs.isEmpty()) {
-                                errorMessage = noValidConfigMsg
-                            } else {
-                                onImport(configs)
+                            val result = parseMcpServersFromJson(jsonText.trim())
+                            when {
+                                result.configs.isEmpty() && result.rejectedCount > 0 ->
+                                    // 全部被过滤：把跳过计数显示在弹窗内，不静默吞。
+                                    errorMessage = resources.getString(
+                                        R.string.setting_mcp_page_import_rejected,
+                                        result.rejectedCount,
+                                    )
+                                result.configs.isEmpty() -> errorMessage = noValidConfigMsg
+                                else -> {
+                                    // 部分被过滤：导入有效的，同时计数提示跳过了几条。
+                                    if (result.rejectedCount > 0) {
+                                        toaster.show(
+                                            resources.getString(
+                                                R.string.setting_mcp_page_import_rejected,
+                                                result.rejectedCount,
+                                            ),
+                                            type = ToastType.Warning,
+                                        )
+                                    }
+                                    onImport(result.configs)
+                                }
                             }
                         } catch (e: IllegalArgumentException) {
                             // parseMcpServersFromJson 仅经 kotlinx JSON 访问器失败：

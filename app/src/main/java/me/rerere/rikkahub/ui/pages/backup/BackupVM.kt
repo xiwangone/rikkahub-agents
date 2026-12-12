@@ -110,9 +110,9 @@ class BackupVM(
     val backupEncryptionEnabled: Boolean
         get() = settings.value.backupEncryptionEnabled
 
-    /** 是否已在本机记住口令。 */
-    val hasBackupEncryptionPassword: Boolean
-        get() = settings.value.backupEncryptionPasswordEnc.isNotBlank()
+    /** 本机是否有可用的记住口令（密文可解；仅密文非空不算）。 */
+    val hasUsableBackupEncryptionPassword: Boolean
+        get() = backupEncryptionManager.hasUsablePassword
 
     /** 设置/修改口令并开启加密。明文口令仅在此方法内出现，随即加密入 Settings。 */
     fun setBackupEncryptionPassword(password: String) {

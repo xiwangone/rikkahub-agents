@@ -655,10 +655,3 @@ private fun McpServerItem(
         onDismiss = { showDeleteConfirm = false },
     )
 }
-
-
-internal fun isValidMcpName(name: String): Boolean =
-    name.isEmpty() ||
-        name.all {
-            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
-        }

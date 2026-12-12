@@ -168,7 +168,9 @@ fun WebDavTab(
     LaunchedEffect(pendingBackupRetryAfterPassword) {
         if (!pendingBackupRetryAfterPassword) return@LaunchedEffect
         val saved = withTimeoutOrNull(5_000L) {
-            vm.settings.first { it.backupEncryptionPasswordEnc.isNotBlank() }
+            // 等口令真正可用（可解）再重试：旧密文解不开时非空判据会立即放行、
+            // 抢在新口令落盘前重试并再次失败。
+            vm.settings.first { vm.hasUsableBackupEncryptionPassword }
         } != null
         pendingBackupRetryAfterPassword = false
         if (saved) startBackup()

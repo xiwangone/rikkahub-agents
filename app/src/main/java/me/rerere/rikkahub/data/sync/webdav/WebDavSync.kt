@@ -510,9 +510,9 @@ class WebDavSync(
 
     /** 含明文密钥的包必须整包口令加密；未开启时给出可操作的提示，而不是静默降级。 */
     private fun requireBackupEncryption() {
-        check(backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-            context.getString(R.string.backup_encryption_required)
-        }
+        backupEncryptionManager.requireUsablePassphrase(
+            context.getString(R.string.backup_encryption_required),
+        )
     }
 
     private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String) {

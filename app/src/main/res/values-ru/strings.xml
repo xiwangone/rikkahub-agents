@@ -897,6 +897,9 @@
   <string name="setting_mcp_page_import_desc">Вставьте JSON-конфигурацию MCP-сервера, поддерживается стандартный формат mcpServers</string>
   <string name="setting_mcp_page_import_no_valid_config">Не найдена допустимая конфигурация сервера MCP</string>
   <string name="setting_mcp_page_import_parse_error">Ошибка разбора JSON: %1$s</string>
+  <string name="setting_mcp_page_import_rejected">Пропущено серверов: %1$d (пустое имя или недопустимый URL)</string>
+  <string name="setting_mcp_page_name_required">Введите имя сервера</string>
+  <string name="setting_mcp_page_url_invalid">Введите допустимый URL сервера, начинающийся с http:// или https://</string>
   <string name="setting_mcp_page_import_title">Импортировать сервер MCP</string>
   <string name="setting_mcp_page_name">Имя</string>
   <string name="setting_mcp_page_name_desc">Отображаемое имя сервера MCP</string>

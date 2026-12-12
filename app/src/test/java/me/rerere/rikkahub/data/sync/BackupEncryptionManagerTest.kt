@@ -189,6 +189,45 @@ class BackupEncryptionManagerTest {
     }
 
     @Test
+    fun `require usable passphrase when disabled keeps not enabled message`() {
+        seedEncryption(enabled = false, passwordEnc = null)
+        val ex = assertThrows(IllegalStateException::class.java) {
+            manager().requireUsablePassphrase("encryption required")
+        }
+        // 未开启不是「缺口令」：不能误报成专用异常去弹设口令框。
+        assertEquals("encryption required", ex.message)
+        assertTrue(ex !is BackupMissingPassphraseException)
+    }
+
+    @Test
+    fun `require usable passphrase when enabled without password throws missing passphrase`() {
+        seedEncryption(enabled = true, passwordEnc = null)
+        assertThrows(BackupMissingPassphraseException::class.java) {
+            manager().requireUsablePassphrase("encryption required")
+        }
+    }
+
+    @Test
+    fun `require usable passphrase when enabled with undecryptable password throws missing passphrase`() {
+        seedEncryption(enabled = true, passwordEnc = "not-valid-base64!!!")
+        val mgr = manager()
+        // 密文非空但解不开：可用口令判据必须为假，与状态展示一致。
+        assertTrue(!mgr.hasUsablePassword)
+        assertThrows(BackupMissingPassphraseException::class.java) {
+            mgr.requireUsablePassphrase("encryption required")
+        }
+    }
+
+    @Test
+    fun `require usable passphrase when enabled with valid password passes`() {
+        val enc = BackupPasswordCipher.encrypt("test-passphrase-123")
+        seedEncryption(enabled = true, passwordEnc = enc)
+        val mgr = manager()
+        assertTrue(mgr.hasUsablePassword)
+        mgr.requireUsablePassphrase("encryption required")
+    }
+
+    @Test
     fun `remembered password is null when nothing stored`() {
         seedEncryption(enabled = true, passwordEnc = null)
         assertEquals(null, manager().rememberedPassword)

@@ -906,6 +906,9 @@
   <string name="setting_mcp_page_import_desc">貼上 MCP Server JSON 設定，支援標準 mcpServers 格式</string>
   <string name="setting_mcp_page_import_no_valid_config">未找到有效的 MCP Server 配置</string>
   <string name="setting_mcp_page_import_parse_error">JSON 解析失敗：%1$s</string>
+  <string name="setting_mcp_page_import_rejected">有 %1$d 個伺服器因名稱為空或 URL 無效被跳過</string>
+  <string name="setting_mcp_page_name_required">請輸入伺服器名稱</string>
+  <string name="setting_mcp_page_url_invalid">請輸入以 http:// 或 https:// 開頭的有效伺服器 URL</string>
   <string name="setting_mcp_page_import_title">匯入 MCP Server</string>
   <string name="setting_mcp_page_name">名稱</string>
   <string name="setting_mcp_page_name_desc">MCP伺服器的顯示名稱</string>

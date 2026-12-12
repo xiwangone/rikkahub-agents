@@ -378,9 +378,9 @@ class S3Sync(
     }
 
     private fun requireBackupEncryption() {
-        check(backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-            context.getString(R.string.backup_encryption_required)
-        }
+        backupEncryptionManager.requireUsablePassphrase(
+            context.getString(R.string.backup_encryption_required),
+        )
     }
 
     // 参数化后分支增多触发 detekt 阈值（与仓内既有先例同口径）

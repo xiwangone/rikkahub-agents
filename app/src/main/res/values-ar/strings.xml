@@ -959,6 +959,9 @@
   <string name="setting_mcp_page_import_desc">الصق تكوين JSON لخادم MCP، يدعم تنسيق mcpServers القياسي</string>
   <string name="setting_mcp_page_import_no_valid_config">لم يُعثر على تكوين خادم MCP صالح</string>
   <string name="setting_mcp_page_import_parse_error">فشل تحليل JSON: %1$s</string>
+  <string name="setting_mcp_page_import_rejected">تم تخطي %1$d من الخوادم لأن الاسم فارغ أو الرابط غير صالح</string>
+  <string name="setting_mcp_page_name_required">أدخل اسم الخادم</string>
+  <string name="setting_mcp_page_url_invalid">أدخل رابط خادم صالحًا يبدأ بـ http:// أو https://</string>
   <string name="setting_mcp_page_import_title">استيراد خادم MCP</string>
   <string name="setting_mcp_page_name">الاسم</string>
   <string name="setting_mcp_page_name_desc">الاسم المعروض لخادم MCP</string>
