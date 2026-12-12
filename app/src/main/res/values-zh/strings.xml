@@ -1096,6 +1096,8 @@
   <string name="setting_mcp_page_basic_settings">基础设置</string>
   <string name="setting_mcp_page_custom_headers">自定义请求头</string>
   <string name="setting_mcp_page_custom_headers_desc">为MCP服务器请求添加自定义HTTP头</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http">允许通过 HTTP 使用 OAuth</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http_desc">仅在可信服务器无法使用 HTTPS 时开启；授权码、令牌和 MCP 请求可能在传输途中被读取或篡改。</string>
   <string name="setting_mcp_page_delete_header">删除请求头</string>
   <string name="setting_mcp_page_enable">启用</string>
   <string name="setting_mcp_page_enable_desc">是否启用此MCP服务器</string>
@@ -4226,6 +4228,7 @@
 
     <!-- Phase 19E: skill store -->
   <string name="skill_store_title">技能商店</string>
+  <string name="skills_page_js_storage_isolation_notice">JS 技能现在各自使用独立存储。旧版共享来源中的数据仍保留在 WebView 存储中，但不会自动复制，因为无法安全判断每条数据属于哪个技能。已有技能可能因此看不到此前保存的状态。</string>
   <string name="skill_store_refresh">刷新</string>
   <string name="skill_store_tab_local">内置精选</string>
   <string name="skill_store_manage">管理商店源</string>

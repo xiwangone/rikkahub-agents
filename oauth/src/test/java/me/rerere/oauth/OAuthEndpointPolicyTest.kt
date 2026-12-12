@@ -9,33 +9,65 @@ class OAuthEndpointPolicyTest {
 
     @Test
     fun `https endpoints are secure`() {
-        assertTrue(OAuthEndpointPolicy.isSecureEndpoint("https://auth.example.com/token"))
-        assertTrue(OAuthEndpointPolicy.isSecureEndpoint("https://auth.example.com:8443/oauth/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("https://auth.example.com/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("https://auth.example.com:8443/oauth/token"))
     }
 
     @Test
     fun `loopback http endpoints are secure`() {
-        assertTrue(OAuthEndpointPolicy.isSecureEndpoint("http://localhost:8080/token"))
-        assertTrue(OAuthEndpointPolicy.isSecureEndpoint("http://127.0.0.1:8080/token"))
-        assertTrue(OAuthEndpointPolicy.isSecureEndpoint("http://127.5.6.7/token"))
-        assertTrue(OAuthEndpointPolicy.isSecureEndpoint("http://[::1]:8080/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("http://localhost:8080/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("http://127.0.0.1:8080/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("http://127.5.6.7/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("http://[::1]:8080/token"))
     }
 
     @Test
-    fun `remote and lan http endpoints are insecure`() {
-        assertFalse(OAuthEndpointPolicy.isSecureEndpoint("http://auth.example.com/token"))
-        assertFalse(OAuthEndpointPolicy.isSecureEndpoint("http://192.168.1.10:8080/token"))
-        assertFalse(OAuthEndpointPolicy.isSecureEndpoint("http://10.0.0.5/token"))
-        assertFalse(OAuthEndpointPolicy.isSecureEndpoint("not a url"))
+    fun `remote and lan http endpoints require per-server opt in`() {
+        assertFalse(OAuthEndpointPolicy.isAllowedEndpoint("http://auth.example.com/token"))
+        assertFalse(OAuthEndpointPolicy.isAllowedEndpoint("http://192.168.1.10:8080/token"))
+        assertFalse(OAuthEndpointPolicy.isAllowedEndpoint("http://10.0.0.5/token"))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("http://auth.example.com/token", true))
+        assertTrue(OAuthEndpointPolicy.isAllowedEndpoint("http://192.168.1.10:8080/token", true))
+        assertFalse(OAuthEndpointPolicy.isAllowedEndpoint("ftp://auth.example.com/token", true))
+        assertFalse(OAuthEndpointPolicy.isAllowedEndpoint("not a url", true))
     }
 
     @Test
-    fun `requireSecureEndpoint rejects http token endpoint with reason`() {
+    fun `requireAllowedEndpoint rejects remote http token endpoint by default`() {
         val failure = assertThrows(IllegalStateException::class.java) {
-            OAuthEndpointPolicy.requireSecureEndpoint("http://auth.example.com/token", "token_endpoint")
+            OAuthEndpointPolicy.requireAllowedEndpoint("http://auth.example.com/token", "token_endpoint")
         }
         assertTrue(failure.message.orEmpty().contains("token_endpoint"))
         assertTrue(failure.message.orEmpty().contains("https is required"))
+    }
+
+    @Test
+    fun `https downgrade redirects are denied unless explicitly allowed`() {
+        assertTrue(
+            OAuthEndpointPolicy.shouldBlockRedirect(
+                "https://auth.example.com/token",
+                "http://attacker.example.com/collect",
+            )
+        )
+        assertFalse(
+            OAuthEndpointPolicy.shouldBlockRedirect(
+                "https://auth.example.com/token",
+                "http://auth.example.com/token",
+                allowInsecureHttp = true,
+            )
+        )
+        assertFalse(
+            OAuthEndpointPolicy.shouldBlockRedirect(
+                "http://auth.example.com/metadata",
+                "https://auth.example.com/metadata",
+            )
+        )
+        assertFalse(
+            OAuthEndpointPolicy.shouldBlockRedirect(
+                "https://auth.example.com/metadata",
+                "/next",
+            )
+        )
     }
 
     @Test

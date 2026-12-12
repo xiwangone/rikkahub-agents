@@ -47,7 +47,7 @@ class RequestLoggingInterceptor : Interceptor {
                     method = request.method,
                     requestHeaders = LogRedactor.maskHeaders(request.headers.toMap()),
                     requestBody = requestBody,
-                    error = e.message
+                    error = e.message?.let(LogRedactor::maskText)
                 ),
                 force = true
             )

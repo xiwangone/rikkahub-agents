@@ -105,11 +105,12 @@ internal class McpOAuthCoordinator(
             if (!oauth.accessToken.isNullOrBlank() && !expired) return@withLock config
 
             val tokenEndpoint = oauth.tokenEndpoint ?: return@withLock config
-            if (!OAuthEndpointPolicy.isSecureEndpoint(tokenEndpoint)) {
+            val allowInsecureHttp = config.commonOptions.allowInsecureOAuthHttp
+            if (!OAuthEndpointPolicy.isAllowedEndpoint(tokenEndpoint, allowInsecureHttp)) {
                 AppLog.w(
                     TAG,
                     "Refusing token refresh for ${config.commonOptions.name}: " +
-                        "stored token_endpoint is not https (http is only allowed for loopback)",
+                        "stored token_endpoint is not allowed by the current OAuth HTTP setting",
                 )
                 return@withLock config
             }
@@ -123,6 +124,7 @@ internal class McpOAuthCoordinator(
                         refreshToken = oauth.refreshToken,
                         resources = listOf(McpOAuthDiscoveryClient.canonicalResource(config.serverUrl)),
                         scope = oauth.scope,
+                        allowInsecureHttp = allowInsecureHttp,
                     )
                 )
                 val updated = oauth.copy(
@@ -150,7 +152,10 @@ internal class McpOAuthCoordinator(
         }
         if (looksUnauthorized(error)) return true
         return try {
-            discoveryClient.discoverProtectedResource(config.serverUrl)
+            discoveryClient.discoverProtectedResource(
+                config.serverUrl,
+                config.commonOptions.allowInsecureOAuthHttp,
+            )
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -161,15 +166,16 @@ internal class McpOAuthCoordinator(
     }
 
     // 纵深校验：发现层已验，协调层在持久化与跳转前再验一次
-    private fun requireSecureEndpoints(
+    private fun requireAllowedEndpoints(
         metadata: McpOAuthDiscoveryClient.AuthorizationServerMetadata,
         authorizationEndpoint: String,
         tokenEndpoint: String,
+        allowInsecureHttp: Boolean,
     ) {
-        OAuthEndpointPolicy.requireSecureEndpoint(authorizationEndpoint, "authorization_endpoint")
-        OAuthEndpointPolicy.requireSecureEndpoint(tokenEndpoint, "token_endpoint")
+        OAuthEndpointPolicy.requireAllowedEndpoint(authorizationEndpoint, "authorization_endpoint", allowInsecureHttp)
+        OAuthEndpointPolicy.requireAllowedEndpoint(tokenEndpoint, "token_endpoint", allowInsecureHttp)
         metadata.registrationEndpoint?.let {
-            OAuthEndpointPolicy.requireSecureEndpoint(it, "registration_endpoint")
+            OAuthEndpointPolicy.requireAllowedEndpoint(it, "registration_endpoint", allowInsecureHttp)
         }
     }
 
@@ -178,8 +184,9 @@ internal class McpOAuthCoordinator(
     private suspend fun discoverProtectedResourceOrNull(
         config: McpServerConfig,
         serverUrl: String,
+        allowInsecureHttp: Boolean,
     ): McpOAuthDiscoveryClient.ProtectedResourceMetadata? = try {
-        discoveryClient.discoverProtectedResource(serverUrl)
+        discoveryClient.discoverProtectedResource(serverUrl, allowInsecureHttp)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
@@ -189,18 +196,19 @@ internal class McpOAuthCoordinator(
 
     private suspend fun authorize(config: McpServerConfig, context: Context) = withContext(Dispatchers.IO) {
         val serverUrl = config.serverUrl
+        val allowInsecureHttp = config.commonOptions.allowInsecureOAuthHttp
         require(serverUrl.isNotBlank()) { "Server URL is empty, cannot authorize" }
 
-        val protectedResource = discoverProtectedResourceOrNull(config, serverUrl)
+        val protectedResource = discoverProtectedResourceOrNull(config, serverUrl, allowInsecureHttp)
         val issuer = protectedResource?.authorizationServers?.firstOrNull()
             ?: McpOAuthDiscoveryClient.serverOrigin(serverUrl)
             ?: error("Cannot determine the authorization server")
-        val metadata = discoveryClient.discoverAuthorizationServer(issuer)
+        val metadata = discoveryClient.discoverAuthorizationServer(issuer, allowInsecureHttp)
         val authorizationEndpoint = metadata.authorizationEndpoint
             ?: error("Authorization server is missing authorization_endpoint")
         val tokenEndpoint = metadata.tokenEndpoint
             ?: error("Authorization server is missing token_endpoint")
-        requireSecureEndpoints(metadata, authorizationEndpoint, tokenEndpoint)
+        requireAllowedEndpoints(metadata, authorizationEndpoint, tokenEndpoint, allowInsecureHttp)
         val scope = config.commonOptions.oauth?.scope
             ?: protectedResource?.scopesSupported?.joinToString(" ")
             ?: metadata.scopesSupported?.joinToString(" ")
@@ -235,6 +243,7 @@ internal class McpOAuthCoordinator(
                         redirectUris = listOf(redirectUri),
                         scope = scope,
                     ),
+                    allowInsecureHttp = allowInsecureHttp,
                 )
                 clientId = registration.clientId
                 clientSecret = registration.clientSecret
@@ -263,6 +272,7 @@ internal class McpOAuthCoordinator(
                     state = state,
                     scope = scope,
                     resources = listOf(resource),
+                    allowInsecureHttp = allowInsecureHttp,
                 )
             )
             withContext(Dispatchers.Main) {
@@ -283,6 +293,7 @@ internal class McpOAuthCoordinator(
                     codeVerifier = pkce.verifier,
                     redirectUri = redirectUri,
                     resources = listOf(resource),
+                    allowInsecureHttp = allowInsecureHttp,
                 )
             )
             persistOAuthState(

@@ -3,7 +3,12 @@ package me.rerere.oauth
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -59,6 +64,64 @@ class OAuthHttpClientTest {
                 )
             )
         }
+    }
+
+    @Test
+    fun `http authorization endpoint can be explicitly allowed`() {
+        val url = client.buildAuthorizationUrl(
+            OAuthHttpClient.AuthorizationRequest(
+                authorizationEndpoint = "http://auth.example.com/authorize",
+                clientId = "client",
+                redirectUri = "http://127.0.0.1:52134/oauth/callback",
+                pkce = OAuthHttpClient.Pkce(verifier = "verifier", challenge = "challenge"),
+                state = "state",
+                allowInsecureHttp = true,
+            )
+        ).toHttpUrl()
+
+        assertEquals("http", url.scheme)
+        assertEquals("auth.example.com", url.host)
+    }
+
+    @Test
+    fun `token endpoint redirect is not followed with authorization code`() {
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val responder = thread {
+            server.accept().use { socket ->
+                socket.soTimeout = 5_000
+                socket.getInputStream().bufferedReader().readLine()
+                socket.getOutputStream().write(
+                    (
+                        "HTTP/1.1 307 Temporary Redirect\r\n" +
+                            "Location: /capture\r\n" +
+                            "Content-Length: 0\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                )
+                socket.getOutputStream().flush()
+            }
+        }
+
+        val failure = try {
+            assertThrows(IOException::class.java) {
+                runBlocking {
+                    client.exchangeAuthorizationCode(
+                        OAuthHttpClient.AuthorizationCodeTokenRequest(
+                            tokenEndpoint = "http://127.0.0.1:${server.localPort}/token",
+                            clientId = "client",
+                            code = "authorization-code",
+                            codeVerifier = "verifier",
+                            redirectUri = "http://127.0.0.1:52134/oauth/callback",
+                        )
+                    )
+                }
+            }
+        } finally {
+            server.close()
+            responder.join(5_000)
+        }
+
+        assertTrue(failure.message.orEmpty().contains("HTTP 307"))
     }
 
     @Test

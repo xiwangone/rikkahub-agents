@@ -79,11 +79,11 @@ object LogRedactor {
             """(?i)(\b(?:$KEYED_SECRET_KEYS)\b["']?\s*[:=]\s*["']?)([A-Za-z0-9._~+/=:@-]{8,})""",
         )
 
-    /** URL query 形态（`?key=…` / `&token=…`）的值脱敏，保留参数名。 */
+    /** URL query 形态（`?key=…` / `&token=…`）的值脱敏，保留参数名；短 code/signature 同样敏感。 */
     private val QUERY_SECRET_REGEX =
         Regex(
             // 参数名以敏感词**结尾**即视为敏感（覆盖 tavilyApiKey 这类驼峰 / 带前缀写法）
-            """(?i)([?&][A-Za-z0-9_.\-]*(?:$QUERY_SECRET_SUFFIXES)=)([^&\s"'<>]{8,})""",
+            """(?i)([?&][A-Za-z0-9_.\-]*(?:$QUERY_SECRET_SUFFIXES)=)([^&\s"'<>]*)""",
         )
 
     private val BEARER_PREFIX_REGEX = Regex("""(?i)^Bearer\s+""")
@@ -100,7 +100,7 @@ object LogRedactor {
     /**
      * 判断请求头是否敏感（大小写不敏感）。
      */
-    fun isSensitiveHeader(key: String): Boolean = key.lowercase(Locale.getDefault()) in SENSITIVE_HEADER_KEYS
+    fun isSensitiveHeader(key: String): Boolean = key.lowercase(Locale.ROOT) in SENSITIVE_HEADER_KEYS
 
     /**
      * 单个请求头脱敏：敏感字段的值替换为脱敏后的值。
@@ -122,7 +122,7 @@ object LogRedactor {
      */
     private fun isSensitiveQueryKey(key: String): Boolean {
         val normalized =
-            key.lowercase(Locale.getDefault()).replace("_", "").replace("-", "").replace(".", "")
+            key.lowercase(Locale.ROOT).replace("_", "").replace("-", "").replace(".", "")
         return QUERY_SECRET_SUFFIXES.split("|").any { normalized.endsWith(it) }
     }
 

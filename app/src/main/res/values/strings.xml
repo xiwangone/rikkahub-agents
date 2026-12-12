@@ -1112,6 +1112,8 @@
   <string name="setting_mcp_page_basic_settings">Basic Settings</string>
   <string name="setting_mcp_page_custom_headers">Custom Headers</string>
   <string name="setting_mcp_page_custom_headers_desc">Add custom HTTP headers for MCP server requests</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http">Allow OAuth over HTTP</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http_desc">Enable only for a trusted server without HTTPS. Authorization codes, tokens, and MCP requests may be read or altered in transit.</string>
   <string name="setting_mcp_page_delete_header">Delete Header</string>
   <string name="setting_mcp_page_enable">Enable</string>
   <string name="setting_mcp_page_enable_desc">Whether to enable this MCP server</string>
@@ -4228,6 +4230,7 @@
 
     <!-- Phase 19E: skill store -->
   <string name="skill_store_title">Skill store</string>
+  <string name="skills_page_js_storage_isolation_notice">JS skills now use separate storage per skill. Data saved by older versions remains under the old shared origin in WebView storage, but is not copied automatically because its owner cannot be identified safely. Existing skills may therefore start without their previous saved state.</string>
   <string name="skill_store_refresh">Refresh</string>
   <string name="skill_store_tab_local">Built-in</string>
   <string name="skill_store_manage">Manage sources</string>

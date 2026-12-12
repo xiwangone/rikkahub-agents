@@ -1,14 +1,21 @@
 package me.rerere.rikkahub.data.ai.net
 
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.UnknownHostException
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class GuardedDnsTest {
 
@@ -147,6 +154,139 @@ class GuardedDnsTest {
         val dns = GuardedDns(fixedDns("192.168.1.10"), allowPrivate = true)
 
         assertEquals(1, dns.lookup("router.local").size)
+    }
+
+    @Test
+    fun `only an explicitly configured host may resolve to a private address`() {
+        val dns = GuardedDns(
+            delegate = fixedDns("192.168.1.10"),
+            allowedPrivateHosts = setOf("self-host.example"),
+        )
+
+        assertEquals(1, dns.lookup("self-host.example").size)
+        try {
+            dns.lookup("redirect-target.example")
+            fail("expected UnknownHostException for a different host")
+        } catch (e: UnknownHostException) {
+            assertTrue(e.message!!.contains("blocked_private_address"))
+        }
+    }
+
+    @Test
+    fun `configured LAN result host cannot redirect to a different private host`() {
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val serverThread = Thread {
+            server.accept().use { socket ->
+                val reader = socket.getInputStream().bufferedReader()
+                while (reader.readLine().orEmpty().isNotEmpty()) {
+                    // Consume request headers before sending the redirect.
+                }
+                val response =
+                    "HTTP/1.1 302 Found\r\n" +
+                        "Location: http://localhost:$port/redirect-target\r\n" +
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                socket.getOutputStream().apply {
+                    write(response.toByteArray(Charsets.US_ASCII))
+                    flush()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val request = Request.Builder().url("http://127.0.0.1:$port/result").build()
+            try {
+                OkHttpClient().withEgressGuard(allowedPrivateHosts = setOf("127.0.0.1"))
+                    .newCall(request).execute().use {
+                        fail("expected redirect to an unconfigured private host to be blocked")
+                    }
+            } catch (e: IOException) {
+                val causes = generateSequence(e as Throwable?) { it.cause }
+                assertTrue(
+                    "expected blocked_private_address, got ${e.message}",
+                    causes.any { it is UnknownHostException || it.message?.contains("blocked_private_address") == true },
+                )
+            }
+        } finally {
+            server.close()
+            serverThread.join(3_000)
+        }
+    }
+
+    @Test
+    fun `configured private origin cannot redirect to another port on the same host`() {
+        val address = InetAddress.getByName("127.0.0.1")
+        val initialServer = ServerSocket(0, 1, address)
+        val redirectedServer = ServerSocket(0, 1, address)
+        redirectedServer.soTimeout = 2_000
+        val redirectedConnectionAccepted = AtomicBoolean(false)
+        val initialThread = Thread {
+            try {
+                initialServer.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (reader.readLine().orEmpty().isNotEmpty()) {
+                        // Consume request headers before sending the redirect.
+                    }
+                    val response =
+                        "HTTP/1.1 302 Found\r\n" +
+                            "Location: http://127.0.0.1:${redirectedServer.localPort}/private\r\n" +
+                            "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    socket.getOutputStream().apply {
+                        write(response.toByteArray(Charsets.US_ASCII))
+                        flush()
+                    }
+                }
+            } catch (_: IOException) {
+                // The test closes the server if the client fails before reaching it.
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        val redirectedThread = Thread {
+            try {
+                redirectedServer.accept().use { redirectedConnectionAccepted.set(true) }
+            } catch (_: SocketTimeoutException) {
+                // Expected: the per-hop guard rejects before connecting to the redirect target.
+            } catch (_: IOException) {
+                // The test closes the listening socket after the guard rejects.
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val initialUrl = "http://127.0.0.1:${initialServer.localPort}/result"
+            val baseUrl = initialUrl.toHttpUrl()
+            val initialClient = OkHttpClient().withMediaResultEgressGuard(baseUrl, baseUrl)
+            val redirectUrl = initialClient.newCall(Request.Builder().url(baseUrl).build()).execute().use { response ->
+                assertEquals(302, response.code)
+                val location = response.header("Location") ?: error("expected a redirect Location")
+                response.request.url.resolve(location) ?: error("expected a valid redirect URL")
+            }
+            try {
+                OkHttpClient().withMediaResultEgressGuard(baseUrl, redirectUrl)
+                fail("expected the different private origin to be rejected before connection")
+            } catch (e: UnknownHostException) {
+                assertTrue(e.message!!.contains("blocked_private_address"))
+            } catch (e: IOException) {
+                val causes = generateSequence(e as Throwable?) { it.cause }
+                assertTrue(
+                    "expected blocked_private_address, got ${e.message}",
+                    causes.any { it is UnknownHostException || it.message?.contains("blocked_private_address") == true },
+                )
+            }
+        } finally {
+            initialServer.close()
+            redirectedServer.close()
+            initialThread.join(3_000)
+            redirectedThread.join(3_000)
+        }
+        assertFalse("redirect target must not receive a TCP connection", redirectedConnectionAccepted.get())
     }
 
     @Test

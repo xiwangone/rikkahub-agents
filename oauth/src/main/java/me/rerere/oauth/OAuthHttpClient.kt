@@ -24,8 +24,17 @@ import kotlin.coroutines.resumeWithException
 
 /** OAuth 2.x 的通用 HTTP、PKCE、授权码和刷新令牌客户端。 */
 class OAuthHttpClient(
-    private val okHttp: OkHttpClient,
+    okHttp: OkHttpClient,
 ) {
+    // Registration and token POSTs carry client details, authorization codes or refresh tokens;
+    // OAuth endpoints should return JSON directly, not redirect those credentials elsewhere.
+    private val okHttp = OAuthEndpointPolicy.guardedClient(
+        okHttp.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    )
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -71,6 +80,7 @@ class OAuthHttpClient(
         val scope: String? = null,
         val resources: List<String> = emptyList(),
         val additionalParameters: Map<String, String> = emptyMap(),
+        val allowInsecureHttp: Boolean = false,
     )
 
     data class AuthorizationCodeTokenRequest(
@@ -82,6 +92,7 @@ class OAuthHttpClient(
         val redirectUri: String,
         val resources: List<String> = emptyList(),
         val additionalParameters: Map<String, String> = emptyMap(),
+        val allowInsecureHttp: Boolean = false,
     )
 
     data class RefreshTokenRequest(
@@ -92,19 +103,27 @@ class OAuthHttpClient(
         val scope: String? = null,
         val resources: List<String> = emptyList(),
         val additionalParameters: Map<String, String> = emptyMap(),
+        val allowInsecureHttp: Boolean = false,
     )
 
     suspend fun registerClient(
         registrationEndpoint: String,
         request: ClientRegistrationRequest,
+        allowInsecureHttp: Boolean = false,
     ): ClientRegistrationResponse = withContext(Dispatchers.IO) {
-        OAuthEndpointPolicy.requireSecureEndpoint(registrationEndpoint, "registration_endpoint")
+        OAuthEndpointPolicy.requireAllowedEndpoint(
+            registrationEndpoint,
+            "registration_endpoint",
+            allowInsecureHttp,
+        )
         val body = json.encodeToString(ClientRegistrationRequest.serializer(), request)
-        val httpRequest = Request.Builder()
-            .url(registrationEndpoint)
-            .header("Accept", "application/json")
-            .post(body.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
+        val httpRequest = OAuthEndpointPolicy.tagRequest(
+            Request.Builder()
+                .url(registrationEndpoint)
+                .header("Accept", "application/json")
+                .post(body.toRequestBody(JSON_MEDIA_TYPE)),
+            allowInsecureHttp,
+        ).build()
         val text = execute(httpRequest)
         json.decodeFromString(ClientRegistrationResponse.serializer(), text)
     }
@@ -123,7 +142,11 @@ class OAuthHttpClient(
     }
 
     fun buildAuthorizationUrl(request: AuthorizationRequest): String {
-        OAuthEndpointPolicy.requireSecureEndpoint(request.authorizationEndpoint, "authorization_endpoint")
+        OAuthEndpointPolicy.requireAllowedEndpoint(
+            request.authorizationEndpoint,
+            "authorization_endpoint",
+            request.allowInsecureHttp,
+        )
         val base = request.authorizationEndpoint.toHttpUrlOrNull()
             ?: error("非法的授权端点: ${request.authorizationEndpoint}")
         return base.newBuilder()
@@ -157,7 +180,7 @@ class OAuthHttpClient(
                 request.additionalParameters.forEach { (name, value) -> add(name, value) }
             }
             .build()
-        postToken(request.tokenEndpoint, form)
+        postToken(request.tokenEndpoint, form, request.allowInsecureHttp)
     }
 
     suspend fun refreshToken(request: RefreshTokenRequest): TokenResponse =
@@ -173,16 +196,22 @@ class OAuthHttpClient(
                     request.additionalParameters.forEach { (name, value) -> add(name, value) }
                 }
                 .build()
-            postToken(request.tokenEndpoint, form)
+            postToken(request.tokenEndpoint, form, request.allowInsecureHttp)
         }
 
-    private suspend fun postToken(tokenEndpoint: String, form: FormBody): TokenResponse {
-        OAuthEndpointPolicy.requireSecureEndpoint(tokenEndpoint, "token_endpoint")
-        val request = Request.Builder()
-            .url(tokenEndpoint)
-            .header("Accept", "application/json")
-            .post(form)
-            .build()
+    private suspend fun postToken(
+        tokenEndpoint: String,
+        form: FormBody,
+        allowInsecureHttp: Boolean,
+    ): TokenResponse {
+        OAuthEndpointPolicy.requireAllowedEndpoint(tokenEndpoint, "token_endpoint", allowInsecureHttp)
+        val request = OAuthEndpointPolicy.tagRequest(
+            Request.Builder()
+                .url(tokenEndpoint)
+                .header("Accept", "application/json")
+                .post(form),
+            allowInsecureHttp,
+        ).build()
         val text = execute(request)
         return json.decodeFromString(TokenResponse.serializer(), text)
     }

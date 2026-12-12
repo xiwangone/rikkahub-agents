@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.oauth.OAuthEndpointPolicy
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -522,12 +523,18 @@ private fun hasSameConnectionParameters(
     right: McpServerConfig?,
 ): Boolean = left != null && right != null && left.connectionKey() == right.connectionKey()
 
-private fun McpServerConfig.resolvedHeaders(): List<Pair<String, String>> {
+internal fun McpServerConfig.resolvedHeaders(): List<Pair<String, String>> {
     // 同上：头部值支持 `$$凭证名`；并忽略设置页留下的空名称（OkHttp 会抛 "name is empty"）
     val base = commonOptions.headers.filter { it.first.isNotBlank() }.map { (n, v) ->
         n to me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveEmbedded(v)
     }
-    val token = commonOptions.oauth?.takeIf { it.enabled }?.accessToken
+    val resourceAllowsOAuthHttp = OAuthEndpointPolicy.isAllowedEndpoint(
+        serverUrl,
+        commonOptions.allowInsecureOAuthHttp,
+    )
+    val token = commonOptions.oauth
+        ?.takeIf { it.enabled && resourceAllowsOAuthHttp }
+        ?.accessToken
     val hasAuthorization = base.any { it.first.equals("Authorization", ignoreCase = true) }
     return if (!token.isNullOrBlank() && !hasAuthorization) {
         base + ("Authorization" to "Bearer $token")

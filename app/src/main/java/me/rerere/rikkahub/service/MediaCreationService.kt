@@ -36,7 +36,7 @@ import me.rerere.mediagen.provider.providers.MediaGenerationApiException
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.MEDIA_CREATION_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.net.withEgressGuard
+import me.rerere.rikkahub.data.ai.net.withMediaResultEgressGuard
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.MediaCreationFiles
 import me.rerere.rikkahub.data.files.RemoteFileStore
@@ -51,11 +51,14 @@ import me.rerere.rikkahub.data.model.supportedBy
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.vault.withResolvedVaultCredentials
 import me.rerere.rikkahub.utils.sendNotification
+import okhttp3.Call
 import okhttp3.Headers.Companion.toHeaders
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
@@ -65,6 +68,8 @@ import kotlin.time.toJavaDuration
 import kotlin.uuid.Uuid
 
 private const val TAG = "MediaCreationService"
+private const val MAX_MEDIA_DOWNLOAD_REDIRECTS = 20
+private val MEDIA_DOWNLOAD_REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
 
 /**
  * 一次提交的内容。[assets] 可以指向任何已有的本地文件（草稿里的素材、别的记录的输入或输出），
@@ -496,22 +501,12 @@ class MediaCreationService(
     ) {
         // 个别厂商的结果地址没有签名，要带着密钥去取
         val request = Request.Builder().url(url).headers(setting.downloadHeaders(url).toHeaders()).build()
-        // Result URLs come from the provider response, so a hostile or compromised
-        // provider could point them at LAN services. Cross-origin downloads go through
-        // the egress guard; a URL on the user-configured baseUrl host itself is the
-        // endpoint the user explicitly configured (self-hosted LAN providers included).
-        val baseHost = setting.baseUrl.toHttpUrlOrNull()?.host?.lowercase()
-        val urlHost = url.toHttpUrlOrNull()?.host?.lowercase()
-        val client = if (urlHost != null && urlHost == baseHost) {
-            okHttpClient
-        } else {
-            okHttpClient.withEgressGuard(callTimeoutSeconds = 0)
-        }
+        val baseUrl = setting.baseUrl.toHttpUrlOrNull()
         var attempt = 0
         while (true) {
             attempt++
             try {
-                downloadOnce(client, request, target, maxBytes)
+                downloadOnce(setting, baseUrl, request, target, maxBytes)
                 return
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -526,46 +521,78 @@ class MediaCreationService(
         }
     }
 
-    private suspend fun downloadOnce(client: OkHttpClient, request: Request, target: File, maxBytes: Long) {
+    private suspend fun downloadOnce(
+        setting: MediaGenerationProviderSetting,
+        baseUrl: HttpUrl?,
+        initialRequest: Request,
+        target: File,
+        maxBytes: Long,
+    ) {
         val partial = File(target.parentFile, target.name + MediaCreationFiles.PARTIAL_SUFFIX)
-        val call = client.newCall(request)
+        var request = initialRequest
+        var redirects = 0
         try {
-            coroutineScope {
-                // 断流时线程卡在 read() 里，走不到 ensureActive()：取消时关掉连接，让 read() 立刻抛出来
-                val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        call.cancel()
-                    }
+            // Auto-follow is off: each Location is checked before dialing, and headers are
+            // recalculated so provider credentials stay on their configured origin.
+            while (true) {
+                val client = okHttpClient.withMediaResultEgressGuard(baseUrl, request.url)
+                val nextUrl = downloadHop(client.newCall(request), partial, maxBytes)
+                if (nextUrl == null) break
+                if (redirects >= MAX_MEDIA_DOWNLOAD_REDIRECTS) {
+                    throw IOException("Too many media download redirects")
                 }
-                call.await().use { response ->
-                    check(response.isSuccessful) {
-                        context.getString(R.string.media_creation_error_download_failed, response.code)
-                    }
-                    val declaredLength = response.body.contentLength()
-                    check(declaredLength < 0 || declaredLength <= maxBytes) {
-                        context.getString(
-                            R.string.media_creation_error_result_too_large,
-                            (maxBytes / (1024 * 1024)).toInt(),
-                        )
-                    }
-                    response.body.byteStream().use { input ->
-                        partial.outputStream().use { output ->
-                            copyBoundedOrThrow(input, output, maxBytes) {
-                                context.getString(
-                                    R.string.media_creation_error_result_too_large,
-                                    (maxBytes / (1024 * 1024)).toInt(),
-                                )
-                            }
-                        }
-                    }
-                }
-                canceller.cancel()
+                redirects++
+                request = Request.Builder()
+                    .url(nextUrl)
+                    .headers(setting.downloadHeaders(nextUrl.toString()).toHeaders())
+                    .build()
             }
             check(partial.renameTo(target)) { context.getString(R.string.media_creation_error_save_failed) }
         } finally {
             partial.delete()
+        }
+    }
+
+    private suspend fun downloadHop(call: Call, partial: File, maxBytes: Long): HttpUrl? = coroutineScope {
+        // 断流时线程卡在 read() 里，走不到 ensureActive()：取消时关闭连接，令 read() 立刻抛出。
+        val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
+        }
+        try {
+            call.await().use { response ->
+                val location = response.header("Location")
+                if (response.code in MEDIA_DOWNLOAD_REDIRECT_CODES && location != null) {
+                    return@use response.request.url.resolve(location)
+                        ?: throw IOException("Invalid media download redirect URL")
+                }
+                check(response.isSuccessful) {
+                    context.getString(R.string.media_creation_error_download_failed, response.code)
+                }
+                val declaredLength = response.body.contentLength()
+                check(declaredLength < 0 || declaredLength <= maxBytes) {
+                    context.getString(
+                        R.string.media_creation_error_result_too_large,
+                        (maxBytes / (1024 * 1024)).toInt(),
+                    )
+                }
+                response.body.byteStream().use { input ->
+                    partial.outputStream().use { output ->
+                        copyBoundedOrThrow(input, output, maxBytes) {
+                            context.getString(
+                                R.string.media_creation_error_result_too_large,
+                                (maxBytes / (1024 * 1024)).toInt(),
+                            )
+                        }
+                    }
+                }
+                null
+            }
+        } finally {
+            canceller.cancel()
         }
     }
 

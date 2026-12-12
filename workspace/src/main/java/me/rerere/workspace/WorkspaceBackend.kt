@@ -134,6 +134,16 @@ data class WorkspaceLayout(
 }
 
 /**
+ * A path outside the no-prompt writable roots is handled by the caller's normal approval gate.
+ * A no-prompt path must resolve to a destination that is itself writable without approval.
+ */
+internal fun isResolvedWorkspaceWriteTargetAllowed(
+    layout: WorkspaceLayout,
+    requestedPath: String,
+    resolvedPath: String,
+): Boolean = !layout.isWritable(requestedPath) || layout.isWritable(resolvedPath)
+
+/**
  * 按字面规范化执行环境内的绝对路径: 去掉多余的 / 与 ., 逐段解析 .., 不跟随软链。
  *
  * 审批闸门（[WorkspaceLayout.isWritable] 与 app 侧的 workspace 工具）在比较前必须

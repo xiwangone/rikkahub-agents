@@ -105,6 +105,25 @@ class RequestLoggingInterceptorTest {
     }
 
     @Test
+    fun `transport failure message is redacted before logging`() {
+        val secret = "AbCdEf1234567890"
+        val failure = IOException("failed at https://auth.example/callback?code=$secret&state=ok")
+        val request = postRequest()
+
+        try {
+            interceptor.intercept(FakeChain(request, null, failure))
+            fail("expected IOException to propagate")
+        } catch (_: IOException) {
+            // expected
+        }
+
+        val loggedError = Logging.getRequestLogs().single().error.orEmpty()
+        assertFalse("exception message leaked OAuth code: $loggedError", loggedError.contains(secret))
+        assertTrue(loggedError.contains("code="))
+        assertTrue(loggedError.contains("***"))
+    }
+
+    @Test
     fun `switch on and 200 records one entry with body`() {
         Logging.setRequestLoggingEnabled(true)
         val request = postRequest()

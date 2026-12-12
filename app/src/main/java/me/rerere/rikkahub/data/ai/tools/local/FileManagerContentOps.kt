@@ -7,8 +7,9 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import me.rerere.ai.ui.UIMessagePart
+import java.util.ArrayDeque
 import java.util.Base64 as JBase64
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
@@ -241,6 +242,106 @@ internal fun fileInfoContent(context: Context, raw: String, obj: JsonObject): Li
 // ---------- find_files ----------
 
 private const val CONTENT_FIND_VISIT_CAP = 10_000
+private const val CONTENT_FIND_MAX_DEPTH = 64
+
+internal data class BoundedContentSearchResult<T>(
+    val matches: List<T>,
+    val visited: Int,
+    val truncated: Boolean,
+)
+
+private class ContentTreeSearchState<T>(
+    val maxResults: Int,
+    val maxVisits: Int,
+    val maxDepth: Int,
+    val recursive: Boolean,
+) {
+    val seen = hashSetOf<String>()
+    val found = mutableListOf<T>()
+    val pending = ArrayDeque<Pair<T, Int>>()
+    var visited = 0
+    var truncated = false
+}
+
+internal fun <T : Any> boundedContentTreeSearch(
+    root: T,
+    maxResults: Int,
+    maxVisits: Int,
+    maxDepth: Int,
+    recursive: Boolean,
+    identity: (T) -> String,
+    isDirectory: (T) -> Boolean,
+    matches: (T) -> Boolean,
+    children: (T) -> Iterable<T>,
+): BoundedContentSearchResult<T> {
+    require(maxResults > 0 && maxVisits >= 0 && maxDepth >= 0)
+    val state = ContentTreeSearchState<T>(maxResults, maxVisits, maxDepth, recursive)
+    state.seen += identity(root)
+    state.pending.addLast(root to 0)
+
+    while (state.pending.isNotEmpty() && !state.truncated) {
+        val (directory, depth) = state.pending.removeFirst()
+        for (child in children(directory)) {
+            if (processContentSearchChild(child, depth, state, identity, isDirectory, matches, children)) {
+                break
+            }
+        }
+    }
+
+    return BoundedContentSearchResult(state.found, state.visited, state.truncated)
+}
+
+private fun <T : Any> processContentSearchChild(
+    child: T,
+    depth: Int,
+    state: ContentTreeSearchState<T>,
+    identity: (T) -> String,
+    isDirectory: (T) -> Boolean,
+    matches: (T) -> Boolean,
+    children: (T) -> Iterable<T>,
+): Boolean {
+    if (!state.seen.add(identity(child))) return false
+    if (state.visited >= state.maxVisits) {
+        state.truncated = true
+        return true
+    }
+    state.visited++
+    if (matches(child)) {
+        if (state.found.size >= state.maxResults) {
+            state.truncated = true
+            return true
+        }
+        state.found += child
+    }
+    if (!state.recursive || !isDirectory(child)) return false
+
+    val childDepth = depth + 1
+    if (childDepth >= state.maxDepth) {
+        if (hasUnvisitedPossibleMatch(child, state.seen, identity, isDirectory, matches, children)) {
+            state.truncated = true
+            return true
+        }
+        return false
+    }
+    state.pending.addLast(child to childDepth)
+    return false
+}
+
+private fun <T : Any> hasUnvisitedPossibleMatch(
+    directory: T,
+    seen: Set<String>,
+    identity: (T) -> String,
+    isDirectory: (T) -> Boolean,
+    matches: (T) -> Boolean,
+    children: (T) -> Iterable<T>,
+): Boolean =
+    children(directory).any { child ->
+        if (seen.contains(identity(child))) {
+            false
+        } else {
+            matches(child) || isDirectory(child)
+        }
+    }
 
 internal fun findFilesContent(context: Context, raw: String, obj: JsonObject): List<UIMessagePart> {
     guardOrNull(raw)?.let { return it }
@@ -253,23 +354,20 @@ internal fun findFilesContent(context: Context, raw: String, obj: JsonObject): L
         ?: return fmTextPart(fmErrEnvelope("missing_query", "query is required"))
     val recursive = obj.optBoolean("recursive") ?: true
     val limit = (obj.optInt("limit") ?: 50).coerceIn(1, 500)
-    val collected = mutableListOf<DocumentFile>()
-    var visited = 0
-    var truncated = false
-    fun walk(d: DocumentFile) {
-        for (f in d.listFiles()) {
-            if (visited >= CONTENT_FIND_VISIT_CAP || collected.size >= limit) {
-                truncated = true; return
-            }
-            visited++
-            if ((f.name ?: "").contains(query, ignoreCase = true)) collected.add(f)
-            if (recursive && f.isDirectory) walk(f)
-        }
-    }
-    walk(root)
+    val search = boundedContentTreeSearch(
+        root = root,
+        maxResults = limit,
+        maxVisits = CONTENT_FIND_VISIT_CAP,
+        maxDepth = CONTENT_FIND_MAX_DEPTH,
+        recursive = recursive,
+        identity = { it.uri.normalizeScheme().toString() },
+        isDirectory = { it.isDirectory },
+        matches = { (it.name ?: "").contains(query, ignoreCase = true) },
+        children = { it.listFiles().asList() },
+    )
     return fmTextPart(buildJsonObject {
-        put("files", buildJsonArray { collected.forEach { add(documentEntryJson(it)) } })
-        put("truncated", truncated)
+        put("files", buildJsonArray { search.matches.forEach { add(documentEntryJson(it)) } })
+        put("truncated", search.truncated)
     }.toString())
 }
 

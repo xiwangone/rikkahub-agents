@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 /**
  * 覆盖已发现的脱敏缺口：
@@ -183,8 +184,34 @@ class LogRedactorTest {
     }
 
     @Test
+    fun `short query secrets are masked in exception text without hiding ordinary params`() {
+        val message = "download failed: https://example.test/callback?code=abc&signature=%2B&state=xyz&page=2"
+
+        val masked = LogRedactor.maskText(message)
+
+        assertFalse(masked, masked.contains("code=abc"))
+        assertFalse(masked, masked.contains("signature=%2B"))
+        assertTrue(masked, masked.contains("state=xyz"))
+        assertTrue(masked, masked.contains("page=2"))
+    }
+
+    @Test
     fun `short numeric business code is not masked`() {
         val out = LogRedactor.maskText("{\"code\": 200, \"message\": \"ok\"}")
         assertTrue(out, out.contains("200"))
+    }
+
+    @Test
+    fun `sensitive key matching is independent of default locale`() {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val key = "AbCdEf1234567890"
+            assertTrue(LogRedactor.isSensitiveHeader("X-API-KEY"))
+            assertFalse(LogRedactor.maskHeader("X-API-KEY", key).contains(key))
+            assertFalse(LogRedactor.maskUrl("https://example.test/?APIKEY=$key").contains(key))
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 }

@@ -5,8 +5,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import me.rerere.common.log.AppLogger
-import me.rerere.workspace.ssh.findWritableRootForAbsolutePath
-import me.rerere.workspace.ssh.isSameOrChildPath
 import me.rerere.workspace.ssh.normalizeAbsolute
 
 /** 本机上的工作区: 文件落在 [WorkspaceManager] 管理的目录下, 命令在 PRoot Rootfs 内执行 */
@@ -83,16 +81,16 @@ class LocalWorkspaceBackend(
         overwrite: Boolean,
         mode: String?,
     ): WorkspaceFileEntry {
-        requireWritableRootNotEscaped(path)
+        val targetPath = resolveWritableTextPath(path)
         require(mode == null || mode.matches(OCTAL_MODE)) { "mode must be 3-4 octal digits, got: $mode" }
         val bytes = text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= manager.maxWriteBytes) {
             "Content is too large to write: ${bytes.size} bytes (limit ${manager.maxWriteBytes} bytes). " +
                 "Split it into smaller writes, or write it via shell in chunks."
         }
-        val pathArg = path.shellQuote()
+        val pathArg = targetPath.shellQuote()
         // 先写同目录临时文件、chmod 后再改名到位：目标文件从不以默认权限或半成品形态落地
-        val tmpPath = "$path.tmp-${java.util.UUID.randomUUID()}"
+        val tmpPath = "$targetPath.tmp-${java.util.UUID.randomUUID()}"
         val tmpArg = tmpPath.shellQuote()
         val result = runCommand(
             action = "Write file",
@@ -118,8 +116,8 @@ class LocalWorkspaceBackend(
     }
 
     override fun createAbsoluteFolder(path: String): WorkspaceFileEntry {
-        requireWritableRootNotEscaped(path)
-        val pathArg = path.shellQuote()
+        val targetPath = resolveWritableFolderPath(path)
+        val pathArg = targetPath.shellQuote()
         val result = runCommand(
             action = "Create folder",
             command = """
@@ -171,41 +169,65 @@ class LocalWorkspaceBackend(
     }
 
     /**
+     * Rootfs 绝对路径必须在 PRoot 内解析：/workspace 是单独 bind 到 filesDir 的，
+     * linuxDir 下同名目录只是挂载点，宿主机 canonicalPath 看不到用户真实软链。
+     * 若请求本身属于免审批写区，只允许解析后仍落在免审批写区的目的地；跨到
+     * 另一个 writable root（如 /tmp、明确设为 writable 的挂载）仍可用，审批区/根外拒绝。
+     */
+    private fun resolveWritableTextPath(path: String): String {
+        val requestedPath = normalizeAbsolute(path)
+        if (!layout.isWritable(requestedPath)) return requestedPath
+
+        // 写入以同目录 rename 落盘，最终分量是软链时会替换链接本身；真正被遍历的是父目录。
+        val parent = File(requestedPath).parent ?: "/"
+        val fileName = File(requestedPath).name
+        require(fileName.isNotEmpty()) { "Path must name a file: $path" }
+        val resolvedParent = resolveGuestPath(parent)
+        val resolvedTarget = joinAbsolute(resolvedParent, fileName)
+        require(isResolvedWorkspaceWriteTargetAllowed(layout, requestedPath, resolvedTarget)) {
+            "Path '$path' resolves to '$resolvedTarget' outside a no-prompt writable root. " +
+                "Use the resolved destination path directly so the normal approval flow can handle it."
+        }
+        return resolvedTarget
+    }
+
+    private fun resolveWritableFolderPath(path: String): String {
+        val requestedPath = normalizeAbsolute(path)
+        if (!layout.isWritable(requestedPath)) return requestedPath
+
+        val resolvedTarget = resolveGuestPath(requestedPath)
+        require(isResolvedWorkspaceWriteTargetAllowed(layout, requestedPath, resolvedTarget)) {
+            "Path '$path' resolves to '$resolvedTarget' outside a no-prompt writable root. " +
+                "Use the resolved destination path directly so the normal approval flow can handle it."
+        }
+        return resolvedTarget
+    }
+
+    /** 在 PRoot 的 rootfs 和 bind mounts 视角下解析路径，并容忍尚不存在的尾部。 */
+    private fun resolveGuestPath(path: String): String {
+        val quotedPath = normalizeAbsolute(path).shellQuote()
+        val output = runCommand(
+            action = "Resolve workspace write path",
+            command = """
+                printf '%s\n' 'RKH_CANONICAL_PATH_BEGIN'
+                resolved=${'$'}(realpath -m -- $quotedPath 2>/dev/null) ||
+                  resolved=${'$'}(readlink -m -- $quotedPath 2>/dev/null) || exit 1
+                printf '%s\n' "${'$'}resolved"
+                printf '%s\n' 'RKH_CANONICAL_PATH_END'
+            """.trimIndent(),
+            stdin = null,
+        ).stdout
+        return parseCanonicalGuestPath(output)
+    }
+
+    private fun joinAbsolute(parent: String, name: String): String =
+        if (parent == "/") "/$name" else "$parent/$name"
+
+    /**
      * stat 输出解析失败时，`single()` 的裸报错（"List is empty" /
      * "Collection has more than one element"）看不出是元数据解析失败；
      * 包一层动作名并附原始输出片段。只改报错文案，不改解析逻辑本身。
      */
-    /**
-     * 写根复核：只对落在免审批写根内的绝对路径做软链展开校验。
-     *
-     * 与 SSH 后端同语义（[findWritableRootForAbsolutePath]）：根外路径不在这里拦，
-     * 仍由工具层审批决定是否允许写入。这里防的是“以为在写根内、实际经软链落到根外”。
-     * 目标不存在时逐级上溯到存在的祖先再拼回剩余分量（与 SFTP realpath 同口径）。
-     */
-    private fun requireWritableRootNotEscaped(path: String) {
-        val matchedRoot = findWritableRootForAbsolutePath(path, layout.writableRoots) ?: return
-        val hostBase = manager.linuxDir(root)
-        val canonicalRoot = canonicalizeHost(File(hostBase, normalizeAbsolute(matchedRoot)))
-        val canonicalTarget = canonicalizeHost(File(hostBase, normalizeAbsolute(path)))
-        require(isSameOrChildPath(canonicalRoot.path, canonicalTarget.path)) {
-            "Path escapes writable root through a symbolic link: $path (root: $matchedRoot). " +
-                "Write inside the workspace area, or resolve the symlink first."
-        }
-    }
-
-    private fun canonicalizeHost(file: File): File {
-        if (file.exists() || file.parentFile == null) return file.canonicalFile
-        val missing = ArrayDeque<String>()
-        var current: File? = file
-        while (current != null && !current.exists()) {
-            missing.addFirst(current.name)
-            current = current.parentFile
-        }
-        var resolved = current?.canonicalFile ?: return file.absoluteFile
-        missing.forEach { resolved = File(resolved, it) }
-        return resolved
-    }
-
     private fun parseSingleEntry(output: String, action: String): WorkspaceFileEntry =
         try {
             output.parseShellEntries().single()
@@ -239,4 +261,19 @@ class LocalWorkspaceBackend(
         /** 权限串会拼进 shell 命令, 先限定成 3-4 位八进制 */
         val OCTAL_MODE = Regex("^[0-7]{3,4}$")
     }
+}
+
+/** Parse the bounded marker pair emitted by the rootfs realpath command. */
+internal fun parseCanonicalGuestPath(output: String): String {
+    val beginMarker = "RKH_CANONICAL_PATH_BEGIN"
+    val endMarker = "RKH_CANONICAL_PATH_END"
+    val begin = output.indexOf(beginMarker)
+    require(begin >= 0) { "Could not verify the resolved workspace write path" }
+    val end = output.indexOf(endMarker, startIndex = begin + beginMarker.length)
+    require(end > begin) { "Could not verify the resolved workspace write path" }
+    val resolved = output.substring(begin + beginMarker.length, end).trim('\n', '\r')
+    require(resolved.isNotBlank() && !resolved.contains('\n') && !resolved.contains('\r')) {
+        "Could not verify the resolved workspace write path"
+    }
+    return normalizeAbsolute(resolved)
 }

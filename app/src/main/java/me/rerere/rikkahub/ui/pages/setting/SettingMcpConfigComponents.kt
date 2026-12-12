@@ -291,6 +291,38 @@ internal fun McpCommonOptionsConfigure(
 
         HorizontalDivider()
 
+        FormItem(
+            label = {
+                Text(stringResource(R.string.setting_mcp_page_allow_insecure_oauth_http))
+            },
+            description = {
+                Text(stringResource(R.string.setting_mcp_page_allow_insecure_oauth_http_desc))
+            },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.setting_mcp_page_allow_insecure_oauth_http))
+                Spacer(Modifier.weight(1f))
+                Switch(
+                    checked = config.commonOptions.allowInsecureOAuthHttp,
+                    onCheckedChange = { allowed ->
+                        update(
+                            config.clone(
+                                commonOptions = config.commonOptions.copy(
+                                    allowInsecureOAuthHttp = allowed,
+                                ),
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+
+        HorizontalDivider()
+
         // 请求头配置
         FormItem(
             label = {
@@ -610,4 +642,3 @@ private fun McpToolCard(
         }
     }
 }
-

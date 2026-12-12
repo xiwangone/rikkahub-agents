@@ -47,7 +47,7 @@ class SafeRequestLoggingInterceptor : Interceptor {
                     url = hostUrl,
                     method = request.method,
                     durationMs = System.currentTimeMillis() - startTime,
-                    error = e.message,
+                    error = e::class.simpleName,
                 ),
             )
             throw e

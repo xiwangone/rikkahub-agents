@@ -105,6 +105,23 @@ class ArchiveToolsTest {
         assertEquals("entry_exists", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
     }
 
+    @Test fun `unzip counts directory entries against the member limit`() {
+        val zipFile = File(tmp.root, "directory-count.zip")
+        ZipOutputStream(zipFile.outputStream()).use { archive ->
+            listOf("one/", "two/", "file.txt").forEach { name ->
+                archive.putNextEntry(ZipEntry(name))
+                if (!name.endsWith('/')) archive.write("x".toByteArray())
+                archive.closeEntry()
+            }
+        }
+        val result = obj(execTool(
+            unzipFileTool(NULL_CONTEXT, maxEntries = 2),
+            """{"source":"${jp(zipFile.absolutePath)}","destination_dir":"${jp(tmp.newFolder("directory-count-out").absolutePath)}"}""",
+        ))
+        assertEquals("zip_bomb", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+        assertTrue(result["message"]?.jsonPrimitive?.content.orEmpty().contains("more than 2"))
+    }
+
     @Test fun `list_zip_contents returns entry shape`() {
         val srcDir = tmp.newFolder("l_src")
         File(srcDir, "one.txt").writeText("hello world")

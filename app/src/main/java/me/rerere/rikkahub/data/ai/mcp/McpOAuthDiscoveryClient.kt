@@ -24,8 +24,9 @@ private const val TAG = "McpOAuthDiscovery"
 
 /** MCP 授权规范特有的资源服务器与授权服务器元数据发现。 */
 internal class McpOAuthDiscoveryClient(
-    private val httpClient: OkHttpClient,
+    httpClient: OkHttpClient,
 ) {
+    private val httpClient = OAuthEndpointPolicy.guardedClient(httpClient)
     private val jsonCodec = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -53,56 +54,63 @@ internal class McpOAuthDiscoveryClient(
      * 优先根据 MCP Server 401 响应中的 resource_metadata 定位，退回 RFC 9728
      * well-known 路径。
      */
-    suspend fun discoverProtectedResource(serverUrl: String): ProtectedResourceMetadata =
+    suspend fun discoverProtectedResource(
+        serverUrl: String,
+        allowInsecureHttp: Boolean = false,
+    ): ProtectedResourceMetadata =
         withContext(Dispatchers.IO) {
+            OAuthEndpointPolicy.requireAllowedEndpoint(serverUrl, "resource_server", allowInsecureHttp)
             val candidates = buildList {
-                probeResourceMetadataUrl(serverUrl)?.let { add(it) }
+                probeResourceMetadataUrl(serverUrl, allowInsecureHttp)?.let { add(it) }
                 addAll(wellKnownProtectedResourceUrls(serverUrl))
             }.distinct()
             var sawInsecureAuthorizationServer = false
             for (url in candidates) {
                 val metadata = try {
-                    getJson<ProtectedResourceMetadata>(url)
+                    getJson<ProtectedResourceMetadata>(url, allowInsecureHttp)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     null
                 }
                 if (metadata != null && metadata.authorizationServers.isNotEmpty()) {
-                    // 元数据可被劫持：只保留可承载凭证的授权服务器（https / loopback http）
-                    val secureServers = metadata.authorizationServers.filter {
-                        OAuthEndpointPolicy.isSecureEndpoint(it)
+                    // Metadata may be hijacked; only retain endpoints permitted by the per-server policy.
+                    val allowedServers = metadata.authorizationServers.filter {
+                        OAuthEndpointPolicy.isAllowedEndpoint(it, allowInsecureHttp)
                     }
-                    if (secureServers.size != metadata.authorizationServers.size) {
+                    if (allowedServers.size != metadata.authorizationServers.size) {
                         sawInsecureAuthorizationServer = true
                         AppLog.w(
                             TAG,
                             "Ignoring insecure authorization servers from $url: " +
-                                (metadata.authorizationServers - secureServers.toSet()),
+                                (metadata.authorizationServers - allowedServers.toSet()),
                         )
                     }
-                    if (secureServers.isNotEmpty()) {
-                        AppLog.i(TAG, "Protected resource metadata: $url -> $secureServers")
-                        return@withContext metadata.copy(authorizationServers = secureServers)
+                    if (allowedServers.isNotEmpty()) {
+                        AppLog.i(TAG, "Protected resource metadata: $url -> $allowedServers")
+                        return@withContext metadata.copy(authorizationServers = allowedServers)
                     }
                 }
             }
             if (sawInsecureAuthorizationServer) {
                 error(
                     "Authorization server is only available over insecure http; " +
-                        "https is required (http is only allowed for loopback)"
+                        "https is required unless insecure HTTP is enabled for this MCP server"
                 )
             }
             error("Cannot discover protected resource metadata")
         }
 
     /** 依次尝试 RFC 8414 与 OIDC Discovery 的 well-known 路径。 */
-    suspend fun discoverAuthorizationServer(issuer: String): AuthorizationServerMetadata =
+    suspend fun discoverAuthorizationServer(
+        issuer: String,
+        allowInsecureHttp: Boolean = false,
+    ): AuthorizationServerMetadata =
         withContext(Dispatchers.IO) {
-            OAuthEndpointPolicy.requireSecureEndpoint(issuer, "issuer")
+            OAuthEndpointPolicy.requireAllowedEndpoint(issuer, "issuer", allowInsecureHttp)
             for (url in wellKnownAuthorizationServerUrls(issuer)) {
                 val metadata = try {
-                    getJson<AuthorizationServerMetadata>(url)
+                    getJson<AuthorizationServerMetadata>(url, allowInsecureHttp)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -110,7 +118,7 @@ internal class McpOAuthDiscoveryClient(
                 }
                 if (metadata?.authorizationEndpoint != null && metadata.tokenEndpoint != null) {
                     // 校验失败是明确的安全拒绝，不换下一条 well-known 路径静默重试
-                    validateAuthorizationServerMetadata(issuer, metadata)
+                    validateAuthorizationServerMetadata(issuer, metadata, allowInsecureHttp)
                     AppLog.i(TAG, "Authorization server metadata: $url")
                     return@withContext metadata
                 }
@@ -121,31 +129,37 @@ internal class McpOAuthDiscoveryClient(
     private fun validateAuthorizationServerMetadata(
         issuer: String,
         metadata: AuthorizationServerMetadata,
+        allowInsecureHttp: Boolean,
     ) {
         OAuthEndpointPolicy.requireIssuerMatch(issuer, metadata.issuer)
         metadata.authorizationEndpoint?.let {
-            OAuthEndpointPolicy.requireSecureEndpoint(it, "authorization_endpoint")
+            OAuthEndpointPolicy.requireAllowedEndpoint(it, "authorization_endpoint", allowInsecureHttp)
         }
         metadata.tokenEndpoint?.let {
-            OAuthEndpointPolicy.requireSecureEndpoint(it, "token_endpoint")
+            OAuthEndpointPolicy.requireAllowedEndpoint(it, "token_endpoint", allowInsecureHttp)
         }
         metadata.registrationEndpoint?.let {
-            OAuthEndpointPolicy.requireSecureEndpoint(it, "registration_endpoint")
+            OAuthEndpointPolicy.requireAllowedEndpoint(it, "registration_endpoint", allowInsecureHttp)
         }
     }
 
-    private suspend fun probeResourceMetadataUrl(serverUrl: String): String? {
-        val request = Request.Builder()
-            .url(serverUrl)
-            .header("Accept", "application/json, text/event-stream")
-            .get()
-            .build()
+    private suspend fun probeResourceMetadataUrl(
+        serverUrl: String,
+        allowInsecureHttp: Boolean,
+    ): String? {
+        val request = OAuthEndpointPolicy.tagRequest(
+            Request.Builder()
+                .url(serverUrl)
+                .header("Accept", "application/json, text/event-stream")
+                .get(),
+            allowInsecureHttp,
+        ).build()
         return try {
             executeRaw(request).use { response ->
                 if (response.code != 401) return null
                 val header = response.header("WWW-Authenticate") ?: return null
                 val metadataUrl = RESOURCE_METADATA_REGEX.find(header)?.groupValues?.getOrNull(1)
-                if (metadataUrl != null && !OAuthEndpointPolicy.isSecureEndpoint(metadataUrl)) {
+                if (metadataUrl != null && !OAuthEndpointPolicy.isAllowedEndpoint(metadataUrl, allowInsecureHttp)) {
                     AppLog.w(TAG, "Ignoring insecure resource_metadata URL: $metadataUrl")
                     return null
                 }
@@ -190,12 +204,17 @@ internal class McpOAuthDiscoveryClient(
         return if (url.port == defaultPort) "" else ":${url.port}"
     }
 
-    private suspend inline fun <reified T> getJson(url: String): T {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .get()
-            .build()
+    private suspend inline fun <reified T> getJson(
+        url: String,
+        allowInsecureHttp: Boolean,
+    ): T {
+        val request = OAuthEndpointPolicy.tagRequest(
+            Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .get(),
+            allowInsecureHttp,
+        ).build()
         val text = execute(request)
         return jsonCodec.decodeFromString(text)
     }

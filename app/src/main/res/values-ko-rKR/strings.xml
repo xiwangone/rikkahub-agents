@@ -889,6 +889,8 @@
   <string name="setting_mcp_page_basic_settings">기본 설정</string>
   <string name="setting_mcp_page_custom_headers">사용자 정의 헤더</string>
   <string name="setting_mcp_page_custom_headers_desc">MCP 서버 요청에 대한 사용자 정의 HTTP 헤더 추가</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http">OAuth의 HTTP 통신 허용</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http_desc">HTTPS를 사용할 수 없는 신뢰할 수 있는 서버에서만 켜세요. 인증 코드, 토큰, MCP 요청이 전송 중에 노출되거나 변조될 수 있습니다.</string>
   <string name="setting_mcp_page_delete_header">헤더 삭제</string>
   <string name="setting_mcp_page_enable">활성화</string>
   <string name="setting_mcp_page_enable_desc">이 MCP 서버를 활성화할지 여부</string>
@@ -4101,6 +4103,7 @@
 
     <!-- Phase 19E: skill store -->
   <string name="skill_store_title">스킬 스토어</string>
+  <string name="skills_page_js_storage_isolation_notice">JS 스킬은 이제 스킬마다 저장 공간이 분리됩니다. 변경 전의 공용 출처에 저장된 데이터는 WebView에 남아 있지만, 어떤 스킬의 데이터인지 안전하게 판단할 수 없어 자동 복사되지 않습니다. 기존 스킬에서 이전 저장 상태가 보이지 않을 수 있습니다.</string>
   <string name="skill_store_refresh">새로고침</string>
   <string name="skill_store_tab_local">내장 엄선</string>
   <string name="skill_store_manage">소스 관리</string>

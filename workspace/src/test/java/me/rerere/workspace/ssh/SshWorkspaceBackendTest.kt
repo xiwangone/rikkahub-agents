@@ -112,6 +112,18 @@ class SshWorkspaceBackendTest {
     }
 
     @Test
+    fun `resolved writable root may cross to another writable root but not approval roots`() {
+        val writableRoots = listOf("/workspace", "/tmp")
+        val approvalRoots = listOf("/workspace/needs-approval", "/sdcard")
+
+        assertEquals("/tmp", findWritableRootForResolvedAbsolutePath("/tmp/out.txt", writableRoots, approvalRoots))
+        assertEquals("/workspace", findWritableRootForResolvedAbsolutePath("/workspace/out.txt", writableRoots, approvalRoots))
+        assertNull(findWritableRootForResolvedAbsolutePath("/workspace/needs-approval/out.txt", writableRoots, approvalRoots))
+        assertNull(findWritableRootForResolvedAbsolutePath("/sdcard/Download/out.txt", writableRoots, approvalRoots))
+        assertNull(findWritableRootForResolvedAbsolutePath("/etc/passwd", writableRoots, approvalRoots))
+    }
+
+    @Test
     fun `absolute writable root matching normalizes dot dot before checking`() {
         assertEquals(
             "/tmp",

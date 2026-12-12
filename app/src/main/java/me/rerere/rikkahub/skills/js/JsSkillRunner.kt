@@ -144,7 +144,8 @@ class JsSkillRunner(private val context: Context) {
                 // Per-skill virtual origin: each skill directory gets its own host so DOM
                 // storage (localStorage) is isolated between skills. Skills previously all
                 // shared ASSET_DOMAIN, so any skill could read or overwrite another skill's
-                // stored state. Existing storage under the shared origin is not migrated.
+                // stored state. Legacy WebView storage is left untouched but not migrated:
+                // its keys cannot be safely assigned to a skill without risking data leakage.
                 val skillHost = skillOriginHost(rootDir.name)
                 val assetLoader = WebViewAssetLoader.Builder()
                     .setDomain(skillHost)

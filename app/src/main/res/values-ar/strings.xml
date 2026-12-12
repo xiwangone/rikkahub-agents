@@ -946,6 +946,8 @@
   <string name="setting_mcp_page_basic_settings">الإعدادات الأساسية</string>
   <string name="setting_mcp_page_custom_headers">ترويسات مخصصة</string>
   <string name="setting_mcp_page_custom_headers_desc">إضافة ترويسات HTTP مخصصة لطلبات خادم MCP</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http">السماح بـ OAuth عبر HTTP</string>
+  <string name="setting_mcp_page_allow_insecure_oauth_http_desc">فعّله فقط لخادم موثوق لا يدعم HTTPS؛ فقد تُقرأ رموز التفويض والرموز المميزة وطلبات MCP أو تُعدّل أثناء النقل.</string>
   <string name="setting_mcp_page_delete_header">حذف الترويسة</string>
   <string name="setting_mcp_page_enable">تمكين</string>
   <string name="setting_mcp_page_enable_desc">ما إذا كان سيُمكَّن خادم MCP هذا</string>
@@ -4108,6 +4110,7 @@
 
     <!-- Phase 19E: skill store -->
   <string name="skill_store_title">متجر المهارات</string>
+  <string name="skills_page_js_storage_isolation_notice">أصبحت مساحة التخزين منفصلة لكل مهارة JS. تبقى البيانات المحفوظة سابقًا في الأصل المشترك داخل WebView، لكنها لا تُنسخ تلقائيًا لأنه لا يمكن تحديد المهارة المالكة بأمان. لذلك قد لا تظهر الحالة المحفوظة سابقًا للمهارات الحالية.</string>
   <string name="skill_store_refresh">تحديث</string>
   <string name="skill_store_tab_local">مدمجة</string>
   <string name="skill_store_manage">إدارة المصادر</string>

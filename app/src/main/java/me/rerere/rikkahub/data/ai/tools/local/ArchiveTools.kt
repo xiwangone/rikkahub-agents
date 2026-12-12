@@ -335,7 +335,10 @@ private fun detectZipFileEntryNameCharset(file: File): Charset {
     return if (malformed) GBK_CHARSET else Charsets.UTF_8
 }
 
-fun unzipFileTool(context: Context): Tool = Tool(
+fun unzipFileTool(context: Context): Tool = unzipFileTool(context, UNZIP_MAX_ENTRIES)
+
+@Suppress("CyclomaticComplexMethod") // 原工具逻辑已有此复杂度；测试用成员上限参数改变了 Detekt baseline 的函数签名。
+internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
     name = "unzip_file",
     description = """
         Extract a .zip archive into a directory. source and destination_dir accept file://
@@ -415,10 +418,10 @@ fun unzipFileTool(context: Context): Tool = Tool(
                     if (isUnsafeZipEntry(name)) {
                         return@Tool arcErr("unsafe_zip_entry", "entry" to name)
                     }
-                    if (entryCount >= UNZIP_MAX_ENTRIES) {
+                    if (entryCount >= maxEntries) {
                         return@Tool arcErr(
                             "zip_bomb",
-                            "detail" to "archive has more than $UNZIP_MAX_ENTRIES entries",
+                            "detail" to "archive has more than $maxEntries entries",
                         )
                     }
                     entryCount++

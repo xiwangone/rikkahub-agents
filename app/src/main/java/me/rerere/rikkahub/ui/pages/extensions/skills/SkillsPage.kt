@@ -142,6 +142,21 @@ fun SkillsPage() {
                     ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "js_storage_notice") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(R.string.skills_page_js_storage_isolation_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+
             if (skills.isEmpty()) {
                 item {
                     ExtensionEmptyState(

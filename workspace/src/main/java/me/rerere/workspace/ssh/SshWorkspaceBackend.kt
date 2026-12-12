@@ -235,7 +235,7 @@ class SshWorkspaceBackend(
         mode: String?,
     ): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
         val file = normalizeAbsolute(path)
-        val boundaryRoot = findWritableRootForAbsolutePath(file, layout.writableRoots)
+        val requestedBoundaryRoot = findWritableRootForAbsolutePath(file, layout.writableRoots)
         // mode 先校验再写：之前是写完才校验，非法 mode 报错时文件已落地。
         require(mode == null || mode.matches(OCTAL_MODE)) { "mode must be 3-4 octal digits, got: $mode" }
         val bytes = text.toByteArray(Charsets.UTF_8)
@@ -245,6 +245,9 @@ class SshWorkspaceBackend(
         }
         pool.use(id, config, retry = false) { connection ->
             connection.sftp { sftp ->
+                // 父目录软链可把 /workspace 下的路径指向另一个免审批根（如 /tmp）；
+                // 按 SFTP realpath 结果选实际目的根，仍拒绝落入审批区或根外。
+                val boundaryRoot = sftp.resolveBoundaryRoot(file, requestedBoundaryRoot, layout, path)
                 sftp.writeSftpBytes(file, bytes, overwrite, path, mode, root = boundaryRoot)
                     .toWorkspaceEntry(file, file.fileName())
             }
@@ -253,8 +256,9 @@ class SshWorkspaceBackend(
 
     override fun createAbsoluteFolder(path: String): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
         val dir = normalizeAbsolute(path)
-        val boundaryRoot = findWritableRootForAbsolutePath(dir, layout.writableRoots)
+        val requestedBoundaryRoot = findWritableRootForAbsolutePath(dir, layout.writableRoots)
         withSftp(areaOfAbsolute(dir).first, retry = false) { sftp ->
+            val boundaryRoot = sftp.resolveBoundaryRoot(dir, requestedBoundaryRoot, layout, path)
             val safeDir = boundaryRoot?.let { sftp.requireWithinRoot(it, dir, path) } ?: dir
             require(sftp.lstatOrNull(dir)?.isLink != true) {
                 "Refusing to create a folder through symbolic link: $path"
@@ -813,6 +817,46 @@ private fun ChannelSftp.requireWithinRoot(root: String, path: String, displayPat
     return canonical
 }
 
+/**
+ * 已命中免审批写根时，按 SFTP realpath 结果重新选实际目的根（父目录软链可能把路径指到
+ * 另一个免审批根）；未命中写根的路径返回 null，仍交上层审批。放在类外是为了不把
+ * SshWorkspaceBackend 撑过 detekt 的 LargeClass 阈值。
+ */
+private fun ChannelSftp.resolveBoundaryRoot(
+    path: String,
+    requestedRoot: String?,
+    layout: WorkspaceLayout,
+    displayPath: String,
+): String? =
+    if (requestedRoot == null) {
+        null
+    } else {
+        findWritableRootForResolvedAbsolutePath(path, layout)
+            ?: throw IOException("Path resolves outside no-prompt writable roots: $displayPath")
+    }
+
+/** 按 SFTP 实际路径解析结果，选择最长匹配的免审批写根；审批根同样按最长路径优先。 */
+private fun ChannelSftp.findWritableRootForResolvedAbsolutePath(
+    path: String,
+    layout: WorkspaceLayout,
+): String? {
+    val canonicalPath = canonicalize(path)
+        ?: throw IOException("Cannot resolve workspace write path: $path")
+    val canonicalWritableRoots = layout.writableRoots.map { root ->
+        canonicalize(normalizeAbsolute(root))
+            ?: throw IOException("Cannot resolve writable root: $root")
+    }
+    val canonicalApprovalRoots = layout.approvalRoots.map { root ->
+        canonicalize(normalizeAbsolute(root))
+            ?: throw IOException("Cannot resolve approval root: $root")
+    }
+    return findWritableRootForResolvedAbsolutePath(
+        canonicalPath,
+        canonicalWritableRoots,
+        canonicalApprovalRoots,
+    )
+}
+
 /** 清理同目录临时文件前再校验父目录，避免失败路径的清理请求穿过已替换的父软链。 */
 private fun ChannelSftp.removeTemporaryFile(path: String, root: String?, displayPath: String) {
     if (root != null) requireWithinRoot(root, path, displayPath)
@@ -852,6 +896,21 @@ internal fun findWritableRootForAbsolutePath(path: String, writableRoots: List<S
         .map(::normalizeAbsolute)
         .filter { isSameOrChildPath(it, normalizedPath) }
         .maxByOrNull { it.length }
+}
+
+/** Writable/approval roots supplied here are already canonicalized in the remote filesystem view. */
+internal fun findWritableRootForResolvedAbsolutePath(
+    canonicalPath: String,
+    canonicalWritableRoots: List<String>,
+    canonicalApprovalRoots: List<String> = emptyList(),
+): String? {
+    val writableRoot = findWritableRootForAbsolutePath(canonicalPath, canonicalWritableRoots) ?: return null
+    val approvalRoot = findWritableRootForAbsolutePath(canonicalPath, canonicalApprovalRoots)
+    return if (approvalRoot == null || normalizeAbsolute(writableRoot).length > normalizeAbsolute(approvalRoot).length) {
+        writableRoot
+    } else {
+        null
+    }
 }
 
 /** 两个已规范化绝对路径之间的根/后代判断，避免 `/tmp2` 被误认作 `/tmp` 的子路径。 */

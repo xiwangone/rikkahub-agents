@@ -11,6 +11,8 @@ data class McpCommonOptions(
     val name: String = "",
     val headers: List<Pair<String, String>> = emptyList(),
     val tools: List<McpTool> = emptyList(),
+    // Remote OAuth over HTTP can expose credentials; users must explicitly opt in per server.
+    val allowInsecureOAuthHttp: Boolean = false,
     val oauth: McpOAuthState? = null,
 )
 

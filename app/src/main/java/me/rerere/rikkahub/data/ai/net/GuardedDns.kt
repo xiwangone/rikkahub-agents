@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.data.ai.net
 
 import okhttp3.Dns
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -51,11 +53,13 @@ internal fun InetAddress.isBlockedTarget(): Boolean {
 class GuardedDns(
     private val delegate: Dns = Dns.SYSTEM,
     private val allowPrivate: Boolean = false,
+    allowedPrivateHosts: Set<String> = emptySet(),
 ) : Dns {
+    private val normalizedAllowedPrivateHosts = allowedPrivateHosts.map(::normalizeDnsHost).toSet()
 
     override fun lookup(hostname: String): List<InetAddress> {
         val addresses = delegate.lookup(hostname)
-        if (allowPrivate) return addresses
+        if (allowPrivate || normalizeDnsHost(hostname) in normalizedAllowedPrivateHosts) return addresses
 
         val blocked = addresses.firstOrNull { it.isBlockedTarget() }
         if (blocked != null) {
@@ -66,6 +70,10 @@ class GuardedDns(
         return addresses
     }
 }
+
+private fun normalizeDnsHost(host: String): String = host.trimEnd('.').lowercase(Locale.ROOT)
+
+internal fun HttpUrl.originKey(): String = "$scheme://$host:$port"
 
 
 /**
@@ -180,15 +188,46 @@ internal fun hostIsBlockedLiteral(host: String): Boolean {
 internal fun OkHttpClient.withEgressGuard(
     allowPrivate: Boolean = false,
     callTimeoutSeconds: Long = 30,
-): OkHttpClient =
-    newBuilder()
-        .dns(GuardedDns(this.dns, allowPrivate))
+    allowedPrivateHosts: Set<String> = emptySet(),
+    allowedPrivateOrigins: Set<HttpUrl> = emptySet(),
+): OkHttpClient {
+    val normalizedAllowedPrivateHosts = allowedPrivateHosts.map(::normalizeDnsHost).toSet()
+    val normalizedAllowedPrivateOrigins = allowedPrivateOrigins.map(HttpUrl::originKey).toSet()
+    return newBuilder()
+        .dns(GuardedDns(this.dns, allowPrivate, allowedPrivateHosts))
         .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
-            val host = chain.request().url.host
-            if (!allowPrivate && hostIsBlockedLiteral(host)) {
+            val url = chain.request().url
+            val host = url.host
+            val blockedLiteral = normalizeDnsHost(host) !in normalizedAllowedPrivateHosts &&
+                hostIsBlockedLiteral(host)
+            val privateAddressOutsideAllowedOrigin = normalizedAllowedPrivateOrigins.isNotEmpty() &&
+                url.originKey() !in normalizedAllowedPrivateOrigins &&
+                chain.connection()?.route()?.socketAddress?.address?.isBlockedTarget() == true
+            if (!allowPrivate && (blockedLiteral || privateAddressOutsideAllowedOrigin)) {
                 throw UnknownHostException("blocked_private_address: $host")
             }
             chain.proceed(chain.request())
         }
         .build()
+}
+
+/** Build one media-download hop with automatic redirects disabled and an exact-origin LAN exception. */
+internal fun OkHttpClient.withMediaResultEgressGuard(
+    baseUrl: HttpUrl?,
+    targetUrl: HttpUrl,
+    callTimeoutSeconds: Long = 0,
+): OkHttpClient {
+    val allowedPrivateOrigin = baseUrl?.takeIf { it.originKey() == targetUrl.originKey() }
+    if (allowedPrivateOrigin == null && hostIsBlockedLiteral(targetUrl.host)) {
+        throw UnknownHostException("blocked_private_address: ${targetUrl.host}")
+    }
+    return withEgressGuard(
+        callTimeoutSeconds = callTimeoutSeconds,
+        allowedPrivateHosts = allowedPrivateOrigin?.let { setOf(it.host) }.orEmpty(),
+        allowedPrivateOrigins = allowedPrivateOrigin?.let { setOf(it) }.orEmpty(),
+    ).newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+}

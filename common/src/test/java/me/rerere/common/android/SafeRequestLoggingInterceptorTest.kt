@@ -97,7 +97,7 @@ class SafeRequestLoggingInterceptorTest {
 
     @Test
     fun `logs error entry with host only on IOException`() {
-        val client = clientThrowing(IOException("connection reset"))
+        val client = clientThrowing(IOException("failed at /botSECRET_TOKEN?key=SECRET_KEY"))
         try {
             client.newCall(Request.Builder().url("http://127.0.0.1:9/botSECRET_TOKEN/x").build())
                 .execute().close()
@@ -110,7 +110,7 @@ class SafeRequestLoggingInterceptorTest {
         val entry = logs.single()
         assertEquals("http://127.0.0.1:9", entry.url)
         assertNull(entry.responseCode)
-        assertEquals("connection reset", entry.error)
+        assertEquals("IOException", entry.error)
         assertTrue(entry.requestHeaders.isEmpty())
         assertNull(entry.requestBody)
     }
