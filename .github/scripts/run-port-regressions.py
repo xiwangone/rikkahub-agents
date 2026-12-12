@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,6 @@ PRODUCTION = [
     "ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt",
     "ai/src/main/java/me/rerere/ai/util/Json.kt",
     "app/src/main/java/me/rerere/rikkahub/utils/Json.kt",
-    "app/src/main/java/me/rerere/rikkahub/ui/components/message/ChatMessageCot.kt",
 ]
 TESTS = [
     "ai/src/test/java/me/rerere/ai/core/UsageTest.kt",
@@ -59,6 +59,7 @@ TESTS = [
     "app/src/test/java/me/rerere/rikkahub/ui/components/message/tools/ToolStepStatusTest.kt",
 ]
 TOOL_STEP_SOURCE = "app/src/main/java/me/rerere/rikkahub/ui/components/message/tools/ToolRenderingComponents.kt"
+COT_SOURCE = "app/src/main/java/me/rerere/rikkahub/ui/components/message/ChatMessageCot.kt"
 START_MARKER = "/** Visual status shared by registered, generic and MCP tool steps. */"
 END_MARKER = "/** Compact status chip used in every tool step title row. */"
 
@@ -147,7 +148,22 @@ def extract_step_status(source: str) -> tuple[str, dict[str, str]]:
     snippet = text[start:end].rstrip()
     if "internal fun resolveToolStepStatus(" not in snippet or "enum class ToolStepStatus" not in snippet:
         raise RuntimeError("ToolStepStatus extraction boundary no longer contains expected production declarations")
-    package = "package me.rerere.rikkahub.ui.components.message.tools\n\n"
+    # approvalScopeStringRes maps to Android string resources (R.string.*), which
+    # do not exist on the plain JVM; drop that UI-only mapping from the extract.
+    snippet, removed = re.subn(
+        r"/\*\*[^*]*\*/\ninternal fun approvalScopeStringRes\(.*?\n    \}\n\n",
+        "",
+        snippet,
+        count=1,
+        flags=re.DOTALL,
+    )
+    if removed != 1 or "approvalScopeStringRes" in snippet or "R.string" in snippet:
+        raise RuntimeError("ToolStepStatus extraction still contains UI string-resource mapping")
+    package = (
+        "package me.rerere.rikkahub.ui.components.message.tools\n\n"
+        "import me.rerere.ai.ui.APPROVAL_SCOPE_ALWAYS\n"
+        "import me.rerere.ai.ui.APPROVAL_SCOPE_CHAT\n\n"
+    )
     info = {
         "path": source,
         "sha256": sha(ROOT / source),
@@ -156,6 +172,49 @@ def extract_step_status(source: str) -> tuple[str, dict[str, str]]:
         "scope": "actual enum and pure resolver extracted verbatim; Compose badge/rendering excluded",
     }
     return package + snippet + "\n", info
+
+
+def extract_chat_message_cot(source: str) -> tuple[str, dict[str, str]]:
+    """Extract the pure grouping logic from ChatMessageCot.kt.
+
+    The Compose summary rendering between the two segments needs Android /
+    Compose classes that do not exist on the plain JVM, so only the pure
+    declarations before and after it are kept, verbatim.
+    """
+    text = pathlib.Path(source).read_text(encoding="utf-8")
+    head_start = text.find("internal const val CHART_DISPLAY_TOOL_NAME")
+    ui_start = text.find("@Composable", head_start)
+    tail_start = text.find("private fun ThinkingStep.isRunning()")
+    if head_start < 0 or ui_start < 0 or tail_start < 0 or not head_start < ui_start < tail_start:
+        raise RuntimeError(f"Could not locate ChatMessageCot pure-logic boundary in {source}")
+    # The UI segment opens with its KDoc; cut the head segment before it.
+    head_end = text.rfind("/**", head_start, ui_start)
+    if head_end < 0:
+        raise RuntimeError("ChatMessageCot UI segment KDoc boundary not found")
+    snippet = text[head_start:head_end].rstrip() + "\n\n" + text[tail_start:].rstrip() + "\n"
+    for expected in ("sealed interface ThinkingStep", "sealed interface MessagePartBlock",
+                     "fun List<UIMessagePart>.groupMessageParts()"):
+        if expected not in snippet:
+            raise RuntimeError(f"ChatMessageCot extraction missing expected declaration: {expected}")
+    for forbidden in ("@Composable", "R.string", "androidx.compose.animation",
+                      "androidx.compose.material3", "stringResource"):
+        if forbidden in snippet:
+            raise RuntimeError(f"ChatMessageCot extraction still contains UI-only reference: {forbidden}")
+    header = (
+        "package me.rerere.rikkahub.ui.components.message\n\n"
+        "import androidx.compose.ui.util.fastForEachIndexed\n"
+        "import kotlinx.serialization.json.JsonObject\n"
+        "import kotlinx.serialization.json.JsonPrimitive\n"
+        "import kotlinx.serialization.json.booleanOrNull\n"
+        "import me.rerere.ai.ui.UIMessagePart\n"
+        "import me.rerere.rikkahub.utils.JsonInstant\n\n"
+    )
+    info = {
+        "path": source,
+        "sha256": sha(ROOT / source),
+        "scope": "pure grouping declarations extracted verbatim; Compose summary rendering excluded",
+    }
+    return header + snippet, info
 
 
 def main() -> int:
@@ -179,7 +238,7 @@ def main() -> int:
         "result": "failed",
         "limitations": [
             "This is a focused JVM regression, not a full Android/Gradle/Compose build or runtime test.",
-            "ChatMessageCot.kt (including groupMessageParts and chart grouping) is compiled verbatim with only a tiny source-compatible fastForEachIndexed utility shim; Compose runtime/rendering is not exercised.",
+            "ChatMessageCot.kt pure grouping declarations (groupMessageParts and chart grouping) are extracted verbatim by the recorded boundary with only a tiny source-compatible fastForEachIndexed utility shim; Compose summary rendering is excluded and not exercised.",
             "ToolStepStatus enum and resolveToolStepStatus are extracted verbatim by the recorded source markers; Compose badge UI is excluded.",
             "Checksum sidecars are fetched from the same public Maven Central HTTPS repository as artifacts; checksum verification detects corruption/mismatch but is not an independent provenance/signature guarantee.",
         ],
@@ -190,7 +249,7 @@ def main() -> int:
         log_lines.append(s)
 
     try:
-        for rel in PRODUCTION + TESTS + [TOOL_STEP_SOURCE]:
+        for rel in PRODUCTION + TESTS + [TOOL_STEP_SOURCE, COT_SOURCE]:
             path = ROOT / rel
             if not path.is_file():
                 raise RuntimeError(f"Required production or test source is missing: {rel}")
@@ -211,7 +270,9 @@ def main() -> int:
             generated.mkdir()
             extracted, boundary = extract_step_status(TOOL_STEP_SOURCE)
             (generated / "ToolStepStatus.kt").write_text(extracted, encoding="utf-8")
-            report["extractions"] = [boundary]
+            cot_extracted, cot_boundary = extract_chat_message_cot(COT_SOURCE)
+            (generated / "ChatMessageCot.kt").write_text(cot_extracted, encoding="utf-8")
+            report["extractions"] = [boundary, cot_boundary]
             fast_util = generated / "FastForEachIndexed.kt"
             fast_util.write_text(
                 """package androidx.compose.ui.util\n\n"""
@@ -221,7 +282,7 @@ def main() -> int:
                 encoding="utf-8",
             )
             source_paths = [ROOT / p for p in PRODUCTION + TESTS]
-            source_paths += [generated / "ToolStepStatus.kt", fast_util]
+            source_paths += [generated / "ToolStepStatus.kt", generated / "ChatMessageCot.kt", fast_util]
             # Explicit classpath lists avoid wildcard expansion order differences.
             compiler_cp = os.pathsep.join(str(jars[x]) for x in [
                 "kotlin-compiler-embeddable-2.4.20.jar", "kotlin-stdlib-2.4.20.jar",
