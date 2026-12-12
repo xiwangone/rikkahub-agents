@@ -138,23 +138,23 @@ fun ChatMessageNerdLine(
                         stringResource(
                             if (showUsageSheet) R.string.chat_message_usage_expanded else R.string.chat_message_usage_collapsed,
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = usageActionLabel,
-                                    ) {
-                                        showUsageSheet = true
-                                    }
-                                    .semantics {
-                                        stateDescription = usageStateDescription
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = usageActionLabel,
                                 ) {
+                                    showUsageSheet = true
+                                }
+                                .semantics {
+                                    stateDescription = usageStateDescription
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            ) {
                     // 单行用量摘要：图标内联在文字里，行高由文字决定
                     val summaryText = buildAnnotatedString {
                         appendInlineContent("u_up", "↑")

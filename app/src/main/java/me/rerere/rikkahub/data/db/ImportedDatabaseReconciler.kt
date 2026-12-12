@@ -98,6 +98,7 @@ object ImportedDatabaseReconciler {
     internal val POST_BASELINE_SENTINELS: List<Pair<String, String>> =
         listOf(
             "ConversationEntity" to "chat_model_id",
+            "ConversationEntity" to "preview",
             "ConversationEntity" to "is_sub_agent_run",
             "ConversationEntity" to "max_tool_steps_override",
             "ConversationEntity" to "tool_scope_override",
