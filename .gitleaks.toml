@@ -34,4 +34,8 @@ paths = [
   '''README_ZH_CN\.md''',
   '''README_ZH_TW\.md''',
   '''app/src/test/java/me/rerere/rikkahub/reliability/SecretRedactorTest\.kt''',
+  # 假私钥/假公钥断言样本（构造 PEM 头用于校验部署与引用面板，代码内已标 ALLOW-FAKE-SECRET）；
+  # 按路径白名单而非 .gitleaksignore 指纹：指纹随 rebase/squash 失效，路径不会。
+  '''app/src/test/java/me/rerere/rikkahub/ui/pages/setting/SshTerminalCredentialRefTest\.kt''',
+  '''app/src/test/java/me/rerere/rikkahub/ui/components/vault/DeployPublicKeyCheckTest\.kt''',
 ]
