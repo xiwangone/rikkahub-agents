@@ -3,10 +3,13 @@ package me.rerere.rikkahub.data.files
 import android.content.Context
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 class SkillManager(
     private val context: Context,
@@ -178,7 +181,8 @@ class SkillManager(
         if (hit != null && hit.lastModifiedMs == mtime && hit.length == len) {
             return hit.text
         }
-        val text = file.readText()
+        val text = readBoundedSkillText(file, MAX_SKILL_FILE_BYTES)
+            ?: throw SkillFileTooLargeException(file.length())
         bodyCache[key] = CachedFile(mtime, len, text)
         return text
     }
@@ -193,13 +197,17 @@ class SkillManager(
         return parseSkillFile(skillDir.resolve("SKILL.md"), skillDir)
     }
 
+    /** 断链也算在盘上：exists() 跟随链接会把断链误判不存在，清理/备份就漏掉它。 */
+    private fun existsNoFollow(file: File): Boolean =
+        Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+
     suspend fun deleteSkill(name: String): Boolean = withContext(Dispatchers.IO) {
         val skillDir = resolveUserSkillDir(name)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile }
             ?: return@withContext false
         // 目录一删，里面的 .seeded 哨兵也没了，单看磁盘分不清「没装过」和「装过又删」。
         // 因此删除前先判断是否内置技能，并把这次删除记到技能目录之外。
         val isBundled = name in bundledSkillNames()
-        val deleted = skillDir.deleteRecursively()
+        val deleted = deleteRecursivelyNoFollow(skillDir)
         if (deleted) {
             settingsStore.update { settings ->
                 settings.copy(
@@ -234,7 +242,7 @@ class SkillManager(
             settings.copy(deletedBundledSkills = settings.deletedBundledSkills - name)
         }
         val targetDir = resolveUserSkillDir(name)
-        if (targetDir != null && targetDir.exists() && !targetDir.deleteRecursively()) {
+        if (targetDir != null && existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
             AppLog.w(TAG, "reinstallBundledSkill: could not remove old copy of $name; re-seed may leave stale files")
         }
         seedDefaultSkillsIfNeeded()
@@ -305,7 +313,7 @@ class SkillManager(
         if (name !in archivedSkillNames()) return false
         val targetDir = SkillPaths.resolveSkillDir(getSkillsDir(), name) ?: return false
         return try {
-            if (targetDir.exists() && !targetDir.deleteRecursively()) {
+            if (existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
                 // Copying over the stale copy would mix old files into the new
                 // version; report the failure and leave the old version in place.
                 AppLog.w(TAG, "installArchivedSkill: could not remove old copy of $name")
@@ -314,7 +322,7 @@ class SkillManager(
             copyAssetSkill("skill-archive", name, targetDir)
             true
         } catch (e: IOException) {
-            // deleteRecursively/copyAssetSkill 仅声明 IOException
+            // deleteRecursivelyNoFollow/copyAssetSkill 仅声明 IOException
             AppLog.w(TAG, "installArchivedSkill: failed to install $name", e)
             false
         }
@@ -341,6 +349,18 @@ class SkillManager(
     }
 
     fun saveSkillFileBytesAtomically(skillName: String, files: Map<String, ByteArray>): Boolean {
+        // Reject an oversized SKILL.md before writing: the body read path
+        // refuses it later anyway, so storing it would only create a skill
+        // that lists but cannot be used.
+        val skillMdBytes = files["SKILL.md"]?.size?.toLong()
+        if (skillMdBytes != null && skillMdBytes > MAX_SKILL_FILE_BYTES) {
+            AppLog.w(
+                TAG,
+                "saveSkillFileBytesAtomically: SKILL.md for $skillName is $skillMdBytes bytes, " +
+                    "over the $MAX_SKILL_FILE_BYTES-byte cap; save refused",
+            )
+            return false
+        }
         val skillsDir = getSkillsDir()
         val targetDir = resolveUserSkillDir(skillName) ?: SkillPaths.resolveSkillDir(skillsDir, skillName) ?: return false
         val stagingDir = createTempSkillDir(skillsDir, skillName, "staging") ?: return false
@@ -355,35 +375,49 @@ class SkillManager(
 
             if (!stagingDir.resolve("SKILL.md").exists()) return false
 
-            if (targetDir.exists()) {
+            if (existsNoFollow(targetDir)) {
                 backupDir = createTempSkillDir(skillsDir, skillName, "backup") ?: return false
                 if (!targetDir.renameTo(backupDir)) return false
             }
 
             if (!stagingDir.renameTo(targetDir)) {
-                if (backupDir != null && !targetDir.exists()) {
-                    backupDir.renameTo(targetDir)
-                }
+                restoreSkillBackup(backupDir, targetDir)
                 return false
             }
 
-            backupDir?.deleteRecursively()
+            backupDir?.let { deleteRecursivelyNoFollow(it) }
             markUserOverrideIfBundled(skillName, targetDir)
             return true
         } catch (e: IOException) {
-            // try 块内全部为 java.io 文件操作（writeBytes/renameTo/deleteRecursively），仅声明 IOException
+            // try 块内全部为 java.io 文件操作（writeBytes/renameTo），仅声明 IOException
             AppLog.w(TAG, "saveSkillFilesAtomically: Failed to save $skillName", e)
-            if (backupDir != null && !targetDir.exists()) {
-                backupDir.renameTo(targetDir)
-            }
+            restoreSkillBackup(backupDir, targetDir)
             return false
         } finally {
-            if (stagingDir.exists()) {
-                stagingDir.deleteRecursively()
-            }
-            if (backupDir?.exists() == true && targetDir.exists()) {
-                backupDir.deleteRecursively()
-            }
+            cleanupSkillSaveDirs(stagingDir, backupDir, targetDir)
+        }
+    }
+
+    /** 原子保存失败时把备份目录改回原位；目标已存在（含断链）时不覆盖。 */
+    private fun restoreSkillBackup(backupDir: File?, targetDir: File) {
+        if (backupDir == null) return
+        if (!restoreSkillBackupDir(backupDir, targetDir)) {
+            // Rollback did not land: the backup stays on disk (cleanup keeps it
+            // while the target is missing), but the failure must be visible.
+            AppLog.e(
+                TAG,
+                "restoreSkillBackup: rollback failed, backup kept at ${backupDir.absolutePath}",
+            )
+        }
+    }
+
+    /** 原子保存收尾：清 staging 残留；目标已落位时清备份，目标缺失时保留备份待恢复。 */
+    private fun cleanupSkillSaveDirs(stagingDir: File, backupDir: File?, targetDir: File) {
+        if (existsNoFollow(stagingDir)) {
+            deleteRecursivelyNoFollow(stagingDir)
+        }
+        if (backupDir != null && existsNoFollow(backupDir) && existsNoFollow(targetDir)) {
+            deleteRecursivelyNoFollow(backupDir)
         }
     }
 
@@ -470,7 +504,7 @@ class SkillManager(
                 SeedDecision.SKIP -> continue
                 SeedDecision.SEED -> {
                     try {
-                        if (targetDir.exists() && !targetDir.deleteRecursively()) {
+                        if (existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
                             // Copying over the stale copy would mix old files into the
                             // new version; keep the installed version and retry next launch.
                             AppLog.w(TAG, "seedDefaultSkillsIfNeeded: could not remove old copy of $skillName")
@@ -484,7 +518,7 @@ class SkillManager(
                             "seedDefaultSkillsIfNeeded: ${if (isCoreSkill) "re-seeded core skill" else "seeded"} $skillName"
                         )
                     } catch (e: IOException) {
-                        // deleteRecursively/copyAssetSkill(assets 拷贝)/writeText 仅声明 IOException
+                        // deleteRecursivelyNoFollow/copyAssetSkill(assets 拷贝)/writeText 仅声明 IOException
                         AppLog.w(TAG, "seedDefaultSkillsIfNeeded: failed to seed $skillName", e)
                     }
                 }
@@ -590,7 +624,7 @@ class SkillManager(
             val marker = target.resolve(".asset-hash")
             if (marker.isFile && runCatching { marker.readText() }.getOrNull() == bundledHash && target.resolve("SKILL.md").isFile) continue
             runCatching {
-                if (target.exists()) target.deleteRecursively()
+                if (existsNoFollow(target)) deleteRecursivelyNoFollow(target)
                 copyAssetSkill(root, name, target)
                 target.resolve(".asset-hash").writeText(bundledHash)
             }.onFailure { AppLog.w(TAG, "loadBuiltinSkills: failed to cache $name", it) }
@@ -621,7 +655,11 @@ class SkillManager(
 
     private fun parseSkillFile(skillFile: File, skillDir: File, source: SkillSource = SkillSource.USER): SkillMetadata? {
         return runCatching {
-            val content = skillFile.readText()
+            // Metadata only needs the frontmatter at the head of the file.
+            // Read a bounded prefix so listing skills never loads a whole
+            // oversized SKILL.md; the body path enforces the same cap and
+            // reports the refusal when the skill is actually used.
+            val content = readSkillFilePrefix(skillFile, MAX_SKILL_FILE_BYTES)
             val frontmatter = SkillFrontmatterParser.parse(content)
             val name = frontmatter["name"]?.takeIf { it.isNotBlank() } ?: return null
             val description = frontmatter["description"]?.takeIf { it.isNotBlank() } ?: return null
@@ -737,3 +775,59 @@ data class SkillContent(
     val argsSchema: kotlinx.serialization.json.JsonObject? = null,
 )
 
+
+/**
+ * Read [file] as UTF-8 text, refusing to load more than [limitBytes] into
+ * memory. Returns null when the file is larger than the limit; the check is
+ * on bytes actually read, so a file growing during the read is still capped.
+ */
+internal fun readBoundedSkillText(file: File, limitBytes: Long): String? {
+    val bytes = file.inputStream().use { stream ->
+        val buffer = ByteArray(64 * 1024)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0L
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limitBytes) return null
+            out.write(buffer, 0, read)
+        }
+        out.toByteArray()
+    }
+    return String(bytes, Charsets.UTF_8)
+}
+
+/**
+ * Move a skill backup directory back to its target after a failed atomic
+ * save. Returns false without touching anything when the backup is missing
+ * or the target already exists (including a dangling link), and false when
+ * the rename itself fails so the caller can surface it.
+ */
+internal fun restoreSkillBackupDir(backupDir: File, targetDir: File): Boolean {
+    if (!Files.exists(backupDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+    if (Files.exists(targetDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+    return backupDir.renameTo(targetDir)
+}
+
+/**
+ * Read at most the first [limitBytes] of [file] as UTF-8 text. Used for
+ * frontmatter parsing, which only looks at the head of the file; a multi-byte
+ * character cut at the boundary decodes as a replacement character after the
+ * frontmatter, which the parser never reaches.
+ */
+internal fun readSkillFilePrefix(file: File, limitBytes: Long): String {
+    val bytes = file.inputStream().use { stream ->
+        val buffer = ByteArray(64 * 1024)
+        val out = java.io.ByteArrayOutputStream()
+        var remaining = limitBytes
+        while (remaining > 0) {
+            val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            remaining -= read
+        }
+        out.toByteArray()
+    }
+    return String(bytes, Charsets.UTF_8)
+}

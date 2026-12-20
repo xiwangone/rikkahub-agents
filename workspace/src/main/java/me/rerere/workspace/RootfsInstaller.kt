@@ -74,8 +74,9 @@ class RootfsInstaller(
     fun install(
         root: String,
         url: String,
+        expectedSha256: String? = null,
         onProgress: (RootfsInstallProgress) -> Unit = {},
-    ) = executeUrlRootfsOperation(root, url, overlayOnly = false, onProgress = onProgress)
+    ) = executeUrlRootfsOperation(root, url, overlayOnly = false, expectedSha256, onProgress)
 
     /** 从本地归档文件安装 rootfs（离线/内网分发场景；与 URL 安装共用解压与补丁流程）。 */
     fun installFromFile(
@@ -91,8 +92,9 @@ class RootfsInstaller(
     fun update(
         root: String,
         url: String,
+        expectedSha256: String? = null,
         onProgress: (RootfsInstallProgress) -> Unit = {},
-    ) = executeUrlRootfsOperation(root, url, overlayOnly = true, onProgress = onProgress)
+    ) = executeUrlRootfsOperation(root, url, overlayOnly = true, expectedSha256, onProgress)
 
     /** 从本地归档文件无损覆盖更新 rootfs。 */
     fun updateFromFile(
@@ -105,17 +107,52 @@ class RootfsInstaller(
         root: String,
         url: String,
         overlayOnly: Boolean,
+        expectedSha256: String?,
         onProgress: (RootfsInstallProgress) -> Unit,
     ) {
         require(url.isNotBlank()) { "Rootfs download url is required" }
+        requireHttpRootfsUrl(url)
+        require(expectedSha256.isNullOrBlank() || isSha256Hex(expectedSha256)) {
+            "Expected rootfs SHA-256 must be 64 hex characters"
+        }
         manager.ensureWorkspace(root)
         val format = ArchiveFormat.fromUrl(url)
         val archive = File(manager.tempDir(root), "rootfs.${format.extension}")
         try {
             download(url, archive, onProgress)
+            verifyDigest(url, archive, expectedSha256)
             applyArchiveToRootfs(root, archive, format, overlayOnly, onProgress)
         } finally {
             archive.delete()
+        }
+    }
+
+    /**
+     * Verify the downloaded archive before extraction and refuse the
+     * install on a mismatch. The expected digest comes from the pinned
+     * table for built-in images and from the user for custom images;
+     * when both are present both must match. With neither (custom image
+     * without a supplied digest, the dated Debian snapshot) there is
+     * nothing to verify against, which the approval card and the
+     * install dialog make visible instead of implying a check happened.
+     */
+    private fun verifyDigest(url: String, archive: File, userExpectedSha256: String?) {
+        val expectedDigests = listOfNotNull(
+            expectedRootfsSha256(url),
+            userExpectedSha256?.trim()?.takeIf { it.isNotEmpty() },
+        ).distinct()
+        if (expectedDigests.isEmpty()) return
+        val actual = sha256Hex(archive)
+        val mismatch = expectedDigests.firstOrNull { !actual.equals(it, ignoreCase = true) }
+        if (mismatch != null) {
+            AppLogger.e(
+                TAG,
+                "rootfs checksum mismatch: expected=$mismatch actual=$actual",
+            )
+            throw IllegalStateException(
+                "Rootfs image checksum mismatch (expected $mismatch, got $actual); " +
+                    "refusing to install. Retry the download or pick another image.",
+            )
         }
     }
 
@@ -142,7 +179,7 @@ class RootfsInstaller(
         val linuxDir = manager.linuxDir(root)
         val shouldOverlay = overlayOnly && linuxDir.isDirectory && manager.hasRootfs(root)
         try {
-            stagingDir.deleteRecursively()
+            deleteRecursivelyNoFollow(stagingDir)
             stagingDir.mkdirs()
             val extractResult = try {
                 extractTar(archive, stagingDir, format, onProgress)
@@ -179,7 +216,7 @@ class RootfsInstaller(
             ensureTerminalShellIsReady(root)
             onProgress(RootfsInstallProgress(stage = RootfsInstallStage.INSTALLED))
         } finally {
-            stagingDir.deleteRecursively()
+            deleteRecursivelyNoFollow(stagingDir)
         }
     }
 
@@ -199,22 +236,28 @@ class RootfsInstaller(
      * up, and say so instead of failing silently.
      */
     private fun removeOldRootfs(linuxDir: File) {
-        if (!linuxDir.exists()) return
-        if (linuxDir.deleteRecursively()) return
+        // 断链也算存在：exists() 跟随链接会漏掉它，随后 move 落位时才撞上
+        if (!Files.exists(linuxDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        if (deleteRecursivelyNoFollow(linuxDir)) return
         makeWritableRecursively(linuxDir)
-        if (linuxDir.deleteRecursively()) return
+        if (deleteRecursivelyNoFollow(linuxDir)) return
         throw IllegalStateException(
             "Failed to remove old rootfs at ${linuxDir.absolutePath}: " +
                 "the directory could not be deleted, so the new rootfs cannot be installed over it",
         )
     }
 
-    /** Makes every entry under [root] writable so a retry delete can remove it. */
+    /**
+     * Makes every entry under [root] writable so a retry delete can remove it.
+     * Symlinks are skipped entirely: chmod follows links, so touching a link
+     * (or descending into a linked directory) would change permissions on
+     * content outside the tree being removed.
+     */
     private fun makeWritableRecursively(root: File) {
-        runCatching {
-            root.walkTopDown().forEach { file ->
-                runCatching { file.setWritable(true) }
-            }
+        if (Files.isSymbolicLink(root.toPath())) return
+        runCatching { root.setWritable(true) }
+        if (root.isDirectory) {
+            root.listFiles().orEmpty().forEach { makeWritableRecursively(it) }
         }
     }
 
@@ -256,7 +299,7 @@ class RootfsInstaller(
         }
         if (dest.isDirectory) {
             makeWritableRecursively(dest)
-            dest.deleteRecursively()
+            deleteRecursivelyNoFollow(dest)
         } else {
             dest.setWritable(true)
             Files.deleteIfExists(destPath)
@@ -378,6 +421,10 @@ class RootfsInstaller(
                 return
             } catch (error: InterruptedException) {
                 throw error
+            } catch (error: me.rerere.common.http.CleartextDeniedException) {
+                // A refused cleartext approval is a decision, not a
+                // transient failure: retrying would just prompt again.
+                throw error
             } catch (error: IOException) {
                 lastError = error
                 downloaded = if (target.exists()) target.length() else 0L
@@ -417,69 +464,103 @@ class RootfsInstaller(
         val totalBytes: Long?,
     )
 
+    /** Opens a connection after the cleartext gate approves this hop. */
+    private fun openGatedConnection(current: URL, resumeFrom: Long): HttpURLConnection {
+        me.rerere.common.http.CleartextGate.requireAllowed(current.protocol, current.host)
+        val connection = current.openConnection() as HttpURLConnection
+        connection.connectTimeout = CONNECT_TIMEOUT_MS
+        connection.readTimeout = READ_TIMEOUT_MS
+        connection.instanceFollowRedirects = false
+        if (resumeFrom > 0) {
+            connection.setRequestProperty("Range", "bytes=$resumeFrom-")
+        }
+        return connection
+    }
+
+    /** Resolves a redirect hop; the next loop iteration gates the new host. */
+    private fun redirectTarget(
+        connection: HttpURLConnection,
+        current: URL,
+        code: Int,
+        redirectHops: Int,
+    ): URL {
+        val location = connection.getHeaderField("Location")
+        if (location.isNullOrBlank() || redirectHops >= MAX_REDIRECT_HOPS) {
+            throw IOException("Rootfs download failed: HTTP $code redirect")
+        }
+        return URL(current, location)
+    }
+
     private fun downloadOnce(
         url: String,
         target: File,
         resumeFrom: Long,
         onProgress: (RootfsInstallProgress) -> Unit,
     ): DownloadResult {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
-        connection.instanceFollowRedirects = true
-        if (resumeFrom > 0) {
-            connection.setRequestProperty("Range", "bytes=$resumeFrom-")
-        }
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                if (code in 400..499 && code != 408 && code != 429) {
-                    throw IllegalStateException("Rootfs download failed: HTTP $code")
+        // Redirects are followed manually so every hop passes the
+        // cleartext gate: a redirect to a different http host, or an
+        // https-to-http downgrade, needs its own approval instead of
+        // being followed silently by the platform.
+        var current = URL(url)
+        var redirectHops = 0
+        while (true) {
+            val connection = openGatedConnection(current, resumeFrom)
+            try {
+                val code = connection.responseCode
+                if (code in REDIRECT_CODES) {
+                    current = redirectTarget(connection, current, code, redirectHops)
+                    redirectHops++
+                    continue
                 }
-                throw IOException("Rootfs download failed: HTTP $code")
-            }
-            // 206 表示服务端接受了 Range 续传，继续往半截文件后追加；
-            // 200 表示服务端忽略了 Range，从头重下（截断已有半截文件）。
-            val resumed = code == HttpURLConnection.HTTP_PARTIAL
-            val startOffset = if (resumed) resumeFrom else 0L
-            val remaining = connection.contentLengthLong.takeIf { it > 0 }
-            val totalBytes = remaining?.let { startOffset + it }
-            var bytesRead = startOffset
-            var lastReportBytes = startOffset
-            connection.inputStream.use { input ->
-                java.io.FileOutputStream(target, resumed).use { output ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    while (true) {
-                        checkInterrupted()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        bytesRead += read
-                        if (bytesRead - lastReportBytes >= PROGRESS_STEP_BYTES || bytesRead == totalBytes) {
-                            lastReportBytes = bytesRead
+                if (code !in 200..299) {
+                    if (code in 400..499 && code != 408 && code != 429) {
+                        throw IllegalStateException("Rootfs download failed: HTTP $code")
+                    }
+                    throw IOException("Rootfs download failed: HTTP $code")
+                }
+                // 206 表示服务端接受了 Range 续传，继续往半截文件后追加；
+                // 200 表示服务端忽略了 Range，从头重下（截断已有半截文件）。
+                val resumed = code == HttpURLConnection.HTTP_PARTIAL
+                val startOffset = if (resumed) resumeFrom else 0L
+                val remaining = connection.contentLengthLong.takeIf { it > 0 }
+                val totalBytes = remaining?.let { startOffset + it }
+                var bytesRead = startOffset
+                var lastReportBytes = startOffset
+                connection.inputStream.use { input ->
+                    java.io.FileOutputStream(target, resumed).use { output ->
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        while (true) {
+                            checkInterrupted()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            bytesRead += read
+                            if (bytesRead - lastReportBytes >= PROGRESS_STEP_BYTES || bytesRead == totalBytes) {
+                                lastReportBytes = bytesRead
+                                onProgress(
+                                    RootfsInstallProgress(
+                                        stage = RootfsInstallStage.DOWNLOADING,
+                                        bytesRead = bytesRead,
+                                        totalBytes = totalBytes,
+                                    ),
+                                )
+                            }
+                        }
+                        if (bytesRead == 0L) {
                             onProgress(
                                 RootfsInstallProgress(
                                     stage = RootfsInstallStage.DOWNLOADING,
-                                    bytesRead = bytesRead,
+                                    bytesRead = 0,
                                     totalBytes = totalBytes,
                                 ),
                             )
                         }
                     }
-                    if (bytesRead == 0L) {
-                        onProgress(
-                            RootfsInstallProgress(
-                                stage = RootfsInstallStage.DOWNLOADING,
-                                bytesRead = 0,
-                                totalBytes = totalBytes,
-                            ),
-                        )
-                    }
                 }
+                return DownloadResult(bytesRead = bytesRead, totalBytes = totalBytes)
+            } finally {
+                connection.disconnect()
             }
-            return DownloadResult(bytesRead = bytesRead, totalBytes = totalBytes)
-        } finally {
-            connection.disconnect()
         }
     }
 
@@ -920,6 +1001,9 @@ class RootfsInstaller(
 
     companion object {
         private const val TAG = "RootfsInstaller"
+
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private const val MAX_REDIRECT_HOPS = 5
         private const val TAR_BLOCK_SIZE = 512
         private const val BUFFER_SIZE = 64 * 1024
         private const val PROGRESS_STEP_BYTES = 512 * 1024

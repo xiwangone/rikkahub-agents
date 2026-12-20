@@ -24,6 +24,10 @@ import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.utils.exportImage
 import me.rerere.rikkahub.utils.exportImageFile
 import me.rerere.rikkahub.utils.getActivity
+import me.rerere.workspace.deleteRecursivelyNoFollow
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import kotlin.io.encoding.Base64
@@ -470,7 +474,7 @@ data class ChatFilesCopyResult(
                 // The URL comes from a model/provider reply: route it through the egress
                 // guard so it cannot reach LAN/loopback services, cap the download, and
                 // decode sampled so a huge image cannot OOM the save path.
-                val client = OkHttpClient().withEgressGuard()
+                val client = OkHttpClient.Builder().addCleartextGate().build().withEgressGuard()
                 val request = Request.Builder().url(image).build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
@@ -567,7 +571,8 @@ data class ChatFilesCopyResult(
 
         var allDeletedFromDisk = true
         entries.orEmpty().forEach { entry ->
-            if (!runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
+            // 不跟随软链删除：条目树里的目录链接只删链接本身，不连带删目标内容
+            if (!runCatching { deleteRecursivelyNoFollow(entry) }.getOrDefault(false)) {
                 allDeletedFromDisk = false
             }
         }
@@ -594,9 +599,9 @@ data class ChatFilesCopyResult(
             .filter { it.createdAt < cutoffMillis }
             .forEach { entity ->
                 val file = getFile(entity)
-                val deletedFromDisk = !file.exists() || runCatching {
-                    file.deleteRecursively()
-                }.getOrDefault(false)
+                // 断链也算在盘上：exists() 跟随链接会把断链误判已删、只删数据库行留孤儿链接
+                val deletedFromDisk = !Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                    runCatching { deleteRecursivelyNoFollow(file) }.getOrDefault(false)
 
                 if (deletedFromDisk) {
                     if (repository.deleteById(entity.id) == 0) {
