@@ -772,6 +772,7 @@ private fun AssistantLocalToolContent(
                 },
             )
             toolSwitchItem(R.string.assistant_page_local_tools_sub_agents_title, R.string.assistant_page_local_tools_sub_agents_desc, assistant.localTools.contains(LocalToolOption.SubAgents), option = LocalToolOption.SubAgents) { toggleLocalTool(LocalToolOption.SubAgents, it) }
+            toolSwitchItem(R.string.assistant_page_local_tools_acp_subagent_title, R.string.assistant_page_local_tools_acp_subagent_desc, assistant.localTools.contains(LocalToolOption.AcpSubagent), option = LocalToolOption.AcpSubagent, usePermissionedSwitch = false) { toggleLocalTool(LocalToolOption.AcpSubagent, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_skill_import_title, R.string.assistant_page_local_tools_skill_import_desc, assistant.localTools.contains(LocalToolOption.SkillImport), option = LocalToolOption.SkillImport) { toggleLocalTool(LocalToolOption.SkillImport, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_js_skills_title, R.string.assistant_page_local_tools_js_skills_desc, assistant.localTools.contains(LocalToolOption.JsSkills), option = LocalToolOption.JsSkills) { toggleLocalTool(LocalToolOption.JsSkills, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_mcp_control_title, R.string.assistant_page_local_tools_mcp_control_desc, assistant.localTools.contains(LocalToolOption.McpControl), option = LocalToolOption.McpControl) { toggleLocalTool(LocalToolOption.McpControl, it) }

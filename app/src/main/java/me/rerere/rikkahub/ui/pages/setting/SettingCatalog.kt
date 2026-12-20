@@ -287,6 +287,14 @@ object SettingCatalog {
             screen = Screen.SettingSubAgents,
         ),
         SettingEntry(
+            id = "acp_subagent",
+            group = SettingGroup.AUTOMATION,
+            icon = HugeIcons.Robot01,
+            titleRes = R.string.setting_page_acp_subagent,
+            descRes = R.string.setting_page_acp_subagent_desc,
+            screen = Screen.SettingAcpSubagent,
+        ),
+        SettingEntry(
             id = "doctor",
             group = SettingGroup.AUTOMATION,
             icon = HugeIcons.Wrench01,

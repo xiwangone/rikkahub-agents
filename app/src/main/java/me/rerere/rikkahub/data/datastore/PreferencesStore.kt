@@ -384,6 +384,13 @@ class SettingsStore(
         // SSH 主机列表排序
         val SSH_HOST_SORT = stringPreferencesKey("ssh_host_sort")
 
+        // ACP 子代理（开关默认关；主机名引用已保存 SSH 主机）
+        val ACP_SUBAGENT_ENABLED = booleanPreferencesKey("acp_subagent_enabled")
+        val ACP_SUBAGENT_HOST_NAME = stringPreferencesKey("acp_subagent_host_name")
+        val ACP_SUBAGENT_COMMAND = stringPreferencesKey("acp_subagent_command")
+        val ACP_SUBAGENT_CWD = stringPreferencesKey("acp_subagent_cwd")
+        val ACP_SUBAGENT_MODEL = stringPreferencesKey("acp_subagent_model")
+
         // 终端快捷命令：全局默认套（JSON：List<TerminalQuickCommand>?，null = 未改过用预设）
         val TERMINAL_QUICK_COMMANDS_DEFAULT = stringPreferencesKey("terminal_quick_commands_default")
 
@@ -622,6 +629,11 @@ class SettingsStore(
                     defaultSshPlatform = SshPlatform.fromPreference(prefs[DEFAULT_SSH_PLATFORM]),
                     sshHostProbe = SshHostProbeMode.fromPreference(prefs[SSH_HOST_PROBE]),
                     sshHostSort = SshHostSort.fromPreference(prefs[SSH_HOST_SORT]),
+                    acpSubagentEnabled = prefs[ACP_SUBAGENT_ENABLED] ?: false,
+                    acpSubagentHostName = prefs[ACP_SUBAGENT_HOST_NAME] ?: "",
+                    acpSubagentCommand = prefs[ACP_SUBAGENT_COMMAND] ?: "agy acp",
+                    acpSubagentCwd = prefs[ACP_SUBAGENT_CWD] ?: "",
+                    acpSubagentModel = prefs[ACP_SUBAGENT_MODEL] ?: "",
                     terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),
                     terminalQuickCommandsByWorkspace = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(prefs[TERMINAL_QUICK_COMMANDS_BY_WORKSPACE], emptyMap()),
                     terminalCustomKeys = decodePrefOrDefault<List<TerminalCustomKey>>(prefs[TERMINAL_CUSTOM_KEYS], emptyList()),

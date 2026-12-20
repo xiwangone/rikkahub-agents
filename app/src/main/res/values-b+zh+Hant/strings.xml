@@ -5235,7 +5235,7 @@
   <string name="setting_acp_subagent_title">ACP 子代理</string>
   <string name="setting_acp_subagent_switch">啟用</string>
   <string name="setting_acp_subagent_switch_desc">注入 acp_subagent 工具</string>
-  <string name="setting_acp_subagent_switch_ready">已設定完整，勾選了該工具的助手即可使用。</string>
+  <string name="setting_acp_subagent_switch_ready">已設定完整，在下方勾選助手（或到「助手權限」頁）後即會注入該工具。</string>
   <string name="setting_acp_subagent_not_configured">先在下方選擇已儲存 SSH 主機並填寫代理命令，才能開啟。</string>
   <string name="setting_acp_subagent_connection">連線</string>
   <string name="setting_acp_subagent_host">已儲存 SSH 主機</string>
@@ -5251,6 +5251,9 @@
   <string name="setting_acp_subagent_cwd_desc">子代理在遠端的起始目錄，留空用遠端登入目錄。</string>
   <string name="setting_acp_subagent_model">預設模型</string>
   <string name="setting_acp_subagent_model_desc">代理提供的模型 id，留空用代理預設模型。</string>
+  <string name="setting_acp_subagent_assistants">助手權限</string>
+  <string name="setting_acp_subagent_assistants_all">全選助手</string>
+  <string name="setting_acp_subagent_assistants_desc">選擇允許使用該工具的助手（等同於「助手權限」頁裡面的同名開關）。</string>
   <string name="setting_acp_subagent_setup_hint">設定方法：先在遠端主機裝好代理程式並在那台機器上登入一次（SSH 互動執行一次），再填寫上面的命令，例如 agy acp。程式不在遠端 PATH 裡時填全路徑，例如 /root/.local/bin/agy acp。每次委派任務執行前仍需你審批。</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
 </resources>

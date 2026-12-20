@@ -14,6 +14,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_COMMAND
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_CWD
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_ENABLED
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_HOST_NAME
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_MODEL
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACTIVE_S3_CONFIG_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACTIVE_WEBDAV_CONFIG_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AI_LOG_LEVEL
@@ -523,6 +528,11 @@ internal suspend fun persistSettingsTo(
         preferences[DEFAULT_SSH_PLATFORM] = settings.defaultSshPlatform.preferenceName
         preferences[SSH_HOST_PROBE] = settings.sshHostProbe.preferenceName
         preferences[SSH_HOST_SORT] = settings.sshHostSort.preferenceName
+        preferences[ACP_SUBAGENT_ENABLED] = settings.acpSubagentEnabled
+        preferences[ACP_SUBAGENT_HOST_NAME] = settings.acpSubagentHostName
+        preferences[ACP_SUBAGENT_COMMAND] = settings.acpSubagentCommand
+        preferences[ACP_SUBAGENT_CWD] = settings.acpSubagentCwd
+        preferences[ACP_SUBAGENT_MODEL] = settings.acpSubagentModel
         // null（"从未改过"）会被 encode 成字面量 `null` 落盘，重新解码仍是 null，语义不变；
         // 所以"恢复默认"不需要删键，也不该改成删键——Settings 里 null 与空表含义不同：
         // null = 回落到系统预设，空表 = 用户主动清空。

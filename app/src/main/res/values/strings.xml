@@ -5233,7 +5233,7 @@
   <string name="setting_acp_subagent_title">ACP sub-agent</string>
   <string name="setting_acp_subagent_switch">Enable</string>
   <string name="setting_acp_subagent_switch_desc">Inject the acp_subagent tool</string>
-  <string name="setting_acp_subagent_switch_ready">Configured. The tool is available to assistants that select it.</string>
+  <string name="setting_acp_subagent_switch_ready">Configured. Tick assistants below (or in Assistant permissions) to inject the tool.</string>
   <string name="setting_acp_subagent_not_configured">Choose a saved SSH host and set the agent command below before enabling.</string>
   <string name="setting_acp_subagent_connection">Connection</string>
   <string name="setting_acp_subagent_host">Saved SSH host</string>
@@ -5249,6 +5249,9 @@
   <string name="setting_acp_subagent_cwd_desc">Remote directory the sub-agent starts in. Empty uses the remote login directory.</string>
   <string name="setting_acp_subagent_model">Default model</string>
   <string name="setting_acp_subagent_model_desc">Model id offered by the agent. Empty uses the agent default.</string>
+  <string name="setting_acp_subagent_assistants">Assistants</string>
+  <string name="setting_acp_subagent_assistants_all">All assistants</string>
+  <string name="setting_acp_subagent_assistants_desc">Pick the assistants allowed to use this tool (same as the ACP sub-agent switch under Assistant permissions).</string>
   <string name="setting_acp_subagent_setup_hint">Setup: install the agent program on the remote host first and sign in there once (run it interactively over SSH), then fill in the command above, for example agy acp. If the program is not on the remote PATH, use its full path, for example /root/.local/bin/agy acp. Each delegated task still needs your approval before it runs.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
 </resources>

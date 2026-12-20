@@ -372,6 +372,11 @@ object ToolApprovalDefaults {
         "vault_ssh_exec",
         "vault_http_exec",
         "vault_totp_code",
+        // acp_subagent hands a whole task to an agent process on a saved SSH
+        // host; the inner agent then acts with that host's privileges. The
+        // outer approval (destination host + task) is the control point, so
+        // it must be per-call with no standing grant.
+        "acp_subagent",
         // Plaintext exports require per-call approval and are excluded from all grant scopes below.
         // vault_export_file writes the same recoverable plaintext (a credential file instead
         // of env lines), so it carries the identical per-call contract.

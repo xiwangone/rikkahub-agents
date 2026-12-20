@@ -105,6 +105,7 @@ object LocalToolCatalog {
                     LocalToolOption.ExternalAutomation,
                     LocalToolOption.Workflows,
                     LocalToolOption.SubAgents,
+                    LocalToolOption.AcpSubagent,
                     LocalToolOption.Reliability,
                     LocalToolOption.CostGuards,
                     LocalToolOption.SkillImport,
@@ -279,6 +280,7 @@ object LocalToolCatalog {
             LocalToolOption.ModelTesting -> R.string.mcp_tool_model_testing
             LocalToolOption.ProviderIcon -> R.string.mcp_tool_provider_icon
             LocalToolOption.AppIcon -> R.string.mcp_tool_app_icon
+            LocalToolOption.AcpSubagent -> R.string.mcp_tool_acp_subagent
         }
 
     /** 非空分组，供界面按类别渲染 */

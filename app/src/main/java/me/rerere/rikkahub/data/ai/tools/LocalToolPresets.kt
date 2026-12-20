@@ -74,6 +74,7 @@ object LocalToolPresets {
             LocalToolOption.ModelTesting,
             LocalToolOption.ProviderIcon,
             LocalToolOption.AppIcon,
+            LocalToolOption.AcpSubagent,
         )
 
     /** 常用开发套件：不含敏感通信/硬件控制，覆盖代码、终端、网络、文件、调试。 */
@@ -162,6 +163,7 @@ object LocalToolPresets {
             LocalToolOption.ModelTesting to "model_testing",
             LocalToolOption.ProviderIcon to "provider_icon",
             LocalToolOption.AppIcon to "app_icon",
+            LocalToolOption.AcpSubagent to "acp_subagent",
         )
 
     private val ID_TO_OPTION: Map<String, LocalToolOption> =

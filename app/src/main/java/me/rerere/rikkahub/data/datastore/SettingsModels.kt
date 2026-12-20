@@ -241,6 +241,19 @@ data class Settings(
     val sshHostProbe: SshHostProbeMode = SshHostProbeMode.MANUAL_ONLY,
     /** SSH 主机列表排序（默认最近连接在先） */
     val sshHostSort: SshHostSort = SshHostSort.RECENT,
+    /**
+     * ACP 子代理总开关（默认关）：开且配置完整时才注入 acp_subagent 工具。
+     * 连接复用已保存 SSH 主机（[acpSubagentHostName] 是主机名），不另存连接配置。
+     */
+    val acpSubagentEnabled: Boolean = false,
+    /** ACP 子代理默认已保存 SSH 主机名（空 = 未选连接，不可开启）。 */
+    val acpSubagentHostName: String = "",
+    /** ACP 子代理远端启动命令（空 = 未配置，不可开启）。 */
+    val acpSubagentCommand: String = "agy acp",
+    /** ACP 子代理默认远端工作目录（空 = 远端登录目录）。 */
+    val acpSubagentCwd: String = "",
+    /** ACP 子代理默认模型 id（空 = 远端代理默认模型）。 */
+    val acpSubagentModel: String = "",
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     /** 备份包整包口令加密总开关（WebDAV/S3/本地全通道生效；默认关=明文兼容旧包）。 */
     val backupEncryptionEnabled: Boolean = false,

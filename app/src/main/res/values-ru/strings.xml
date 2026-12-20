@@ -5240,7 +5240,7 @@
   <string name="setting_acp_subagent_title">ACP-субагент</string>
   <string name="setting_acp_subagent_switch">Включить</string>
   <string name="setting_acp_subagent_switch_desc">Подключать инструмент acp_subagent</string>
-  <string name="setting_acp_subagent_switch_ready">Настроено. Инструмент доступен ассистентам, которые его выбрали.</string>
+  <string name="setting_acp_subagent_switch_ready">Настроено. Выберите ассистентов ниже (или в «Права ассистентов») — тогда инструмент будет добавлен.</string>
   <string name="setting_acp_subagent_not_configured">Перед включением выберите сохранённый SSH-хост и задайте команду агента ниже.</string>
   <string name="setting_acp_subagent_connection">Подключение</string>
   <string name="setting_acp_subagent_host">Сохранённый SSH-хост</string>
@@ -5256,6 +5256,9 @@
   <string name="setting_acp_subagent_cwd_desc">Удалённый каталог, в котором стартует субагент. Пусто — каталог входа на удалённом хосте.</string>
   <string name="setting_acp_subagent_model">Модель по умолчанию</string>
   <string name="setting_acp_subagent_model_desc">Id модели, предлагаемой агентом. Пусто — модель агента по умолчанию.</string>
+  <string name="setting_acp_subagent_assistants">Права ассистентов</string>
+  <string name="setting_acp_subagent_assistants_all">Все ассистенты</string>
+  <string name="setting_acp_subagent_assistants_desc">Выберите ассистентов, которым разрешён этот инструмент (то же, что одноимённый переключатель в разделе «Права ассистентов»).</string>
   <string name="setting_acp_subagent_setup_hint">Настройка: сначала установите программу агента на удалённом хосте и один раз войдите там (запустите её интерактивно по SSH), затем укажите команду выше, например agy acp. Если программы нет в удалённом PATH, укажите полный путь, например /root/.local/bin/agy acp. Каждая делегированная задача по-прежнему требует вашего подтверждения перед запуском.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
 </resources>

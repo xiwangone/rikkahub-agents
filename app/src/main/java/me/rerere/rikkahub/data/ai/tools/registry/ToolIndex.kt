@@ -53,7 +53,8 @@ object ToolIndex {
     )
 
     val entries: List<Entry> = listOf(
-Entry("app_backup", "LocalTools.kt#appBackupTool", "LocalToolOption.AppBackup", "FILES", null, InvocationKind.STANDARD),
+Entry("acp_subagent", "local/AcpSubagentTool.kt#acpSubagentTool", "LocalToolOption.AcpSubagent", "AUTOMATION", null, InvocationKind.STANDARD),
+        Entry("app_backup", "LocalTools.kt#appBackupTool", "LocalToolOption.AppBackup", "FILES", null, InvocationKind.STANDARD),
         Entry("app_disable", "local/ShizukuAppOpsTools.kt#appDisableTool", "LocalToolOption.Shizuku", "REMOTE", null, InvocationKind.STANDARD),
         Entry("app_enable", "local/ShizukuAppOpsTools.kt#appEnableTool", "LocalToolOption.Shizuku", "REMOTE", null, InvocationKind.STANDARD),
         Entry("app_force_stop", "local/ShizukuAppOpsTools.kt#appForceStopTool", "LocalToolOption.Shizuku", "REMOTE", null, InvocationKind.STANDARD),

@@ -74,6 +74,8 @@ import me.rerere.rikkahub.data.ai.tools.local.saveSshHostTool
 import me.rerere.rikkahub.data.ai.tools.local.sshPresetsTool
 import me.rerere.rikkahub.data.ai.tools.local.sshJobPollTool
 import me.rerere.rikkahub.data.ai.tools.local.sshDownloadTool
+import me.rerere.rikkahub.data.ai.tools.local.acpConfigComplete
+import me.rerere.rikkahub.data.ai.tools.local.acpSubagentTool
 import me.rerere.rikkahub.data.ai.tools.local.sshExecSavedTool
 import me.rerere.rikkahub.data.ai.tools.local.vaultDeployKeyTool
 import me.rerere.rikkahub.data.ai.tools.local.sshExecTool
@@ -494,6 +496,17 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.subagent.subagentListTool(subAgentRegistry))
         tools.add(me.rerere.rikkahub.subagent.subagentGetTool(subAgentRegistry))
         tools.add(me.rerere.rikkahub.subagent.subagentCancelTool(subAgentRegistry))
+    },
+    ToolEntry(LocalToolOption.AcpSubagent) { tools, _ ->
+        // Double gate: the assistant option selects the tool family, and the
+        // settings switch (default off, requires a chosen saved host and a
+        // command) decides whether it is injected at all.
+        val settings = settingsStore.settingsFlow.value
+        if (settings.acpSubagentEnabled &&
+            acpConfigComplete(settings.acpSubagentHostName, settings.acpSubagentCommand)
+        ) {
+            tools.add(acpSubagentTool(context, sshHostRepository, vaultRepository, settingsStore))
+        }
     },
     ToolEntry(LocalToolOption.CostGuards) { tools, invocationContext ->
         tools.add(me.rerere.rikkahub.costguards.checkTokenUsageTool(settingsStore, conversationRepo, invocationContext))

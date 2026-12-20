@@ -135,6 +135,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingsSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingTTSPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
+import me.rerere.rikkahub.ui.pages.setting.SettingAcpSubagentPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSubAgentsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingTelegramPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebServerPage
@@ -683,6 +684,10 @@ class RouteActivity : ComponentActivity() {
                                 SettingSubAgentsPage()
                             }
 
+                            entry<Screen.SettingAcpSubagent> {
+                                SettingAcpSubagentPage()
+                            }
+
                             entry<Screen.SettingFiles> {
                                 SettingFilesPage()
                             }
@@ -1026,6 +1031,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingSubAgents : Screen
+
+    @Serializable
+    data object SettingAcpSubagent : Screen
 
 
     @Serializable

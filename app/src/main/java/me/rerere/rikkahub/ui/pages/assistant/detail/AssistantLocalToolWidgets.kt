@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Activity01
 import me.rerere.hugeicons.stroke.AiBrain01
+import me.rerere.hugeicons.stroke.Robot01
 import me.rerere.hugeicons.stroke.Archive02
 import me.rerere.hugeicons.stroke.Bash
 import me.rerere.hugeicons.stroke.Bug01
@@ -599,6 +600,7 @@ internal fun iconForLocalToolOption(option: LocalToolOption): ImageVector =
         LocalToolOption.CronJobs -> HugeIcons.Clock02
         LocalToolOption.Workflows -> HugeIcons.WorkflowCircle01
         LocalToolOption.SubAgents -> HugeIcons.AiBrain01
+        LocalToolOption.AcpSubagent -> HugeIcons.Robot01
         LocalToolOption.SkillImport -> HugeIcons.Sparkles
         LocalToolOption.JsSkills -> HugeIcons.Code
         LocalToolOption.McpControl -> HugeIcons.Link01
@@ -659,6 +661,7 @@ internal fun colorForLocalToolOption(option: LocalToolOption): ToolIconColor =
         LocalToolOption.Shizuku,
         LocalToolOption.Workflows,
         LocalToolOption.SubAgents,
+        LocalToolOption.AcpSubagent,
         LocalToolOption.SkillImport,
         LocalToolOption.JsSkills,
         LocalToolOption.McpControl,

@@ -5243,7 +5243,7 @@
   <string name="setting_acp_subagent_title">وكيل ACP الفرعي</string>
   <string name="setting_acp_subagent_switch">تفعيل</string>
   <string name="setting_acp_subagent_switch_desc">حقن أداة acp_subagent</string>
-  <string name="setting_acp_subagent_switch_ready">تم الإعداد. الأداة متاحة للمساعدين الذين يختارونها.</string>
+  <string name="setting_acp_subagent_switch_ready">تم الإعداد. اختر المساعدين أدناه (أو في صلاحيات المساعدين) ليتم حقن الأداة.</string>
   <string name="setting_acp_subagent_not_configured">اختر مضيف SSH محفوظا وعيّن أمر الوكيل أدناه قبل التفعيل.</string>
   <string name="setting_acp_subagent_connection">الاتصال</string>
   <string name="setting_acp_subagent_host">مضيف SSH المحفوظ</string>
@@ -5259,6 +5259,9 @@
   <string name="setting_acp_subagent_cwd_desc">الدليل البعيد الذي يبدأ فيه الوكيل الفرعي. فارغ يعني دليل تسجيل الدخول البعيد.</string>
   <string name="setting_acp_subagent_model">النموذج الافتراضي</string>
   <string name="setting_acp_subagent_model_desc">معرف النموذج الذي يقدمه الوكيل. فارغ يعني افتراضي الوكيل.</string>
+  <string name="setting_acp_subagent_assistants">صلاحيات المساعدين</string>
+  <string name="setting_acp_subagent_assistants_all">جميع المساعدين</string>
+  <string name="setting_acp_subagent_assistants_desc">اختر المساعدين المسموح لهم باستخدام هذه الأداة (مثل مفتاح ACP الفرعي في صفحة صلاحيات المساعدين).</string>
   <string name="setting_acp_subagent_setup_hint">الإعداد: ثبّت برنامج الوكيل على المضيف البعيد أولا وسجّل الدخول هناك مرة واحدة (شغّله تفاعليا عبر SSH)، ثم املأ الأمر أعلاه، مثلا agy acp. إذا لم يكن البرنامج في PATH البعيد فاستخدم مساره الكامل، مثلا /root/.local/bin/agy acp. كل مهمة مفوضة ما تزال تحتاج إلى موافقتك قبل التشغيل.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
 </resources>
