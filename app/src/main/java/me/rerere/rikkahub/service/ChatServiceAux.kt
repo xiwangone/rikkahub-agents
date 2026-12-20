@@ -41,15 +41,25 @@ suspend fun ChatService.generateTitle(
             }
         if (!shouldGenerate) return
 
-        val fallback = titleFallbackFrom(conversation.currentMessages)
+        // 调用方可能传列表里的轻量会话（无节点）：按空内容生成只会得到泛泛的
+        // 标题并覆盖原标题。优先用活跃 session 的内存态（生成中领先落库），
+        // 其次用传入对象，最后从库里取完整会话；三处都无消息则不生成。
+        val source = sessions[conversationId]?.state?.value?.takeIf { it.messageNodes.isNotEmpty() }
+            ?: conversation.takeIf { it.messageNodes.isNotEmpty() }
+            ?: conversationRepo.getConversationById(conversationId)?.takeIf { it.messageNodes.isNotEmpty() }
+            ?: return
+
+        val fallback = titleFallbackFrom(source.currentMessages)
 
         suspend fun applyTitle(title: String?) {
             if (title.isNullOrBlank()) return
-            // 生成完，conversation可能不是最新了，因此需要重新获取
-            conversationRepo.getConversationById(conversation.id)?.let {
-                if (shouldWriteTitle(force, it.title)) {
-                    saveConversation(conversationId, it.copy(title = title))
-                }
+            // 生成完标题可能已被改过，因此落题前重新确认当前标题；
+            // 落题走元数据更新，不拿库副本整对象保存覆盖内存态。
+            val currentTitle = sessions[conversationId]?.state?.value?.title
+                ?: conversationRepo.getConversationById(conversationId)?.title
+                ?: return
+            if (shouldWriteTitle(force, currentTitle)) {
+                renameConversation(conversationId, title)
             }
         }
 
@@ -76,7 +86,7 @@ suspend fun ChatService.generateTitle(
                                     settings.titlePrompt.applyPlaceholders(
                                         "locale" to Locale.getDefault().displayName,
                                         "content" to
-                                            conversation.currentMessages
+                                            source.currentMessages
                                                 .takeLast(4)
                                                 .joinToString("\n\n") { it.summaryAsText(maxLength = 500) },
                                     ),

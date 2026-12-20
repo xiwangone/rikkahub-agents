@@ -94,6 +94,16 @@ class ShellApprovalPreparationTest {
         assertTrue("the preset must prepare successfully", directPreparation is ToolApprovalPreparation.Prepared)
         val directPreparedInput = (directPreparation as ToolApprovalPreparation.Prepared).input.jsonObject
         assertEquals(expected, directPreparedInput["command"]?.jsonPrimitive?.content)
+        // The approved input is prepared a second time before execute, when the
+        // preset is already expanded away; the ignored-command marker must
+        // survive that pass so the result can report the dropped command.
+        val secondPreparation = sourceTool.prepareForApproval(directPreparedInput)
+        assertTrue(secondPreparation is ToolApprovalPreparation.Prepared)
+        val secondPreparedInput = (secondPreparation as ToolApprovalPreparation.Prepared).input.jsonObject
+        assertTrue(
+            "ignored-command marker must survive the second prepare",
+            shellIgnoredCommandFromPreparedArgs(secondPreparedInput),
+        )
         var providerCalls = 0
         val provider = TestProvider { _, _, _ ->
             providerCalls++

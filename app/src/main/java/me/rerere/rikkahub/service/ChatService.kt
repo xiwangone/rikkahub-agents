@@ -914,6 +914,37 @@ class ChatService(
     }
 
     /**
+     * 重命名会话：活跃 session 先同步内存态标题，再单列落库。
+     *
+     * 不能拿列表里的轻量会话（messageNodes 为空）整对象 saveConversation：
+     * 保存会先把空快照同步进内存，附件回收会把内存会话的本地文件当成已删除
+     * 而物理删除，随后空快照保护又拒绝落库，标题也改不成。单列更新不触碰
+     * 节点，会话不在内存时同样能落库。
+     */
+    suspend fun renameConversation(conversationId: Uuid, title: String) {
+        applyConversationMetadata(
+            state = sessions[conversationId]?.state,
+            update = { it.copy(title = title) },
+        ) { conversationRepo.updateConversationTitle(conversationId, title) }
+    }
+
+    /** 设置置顶状态：与 [renameConversation] 同理，内存同步 + 单列落库。 */
+    suspend fun setConversationPinned(conversationId: Uuid, isPinned: Boolean) {
+        applyConversationMetadata(
+            state = sessions[conversationId]?.state,
+            update = { it.copy(isPinned = isPinned) },
+        ) { conversationRepo.updateConversationPinned(conversationId, isPinned) }
+    }
+
+    /** 移动会话到另一助手并清空文件夹归属：内存同步 + 单列落库。 */
+    suspend fun moveConversationToAssistant(conversationId: Uuid, assistantId: Uuid) {
+        applyConversationMetadata(
+            state = sessions[conversationId]?.state,
+            update = { it.copy(assistantId = assistantId, folderId = null) },
+        ) { conversationRepo.updateConversationAssistantId(conversationId, assistantId) }
+    }
+
+    /**
      * 文件夹内是否存在正在生成回复的会话。
      * 仅活跃 session 可能在生成；内存态 folderId 为权威（移动会先同步内存态）。
      */
@@ -949,6 +980,21 @@ class ChatService(
  * assistant that still exists wins, otherwise the current assistant (falling
  * back to the first one, mirroring Settings.getCurrentAssistant).
  */
+/**
+ * 元数据更新的统一落点：先把 [update] 应用到活跃 session 的内存态（若有），
+ * 再执行单列落库。内存态只改元数据字段、节点原样保留，因此不会触发附件回收；
+ * 会话不在内存时 [state] 为 null，仅落库。顺序不可颠倒：先落库的话，窗口内
+ * 的整对象保存会用旧内存态把新值覆盖回去。
+ */
+internal suspend fun applyConversationMetadata(
+    state: MutableStateFlow<Conversation>?,
+    update: (Conversation) -> Conversation,
+    persist: suspend () -> Unit,
+) {
+    state?.update(update)
+    persist()
+}
+
 internal fun resolveNewConversationAssistant(
     assistants: List<Assistant>,
     currentAssistantId: Uuid,

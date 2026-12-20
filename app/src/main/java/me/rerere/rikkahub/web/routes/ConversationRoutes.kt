@@ -19,11 +19,14 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.service.ExternalToolApprovals
 import me.rerere.rikkahub.service.deleteMessage
 import me.rerere.rikkahub.service.editMessage
+import me.rerere.rikkahub.service.externalApprovalNeedsAppConfirmation
 import me.rerere.rikkahub.service.forkConversationAtMessage
 import me.rerere.rikkahub.service.generateTitle
 import me.rerere.rikkahub.service.handleToolApproval
+import me.rerere.rikkahub.service.pendingToolName
 import me.rerere.rikkahub.service.selectMessageNode
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
@@ -172,7 +175,7 @@ fun Route.conversationRoutes(
             val conversation = conversationRepo.getConversationById(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            chatService.saveConversation(uuid, conversation.copy(isPinned = !conversation.isPinned))
+            chatService.setConversationPinned(uuid, !conversation.isPinned)
             call.respond(HttpStatusCode.OK, mapOf("status" to "updated"))
         }
 
@@ -199,7 +202,7 @@ fun Route.conversationRoutes(
             val conversation = conversationRepo.getConversationById(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            chatService.saveConversation(uuid, conversation.copy(title = title))
+            chatService.renameConversation(uuid, title)
             call.respond(HttpStatusCode.OK, mapOf("status" to "updated"))
         }
 
@@ -251,7 +254,7 @@ fun Route.conversationRoutes(
             // Same rationale as ChatVM.moveConversationToAssistant — drop ChatScope grants
             // because they were authorised under the previous assistant's behaviour.
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList.clearChat(uuid)
-            chatService.saveConversation(uuid, conversation.copy(assistantId = targetAssistantId))
+            chatService.moveConversationToAssistant(uuid, targetAssistantId)
             call.respond(HttpStatusCode.OK, mapOf("status" to "updated"))
         }
 
@@ -369,21 +372,46 @@ fun Route.conversationRoutes(
             val request = call.receive<ToolApprovalRequest>()
             // Resolve the scope string to the enum. Default "once" preserves backwards
             // compatibility with web clients that don't know about the broader scopes.
+            // 外部发起的批准/作答（含 always/chat 持久授权）入队，须用户在 App 内
+            // 确认后才生效；纯拒绝直接生效。决定必须对应真实待审批调用，工具名
+            // 以服务端记录为准。
             val scope = when (request.scope?.lowercase()) {
                 "always" -> me.rerere.rikkahub.service.ChatService.ApprovalScope.Always
                 "chat" -> me.rerere.rikkahub.service.ChatService.ApprovalScope.ChatScope
                 else -> me.rerere.rikkahub.service.ChatService.ApprovalScope.Once
             }
-            chatService.handleToolApproval(
-                conversationId = uuid,
-                toolCallId = request.toolCallId,
-                approved = request.approved,
-                reason = request.reason,
-                answer = request.answer,
-                scope = scope,
-                toolName = request.toolName,
-            )
-            call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
+            val pendingToolName = chatService.pendingToolName(uuid, request.toolCallId)
+                ?: throw NotFoundException("No pending tool call with this id")
+            if (request.toolName != null && request.toolName != pendingToolName) {
+                throw BadRequestException("toolName does not match the pending tool call")
+            }
+            if (externalApprovalNeedsAppConfirmation(request.approved, request.answer)) {
+                ExternalToolApprovals.queue.submit(
+                    conversationId = uuid,
+                    toolCallId = request.toolCallId,
+                    toolName = pendingToolName,
+                    scope = scope,
+                    reason = request.reason,
+                    answer = request.answer,
+                    source = ExternalToolApprovals.SOURCE_WEB_API,
+                )
+                call.respond(
+                    HttpStatusCode.Accepted,
+                    mapOf("status" to "pending_app_confirmation"),
+                )
+            } else {
+                chatService.handleToolApproval(
+                    conversationId = uuid,
+                    toolCallId = request.toolCallId,
+                    approved = false,
+                    reason = request.reason,
+                    answer = null,
+                    scope = me.rerere.rikkahub.service.ChatService.ApprovalScope.Once,
+                    toolName = pendingToolName,
+                    allowScopeGrant = false,
+                )
+                call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
+            }
         }
 
         // SSE /api/conversations/{id}/stream - Stream conversation updates

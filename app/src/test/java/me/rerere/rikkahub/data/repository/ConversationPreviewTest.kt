@@ -70,6 +70,40 @@ class ConversationPreviewTest {
     }
 
     @Test
+    fun previewClearsWhenLoadedMessagesHoldNoText() {
+        val imageOnly = conversation(
+            listOf(
+                node(
+                    UIMessage(
+                        role = MessageRole.ASSISTANT,
+                        parts = listOf(UIMessagePart.Image(url = "file:///tmp/a.png")),
+                    )
+                )
+            ),
+            preview = "stale summary",
+        )
+        assertEquals("", computeConversationPreview(imageOnly))
+        val systemOnly = conversation(
+            listOf(node(UIMessage.system("system note"))),
+            preview = "stale summary",
+        )
+        assertEquals("", computeConversationPreview(systemOnly))
+    }
+
+    @Test
+    fun summaryKeepsLoneUnderscoreAndAsterisk() {
+        assertEquals("open my_file.txt now", summarizePreviewText("open my_file.txt now"))
+        assertEquals("3 * 4 = 12", summarizePreviewText("3 * 4 = 12"))
+        assertEquals("snake_case_name", summarizePreviewText("snake_case_name"))
+    }
+
+    @Test
+    fun summaryStripsPairedEmphasisOnly() {
+        assertEquals("bold and italic and gone", summarizePreviewText("**bold** and _italic_ and ~~gone~~"))
+        assertEquals("a_b and c", summarizePreviewText("a_b and *c*"))
+    }
+
+    @Test
     fun previewSurvivesEntityRoundTrip() {
         val conv = conversation(listOf(node(UIMessage.user("hello **there**"))))
         val entity = conversationToConversationEntityImpl(conv)
@@ -77,4 +111,20 @@ class ConversationPreviewTest {
         val back = conversationEntityToConversationImpl(entity, emptyList())
         assertEquals("hello there", back.preview)
     }
+    @Test
+    fun loadedNodesDropEmptyAndClampSelectIndex() {
+        val conv = conversation(listOf(node(UIMessage.user("hello"))))
+        val entity = conversationToConversationEntityImpl(conv)
+        val kept = UIMessage.assistant("kept")
+        val back = conversationEntityToConversationImpl(
+            entity,
+            listOf(
+                MessageNode(messages = emptyList(), selectIndex = 0),
+                MessageNode(messages = listOf(kept), selectIndex = 7),
+            ),
+        )
+        assertEquals(listOf(kept.id), back.currentMessages.map { it.id })
+        assertEquals(0, back.messageNodes.single().selectIndex)
+    }
+
 }

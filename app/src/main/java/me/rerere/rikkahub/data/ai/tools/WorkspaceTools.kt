@@ -136,7 +136,7 @@ private fun createReadFileTool(
         if (isRemote) {
             append("Read a file on the assistant's bound remote SSH workspace host. ")
             append("Paths must be absolute on the remote machine; use ${layout.workspaceDir} for the workspace files area ")
-            append("(local Rootfs mounts like /workspace, /upload, /skills, and Android /sdcard do not exist on the remote host — use read_file for local device files). ")
+            append("(local Rootfs mounts like /workspace, /upload, /skills, /tool_outputs, and Android /sdcard do not exist on the remote host — use read_file for local device files). ")
         } else {
             append("Read a file using the assistant's bound workspace Rootfs. Paths must be absolute inside Rootfs. ")
             append("Use ${layout.workspaceDir} for the workspace files area. NOTE: use read_file instead for files ")
@@ -520,7 +520,10 @@ private suspend fun prepareShellApprovalInput(
 ): ToolApprovalPreparation {
     val params = input.jsonObjectOrNull ?: JsonObject(emptyMap())
     if (params.string("preset").isNullOrBlank()) {
-        return ToolApprovalPreparation.Prepared(JsonObject(params - SHELL_APPROVAL_IGNORED_COMMAND_ARG))
+        // 参数原样返回：已批准的预设调用在执行前会再 prepare 一次，此时 preset
+        // 已被展开移除，_approval_ignored_command 标记必须保留，执行结果才能
+        // 告知模型它同时传入的 command 被忽略了。
+        return ToolApprovalPreparation.Prepared(params)
     }
 
     return try {

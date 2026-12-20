@@ -220,10 +220,8 @@ class ChatDrawerVM(
         val trimmed = title.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch {
-            chatService.saveConversation(
-                conversation.id,
-                conversation.copy(title = trimmed),
-            )
+            // 列表对象是轻量会话（无节点），只能走元数据更新，不能整对象保存
+            chatService.renameConversation(conversation.id, trimmed)
         }
     }
 
