@@ -77,6 +77,7 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.fileSizeToString
 import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import java.time.Instant
 import org.koin.compose.koinInject
 import java.io.File
@@ -377,7 +378,7 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
                     if (selectionMode) {
                         Text(stringResource(R.string.setting_files_page_selected_count, selectedIds.size))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (selectedIds.isNotEmpty()) {
@@ -434,7 +435,7 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
                             bottom = innerPadding.calculateBottomPadding() + 16.dp,
                         ),
                     verticalItemSpacing = 8.dp,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     state = gridState,
                     columns = StaggeredGridCells.Fixed(2),
                 ) {
@@ -571,7 +572,7 @@ private fun FolderRow(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
     ) {
         folders.forEach { folder ->
             FilterChip(

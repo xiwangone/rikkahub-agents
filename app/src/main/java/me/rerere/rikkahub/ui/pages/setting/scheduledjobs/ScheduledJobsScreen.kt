@@ -48,6 +48,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.RelativeTimeStrings
 import me.rerere.rikkahub.utils.formatRelativeAgo
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -100,7 +101,7 @@ fun ScheduledJobsScreen(vm: ScheduledJobsViewModel = koinViewModel()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = innerPadding + PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
             ) {
                 itemsIndexed(jobs, key = { _, job -> job.id }) { index, job ->
                     ScheduledJobRow(

@@ -86,6 +86,7 @@ import me.rerere.rikkahub.ui.hooks.rememberColorMode
 import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.heightIn
@@ -156,7 +157,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             if (settings.isNotConfigured()) {
                 item {
@@ -251,11 +252,11 @@ private fun ProviderConfigWarningCard(navController: Navigator) {
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.section),
             ) {
                 Box(
                     modifier =
@@ -273,7 +274,7 @@ private fun ProviderConfigWarningCard(navController: Navigator) {
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
                 ) {
                     Text(
                         text = stringResource(R.string.setting_page_config_api_title),
@@ -349,7 +350,7 @@ private fun CardGroupScope.ColorModeRow(
     formItem {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             CardGroupIcon(colorMode.icon(), containerColor = containerColor, contentColor = contentColor)
             Text(stringResource(R.string.setting_page_color_mode))
@@ -482,9 +483,7 @@ private fun SettingsShortcutBar(
         )
     }
 
-    CardGroup(
-        title = { Text(stringResource(R.string.setting_page_shortcuts)) },
-    ) {
+    CardGroup {
         item(
             supportingContent = {
                 if (entries.isEmpty()) {
@@ -511,12 +510,12 @@ private fun SettingsShortcutBar(
             formItem {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                     entries.chunked(3).forEach { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         ) {
                             row.forEach { entry ->
                                 ShortcutTile(
@@ -552,7 +551,7 @@ private fun ShortcutTile(
         Column(
             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.compact),
         ) {
             CardGroupIcon(
                 icon = entry.icon,

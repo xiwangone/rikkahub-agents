@@ -70,6 +70,7 @@ import me.rerere.rikkahub.ui.pages.setting.components.MediaModelPickerButton
 import me.rerere.rikkahub.ui.pages.setting.components.rememberMediaAvailableModels
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.launch
@@ -146,7 +147,7 @@ fun SettingMediaProviderDetailPage(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     ) {
                         AutoAIIcon(name, modifier = Modifier.size(22.dp))
                         Text(text = name, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -80,6 +80,7 @@ import me.rerere.rikkahub.ui.pages.setting.components.PresetThemeButtonGroup
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
 import androidx.compose.material3.TopAppBar
@@ -121,7 +122,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             if (settings.dynamicColor) {
                 item("dynamicColorHint") {
@@ -184,7 +185,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
                             FilledTonalButton(
                                 onClick = { showImportDialog = true },
                             ) {
@@ -424,7 +425,7 @@ private fun CustomThemeEditSheet(
                     Modifier
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
             ) {
                 SettingTextField(
                     value = currentTheme.name,

@@ -73,6 +73,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 import java.time.Instant
@@ -181,7 +182,7 @@ fun SettingSshHostsPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             if (loadError != null) {
                 item("sshLoadError") {
@@ -193,7 +194,7 @@ fun SettingSshHostsPage() {
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                         ) {
                             Text(
                                 text = stringResource(R.string.setting_ssh_hosts_load_failed, loadError!!),
@@ -213,7 +214,7 @@ fun SettingSshHostsPage() {
             }
 
             item("sshDefaultPlatform") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                     Text(
                         text = stringResource(R.string.setting_ssh_default_platform),
                         style = MaterialTheme.typography.titleSmall,
@@ -245,7 +246,7 @@ fun SettingSshHostsPage() {
             }
 
             item("sshHostProbe") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                     Text(
                         text = stringResource(R.string.setting_ssh_host_probe),
                         style = MaterialTheme.typography.titleSmall,
@@ -277,7 +278,7 @@ fun SettingSshHostsPage() {
             }
 
             item("sshHostSort") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                     Text(
                         text = stringResource(R.string.setting_ssh_host_sort),
                         style = MaterialTheme.typography.titleSmall,
@@ -319,7 +320,7 @@ fun SettingSshHostsPage() {
                             leadingContent = { CardGroupIcon(HugeIcons.ServerStack01) },
                             headlineContent = { Text(host.displayTitle()) },
                             supportingContent = {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.micro)) {
                                     Text(
                                         text = "${host.user}@${host.host}:${host.port}",
                                         fontFamily = FontFamily.Monospace,
@@ -328,7 +329,7 @@ fun SettingSshHostsPage() {
                                     // 后面跟“上次连通的是哪个地址 + 什么时候”。从未连过不显示这行。
                                     if (host.lastConnectedAtMs != null) {
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Box(
@@ -362,7 +363,7 @@ fun SettingSshHostsPage() {
                             },
                             trailingContent = {
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     // 一键测连通性：不用进终端，按主地址 → 备用地址逐个握手；

@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.FormItem
@@ -18,6 +17,7 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.setting.parseCommaSeparatedValues
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 fun ASRProviderConfigure(
@@ -26,7 +26,7 @@ fun ASRProviderConfigure(
     onValueChange: (ASRProviderSetting) -> Unit,
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         modifier = modifier.verticalScroll(rememberScrollState()),
     ) {
         FormItem(

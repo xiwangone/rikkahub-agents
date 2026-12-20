@@ -84,6 +84,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.produceState
 import me.rerere.rikkahub.utils.baseUrlOrNull
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 private enum class ModelFormTab(
     override val icon: ImageVector,
@@ -126,7 +127,7 @@ internal fun ModelSettingsForm(
             when (ModelFormTab.entries[page]) {
                 ModelFormTab.BASIC -> {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
                         modifier =
                             Modifier
                                 .fillMaxSize()
@@ -223,7 +224,7 @@ internal fun ModelSettingsForm(
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .padding(vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
                     ) {
                         ProviderOverrideSettings(
                             providerOverride = model.providerOverwrite,
@@ -284,7 +285,7 @@ internal fun AddModelButton(
     val scope = rememberCoroutineScope()
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.section),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ModelPicker(
@@ -394,7 +395,7 @@ internal fun AddModelButton(
                             .fillMaxHeight(0.78f)
                             .padding(16.dp)
                             .imePadding(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
@@ -402,7 +403,7 @@ internal fun AddModelButton(
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                         modifier =
                             Modifier
                                 .weight(1f)
@@ -492,7 +493,7 @@ internal fun ModelPicker(
                         .fillMaxHeight(0.75f)
                         .padding(8.dp)
                         .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 Row(
                     modifier =
@@ -620,7 +621,7 @@ internal fun ModelPicker(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
@@ -634,7 +635,7 @@ internal fun ModelPicker(
                                     baseUrl = baseUrl,
                                 )
                                 Column(
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Text(
@@ -644,7 +645,7 @@ internal fun ModelPicker(
 
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.micro),
                                     ) {
                                         val modelMeta = enrichedMap[it.modelId] ?: it
                                         ModelModalityTag(
@@ -808,7 +809,7 @@ private fun ModelContextWindowEditor(
         stringResource(R.string.setting_provider_page_context_window_title),
         style = MaterialTheme.typography.titleSmall,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
         listOf(128_000, 200_000, 1_000_000).forEach { preset ->
             TextButton(onClick = { customValue = preset.toString(); onChange(preset) }) { Text(preset.toString()) }
         }

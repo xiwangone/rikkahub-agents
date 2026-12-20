@@ -45,6 +45,7 @@ import me.rerere.rikkahub.data.gemini.GeminiTokenStatus
 import me.rerere.rikkahub.data.gemini.GeminiUsageWindow
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.ZoneId
@@ -114,7 +115,7 @@ fun GeminiProviderConfigure(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         Text(
             text = provider.name,
@@ -136,7 +137,7 @@ fun GeminiProviderConfigure(
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 Text(
                     text = stringResource(R.string.gemini_ban_warning_title),
@@ -295,7 +296,7 @@ private fun GeminiAccountCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -373,7 +374,7 @@ private fun GeminiAccountCard(
 @Composable
 private fun GeminiUsageRow(label: String, window: GeminiUsageWindow) {
     val remainingPercent = (window.remainingFraction * 100).coerceIn(0.0, 100.0)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

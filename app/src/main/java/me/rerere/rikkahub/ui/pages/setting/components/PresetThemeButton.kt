@@ -37,6 +37,7 @@ import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.theme.PresetTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 fun PresetThemeButton(
@@ -50,7 +51,7 @@ fun PresetThemeButton(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
         modifier =
             modifier
                 .clip(RoundedCornerShape(16.dp))
@@ -136,8 +137,8 @@ fun PresetThemeButtonGroup(
             modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         maxItemsInEachRow = THEME_GRID_COLUMNS,
     ) {
         PresetThemes.fastForEach { theme ->

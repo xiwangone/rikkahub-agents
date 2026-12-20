@@ -39,6 +39,7 @@ import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /** 本地 MCP 可暴露的安全子集（新建默认全选；高风险工具不在此列，也不提供勾选）。 */
 private val SAFE_LOCAL_TOOLS: List<LocalToolOption> = LocalToolCatalog.mcpExposed
@@ -76,7 +77,7 @@ internal fun LocalMcpProfileModal(
         title = { Text(if (initial == null) stringResource(R.string.mcp_page_dialog_add_title) else stringResource(R.string.mcp_page_dialog_edit_title)) },
         text = {
             ScrollableDialogContent(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
             ) {
                 SettingTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.mcp_page_name_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 SettingTextField(value = port, onValueChange = { port = it }, label = { Text(stringResource(R.string.mcp_page_port_label)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -127,7 +128,7 @@ internal fun LocalMcpProfileModal(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -135,7 +136,7 @@ internal fun LocalMcpProfileModal(
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.micro)) {
                         TextButton(onClick = { selected = SAFE_LOCAL_TOOLS }) {
                             Text(stringResource(R.string.mcp_page_select_all), maxLines = 1, softWrap = false)
                         }

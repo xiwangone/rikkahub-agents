@@ -61,6 +61,7 @@ import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
 import me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES
 import me.rerere.workspace.ssh.encodeFallbackAddresses
 import me.rerere.workspace.ssh.parseFallbackAddressText
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 internal fun SshHostEditDialog(
@@ -190,7 +191,7 @@ internal fun SshHostEditDialog(
         title = { Text(stringResource(if (initial == null) R.string.setting_ssh_host_add else R.string.setting_ssh_host_edit)) },
         text = {
             ScrollableDialogContent(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
             ) {
                 if (initial != null && onOpenTerminal != null) {
                     Row(
@@ -237,7 +238,7 @@ internal fun SshHostEditDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     SettingTextField(
                         value = host,
@@ -289,7 +290,7 @@ internal fun SshHostEditDialog(
                 fallbackTexts.forEachIndexed { index, text ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SettingTextField(
@@ -589,7 +590,7 @@ internal fun SshHostEditDialog(
                 // “新建密钥”始终显示（空库时最需要）；仅“从凭证库选择”在无候选项时置灰。
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     OutlinedButton(
                         onClick = { showVaultPicker = true },

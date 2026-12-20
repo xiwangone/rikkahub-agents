@@ -121,6 +121,7 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.writeText
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.workspace.ssh.SshHostKey
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import java.io.File
 import java.io.IOException
@@ -611,7 +612,7 @@ fun SshTerminalPage(hostName: String) {
         topBar = {
             TopAppBar(
                 title = {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.micro)) {
                         Text(
                             text = "SSH · $hostTitle",
                             style = MaterialTheme.typography.titleMedium,
@@ -755,7 +756,7 @@ fun SshTerminalPage(hostName: String) {
                     // 不要在此层加 background —— 会把下方快捷命令栏一起涂黑，深色按钮文字不可读。
                     .windowInsetsPadding(WindowInsets.imeAnimationTarget)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
         ) {
             if (shellRejected) {
                 Surface(
@@ -766,7 +767,7 @@ fun SshTerminalPage(hostName: String) {
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                     ) {
                         SettingTextField(
                             value = execCommandInput,
@@ -777,7 +778,7 @@ fun SshTerminalPage(hostName: String) {
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         ) {
                             OutlinedButton(
                                 enabled = !nonInteractiveRunning && sessionRef.get()?.isConnected == true,
@@ -841,7 +842,7 @@ fun SshTerminalPage(hostName: String) {
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                     ) {
                         Text(
                             text = err,
@@ -861,7 +862,7 @@ fun SshTerminalPage(hostName: String) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -993,7 +994,7 @@ fun SshTerminalPage(hostName: String) {
                 if (isWindowsRemote == null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -1022,7 +1023,7 @@ fun SshTerminalPage(hostName: String) {
                         Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                 ) {
                     quickCommands.forEach { preset ->
                         AssistChip(

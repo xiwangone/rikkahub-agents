@@ -53,6 +53,7 @@ import me.rerere.rikkahub.ui.components.ui.RikkaDeleteConfirmDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.workspace.ssh.SshHostKey
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import java.io.File
 import androidx.compose.material3.TopAppBar
 
@@ -120,7 +121,7 @@ fun SettingTrustedKeysPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item("trustedKeysApp") {
                 key(appEntries) {
@@ -239,7 +240,7 @@ private fun CardGroupScope.trustedKeyItem(
             val clipboard = LocalClipboardManager.current
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 // 指纹可选中、完整换行展示，不再用 maxLines=1 截断；
                 // 右侧复制按钮把“算法 指纹”拷出来与可信值核对。

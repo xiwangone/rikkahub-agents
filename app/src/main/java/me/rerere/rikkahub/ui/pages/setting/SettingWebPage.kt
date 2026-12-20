@@ -36,6 +36,7 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.web.WebServerManager
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 
@@ -67,7 +68,7 @@ fun SettingWebPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup(

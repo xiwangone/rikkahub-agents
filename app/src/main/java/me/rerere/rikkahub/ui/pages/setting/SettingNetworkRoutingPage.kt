@@ -46,6 +46,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -105,7 +106,7 @@ fun SettingNetworkRoutingPage(vm: SettingVM = koinViewModel()) {
     ) { padding ->
         LazyColumn(
             contentPadding = padding,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             if (routing.forceDirect) {
                 item {
@@ -428,7 +429,7 @@ private fun ProviderBatchRouteDialog(
         title = { Text(stringResource(R.string.setting_page_network_routing_batch)) },
         text = {
             ScrollableDialogContent(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
             ) {
                 Text(
                     text = stringResource(R.string.setting_page_network_routing_batch_desc),
@@ -437,7 +438,7 @@ private fun ProviderBatchRouteDialog(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                 ) {
                     Checkbox(
                         checked = allSelected,

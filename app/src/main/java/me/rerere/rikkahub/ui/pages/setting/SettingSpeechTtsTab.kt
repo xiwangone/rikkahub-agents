@@ -45,6 +45,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.rememberReorderCommitState
 import me.rerere.rikkahub.ui.pages.setting.components.TTSProviderConfigure
 import me.rerere.tts.provider.TTSProviderSetting
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.roundToInt
@@ -75,7 +76,7 @@ internal fun TTSProviderList(
                 .fillMaxSize()
                 .imePadding(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         state = lazyListState,
     ) {
         items(reorderCommit.items, key = { it.id }) { provider ->
@@ -203,7 +204,7 @@ internal fun AddTTSProviderButton(onAdd: (TTSProviderSetting) -> Unit) {
                         .padding(16.dp)
                         .fillMaxHeight(0.72f)
                         .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
             ) {
                 Text(
                     text = stringResource(R.string.setting_tts_page_add_provider),
@@ -220,7 +221,7 @@ internal fun AddTTSProviderButton(onAdd: (TTSProviderSetting) -> Unit) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     TextButton(
                         onClick = {
@@ -273,7 +274,7 @@ internal fun TTSProviderEditSheet(
                     .padding(16.dp)
                     .fillMaxHeight(0.72f)
                     .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             Text(
                 text = stringResource(R.string.setting_tts_page_edit_provider),
@@ -290,7 +291,7 @@ internal fun TTSProviderEditSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 TextButton(
                     onClick = onDismiss,

@@ -21,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import me.rerere.ai.provider.BalanceField
 import me.rerere.ai.provider.BalanceOption
 import me.rerere.ai.provider.ProviderSetting
@@ -33,6 +32,7 @@ import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 // 以 / 开头的相对路径，或以 http(s):// 开头的绝对地址（中转平台的余额接口常不在 baseUrl 下）
 private val ApiPathRegex = Regex("""^(https?://|/)[^ \t\n\r]*$""")
@@ -50,12 +50,12 @@ fun SettingProviderBalanceOption(
 ) {
     var expand by remember { mutableStateOf(false) }
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         modifier = modifier,
     ) {
         Row(
             modifier = Modifier,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -86,7 +86,7 @@ fun SettingProviderBalanceOption(
         }
         AnimatedVisibility(visible = expand) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 SettingTextField(
                     value = balanceOption.apiPath,
@@ -100,9 +100,9 @@ fun SettingProviderBalanceOption(
                     style = MaterialTheme.typography.labelMedium,
                 )
                 balanceOption.fields.forEachIndexed { index, field ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             SettingTextField(
@@ -119,7 +119,7 @@ fun SettingProviderBalanceOption(
                                 },
                             ) { Text("✕") }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                             OutlinedTextField(
                                 value = field.path,
                                 onValueChange = { v -> onEdit(balanceOption.updateField(index, field.copy(path = v))) },

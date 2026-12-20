@@ -101,7 +101,7 @@ private fun <T> ConnectedButtons(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
-        options.fastForEachIndexed { index, option ->
+        options.fastForEachIndexed { _, option ->
             val selected = isSelected(option)
             val weight by animateFloatAsState(
                 targetValue = if (selected && growSelected) 1.3f else 1f,
@@ -115,12 +115,8 @@ private fun <T> ConnectedButtons(
                         .weight(weight)
                         .heightIn(min = minHeight)
                         .semantics { this.role = role },
-                shapes =
-                    when (index) {
-                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                    },
+                // 三段统一圆角，避免首尾全圆、中间近直角的拼接感
+                shapes = ButtonGroupDefaults.connectedMiddleButtonShapes(),
                 colors = ToggleButtonDefaults.colors(containerColor = containerColor),
                 contentPadding = PaddingValues(horizontal = 8.dp),
             ) {

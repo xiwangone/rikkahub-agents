@@ -65,6 +65,7 @@ import me.rerere.rikkahub.utils.plus
 import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchService
 import me.rerere.search.SearchServiceOptions
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -125,7 +126,7 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
                     .fillMaxSize()
                     .imePadding(),
             contentPadding = it + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
             state = lazyListState,
         ) {
             items(reorderCommit.items, key = { it.id }) { service ->
@@ -220,7 +221,7 @@ private fun AddProviderDialog(
         },
         text = {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 val types = SearchServiceOptions.ADDABLE_TYPES.keys.toList()
                 itemsIndexed(types) { index, type ->
@@ -242,7 +243,7 @@ private fun AddProviderDialog(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                         ) {
                             AutoAIIcon(
                                 name = name,
@@ -308,7 +309,7 @@ private fun SearchProviderCard(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             AutoAIIcon(
                 name = service.displayName,
@@ -317,7 +318,7 @@ private fun SearchProviderCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 Text(
                     text = service.displayName,
@@ -368,7 +369,7 @@ fun SearchAbilityTagLine(
     options: SearchServiceOptions,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier,
     ) {

@@ -60,6 +60,7 @@ import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 import androidx.compose.material3.TopAppBar
@@ -157,7 +158,7 @@ fun SettingUsageStatsPage(vm: SettingVM = koinViewModel()) {
                 item {
                     Column(
                         modifier = Modifier.padding(bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
                     ) {
                         UsageOverviewCard(stats = stats, pricing = pricing)
                         UsagePricingEntryCard(
@@ -204,7 +205,7 @@ private fun UsageRangeChips(
     val options = UsageRange.entries.map { it to usageRangeLabelRes(it) }
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
     ) {
         options.forEach { (option, labelRes) ->
             FilterChip(
@@ -271,7 +272,7 @@ private fun UsageOverviewItem(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
     ) {
         Text(
             text = value,
@@ -309,7 +310,7 @@ private fun UsagePricingEntryCard(onClick: () -> Unit) {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             CardGroupIcon(icon = HugeIcons.Money01)
             Column(modifier = Modifier.weight(1f)) {
@@ -403,7 +404,7 @@ private fun UsageDetailRow(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             CardGroupIcon(icon = HugeIcons.Cpu)
             Column(modifier = Modifier.weight(1f)) {

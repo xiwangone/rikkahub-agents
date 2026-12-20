@@ -86,6 +86,7 @@ import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.writeClipboardText
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
@@ -192,7 +193,7 @@ fun SettingMcpPage(vm: SettingVM = koinViewModel()) {
                 modifier =
                     Modifier
                         .fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 contentPadding =
                     PaddingValues(
                         start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
@@ -513,7 +514,7 @@ private fun McpServerItem(
                     Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.section),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 when (status) {
@@ -557,11 +558,11 @@ private fun McpServerItem(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     ) {
                         Text(
                             text = item.commonOptions.name,
@@ -582,7 +583,7 @@ private fun McpServerItem(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     ) {
                         Tag(type = TagType.SUCCESS) {
                             when (item) {

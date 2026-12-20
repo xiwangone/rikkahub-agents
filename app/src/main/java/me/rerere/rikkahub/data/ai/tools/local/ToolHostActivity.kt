@@ -270,10 +270,24 @@ class ToolHostActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun pinRoot(): android.widget.LinearLayout =
         android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(64, 96, 64, 48)
+            // ToolHost 主题是透明的（给生物识别弹窗用），PIN 门必须自带不透明底，
+            // 否则底下页面透出来与标题叠字
+            val bg = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.colorBackground, bg, true)
+            setBackgroundColor(bg.data)
+            setPadding(dp(24), dp(48), dp(24), dp(24))
+        }
+
+    private fun pinTitle(text: String): android.widget.TextView =
+        android.widget.TextView(this).apply {
+            this.text = text
+            textSize = 20f
+            setPadding(0, 0, 0, dp(16))
         }
 
     private fun pinField(hintRes: Int): android.widget.EditText =
@@ -284,7 +298,7 @@ class ToolHostActivity : AppCompatActivity() {
         }
 
     private fun pinStatus(): android.widget.TextView =
-        android.widget.TextView(this).apply { setPadding(0, 16, 0, 16) }
+        android.widget.TextView(this).apply { setPadding(0, dp(8), 0, dp(8)) }
 
     private fun pinButton(textRes: Int): android.widget.Button =
         android.widget.Button(this).apply { setText(textRes) }
@@ -295,9 +309,7 @@ class ToolHostActivity : AppCompatActivity() {
         val confirm = pinButton(R.string.vault_pin_confirm)
         val cancel = pinButton(R.string.vault_pin_cancel)
         setContentView(pinRoot().apply {
-            addView(android.widget.TextView(this@ToolHostActivity).apply {
-                text = intent.getStringExtra(EXTRA_BIO_TITLE) ?: getString(R.string.vault_pin_verify_title)
-            })
+            addView(pinTitle(intent.getStringExtra(EXTRA_BIO_TITLE) ?: getString(R.string.vault_pin_verify_title)))
             addView(input); addView(status); addView(confirm); addView(cancel)
         })
         confirm.setOnClickListener {
@@ -327,9 +339,7 @@ class ToolHostActivity : AppCompatActivity() {
         val status = pinStatus()
         val confirm = pinButton(R.string.vault_pin_confirm)
         setContentView(pinRoot().apply {
-            addView(android.widget.TextView(this@ToolHostActivity).apply {
-                text = getString(R.string.vault_pin_setup_title)
-            })
+            addView(pinTitle(getString(R.string.vault_pin_setup_title)))
             addView(input); addView(again); addView(status); addView(confirm)
         })
         confirm.setOnClickListener {

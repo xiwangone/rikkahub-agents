@@ -61,6 +61,7 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.workspace.ShellDnsConfig
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -203,7 +204,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
             },
             text = {
                 ScrollableDialogContent(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
                 ) {
                     Text(
                         text = stringResource(R.string.setting_page_preferences_network_dns_desc),
@@ -211,7 +212,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     ) {
                         listOf(
@@ -235,7 +236,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         ) {
                             AppDnsResolver.PRESETS
@@ -442,7 +443,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                 .fillMaxSize()
                 .imePadding(),
             contentPadding = contentPadding + PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 val dnsSummary = when (net.dnsMode) {
@@ -544,7 +545,7 @@ fun SettingNetworkDnsPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                             ) {
                                 listOf(
                                     Triple(

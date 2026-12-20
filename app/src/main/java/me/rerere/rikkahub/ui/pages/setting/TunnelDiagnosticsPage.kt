@@ -66,6 +66,7 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -192,7 +193,7 @@ fun TunnelDiagnosticsPage(vm: TunnelDiagnosticsViewModel = koinViewModel()) {
                 .fillMaxSize()
                 .imePadding(),
             contentPadding = contentPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             if (finishedAtMs > 0L) {
                 item {
@@ -214,7 +215,7 @@ fun TunnelDiagnosticsPage(vm: TunnelDiagnosticsViewModel = koinViewModel()) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     Button(
                         onClick = { vm.start() },
@@ -287,7 +288,7 @@ private fun DiagItemRow(state: DiagItemState, title: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
     ) {
         when (state.status) {
             DiagStatus.RUNNING -> CircularProgressIndicator(
@@ -308,7 +309,7 @@ private fun DiagItemRow(state: DiagItemState, title: String) {
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,

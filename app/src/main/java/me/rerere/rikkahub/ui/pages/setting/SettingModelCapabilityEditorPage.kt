@@ -68,6 +68,7 @@ import me.rerere.rikkahub.ui.components.ui.RikkaDeleteConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
@@ -129,7 +130,7 @@ fun SettingModelCapabilityEditorPage(vm: SettingVM = koinViewModel()) {
                 end = 16.dp,
                 bottom = innerPadding.calculateBottomPadding() + 16.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 SettingTextField(
@@ -215,7 +216,7 @@ private fun CustomMatchRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
     ) {
         SettingTextField(
             value = customMatch,
@@ -242,7 +243,7 @@ private fun ModelCapabilityRow(
             onClick = onClick,
             headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
             supportingContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                     Text(model.modelId, style = MaterialTheme.typography.bodySmall)
                     if (resolved != null) {
                         CapabilityChips(resolved)
@@ -282,7 +283,7 @@ private fun overrideBadge(resolved: ResolvedCapabilities?): String? {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CapabilityChips(resolved: ResolvedCapabilities) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
         Text(
             stringResource(
                 R.string.setting_model_page_capability_editor_chip_input,
@@ -613,7 +614,7 @@ private fun ModalityChips(
     selected: Set<Modality>,
     onChange: (Set<Modality>) -> Unit,
 ) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
         Modality.entries.forEach { modality ->
             FilterChip(
                 selected = modality in selected,
@@ -633,11 +634,11 @@ private fun AbilitySwitches(
     selected: Set<ModelAbility>,
     onChange: (Set<ModelAbility>) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
         ModelAbility.entries.forEach { ability ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 Switch(
                     checked = ability in selected,
@@ -656,8 +657,8 @@ private fun ContextLengthField(
     value: String,
     onChange: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
             listOf(128_000, 200_000, 1_000_000).forEach { preset ->
                 TextButton(onClick = { onChange(preset.toString()) }) {
                     Text(preset.toString())

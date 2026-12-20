@@ -84,6 +84,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import me.rerere.ai.provider.ModelType
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 private const val TAG = "SettingProviderModelList"
 
@@ -282,7 +283,7 @@ internal fun ModelList(
                     ),
             contentPadding = PaddingValues(16.dp) + PaddingValues(bottom = 128.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             state = lazyListState,
         ) {
             // 「匹配 / 刷新」：匹配 = 用现有能力表回填当前页面的模型（纯本地）；
@@ -404,7 +405,7 @@ internal fun ModelList(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                     ) {
                         Text(
                             text = modelLoadError ?: "",

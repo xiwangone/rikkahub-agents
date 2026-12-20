@@ -57,6 +57,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -128,7 +129,7 @@ fun SettingUsagePricingPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup(
@@ -376,7 +377,7 @@ private fun CardGroupScope.ModelPriceRow(
         if (peakEnabled) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 var peakText by remember { mutableStateOf(price?.peakPricePerMillion?.toString() ?: "") }
                 SettingTextField(
@@ -429,7 +430,7 @@ private fun CardGroupScope.ProviderPricingRow(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
         ) {
             var quotaText by remember { mutableStateOf(pricing?.quota?.toString() ?: "") }
             SettingTextField(
@@ -508,7 +509,7 @@ private fun AddModelDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 SettingTextField(
                     value = query,
@@ -533,7 +534,7 @@ private fun AddModelDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                     ) {
                         groups.forEach { (provider, providerName, models) ->
                             item(key = "header-${provider.id}") {
@@ -554,7 +555,7 @@ private fun AddModelDialog(
                                             }
                                             .padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(

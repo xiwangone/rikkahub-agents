@@ -84,6 +84,7 @@ import me.rerere.rikkahub.ui.components.setting.parseCommaSeparatedValues
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import androidx.compose.foundation.horizontalScroll
@@ -160,7 +161,7 @@ fun SettingSubAgentsPage(vm: SettingVM = koinViewModel()) {
                     )
                     .imePadding(),
                 contentPadding = innerPadding + PaddingValues(16.dp) + PaddingValues(bottom = 128.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 item {
                     val selected =
@@ -175,7 +176,7 @@ fun SettingSubAgentsPage(vm: SettingVM = koinViewModel()) {
                             trailingContent = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                                 ) {
                                     Text(
                                         text = selected?.name ?: stringResource(R.string.workspace_no_binding),
@@ -335,12 +336,12 @@ private fun SubAgentProfileCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.section),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     Text(
                         text = profile.name.ifEmpty { stringResource(R.string.setting_sub_agents_page_unnamed) },
@@ -417,7 +418,7 @@ private fun SubAgentProfileEditSheet(
                 .fillMaxHeight(0.75f)
                 .padding(16.dp)
                 .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             Text(
                 text = stringResource(R.string.setting_sub_agents_page_edit_title),
@@ -429,7 +430,7 @@ private fun SubAgentProfileEditSheet(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
             ) {
                 SettingTextField(
                     value = profile.name,
@@ -524,7 +525,7 @@ private fun SubAgentProfileEditSheet(
                             Spacer(Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                             ) {
                                 SUB_AGENT_TOOL_PRESETS.forEach { preset ->
                                     val selected = profile.toolScope?.contains(preset) == true

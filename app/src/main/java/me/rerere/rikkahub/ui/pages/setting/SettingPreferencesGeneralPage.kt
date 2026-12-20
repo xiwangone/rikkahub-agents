@@ -68,6 +68,7 @@ import kotlin.uuid.Uuid
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.AppLocale
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -141,7 +142,7 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 var createNewConversationOnStart by rememberSharedPreferenceBoolean(
@@ -545,7 +546,7 @@ private fun AppIconPickerDialog(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = { Text(stringResource(R.string.setting_app_icon_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.inline)) {
                 // 切换延到切后台才执行，桌面/侧边栏又是按组件自己缓存的；
                 // 在网格上方说明一句，省得用户以为是“没生效”
                 Text(
@@ -553,11 +554,11 @@ private fun AppIconPickerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                     rows.forEach { rowPresets ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         ) {
                             rowPresets.forEach { preset ->
                                 val selected = preset == current
@@ -588,7 +589,7 @@ private fun AppIconPickerDialog(
                                     Column(
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                                     ) {
                                         AppIconPreviewBadge(
                                             preset = preset,

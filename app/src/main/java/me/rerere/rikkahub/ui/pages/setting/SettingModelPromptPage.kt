@@ -53,6 +53,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 internal fun PromptSettingsPage(
@@ -65,7 +66,7 @@ internal fun PromptSettingsPage(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         item {
             val containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -235,7 +236,7 @@ private fun PromptEditSheet(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp)
                     .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             Text(
                 text = title,
@@ -266,7 +267,7 @@ private fun PromptEditSheet(
                     Text(stringResource(R.string.setting_model_page_reset_to_default))
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(

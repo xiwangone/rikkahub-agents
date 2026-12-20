@@ -32,6 +32,7 @@ import androidx.core.graphics.ColorUtils
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import kotlin.math.roundToInt
 
 @Composable
@@ -63,11 +64,11 @@ internal fun ColorPickerRow(
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             Canvas(
                 modifier =
@@ -183,7 +184,7 @@ internal fun ThemePreview(theme: CustomTheme) {
     val scheme = theme.generateColorScheme(darkMode)
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
     ) {
         Text(
             text = stringResource(R.string.setting_theme_page_preview),
@@ -215,7 +216,7 @@ private fun ColorSwatch(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
     ) {
         Canvas(
             modifier =

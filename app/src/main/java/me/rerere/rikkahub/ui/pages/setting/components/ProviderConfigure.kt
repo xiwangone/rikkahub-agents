@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.CancellationException
@@ -54,6 +53,7 @@ import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
 import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.koin.compose.koinInject
 
@@ -65,7 +65,7 @@ fun ProviderConfigure(
     onEdit: (provider: ProviderSetting) -> Unit,
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         modifier = modifier,
     ) {
         if (showTypeSwitcher && !provider.builtIn) {
@@ -904,7 +904,7 @@ private fun OpenRouterRoutingSection(
         ) {
             var promptPriceText by remember { mutableStateOf(routing.maxPricePrompt?.toString() ?: "") }
             var completionPriceText by remember { mutableStateOf(routing.maxPriceCompletion?.toString() ?: "") }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
                 SettingTextField(
                     value = promptPriceText,
                     onValueChange = {

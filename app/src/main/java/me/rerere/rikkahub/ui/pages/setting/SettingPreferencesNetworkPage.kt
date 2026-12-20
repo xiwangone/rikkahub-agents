@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -40,12 +41,18 @@ import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.network.HTTP_PROTOCOL_MODE_PREFERENCE
+import me.rerere.rikkahub.data.network.HttpProtocolMode
+import me.rerere.rikkahub.data.network.HttpProtocolObservations
+import me.rerere.rikkahub.data.network.protocolLabel
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceString
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
 import androidx.compose.material3.TopAppBar
@@ -57,6 +64,12 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     val net = settings.networkSetting
     val defaultUserAgent = "RikkaHub-Agents-Android/${BuildConfig.VERSION_NAME}"
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    var httpProtocolModeValue by rememberSharedPreferenceString(
+        HTTP_PROTOCOL_MODE_PREFERENCE,
+        HttpProtocolMode.AUTO.storageValue,
+    )
+    val httpProtocolMode = HttpProtocolMode.fromStorageValue(httpProtocolModeValue)
+    val protocolObservations by HttpProtocolObservations.observations.collectAsStateWithLifecycle()
 
     fun updateUserAgent(value: String) {
         vm.updateSettings { current ->
@@ -88,7 +101,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                 .fillMaxSize()
                 .imePadding(),
             contentPadding = contentPadding + PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup(
@@ -152,6 +165,93 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                 CardGroup(
                     modifier = Modifier.padding(horizontal = 8.dp),
                     title = {
+                        Text(stringResource(R.string.setting_page_preferences_network_http_protocol))
+                    },
+                ) {
+                    item(
+                        onClick = { httpProtocolModeValue = HttpProtocolMode.AUTO.storageValue },
+                        leadingContent = {
+                            RadioButton(
+                                selected = httpProtocolMode == HttpProtocolMode.AUTO,
+                                onClick = { httpProtocolModeValue = HttpProtocolMode.AUTO.storageValue },
+                            )
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_page_preferences_network_http_protocol_auto))
+                        },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    R.string.setting_page_preferences_network_http_protocol_auto_desc,
+                                ),
+                            )
+                        },
+                    )
+                    item(
+                        onClick = { httpProtocolModeValue = HttpProtocolMode.HTTP_1_1.storageValue },
+                        leadingContent = {
+                            RadioButton(
+                                selected = httpProtocolMode == HttpProtocolMode.HTTP_1_1,
+                                onClick = { httpProtocolModeValue = HttpProtocolMode.HTTP_1_1.storageValue },
+                            )
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_page_preferences_network_force_http1))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_page_preferences_network_force_http1_desc))
+                        },
+                    )
+                    item(
+                        headlineContent = {
+                            Text(
+                                stringResource(
+                                    R.string.setting_page_preferences_network_http_protocol_observations,
+                                ),
+                            )
+                        },
+                        supportingContent = {
+                            if (protocolObservations.isEmpty()) {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .setting_page_preferences_network_http_protocol_observations_empty,
+                                    ),
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+                                    protocolObservations.take(MAX_PROTOCOL_OBSERVATIONS_SHOWN).forEach { obs ->
+                                        val altSvcNote =
+                                            if (obs.altSvcHttp3) {
+                                                " · " + stringResource(
+                                                    R.string
+                                                        .setting_page_preferences_network_http_protocol_alt_svc_h3,
+                                                )
+                                            } else {
+                                                ""
+                                            }
+                                        val failureNote =
+                                            if (obs.http2FailureCount > 0) {
+                                                " · " + stringResource(
+                                                    R.string
+                                                        .setting_page_preferences_network_http_protocol_h2_failures,
+                                                    obs.http2FailureCount,
+                                                )
+                                            } else {
+                                                ""
+                                            }
+                                        Text("${obs.host} — ${protocolLabel(obs.protocol)}$altSvcNote$failureNote")
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            item {
+                CardGroup(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    title = {
                         Text(stringResource(R.string.setting_page_preferences_network_user_agent))
                     },
                 ) {
@@ -160,7 +260,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                             ) {
                                 DeferredTextField(
                                     value = net.userAgent,
@@ -280,3 +380,5 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
         }
     }
 }
+
+private const val MAX_PROTOCOL_OBSERVATIONS_SHOWN = 8

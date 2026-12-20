@@ -39,6 +39,7 @@ import me.rerere.rikkahub.data.codex.CodexOAuthStatus
 import me.rerere.rikkahub.data.codex.CodexTokenStatus
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 
 private const val TAG = "ChatGPTProviderConfigure"
@@ -117,7 +118,7 @@ fun ChatGPTProviderConfigure(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -128,7 +129,7 @@ fun ChatGPTProviderConfigure(
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 Text(
                     text = stringResource(R.string.chatgpt_provider_description),

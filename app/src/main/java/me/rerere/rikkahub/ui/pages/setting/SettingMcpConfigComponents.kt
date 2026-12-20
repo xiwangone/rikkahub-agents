@@ -62,6 +62,7 @@ import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 
 @Composable
@@ -76,7 +77,7 @@ internal fun McpCommonOptionsConfigure(
                 .padding(16.dp)
                 .imePadding()
                 .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
     ) {
         // 启用/禁用开关
         FormItem(
@@ -342,7 +343,7 @@ internal fun McpCommonOptionsConfigure(
             },
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 config.commonOptions.headers.forEachIndexed { index, header ->
                     var headerName by remember(header.first) { mutableStateOf(header.first) }
@@ -350,7 +351,7 @@ internal fun McpCommonOptionsConfigure(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             SettingTextField(
@@ -486,7 +487,7 @@ internal fun McpToolsConfigure(
     val mcpManager = koinInject<McpManager>()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (mcpManager.getClient(config) == null) {
@@ -553,12 +554,12 @@ private fun McpToolCard(
                     .animateContentSize()
                     .fillMaxWidth()
                     .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
         ) {
             // 第一行：工具名字和3个按钮
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -571,7 +572,7 @@ private fun McpToolCard(
                 // 需要审批开关
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     Text(
                         text = stringResource(R.string.setting_mcp_page_needs_approval),
@@ -586,7 +587,7 @@ private fun McpToolCard(
                 // 启用开关
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     Text(
                         text = stringResource(R.string.setting_mcp_page_enable),
@@ -624,8 +625,8 @@ private fun McpToolCard(
                 tool.inputSchema?.let { it as? InputSchema.Obj }?.let { schema ->
                     if (schema.properties.isNotEmpty()) {
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
+                            verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                         ) {
                             schema.properties.forEach { (key, _) ->
                                 Tag(

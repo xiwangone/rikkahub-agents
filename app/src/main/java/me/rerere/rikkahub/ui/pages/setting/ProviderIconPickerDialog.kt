@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.hooks.rememberAvatarShape
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /**
  * 图标选择器：从内置品牌图标里按名字搜、点选即生效，或恢复自动匹配。
@@ -57,7 +58,7 @@ fun ProviderIconPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.setting_provider_icon_pick_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.section)) {
                 SettingTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -69,8 +70,8 @@ fun ProviderIconPickerDialog(
                     columns = GridCells.Fixed(5),
                     modifier = Modifier.height(340.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                     items(filtered, key = { it }) { fileName ->
                         val selected = currentOverride?.endsWith(fileName) == true

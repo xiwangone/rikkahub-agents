@@ -60,6 +60,7 @@ import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Suppress("SpreadOperator")
 @Composable
@@ -103,7 +104,7 @@ fun SettingAboutPage() {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
             ) {
                 item {
                     val interactionSource = remember { MutableInteractionSource() }
@@ -123,7 +124,7 @@ fun SettingAboutPage() {
                                 .fillMaxWidth()
                                 .padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
                     ) {
                         Box(
                             modifier =

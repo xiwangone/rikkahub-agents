@@ -77,6 +77,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import androidx.compose.material3.TopAppBar
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 private const val TAG = "SettingPreferencesUIPage"
 
@@ -188,7 +189,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup(
@@ -223,14 +224,17 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             },
                             valueRange = 0.1f..1.0f,
                             steps = 8,
-                            modifier = Modifier.fillMaxWidth(),
+                            // 拇指在端点时不贴卡片边缘
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                         )
                     }
                 }
             }
 
             item {
-                CardGroup {
+                CardGroup(
+                    title = { Text(stringResource(R.string.setting_display_page_chat_list_model_icon_title)) },
+                ) {
                     switchItem(
                         checked = displaySetting.showModelIcon,
                         onCheckedChange = { updateDisplaySetting { s -> s.copy(showModelIcon = it) } },
@@ -259,7 +263,9 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             }
 
             item {
-                CardGroup {
+                CardGroup(
+                    title = { Text(stringResource(R.string.setting_display_page_show_thinking_content_title)) },
+                ) {
                     switchItem(
                         checked = displaySetting.showThinkingContent,
                         onCheckedChange = { updateDisplaySetting { s -> s.copy(showThinkingContent = it) } },
@@ -429,7 +435,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_terminal_font_title)) },
                         supportingContent = { Text(stringResource(R.string.setting_terminal_font_desc)) },
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.micro)) {
                             TerminalFontChoice(
                                 title = stringResource(R.string.setting_terminal_font_builtin),
                                 selected = displaySetting.activeTerminalFontId.isBlank(),

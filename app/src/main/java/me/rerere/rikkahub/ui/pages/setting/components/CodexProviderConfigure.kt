@@ -49,6 +49,7 @@ import me.rerere.rikkahub.data.codex.CodexTokenStatus
 import me.rerere.rikkahub.data.codex.CodexUsageWindow
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.ZoneId
@@ -127,7 +128,7 @@ fun CodexProviderConfigure(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         Text(
             text = provider.name,
@@ -315,7 +316,7 @@ internal fun CodexAccountCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -404,7 +405,7 @@ internal fun CodexUsageRow(
             null -> fallbackName
             else -> stringResource(R.string.codex_minute_limit, window.windowMinutes)
         }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

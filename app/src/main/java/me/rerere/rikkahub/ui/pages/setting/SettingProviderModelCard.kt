@@ -59,6 +59,7 @@ import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.baseUrlOrNull
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 internal fun ModelCard(
@@ -104,7 +105,7 @@ internal fun ModelCard(
                             .fillMaxWidth()
                             .fillMaxHeight(0.78f)
                             .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -128,7 +129,7 @@ internal fun ModelCard(
                         )
                     }
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                         modifier =
                             Modifier
                                 .weight(1f)
@@ -146,7 +147,7 @@ internal fun ModelCard(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         // 编辑弹层里的显式删除入口：此前删除只藏在侧滑背景里，
@@ -252,7 +253,7 @@ internal fun ModelCard(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.section),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (selectionMode) {
@@ -283,7 +284,7 @@ internal fun ModelCard(
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     Text(
                         text = model.displayName,
@@ -292,8 +293,8 @@ internal fun ModelCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                     ) {
                         if (model.providerOverwrite != null) {
                             Tag(type = TagType.INFO) {

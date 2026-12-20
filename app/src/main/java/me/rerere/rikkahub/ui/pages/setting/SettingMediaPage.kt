@@ -79,6 +79,7 @@ import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeSheet
 import me.rerere.rikkahub.ui.pages.setting.components.label
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
@@ -203,7 +204,7 @@ private fun MediaProviderList(
         LazyColumn(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             state = lazyListState,
         ) {
             items(settings.mediaGenerationProviders, key = { it.id }) { provider ->
@@ -263,7 +264,7 @@ private fun MediaProviderItem(
     ) {
         Row(
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AutoAIIcon(
@@ -273,7 +274,7 @@ private fun MediaProviderItem(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 Text(
                     text = name,
@@ -293,8 +294,8 @@ private fun MediaProviderItem(
                         .filter { it.second > 0 }
                 if (modelCounts.isNotEmpty()) {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                     ) {
                         modelCounts.forEach { (kind, count) ->
                             Tag(type = TagType.INFO) {
@@ -376,7 +377,7 @@ private fun MediaUploadS3Tab(
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         Text(
             text = stringResource(R.string.setting_media_page_s3_desc),

@@ -44,6 +44,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.ui.rememberReorderCommitState
 import me.rerere.rikkahub.ui.pages.setting.components.ASRProviderConfigure
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
@@ -73,7 +74,7 @@ internal fun ASRProviderList(
                 .fillMaxSize()
                 .imePadding(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         state = lazyListState,
     ) {
         // 空态：无 ASR 提供商时此前整列空白，用户分不清是“没有提供商”还是“加载失败”。
@@ -242,7 +243,7 @@ internal fun AddASRProviderButton(onAdd: (ASRProviderSetting) -> Unit) {
                         .padding(16.dp)
                         .fillMaxHeight(0.72f)
                         .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
             ) {
                 Text(
                     text = stringResource(R.string.setting_asr_page_add_provider),
@@ -259,7 +260,7 @@ internal fun AddASRProviderButton(onAdd: (ASRProviderSetting) -> Unit) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     TextButton(
                         onClick = {
@@ -312,7 +313,7 @@ internal fun ASRProviderEditSheet(
                     .padding(16.dp)
                     .fillMaxHeight(0.72f)
                     .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             Text(
                 text = stringResource(R.string.setting_asr_page_edit_provider),
@@ -329,7 +330,7 @@ internal fun ASRProviderEditSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 TextButton(
                     onClick = onDismiss,

@@ -37,6 +37,7 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import rikka.shizuku.Shizuku
 import androidx.compose.material3.TopAppBar
 
@@ -118,7 +119,7 @@ fun SettingShizukuPage() {
                 .padding(innerPadding)
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             CardGroup(
                 title = { Text(stringResource(R.string.setting_shizuku_section_status)) },

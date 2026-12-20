@@ -13,12 +13,14 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.VisualTransformation
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /**
  * 聚焦时把字段滚进可视范围：键盘弹出后获焦字段不被遮挡。
@@ -93,5 +95,6 @@ fun SettingTextField(
         singleLine = singleLine,
         maxLines = maxLines,
         minLines = minLines,
+        shape = RoundedCornerShape(UiSpacing.cornerField),
     )
 }

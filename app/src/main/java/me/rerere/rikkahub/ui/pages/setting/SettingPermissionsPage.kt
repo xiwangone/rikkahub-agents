@@ -40,6 +40,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import androidx.compose.material3.TopAppBar
 
 @Composable
@@ -91,7 +92,7 @@ fun SettingPermissionsPage() {
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             Group.values().forEach { group ->
                 val rowsForGroup = grouped[group] ?: return@forEach

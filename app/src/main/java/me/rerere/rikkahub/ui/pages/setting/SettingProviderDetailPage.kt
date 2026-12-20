@@ -105,6 +105,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.utils.ProviderIconOverrides
 import me.rerere.rikkahub.utils.listBundledIconNames
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
@@ -297,7 +298,7 @@ fun SettingProviderDetailPage(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     ) {
                         AutoAIIcon(
                             provider.name,
@@ -518,7 +519,7 @@ private fun SettingProviderConfigPage(
                     .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             BackendProviderConfigure(
                 provider = provider,
@@ -560,7 +561,7 @@ private fun SettingProviderConfigPage(
                     )
                     .verticalScroll(rememberScrollState())
                     .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             ProviderConfigure(
                 provider = internalProvider,
@@ -732,7 +733,7 @@ private fun SettingProviderAdvancedPage(
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         CustomHeaders(
             headers = provider.customHeaders,
@@ -754,7 +755,7 @@ internal fun BuiltInToolsSettings(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
     ) {
         Text(
             text = stringResource(R.string.setting_page_built_in_tools_desc),
@@ -815,7 +816,7 @@ internal fun ProviderOverrideSettings(
     var showRemoveOverrideDialog by remember { mutableStateOf(false) }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
     ) {
         CardGroup(title = { Text(stringResource(R.string.setting_provider_page_provider_override)) }) {
             if (providerOverride != null) {
@@ -896,7 +897,7 @@ internal fun ProviderOverrideSettings(
                             .fillMaxHeight(0.75f)
                             .padding(16.dp)
                             .imePadding(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
                 ) {
                     Text(
                         text = stringResource(R.string.setting_provider_page_configure_provider_override),
@@ -908,7 +909,7 @@ internal fun ProviderOverrideSettings(
                             Modifier
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
                     ) {
                         ProviderConfigure(
                             provider = internalProvider,

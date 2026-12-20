@@ -59,6 +59,7 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 
@@ -131,7 +132,7 @@ fun SettingWebBridgePage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = innerPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup(
@@ -196,7 +197,7 @@ fun SettingWebBridgePage() {
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         ) {
                             DeferredTextField(
                                 value = settings.webBridgeEcsUser,
@@ -226,7 +227,7 @@ fun SettingWebBridgePage() {
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         ) {
                             DeferredTextField(
                                 value = settings.webBridgeRemotePort.toString(),
@@ -455,7 +456,7 @@ fun SettingWebBridgePage() {
                                 webBridgePortValid(settings.webBridgeRemotePort.toString()) &&
                                 webBridgePortValid(settings.webBridgeLocalPort.toString())
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Button(

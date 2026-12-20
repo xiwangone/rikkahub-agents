@@ -96,6 +96,7 @@ import me.rerere.rikkahub.ui.scanner.ScanQRCode
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.ImageUtils
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
@@ -336,7 +337,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 FilterChip(
                     selected = showEnabledOnly,
@@ -378,7 +379,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                         contentPadding =
                             PaddingValues(horizontal = 16.dp, vertical = 8.dp) +
                                 PaddingValues(bottom = innerPadding.calculateBottomPadding()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                         state = lazyListState,
                     ) {
                         items(filteredProviders, key = { it.id }) { provider ->
@@ -455,7 +456,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                         OutlinedButton(
                             onClick = {
                                 pinProviderToTop(vm, target)
@@ -585,7 +586,7 @@ private fun ImportProviderButton(onAdd: (ProviderSetting) -> Unit) {
             },
             text = {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
                 ) {
                     Text(
                         text = stringResource(R.string.setting_provider_page_import_dialog_message),
@@ -595,7 +596,7 @@ private fun ImportProviderButton(onAdd: (ProviderSetting) -> Unit) {
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.inline),
                     ) {
                         // 主要操作：扫描二维码
                         Button(
@@ -848,7 +849,7 @@ private fun ProviderItem(
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.inline),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AutoAIIcon(
@@ -860,7 +861,7 @@ private fun ProviderItem(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 Text(
                     text = provider.name,
@@ -874,8 +875,8 @@ private fun ProviderItem(
                     }
                 }
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     Tag(type = if (provider.enabled) TagType.SUCCESS else TagType.WARNING) {
                         Text(

@@ -45,6 +45,7 @@ import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -143,7 +144,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup {
@@ -242,7 +243,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
             onDismissRequest = { showPauseUpdatesDialog = false },
             title = { Text(stringResource(R.string.setting_updates_pause_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.group)) {
                     Text(stringResource(R.string.setting_updates_pause_desc))
                     ConnectedChoiceButtons(
                         options = UPDATE_PAUSE_DAY_OPTIONS,

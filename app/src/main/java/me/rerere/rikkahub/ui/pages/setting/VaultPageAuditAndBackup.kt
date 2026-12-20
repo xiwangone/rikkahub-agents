@@ -55,6 +55,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.Select
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 
 /**
@@ -106,7 +107,7 @@ internal fun VaultAuditAndBackupSection(
     var auditExpanded by remember { mutableStateOf(false) }
     // 清空审计指纹验证进行中：连点会弹两个指纹窗，后完成的那个会覆盖先完成的确认结果。
     var clearingAudit by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.group)) {
         // 1. 审计日志
         CardGroup(
             title = { Text(stringResource(R.string.vault_audit_title)) },
@@ -129,11 +130,11 @@ internal fun VaultAuditAndBackupSection(
             if (auditExpanded) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     listOf(
                         0 to stringResource(R.string.vault_audit_time_all),
@@ -258,7 +259,7 @@ internal fun VaultAuditAndBackupSection(
                 }
 
                 HorizontalDivider()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
                     OutlinedButton(
                         onClick = { onExportAudit("json") },
                         modifier = Modifier.weight(1f),
@@ -273,7 +274,7 @@ internal fun VaultAuditAndBackupSection(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     Text(stringResource(R.string.vault_audit_retention_days), style = MaterialTheme.typography.labelSmall)
                     Select(
@@ -294,7 +295,7 @@ internal fun VaultAuditAndBackupSection(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     Text(stringResource(R.string.vault_audit_rollup_minutes), style = MaterialTheme.typography.labelSmall)
                     Select(
@@ -387,8 +388,8 @@ internal fun VaultAuditAndBackupSection(
             ) {
                 Text(stringResource(R.string.vault_page_export_format), style = MaterialTheme.typography.labelMedium)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     listOf(
                         VaultFormats.FORMAT_VAULT to stringResource(R.string.vault_format_vault_desc),
@@ -459,7 +460,7 @@ internal fun VaultAuditAndBackupSection(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     Button(
                         onClick = { onLaunchBackupExport(backupPasswordRequiredMsg) },

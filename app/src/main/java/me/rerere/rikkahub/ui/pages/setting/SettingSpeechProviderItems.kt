@@ -42,6 +42,7 @@ import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.tts.provider.TTSProviderSetting
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 
 @Composable
@@ -71,10 +72,10 @@ internal fun TTSProviderItem(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AutoAIIcon(
@@ -173,7 +174,7 @@ internal fun TTSProviderItem(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 状态标签
@@ -275,10 +276,10 @@ internal fun ASRProviderItem(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AutoAIIcon(
@@ -324,7 +325,7 @@ internal fun ASRProviderItem(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isSelected) {

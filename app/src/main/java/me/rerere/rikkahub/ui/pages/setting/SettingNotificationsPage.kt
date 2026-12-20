@@ -60,6 +60,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 
@@ -117,7 +118,7 @@ fun SettingNotificationsPage() {
                     .padding(16.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             // Status
             Text(
@@ -188,7 +189,7 @@ fun SettingNotificationsPage() {
                         Text(stringResource(R.string.setting_page_notifications_whitelist_label))
                     },
                     supportingContent = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                             Text(
                                 text = whitelistSummary(cfg.whitelist.size),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -316,7 +317,7 @@ private fun AppWhitelistPickerDialog(
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 TextField(
                     value = query,

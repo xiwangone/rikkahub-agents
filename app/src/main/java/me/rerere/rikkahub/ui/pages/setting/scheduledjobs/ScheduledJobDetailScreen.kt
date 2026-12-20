@@ -48,6 +48,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.base64Encode
 import me.rerere.rikkahub.utils.formatRelativeAgo
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -137,7 +138,7 @@ fun ScheduledJobDetailScreen(
                 color = CustomColors.topBarColors.containerColor,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -210,7 +211,7 @@ fun ScheduledJobDetailScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             current.description?.takeIf { it.isNotBlank() }?.let { desc ->
                 item {
@@ -274,7 +275,7 @@ fun ScheduledJobDetailScreen(
                         )
                     } else {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
                             modifier = Modifier.padding(top = 6.dp),
                         ) {
                             actions.forEachIndexed { idx, a -> ActionRow(idx + 1, a) }
@@ -293,7 +294,7 @@ fun ScheduledJobDetailScreen(
                 } else {
                     val rel = relativeStrings()
                     val nowMs by rememberTickingNowMs()
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                         for (r in history) {
                             val ago = formatRelativeAgo(r.startedAtMs, nowMs, rel)
                             val line =
@@ -394,7 +395,7 @@ private fun ActionRow(
 private fun StatsBlock(job: ScheduledJobEntity) {
     val rel = relativeStrings()
     val nowMs by rememberTickingNowMs()
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.micro)) {
         val lastRun =
             job.lastRunAtMs?.let {
                 stringResource(

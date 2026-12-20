@@ -31,6 +31,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 fun CustomThemeButtonGroup(
@@ -41,7 +42,7 @@ fun CustomThemeButtonGroup(
 ) {
     Column(
         modifier = modifier.padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
@@ -74,7 +75,7 @@ private fun CustomThemeButton(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
         modifier =
             modifier
                 .clip(RoundedCornerShape(16.dp))

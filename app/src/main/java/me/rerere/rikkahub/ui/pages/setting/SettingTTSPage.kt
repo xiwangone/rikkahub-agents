@@ -46,6 +46,7 @@ import me.rerere.rikkahub.ui.pages.setting.components.TTSProviderConfigure
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.tts.provider.TTSProviderSetting
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -102,7 +103,7 @@ fun SettingTTSPage(vm: SettingVM = koinViewModel()) {
                     .fillMaxSize()
                     .imePadding(),
             contentPadding = innerPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             state = lazyListState,
         ) {
             items(reorderCommit.items, key = { it.id }) { provider ->
@@ -183,7 +184,7 @@ fun SettingTTSPage(vm: SettingVM = koinViewModel()) {
                         .padding(16.dp)
                         .fillMaxHeight(0.72f)
                         .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
             ) {
                 Text(
                     text = stringResource(R.string.setting_tts_page_edit_provider),
@@ -200,7 +201,7 @@ fun SettingTTSPage(vm: SettingVM = koinViewModel()) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     TextButton(
                         onClick = {

@@ -32,6 +32,7 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 // 新建服务商时先选类型的面板（图标尺寸收敛为 34.dp）
 @Composable
@@ -56,7 +57,7 @@ internal fun <T> ProviderTypeSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             Text(
                 text = title,
@@ -76,7 +77,7 @@ internal fun <T> ProviderTypeSheet(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AutoAIIcon(
@@ -124,7 +125,7 @@ internal fun <T> ProviderEditSheet(
                     .fillMaxHeight(0.75f)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             Text(
                 text = title,

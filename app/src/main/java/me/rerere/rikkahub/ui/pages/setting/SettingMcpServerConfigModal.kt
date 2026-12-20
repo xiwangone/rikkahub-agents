@@ -35,6 +35,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.hooks.EditState
 import me.rerere.rikkahub.ui.hooks.EditStateContent
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 internal fun McpServerConfigModal(state: EditState<McpServerConfig>) {
@@ -58,7 +59,7 @@ internal fun McpServerConfigModal(state: EditState<McpServerConfig>) {
                         .fillMaxWidth()
                         .fillMaxHeight(0.75f)
                         .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 val mcpTabs = listOf(
                     object : PagerTab {

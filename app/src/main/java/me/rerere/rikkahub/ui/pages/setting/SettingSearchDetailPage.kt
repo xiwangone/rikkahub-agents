@@ -57,6 +57,7 @@ import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchResult
 import me.rerere.search.SearchService
 import me.rerere.search.SearchServiceOptions
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import kotlin.uuid.Uuid
 import androidx.compose.material3.TopAppBar
@@ -120,7 +121,7 @@ fun SettingSearchDetailPage(
                     .fillMaxSize()
                     .imePadding(),
             contentPadding = padding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item("config") {
                 CardGroup(title = { Text(stringResource(R.string.setting_page_search_config)) }) {
@@ -270,7 +271,7 @@ private fun SearchTestSection(
         formItem {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 SettingTextField(
                     value = query,
@@ -336,7 +337,7 @@ private fun SearchTestSection(
                             )
                         },
                         supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                                 Text(
                                     text = item.url,
                                     style = MaterialTheme.typography.bodySmall,
