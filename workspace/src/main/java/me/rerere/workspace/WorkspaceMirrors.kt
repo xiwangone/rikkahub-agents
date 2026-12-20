@@ -52,7 +52,7 @@ object WorkspaceMirrorPresets {
         listOf(
             WorkspaceMirrorPreset("official", "Official", "", "Global"),
             WorkspaceMirrorPreset("tuna", "Tsinghua TUNA", "https://mirrors.tuna.tsinghua.edu.cn", "China"),
-            WorkspaceMirrorPreset("aliyun", "Alibaba", "http://mirrors.aliyun.com", "China"),
+            WorkspaceMirrorPreset("aliyun", "Alibaba", "https://mirrors.aliyun.com", "China"),
             WorkspaceMirrorPreset("ustc", "USTC", "https://mirrors.ustc.edu.cn", "China"),
             WorkspaceMirrorPreset("huawei", "Huawei", "https://repo.huaweicloud.com", "China"),
             WorkspaceMirrorPreset("tencent", "Tencent", "https://mirrors.cloud.tencent.com", "China"),

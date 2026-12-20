@@ -146,7 +146,7 @@ class CredentialResolverTest {
     @Test
     fun `name filtered check denies non whitelisted name and passes whitelisted one`() {
         perform {
-            val resolver = CredentialResolver(emptyRepository()) { name -> name == "ALLOWED_CRED" }
+            val resolver = CredentialResolver(emptyRepository(), isAuthorized = { name -> name == "ALLOWED_CRED" })
             val denied = resolver.resolve("OTHER_CRED", CredentialPurpose.SSH_AUTH, caller = "test", audit = false)
             assertTrue(denied is CredentialResolution.NotAuthorized)
             // 白名单内的名字通过授权门（空库 → Missing，说明门已放行）。
@@ -191,7 +191,7 @@ class CredentialResolverTest {
     @Test
     fun `authorization check failure denies instead of throwing`() {
         perform {
-            val resolver = CredentialResolver(emptyRepository()) { throw IllegalStateException("session store unavailable") }
+            val resolver = CredentialResolver(emptyRepository(), isAuthorized = { throw IllegalStateException("session store unavailable") })
             val r = resolver.resolve("ANY_CRED", CredentialPurpose.SSH_AUTH, caller = "test", audit = false)
             assertTrue(r is CredentialResolution.NotAuthorized)
         }
@@ -238,7 +238,7 @@ class CredentialResolverTest {
     @Test
     fun `legacy pre-normalization name resolves via normalized retry`() {
         perform {
-            val resolver = CredentialResolver(legacyNameRepository()) { true }
+            val resolver = CredentialResolver(legacyNameRepository(), isAuthorized = { true })
             val r = resolver.resolve("PC ED25519 KEY", CredentialPurpose.SSH_AUTH, caller = "test", audit = false)
             assertTrue(r is CredentialResolution.Granted)
             assertEquals("fake-private-key", (r as CredentialResolution.Granted).value)
@@ -248,7 +248,7 @@ class CredentialResolverTest {
     @Test
     fun `exact normalized name still resolves directly`() {
         perform {
-            val resolver = CredentialResolver(legacyNameRepository()) { true }
+            val resolver = CredentialResolver(legacyNameRepository(), isAuthorized = { true })
             val r = resolver.resolve("PC_ED25519_KEY", CredentialPurpose.SSH_AUTH, caller = "test", audit = false)
             assertTrue(r is CredentialResolution.Granted)
             assertEquals("fake-private-key", (r as CredentialResolution.Granted).value)
@@ -273,7 +273,7 @@ class CredentialResolverTest {
     @Test
     fun `field reference with legacy name resolves via normalized retry`() {
         perform {
-            val resolver = CredentialResolver(legacyNameRepository()) { true }
+            val resolver = CredentialResolver(legacyNameRepository(), isAuthorized = { true })
             val r = resolver.resolveRef(
                 "PC ED25519 KEY.endpoint",
                 CredentialPurpose.WEB_BRIDGE,
@@ -285,10 +285,61 @@ class CredentialResolverTest {
         }
     }
 
+    private fun entryRepository(metaJson: String): CredentialVaultRepository {
+        val entry = VaultCredentialEntity(
+            name = "LOCKED_CRED",
+            metaJson = metaJson,
+            valueEncrypted = ProviderCredentialCipher.encrypt("fake-value"),
+        )
+        return emptyRepository(entries = mapOf(entry.name to entry))
+    }
+
+    @Test
+    fun `trashed entry is rejected on resolve and field reference`() {
+        perform {
+            val repository = entryRepository(
+                "{\"trashed_at\":\"1700000000000\",\"endpoint\":\"https://example.com\"}",
+            )
+            val resolver = CredentialResolver(repository, isAuthorized = { true })
+            val r = resolver.resolve("LOCKED_CRED", CredentialPurpose.HTTP_HEADER, caller = "test", audit = false)
+            assertTrue(r is CredentialResolution.Rejected)
+            val field = resolver.resolveRef(
+                "LOCKED_CRED.endpoint",
+                CredentialPurpose.HTTP_HEADER,
+                caller = "test",
+                audit = false,
+            )
+            assertTrue(field is CredentialResolution.Rejected)
+        }
+    }
+
+    @Test
+    fun `biometric locked entry needs gate verification`() {
+        perform {
+            val repository = entryRepository("{\"biometric_lock\":\"true\"}")
+            val noGate = CredentialResolver(repository, isAuthorized = { true })
+                .resolve("LOCKED_CRED", CredentialPurpose.HTTP_HEADER, caller = "test", audit = false)
+            assertTrue(noGate is CredentialResolution.Rejected)
+            val denied = CredentialResolver(
+                repository,
+                isAuthorized = { true },
+                biometricGate = { false },
+            ).resolve("LOCKED_CRED", CredentialPurpose.HTTP_HEADER, caller = "test", audit = false)
+            assertTrue(denied is CredentialResolution.Rejected)
+            val granted = CredentialResolver(
+                repository,
+                isAuthorized = { true },
+                biometricGate = { true },
+            ).resolve("LOCKED_CRED", CredentialPurpose.HTTP_HEADER, caller = "test", audit = false)
+            assertTrue(granted is CredentialResolution.Granted)
+            assertEquals("fake-value", (granted as CredentialResolution.Granted).value)
+        }
+    }
+
     @Test
     fun `truly missing name stays Missing after normalized retry`() {
         perform {
-            val resolver = CredentialResolver(emptyRepository()) { true }
+            val resolver = CredentialResolver(emptyRepository(), isAuthorized = { true })
             val r = resolver.resolve("NO_SUCH_CRED", CredentialPurpose.WEB_BRIDGE, caller = "test", audit = false)
             assertTrue(r is CredentialResolution.Missing)
             assertEquals("NO_SUCH_CRED", (r as CredentialResolution.Missing).name)

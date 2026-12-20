@@ -14,21 +14,38 @@ import java.util.Locale
  * 不做通用高熵串猜测，避免把正常日志文本误掩成 *** 反而无法排查。
  */
 object LogRedactor {
-    /** 请求头中的敏感字段：匹配时对值做脱敏 */
-    private val SENSITIVE_HEADER_KEYS =
+    /**
+     * 请求头日志白名单：只有这些已知不含凭证的头才原样打印，其余一律掩掉。
+     * 黑名单列举敏感头名必然漏掉用户自配的自定义凭证头（如网关的
+     * `cf-access-client-secret`、自建服务的任意 `x-*-auth`），白名单下
+     * 新头名默认不打印。代价是排查时看不到自定义头的原值，可接受。
+     */
+    private val SAFE_HEADER_KEYS =
         setOf(
-            "authorization",
-            "proxy-authorization",
-            "x-api-key",
-            "x-goog-api-key",
-            "api-key",
-            "apikey",
-            "x-auth-token",
-            "x-access-token",
-            "token",
-            "cookie",
-            "set-cookie",
+            "accept",
+            "accept-encoding",
+            "accept-language",
+            "anthropic-version",
+            "cache-control",
+            "connection",
+            "content-length",
+            "content-type",
+            "date",
+            "etag",
+            "expires",
+            "host",
+            "last-modified",
+            "openai-version",
+            "pragma",
+            "retry-after",
+            "server",
+            "user-agent",
+            "vary",
+            "x-request-id",
         )
+
+    /** 限流计数类响应头前缀：只有数值配额，可原样打印。 */
+    private val SAFE_HEADER_PREFIXES = listOf("x-ratelimit-", "ratelimit-")
 
     /**
      * 自由文本中「敏感键名 = 值」形态的键名集合（大小写不敏感，见 [KEYED_SECRET_REGEX]）。
@@ -97,18 +114,26 @@ object LogRedactor {
         return trimmed.take(3) + "***" + trimmed.takeLast(3)
     }
 
-    /**
-     * 判断请求头是否敏感（大小写不敏感）。
-     */
-    fun isSensitiveHeader(key: String): Boolean = key.lowercase(Locale.ROOT) in SENSITIVE_HEADER_KEYS
+    /** 请求头是否在日志白名单内（大小写不敏感）。 */
+    fun isSafeHeader(key: String): Boolean {
+        val normalized = key.lowercase(Locale.ROOT)
+        return normalized in SAFE_HEADER_KEYS ||
+            SAFE_HEADER_PREFIXES.any { normalized.startsWith(it) }
+    }
 
     /**
-     * 单个请求头脱敏：敏感字段的值替换为脱敏后的值。
+     * 判断请求头是否敏感（大小写不敏感）：不在白名单内即按敏感处理。
+     */
+    fun isSensitiveHeader(key: String): Boolean = !isSafeHeader(key)
+
+    /**
+     * 单个请求头脱敏：白名单内的原样返回，其余整体掩掉（不保留首尾片段，
+     * 自定义凭证头的长度与片段同样不进日志）。
      */
     fun maskHeader(
         key: String,
         value: String,
-    ): String = if (isSensitiveHeader(key)) maskSecret(value) else value
+    ): String = if (isSafeHeader(key)) value else "***"
 
     /**
      * 对请求头 map 脱敏。

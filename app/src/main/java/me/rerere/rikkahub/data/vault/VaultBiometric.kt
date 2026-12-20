@@ -7,6 +7,9 @@ import me.rerere.rikkahub.data.ai.tools.local.BiometricResult
 import me.rerere.rikkahub.data.ai.tools.local.BiometricResultBuffer
 import me.rerere.rikkahub.data.ai.tools.local.ToolHostActivity
 import java.util.UUID
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
+import org.koin.java.KoinJavaComponent.getKoin
 
 /**
  * Vault 指纹门禁封装。
@@ -49,5 +52,24 @@ object VaultBiometric {
             is BiometricResult.Success -> true
             else -> false
         }
+    }
+}
+
+/**
+ * 单条生物识别锁的验证回调（供 CredentialResolver 的 biometricGate）：
+ * 弹整库生物门同一套验证窗，副标题带条目名。验证组件取不到时返回 false
+ * （fail-closed），不把锁降级成无操作。
+ */
+fun vaultBiometricGate(context: Context): suspend (VaultCredentialEntity) -> Boolean = { entry ->
+    val buffer = runCatching { getKoin().get<BiometricResultBuffer>() }.getOrNull()
+    if (buffer == null) {
+        false
+    } else {
+        VaultBiometric.authenticate(
+            context = context.applicationContext,
+            buffer = buffer,
+            title = context.getString(R.string.vault_biometric_view_title),
+            subtitle = entry.name,
+        )
     }
 }

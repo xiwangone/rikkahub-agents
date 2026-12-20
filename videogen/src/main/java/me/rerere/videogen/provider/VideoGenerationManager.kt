@@ -10,6 +10,7 @@ import me.rerere.videogen.provider.providers.AliyunVideoGenerationProvider
 import me.rerere.videogen.provider.providers.ApiMartVideoGenerationProvider
 import me.rerere.videogen.provider.providers.MiniMaxVideoGenerationProvider
 import me.rerere.videogen.provider.providers.VolcengineVideoGenerationProvider
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -17,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 class VideoGenerationManager(
-    client: OkHttpClient = OkHttpClient(),
+    client: OkHttpClient = OkHttpClient.Builder().addCleartextGate().build(),
 ) {
     private val aliyun = AliyunVideoGenerationProvider(client)
     private val volcengine = VolcengineVideoGenerationProvider(client)

@@ -69,6 +69,8 @@ internal data class SshCertificateInfo(
     val isUserCertificate: Boolean,
     val validAfterEpochSeconds: Long,
     val validBeforeEpochSeconds: Long,
+    val keyId: String = "",
+    val principals: List<String> = emptyList(),
 )
 
 /**
@@ -104,8 +106,9 @@ internal fun parseSshCertificate(certificateText: String): SshCertificateInfo {
     reader.readString() // embedded public key
     reader.readLong() // serial
     val type = reader.readInt()
-    reader.readString() // key id
-    reader.readString() // valid principals
+    val keyId = reader.readString()
+    // Valid principals are a nested buffer of length-prefixed strings.
+    val principals = parsePrincipals(reader.readStringBytes())
     val validAfter = reader.readLong()
     val validBefore = reader.readLong()
     return SshCertificateInfo(
@@ -113,6 +116,8 @@ internal fun parseSshCertificate(certificateText: String): SshCertificateInfo {
         isUserCertificate = type == 1,
         validAfterEpochSeconds = validAfter,
         validBeforeEpochSeconds = validBefore,
+        keyId = keyId,
+        principals = principals,
     )
 }
 
@@ -189,18 +194,32 @@ internal fun installSshIdentity(jsch: JSch, auth: SshAuth) {
 /** PEM text needs a trailing newline or JSch rejects it at load time. */
 private fun String.withTrailingNewline(): String = if (endsWith("\n")) this else "$this\n"
 
+/** Principals buffer: repeated length-prefixed strings; malformed tails stop the list. */
+private fun parsePrincipals(buffer: ByteArray): List<String> {
+    val reader = SshWireReader(buffer)
+    val principals = mutableListOf<String>()
+    while (true) {
+        val next = runCatching { reader.readString() }.getOrNull() ?: break
+        if (next.isBlank()) break
+        principals += next
+    }
+    return principals
+}
+
 /** Minimal reader for SSH wire format: length-prefixed strings, uint32, uint64.
  * Overrunning the buffer means the certificate is truncated, so the reader
  * throws [IllegalArgumentException] directly and callers need no catch. */
 private class SshWireReader(private val bytes: ByteArray) {
     private var offset = 0
 
-    fun readString(): String {
+    fun readString(): String = readStringBytes().toString(Charsets.UTF_8)
+
+    fun readStringBytes(): ByteArray {
         val length = readInt()
         if (length < 0 || offset + length > bytes.size) {
             throw IllegalArgumentException("ssh certificate is truncated")
         }
-        val value = bytes.copyOfRange(offset, offset + length).toString(Charsets.UTF_8)
+        val value = bytes.copyOfRange(offset, offset + length)
         offset += length
         return value
     }

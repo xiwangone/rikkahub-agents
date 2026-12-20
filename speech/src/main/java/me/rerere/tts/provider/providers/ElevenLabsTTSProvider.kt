@@ -10,6 +10,7 @@ import me.rerere.tts.provider.TTSProvider
 import me.rerere.tts.provider.TTSProviderException
 import me.rerere.tts.provider.TTSProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -26,6 +27,7 @@ class ElevenLabsTTSProvider : TTSProvider<TTSProviderSetting.ElevenLabs> {
         OkHttpClient
             .Builder()
             .readTimeout(120, TimeUnit.SECONDS)
+            .addCleartextGate()
             .build()
 
     override fun generateSpeech(

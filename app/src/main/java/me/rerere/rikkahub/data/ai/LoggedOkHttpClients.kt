@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 
 /**
@@ -18,5 +19,7 @@ import okhttp3.OkHttpClient
  */
 object LoggedOkHttpClients {
     fun builder(): OkHttpClient.Builder =
-        OkHttpClient.Builder().addNetworkInterceptor(RequestLoggingInterceptor())
+        OkHttpClient.Builder()
+            .addCleartextGate()
+            .addNetworkInterceptor(RequestLoggingInterceptor())
 }

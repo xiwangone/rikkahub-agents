@@ -16,8 +16,10 @@ package me.rerere.rikkahub.data.ai.tools
  * If you add a new LLM-callable tool, decide:
  *   - Is it side-effecting (writes to disk, runs shell, controls hardware, posts to a
  *     remote service, manipulates UI)? → add it here.
- *   - Is it a pure read (battery, location, screenshot, list-installed-apps)? → leave it
+ *   - Is it a pure read with no personal content (battery, brightness)? → leave it
  *     out; the user doesn't need to be interrupted for "what's the brightness".
+ *     Reads that surface personal content (location, screenshot, installed apps,
+ *     notifications, window tree) are gated like contacts/sms below.
  *
  * Privacy-sensitive READS (contacts, sms, call log) ARE in here: reading PII off the
  * device into an LLM context deserves the same friction as a write does — the secret
@@ -29,7 +31,13 @@ object ToolApprovalDefaults {
     val ALWAYS_ASK: Set<String> = setOf(
         // Shell / arbitrary code execution
         "termux_run_command",
-        "termux_session_start",  // opens a persistent interactive shell; the meaningful consent moment
+        "termux_session_start",  // opens a persistent interactive shell
+        // Sending input to a live shell is arbitrary command execution. Approval at
+        // session start cannot cover later sends: content the model reads afterwards
+        // (web pages, files, notifications) could steer a send the user never saw.
+        // Per-send approval keeps the consent attached to the actual command text;
+        // users who trust a session can grant chat/always scope like ssh_exec.
+        "termux_session_send",
         "transcribe_audio_file",  // shells out to whisper-cli via Termux; reads arbitrary audio files
         "eval_javascript",
 
@@ -113,6 +121,16 @@ object ToolApprovalDefaults {
         // into model context is PII exfiltration like contacts/sms, so they get
         // the same gate (previously ungated: the keyboard KDoc claimed the read
         // tools were "deliberately NOT" gated, and clipboard_tool had no entry).
+        // Sensitive reads: precise location, screen contents, installed-app
+        // inventory, notification bodies and the accessibility window tree all
+        // carry personal content into model context, same as contacts/sms.
+        "get_location",
+        "take_screenshot",
+        "browser_screenshot",
+        "list_installed_apps",
+        "list_active_notifications",
+        "list_recent_notifications",
+        "read_window_tree",
         "clipboard_tool",
         "keyboard_read_field",
         "keyboard_editor_info",
@@ -235,9 +253,9 @@ object ToolApprovalDefaults {
 
         // In-app browser write tools (Phase 21 / Pass 2). The browser can carry auth tokens
         // in cookies, so anything that mutates page state OR runs JS is approval-gated. Read
-        // tools (open, current_url, screenshot, get_text, get_dom, get_links, back, forward,
-        // wait_for) are NOT in this set — reading text out of a page is the same trust level
-        // as taking a screenshot or reading any other LLM context. browser_done is the
+        // tools (open, current_url, get_text, get_dom, get_links, back, forward,
+        // wait_for) are NOT in this set; browser_screenshot is gated in the
+        // sensitive-reads section above. browser_done is the
         // loop-control sentinel and never side-effects.
         "browser_click",
         "browser_type",
@@ -255,12 +273,10 @@ object ToolApprovalDefaults {
         // anything the LLM puts in the URL / body / headers, so it gets the same
         // approval gate as every other outbound call.
         "web_fetch",
-        // web_extract performs the same outbound GET as web_fetch, so it carries the same
-        // trust footprint and inherits the same approval gate.
-        "web_extract",
         // Plaintext Vault exports write recoverable credentials to a workspace file.
         "vault_export_env",
         "vault_export_loadcreds",
+        "vault_export_file",
 
         // Phase 25 — Phase 3 second cut. Every mutating tool is approval-gated; the
         // read-only tools (keystore_verify, keystore_list_keys, list_storage_volumes,
@@ -355,9 +371,13 @@ object ToolApprovalDefaults {
         // arbitrary hosts. Per-call confirmation every time; see [isAutoApprovable].
         "vault_ssh_exec",
         "vault_http_exec",
+        "vault_totp_code",
         // Plaintext exports require per-call approval and are excluded from all grant scopes below.
+        // vault_export_file writes the same recoverable plaintext (a credential file instead
+        // of env lines), so it carries the identical per-call contract.
         "vault_export_env",
         "vault_export_loadcreds",
+        "vault_export_file",
         // save_ssh_host 决定已保存主机的 host/port/user/ssh_options，而 ssh_exec_saved 等会把
         // 主机条目里引用的 vault 凭证（`$$` 口令、vault_credential 私钥）发往该主机。若保存可被
         // blanket 放行，一个无人值守的回合就能"先改条目指向别处、再 ssh_exec_saved"，等于绕开
@@ -373,7 +393,7 @@ object ToolApprovalDefaults {
     )
 
     /** Plaintext exports contain recoverable credentials and therefore require a fresh choice per call. */
-    val NO_CHAT_SCOPE: Set<String> = setOf("vault_export_env", "vault_export_loadcreds")
+    val NO_CHAT_SCOPE: Set<String> = setOf("vault_export_env", "vault_export_loadcreds", "vault_export_file")
 
     /** Whether a tool may be granted once for the current conversation. */
     fun allowsChatScope(toolName: String): Boolean = toolName !in NO_CHAT_SCOPE

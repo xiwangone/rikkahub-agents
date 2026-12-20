@@ -53,19 +53,20 @@ class ExternalAutomationReceiver : BroadcastReceiver(), KoinComponent {
         val requestId = intent.getStringExtra(ExternalAutomationDispatcher.EXTRA_REQUEST_ID)
         val returnAction = intent.getStringExtra(ExternalAutomationDispatcher.EXTRA_RETURN_ACTION)
         val returnPackage = intent.getStringExtra(ExternalAutomationDispatcher.EXTRA_RETURN_PACKAGE)
-        // Broadcast-receiver path lacks callingPackage. Treat caller as `<adb>` for log
-        // purposes; trust gate will reject unless someone has explicitly opted-in.
-        val callerLabel =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val uid = sentFromUid
-                if (uid == Process.SHELL_UID || uid == Process.ROOT_UID || uid == Process.myUid()) {
-                    "<adb>"
-                } else {
-                    sentFromPackage ?: "<unverified_broadcast>"
-                }
+        val callerLabel = externalAutomationCallerLabel(
+            sdkInt = Build.VERSION.SDK_INT,
+            sentFromUid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                sentFromUid
             } else {
-                "<adb>"
-            }
+                -1
+            },
+            sentFromPackage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                sentFromPackage
+            } else {
+                null
+            },
+            ownUid = Process.myUid(),
+        )
 
         when (val classification = dispatcher.classifyCaller(callerLabel)) {
             is ExternalAutomationDispatcher.TrustResult.Disabled -> {
@@ -101,5 +102,32 @@ class ExternalAutomationReceiver : BroadcastReceiver(), KoinComponent {
     companion object {
         // 类名 ExternalAutomationReceiver 26 字符, 超过 23 字符会被 logcat 截断, Automation 缩写为 Auto。
         private const val TAG = "ExternalAutoReceiver"
+    }
+}
+
+/** Label for a broadcast whose sender cannot be identified; never trusted. */
+internal const val UNVERIFIED_CALLER_LABEL = "<unverified_broadcast>"
+
+/**
+ * Caller label for the broadcast path. `sentFromUid` / `sentFromPackage`
+ * exist only on API 34+; below that any installed app can send this
+ * broadcast, so the sender is unverifiable and must not be labelled `<adb>`
+ * (a label the user may have trusted for real ADB workflows, which would
+ * let every app inherit that trust). `<adb>` is reserved for senders the
+ * platform identifies as shell / root / this app itself.
+ */
+internal fun externalAutomationCallerLabel(
+    sdkInt: Int,
+    sentFromUid: Int,
+    sentFromPackage: String?,
+    ownUid: Int,
+): String {
+    if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return UNVERIFIED_CALLER_LABEL
+    return when {
+        sentFromUid == Process.SHELL_UID ||
+            sentFromUid == Process.ROOT_UID ||
+            sentFromUid == ownUid -> "<adb>"
+        sentFromPackage.isNullOrBlank() -> UNVERIFIED_CALLER_LABEL
+        else -> sentFromPackage
     }
 }

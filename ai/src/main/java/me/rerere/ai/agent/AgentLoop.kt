@@ -144,15 +144,21 @@ internal class AgentLoop(
     private fun canFinishTurn(current: UIMessage?, steps: Int, appended: Boolean): Boolean =
         current != null && steps > 0 && !appended
 
-    /** 换掉权威历史；末尾是助手消息时它仍是本轮正在积累的助手消息 */
+    /**
+     * 换掉权威历史；末尾是助手消息时它仍是本轮正在积累的助手消息，
+     * 末尾不是助手消息时本轮还没有工作消息，下一步生成时新建。
+     * workingMessage 必须与历史末尾同步，否则旧助手消息会被重复拼进请求，
+     * 或合成提醒（user 角色）被当成工作消息继续合并。
+     */
     private fun applyHistory(messages: List<UIMessage>) {
         val last = messages.lastOrNull()
+        history.clear()
         if (last?.role == MessageRole.ASSISTANT) {
-            history.clear()
             history.addAll(messages.dropLast(1))
+            workingMessage = last
         } else {
-            history.clear()
             history.addAll(messages)
+            workingMessage = null
         }
     }
 
@@ -217,7 +223,21 @@ internal class AgentLoop(
         } else {
             generate(step.messages, params, base)
         }
-        val finished = hooks.finishStep(generated, newPartsFrom = base.parts.size).copy(finishedAt = now())
+        val finishedFromHook =
+            hooks.finishStep(generated, newPartsFrom = base.parts.size).copy(finishedAt = now())
+        // finishStep 必须返回本步的助手消息。若钩子误把历史末尾的合成提醒
+        // （user 角色）当成本步结果返回，工作消息会被换成提醒，下一步流式
+        // 合并就会在提醒之后再追加助手消息。此时保留生成结果并留日志，
+        // 不让错误角色进入工作消息。
+        val finished = if (finishedFromHook.role == MessageRole.ASSISTANT) {
+            finishedFromHook
+        } else {
+            AppLogger.w(
+                TAG,
+                "finishStep returned ${finishedFromHook.role} message; keeping generated assistant message",
+            )
+            generated.copy(finishedAt = now())
+        }
         update(finished)
         return (finished.stepCount - base.stepCount).coerceAtLeast(0)
     }
@@ -270,7 +290,10 @@ internal class AgentLoop(
                             requestCount = maxOf(requestCount, chunk.requestCount)
                         }
                         attempt = try {
-                            handler.handle(listOf(attempt), chunk).single()
+                            // handler 的契约是合并进末尾助手消息，末尾不是助手时
+                            // 会追加一条空助手消息再合并，返回列表因此可能比入参
+                            // 多一条；取末条（合并后的助手消息），不能用 single()。
+                            handler.handle(listOf(attempt), chunk).last()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
@@ -501,6 +524,12 @@ internal class AgentLoop(
     private fun findTool(name: String) = activeTools.find { it.name == name }
 
     private suspend fun update(updated: UIMessage) {
+        // 不变量：workingMessage 只能是助手消息或 null。非助手消息
+        // （如合成提醒）只进 history，绝不能成为下一步合并的基消息。
+        if (updated.role != MessageRole.ASSISTANT) {
+            AppLogger.w(TAG, "ignoring non-assistant working message update: ${updated.role}")
+            return
+        }
         workingMessage = updated
         events.emit(AgentEvent.MessageUpdated(updated))
     }

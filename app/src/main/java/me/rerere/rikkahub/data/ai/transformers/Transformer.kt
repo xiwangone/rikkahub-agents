@@ -131,27 +131,36 @@ suspend fun List<UIMessage>.visualTransforms(
  *
  * 生命周期与一个 step 的流式输出一致（step 边界清空），避免跨 step 上下文变化后脏读。
  * 只缓存历史段，末条消息每次都重算——它正是流式期间唯一在变的那条。
+ *
+ * 缓存键必须含内容哈希、不能只看 id：合成提醒（user 角色）追加到历史末尾后，
+ * 本轮助手消息落进历史段且仍在流式增长，只看 id 会命中旧结果，
+ * 把续写文本整段吞掉。内容变了就重算历史段，正常流式（助手在末尾）历史段
+ * 不变，仍命中缓存。
  */
 class OutputTransformCache {
-    private var headIds: List<Uuid>? = null
+    private var headKey: List<Pair<Uuid, Int>>? = null
     private var headResult: List<UIMessage>? = null
 
     fun clear() {
-        headIds = null
+        headKey = null
         headResult = null
     }
 
-    internal fun cachedHead(ids: List<Uuid>): List<UIMessage>? =
-        if (headIds == ids) headResult else null
+    internal fun cachedHead(head: List<UIMessage>): List<UIMessage>? =
+        if (headKey == headCacheKey(head)) headResult else null
 
     internal fun storeHead(
-        ids: List<Uuid>,
+        head: List<UIMessage>,
         result: List<UIMessage>,
     ) {
-        headIds = ids
+        headKey = headCacheKey(head)
         headResult = result
     }
 }
+
+/** 历史段缓存键：id + 内容哈希，任一消息内容变化即失效。 */
+internal fun headCacheKey(head: List<UIMessage>): List<Pair<Uuid, Int>> =
+    head.map { it.id to it.hashCode() }
 
 /**
  * 输出变换的增量版本：历史消息段复用上次结果，只对末条消息重新变换。
@@ -177,13 +186,12 @@ suspend fun List<UIMessage>.visualTransformsIncremental(
     }
 
     val head = dropLast(1)
-    val headIds = head.map { it.id }
     val transformedHead =
-        cache.cachedHead(headIds)
+        cache.cachedHead(head)
             ?: run {
                 val fresh = head.visualTransforms(transformers, context, model, assistant, settings)
                 if (fresh.size != head.size) return fullFallback()
-                cache.storeHead(headIds, fresh)
+                cache.storeHead(head, fresh)
                 fresh
             }
     if (transformedHead.size != head.size) return fullFallback()

@@ -71,14 +71,15 @@ import me.rerere.rikkahub.ui.components.setting.NetworkAccessField
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.data.vault.CredentialType
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import androidx.compose.material3.TopAppBar
 
 private const val WEB_SERVER_SECURITY_PREFERENCES = "web_server_security"
 private const val LAN_ACCESS_WARNING_ACKNOWLEDGED = "lan_access_warning_acknowledged"
 
 /**
- * 清空密码是否需要先确认：只有“新值为空且身份验证当前开着”时才需要——
- * 此时保存会联动关掉身份验证，不能悄悄做。
+ * 清空密码是否需要先确认：身份验证始终开启，清空后 Web 界面将无法登录，
+ * 直到重新设置密码，不能悄悄做。
  */
 internal fun passwordClearNeedsConfirm(newValue: String, jwtEnabled: Boolean): Boolean =
     newValue.isBlank() && jwtEnabled
@@ -150,7 +151,15 @@ fun SettingWebServerPage() {
         }
     }
 
+    val jwtNeedsPasswordText = stringResource(R.string.setting_page_web_server_jwt_needs_password)
+
     fun startWebServer() {
+        secretState.commitAll()
+        if (accessPasswordText.isBlank()) {
+            // 鉴权始终开启：没设访问密码就不启动，避免开出无鉴权服务。
+            toaster.show(jwtNeedsPasswordText)
+            return
+        }
         val intent =
             Intent(context, WebServerService::class.java).apply {
                 action = WebServerService.ACTION_START
@@ -177,21 +186,6 @@ fun SettingWebServerPage() {
     fun copyUrl(url: String) {
         clipboardManager.setText(AnnotatedString(url))
         toaster.show(copiedText)
-    }
-
-    val jwtNeedsPasswordText = stringResource(R.string.setting_page_web_server_jwt_needs_password)
-
-    // 开关保持可点：没密码时点开只提示、不生效；关闭随时可关。
-    fun trySetJwt(checked: Boolean) {
-        secretState.commitAll()
-        if (checked && accessPasswordText.isBlank()) {
-            toaster.show(jwtNeedsPasswordText)
-            return
-        }
-        scope.launch {
-            // 取反读最新持久值，快速连点不写错末态。
-            settingsStore.update { it.copy(webServerJwtEnabled = !it.webServerJwtEnabled) }
-        }
     }
 
     Scaffold(
@@ -262,7 +256,7 @@ fun SettingWebServerPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = innerPadding + PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
 
@@ -349,14 +343,14 @@ fun SettingWebServerPage() {
                         },
                     )
                     item(
-                        onClick = { trySetJwt(!settings.webServerJwtEnabled) },
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_jwt_enable_desc)) },
                         trailingContent = {
                             Switch(
                                 modifier = Modifier.testTag("web_server_jwt_switch"),
-                                checked = settings.webServerJwtEnabled,
-                                onCheckedChange = { checked -> trySetJwt(checked) },
+                                checked = true,
+                                onCheckedChange = null,
+                                enabled = false,
                             )
                         },
                     )
@@ -367,15 +361,15 @@ fun SettingWebServerPage() {
                                 value = accessPasswordText,
                                 onValueChange = { value ->
                                     accessPasswordText = value
-                                    if (passwordClearNeedsConfirm(value, settings.webServerJwtEnabled)) {
-                                        // 清空密码会联动关掉身份验证：先弹确认，不再悄悄关。
+                                    if (passwordClearNeedsConfirm(value, jwtEnabled = true)) {
+                                        // 清空密码后 Web 界面将无法登录：先弹确认，不再悄悄清。
                                         pendingPasswordClear.request()
                                     } else {
                                         scope.launch {
                                             settingsStore.update {
                                                 it.copy(
                                                     webServerAccessPassword = value,
-                                                    webServerJwtEnabled = it.webServerJwtEnabled && value.isNotBlank(),
+                                                    webServerJwtEnabled = true,
                                                 )
                                             }
                                         }
@@ -469,7 +463,7 @@ fun SettingWebServerPage() {
         onConfirm = {
             pendingPasswordClear.confirm()
             scope.launch {
-                settingsStore.update { it.copy(webServerAccessPassword = "", webServerJwtEnabled = false) }
+                settingsStore.update { it.copy(webServerAccessPassword = "", webServerJwtEnabled = true) }
             }
         },
         onDismiss = {

@@ -14,6 +14,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.network.CleartextApprovalManager
+import me.rerere.rikkahub.ui.components.ExternalToolApprovalHost
+import me.rerere.rikkahub.ui.components.message.CleartextApprovalDialog
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import java.io.File
 
@@ -78,6 +81,9 @@ class BrowserActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Approval-card host (card rendered below): cleartext decisions
+        // only wait while a host activity is started.
+        CleartextApprovalManager.attachApprovalHost(this)
 
         // Optional companion conversation. browser_open passes the calling chat's id so the
         // mini-chat overlay can drive the same chat — user watches the AI work and can
@@ -146,6 +152,11 @@ class BrowserActivity : ComponentActivity() {
                     initialUrl = intent?.getStringExtra(EXTRA_INITIAL_URL) ?: "about:blank",
                     conversationId = conversationId,
                 )
+                // Approval cards must render in whichever activity is in
+                // the foreground: a request raised while the browser is
+                // open would otherwise wait unseen until its timeout.
+                CleartextApprovalDialog()
+                ExternalToolApprovalHost()
             }
         }
     }

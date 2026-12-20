@@ -111,6 +111,27 @@ class McpUrlGuardTest {
             McpUrlGuard.isLoopback("[0:0:0:0:0:0:0:1]"))
     }
 
+    @Test fun `numeric loopback forms rejected in headless context`() {
+        for (lp in listOf(
+            "http://017700000001:9090/sse",
+            "http://0x7f000001:9090/sse",
+            "http://2130706433:9090/sse",
+            "http://0177.0.0.1:9090/sse",
+            "http://0x7f.0.0.1:9090/sse",
+            "http://127.1:9090/sse",
+            "http://127.0.1:9090/sse",
+        )) {
+            val r = McpUrlGuard.check(lp, headless = true)
+            assertTrue("expected reject for numeric loopback $lp", r is McpUrlGuard.Result.Reject)
+        }
+        assertTrue(McpUrlGuard.isLoopback("017700000001"))
+        assertTrue(McpUrlGuard.isLoopback("0x7f000001"))
+        assertTrue(McpUrlGuard.isLoopback("2130706433"))
+        assertEquals(false, McpUrlGuard.isLoopback("134744072"))
+        assertEquals(false, McpUrlGuard.isLoopback("0x08080808"))
+        assertEquals(false, McpUrlGuard.isLoopback("010000000001"))
+    }
+
     @Test fun `audit bypass urls rejected in headless context`() {
         for (lp in listOf(
             "http://localhost.:9090/sse",

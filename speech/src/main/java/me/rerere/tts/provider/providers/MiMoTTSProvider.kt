@@ -17,6 +17,7 @@ import me.rerere.tts.provider.TTSProvider
 import me.rerere.tts.provider.TTSProviderException
 import me.rerere.tts.provider.TTSProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -134,6 +135,7 @@ class MiMoTTSProvider : TTSProvider<TTSProviderSetting.MiMo> {
         OkHttpClient
             .Builder()
             .readTimeout(120, TimeUnit.SECONDS)
+            .addCleartextGate()
             .build()
 
     // MiMo 支持在朗读文本中嵌入风格/音频标签控制语气与情感

@@ -2,38 +2,48 @@
 <!--
    Cloud-backup + device-transfer rules (API 31+).
 
-   Default: nothing is backed up. We explicitly include only `files/upload/`
-   so the user's saved attachments survive a device move; everything else
-   stays on-device.
+   Cloud backup carries nothing: the domain-wide excludes cover every
+   storage domain, and the per-directory excludes name the user-data
+   directories explicitly. The conversation database, DataStore (provider
+   keys, tokens) and credential material must not leave the device, and
+   backing up `files/upload/` alone would upload user attachments to cloud
+   backup as orphans (no database rows survive to reference them) while
+   burning the per-app backup quota.
 
-   Why deny-by-default: this app stores LLM-agent state that includes
-   credentials we cannot afford to walk off the device. Specifically:
-     - SSH host secrets (passwords + private keys) live in the Room DB
-       under `databases/`. Plaintext today (encrypting at rest is queued).
-     - The Telegram bot token lives in `datastore/telegram_bot.preferences_pb`.
-     - LLM provider API keys live in the settings DataStore under
-       `datastore/`.  (P0: 现已 AES-GCM 密文存储，密钥在 AndroidKeyStore 不备份；
-       此处 exclude 仍是必要的纵深防御。)
-     - `files/known_hosts` carries SSH host-key trust state — exfilling
-       this lets an attacker downgrade-attack you on next connect.
-
-   `<exclude>` is an explicit defence-in-depth even though the cloud-backup
-   block is empty (which already excludes-by-default) — anyone editing this
-   file later who adds an `<include domain="root" .../>` would otherwise
-   silently re-enable backup of these paths.
+   Device transfer (direct device-to-device move with the user present)
+   still carries `files/upload/` only, so attachments survive a phone
+   swap; everything else stays behind. The in-app backup export is the
+   supported path for a full migration.
 -->
 <data-extraction-rules>
   <cloud-backup>
-    <include domain="file" path="upload/" />
-    <exclude domain="database" />
-    <exclude domain="sharedpref" />
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+    <!-- User files and attachments. -->
+    <exclude domain="file" path="upload/" />
+    <exclude domain="file" path="images/" />
+    <exclude domain="file" path="avatars/" />
+    <exclude domain="file" path="fonts/" />
+    <exclude domain="file" path="media_creation/" />
+    <exclude domain="file" path="chat_drafts/" />
+    <exclude domain="file" path="tool_outputs/" />
+    <!-- Workspace rootfs, skills and shell state. -->
+    <exclude domain="file" path="workspaces/" />
+    <exclude domain="file" path="skills/" />
+    <exclude domain="file" path="chroot/" />
+    <exclude domain="file" path="tsnet/" />
+    <exclude domain="file" path="local-models/" />
+    <!-- Settings, credentials and trust state. -->
     <exclude domain="file" path="datastore/" />
     <exclude domain="file" path="known_hosts" />
-    <!-- Pass 3: WebView cookies + localStorage. Auth tokens MUST not walk off the device. -->
+    <exclude domain="file" path="vault_known_hosts" />
+    <exclude domain="file" path="ssh_keys/" />
     <exclude domain="file" path="browser-profile/" />
-    <!-- Phase 22A: on-device LLM weights (1 GB+). Never upload to cloud backup. -->
-    <exclude domain="file" path="local-models/" />
-    <!-- Jieba FTS dictionary: reproducible from assets, no user data. -->
+    <exclude domain="file" path="debug-api/" />
+    <exclude domain="file" path="logs/" />
     <exclude domain="file" path="simple_dict/" />
   </cloud-backup>
   <device-transfer>
@@ -42,12 +52,16 @@
     <exclude domain="sharedpref" />
     <exclude domain="file" path="datastore/" />
     <exclude domain="file" path="known_hosts" />
-    <!-- Pass 3: same reasoning as cloud-backup; never transfer browser auth state. -->
+    <exclude domain="file" path="vault_known_hosts" />
+    <exclude domain="file" path="ssh_keys/" />
     <exclude domain="file" path="browser-profile/" />
-    <!-- Phase 22A: on-device LLM weights. Transferring multi-GB model files on device
-         swap causes the transfer to stall or fail silently. User re-downloads on new device. -->
+    <exclude domain="file" path="workspaces/" />
+    <exclude domain="file" path="skills/" />
+    <exclude domain="file" path="chroot/" />
+    <exclude domain="file" path="tsnet/" />
     <exclude domain="file" path="local-models/" />
-    <!-- Jieba FTS dictionary: reproducible from assets. -->
+    <exclude domain="file" path="debug-api/" />
+    <exclude domain="file" path="logs/" />
     <exclude domain="file" path="simple_dict/" />
   </device-transfer>
 </data-extraction-rules>

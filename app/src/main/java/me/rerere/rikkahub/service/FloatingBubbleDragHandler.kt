@@ -13,9 +13,14 @@ internal class FloatingBubbleDragHandler(
     private val edgeHide: FloatingBubbleEdgeHideState,
     private val updateLayout: (WindowManager.LayoutParams) -> Unit,
     private val dp: (Int) -> Int,
-    private val screenWidthPx: () -> Int,
-    private val screenHeightPx: () -> Int,
+    private val screenSizePx: () -> Pair<Int, Int>,
+    // 药丸跨过半屏或松手吸附后朝向翻转时回调，调用方据此刷新半胶囊朝向。
+    private val onPillSideChanged: () -> Unit = {},
 ) {
+    private fun screenWidthPx(): Int = screenSizePx().first
+
+    private fun screenHeightPx(): Int = screenSizePx().second
+
     fun install(view: View) {
         var downX = 0f
         var downY = 0f
@@ -24,6 +29,7 @@ internal class FloatingBubbleDragHandler(
         var dragged = false
         var startedHidden = false
         var restoredDuringDrag = false
+        var lastDockedRight: Boolean? = null
         view.setOnTouchListener { _, event ->
             val lp = params() ?: return@setOnTouchListener false
             when (event.action) {
@@ -36,6 +42,7 @@ internal class FloatingBubbleDragHandler(
                     dragged = false
                     startedHidden = edgeHide.bubbleHidden
                     restoredDuringDrag = false
+                    lastDockedRight = pillDockedRight(screenWidthPx(), lp.width, lp.x)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -72,20 +79,46 @@ internal class FloatingBubbleDragHandler(
                                 ).coerceAtLeast(dp(24)),
                             )
                         updateLayout(lp)
+                        // 跨过半屏即翻转半胶囊朝向，不等松手才翻。
+                        val dockedRight = pillDockedRight(screenWidthPx(), lp.width, lp.x)
+                        if (dockedRight != lastDockedRight) {
+                            lastDockedRight = dockedRight
+                            onPillSideChanged()
+                        }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!dragged && event.action == MotionEvent.ACTION_UP) {
-                        if (startedHidden) {
-                            // 点按细条：滑出完整气泡，不打开面板。
-                            edgeHide.restore()
-                        } else {
-                            view.performClick()
+                    when {
+                        !dragged && event.action == MotionEvent.ACTION_UP -> {
+                            if (startedHidden) {
+                                // 点按细条：滑出完整气泡，不打开面板。
+                                edgeHide.restore()
+                            } else {
+                                view.performClick()
+                            }
                         }
-                    } else {
-                        // 松手：停在边缘则贴边隐藏，否则留在原地。
-                        edgeHide.maybeHide()
+                        dragged -> {
+                            // 松手吸附：推到边缘阈值内隐藏成细条，停在屏内
+                            // 则滑到最近一侧边缘回药丸，不悬停半空。
+                            when (
+                                computeDragSettle(
+                                    screenWidthPx(),
+                                    lp.width,
+                                    lp.x,
+                                    dp(EDGE_HIDE_VISIBLE_DP),
+                                    dp(EDGE_SNAP_THRESHOLD_DP),
+                                )
+                            ) {
+                                FloatingDragSettle.HIDE_SLIVER -> edgeHide.maybeHide()
+                                FloatingDragSettle.DOCK_PILL -> {
+                                    edgeHide.dockToNearestEdge()
+                                    onPillSideChanged()
+                                }
+                            }
+                        }
+                        // 未拖动的 ACTION_CANCEL 不做任何落点处置。
+                        else -> Unit
                     }
                     true
                 }

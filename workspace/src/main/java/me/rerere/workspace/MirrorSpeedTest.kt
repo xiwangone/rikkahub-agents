@@ -1,6 +1,7 @@
 package me.rerere.workspace
 
 import java.io.IOException
+import me.rerere.common.log.AppLogger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Callable
@@ -54,7 +55,7 @@ fun resolveMirrorProbeUrl(
     if (preset.id != "official") return null
     val name = distroName.orEmpty()
     return when {
-        name.contains("ubuntu", ignoreCase = true) -> "http://archive.ubuntu.com/ubuntu/"
+        name.contains("ubuntu", ignoreCase = true) -> "https://archive.ubuntu.com/ubuntu/"
         name.contains("debian", ignoreCase = true) -> "https://deb.debian.org/debian/"
         else -> null
     }
@@ -108,6 +109,16 @@ fun measureMirrorSpeeds(
  * Any response (even 403/404) counts as reachable; returns null on IO failure.
  */
 private fun probeUrlLatency(url: String): Long? {
+    // A probe cannot wait for an approval decision: public http mirrors
+    // only probe when the host is already approved, otherwise the probe
+    // fails and the denial is logged instead of silently succeeding.
+    val parsed = URL(url)
+    try {
+        me.rerere.common.http.CleartextGate.requireAllowed(parsed.protocol, parsed.host, prompt = false)
+    } catch (e: me.rerere.common.http.CleartextDeniedException) {
+        AppLogger.w("MirrorSpeedTest", "probe skipped, cleartext not approved: ${e.message}")
+        return null
+    }
     val connection = URL(url).openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = MIRROR_SPEED_TEST_TIMEOUT_MS.toInt()

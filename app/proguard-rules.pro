@@ -136,3 +136,8 @@
     public <init>(...);
 }
 
+# Release builds drop verbose and debug logcat output.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

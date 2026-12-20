@@ -64,6 +64,7 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 
 /**
@@ -90,10 +91,10 @@ fun TunnelSettingSection(vm: SettingVM) {
     // 隧道认证密钥解析也要过会话授权门（LOCAL_USE 自 df5ad9c71 起必须授权）：
     // 按名过滤，未授权的凭证名解析失败并在状态行显示原因。
     val credentialResolver = remember(vaultRepository, context) {
-        CredentialResolver(vaultRepository) { name ->
+        CredentialResolver(vaultRepository, isAuthorized = { name ->
             me.rerere.rikkahub.data.vault.VaultSessionManager(context.applicationContext)
                 .hasActiveAuthorization(name)
-        }
+        })
     }
 
     var controlUrl by remember(network.tailscaleControlUrl) {
@@ -188,6 +189,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                 advertiseRoutes = advertiseRoutes,
                 ephemeral = network.tailscaleEphemeral,
                 serve = serve,
+                logUploadEnabled = network.tailscaleLogUploadEnabled,
             ),
         )
     }
@@ -278,7 +280,7 @@ fun TunnelSettingSection(vm: SettingVM) {
             headlineContent = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 ) {
                     Text(
                         text = stringResource(R.string.tunnel_enable_title),
@@ -474,7 +476,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                         .fillMaxWidth()
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -528,7 +530,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                         .fillMaxWidth()
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -547,6 +549,38 @@ fun TunnelSettingSection(vm: SettingVM) {
                             vm.updateSettings { current ->
                                 current.copy(
                                     networkSetting = current.networkSetting.copy(tailscaleEphemeral = !current.networkSetting.tailscaleEphemeral),
+                                )
+                            }
+                        },
+                    )
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.tunnel_log_upload),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.tunnel_log_upload_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(
+                        checked = network.tailscaleLogUploadEnabled,
+                        enabled = !busy,
+                        onCheckedChange = { on ->
+                            vm.updateSettings { current ->
+                                current.copy(
+                                    networkSetting = current.networkSetting.copy(
+                                        tailscaleLogUploadEnabled = on,
+                                    ),
                                 )
                             }
                         },
@@ -719,7 +753,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                     when (field) {
                         TunnelField.ControlUrl -> {
                             SettingTextField(
@@ -804,7 +838,7 @@ private fun TunnelRow(title: String, value: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
     ) {
         Text(text = title, style = MaterialTheme.typography.bodyMedium)
         Spacer(modifier = Modifier.weight(1f))
@@ -934,7 +968,7 @@ internal fun TunnelDevicesDialog(
             // 再限高 420dp，弹窗不再撑满屏（与出口节点、提供商弹窗同口径）。
             // 顺序不能反：heightIn 在 verticalScroll 外层才卡视口高度；写在内层会卡内容高度、滚动范围归零。
             Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                 modifier = Modifier
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),

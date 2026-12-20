@@ -24,6 +24,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.abandonUnexecutedTools
 import me.rerere.rikkahub.data.ai.INTERRUPTED_UNKNOWN_OUTCOME_REASON
+import me.rerere.rikkahub.data.ai.withoutBudgetHintsAdjustingRange
 import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.finishReasoning
@@ -59,14 +60,11 @@ fun ChatService.handleToolApproval(
         answer: String? = null,
         scope: ChatService.ApprovalScope = ChatService.ApprovalScope.Once,
         toolName: String? = null,
+        allowScopeGrant: Boolean = true,
     ) {
         val session = getOrCreateSession(conversationId)
         val convMutex = mutexFor(conversationId)
         val priorGenerationJob = session.getJob()
-
-        if (approved && toolName != null && scope != ChatService.ApprovalScope.Once) {
-            persistToolApprovalScopeGrant(conversationId, toolName, scope)
-        }
 
         val job =
             appScope.launch {
@@ -78,7 +76,7 @@ fun ChatService.handleToolApproval(
                                 runCatching { withTimeoutOrNull(PREV_JOB_JOIN_TIMEOUT_MS) { prev.join() } }
                                     .onFailure { if (it is CancellationException) throw it }
                             }
-                            applyToolApprovalDecisionInLock(
+                            val decidedToolName = applyToolApprovalDecisionInLock(
                                 conversationId = conversationId,
                                 session = session,
                                 toolCallId = toolCallId,
@@ -87,6 +85,16 @@ fun ChatService.handleToolApproval(
                                 answer = answer,
                                 scope = scope,
                             )
+                            // 持久授权只在真实待审批调用被决定后写入，工具名以
+                            // 服务端记录为准，不采信调用方自报的名字；不存在的
+                            // toolCallId 不产生任何授权。
+                            val scopeGrantToolName = decidedToolName?.takeIf {
+                                allowScopeGrant && approved &&
+                                    scope != ChatService.ApprovalScope.Once
+                            }
+                            if (scopeGrantToolName != null) {
+                                persistToolApprovalScopeGrant(conversationId, scopeGrantToolName, scope)
+                            }
                         }
                         if (!hasAnyPendingTools(session.state.value)) {
                             handleMessageComplete(conversationId)
@@ -155,7 +163,7 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
     reason: String,
     answer: String?,
     scope: ChatService.ApprovalScope = ChatService.ApprovalScope.Once,
-) {
+): String? {
     val conversation = session.state.value
     val newApprovalState =
         when {
@@ -186,7 +194,7 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
                     },
             )
         }
-    if (!foundActivePending) return
+    if (!foundActivePending) return null
     val updatedConversation = conversation.copy(messageNodes = updatedNodes)
     saveConversation(conversationId, updatedConversation)
 
@@ -199,7 +207,28 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
             failed = false,
         )
     }
+    return answeredToolName
 }
+
+/**
+ * 当前会话里指定 toolCallId 对应的待审批工具名；不存在或已决定时返回 null。
+ * 供外部通道在受理批准前核对真实待审批调用。先从磁盘水合会话：进程重启后
+ * 会话不在内存时，内存里是空会话，直接查会把真实待审批调用误判为不存在。
+ */
+suspend fun ChatService.pendingToolName(conversationId: Uuid, toolCallId: String): String? {
+    ensureHydrated(conversationId)
+    return pendingToolNameIn(getConversationFlow(conversationId).value, toolCallId)
+}
+
+/** Pending tool name for [toolCallId] in [conversation]; null when absent or decided. */
+internal fun pendingToolNameIn(conversation: Conversation, toolCallId: String): String? =
+    conversation.messageNodes
+        .asSequence()
+        .flatMap { it.messages.asSequence() }
+        .flatMap { it.parts.asSequence() }
+        .filterIsInstance<UIMessagePart.Tool>()
+        .firstOrNull { it.toolCallId == toolCallId && it.isPending }
+        ?.toolName
 
 private fun hasAnyPendingTools(conversation: Conversation): Boolean =
     conversation.messageNodes.any { node ->
@@ -272,7 +301,15 @@ internal suspend fun ChatService.handleMessageComplete(
 
         var retryDiagnosis: FailureDiagnosis? = null
         runCatching {
-            updateConversation(conversationId, resolved.initialConversation.copy(chatSuggestions = emptyList()))
+            // 重试/重新生成也走这里：先把上一轮的预算提示剥掉（新轮预算重置，旧提示会误导）。
+            // messageRange 是清理前按 node 下标算的，剥掉空 node 后同步修正下标，
+            // 否则重新生成会多带一条本应排除的消息。
+            val (cleanedConversation, adjustedRange) =
+                resolved.initialConversation.withoutBudgetHintsAdjustingRange(messageRange)
+            updateConversation(
+                conversationId,
+                cleanedConversation.copy(chatSuggestions = emptyList()),
+            )
             warnIfModelLacksTools(conversationId, assistant, model)
             checkInvalidMessages(conversationId)
             val conversation = getConversationFlow(conversationId).value
@@ -284,7 +321,7 @@ internal suspend fun ChatService.handleMessageComplete(
                 model = model,
                 senderName = senderName,
                 conversation = conversation,
-                messageRange = messageRange,
+                messageRange = adjustedRange,
                 tools = tools,
                 onRetryDiagnosed = { retryDiagnosis = it },
             )

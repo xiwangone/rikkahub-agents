@@ -21,7 +21,7 @@ class MirrorSpeedTestTest {
     fun `apt official maps to ubuntu archive by distro name`() {
         val preset = WorkspaceMirrorPreset("official", "Official", "", "Global")
         assertEquals(
-            "http://archive.ubuntu.com/ubuntu/",
+            "https://archive.ubuntu.com/ubuntu/",
             resolveMirrorProbeUrl(preset, "Ubuntu 24.04.4 LTS"),
         )
     }

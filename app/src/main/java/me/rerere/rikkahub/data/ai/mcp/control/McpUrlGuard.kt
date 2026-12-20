@@ -105,7 +105,43 @@ object McpUrlGuard {
             val addr = runCatching { java.net.InetAddress.getByName(normalized) }.getOrNull()
             if (addr != null && (addr.isLoopbackAddress || addr.isAnyLocalAddress)) return true
         }
+        // inet_aton 数字写法：单整数（十进制/八进制/十六进制）与少段点分
+        // （127.1、0177.0.0.1、0x7f.1 等）在部分解析器下等价于 127.0.0.1，
+        // InetAddress 不认这些形式，必须自己归一化后再判本机。
+        val numeric = parseNumericIpv4(normalized)
+        if (numeric != null && (numeric == 0L || (numeric shr 24) == 127L)) return true
         return false
+    }
+
+    /**
+     * 按 inet_aton 语义解析数字 IPv4：1-4 段，每段可为十进制、八进制
+     * （前导 0）或十六进制（0x 前缀）；末段填满剩余字节。不是合法数字
+     * 形式时返回 null（交给主机名路径处理，不做 DNS 解析）。
+     */
+    internal fun parseNumericIpv4(host: String): Long? {
+        if (host.isEmpty() || host.contains(':')) return null
+        val parts = host.split('.')
+        if (parts.size > 4) return null
+        val values = parts.map { part ->
+            if (part.isEmpty()) return null
+            val parsed = when {
+                part.startsWith("0x", ignoreCase = true) ->
+                    part.substring(2).takeIf { it.isNotEmpty() }?.toLongOrNull(16)
+                part.length > 1 && part.startsWith("0") -> part.toLongOrNull(8)
+                else -> part.toLongOrNull(10)
+            } ?: return null
+            if (parsed < 0) return null
+            parsed
+        }
+        val lastBits = (4 - (values.size - 1)) * 8
+        if (values.dropLast(1).any { it > 0xFF } || values.last() >= (1L shl lastBits)) {
+            return null
+        }
+        var result = values.last()
+        values.dropLast(1).forEachIndexed { index, value ->
+            result = result or (value shl (24 - index * 8))
+        }
+        return result
     }
 
     /** Convenience helper: ask the headless registry once and return the boolean. */

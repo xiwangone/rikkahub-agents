@@ -50,7 +50,7 @@ class ToolApprovalHeadlessTest {
 
     @Test
     fun `plaintext Vault exports reject YOLO and persistent grants`() {
-        for (name in listOf("vault_export_env", "vault_export_loadcreds")) {
+        for (name in listOf("vault_export_env", "vault_export_loadcreds", "vault_export_file")) {
             assertFalse(
                 "$name must require per-call confirmation under YOLO",
                 ToolApprovalDefaults.isHeadlessAutoApproved(name, yolo),

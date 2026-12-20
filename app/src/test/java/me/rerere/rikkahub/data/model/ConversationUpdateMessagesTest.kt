@@ -90,4 +90,36 @@ class ConversationUpdateMessagesTest {
         assertEquals(2, updated.messageNodes.size)
         updated.messageNodes.forEach { node -> assertEquals(1, node.messages.size) }
     }
+    @Test
+    fun `currentMessages skips empty nodes and clamps invalid select index`() {
+        val kept = assistantMessage("kept")
+        val conversation = Conversation(
+            id = Uuid.random(),
+            assistantId = Uuid.random(),
+            messageNodes = listOf(
+                MessageNode(messages = emptyList(), selectIndex = 0),
+                MessageNode(messages = listOf(kept), selectIndex = 9),
+            ),
+        )
+        assertEquals(listOf(kept.id), conversation.currentMessages.map { it.id })
+    }
+
+    @Test
+    fun `updateCurrentMessages drops empty node so new message gets its own node`() {
+        val first = userMessage("first")
+        val reply = assistantMessage("reply")
+        val conversation = Conversation(
+            id = Uuid.random(),
+            assistantId = Uuid.random(),
+            messageNodes = listOf(
+                first.toMessageNode(),
+                MessageNode(messages = emptyList(), selectIndex = 0),
+            ),
+        )
+        val updated = conversation.updateCurrentMessages(listOf(first, reply))
+        assertEquals(2, updated.messageNodes.size)
+        assertEquals(listOf(first.id, reply.id), updated.currentMessages.map { it.id })
+        assertTrue(updated.messageNodes.all { it.messages.size == 1 })
+    }
+
 }

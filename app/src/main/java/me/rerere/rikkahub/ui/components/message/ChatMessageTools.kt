@@ -229,6 +229,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         ) -> Unit
     )? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    surface: String = "chat",
 ) {
     // ask_user 是交互式问答流程, 不走注册式渲染框架
     if (tool.toolName == ASK_USER_TOOL_NAME) {
@@ -301,7 +302,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     LaunchedEffect(tool.toolCallId, isPending, onToolApproval != null) {
         val line =
             "render ${tool.toolName} id=${tool.toolCallId} isPending=$isPending " +
-                "state=${tool.approvalState} executed=${tool.isExecuted} hasCallback=${onToolApproval != null}"
+                "state=${tool.approvalState} executed=${tool.isExecuted} hasCallback=${onToolApproval != null} " +
+                "surface=$surface"
         if (isPending) AppLog.i("ToolApprovalUI", line) else AppLog.d("ToolApprovalUI", line)
     }
 

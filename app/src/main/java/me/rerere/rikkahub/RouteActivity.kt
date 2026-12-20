@@ -58,6 +58,7 @@ import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
+import me.rerere.rikkahub.ui.components.ExternalToolApprovalHost
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.qa.QaReleaseAutomationReminderDialogHost
 import me.rerere.rikkahub.qa.QaTestBuildWarningDialogHost
@@ -165,6 +166,7 @@ class RouteActivity : ComponentActivity() {
         const val EXTRA_OPEN_CHATGPT_SETTINGS = "open_chatgpt_settings"
         const val EXTRA_CHATGPT_PROVIDER_ID = "chatgpt_provider_id"
         const val EXTRA_OPEN_GEMINI_SETTINGS = "open_gemini_settings"
+        const val EXTRA_OPEN_WEB_SERVER_SETTINGS = "open_web_server_settings"
 
         /** 保存/恢复导航栈中的会话 id，避免界面重建后落到新会话。 */
         private const val KEY_CHAT_STACK = "rikkahub_chat_stack"
@@ -206,6 +208,9 @@ class RouteActivity : ComponentActivity() {
             finish()
             return
         }
+        // Approval-card host: cleartext decisions only wait while a host
+        // activity is started (see CleartextApprovalManager).
+        me.rerere.rikkahub.data.network.CleartextApprovalManager.attachApprovalHost(this)
         if (savedInstanceState == null) {
             handleIntent(intent)
         } else {
@@ -233,6 +238,8 @@ class RouteActivity : ComponentActivity() {
                         .build()
                 }
                 AppRoutes()
+                ExternalToolApprovalHost()
+                me.rerere.rikkahub.ui.components.message.CleartextApprovalDialog()
             }
         }
     }
@@ -314,6 +321,11 @@ class RouteActivity : ComponentActivity() {
         if (intent.getBooleanExtra(EXTRA_OPEN_GEMINI_SETTINGS, false)) {
             openProviderDetail(DEFAULT_GEMINI_OAUTH_PROVIDER_ID.toString())
             intent.removeExtra(EXTRA_OPEN_GEMINI_SETTINGS)
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS, false)) {
+            val destination = Screen.SettingWebServer
+            if (navStack?.lastOrNull() != destination) navStack?.add(destination)
+            intent.removeExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS)
         }
         handleIntent(intent)
     }
@@ -423,6 +435,11 @@ class RouteActivity : ComponentActivity() {
                 if (backStack.lastOrNull() != destination) backStack.add(destination)
                 intent.removeExtra(EXTRA_OPEN_GEMINI_SETTINGS)
             }
+            if (intent.getBooleanExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS, false)) {
+                val destination = Screen.SettingWebServer
+                if (backStack.lastOrNull() != destination) backStack.add(destination)
+                intent.removeExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS)
+            }
             // Deep link was already consumed into the initial back stack above; clear it so a
             // future recreation with the same Intent doesn't re-push it (mirrors how
             // EXTRA_OPEN_CODEX_SETTINGS is cleared above).
@@ -449,7 +466,6 @@ class RouteActivity : ComponentActivity() {
                     alignment = Alignment.TopCenter,
                     showCloseButton = true,
                 )
-                TTSController()
                 QaTestBuildWarningDialogHost()
                 QaReleaseAutomationReminderDialogHost()
                 Box(
@@ -863,6 +879,7 @@ class RouteActivity : ComponentActivity() {
 
                         }
                     )
+                    TTSController(modifier = Modifier.matchParentSize())
                     RouteMigrationAndDebugOverlay(
                         migrationState = migrationState,
                         aiAutomationEnabled = settings.aiAutomationModeEnabled,

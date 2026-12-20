@@ -617,7 +617,7 @@ class SettingsStore(
                                 .let { list -> ShellDnsConfig.parseServers(list.joinToString("\n")) }
                         } ?: emptyList(),
                     workspaceStatsCache = prefs[WORKSPACE_STATS_CACHE] ?: "{}",
-                    webServerLocalhostOnly = prefs[WEB_SERVER_LOCALHOST_ONLY] == true,
+                    webServerLocalhostOnly = webServerLocalhostOnlyForScope(prefs[WEB_SERVER_LISTEN_SCOPE]),
                     aiLogLevel = AiLogLevel.fromPreference(prefs[AI_LOG_LEVEL]),
                     defaultSshPlatform = SshPlatform.fromPreference(prefs[DEFAULT_SSH_PLATFORM]),
                     sshHostProbe = SshHostProbeMode.fromPreference(prefs[SSH_HOST_PROBE]),

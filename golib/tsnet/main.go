@@ -39,6 +39,9 @@ var (
 	// ephemeralNode is read when the server starts; tsnet only honours it at
 	// registration time (i.e. while no state exists yet).
 	ephemeralNode bool
+	// logUploadEnabled is read when the server starts. Default false: client
+	// log upload to the vendor log service stays off unless the user opted in.
+	logUploadEnabled bool
 )
 
 // Start brings up a tsnet client and waits until a tailnet IP is assigned.
@@ -70,6 +73,7 @@ func Start(controlURL, authKey, hostname string, acceptRoutes bool, exitNode, ad
 	// writable place for its log state, which is the case inside an app sandbox.
 	// Point it at the caller supplied state directory before the server starts.
 	guardLogsDir(stateDir)
+	applyLogUploadSetting()
 
 	s := &tsnet.Server{
 		Dir:        stateDir,
@@ -170,6 +174,17 @@ func Stop() error {
 	err := srv.Close()
 	srv = nil
 	return err
+}
+
+// SetLogUploadEnabled controls client log upload to the vendor log service
+// for the next Start. Default off: the tunnel only talks to the configured
+// control plane. Turning it on reports client logs, which include system
+// version and hostname, to the vendor log endpoint.
+func SetLogUploadEnabled(on bool) error {
+	mu.Lock()
+	defer mu.Unlock()
+	logUploadEnabled = on
+	return nil
 }
 
 // SetEphemeral marks the next Start as an ephemeral node, which the control
@@ -636,6 +651,22 @@ func marshalJSON(v any) string {
 		return `{"error":"marshal failed"}`
 	}
 	return string(b)
+}
+
+// applyLogUploadSetting applies the log-upload choice before the server
+// starts, so no startup logs leave when it is off. Off (the default) sets
+// TS_NO_LOGS_NO_SUPPORT=true; on removes it, including a value left over
+// from an earlier start in the same process.
+func applyLogUploadSetting() {
+	if logUploadEnabled {
+		if err := os.Unsetenv("TS_NO_LOGS_NO_SUPPORT"); err != nil {
+			log.Printf("tsnetlib: unset TS_NO_LOGS_NO_SUPPORT: %v", err)
+		}
+		return
+	}
+	if err := os.Setenv("TS_NO_LOGS_NO_SUPPORT", "true"); err != nil {
+		log.Printf("tsnetlib: set TS_NO_LOGS_NO_SUPPORT: %v", err)
+	}
 }
 
 // guardLogsDir points the log policy at dir unless the caller already chose a

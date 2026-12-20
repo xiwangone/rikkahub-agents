@@ -96,6 +96,9 @@ object ToolErrors {
     /** 单次工具执行撞上墙钟预算（未开始 / 执行中被取消）。 */
     const val TOOL_CANCELLED_WALL_CLOCK = "tool_cancelled_wall_clock"
 
+    /** 本轮预算进入收尾窗口，工具在开始前被拦下：明确未执行、无副作用。 */
+    const val TURN_BUDGET_EXHAUSTED = "turn_budget_exhausted"
+
     // ---- data.recovery（gRPC 对齐，见文件头） ----
     const val RECOVERY_RETRY = "retry"
     const val RECOVERY_FIX_PARAM = "fix_param"
@@ -178,6 +181,7 @@ object ToolErrors {
         "user_cancelled" to REQUEST_CANCELLED,
         "tool_cancelled_wall_clock" to REQUEST_CANCELLED,
         "interrupted" to REQUEST_CANCELLED,
+        "turn_budget_exhausted" to REQUEST_CANCELLED,
         // -- CONTENT_TOO_LARGE：内容超限 --
         "file_too_large_for_telegram_bot" to CONTENT_TOO_LARGE,
         "skill_file_too_large" to CONTENT_TOO_LARGE,
@@ -212,6 +216,8 @@ object ToolErrors {
         "browser_launch_failed" to RECOVERY_RETRY,
         "tool_schema_not_loaded" to RECOVERY_RETRY,
         "generation_failed" to RECOVERY_RETRY,
+        // 收尾窗口拦下的工具从未执行、无副作用，下一轮预算重置后重试安全。
+        "turn_budget_exhausted" to RECOVERY_RETRY,
         // -- abort：重试无意义（gRPC PERMISSION_DENIED / UNIMPLEMENTED / INTERNAL /
         // -- CANCELLED / DATA_LOSS / UNAUTHENTICATED） --
         "permission_denied" to RECOVERY_ABORT,

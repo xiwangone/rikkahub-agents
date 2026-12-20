@@ -91,6 +91,7 @@ fun WorkspaceDetailPage(id: String) {
     val installProgress by vm.installProgress.collectAsStateWithLifecycle()
     val installError by vm.installError.collectAsStateWithLifecycle()
     val folderExportProgress by vm.folderExportProgress.collectAsStateWithLifecycle()
+    val importProgress by vm.importProgress.collectAsStateWithLifecycle()
     val settingsError by vm.settingsError.collectAsStateWithLifecycle()
     val caRepairCount by vm.caRepairCount.collectAsStateWithLifecycle()
     val upgradingPackages by vm.upgradingPackages.collectAsStateWithLifecycle()
@@ -129,22 +130,46 @@ fun WorkspaceDetailPage(id: String) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    // 导入目标在点导入按钮时固定：选完文件后即使切换目录/存储区，文件仍落到当时所在目录。
+    var pendingImportTarget by remember {
+        mutableStateOf<Pair<me.rerere.workspace.WorkspaceStorageArea, String>?>(null)
+    }
     val filePicker =
         rememberSafeLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument(),
-        ) { uri ->
-            if (uri == null) return@rememberSafeLauncherForActivityResult
-            val fileName =
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (nameIndex >= 0) cursor.getString(nameIndex) else null
-                    } else {
-                        null
-                    }
-                } ?: uri.lastPathSegment ?: "imported_file"
-            val inputStream = context.contentResolver.openInputStream(uri) ?: return@rememberSafeLauncherForActivityResult
-            vm.importFile(inputStream, fileName)
+            contract = ActivityResultContracts.OpenMultipleDocuments(),
+        ) { uris ->
+            val target = pendingImportTarget.also { pendingImportTarget = null }
+            if (uris.isEmpty() || target == null) return@rememberSafeLauncherForActivityResult
+            val sources = uris.map { uri ->
+                val fileName =
+                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIndex >= 0) cursor.getString(nameIndex) else null
+                        } else {
+                            null
+                        }
+                    } ?: uri.lastPathSegment ?: "imported_file"
+                WorkspaceImportSource(fileName) { context.contentResolver.openInputStream(uri) }
+            }
+            vm.importFiles(sources, target.first, target.second) { outcome ->
+                when {
+                    outcome.cancelled -> toaster.show(
+                        resources.getString(R.string.workspace_detail_import_cancelled, outcome.imported),
+                    )
+                    outcome.failures.isNotEmpty() -> toaster.show(
+                        resources.getString(
+                            R.string.workspace_detail_import_failed_count,
+                            outcome.failures.size,
+                        ),
+                        type = ToastType.Error,
+                    )
+                    else -> toaster.show(
+                        resources.getString(R.string.workspace_detail_import_done, outcome.imported),
+                        type = ToastType.Success,
+                    )
+                }
+            }
         }
     var exportTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var exportFolderTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
@@ -229,6 +254,47 @@ fun WorkspaceDetailPage(id: String) {
 
     BackHandler(enabled = folderExportProgress != null) {
         // 导出进行中拦截返回键，避免中途离开触发取消
+    }
+
+    BackHandler(enabled = importProgress != null) {
+        // 导入进行中拦截返回键，取消走进度弹窗的按钮
+    }
+
+    importProgress?.let { progress ->
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text(stringResource(R.string.workspace_detail_import_progress_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LinearProgressIndicator(
+                        progress = {
+                            (progress.done.toFloat() / progress.total.coerceAtLeast(1))
+                                .coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.workspace_detail_import_progress_count,
+                            progress.done,
+                            progress.total,
+                        ),
+                    )
+                    Text(
+                        text = progress.currentName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.cancelImport() }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 
     folderExportProgress?.let { progress ->
@@ -345,7 +411,13 @@ fun WorkspaceDetailPage(id: String) {
                 navigationIcon = { BackButton() },
                 actions = {
                     if (onFilesTab) {
-                        IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                        IconButton(
+                            onClick = {
+                                pendingImportTarget = state.area to state.path
+                                filePicker.launch(arrayOf("*/*"))
+                            },
+                            enabled = importProgress == null,
+                        ) {
                             Icon(
                                 HugeIcons.FileImport,
                                 contentDescription = stringResource(R.string.workspace_detail_import_file),
@@ -615,8 +687,8 @@ fun WorkspaceDetailPage(id: String) {
                 isUpdate = false,
                 distro = state.distro,
                 onDismiss = { showInstallDialog = false },
-                onConfirm = { url ->
-                    vm.installRootfs(url)
+                onConfirm = { url, expectedSha256 ->
+                    vm.installRootfs(url, expectedSha256)
                     showInstallDialog = false
                 },
                 onConfirmFile = { path ->
@@ -631,8 +703,8 @@ fun WorkspaceDetailPage(id: String) {
                 isUpdate = true,
                 distro = state.distro,
                 onDismiss = { showUpdateDialog = false },
-                onConfirm = { url ->
-                    vm.updateRootfs(url)
+                onConfirm = { url, expectedSha256 ->
+                    vm.updateRootfs(url, expectedSha256)
                     showUpdateDialog = false
                 },
                 onConfirmFile = { path ->

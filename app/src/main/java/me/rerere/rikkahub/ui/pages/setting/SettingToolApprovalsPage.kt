@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.network.CleartextApprovalStore
 import me.rerere.rikkahub.data.preferences.ToolApprovalPreferences
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.service.LocalMcpServerService
@@ -58,6 +59,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 
@@ -76,6 +78,10 @@ import androidx.compose.material3.TopAppBar
 @Composable
 fun SettingToolApprovalsPage() {
     val prefs: ToolApprovalPreferences = koinInject()
+    val cleartextStore: CleartextApprovalStore = koinInject()
+    val cleartextAlways by cleartextStore.alwaysApprovedFlow
+        .collectAsStateWithLifecycle(initialValue = emptySet())
+    val cleartextSession by cleartextStore.sessionApproved.collectAsStateWithLifecycle()
     val settingsStore: SettingsStore = koinInject()
     val granted by prefs.alwaysAllowFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val yolo by prefs.globalYoloFlow.collectAsStateWithLifecycle(initialValue = false)
@@ -91,6 +97,7 @@ fun SettingToolApprovalsPage() {
     var pendingYoloEnable by remember { mutableStateOf(false) }
     var pendingAiAutomationEnable by remember { mutableStateOf(false) }
     val pendingRevoke = remember { ConfirmDialogState<String>() }
+    val pendingCleartextRevoke = remember { ConfirmDialogState<String>() }
     val pendingRevokeAll = remember { ConfirmDialogState<Unit>() }
     if (pendingYoloEnable) {
         @OptIn(ExperimentalComposeUiApi::class)
@@ -201,6 +208,27 @@ fun SettingToolApprovalsPage() {
     }
 
     RikkaConfirmDialog(
+        show = pendingCleartextRevoke.isShowing,
+        title = stringResource(R.string.setting_page_tool_approvals_revoke_confirm_title),
+        confirmText = stringResource(R.string.setting_page_tool_approvals_revoke),
+        dismissText = stringResource(R.string.common_cancel),
+        onConfirm = {
+            val target = pendingCleartextRevoke.confirm()
+            if (target != null) {
+                scope.launch { cleartextStore.revokeAlways(target) }
+            }
+        },
+        onDismiss = { pendingCleartextRevoke.dismiss() },
+    ) {
+        Text(
+            stringResource(
+                R.string.setting_page_tool_approvals_revoke_confirm_message,
+                pendingCleartextRevoke.pending.orEmpty(),
+            ),
+        )
+    }
+
+    RikkaConfirmDialog(
         show = pendingRevokeAll.isShowing,
         title = stringResource(R.string.setting_page_tool_approvals_revoke_all_confirm_title),
         confirmText = stringResource(R.string.setting_page_tool_approvals_revoke_all),
@@ -229,7 +257,7 @@ fun SettingToolApprovalsPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             // YOLO toggle. Top of the page so the user always sees its state when they
             // come here. Background goes red when the toggle is on so it's visually
@@ -260,7 +288,7 @@ fun SettingToolApprovalsPage() {
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
                     ) {
                         Text(
                             text = stringResource(R.string.setting_page_tool_approvals_yolo_title),
@@ -324,7 +352,7 @@ fun SettingToolApprovalsPage() {
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
                     ) {
                         Text(
                             text = stringResource(R.string.tool_approvals_mcp_local_title),
@@ -399,7 +427,7 @@ fun SettingToolApprovalsPage() {
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
                     ) {
                         Text(
                             text = stringResource(R.string.setting_page_ai_automation_title),
@@ -498,6 +526,83 @@ fun SettingToolApprovalsPage() {
                         modifier = Modifier.padding(horizontal = 16.dp),
                     ) {
                         Text(stringResource(R.string.setting_page_tool_approvals_revoke_all))
+                    }
+                }
+            }
+            // Approved plain-http hosts: permanent grants are revocable here;
+            // session grants are listed so the current risk state is visible
+            // in one place, and end with the app process.
+            item {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setting_cleartext_approved_header),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = stringResource(R.string.setting_cleartext_approved_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (cleartextAlways.isEmpty() && cleartextSession.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.setting_cleartext_approved_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+            } else {
+                item {
+                    CardGroup(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                    ) {
+                        cleartextAlways.sorted().forEach { host ->
+                            item(
+                                headlineContent = { Text(host) },
+                                supportingContent = {
+                                    Text(stringResource(R.string.setting_cleartext_approved_always))
+                                },
+                                trailingContent = {
+                                    IconButton(onClick = { pendingCleartextRevoke.request(host) }) {
+                                        Icon(
+                                            imageVector = HugeIcons.Cancel01,
+                                            contentDescription =
+                                                stringResource(
+                                                    R.string.setting_page_tool_approvals_revoke,
+                                                ),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        cleartextSession.sorted().forEach { host ->
+                            item(
+                                headlineContent = { Text(host) },
+                                supportingContent = {
+                                    Text(stringResource(R.string.setting_cleartext_approved_session))
+                                },
+                            )
+                        }
+                    }
+                }
+                if (cleartextAlways.isNotEmpty()) {
+                    item {
+                        TextButton(
+                            onClick = { scope.launch { cleartextStore.revokeAllAlways() } },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        ) {
+                            Text(stringResource(R.string.setting_page_tool_approvals_revoke_all))
+                        }
                     }
                 }
             }

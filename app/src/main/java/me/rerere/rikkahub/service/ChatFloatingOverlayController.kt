@@ -69,6 +69,8 @@ internal class ChatFloatingOverlayController(
     private var snapshotJob: Job? = null
     private val observerJobs = mutableListOf<Job>()
     private var latestSnapshot: FloatingChatSnapshot? = null
+    /** 诊断去重键：只有影响「审批条是否出现」的量变化才打日志（避开每次重组刷屏）。 */
+    private var lastRenderDiag: String? = null
     private var bubble: ImageView? = null
     private var panel: ComposeView? = null
     private val edgeHide =
@@ -85,8 +87,10 @@ internal class ChatFloatingOverlayController(
             edgeHide = edgeHide,
             updateLayout = { p -> runCatching { windowManager?.updateViewLayout(root, p) } },
             dp = ::dp,
-            screenWidthPx = { overlayContext.resources.displayMetrics.widthPixels },
-            screenHeightPx = { overlayContext.resources.displayMetrics.heightPixels },
+            screenSizePx = {
+                overlayContext.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+            },
+            onPillSideChanged = { bubble?.let(::applyBubbleTheme) },
         )
     private var windowLifecycleOwner: FloatingWindowLifecycleOwner? = null
     private val phoneUseGate = PhoneUseOverlayGate(
@@ -323,7 +327,8 @@ internal class ChatFloatingOverlayController(
                     COLLAPSED_BUBBLE_WINDOW_FLAGS,
                     PixelFormat.TRANSLUCENT,
                 ).apply {
-                    gravity = Gravity.TOP or Gravity.END
+                    gravity = Gravity.TOP or Gravity.RIGHT
+                    // 默认贴右边缘，点按展开
                     x = dp(16)
                     y = dp(180)
                 }
@@ -379,7 +384,7 @@ internal class ChatFloatingOverlayController(
                 }
             val barWidth = dp(5).coerceAtLeast(4)
             val visiblePx = dp(EDGE_HIDE_VISIBLE_DP)
-            val bubblePx = dp(BUBBLE_SIZE_DP)
+            val bubblePx = params?.width ?: dp(BUBBLE_SIZE_DP)
             val verticalInset = dp(6)
             val (leftInset, rightInset) =
                 if (edgeHide.hiddenEdge == FloatingBubbleEdge.LEFT) {
@@ -399,6 +404,7 @@ internal class ChatFloatingOverlayController(
             icon.elevation = 0f
             return
         }
+        // 收起态圆图标（46dp）：图标铺满，透明圆底 + 描边。
         val preset = uiSettings.value.displaySetting.appIconPreset
         if (icon.tag != preset.id) {
             icon.tag = preset.id
@@ -504,13 +510,13 @@ internal class ChatFloatingOverlayController(
                 }
             }
         panel = compose
-        frame.addView(icon, FrameLayout.LayoutParams(dp(BUBBLE_SIZE_DP), dp(BUBBLE_SIZE_DP), Gravity.END or Gravity.BOTTOM))
+        frame.addView(icon, FrameLayout.LayoutParams(dp(BUBBLE_SIZE_DP), dp(BUBBLE_SIZE_DP), Gravity.RIGHT or Gravity.BOTTOM))
         frame.addView(
             compose,
             FrameLayout.LayoutParams(
                 dp(panelWidth()),
                 dp(panelHeight()),
-                Gravity.END or Gravity.BOTTOM,
+                Gravity.RIGHT or Gravity.BOTTOM,
             ),
         )
         dragHandler.install(icon)
@@ -571,6 +577,21 @@ internal class ChatFloatingOverlayController(
                 ?.map {
                     FloatingToolAction(it.toolCallId, it.toolName, it.input, it.toolName == "ask_user")
                 }.orEmpty()
+        // 诊断（「悬浮窗只有工具调用、没有审批按钮」排查）：同时看 reply 与 conversation 里
+        // 的 pending 工具数 → 可区分「快照 reply 还旧」「pending 未入 conversation」与「到了但切片空」。
+        val pendingInReply =
+            reply?.parts?.filterIsInstance<UIMessagePart.Tool>()?.count { it.isPending } ?: 0
+        val pendingInConversation =
+            snapshot.conversation.messageNodes.lastOrNull()?.currentMessage?.parts
+                ?.filterIsInstance<UIMessagePart.Tool>()?.count { it.isPending } ?: 0
+        val diagKey =
+            "gen=${snapshot.generating} replyId=${reply?.id} replyPending=$pendingInReply " +
+                "convPending=$pendingInConversation tools=${tools.size} " +
+                "phase=${phase?.javaClass?.simpleName} status=${snapshot.processingStatus}"
+        if (diagKey != lastRenderDiag) {
+            lastRenderDiag = diagKey
+            AppLog.i("FloatingOverlay", "render $diagKey")
+        }
         uiState.value =
             FloatingWindowState(
                 title = snapshot.conversation.title.ifBlank { overlayContext.getString(R.string.app_name) },
@@ -636,6 +657,11 @@ internal class ChatFloatingOverlayController(
         val metrics = overlayContext.resources.displayMetrics
         lp.x = lp.x.coerceIn(0, (metrics.widthPixels - lp.width).coerceAtLeast(0))
         lp.y = lp.y.coerceIn(dp(24), (metrics.heightPixels - lp.height - dp(24)).coerceAtLeast(dp(24)))
+        if (!value && !edgeHide.bubbleHidden) {
+            // 收起默认吸附最近一侧边缘成小药丸
+            lp.x = computePillDockTargetX(metrics.widthPixels, lp.width, lp.x)
+            bubble?.let(::applyBubbleTheme)
+        }
         if (!value && edgeHide.bubbleHidden) {
             // 旋转等配置变化不取消贴边隐藏：按新屏幕尺寸重算隐藏位置。
             edgeHide.hiddenEdge?.let { edge ->
@@ -646,7 +672,7 @@ internal class ChatFloatingOverlayController(
             }
         }
         panel?.layoutParams =
-            FrameLayout.LayoutParams(dp(panelWidth()), dp(panelHeight()), Gravity.END or Gravity.BOTTOM)
+            FrameLayout.LayoutParams(dp(panelWidth()), dp(panelHeight()), Gravity.RIGHT or Gravity.BOTTOM)
         runCatching { windowManager?.updateViewLayout(frame, lp) }.onFailure {
             detachWindow()
             releaseReference()

@@ -54,11 +54,6 @@ dependencies {
     // apache commons
     api(libs.commons.text)
 
-    // floating
-    // https://github.com/Petterpx/FloatingX
-    api(libs.floatingx)
-    api(libs.floatingx.compose)
-
     implementation(libs.androidx.core.ktx)
     api(libs.androidx.appcompat)
 

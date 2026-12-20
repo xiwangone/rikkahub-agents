@@ -7,12 +7,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.http.HttpHeaders
-import io.pebbletemplates.pebble.PebbleEngine
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
 import io.requery.android.database.sqlite.SQLiteCustomExtension
 import kotlinx.serialization.json.Json
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.common.http.AcceptLanguageBuilder
+import me.rerere.common.http.addCleartextGate
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.agentrun.AgentRunBootRecovery
@@ -22,7 +22,10 @@ import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.TermuxCliCommandExecutor
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
+import me.rerere.rikkahub.data.network.HTTP_PROTOCOL_MODE_PREFERENCE
 import me.rerere.rikkahub.data.network.HostOverrideDns
+import me.rerere.rikkahub.data.network.HttpProtocolMode
+import me.rerere.rikkahub.data.network.HttpProtocolObservationInterceptor
 import me.rerere.rikkahub.data.network.NetworkScope
 import me.rerere.rikkahub.data.network.SettingsProxyAuthenticator
 import me.rerere.rikkahub.data.network.SettingsSocks5Authenticator
@@ -31,6 +34,7 @@ import me.rerere.rikkahub.data.network.routingProxySelectorForScope
 import me.rerere.rikkahub.data.tunnel.TsnetSocketFactory
 import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
+import me.rerere.rikkahub.data.ai.transformers.buildTemplateEngine
 import me.rerere.rikkahub.data.chatgpt.ChatGPTProvider
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexCredentialStore
@@ -56,17 +60,20 @@ import me.rerere.rikkahub.data.grok.GrokCredentialStore
 import me.rerere.rikkahub.data.grok.GrokOAuthManager
 import me.rerere.rikkahub.data.grok.GrokProvider
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.sync.AppConfigBackupStores
+import me.rerere.rikkahub.data.sync.ApprovalBackupStores
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.LogicalBackup
 import me.rerere.rikkahub.data.sync.MigrationExporter
 import me.rerere.rikkahub.data.sync.MigrationImporter
+import me.rerere.rikkahub.data.sync.RestoreSnapshotStore
 import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -131,12 +138,7 @@ val dataSourceModule =
         }
 
         single {
-            PebbleEngine
-                .Builder()
-                .loader(get<AssistantTemplateLoader>())
-                .defaultLocale(Locale.getDefault())
-                .autoEscaping(false)
-                .build()
+            buildTemplateEngine(loader = get<AssistantTemplateLoader>())
         }
 
         single { TemplateTransformer(engine = get(), settingsStore = get()) }
@@ -259,8 +261,15 @@ val dataSourceModule =
             java.net.Authenticator.setDefault(SettingsSocks5Authenticator(settingsStore))
             val initialNetworkSetting = settingsStore.settingsFlow.value.networkSetting
             val appliedNetworkSetting = AtomicReference(initialNetworkSetting)
+            // 协议版本选项在构建时同步决定（改动重启生效）：自动档 ALPN 协商
+            // HTTP/2 优先、回落 HTTP/1.1；强制档只给 HTTP/1.1。
+            val httpProtocolMode = HttpProtocolMode.fromStorageValue(
+                get<Context>().readStringPreference(HTTP_PROTOCOL_MODE_PREFERENCE),
+            )
             lateinit var client: OkHttpClient
             client = OkHttpClient.Builder()
+                .protocols(httpProtocolMode.protocols())
+                .addNetworkInterceptor(HttpProtocolObservationInterceptor(httpProtocolMode))
                 // Route-aware proxy selection: each request host resolves to its
                 // provider's route (or the default route); see RoutingProxySelector.
                 .proxySelector(routingProxySelectorForProviders(settingsStore))
@@ -272,9 +281,11 @@ val dataSourceModule =
                 // 由各 provider 用 shortRequestClient() 派生 30 秒 callTimeout 的 client（共享连接池）。
                 .readTimeout(10, TimeUnit.MINUTES)
                 .writeTimeout(120, TimeUnit.SECONDS)
-                // 禁止 https→http 降级重定向：共享客户端上挂着带凭据的请求（S3/WebDAV），
-                // 降级会把 Authorization/Basic 凭据送到明文连接上。https→https 重定向不受影响。
-                .followSslRedirects(false)
+                // 跨协议跳转放开是为了 http→https 等正常重定向；https→http 降级由
+                // CleartextGate 一律拒绝并明确报错，不把凭据头或请求体送上明文连接。
+                // 直接配置的 http 端点仍走私网直通 / 公网审批口径。
+                .followSslRedirects(true)
+                .addCleartextGate()
                 .followRedirects(true)
                 .retryOnConnectionFailure(true)
                 .addInterceptor { chain ->
@@ -521,6 +532,46 @@ val dataSourceModule =
                 vaultRepository = get(),
                 sshHostRepository = get(),
                 scheduledJobRepository = get(),
+                configStores = get(),
+            )
+        }
+
+        single {
+            me.rerere.rikkahub.data.sync.BackupConfigStores(
+                approvals = get(),
+                appConfig = get(),
+            )
+        }
+
+        single {
+            AppConfigBackupStores(
+                context = get(),
+                dataStores = AppConfigBackupStores.DataStores(
+                    telegram = get(),
+                    vault = get(),
+                    browser = get(),
+                    termux = get(),
+                    notification = get(),
+                ),
+                skillStores = AppConfigBackupStores.SkillStores(
+                    sources = get(),
+                    secrets = get(),
+                ),
+            )
+        }
+
+        single {
+            ApprovalBackupStores(
+                toolApprovalPreferences = get(),
+                cleartextApprovalStore = get(),
+                externalAutomationConfig = get(),
+            )
+        }
+
+        single {
+            RestoreSnapshotStore(
+                context = get(),
+                backupEncryptionManager = get(),
             )
         }
 
@@ -547,13 +598,20 @@ val dataSourceModule =
                 appDatabase = get(),
                 backupEncryptionManager = get(),
                 logicalBackup = get(),
+                restoreSnapshotStore = get(),
             )
         }
 
         single<HttpClient> {
+            // 与共享客户端同一协议版本选项，避免备份链路行为不一致。
+            val httpProtocolMode = HttpProtocolMode.fromStorageValue(
+                get<Context>().readStringPreference(HTTP_PROTOCOL_MODE_PREFERENCE),
+            )
             HttpClient(OkHttp) {
                 engine {
                     config {
+                        protocols(httpProtocolMode.protocols())
+                        addNetworkInterceptor(HttpProtocolObservationInterceptor(httpProtocolMode))
                         // Backup route (WebDAV / S3): the Ktor client previously used
                         // no proxy selector at all, so backup traffic bypassed the
                         // configured proxy entirely. It now follows the backup scope's
@@ -564,8 +622,9 @@ val dataSourceModule =
                         connectTimeout(20, TimeUnit.SECONDS)
                         readTimeout(10, TimeUnit.MINUTES)
                         writeTimeout(120, TimeUnit.SECONDS)
-                        // 禁止 https→http 降级重定向：与共享 OkHttp 客户端同理，凭据不得落到明文连接。
-                        followSslRedirects(false)
+                        // 与共享 OkHttp 客户端同理：https→http 降级由 CleartextGate 一律拒绝。
+                        followSslRedirects(true)
+                        addCleartextGate()
                         followRedirects(true)
                         retryOnConnectionFailure(true)
                     }
@@ -582,6 +641,7 @@ val dataSourceModule =
                 appDatabase = get(),
                 backupEncryptionManager = get(),
                 logicalBackup = get(),
+                restoreSnapshotStore = get(),
             )
         }
 

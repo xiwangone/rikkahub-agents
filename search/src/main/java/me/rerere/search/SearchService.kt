@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.common.android.SafeRequestLoggingInterceptor
+import me.rerere.common.http.addCleartextGate
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -78,8 +79,7 @@ interface SearchService<T : SearchServiceOptions> {
         // init 之前还是之后」会变成用户能感觉到的行为差异：原先 readTimeout 只有 30s
         // （DI client 为 10min），慢速搜索/抓取会随顺序偶发超时。
         // 与 DI client 的剩余差异（兜底路径拿不到这些依赖）：无代理选择器、无主机固定映射
-        // 与应用内 DNS、无 UA 拦截器、无隧道 socket factory。followSslRedirects 已与 DI
-        // client 对齐为 false，以免 https->http 降级时凭据被明文发出。
+        // 与应用内 DNS、无 UA 拦截器、无隧道 socket factory。https->http 降级重定向由明文审批把关，未批准不跟随。
         // 代理与 UA 头无法在本模块复刻（SettingsStore 在 app 模块），这正是 init() 存在的原因。
         @Volatile
         internal var httpClient: OkHttpClient =
@@ -90,10 +90,11 @@ interface SearchService<T : SearchServiceOptions> {
                 .writeTimeout(120, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
-                .followSslRedirects(false)
+                .followSslRedirects(true)
                 // 最小请求日志：只记 host + 状态码 + 耗时，不记 path/query/headers/body
                 // （搜索 URL 含查询词，:common 层无脱敏能力）。init() 换上 DI client 后
                 // 走 :app 的完整拦截器（含脱敏后的 path/query/body）。
+                .addCleartextGate()
                 .addInterceptor(SafeRequestLoggingInterceptor())
                 .build()
 

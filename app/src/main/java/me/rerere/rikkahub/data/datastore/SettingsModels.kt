@@ -229,6 +229,10 @@ data class Settings(
     val shellDnsServers: List<String> = emptyList(),
     /** 工作区资源画像缓存（JSON 字符串：id -> {rootBytes, packageCount, kernel, at}）。 */
     val workspaceStatsCache: String = "{}",
+    /**
+     * 监听范围的镜像字段：以 [webServerListenScope] 为准（默认 loopback），
+     * 读取时由 scope 派生，见 [webServerLocalhostOnlyForScope]。
+     */
     val webServerLocalhostOnly: Boolean = true,
     val aiLogLevel: AiLogLevel = AiLogLevel.INFO,
     /** 默认 SSH 目标系统类型（新建主机未指定时使用；AUTO = 自动探测） */
@@ -437,6 +441,12 @@ data class NetworkSetting(
     val tailscaleAdvertiseRoutes: String = "",
     /** 临时节点：进程消失后由控制面自动移除（首次注册才生效）。 */
     val tailscaleEphemeral: Boolean = false,
+    /**
+     * 向官方日志服务上报隧道客户端日志（含系统版本/主机名）。默认关：
+     * 关时启动前设 TS_NO_LOGS_NO_SUPPORT=true，隧道只与配置的控制面通信；
+     * 开启后不设该变量，日志按官方客户端默认行为上报。下次启动隧道时生效。
+     */
+    val tailscaleLogUploadEnabled: Boolean = false,
     /** 把本机端口暴露到 tailnet，格式 "tailnetPort:localPort"；空串 = 不开。 */
     val tailscaleServe: String = "",
     // ── 应用内独立 DNS（绕过系统 DNS 劫持，支持 DoH / DoT / 自定义直连 DNS）──
@@ -746,6 +756,10 @@ data class WebDavConfig(
         SSH_HOSTS,
         /** 定时任务（scheduled_jobs 表，仅配置与游标，不含运行记录） */
         SCHEDULED_JOBS,
+        /** 工具授权（always-allow / 全局 auto-approve / 明文放行主机 / 外部自动化受信包） */
+        TOOL_APPROVALS,
+        /** 独立配置（Telegram / 浏览器 / Termux / 通知监听 / 技能商店与密钥 / 语言 / 自动任务等） */
+        APP_CONFIG,
     }
 
     companion object {
@@ -762,6 +776,8 @@ data class WebDavConfig(
             BackupItem.VAULT_CREDENTIALS,
             BackupItem.SSH_HOSTS,
             BackupItem.SCHEDULED_JOBS,
+            BackupItem.TOOL_APPROVALS,
+            BackupItem.APP_CONFIG,
         )
     }
 }
@@ -772,6 +788,13 @@ data class BackupReminderConfig(
     val intervalDays: Int = 7,
     val lastBackupTime: Long = 0L,
 )
+
+/**
+ * 监听范围是否仅本机：默认 loopback（仅本机），只有显式 lan / any 才放开。
+ * 实际绑定与权限判断都以此为准，避免镜像布尔字段缺键时读出相反默认值。
+ */
+fun webServerLocalhostOnlyForScope(scope: String?): Boolean =
+    !scope.equals("lan", ignoreCase = true) && !scope.equals("any", ignoreCase = true)
 
 fun Settings.isNotConfigured() = providers.all { it.models.isEmpty() }
 

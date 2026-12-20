@@ -54,8 +54,11 @@ private suspend fun resolvePgpKey(
         } else {
             null
         }
-        val resolution = CredentialResolver(repository, isAuthorized = authCheck)
-            .resolve(name, CredentialPurpose.LOCAL_USE, caller = caller)
+        val resolution = CredentialResolver(
+            repository,
+            isAuthorized = authCheck,
+            biometricGate = context?.let { vaultBiometricGate(it) },
+        ).resolve(name, CredentialPurpose.LOCAL_USE, caller = caller)
         val granted = resolution as? CredentialResolution.Granted
             ?: return PgpKeyResolution.Err("Referenced entry \"$name\" did not resolve to a usable credential (does not exist or not authorized)")
         return PgpKeyResolution.Ok(

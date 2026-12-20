@@ -63,6 +63,8 @@ data class TunnelStartConfig(
     val advertiseRoutes: String = "",
     val ephemeral: Boolean = false,
     val serve: String = "",
+    /** 向官方日志服务上报客户端日志；默认关，下次启动时生效。 */
+    val logUploadEnabled: Boolean = false,
 )
 
 object TsnetBridge {
@@ -160,6 +162,17 @@ object TsnetBridge {
                     // 临时节点标记必须在拉起 server 之前写进 native（tsnet 只在注册时读）。
                     runCatching { Tsnetlib.setEphemeral(config.ephemeral) }
                         .onFailure { AppLog.e(TAG, "setEphemeral(${config.ephemeral}) failed: ${it.message}", it) }
+                    // 日志上报开关必须在拉起 server 之前写进 native（启动时读）。
+                    // 旧 native 库没有该导出时调用会抛 UnsatisfiedLinkError，
+                    // 捕获后记日志：开关在重编 native 库前不生效，不阻断建连。
+                    runCatching { Tsnetlib.setLogUploadEnabled(config.logUploadEnabled) }
+                        .onFailure {
+                            AppLog.e(
+                                TAG,
+                                "setLogUploadEnabled(${config.logUploadEnabled}) failed: ${it.message}",
+                                it,
+                            )
+                        }
                     // 子网路由与出口节点由 native 在启动阶段写进 prefs：tailscale 的 RouteAll
                     // 默认为开，不能等启动回来再改（那样开隧道瞬间就把对端网段接进来了）。
                     val ip = Tsnetlib.start(

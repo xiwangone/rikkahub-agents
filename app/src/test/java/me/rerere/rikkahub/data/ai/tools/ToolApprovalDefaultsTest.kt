@@ -24,4 +24,39 @@ class ToolApprovalDefaultsTest {
         assertTrue(ToolApprovalDefaults.requiresApproval("vault_pgp_sign"))
         assertTrue(ToolApprovalDefaults.requiresApproval("vault_pgp_decrypt"))
     }
+
+    @Test
+    fun `sensitive reads require approval`() {
+        listOf(
+            "get_location",
+            "take_screenshot",
+            "browser_screenshot",
+            "list_installed_apps",
+            "list_active_notifications",
+            "list_recent_notifications",
+            "read_window_tree",
+        ).forEach { name ->
+            assertTrue(name, ToolApprovalDefaults.requiresApproval(name))
+            assertTrue(name, ToolApprovalDefaults.allowsAlwaysAllow(name))
+        }
+    }
+
+    @Test
+    fun `plaintext vault exports all require per-call approval`() {
+        // vault_export_file writes recoverable plaintext like env/loadcreds:
+        // no persistent grant, no per-chat grant, no unattended auto-approval.
+        listOf("vault_export_env", "vault_export_loadcreds", "vault_export_file").forEach { name ->
+            assertTrue(name, ToolApprovalDefaults.requiresApproval(name))
+            org.junit.Assert.assertFalse(name, ToolApprovalDefaults.allowsAlwaysAllow(name))
+            org.junit.Assert.assertFalse(name, ToolApprovalDefaults.allowsChatScope(name))
+            org.junit.Assert.assertFalse(name, ToolApprovalDefaults.isAutoApprovable(name))
+        }
+    }
+
+    @Test
+    fun `termux session send requires approval like session start`() {
+        assertTrue(ToolApprovalDefaults.requiresApproval("termux_session_send"))
+        assertTrue(ToolApprovalDefaults.allowsAlwaysAllow("termux_session_send"))
+        assertTrue(ToolApprovalDefaults.allowsChatScope("termux_session_send"))
+    }
 }

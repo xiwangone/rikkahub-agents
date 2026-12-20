@@ -13,6 +13,7 @@ import me.rerere.tts.provider.TTSProvider
 import me.rerere.tts.provider.TTSProviderException
 import me.rerere.tts.provider.TTSProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -32,6 +33,7 @@ class GeminiTTSProvider : TTSProvider<TTSProviderSetting.Gemini> {
         OkHttpClient
             .Builder()
             .readTimeout(30, TimeUnit.SECONDS)
+            .addCleartextGate()
             .build()
     private val json = Json { ignoreUnknownKeys = true }
 

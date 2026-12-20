@@ -46,6 +46,7 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FloppyDisk
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Package01
+import me.rerere.common.http.addCleartextGate
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.log.AppLog
@@ -59,6 +60,7 @@ import me.rerere.workspace.WorkspaceMirrorPresets
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.isArm64Host
 import java.io.File
+import me.rerere.rikkahub.ui.components.setting.isValidRootfsSha256
 
 /** 归档文件名是否合法：以 .tar.gz/.tar.xz/.txz 结尾。 */
 internal fun isRootfsArchiveName(name: String): Boolean {
@@ -69,15 +71,22 @@ internal fun isRootfsArchiveName(name: String): Boolean {
 /**
  * rootfs 归档链接是否合法：http(s) 且以 .tar.gz/.tar.xz/.txz 结尾。
  * 只判非空时手滑多打个字符也能点安装，要等几分钟下载失败才知道错了。
+ * 明文 http 不在此拒绝：私网/回环镜像直接可用，公网 http 在下载前走
+ * 明文审批，归档解包前按期望摘要校验（见 RootfsInstaller）。
  */
 internal fun isValidRootfsUrl(url: String): Boolean {
     val trimmed = url.trim()
-    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return false
+    if (!trimmed.startsWith("https://", ignoreCase = true) &&
+        !trimmed.startsWith("http://", ignoreCase = true)
+    ) {
+        return false
+    }
     return isRootfsArchiveName(trimmed)
 }
 
 private val rootfsProbeClient: okhttp3.OkHttpClient by lazy {
     okhttp3.OkHttpClient.Builder()
+        .addCleartextGate()
         .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
         .build()
@@ -89,7 +98,7 @@ internal fun InstallRootfsDialog(
     isUpdate: Boolean = false,
     distro: WorkspaceDistroInfo? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (String, String?) -> Unit,
     onConfirmFile: (String) -> Unit,
     onUpgradePackages: (() -> Unit)? = null,
 ) {
@@ -97,6 +106,7 @@ internal fun InstallRootfsDialog(
         defaultRootfsUrlForDistro(distro)
     }
     var url by rememberSaveable(workspace.id, isUpdate) { mutableStateOf(initialUrl) }
+    var expectedSha256 by rememberSaveable(workspace.id, isUpdate) { mutableStateOf("") }
     var resolvingLxc by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val toaster = LocalToaster.current
@@ -205,6 +215,21 @@ internal fun InstallRootfsDialog(
                             resolvingLxc -> Text(stringResource(R.string.workspace_detail_rootfs_resolving))
                             url.isNotBlank() && !isValidRootfsUrl(url) ->
                                 Text(stringResource(R.string.workspace_detail_rootfs_url_invalid))
+                        }
+                    },
+                )
+                OutlinedTextField(
+                    value = expectedSha256,
+                    onValueChange = { expectedSha256 = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.workspace_detail_rootfs_sha256_label)) },
+                    maxLines = 2,
+                    isError = !isValidRootfsSha256(expectedSha256),
+                    supportingText = {
+                        if (!isValidRootfsSha256(expectedSha256)) {
+                            Text(stringResource(R.string.workspace_detail_rootfs_sha256_invalid))
+                        } else {
+                            Text(stringResource(R.string.workspace_detail_rootfs_sha256_desc))
                         }
                     },
                 )
@@ -341,14 +366,14 @@ internal fun InstallRootfsDialog(
                             resolvingLxc = false
                             // 安装成功即记入已保存链接：以前装完就丢，下次还要重打。
                             saveUrl(resolved)
-                            onConfirm(resolved)
+                            onConfirm(resolved, expectedSha256.trim().takeIf { it.isNotEmpty() })
                         }
                     } else {
                         saveUrl(trimmed)
-                        onConfirm(trimmed)
+                        onConfirm(trimmed, expectedSha256.trim().takeIf { it.isNotEmpty() })
                     }
                 },
-                enabled = isValidRootfsUrl(url) && !resolvingLxc,
+                enabled = isValidRootfsUrl(url) && isValidRootfsSha256(expectedSha256) && !resolvingLxc,
             ) {
                 Text(stringResource(if (isUpdate) R.string.common_update else R.string.common_install))
             }

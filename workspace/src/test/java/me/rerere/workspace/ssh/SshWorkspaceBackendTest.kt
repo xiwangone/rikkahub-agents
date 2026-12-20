@@ -184,4 +184,12 @@ class SshWorkspaceBackendTest {
         assertEquals("/.../..a/a..", normalizeAbsolute("/.../..a/a.."))
         assertEquals("/a b/c", normalizeAbsolute("/a b/c"))
     }
+
+    @Test
+    fun `windows remote drops posix mode while posix keeps it`() {
+        assertNull(effectiveSftpMode("600", isWindows = true))
+        assertEquals("600", effectiveSftpMode("600", isWindows = false))
+        assertNull(effectiveSftpMode(null, isWindows = false))
+    }
+
 }

@@ -214,4 +214,33 @@ class LogRedactorTest {
             Locale.setDefault(original)
         }
     }
+
+    @Test
+    fun `custom credential headers outside the whitelist are masked`() {
+        // Header logging is whitelist-based: a user-configured gateway or
+        // custom auth header must not reach the log just because its name
+        // was never added to a sensitive-name list.
+        for (name in listOf(
+            "cf-access-client-secret",
+            "x-custom-auth",
+            "x-session-id",
+            "Authorization",
+            "Cookie",
+        )) {
+            assertEquals(name, "***", LogRedactor.maskHeader(name, "s3cr3t-value-123456"))
+            assertTrue(name, LogRedactor.isSensitiveHeader(name))
+        }
+        // Whitelisted diagnostic headers stay readable.
+        assertEquals("application/json", LogRedactor.maskHeader("Content-Type", "application/json"))
+        assertEquals("42", LogRedactor.maskHeader("x-ratelimit-remaining", "42"))
+        assertFalse(LogRedactor.isSensitiveHeader("Retry-After"))
+        val headers = LogRedactor.maskHeaders(
+            mapOf(
+                "x-custom-auth" to "s3cr3t-value-123456",
+                "Accept" to "text/event-stream",
+            ),
+        )
+        assertEquals("***", headers.getValue("x-custom-auth"))
+        assertEquals("text/event-stream", headers.getValue("Accept"))
+    }
 }

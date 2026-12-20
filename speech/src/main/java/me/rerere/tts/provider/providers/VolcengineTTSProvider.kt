@@ -19,6 +19,7 @@ import me.rerere.tts.provider.TTSProvider
 import me.rerere.tts.provider.TTSProviderException
 import me.rerere.tts.provider.TTSProviderSetting
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -101,6 +102,7 @@ class VolcengineTTSProvider : TTSProvider<TTSProviderSetting.Volcengine> {
         .readTimeout(120, TimeUnit.SECONDS)
         // 最小请求日志：只记 host + 状态码 + 耗时，不记 path/query/headers/body
         // （请求体含合成文本，:common 层无脱敏能力）。
+        .addCleartextGate()
         .addInterceptor(SafeRequestLoggingInterceptor())
         .build()
 

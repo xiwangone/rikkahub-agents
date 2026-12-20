@@ -66,10 +66,7 @@ internal suspend fun TelegramBotService.handleIncoming(
         // bot whose owner forgot to fill in the whitelist would happily accept messages
         // from any random Telegram user who knows the bot's @username.
         if (sender !in cfg.whitelist && m.chatId !in cfg.whitelist) {
-            AppLog.i(
-                TAG,
-                "handleIncoming: dropping — sender=$sender chat=${m.chatId} not in whitelist=${cfg.whitelist}",
-            )
+            AppLog.i(TAG, telegramDroppedSenderLogMessage(sender, m.chatId, cfg.whitelist.size))
             // Stash the rejected sender so the foreground notification + UI can surface it.
             // First-time setup needs SOME way to discover the user's own chat_id, since
             // BotFather doesn't give it to you and the strict-whitelist policy means you
@@ -559,3 +556,10 @@ private suspend fun TelegramBotService.handleBlankTelegramFinalReply(
     // ask_user has no executable body — in-app it's answered via a tappable question card.
     // Over Telegram we mirror the approval flow: render each question's options as an inline
     // keyboard (plus a "type your own answer" button), capture taps via the clr: callback and
+
+/** Log line for a whitelist-dropped message; reports the whitelist size only, not its entries. */
+internal fun telegramDroppedSenderLogMessage(
+    sender: Long,
+    chatId: Long,
+    whitelistSize: Int,
+): String = "handleIncoming: dropping — sender=$sender chat=$chatId not in whitelist (size=$whitelistSize)"

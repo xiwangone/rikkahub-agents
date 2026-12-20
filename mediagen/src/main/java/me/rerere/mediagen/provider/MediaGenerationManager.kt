@@ -16,6 +16,7 @@ import me.rerere.mediagen.provider.providers.minimax.MiniMaxMediaGenerationProvi
 import me.rerere.mediagen.provider.providers.openai.OpenAIMediaGenerationProvider
 import me.rerere.mediagen.provider.providers.openrouter.OpenRouterMediaGenerationProvider
 import me.rerere.mediagen.provider.providers.volcengine.VolcengineMediaGenerationProvider
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -23,7 +24,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 class MediaGenerationManager(
-    client: OkHttpClient = OkHttpClient(),
+    client: OkHttpClient = OkHttpClient.Builder().addCleartextGate().build(),
 ) {
     private val openAI = OpenAIMediaGenerationProvider(client)
     private val aliyun = AliyunMediaGenerationProvider(client)

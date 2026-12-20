@@ -28,7 +28,6 @@ import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.workspace.WorkspaceStats
 import me.rerere.workspace.ssh.SshAuthType
 import java.io.File
-import java.io.InputStream
 import java.io.OutputStream
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +68,9 @@ class WorkspaceDetailVM(
 
     private val _folderExportProgress = MutableStateFlow<FolderExportProgress?>(null)
     val folderExportProgress = _folderExportProgress.asStateFlow()
+
+    private val _importProgress = MutableStateFlow<WorkspaceImportProgress?>(null)
+    val importProgress = _importProgress.asStateFlow()
 
     private val _settingsError = MutableStateFlow<SettingsError?>(null)
     val settingsError = _settingsError.asStateFlow()
@@ -306,9 +308,10 @@ class WorkspaceDetailVM(
         viewModelScope.launch { refresh() }
     }
 
-    fun refresh() {
+    /** [preserveError] 非空时刷新后仍保留该错误文案（批量导入的失败汇总不能被刷新冲掉）。 */
+    fun refresh(preserveError: String? = null) {
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null) }
+            _state.update { it.copy(loading = true, error = preserveError) }
             runCatching {
                 repository.listFilesDetailed(
                     id = id,
@@ -600,26 +603,80 @@ class WorkspaceDetailVM(
         name: String,
     ): String = if (dir.isBlank()) name else "${dir.trimEnd('/')}/$name"
 
-    fun importFile(
-        inputStream: InputStream,
-        fileName: String,
+    /** 正在进行的批量导入任务（null = 没有在导入的）；进度弹窗的「取消」按钮调 [cancelImport]。 */
+    private var importJob: Job? = null
+
+    /**
+     * 把 [sources] 顺序导入 [area] 的 [destinationPath]。
+     * 目标由调用方在打开文件选择器时固定传入，导入途中切换目录/存储区不改变落点；
+     * 单个文件失败只记明细并在结束时汇总到页面顶部错误卡，其余文件照常导入。
+     * 同名文件由数据层自动改名，不覆盖已有文件。
+     */
+    fun importFiles(
+        sources: List<WorkspaceImportSource>,
+        area: WorkspaceStorageArea,
+        destinationPath: String,
+        onResult: (WorkspaceImportOutcome) -> Unit,
     ) {
-        viewModelScope.launch {
-            runCatching {
-                repository.importFile(
-                    id = id,
-                    area = state.value.area,
-                    destinationPath = state.value.path,
-                    fileName = fileName,
-                    inputStream = inputStream,
-                )
-            }.onSuccess {
-                refresh()
-            }.onFailure { error ->
-                if (error is CancellationException) throw error
-                _state.update { it.copy(error = error.message ?: context.getString(me.rerere.rikkahub.R.string.workspace_err_import)) }
+        if (sources.isEmpty()) return
+        if (importJob?.isActive == true) {
+            _state.update {
+                it.copy(error = context.getString(me.rerere.rikkahub.R.string.workspace_detail_import_in_progress))
             }
+            return
         }
+        importJob = viewModelScope.launch {
+            val outcome = try {
+                withContext(Dispatchers.IO) {
+                    runWorkspaceImportBatch(
+                        sources = sources,
+                        openFailedReason = context.getString(
+                            me.rerere.rikkahub.R.string.workspace_detail_import_open_failed,
+                        ),
+                        onProgress = { _importProgress.value = it },
+                    ) { name, stream ->
+                        repository.importFile(
+                            id = id,
+                            area = area,
+                            destinationPath = destinationPath,
+                            fileName = name,
+                            inputStream = stream,
+                        )
+                    }
+                }
+            } finally {
+                _importProgress.value = null
+                importJob = null
+            }
+            val failureSummary = if (outcome.failures.isEmpty()) {
+                null
+            } else {
+                val lines = outcome.failures.joinToString(separator = "\n") { failure ->
+                    context.getString(
+                        me.rerere.rikkahub.R.string.workspace_detail_import_failure_line,
+                        failure.name,
+                        failure.reason,
+                    )
+                }
+                context.getString(
+                    me.rerere.rikkahub.R.string.workspace_detail_import_partial,
+                    outcome.imported,
+                    outcome.failures.size,
+                    lines,
+                )
+            }
+            if (outcome.imported > 0) {
+                refresh(preserveError = failureSummary)
+            } else if (failureSummary != null) {
+                _state.update { it.copy(error = failureSummary) }
+            }
+            onResult(outcome)
+        }
+    }
+
+    /** 取消正在进行的批量导入：当前文件之后停下，已导入的文件保留。 */
+    fun cancelImport() {
+        importJob?.cancel()
     }
 
     fun exportFile(
@@ -948,9 +1005,9 @@ class WorkspaceDetailVM(
         }
     }
 
-    fun installRootfs(url: String) =
+    fun installRootfs(url: String, expectedSha256: String? = null) =
         launchRootfsTask(RootfsInstallStage.DOWNLOADING) { workspace, onProgress ->
-            repository.installRootfs(workspace.id, url, onProgress)
+            repository.installRootfs(workspace.id, url, expectedSha256, onProgress)
         }
 
     /** 从本地归档文件安装 rootfs（离线导入，无需下载）。 */
@@ -960,9 +1017,9 @@ class WorkspaceDetailVM(
         }
 
     /** 无损覆盖更新发行版 rootfs（保留用户数据目录与已有镜像/证书配置）。 */
-    fun updateRootfs(url: String) =
+    fun updateRootfs(url: String, expectedSha256: String? = null) =
         launchRootfsTask(RootfsInstallStage.DOWNLOADING) { workspace, onProgress ->
-            repository.updateRootfs(workspace.id, url, onProgress)
+            repository.updateRootfs(workspace.id, url, expectedSha256, onProgress)
         }
 
     /** 从本地归档文件无损覆盖更新发行版 rootfs。 */

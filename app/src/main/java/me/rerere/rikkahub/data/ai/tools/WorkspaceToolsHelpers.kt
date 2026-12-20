@@ -437,7 +437,17 @@ internal fun kotlinx.serialization.json.JsonObject.boolean(name: String): Boolea
 internal suspend fun WorkspaceRepository.readAbsoluteText(
     workspaceId: String,
     path: String,
-): String = readRootfsBuffer(workspaceId, path).toString(Charsets.UTF_8.name())
+): String {
+    val bytes = readRootfsBuffer(workspaceId, path).toByteArray()
+    // Strict decode: edit callers write this text back, so a lenient
+    // decode would silently replace non-UTF-8 bytes with U+FFFD across
+    // the whole file. Fail explicitly and leave the file untouched.
+    require(!bytes.isBinaryContent()) {
+        "File is not valid UTF-8 text: $path. Convert it to UTF-8 before editing, " +
+            "or use export/download for the original bytes."
+    }
+    return bytes.toString(Charsets.UTF_8)
+}
 
 /**
  * 按环境内绝对路径读入内存。路径映射交给工作区后端: 本地由它处理 /workspace、bind mount

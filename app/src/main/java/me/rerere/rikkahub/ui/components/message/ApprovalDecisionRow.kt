@@ -67,11 +67,12 @@ internal fun ApprovalDecisionRow(
     modifier: Modifier = Modifier,
     showAlwaysAllow: Boolean = true,
     showChatScope: Boolean = true,
+    chatScopeLabel: String? = null,
 ) {
     val enabled = !inFlight
     val compactPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
     val denyLabel = stringResource(R.string.chat_message_tool_deny)
-    val chatLabel = stringResource(R.string.chat_message_tool_approve_chat)
+    val chatLabel = chatScopeLabel ?: stringResource(R.string.chat_message_tool_approve_chat)
     val alwaysLabel = stringResource(R.string.chat_message_tool_approve_always)
     val onceLabel = stringResource(R.string.chat_message_tool_approve_once)
     val visibleLabels = buildList {

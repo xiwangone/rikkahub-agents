@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,7 +69,10 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.ui.theme.ChatFontProvider
+import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
+import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.rikkahub.utils.toLocalString
 import java.time.LocalDateTime
@@ -140,12 +144,16 @@ internal fun ExportedChatImage(
                     }
 
                     // Messages
-                    messages.forEach { message ->
-                        ExportedChatMessage(
-                            message = message,
-                            options = options,
-                            prevMessage = messages.getOrNull(messages.indexOf(message) - 1),
-                        )
+                    // Resolve the chat font once for the whole image so a
+                    // custom font file is not reloaded per message.
+                    ChatFontProvider(LocalSettings.current.displaySetting) {
+                        messages.forEach { message ->
+                            ExportedChatMessage(
+                                message = message,
+                                options = options,
+                                prevMessage = messages.getOrNull(messages.indexOf(message) - 1),
+                            )
+                        }
                     }
 
                     // Watermark
@@ -182,6 +190,18 @@ internal fun ExportedChatMessage(
             else -> "AI"
         }
     val groupedParts = remember(message.parts) { message.parts.groupMessageParts() }
+    // Match the chat page: chat font family plus font size ratio.
+    // Heading sizes inside MarkdownBlock are absolute values scaled by
+    // the same ratio, so they are replaced rather than scaled twice.
+    val chatFontFamily = LocalChatFontFamily.current ?: rememberChatFontFamily(settings.displaySetting)
+    val fontSizeRatio = settings.displaySetting.fontSizeRatio
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val textStyle =
+        bodyMedium.copy(
+            fontSize = bodyMedium.fontSize * fontSizeRatio,
+            lineHeight = bodyMedium.lineHeight * fontSizeRatio,
+            fontFamily = chatFontFamily,
+        )
     val messageContent: @Composable () -> Unit = {
         Column(
             modifier =
@@ -204,6 +224,8 @@ internal fun ExportedChatMessage(
                                         ExportedReasoningStep(
                                             reasoning = step.reasoning,
                                             expanded = options.expandReasoning,
+                                            fontFamily = chatFontFamily,
+                                            fontSizeRatio = fontSizeRatio,
                                         )
                                     }
 
@@ -232,7 +254,7 @@ internal fun ExportedChatMessage(
                         when (val part = block.part) {
                             is UIMessagePart.Text -> {
                                 if (part.text.isNotBlank()) {
-                                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                                    ProvideTextStyle(textStyle) {
                                         if (message.role == MessageRole.USER) {
                                             Card(
                                                 shape = MaterialTheme.shapes.medium,
@@ -321,7 +343,16 @@ internal fun ExportedChatMessage(
 private fun ChainOfThoughtScope.ExportedReasoningStep(
     reasoning: UIMessagePart.Reasoning,
     expanded: Boolean,
+    fontFamily: FontFamily,
+    fontSizeRatio: Float,
 ) {
+    val bodySmall = MaterialTheme.typography.bodySmall
+    val reasoningTextStyle =
+        bodySmall.copy(
+            fontSize = bodySmall.fontSize * fontSizeRatio,
+            lineHeight = bodySmall.lineHeight * fontSizeRatio,
+            fontFamily = fontFamily,
+        )
     val duration =
         reasoning.finishedAt?.let { endTime ->
             endTime - reasoning.createdAt
@@ -364,7 +395,7 @@ private fun ChainOfThoughtScope.ExportedReasoningStep(
         content = {
             MarkdownBlock(
                 content = reasoning.reasoning,
-                style = MaterialTheme.typography.bodySmall,
+                style = reasoningTextStyle,
                 modifier = Modifier.fillMaxWidth(),
             )
         },

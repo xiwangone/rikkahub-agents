@@ -82,9 +82,9 @@ object TunnelAutoStart {
             // 隧道自启也要过会话授权门（LOCAL_USE 自 df5ad9c71 起必须授权）：自启发生在
             // 应用启动时，若用户尚未完成 vault 授权，`$$` 引用的认证密钥解析失败、
             // 本轮自启按退避重试——这是新语义下的预期行为，不是静默放行。
-            val resolver = CredentialResolver(vaultRepository) { name ->
+            val resolver = CredentialResolver(vaultRepository, isAuthorized = { name ->
                 me.rerere.rikkahub.data.vault.VaultSessionManager(appContext).hasActiveAuthorization(name)
-            }
+            })
             restoreDesiredRunning(settingsStore)
             var retryIndex = 0
             // 本退避周期内的失败计数：首条失败记 1 条 w，其后抑制；周期耗尽或
@@ -155,6 +155,7 @@ object TunnelAutoStart {
                         advertiseRoutes = network.tailscaleAdvertiseRoutes,
                         ephemeral = network.tailscaleEphemeral,
                         serve = network.tailscaleServe,
+                        logUploadEnabled = network.tailscaleLogUploadEnabled,
                     ),
                     keepDesiredOnFailure = true,
                 )

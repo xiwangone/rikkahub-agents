@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.ui.components.setting.isValidRootfsSha256
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,6 +16,7 @@ class RootfsUrlTest {
     fun `valid archive urls pass`() {
         assertTrue(isValidRootfsUrl("https://example.com/debian.tar.gz"))
         assertTrue(isValidRootfsUrl("http://example.com/rootfs.tar.xz"))
+        assertTrue(isValidRootfsUrl("http://192.168.1.10/rootfs.tar.gz"))
         assertTrue(isValidRootfsUrl("https://example.com/rootfs.txz"))
         assertTrue(isValidRootfsUrl("https://example.com/ROOTFS.TAR.GZ"))
         assertTrue(isValidRootfsUrl("  https://example.com/rootfs.tar.gz  "))
@@ -35,6 +37,16 @@ class RootfsUrlTest {
         assertFalse(isValidRootfsUrl("https://example.com/"))
         assertFalse(isValidRootfsUrl(""))
         assertFalse(isValidRootfsUrl("   "))
+    }
+
+    @Test
+    fun `expected sha256 check`() {
+        assertTrue(isValidRootfsSha256(""))
+        assertTrue(isValidRootfsSha256("a".repeat(64)))
+        assertTrue(isValidRootfsSha256("0123456789abcdef".repeat(4)))
+        assertFalse(isValidRootfsSha256("abc"))
+        assertFalse(isValidRootfsSha256("g".repeat(64)))
+        assertFalse(isValidRootfsSha256("a".repeat(63)))
     }
 
     @Test

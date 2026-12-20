@@ -748,10 +748,10 @@ private fun TopBarTunnelStatusBadge(
         // 隧道认证密钥解析也要过会话授权门（LOCAL_USE 自 df5ad9c71 起必须授权）：
         // 按名过滤，未授权的凭证名解析失败并在状态行显示原因。
         val credentialResolver = remember(vaultRepository, context) {
-            CredentialResolver(vaultRepository) { name ->
+            CredentialResolver(vaultRepository, isAuthorized = { name ->
                 me.rerere.rikkahub.data.vault.VaultSessionManager(context.applicationContext)
                     .hasActiveAuthorization(name)
-            }
+            })
         }
         val sheetScope = rememberCoroutineScope()
 
@@ -794,6 +794,7 @@ private fun TopBarTunnelStatusBadge(
                     advertiseRoutes = network.tailscaleAdvertiseRoutes,
                     ephemeral = network.tailscaleEphemeral,
                     serve = network.tailscaleServe,
+                    logUploadEnabled = network.tailscaleLogUploadEnabled,
                 ),
             )
             busy = false

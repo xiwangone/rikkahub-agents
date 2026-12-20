@@ -172,6 +172,9 @@ internal fun fetchHttpBounded(url: String, maxBytes: Long): ByteArray {
     var current = java.net.URL(url)
     repeat(6) { hop ->
         checkMediaUrlTarget(current)
+        // Every hop, including an https-to-http downgrade redirect, passes
+        // the cleartext gate before dialing.
+        me.rerere.common.http.CleartextGate.requireAllowed(current.protocol, current.host)
         val conn = current.openConnection() as java.net.HttpURLConnection
         conn.connectTimeout = 8_000
         conn.readTimeout = 15_000

@@ -33,3 +33,10 @@ internal fun dohUrlValid(url: String): Boolean {
     val parsed = url.toHttpUrlOrNull() ?: return false
     return parsed.scheme == "https" && parsed.host.isNotBlank()
 }
+
+/** rootfs 可选期望 SHA-256 是否合法：空表示不提供，非空须为 64 位十六进制。 */
+internal fun isValidRootfsSha256(value: String): Boolean {
+    val trimmed = value.trim()
+    return trimmed.isEmpty() ||
+        (trimmed.length == 64 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+}

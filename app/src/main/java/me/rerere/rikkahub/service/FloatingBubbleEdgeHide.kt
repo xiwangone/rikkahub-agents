@@ -25,7 +25,7 @@ internal const val COLLAPSED_BUBBLE_WINDOW_FLAGS =
 internal enum class FloatingBubbleEdge { LEFT, RIGHT }
 
 /**
- * 贴边隐藏的目标 x（LayoutParams.x，gravity 为 TOP|END 时为距右边缘的距离）。
+ * 贴边隐藏的目标 x（LayoutParams.x，gravity 为 TOP|RIGHT 时为距右边缘的距离）。
  * 气泡停在左右边缘 thresholdPx 内时返回隐藏目标 x 与所在边缘，否则返回 null（留在原地）。
  */
 internal fun computeEdgeHideTargetX(
@@ -42,6 +42,48 @@ internal fun computeEdgeHideTargetX(
         else -> null
     }
 }
+
+/** 药丸收起时吸附到最近一侧边缘的目标 x（gravity TOP|RIGHT，x 为距右边缘距离）。 */
+internal fun computePillDockTargetX(
+    screenWidthPx: Int,
+    pillWidthPx: Int,
+    currentX: Int,
+): Int {
+    val maxX = (screenWidthPx - pillWidthPx).coerceAtLeast(0)
+    return if (currentX <= maxX / 2) 0 else maxX
+}
+
+/** 药丸当前朝向：x 在左半屏（距右边缘近）即贴右边缘，半胶囊朝内一侧在左。 */
+internal fun pillDockedRight(
+    screenWidthPx: Int,
+    pillWidthPx: Int,
+    currentX: Int,
+): Boolean {
+    val maxX = (screenWidthPx - pillWidthPx).coerceAtLeast(0)
+    return currentX <= maxX / 2
+}
+
+/** 拖动松手后的落点形态。 */
+internal enum class FloatingDragSettle { HIDE_SLIVER, DOCK_PILL }
+
+/**
+ * 拖动松手判定：推到边缘阈值内才进一步隐藏成细条；停在屏内任意
+ * 位置松手都吸附最近一侧边缘回药丸，不悬停在半空。
+ */
+internal fun computeDragSettle(
+    screenWidthPx: Int,
+    pillWidthPx: Int,
+    currentX: Int,
+    visiblePx: Int,
+    thresholdPx: Int,
+): FloatingDragSettle =
+    if (
+        computeEdgeHideTargetX(screenWidthPx, pillWidthPx, currentX, visiblePx, thresholdPx) != null
+    ) {
+        FloatingDragSettle.HIDE_SLIVER
+    } else {
+        FloatingDragSettle.DOCK_PILL
+    }
 
 /** 从贴边隐藏恢复到完整气泡时，气泡贴在对应边缘的目标 x。 */
 internal fun computeEdgeRestoreTargetX(
@@ -63,6 +105,12 @@ internal class FloatingBubbleEdgeHideState(
     var hiddenEdge: FloatingBubbleEdge? = null
         private set
     private var edgeAnimator: ValueAnimator? = null
+
+    /** 松手吸附：滑到最近一侧边缘回药丸形态（朝向由调用方按目标侧刷新）。 */
+    fun dockToNearestEdge() {
+        val lp = params() ?: return
+        animateTo(computePillDockTargetX(screenWidthPx(), lp.width, lp.x))
+    }
 
     /** 松手时：气泡停在左右边缘则滑入贴边隐藏，否则留在原地。 */
     fun maybeHide() {

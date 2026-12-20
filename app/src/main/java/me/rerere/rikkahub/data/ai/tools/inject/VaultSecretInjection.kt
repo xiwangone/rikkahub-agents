@@ -7,6 +7,7 @@ import me.rerere.rikkahub.data.vault.CredentialResolver
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultSessionManager
 import me.rerere.rikkahub.data.vault.message
+import me.rerere.rikkahub.data.vault.vaultBiometricGate
 import org.koin.java.KoinJavaComponent.getKoin
 
 /*
@@ -31,9 +32,13 @@ internal suspend fun vaultCredentialNamesOrEmpty(): Set<String> {
 internal fun vaultRefResolverOrNull(caller: String): SecretRefResolver? {
     val repo = runCatching { getKoin().get<CredentialVaultRepository>() }.getOrNull() ?: return null
     val context = runCatching { getKoin().get<Context>() }.getOrNull()
-    val resolver = CredentialResolver(repo) { name ->
-        context?.let { VaultSessionManager(it) }?.hasActiveAuthorization(name) == true
-    }
+    val resolver = CredentialResolver(
+        repo,
+        isAuthorized = { name ->
+            context?.let { VaultSessionManager(it) }?.hasActiveAuthorization(name) == true
+        },
+        biometricGate = context?.let { vaultBiometricGate(it) },
+    )
     return SecretRefResolver { ref ->
         when (val r = resolver.resolveRef(ref, CredentialPurpose.ENV_INJECT, caller = caller)) {
             is CredentialResolution.Granted -> RefOutcome.Granted(r.value)

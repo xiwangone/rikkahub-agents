@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.tunnel.TsnetBridge
 import me.rerere.rikkahub.data.tunnel.isTailnetMagicDnsHost
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -509,6 +510,7 @@ private fun buildDohClient(bootstrapServers: List<String>): OkHttpClient {
         }
         // 最小请求日志：只记 host + 状态码 + 耗时。DoH 的 body/query 含域名明文，
         // 完整拦截器会把查询的域名记进日志。
+        .addCleartextGate()
         .addInterceptor(SafeRequestLoggingInterceptor())
         .build()
     cachedDohClient = bootstrapServers to client

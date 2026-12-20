@@ -62,6 +62,7 @@ private const val TAG = "RikkaHubApp"
 const val CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID = "chat_completed"
 const val CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID = "chat_live_update"
 const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
+const val RISK_STATUS_NOTIFICATION_CHANNEL_ID = "risk_status"
 const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val GENERATION_NOTIFICATION_CHANNEL_ID = "generation"
 
@@ -149,12 +150,12 @@ class RikkaHubApp : Application() {
             )
         }.onFailure { AppLog.w("RikkaHubApp", "tunnel auto start failed", it) }
 
-        SearchService.init(get<OkHttpClient>(), this)
-
-        installSshDnsBridge()
+        initCleartextApproval()
 
         // AI 调试接口（实验性，默认关）：构造即拉起 DataStore collector，enabled 时自动恢复服务
         get<DebugApiManager>()
+
+        startRiskStatusNotifier()
 
         // 清理回不去的新会话留下的输入草稿
         pruneChatDrafts()
@@ -491,6 +492,8 @@ class RikkaHubApp : Application() {
                         vaultRepository = get(),
                         sshHostRepository = get(),
                         scheduledJobRepository = get(),
+                        approvalBackupStores = get(),
+                        appConfigBackupStores = get(),
                     )
                 // 恢复的定时任务此前只在 DB 里，没有对应的 WorkManager 工作项；重排一次。
                 if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.APPLIED) {
@@ -828,6 +831,40 @@ class RikkaHubApp : Application() {
 }
 
 /**
+ * 风险状态入口：YOLO/Web 服务/调试接口/隧道任一开启时常驻通知列明当前开启项
+ * 并可一键关闭，只在状态变化时更新。启动失败只记日志，不阻断应用启动。
+ */
+// 明文审批决策点：必须在任何带 gate 的 client 发请求前装好，
+// 否则公网 http 会因 handler 未安装被明确拒绝。
+private fun RikkaHubApp.initSearchAndDnsBridge() {
+    SearchService.init(get<OkHttpClient>(), this)
+    installSshDnsBridge()
+}
+
+private fun RikkaHubApp.initCleartextApproval() {
+    me.rerere.rikkahub.data.network.CleartextApprovalManager.init(
+        context = this,
+        approvalStore = get(),
+        appScope = get<AppScope>(),
+    )
+    startWebPasswordMigrationNotifier()
+    initSearchAndDnsBridge()
+}
+
+private fun RikkaHubApp.startRiskStatusNotifier() {
+    runCatching {
+        me.rerere.rikkahub.service.RiskStatusNotifier(
+            context = this,
+            scope = get<AppScope>(),
+            toolApprovalPreferences = get(),
+            webServerManager = get(),
+            debugApiManager = get(),
+            cleartextApprovalStore = get(),
+        ).start()
+    }.onFailure { AppLog.w("RikkaHubApp", "risk status notifier start failed", it) }
+}
+
+/**
  * 数据库启动自检 + 挂起恢复的确认。
  *
  * 迁移失败（例如导入的库已带新列 → duplicate column）会让 Room 首次打开就抛异常，
@@ -959,3 +996,15 @@ class AppScope : CoroutineScope by CoroutineScope(
         AppLog.e(TAG, "AppScope exception", e)
     }
 )
+
+// 存量迁移引导：Web 服务已开启但未设访问密码时发通知引导设密码，
+// 不让 fail-closed 的 403 变成无解释的故障。状态变化才提醒。
+private fun RikkaHubApp.startWebPasswordMigrationNotifier() {
+    runCatching {
+        me.rerere.rikkahub.service.WebPasswordMigrationNotifier(
+            context = this,
+            scope = get<AppScope>(),
+            settingsStore = get(),
+        ).start()
+    }.onFailure { AppLog.w(TAG, "web password migration notifier start failed", it) }
+}

@@ -1,45 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
    Legacy auto-backup rules (API < 31). API 31+ uses
-   `data_extraction_rules.xml` instead. Keep both in sync — adding an entry
-   here without the corresponding exclusion in the new format leaves a hole
-   on Android 12+.
+   `data_extraction_rules.xml` instead. Keep both in sync.
 
-   Default: nothing is backed up; we explicitly include only `files/upload/`.
-   Sensitive paths (Room DBs with SSH credentials, DataStore with tokens,
-   `known_hosts`) are excluded as defense-in-depth even though the
-   include-only mode already drops them.
+   Nothing is backed up on this path: the domain-wide excludes below cover
+   every storage domain, and the per-directory excludes name the user-data
+   directories explicitly so the intent stays visible if the domain-wide
+   lines are ever revisited. Note this legacy format has no separate
+   device-transfer section, so on API < 31 attachments do not move with a
+   device transfer either; the in-app backup export covers migration.
 
-   P0 凭证加密后：LLM provider apiKey 等随 `datastore/` 一并排除，且明文已被
-   AES-GCM 密文取代（密钥在 AndroidKeyStore，不随备份迁移）——双保险。
+   Why nothing: the conversation database, DataStore (provider keys,
+   tokens) and credential material are all excluded, so backing up the
+   attachment files under `files/upload/` alone would only upload user
+   documents to cloud backup as orphans with no database rows pointing at
+   them.
 -->
 <full-backup-content>
-  <include
-    domain="file"
-    path="upload/" />
-  <exclude
-    domain="database"
-    path="." />
-  <exclude
-    domain="sharedpref"
-    path="." />
-  <exclude
-    domain="file"
-    path="datastore/" />
-  <exclude
-    domain="file"
-    path="known_hosts" />
-  <!-- Pass 3: in-app browser profile. Cookies often carry auth tokens; under no
-       circumstance restore them onto a different device. -->
-  <exclude
-    domain="file"
-    path="browser-profile/" />
-  <!-- Phase 22A: on-device LLM weights. Can be 1 GB+; never back up to cloud. -->
-  <exclude
-    domain="file"
-    path="local-models/" />
-  <!-- Jieba FTS dictionary extracted from assets — fully reproducible, no user data. -->
-  <exclude
-    domain="file"
-    path="simple_dict/" />
+  <exclude domain="root" path="." />
+  <exclude domain="file" path="." />
+  <exclude domain="database" path="." />
+  <exclude domain="sharedpref" path="." />
+  <exclude domain="external" path="." />
+  <!-- User files and attachments. -->
+  <exclude domain="file" path="upload/" />
+  <exclude domain="file" path="images/" />
+  <exclude domain="file" path="avatars/" />
+  <exclude domain="file" path="fonts/" />
+  <exclude domain="file" path="media_creation/" />
+  <exclude domain="file" path="chat_drafts/" />
+  <exclude domain="file" path="tool_outputs/" />
+  <!-- Workspace rootfs, skills and shell state: large and reproducible or
+       user-owned, never cloud backup material. -->
+  <exclude domain="file" path="workspaces/" />
+  <exclude domain="file" path="skills/" />
+  <exclude domain="file" path="chroot/" />
+  <exclude domain="file" path="tsnet/" />
+  <exclude domain="file" path="local-models/" />
+  <!-- Settings, credentials and trust state. -->
+  <exclude domain="file" path="datastore/" />
+  <exclude domain="file" path="known_hosts" />
+  <exclude domain="file" path="vault_known_hosts" />
+  <exclude domain="file" path="ssh_keys/" />
+  <exclude domain="file" path="browser-profile/" />
+  <exclude domain="file" path="debug-api/" />
+  <exclude domain="file" path="logs/" />
+  <exclude domain="file" path="simple_dict/" />
 </full-backup-content>

@@ -85,6 +85,10 @@ class ExternalAutomationDispatcher(
     suspend fun classifyCaller(callerPackage: String?): TrustResult {
         if (!config.isEnabled()) return TrustResult.Disabled
         if (callerPackage.isNullOrBlank()) return TrustResult.PendingUserApproval
+        // An unidentifiable broadcast sender stays untrusted even if the
+        // label itself was added to the trusted list: on API < 34 every app
+        // would match it.
+        if (callerPackage == UNVERIFIED_CALLER_LABEL) return TrustResult.PendingUserApproval
         return if (callerPackage in config.trustedPackages()) TrustResult.Trusted
         else TrustResult.PendingUserApproval
     }
