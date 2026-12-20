@@ -280,7 +280,8 @@ fun telegramSendMessageTool(prefs: TelegramBotPreferences, client: TelegramBotCl
  * battery. Documents via sendDocument: 50 MB.
  *
  * The 2 GB cap that some Telegram clients show is for the LOCAL Bot API
- * server (self-hosted), not the public api.telegram.org endpoint we hit.
+ * server (self-hosted). These client-side caps stay at the public-endpoint
+ * values even when a custom Bot API base URL is configured.
  */
 private const val TG_BOT_PHOTO_CAP_BYTES = 10L * 1024L * 1024L
 private const val TG_BOT_DOC_CAP_BYTES = 50L * 1024L * 1024L
@@ -289,7 +290,7 @@ private fun fileTooLargeEnvelope(
     file: File,
     capBytes: Long,
     kind: String,
-): JsonObject = ToolErrors.envelopeFor(error = "file_too_large_for_telegram_bot", message = "file_too_large_for_telegram_bot", hint = "Telegram Bot API caps $kind uploads at ${capBytes / (1024 * 1024)} MB. The public api.telegram.org endpoint enforces this; uploading anyway returns 413. Options: (a) split with `split -b 45m file part-` then send each part as a separate document; (b) run a temporary HTTP server on the source machine and share the URL (e.g. `python3 -m http.server` over SSH-forwarded port); (c) upload to a cloud share (rclone, file.io, etc.) and send the link via telegram_send_message; (d) compress harder if the content is compressible (zip / tar.zst). Don't retry the same path.", extra = ToolErrors.extraOf("kind" to kind, "path" to file.absolutePath, "size_bytes" to file.length(), "cap_bytes" to capBytes))
+): JsonObject = ToolErrors.envelopeFor(error = "file_too_large_for_telegram_bot", message = "file_too_large_for_telegram_bot", hint = "Telegram Bot API caps $kind uploads at ${capBytes / (1024 * 1024)} MB. Uploading anyway returns 413 on the public endpoint. Options: (a) split with `split -b 45m file part-` then send each part as a separate document; (b) run a temporary HTTP server on the source machine and share the URL (e.g. `python3 -m http.server` over SSH-forwarded port); (c) upload to a cloud share (rclone, file.io, etc.) and send the link via telegram_send_message; (d) compress harder if the content is compressible (zip / tar.zst). Don't retry the same path.", extra = ToolErrors.extraOf("kind" to kind, "path" to file.absolutePath, "size_bytes" to file.length(), "cap_bytes" to capBytes))
 
 /** Send a photo from a local file path. */
 fun telegramSendPhotoTool(prefs: TelegramBotPreferences, client: TelegramBotClient): Tool = Tool(

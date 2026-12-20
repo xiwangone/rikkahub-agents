@@ -72,6 +72,7 @@ class TelegramBotPreferences(private val context: Context) {
     private val K_ASSISTANT_ID = stringPreferencesKey("assistant_id")
     private val K_CUSTOM_COMMANDS = stringPreferencesKey("custom_commands")
     private val K_STREAM_SCREENSHOTS = booleanPreferencesKey("stream_screenshots")
+    private val K_API_BASE_URL = stringPreferencesKey("api_base_url")
     // Long-poll update_id offset survives process death. Without this, an OEM kill
     // followed by a restart would re-process up to 24 h of cached updates (Telegram
     // retains unconfirmed updates server-side) — the user would see the bot replying
@@ -83,23 +84,40 @@ class TelegramBotPreferences(private val context: Context) {
 
     suspend fun current(): TelegramBotConfig = flow.first()
 
+    /** 整份替换配置（备份恢复）：轮询偏移一并清掉，避免新配置跳过未确认更新。 */
+    suspend fun restore(config: TelegramBotConfig) {
+        store.edit { p ->
+            writeConfig(p, config)
+            p.remove(K_LAST_OFFSET)
+        }
+    }
+
     suspend fun update(fn: (TelegramBotConfig) -> TelegramBotConfig) {
         store.edit { p ->
             val cur = readConfig(p)
             val next = fn(cur)
-            p[K_TOKEN] = encryptTelegramCredential(next.token)
-            p[K_ENABLED] = next.enabled
-            if (next.defaultChatId != null) p[K_DEFAULT_CHAT_ID] = next.defaultChatId
-            else p.remove(K_DEFAULT_CHAT_ID)
-            p[K_WHITELIST] = next.whitelist.sorted().joinToString(",")
-            if (next.assistantId != null) p[K_ASSISTANT_ID] = next.assistantId
-            else p.remove(K_ASSISTANT_ID)
-            if (next.customCommands.isNotEmpty()) {
-                p[K_CUSTOM_COMMANDS] = serializeCustomCommands(next.customCommands)
-            } else p.remove(K_CUSTOM_COMMANDS)
-            p[K_STREAM_SCREENSHOTS] = next.streamScreenshots
-            writeTelegramProxyConfig(p, next) { encryptTelegramCredential(it) }
+            writeConfig(p, next)
+            // A different Bot API server has its own update queue; an offset
+            // confirmed against the old server must not skip updates on the new one.
+            if (next.apiBaseUrl != cur.apiBaseUrl) p.remove(K_LAST_OFFSET)
         }
+    }
+
+    private fun writeConfig(p: MutablePreferences, config: TelegramBotConfig) {
+        p[K_TOKEN] = encryptTelegramCredential(config.token)
+        p[K_ENABLED] = config.enabled
+        if (config.defaultChatId != null) p[K_DEFAULT_CHAT_ID] = config.defaultChatId
+        else p.remove(K_DEFAULT_CHAT_ID)
+        p[K_WHITELIST] = config.whitelist.sorted().joinToString(",")
+        if (config.assistantId != null) p[K_ASSISTANT_ID] = config.assistantId
+        else p.remove(K_ASSISTANT_ID)
+        if (config.customCommands.isNotEmpty()) {
+            p[K_CUSTOM_COMMANDS] = serializeCustomCommands(config.customCommands)
+        } else p.remove(K_CUSTOM_COMMANDS)
+        p[K_STREAM_SCREENSHOTS] = config.streamScreenshots
+        if (config.apiBaseUrl.isBlank()) p.remove(K_API_BASE_URL)
+        else p[K_API_BASE_URL] = config.apiBaseUrl
+        writeTelegramProxyConfig(p, config) { encryptTelegramCredential(it) }
     }
 
     private fun readConfig(p: Preferences): TelegramBotConfig {
@@ -114,6 +132,7 @@ class TelegramBotPreferences(private val context: Context) {
             // Default to true — preference key absent on first launch means "stream on",
             // matching the default in TelegramBotConfig.
             streamScreenshots = p[K_STREAM_SCREENSHOTS] != false,
+            apiBaseUrl = p[K_API_BASE_URL].orEmpty(),
             proxyEnabled = proxy.proxyEnabled,
             proxyType = proxy.proxyType,
             proxyHost = proxy.proxyHost,

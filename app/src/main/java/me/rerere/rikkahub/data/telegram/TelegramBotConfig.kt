@@ -42,6 +42,14 @@ data class TelegramBotConfig(
     val proxyPort: Int = 0,
     val proxyUsername: String = "",
     val proxyPassword: String = "",
+    /**
+     * Custom Bot API server base URL (self-hosted telegram-bot-api), e.g.
+     * "https://tg.example.com" or "http://192.168.1.10:8081". Blank means the
+     * official https://api.telegram.org endpoint. The bot token travels in the
+     * URL path, so a custom server receives the token on every call; the
+     * settings page warns about this. Stored normalized (no trailing slash).
+     */
+    val apiBaseUrl: String = "",
 ) {
     val isUsable: Boolean get() = token.isNotBlank() && enabled
 }

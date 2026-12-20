@@ -46,7 +46,11 @@ import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Stop
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.telegram.TelegramBotConfig
+import me.rerere.rikkahub.data.telegram.TelegramApiBaseUrlError
 import me.rerere.rikkahub.data.telegram.TelegramBotPreferences
+import me.rerere.rikkahub.data.telegram.normalizeTelegramApiBaseUrl
+import me.rerere.rikkahub.data.telegram.telegramApiBaseUrlError
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.service.TelegramBotService
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -57,6 +61,7 @@ import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.data.vault.CredentialType
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import androidx.compose.material3.TopAppBar
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -88,6 +93,7 @@ fun SettingTelegramPage() {
     var whitelistText by remember(cfg.whitelist) {
         mutableStateOf(cfg.whitelist.sorted().joinToString(","))
     }
+    var apiBaseUrlError by remember { mutableStateOf<TelegramApiBaseUrlError?>(null) }
     var proxyHostText by remember(cfg.proxyHost) { mutableStateOf(cfg.proxyHost) }
     var proxyPortText by remember(cfg.proxyPort) {
         mutableStateOf(if (cfg.proxyPort == 0) "" else cfg.proxyPort.toString())
@@ -179,7 +185,7 @@ fun SettingTelegramPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = innerPadding + PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         ) {
             item {
                 CardGroup(
@@ -206,9 +212,61 @@ fun SettingTelegramPage() {
                         },
                     )
                     item(
+                        headlineContent = { Text(stringResource(R.string.setting_page_telegram_api_base_url)) },
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+                                Text(stringResource(R.string.setting_page_telegram_api_base_url_desc))
+                                DeferredTextField(
+                                    value = cfg.apiBaseUrl,
+                                    onCommit = { value ->
+                                        val error = telegramApiBaseUrlError(value)
+                                        apiBaseUrlError = error
+                                        if (error != null) {
+                                            false
+                                        } else {
+                                            val normalized =
+                                                normalizeTelegramApiBaseUrl(value).orEmpty()
+                                            scope.launch {
+                                                saveTelegram { it.copy(apiBaseUrl = normalized) }
+                                            }
+                                            true
+                                        }
+                                    },
+                                    placeholder = { Text("https://api.telegram.org") },
+                                    isError = apiBaseUrlError != null,
+                                    singleLine = true,
+                                    enabled = !cfg.enabled,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = CircleShape,
+                                    colors = TextFieldDefaults.colors(
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent,
+                                        disabledIndicatorColor = Color.Transparent,
+                                    ),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                    ),
+                                )
+                                apiBaseUrlError?.let { error ->
+                                    Text(
+                                        text = stringResource(
+                                            if (error == TelegramApiBaseUrlError.CLEARTEXT_PUBLIC) {
+                                                R.string.setting_page_telegram_api_base_url_error_cleartext
+                                            } else {
+                                                R.string.setting_page_telegram_api_base_url_error_invalid
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    item(
                         headlineContent = { Text(stringResource(R.string.setting_page_telegram_default_chat)) },
                         supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                                 Text(stringResource(R.string.setting_page_telegram_default_chat_desc))
                                 TextField(
                                     value = defaultChatText,
@@ -237,7 +295,7 @@ fun SettingTelegramPage() {
                     item(
                         headlineContent = { Text(stringResource(R.string.setting_page_telegram_whitelist)) },
                         supportingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                                 Text(stringResource(R.string.setting_page_telegram_whitelist_desc))
                                 TextField(
                                     value = whitelistText,
