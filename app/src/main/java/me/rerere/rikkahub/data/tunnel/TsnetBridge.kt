@@ -4,7 +4,10 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -33,8 +36,12 @@ sealed interface TunnelState {
     /** 后端掉线，守护正按退避重连。 */
     data object Offline : TunnelState
 
-    /** 启动失败，[reason] 为原因。 */
-    data class Failed(val reason: String) : TunnelState
+    /**
+     * 启动失败，[reason] 为原因。
+     * [retryStopped] 为 true 表示连续失败已达上限、守护已停自动重试，
+     * 等网络变化 / 回前台 / 手动开关恢复；设置页据此显示恢复提示。
+     */
+    data class Failed(val reason: String, val retryStopped: Boolean = false) : TunnelState
 }
 
 /**
@@ -81,6 +88,27 @@ object TsnetBridge {
     /** 状态写回（start / stop 与守护循环用）。 */
     internal fun publish(next: TunnelState) {
         _state.value = next
+    }
+
+    /**
+     * 重试恢复信号：网络变化 / App 回前台 / 手动开关恢复时发出，
+     * 守护循环收到后清零连续失败计数并立即重试（或从停重试状态恢复）。
+     * 只缓冲 1 条且新信号覆盖旧信号，多个触发源合并成一次恢复。
+     */
+    private val _retryResetSignal = MutableSharedFlow<String>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val retryResetSignal: SharedFlow<String> = _retryResetSignal
+
+    /**
+     * 请求清零重试计数。仅在失败状态（退避等待或已停自动重试）时才发出，
+     * 已连接 / 未开启时直接丢弃，避免信号滞留到下一轮退避被误消费。
+     */
+    internal fun requestRetryReset(reason: String) {
+        if (_state.value is TunnelState.Failed) {
+            _retryResetSignal.tryEmit(reason)
+        }
     }
 
     /** 隧道当前是否在运行。 */
@@ -139,13 +167,20 @@ object TsnetBridge {
      * @param advertiseRoutes 向安全内网发布的网段（逗号分隔 CIDR），空串表示不发布
      * @param ephemeral 临时节点：进程消失后控制面自动移除该设备（首次注册才生效）
      * @param keepDesiredOnFailure 掉线自愈重连时传 true，保留 [desiredRunning] 以便后续退避周期继续重试
+     * @param logFailure 失败时是否在本层记 e 日志；守护重试传 false，由守护循环
+     *   只记首条失败与达上限汇总，避免每次尝试刷一条
+     * @param signalRetryResetOnSuccess 手动启动成功且此前已停自动重试时，通知守护
+     *   循环清零计数恢复健康轮询；守护自己的重试传 false，避免信号滞留
      */
     suspend fun start(
         context: Context,
         config: TunnelStartConfig,
         keepDesiredOnFailure: Boolean = false,
+        logFailure: Boolean = true,
+        signalRetryResetOnSuccess: Boolean = true,
     ): Result<String> = withContext(Dispatchers.IO) {
         lifecycleMutex.withLock {
+            val wasRetryStopped = (_state.value as? TunnelState.Failed)?.retryStopped == true
             desiredRunning = true
             isConnecting = true
             try {
@@ -189,6 +224,9 @@ object TsnetBridge {
                     applyServe(config.serve)
                     isRunning = true
                     publish(TunnelState.Connected(ip))
+                    if (wasRetryStopped && signalRetryResetOnSuccess) {
+                        _retryResetSignal.tryEmit("manual-start")
+                    }
                     AppLog.i(TAG, "tunnel up: ip=$ip")
                     ip
                 }.onFailure { e ->
@@ -211,6 +249,9 @@ object TsnetBridge {
                             nodeIp = ip
                             isRunning = true
                             publish(TunnelState.Connected(ip))
+                            if (wasRetryStopped && signalRetryResetOnSuccess) {
+                                _retryResetSignal.tryEmit("manual-start")
+                            }
                             AppLog.i(TAG, "tunnel already running, state recovered: ip=$ip")
                             return@onFailure
                         }
@@ -221,7 +262,9 @@ object TsnetBridge {
                         desiredRunning = false
                     }
                     publish(TunnelState.Failed(e.message ?: e::class.simpleName ?: "start failed"))
-                    AppLog.e(TAG, "tunnel start failed: ${e.message}", e)
+                    if (logFailure) {
+                        AppLog.e(TAG, "tunnel start failed: ${e.message}", e)
+                    }
                 }
             } finally {
                 isConnecting = false

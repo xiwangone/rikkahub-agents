@@ -138,7 +138,11 @@ fun TunnelSettingSection(vm: SettingVM) {
         is TunnelState.Connected -> stringResource(R.string.tunnel_status_connected, s.ip)
         is TunnelState.Connecting -> stringResource(R.string.tunnel_status_connecting)
         is TunnelState.Offline -> stringResource(R.string.tunnel_status_offline)
-        is TunnelState.Failed -> stringResource(R.string.tunnel_status_failed, s.reason)
+        is TunnelState.Failed -> if (s.retryStopped) {
+            stringResource(R.string.tunnel_status_retry_stopped, s.reason)
+        } else {
+            stringResource(R.string.tunnel_status_failed, s.reason)
+        }
         is TunnelState.Off -> stringResource(R.string.tunnel_status_disconnected)
     }
     // Failed 也计入开态：失败后守护仍在按退避重试，显示成关会让用户误以为已停，
@@ -307,8 +311,13 @@ fun TunnelSettingSection(vm: SettingVM) {
                 }
             },
             supportingContent = {
+                // 已停自动重试时说明恢复方式，避免用户以为开关开着就会自己好。
+                val retryStopped = (tunnelState as? TunnelState.Failed)?.retryStopped == true
                 Text(
-                    text = stringResource(R.string.tunnel_enable_desc),
+                    text = stringResource(
+                        if (retryStopped) R.string.tunnel_retry_stopped_desc
+                        else R.string.tunnel_enable_desc,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                 )
             },

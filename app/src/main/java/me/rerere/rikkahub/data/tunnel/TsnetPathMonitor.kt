@@ -51,6 +51,10 @@ object TsnetPathMonitor {
             return
         }
         connectivity = cm
+        // 同步先喂首份快照：native 侧启动可能在异步投递前就枚举接口，快照未登记时走
+        // netlink（Android 上被拒）导致首启失败。
+        runCatching { feedNow("initial") }
+            .onFailure { AppLog.e(TAG, "initial feed failed: ${it.message}", it) }
         if (started.compareAndSet(false, true)) {
             val listener = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = feed("available")
@@ -67,8 +71,6 @@ object TsnetPathMonitor {
                 .onSuccess { callback = listener }
                 .onFailure { AppLog.e(TAG, "register default network callback failed: ${it.message}", it) }
         }
-        // 无论注册成败都先喂一次：没有回调也比没有快照强。
-        feed("initial")
     }
 
     /** 注销监听；之后可以再次 [start]。投递线程保持存活，重启隧道时复用。 */
@@ -91,27 +93,33 @@ object TsnetPathMonitor {
     }.getOrDefault("")
 
     private fun feed(reason: String) {
-        runCatching {
-            executor.execute {
-                val json = interfacesJson()
-                if (json == null) {
-                    AppLog.i(TAG, "feed($reason): interface list unavailable or empty, snapshot untouched")
-                    return@execute
-                }
-                runCatching { Tsnetlib.setInterfaces(json) }
-                    .onFailure { AppLog.e(TAG, "setInterfaces failed: ${it.message}", it) }
-                val name = defaultRouteInterface()
-                runCatching { Tsnetlib.setDefaultRouteInterface(name) }
-                    .onFailure { AppLog.e(TAG, "setDefaultRouteInterface failed: ${it.message}", it) }
-                runCatching { Tsnetlib.networkChanged() }
-                    .onFailure { AppLog.e(TAG, "networkChanged failed: ${it.message}", it) }
-                AppLog.i(TAG, "feed($reason): ifaces=${countOf(json)} route=$name")
-            }
-        }.onFailure { AppLog.e(TAG, "feed($reason) rejected: ${it.message}", it) }
+        runCatching { executor.execute { feedNow(reason) } }
+            .onFailure { AppLog.e(TAG, "feed($reason) rejected: ${it.message}", it) }
     }
 
-    /** 只用于日志：数一下 JSON 里有几个条目。 */
-    private fun countOf(json: String): Int = json.split("\"name\":").size - 1
+    /** 在当前线程把接口快照与默认出口投给 native（首份走同步，其余经 executor 串行）。 */
+    private fun feedNow(reason: String) {
+        val json = interfacesJson()
+        if (json == null) {
+            AppLog.i(TAG, "feed($reason): interface list unavailable or empty, snapshot untouched")
+            return
+        }
+        runCatching { Tsnetlib.setInterfaces(json) }
+            .onFailure { AppLog.e(TAG, "setInterfaces failed: ${it.message}", it) }
+        val name = defaultRouteInterface()
+        runCatching { Tsnetlib.setDefaultRouteInterface(name) }
+            .onFailure { AppLog.e(TAG, "setDefaultRouteInterface failed: ${it.message}", it) }
+        runCatching { Tsnetlib.networkChanged() }
+            .onFailure { AppLog.e(TAG, "networkChanged failed: ${it.message}", it) }
+        AppLog.i(TAG, "feed($reason): ifaces=${json.split("\"name\":").size - 1} route=$name")
+        // 默认网络切换 / 链路变化且已有默认出口：通知守护清零重试计数立即重试，
+        // 已停自动重试的隧道借此恢复。capabilities 变化太频繁（信号强度等），
+        // 不作为恢复触发；lost 时无出口，同样不触发，等 available。
+        if ((reason == "available" || reason == "link-changed") && name.isNotBlank()) {
+            TsnetBridge.requestRetryReset("network:$reason")
+        }
+    }
+
 
     /**
      * 生成 native 侧约定的 JSON 数组：name / index / mtu / up / loopback / p2p /
