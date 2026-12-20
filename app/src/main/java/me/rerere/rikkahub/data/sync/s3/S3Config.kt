@@ -124,7 +124,11 @@ data class S3Config(
         /** SSH 主机（导出时解密 password/privateKey；恢复时重新加密） */
         SSH_HOSTS,
         /** 定时任务（scheduled_jobs 表，仅配置与游标，不含运行记录） */
-        SCHEDULED_JOBS;
+        SCHEDULED_JOBS,
+        /** 工具授权（always-allow / 全局 auto-approve / 明文放行主机 / 外部自动化受信包） */
+        TOOL_APPROVALS,
+        /** 独立配置（Telegram / 浏览器 / Termux / 通知监听 / 技能商店与密钥 / 语言 / 自动任务等） */
+        APP_CONFIG;
     }
 
     companion object {
@@ -141,6 +145,8 @@ data class S3Config(
             BackupItem.VAULT_CREDENTIALS,
             BackupItem.SSH_HOSTS,
             BackupItem.SCHEDULED_JOBS,
+            BackupItem.TOOL_APPROVALS,
+            BackupItem.APP_CONFIG,
         )
     }
 }

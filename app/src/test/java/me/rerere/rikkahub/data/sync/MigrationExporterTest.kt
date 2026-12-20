@@ -19,6 +19,7 @@ class MigrationExporterTest {
             "providers" to "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}",
             "sshHosts" to "${MigrationPackage.DIR}/${MigrationPackage.SSH_HOSTS_NAME}",
             "scheduledJobs" to "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}",
+            "toolApprovals" to "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}",
         )
 
     @Test
@@ -62,16 +63,23 @@ class MigrationExporterTest {
         assertFalse(MigrationPackage.hasLogicalPayload(listOf(names.getValue("manifest"))))
         assertTrue(MigrationPackage.hasLogicalPayload(listOf(names.getValue("credentials"))))
         assertTrue(MigrationPackage.hasLogicalPayload(listOf(names.getValue("scheduledJobs"))))
+        assertTrue(MigrationPackage.hasLogicalPayload(listOf(names.getValue("toolApprovals"))))
     }
 
-    /** v1 旧包（无 ssh/jobs 段）必须仍可导入；高于当前版本则整体拒绝，避免静默丢段。 */
+    /** v1-v3 旧包（无独立配置段）必须仍可导入；高于当前版本则整体拒绝，避免静默丢段。 */
     @Test
     fun `v1 manifest still imports while future versions are rejected`() {
         val v1 = MigrationManifest(version = 1, exportedAt = 1L, items = listOf("SETTINGS"))
         assertEquals(1, MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v1))?.version)
 
+        val v2 = MigrationManifest(version = 2, exportedAt = 1L, items = listOf("SETTINGS"))
+        assertEquals(2, MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v2))?.version)
+
         val v3 = MigrationManifest(version = 3, exportedAt = 1L, items = listOf("SETTINGS"))
-        assertNull(MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v3)))
+        assertEquals(3, MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v3))?.version)
+
+        val v5 = MigrationManifest(version = 5, exportedAt = 1L, items = listOf("SETTINGS"))
+        assertNull(MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v5)))
     }
 
     @Test

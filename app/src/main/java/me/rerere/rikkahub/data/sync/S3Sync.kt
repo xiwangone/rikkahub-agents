@@ -44,6 +44,7 @@ class S3Sync(
     private val appDatabase: AppDatabase,
     private val backupEncryptionManager: BackupEncryptionManager,
     private val logicalBackup: LogicalBackup,
+    private val restoreSnapshotStore: RestoreSnapshotStore,
 ) {
     private fun getS3Client(config: S3Config): S3Client {
         // 没写协议的 endpoint 默认补 https，避免签名头与备份元数据走明文 http。
@@ -234,7 +235,14 @@ class S3Sync(
         AppLog.i(TAG, "deleteS3BackupFile: Deleted ${item.key}")
     }
 
-    suspend fun prepareBackupFile(config: S3Config): PreparedBackup = withContext(Dispatchers.IO) {
+    /**
+     * @param requireEncryption 含明文密钥的包是否要求记住口令加密。恢复前快照传 false：
+     * 快照最终一定加密（记住口令或一次性随机口令），明文中间产物加密后立即删除。
+     */
+    suspend fun prepareBackupFile(
+        config: S3Config,
+        requireEncryption: Boolean = true,
+    ): PreparedBackup = withContext(Dispatchers.IO) {
         cleanupStaleBackupTemps(context.cacheDir)
         // 兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         // （3.0.3 发布包在 activeS3Config() 里提前展开且抹掉了 FILES，导致 settings.json 被静默丢弃。）
@@ -250,7 +258,7 @@ class S3Sync(
         val itemNames = config.items.map { it.name }
         // settings.json 含 provider apiKey；逻辑域是明文 JSON —— 任一被选中都必须整包加密。
         // 旧配置默认带 settings.json（wantSettings），同样必须加密。
-        if (LogicalDomains.anySelected(itemNames) || wantSettings) {
+        if (requireEncryption && (LogicalDomains.anySelected(itemNames) || wantSettings)) {
             requireBackupEncryption()
         }
 
@@ -391,6 +399,7 @@ class S3Sync(
         includeSettings: Boolean,
     ) = withContext(Dispatchers.IO) {
         AppLog.i(TAG, "restoreFromBackupFile: Starting restore from ${backupFile.absolutePath}")
+        createPreRestoreSnapshot(backupFile, config, includeSettings)
 
         // 恢复条目计数：逐条 i 行收敛为结束时的一条汇总行（"Processing entry"
         // 每条 1 行、跳过条目每条 1 行是恢复 N 个文件 = O(N) 条的主因）。
@@ -530,6 +539,26 @@ class S3Sync(
             "restoreFromBackupFile: Restore completed successfully " +
                 "(processed ${counts.processed} entries, skipped ${counts.skipped})",
         )
+    }
+
+    /**
+     * 整份覆盖（设置/数据库/逻辑域）前先快照本机现状；快照失败抛错中止恢复，
+     * 不得在没有退回点的情况下继续覆盖。快照范围 = 本次勾选 + 全部逻辑域。
+     */
+    private suspend fun createPreRestoreSnapshot(
+        backupFile: File,
+        config: S3Config,
+        includeSettings: Boolean,
+    ) {
+        val selectedNames = config.items.map { it.name }
+        if (!restoreNeedsSnapshot(listZipEntryNames(backupFile), selectedNames, includeSettings)) return
+        val snapshotItems =
+            (config.items + S3Config.BackupItem.entries.filter { it.name in LogicalDomains.ALL })
+                .distinct()
+        // 快照失败不捕获：原异常直接上抛中止恢复，UI 如实报失败原因。
+        restoreSnapshotStore.create {
+            prepareBackupFile(config.copy(items = snapshotItems), requireEncryption = false)
+        }
     }
 
     private fun addFileToZip(zipOut: ZipOutputStream, file: File, entryName: String) {

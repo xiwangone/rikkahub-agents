@@ -113,4 +113,16 @@ class ToolApprovalPreferences(private val context: Context) {
     suspend fun revokeAll() {
         store.edit { it.remove(K_ALWAYS_ALLOW) }
     }
+
+    /** 备份导出用快照：(always-allow 集, 全局 auto-approve)，已滤掉 workspace_ 前缀条目。 */
+    suspend fun snapshot(): Pair<Set<String>, Boolean> = current() to currentYolo()
+
+    /** 备份恢复用整份替换：一次 edit 同时写两键，避免恢复一半时进程被杀留下混合态。 */
+    suspend fun restoreAll(alwaysAllow: Set<String>, globalYolo: Boolean) {
+        val cleaned = migrateWorkspaceToolsFrom(alwaysAllow).first
+        store.edit { prefs ->
+            if (cleaned.isEmpty()) prefs.remove(K_ALWAYS_ALLOW) else prefs[K_ALWAYS_ALLOW] = cleaned
+            prefs[K_GLOBAL_YOLO] = globalYolo
+        }
+    }
 }

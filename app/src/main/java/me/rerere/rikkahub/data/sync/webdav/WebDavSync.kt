@@ -23,10 +23,12 @@ import me.rerere.rikkahub.data.sync.DatabaseBackup
 import me.rerere.rikkahub.data.sync.LogicalBackup
 import me.rerere.rikkahub.data.sync.LogicalDomains
 import me.rerere.rikkahub.data.sync.LogicalExport
-import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
 import me.rerere.rikkahub.data.sync.MigrationPackage
 import me.rerere.rikkahub.data.sync.PendingDatabaseRestore
 import me.rerere.rikkahub.data.sync.PendingLogicalApply
+import me.rerere.rikkahub.data.sync.RestoreSnapshotStore
+import me.rerere.rikkahub.data.sync.listZipEntryNames
+import me.rerere.rikkahub.data.sync.restoreNeedsSnapshot
 import me.rerere.rikkahub.data.sync.deleteTempOrLog
 import me.rerere.rikkahub.data.sync.BackupStats
 import me.rerere.rikkahub.data.sync.PreparedBackup
@@ -58,6 +60,7 @@ class WebDavSync(
     private val appDatabase: AppDatabase,
     private val backupEncryptionManager: BackupEncryptionManager,
     private val logicalBackup: LogicalBackup,
+    private val restoreSnapshotStore: RestoreSnapshotStore,
 ) {
     private fun getClient(config: WebDavConfig): WebDavClient {
         return WebDavClient(config, httpClient)
@@ -233,19 +236,6 @@ class WebDavSync(
             // 其余失败重试时都会重新下载，残留文件无用，清理掉
             if (!keepForPassword && backupFile.exists()) backupFile.delete()
         }
-    }
-
-    /**
-     * 找出最新的迁移导入回滚点（导入后要重启才写回，VM 重建时靠它找回滚点）。
-     * 边车口令文件（`.pwd` 后缀）不是备份包本身，不参与匹配。
-     */
-    fun findLatestMigrationRollback(): File? {
-        val files =
-            context.cacheDir.listFiles { file ->
-                file.isFile && file.name.startsWith(MIGRATION_ROLLBACK_FILE_PREFIX) &&
-                    (file.name.endsWith(".zip") || file.name.endsWith(".zip.enc"))
-            } ?: return null
-        return files.maxByOrNull { it.lastModified() }?.takeIf { it.exists() }
     }
 
     /**
@@ -626,6 +616,7 @@ class WebDavSync(
         includeSettings: Boolean,
     ) = withContext(Dispatchers.IO) {
         AppLog.i(TAG, "restoreFromBackupFile: Starting restore from ${backupFile.absolutePath}")
+        createPreRestoreSnapshot(backupFile, config, includeSettings)
 
         // 恢复条目计数：逐条 i 行收敛为结束时的一条汇总行（"Processing entry"
         // 每条 1 行、跳过条目每条 1 行是恢复 N 个文件 = O(N) 条的主因）。
@@ -813,6 +804,27 @@ class WebDavSync(
             "restoreFromBackupFile: Restore completed successfully " +
                 "(processed ${counts.processed} entries, skipped ${counts.skipped})",
         )
+    }
+
+    /**
+     * 整份覆盖（设置/数据库/逻辑域）前先快照本机现状；快照失败抛错中止恢复，
+     * 不得在没有退回点的情况下继续覆盖。快照范围 = 本次勾选 + 全部逻辑域，
+     * 保证退回时授权/凭证等独立存储也一并还原。
+     */
+    private suspend fun createPreRestoreSnapshot(
+        backupFile: File,
+        config: WebDavConfig,
+        includeSettings: Boolean,
+    ) {
+        val selectedNames = config.items.map { it.name }
+        if (!restoreNeedsSnapshot(listZipEntryNames(backupFile), selectedNames, includeSettings)) return
+        val snapshotItems =
+            (config.items + WebDavConfig.BackupItem.entries.filter { it.name in LogicalDomains.ALL })
+                .distinct()
+        // 快照失败不捕获：原异常直接上抛中止恢复，UI 如实报失败原因。
+        restoreSnapshotStore.create {
+            prepareBackupFile(config.copy(items = snapshotItems), requireEncryption = false)
+        }
     }
 
     private fun addFileToZip(zipOut: ZipOutputStream, file: File, entryName: String) {

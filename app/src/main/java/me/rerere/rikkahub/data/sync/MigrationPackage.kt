@@ -40,6 +40,162 @@ data class MigrationManifest(
 /** 迁移导入回滚点文件名前缀（导入前自动做的同机备份）：不是临时文件，[cleanupStaleBackupTemps] 不得清理。 */
 internal const val MIGRATION_ROLLBACK_FILE_PREFIX = "migration_rollback_"
 
+/**
+ * 授权类配置的**明文**形态（仅供迁移包内部使用）：工具 always-allow 与全局
+ * auto-approve、明文 http 永久放行主机、外部自动化开关与受信包名。
+ *
+ * 全部字段带默认值：旧包没有这一段时不写回（本机授权保持不变）；段内缺字段
+ * （更早的形态）按默认值解码，不抛 MissingFieldException。授权本身是敏感
+ * 配置，只进整包口令加密的迁移段，不单独落盘。
+ */
+@Serializable
+data class ToolApprovalsBackup(
+    val alwaysAllowToolNames: List<String> = emptyList(),
+    val globalAutoApproveYolo: Boolean = false,
+    val cleartextAlwaysHosts: List<String> = emptyList(),
+    val externalAutomationEnabled: Boolean = false,
+    val externalAutomationTrustedPackages: List<String> = emptyList(),
+) {
+    /** 归一化：去空白、去重、排序；workspace_ 前缀工具是按工作区授权的，不进全局集。 */
+    fun sanitized(): ToolApprovalsBackup =
+        copy(
+            alwaysAllowToolNames = alwaysAllowToolNames.cleanNames().filterNot { it.startsWith("workspace_") },
+            cleartextAlwaysHosts = cleartextAlwaysHosts.cleanNames(),
+            externalAutomationTrustedPackages = externalAutomationTrustedPackages.cleanNames(),
+        )
+
+    private fun List<String>.cleanNames(): List<String> =
+        map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+}
+
+/**
+ * 独立配置存储的**明文**形态（仅供迁移包内部使用）：Telegram 机器人、凭证审计参数、
+ * 浏览器/Termux/通知监听/技能商店等独立 DataStore 与若干 SharedPreferences 配置。
+ *
+ * 全部字段带默认值：旧包没有这一段时不写回（本机配置保持不变）；段内缺字段按默认值
+ * 解码。含机器人令牌、代理口令与技能密钥等敏感值，只进整包口令加密的迁移段，
+ * 不单独落盘。运行时状态（轮询偏移、验证时间戳、任务进度、会话与设备锁）不进本段。
+ */
+@Serializable
+data class AppConfigBackup(
+    val telegram: TelegramConfigBackup = TelegramConfigBackup(),
+    val vaultAuditCap: Int = 500,
+    val vaultAuditRetentionDays: Int = 30,
+    val vaultAuditRollupMinutes: Int = 10,
+    val browserToolEnabled: Map<String, Boolean> = emptyMap(),
+    val browserPerToolTimeoutMs: Long = 30_000L,
+    val browserSingleTaskTimeoutMs: Long = 300_000L,
+    val browserSearchEngineId: String = "",
+    val termux: TermuxConfigBackup = TermuxConfigBackup(),
+    val notificationWhitelist: List<String> = emptyList(),
+    val skillStoreSources: List<SkillStoreSourceBackup> = emptyList(),
+    val skillSecrets: List<SkillSecretBackup> = emptyList(),
+    val appLocaleTag: String = "",
+    val autoTask: AutoTaskConfigBackup = AutoTaskConfigBackup(),
+    val uiPreferences: UiPreferencesBackup = UiPreferencesBackup(),
+    val webServerLanWarningAcknowledged: Boolean = false,
+    val collapsedProviderIds: List<String> = emptyList(),
+) {
+    /** 归一化：去空白、去重；技能商店源按 URL 去重并限量，密钥按 (技能, 名称) 去重。 */
+    fun sanitized(): AppConfigBackup =
+        copy(
+            telegram = telegram.copy(
+                whitelist = telegram.whitelist.distinct().sorted(),
+                customCommands = telegram.customCommands.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            ),
+            browserToolEnabled = browserToolEnabled.filterKeys { it.isNotBlank() },
+            notificationWhitelist = notificationWhitelist.cleanNames(),
+            skillStoreSources = skillStoreSources
+                .map { it.copy(name = it.name.trim(), url = it.url.trim()) }
+                .filter { it.url.isNotEmpty() }
+                .distinctBy { it.url }
+                .take(MAX_SKILL_STORE_SOURCES),
+            skillSecrets = skillSecrets
+                .filter { it.skillName.isNotBlank() && it.secretName.isNotBlank() }
+                .distinctBy { it.skillName to it.secretName },
+            collapsedProviderIds = collapsedProviderIds.cleanNames(),
+        )
+
+    private fun List<String>.cleanNames(): List<String> =
+        map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+
+    companion object {
+        const val MAX_SKILL_STORE_SOURCES = 20
+    }
+}
+
+@Serializable
+data class TelegramConfigBackup(
+    val botToken: String = "",
+    val enabled: Boolean = false,
+    val defaultChatId: Long? = null,
+    val whitelist: List<Long> = emptyList(),
+    val assistantId: String? = null,
+    /** "name|description" 行，与本机存储形态一致。 */
+    val customCommands: List<String> = emptyList(),
+    val streamScreenshots: Boolean = true,
+    val apiBaseUrl: String = "",
+    val proxyEnabled: Boolean = false,
+    val proxyType: String = "SOCKS5",
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val proxyUsername: String = "",
+    val proxyPassword: String = "",
+)
+
+@Serializable
+data class TermuxConfigBackup(
+    val commandTimeoutMs: Long = 60_000L,
+    val turnBudgetMs: Long = 600_000L,
+    val verifyTimeoutMs: Long = 8_000L,
+    val defaultWorkingDir: String = "/data/data/com.termux/files/home",
+    val maxStdoutBytes: Int = 8_000,
+    val maxStderrBytes: Int = 2_000,
+    val aptWrapEnabled: Boolean = true,
+)
+
+@Serializable
+data class SkillStoreSourceBackup(
+    val id: String = "",
+    val name: String = "",
+    val url: String = "",
+    val enabled: Boolean = true,
+)
+
+@Serializable
+data class SkillSecretBackup(
+    val skillName: String = "",
+    val secretName: String = "",
+    val value: String = "",
+)
+
+@Serializable
+data class AutoTaskConfigBackup(
+    val message: String = "",
+    val modeIdle: Boolean = true,
+    val modeDaily: Boolean = false,
+    val dailyTimes: List<String> = emptyList(),
+    val intervalSeconds: Int = 60,
+    val useFixedMessage: Boolean = true,
+    val useTaskList: Boolean = false,
+    val tasks: List<String> = emptyList(),
+    val taskFileName: String = "",
+    val triggerCount: Int = 1,
+)
+
+/** `rikkahub.preferences` 里的界面与日志开关（自动任务配置单独一段）。 */
+@Serializable
+data class UiPreferencesBackup(
+    val colorMode: String = "SYSTEM",
+    val amoledDark: Boolean = false,
+    val createNewConversationOnStart: Boolean = true,
+    val agentOverlayEnabled: Boolean = true,
+    val imModeEnabled: Boolean = false,
+    val appLogEnabled: Boolean = true,
+    val appLogMinLevel: String = "I",
+    val appLogVerboseFile: Boolean = false,
+)
+
 /** 一条凭证的**明文**形态（仅供迁移包内部使用）。 */
 @Serializable
 data class MigrationCredential(
@@ -63,12 +219,16 @@ object MigrationPackage {
     const val PROVIDERS_NAME = "providers.json"
     const val SSH_HOSTS_NAME = "ssh_hosts.json"
     const val SCHEDULED_JOBS_NAME = "scheduled_jobs.json"
+    const val TOOL_APPROVALS_NAME = "tool_approvals.json"
+    const val APP_CONFIG_NAME = "app_config.json"
 
     /**
      * 结构版本：加字段/改语义时递增，导入侧据此拒绝不兼容的包。
      * v2：新增 ssh_hosts.json / scheduled_jobs.json 两段（可选，旧包 v1 仍可导入）。
+     * v3：新增 tool_approvals.json 段（可选，旧包 v1/v2 仍可导入，授权保持本机现状）。
+     * v4：新增 app_config.json 段（可选，旧包 v1-v3 仍可导入，独立配置保持本机现状）。
      */
-    const val CURRENT_VERSION = 2
+    const val CURRENT_VERSION = 4
 
     private val migrationJson = Json {
         ignoreUnknownKeys = true
@@ -101,6 +261,13 @@ object MigrationPackage {
     fun parseCredentials(raw: String): List<MigrationCredential>? =
         runCatching { migrationJson.decodeFromString<List<MigrationCredential>>(raw) }.getOrNull()
 
+    fun encodeToolApprovals(approvals: ToolApprovalsBackup): String =
+        migrationJson.encodeToString(approvals.sanitized())
+
+    /** 解析授权段；非法 JSON 返回 null（不静默当成空授权，避免「导入后授权全没了」）。 */
+    fun parseToolApprovals(raw: String): ToolApprovalsBackup? =
+        runCatching { migrationJson.decodeFromString<ToolApprovalsBackup>(raw) }.getOrNull()?.sanitized()
+
     /**
      * zip 条目名（相对路径）里是否含迁移段 —— 用于把「迁移包」与常规备份包区分开，
      * 避免用户拿旧包走新流程（反之亦然）。
@@ -117,9 +284,23 @@ object MigrationPackage {
                 "$DIR/$PROVIDERS_NAME",
                 "$DIR/$SSH_HOSTS_NAME",
                 "$DIR/$SCHEDULED_JOBS_NAME",
+                "$DIR/$TOOL_APPROVALS_NAME",
+                "$DIR/$APP_CONFIG_NAME",
             )
         }
 }
+
+private val appConfigJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+fun encodeAppConfigBackup(config: AppConfigBackup): String =
+    appConfigJson.encodeToString(config.sanitized())
+
+/** 解析独立配置段；非法 JSON 返回 null（不静默当成空配置，避免「导入后配置全没了」）。 */
+fun parseAppConfigBackup(raw: String): AppConfigBackup? =
+    runCatching { appConfigJson.decodeFromString<AppConfigBackup>(raw) }.getOrNull()?.sanitized()
 
 private const val ZIP_BUFFER_SIZE = 64 * 1024
 private const val STALE_TEMP_MAX_AGE_MS = 2L * 60 * 60 * 1000

@@ -46,6 +46,8 @@ object PendingLogicalApply {
             "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}",
             "${MigrationPackage.DIR}/${MigrationPackage.SSH_HOSTS_NAME}",
             "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}",
+            "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}",
+            "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}",
         )
 
     /** 恢复阶段调用：只暂存，不写库。 */
@@ -89,6 +91,8 @@ object PendingLogicalApply {
         vaultRepository: CredentialVaultRepository,
         sshHostRepository: SshHostRepository,
         scheduledJobRepository: ScheduledJobRepository,
+        approvalBackupStores: ApprovalBackupStores,
+        appConfigBackupStores: AppConfigBackupStores,
     ): Outcome {
         val dir = File(context.noBackupFilesDir, ROOT)
         val file = File(dir, "payload.enc")
@@ -115,7 +119,15 @@ object PendingLogicalApply {
         }
         val result =
             runCatching {
-                apply(payload, settingsStore, vaultRepository, sshHostRepository, scheduledJobRepository)
+                apply(
+                    payload,
+                    settingsStore,
+                    vaultRepository,
+                    sshHostRepository,
+                    scheduledJobRepository,
+                    approvalBackupStores,
+                    appConfigBackupStores,
+                )
             }
                 .onFailure { if (it is CancellationException) throw it }
         // apply() returns the section keys that failed (empty = all applied).
@@ -209,6 +221,8 @@ object PendingLogicalApply {
         vaultRepository: CredentialVaultRepository,
         sshHostRepository: SshHostRepository,
         scheduledJobRepository: ScheduledJobRepository,
+        approvalBackupStores: ApprovalBackupStores,
+        appConfigBackupStores: AppConfigBackupStores,
     ): Set<String> {
         val failedKeys = mutableSetOf<String>()
 
@@ -247,6 +261,18 @@ object PendingLogicalApply {
             val hosts = json.decodeFromString<List<SshHostEntity>>(raw)
             hosts.forEach { sshHostRepository.upsert(it) }
             AppLog.i(TAG, "ssh hosts: restored ${hosts.size}")
+        }
+
+        // 旧包没有授权段时 section 直接跳过：本机授权保持不变，不回落成空集。
+        section(MigrationPackage.TOOL_APPROVALS_NAME) { raw ->
+            val approvals = MigrationPackage.parseToolApprovals(raw) ?: error("invalid tool_approvals.json")
+            approvalBackupStores.restore(approvals)
+        }
+
+        // 旧包没有独立配置段时 section 直接跳过：本机配置保持不变，不回落成默认值。
+        section(MigrationPackage.APP_CONFIG_NAME) { raw ->
+            val config = parseAppConfigBackup(raw) ?: error("invalid app_config.json")
+            appConfigBackupStores.restore(config)
         }
 
         section(MigrationPackage.SCHEDULED_JOBS_NAME) { raw ->

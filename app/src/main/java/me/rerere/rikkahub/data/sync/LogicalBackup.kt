@@ -22,8 +22,11 @@ object LogicalDomains {
     const val VAULT_CREDENTIALS = "VAULT_CREDENTIALS"
     const val SSH_HOSTS = "SSH_HOSTS"
     const val SCHEDULED_JOBS = "SCHEDULED_JOBS"
+    const val TOOL_APPROVALS = "TOOL_APPROVALS"
+    const val APP_CONFIG = "APP_CONFIG"
 
-    val ALL: Set<String> = setOf(PROVIDERS, VAULT_CREDENTIALS, SSH_HOSTS, SCHEDULED_JOBS)
+    val ALL: Set<String> =
+        setOf(PROVIDERS, VAULT_CREDENTIALS, SSH_HOSTS, SCHEDULED_JOBS, TOOL_APPROVALS, APP_CONFIG)
 
     fun isLogical(name: String): Boolean = name in ALL
 
@@ -33,13 +36,20 @@ object LogicalDomains {
     /**
      * 当开启备份加密且勾选了 SETTINGS 或 DATABASE 时，自动补齐其依赖的跨机可解逻辑段：
      * - 勾 SETTINGS / PROVIDERS 时补齐 VAULT_CREDENTIALS（防止配置中的 `$$凭证名` 引用在换机恢复后悬空）；
-     * - 勾 DATABASE 时补齐 VAULT_CREDENTIALS / SSH_HOSTS / SCHEDULED_JOBS（DB 内的 Keystore 密文换机后不可解，必须靠逻辑段重加密写回）。
+     * - 勾 DATABASE 时补齐 VAULT_CREDENTIALS / SSH_HOSTS / SCHEDULED_JOBS（DB 内的 Keystore 密文换机后不可解，必须靠逻辑段重加密写回）；
+     * - 勾 SETTINGS 或 DATABASE 时补齐 TOOL_APPROVALS 与 APP_CONFIG：授权与独立
+     *   配置（Telegram/浏览器/Termux 等）在独立 DataStore 里，不随 settings.json /
+     *   数据库走，整份恢复却丢它们等于换机后全部重新配置。
      */
     fun expandImpliedForEncryptedBackup(names: Collection<String>): Set<String> {
         val out = names.toMutableSet()
         if ("SETTINGS" in out || PROVIDERS in out) {
             out += PROVIDERS
             out += VAULT_CREDENTIALS
+        }
+        if ("SETTINGS" in out || "DATABASE" in out) {
+            out += TOOL_APPROVALS
+            out += APP_CONFIG
         }
         if ("DATABASE" in out) {
             out += VAULT_CREDENTIALS
@@ -62,6 +72,10 @@ object LogicalDomains {
                 SSH_HOSTS in selectedNames || "DATABASE" in selectedNames
             "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}" ->
                 SCHEDULED_JOBS in selectedNames || "DATABASE" in selectedNames
+            "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}" ->
+                TOOL_APPROVALS in selectedNames || "SETTINGS" in selectedNames || "DATABASE" in selectedNames
+            "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}" ->
+                APP_CONFIG in selectedNames || "SETTINGS" in selectedNames || "DATABASE" in selectedNames
             else -> false
         }
     }
@@ -99,6 +113,12 @@ fun PreparedBackup.toStats(): BackupStats =
         providersIncluded = providersIncluded,
     )
 
+/** 两个配置类逻辑域的存储适配聚合（授权 + 独立配置），逻辑备份统一从这里取。 */
+class BackupConfigStores(
+    val approvals: ApprovalBackupStores,
+    val appConfig: AppConfigBackupStores,
+)
+
 /**
  * 逻辑域导出：把「本机 Keystore 加密」的内容解成明文 JSON，写进备份包的 `migration/` 段，
  * 随后由调用方整包口令加密。
@@ -114,6 +134,7 @@ class LogicalBackup(
     private val vaultRepository: CredentialVaultRepository,
     private val sshHostRepository: SshHostRepository,
     private val scheduledJobRepository: ScheduledJobRepository,
+    private val configStores: BackupConfigStores,
 ) {
     suspend fun collect(itemNames: Collection<String>): LogicalExport {
         val wanted = itemNames.toSet()
@@ -140,6 +161,18 @@ class LogicalBackup(
                     put(
                         "${MigrationPackage.DIR}/${MigrationPackage.SSH_HOSTS_NAME}",
                         json.encodeToString(sshHostRepository.getAll()),
+                    )
+                }
+                if (LogicalDomains.TOOL_APPROVALS in wanted) {
+                    put(
+                        "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}",
+                        MigrationPackage.encodeToolApprovals(configStores.approvals.collect()),
+                    )
+                }
+                if (LogicalDomains.APP_CONFIG in wanted) {
+                    put(
+                        "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}",
+                        encodeAppConfigBackup(configStores.appConfig.collect()),
                     )
                 }
                 if (LogicalDomains.SCHEDULED_JOBS in wanted) {

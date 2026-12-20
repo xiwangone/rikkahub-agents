@@ -17,7 +17,6 @@ import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sync.BackupCorruptException
-import me.rerere.rikkahub.data.sync.BackupCrypto
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupMissingPassphraseException
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
@@ -28,7 +27,7 @@ import me.rerere.rikkahub.data.sync.S3BackupFileList
 import me.rerere.rikkahub.data.sync.S3BackupItem
 import me.rerere.rikkahub.data.sync.MigrationImportResult
 import me.rerere.rikkahub.data.sync.MigrationImporter
-import me.rerere.rikkahub.data.sync.MIGRATION_ROLLBACK_FILE_PREFIX
+import me.rerere.rikkahub.data.sync.RestoreSnapshotStore
 import me.rerere.rikkahub.data.sync.MigrationExportResult
 import me.rerere.rikkahub.data.sync.MigrationExporter
 import me.rerere.rikkahub.data.sync.S3Sync
@@ -42,13 +41,8 @@ import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
-import java.security.SecureRandom
-import java.util.Base64
 
 private const val TAG = "BackupVM"
-
-/** 回滚点口令边车文件后缀：Keystore 包裹的一次性口令，解密回滚点用，与回滚包同删。 */
-private const val ROLLBACK_PASSWORD_SUFFIX = ".pwd"
 
 // 依赖注入的扁平参数：比自造 holder 更直白（Koin 按类型解析），故豁免参数个数门限。
 @Suppress("LongParameterList")
@@ -62,6 +56,7 @@ class BackupVM(
     private val backupEncryptionManager: BackupEncryptionManager,
     private val migrationExporter: MigrationExporter,
     private val migrationImporter: MigrationImporter,
+    private val restoreSnapshotStore: RestoreSnapshotStore,
 ) : ViewModel() {
     val settings = settingsStore.settingsFlow
 
@@ -80,6 +75,8 @@ class BackupVM(
                 WebDavConfig.BackupItem.PROVIDERS,
                 WebDavConfig.BackupItem.VAULT_CREDENTIALS,
                 WebDavConfig.BackupItem.SSH_HOSTS,
+                WebDavConfig.BackupItem.TOOL_APPROVALS,
+                WebDavConfig.BackupItem.APP_CONFIG,
             ),
         )
 
@@ -94,9 +91,16 @@ class BackupVM(
     init {
         loadBackupFileItems()
         loadS3BackupFileItems()
-        // 迁移导入后要重启才写回，回滚点必须跨重启可找回：VM 重建时从缓存目录找回最新的回滚点。
+        // 恢复后要重启才写回，快照必须跨重启可找回：VM 重建时找回最新一份。
         viewModelScope.launch(Dispatchers.IO) {
-            lastMigrationRollback.value = webDavSync.findLatestMigrationRollback()
+            lastMigrationRollback.value = restoreSnapshotStore.latest()
+        }
+    }
+
+    /** 恢复成功后刷新最新快照入口（快照在恢复漏斗内生成，VM 侧只重新找回）。 */
+    private suspend fun refreshLatestSnapshot() {
+        withContext(Dispatchers.IO) {
+            lastMigrationRollback.value = restoreSnapshotStore.latest()
         }
     }
 
@@ -230,6 +234,7 @@ class BackupVM(
             postBackupState(onState, BackupRunState.Running)
             val r = runCatching {
                 webDavSync.restore(config = settings.value.activeWebDavConfig(), item = item)
+                refreshLatestSnapshot()
             }.onFailure { if (it is CancellationException) throw it }
             val ex = r.exceptionOrNull()
             postBackupState(
@@ -259,6 +264,7 @@ class BackupVM(
                     password = password,
                     cachedEncFile = encFile,
                 )
+                refreshLatestSnapshot()
             }.onFailure { if (it is CancellationException) throw it }
             val ex = r.exceptionOrNull()
             postBackupState(
@@ -340,100 +346,29 @@ class BackupVM(
             config = settings.value.activeWebDavConfig().copy(items = localBackupItems.value),
             file = file,
             password = password,
-            createRollbackPoint = {
-                lastMigrationRollback.value?.let { deleteRollbackFiles(it) }
-                lastMigrationRollback.value = exportRollbackPoint()
-            },
-        )
+        ).also { refreshLatestSnapshot() }
     }
 
     /**
-     * 导入前的回滚点：始终含用户勾选的全部备份项（含设置/提供商/凭证库/SSH 主机），
-     * 而不是未加密时只留数据库与头像——回滚点缺了设置就不是回滚。
-     *
-     * 明文密钥绝不能落盘：无可用记住口令时，用一次性随机口令加密回滚包，口令经
-     * Keystore 包裹后存在边车文件里（与回滚包同删）；有记住口令时沿用它加密，无边车文件。
+     * 恢复最近一次导入覆盖前的快照；成功后消费掉该快照。
+     * 恢复本身也会先给当前现状生成一份新快照，退回操作同样可再退回。
      */
-    private suspend fun exportRollbackPoint(): File {
-        val prepared =
-            webDavSync.prepareBackupFile(
-                settings.value.activeWebDavConfig().copy(items = localBackupItems.value),
-                // 回滚包最终一定加密（见 prepareBackupFile 的 requireEncryption 说明），
-                // 这里不能先要求记住口令，否则加密关闭的默认态下迁移导入直接失败。
-                requireEncryption = false,
-            )
-        val plainFile = prepared.file
-        var ephemeralPassword: String? = null
-        // 任一加密分支失败都要删掉明文包（含明文密钥），与 backup() 同口径。
-        val encryptedFile = runCatching {
-            if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                val encFile = backupEncryptionManager.maybeEncrypt(plainFile)
-                if (encFile != plainFile && plainFile.exists()) plainFile.delete()
-                encFile
-            } else {
-                val password = generateRollbackPassword()
-                val encFile = File(plainFile.parentFile, plainFile.name + ".enc")
-                BackupCrypto.encryptFile(plainFile, encFile, password)
-                if (plainFile.exists()) plainFile.delete()
-                ephemeralPassword = password
-                encFile
-            }
-        }.onFailure { if (plainFile.exists()) plainFile.delete() }.getOrThrow()
-        val rollbackFile = renameToRollbackPoint(encryptedFile)
-        ephemeralPassword?.let { writeRollbackPasswordSidecar(rollbackFile, it) }
-        recordBackupTime()
-        return rollbackFile
-    }
-
-    /** 恢复最近一次迁移导入前的回滚点；成功后消费掉（删文件与边车）。 */
     suspend fun restoreMigrationRollback() {
         val file = lastMigrationRollback.value
             ?: throw IllegalStateException("No migration rollback point")
         if (!file.exists()) throw IllegalStateException("Migration rollback point is gone: ${file.name}")
-        val password = readRollbackPassword(file)
+        val password = restoreSnapshotStore.readPassword(file)
         restoreFromLocalFile(file, password = password)
-        deleteRollbackFiles(file)
-        lastMigrationRollback.value = null
+        restoreSnapshotStore.delete(file)
+        refreshLatestSnapshot()
     }
 
-    /** 删掉回滚点（文件与口令边车），不再提供回退。 */
+    /** 删掉最新快照（文件与口令边车），不再提供退回；更旧的快照随之成为最新。 */
     fun deleteMigrationRollback() {
         viewModelScope.launch(Dispatchers.IO) {
-            lastMigrationRollback.value?.let { deleteRollbackFiles(it) }
-            lastMigrationRollback.value = null
+            lastMigrationRollback.value?.let { restoreSnapshotStore.delete(it) }
+            lastMigrationRollback.value = restoreSnapshotStore.latest()
         }
-    }
-
-    private fun generateRollbackPassword(): String {
-        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    }
-
-    private fun writeRollbackPasswordSidecar(encFile: File, password: String) {
-        File(encFile.path + ROLLBACK_PASSWORD_SUFFIX).writeText(BackupPasswordCipher.encrypt(password))
-    }
-
-    private fun readRollbackPassword(file: File): String? {
-        val sidecar = File(file.path + ROLLBACK_PASSWORD_SUFFIX)
-        if (!sidecar.isFile) return null
-        val wrapped = runCatching { sidecar.readText() }.getOrNull()?.trim().orEmpty()
-        if (wrapped.isBlank()) return null
-        return BackupPasswordCipher.decrypt(wrapped)
-            ?: throw IllegalStateException("Cannot unlock the migration rollback point (device key unavailable)")
-    }
-
-    private fun deleteRollbackFiles(file: File) {
-        if (file.exists()) file.delete()
-        File(file.path + ROLLBACK_PASSWORD_SUFFIX).takeIf { it.exists() }?.delete()
-    }
-
-    private fun renameToRollbackPoint(file: File): File {
-        val suffix = if (file.name.endsWith(".enc")) ".enc" else ""
-        val base = file.name.removeSuffix(".enc").removeSuffix(".zip").removePrefix("backup_")
-        val target = File(file.parentFile, "$MIGRATION_ROLLBACK_FILE_PREFIX$base.zip$suffix")
-        if (file.renameTo(target)) return target
-        AppLog.w(TAG, "rename rollback point failed, keeping ${file.name}")
-        return file
     }
 
     /** 导出迁移包并上传云端（WebDAV）。返回结果供 UI 提示凭证数；本地临时包上传后清理。 */
@@ -495,6 +430,7 @@ class BackupVM(
             config = settings.value.activeWebDavConfig().copy(items = WebDavConfig.BackupItem.entries),
             password = password,
         )
+        refreshLatestSnapshot()
     }
 
     suspend fun restoreFromChatBox(file: File): ChatboxRestoreResult = withContext(Dispatchers.IO) {
@@ -637,6 +573,7 @@ class BackupVM(
             postBackupState(onState, BackupRunState.Running)
             val r = runCatching {
                 s3Sync.restoreFromS3(config = settings.value.activeS3Config(), item = item)
+                refreshLatestSnapshot()
             }.onFailure { if (it is CancellationException) throw it }
             val ex = r.exceptionOrNull()
             postBackupState(
@@ -666,6 +603,7 @@ class BackupVM(
                     password = password,
                     cachedEncFile = encFile,
                 )
+                refreshLatestSnapshot()
             }.onFailure { if (it is CancellationException) throw it }
             val ex = r.exceptionOrNull()
             postBackupState(

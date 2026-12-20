@@ -38,14 +38,18 @@ fun WebDavConfig.BackupItem.isCoreItem(): Boolean =
         this == WebDavConfig.BackupItem.AVATARS ||
         this == WebDavConfig.BackupItem.PROVIDERS ||
         this == WebDavConfig.BackupItem.VAULT_CREDENTIALS ||
-        this == WebDavConfig.BackupItem.SSH_HOSTS
+        this == WebDavConfig.BackupItem.SSH_HOSTS ||
+        this == WebDavConfig.BackupItem.TOOL_APPROVALS ||
+        this == WebDavConfig.BackupItem.APP_CONFIG
 
 fun S3Config.BackupItem.isCoreItem(): Boolean =
     this == S3Config.BackupItem.SETTINGS ||
         this == S3Config.BackupItem.AVATARS ||
         this == S3Config.BackupItem.PROVIDERS ||
         this == S3Config.BackupItem.VAULT_CREDENTIALS ||
-        this == S3Config.BackupItem.SSH_HOSTS
+        this == S3Config.BackupItem.SSH_HOSTS ||
+        this == S3Config.BackupItem.TOOL_APPROVALS ||
+        this == S3Config.BackupItem.APP_CONFIG
 
 /** 是否属于「换机可用」的逻辑域（与迁移包 migration/ 段同名）。 */
 fun WebDavConfig.BackupItem.isLogicalItem(): Boolean = name in LogicalDomains.ALL
@@ -224,6 +228,8 @@ fun backupItemLabelRes(item: WebDavConfig.BackupItem): Int =
         WebDavConfig.BackupItem.VAULT_CREDENTIALS -> R.string.backup_page_item_vault_credentials
         WebDavConfig.BackupItem.SSH_HOSTS -> R.string.backup_page_item_ssh_hosts
         WebDavConfig.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs
+        WebDavConfig.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals
+        WebDavConfig.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config
     }
 
 @Composable
@@ -264,6 +270,8 @@ fun backupItemDescRes(item: WebDavConfig.BackupItem): Int? =
         WebDavConfig.BackupItem.VAULT_CREDENTIALS -> R.string.backup_page_item_vault_credentials_desc
         WebDavConfig.BackupItem.SSH_HOSTS -> R.string.backup_page_item_ssh_hosts_desc
         WebDavConfig.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs_desc
+        WebDavConfig.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals_desc
+        WebDavConfig.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config_desc
     }
 
 fun backupItemDescRes(item: S3Config.BackupItem): Int? =
@@ -282,6 +290,8 @@ fun backupItemDescRes(item: S3Config.BackupItem): Int? =
         S3Config.BackupItem.VAULT_CREDENTIALS -> R.string.backup_page_item_vault_credentials_desc
         S3Config.BackupItem.SSH_HOSTS -> R.string.backup_page_item_ssh_hosts_desc
         S3Config.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs_desc
+        S3Config.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals_desc
+        S3Config.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config_desc
     }
 
 @StringRes
@@ -301,4 +311,6 @@ fun backupItemLabelRes(item: S3Config.BackupItem): Int =
         S3Config.BackupItem.VAULT_CREDENTIALS -> R.string.backup_page_item_vault_credentials
         S3Config.BackupItem.SSH_HOSTS -> R.string.backup_page_item_ssh_hosts
         S3Config.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs
+        S3Config.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals
+        S3Config.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config
     }

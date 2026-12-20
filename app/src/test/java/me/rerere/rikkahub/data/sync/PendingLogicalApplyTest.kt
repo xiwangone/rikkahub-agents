@@ -140,6 +140,12 @@ class PendingLogicalApplyTest {
                 vaultRepository(),
                 SshHostRepository(db.sshHostDao()),
                 ScheduledJobRepository(db.scheduledJobDao()),
+                ApprovalBackupStores(
+                    me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context),
+                    me.rerere.rikkahub.data.network.CleartextApprovalStore(context),
+                    me.rerere.rikkahub.automation.ExternalAutomationConfig(context),
+                ),
+                appConfigStores(),
             )
         }
         assertEquals(PendingLogicalApply.Outcome.APPLIED, outcome)
@@ -163,6 +169,12 @@ class PendingLogicalApplyTest {
                 vaultRepository(),
                 SshHostRepository(db.sshHostDao()),
                 ScheduledJobRepository(db.scheduledJobDao()),
+                ApprovalBackupStores(
+                    me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context),
+                    me.rerere.rikkahub.data.network.CleartextApprovalStore(context),
+                    me.rerere.rikkahub.automation.ExternalAutomationConfig(context),
+                ),
+                appConfigStores(),
             )
         }
         assertEquals(PendingLogicalApply.Outcome.FAILED, outcome)
@@ -183,6 +195,12 @@ class PendingLogicalApplyTest {
                 vaultRepository(),
                 SshHostRepository(db.sshHostDao()),
                 ScheduledJobRepository(db.scheduledJobDao()),
+                ApprovalBackupStores(
+                    me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context),
+                    me.rerere.rikkahub.data.network.CleartextApprovalStore(context),
+                    me.rerere.rikkahub.automation.ExternalAutomationConfig(context),
+                ),
+                appConfigStores(),
             )
         }
         assertEquals(PendingLogicalApply.Outcome.FAILED, retry)
@@ -199,6 +217,12 @@ class PendingLogicalApplyTest {
                 vaultRepository(),
                 SshHostRepository(db.sshHostDao()),
                 ScheduledJobRepository(db.scheduledJobDao()),
+                ApprovalBackupStores(
+                    me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context),
+                    me.rerere.rikkahub.data.network.CleartextApprovalStore(context),
+                    me.rerere.rikkahub.automation.ExternalAutomationConfig(context),
+                ),
+                appConfigStores(),
             )
         }
         assertEquals(PendingLogicalApply.Outcome.APPLIED, outcome)
@@ -240,6 +264,167 @@ class PendingLogicalApplyTest {
         assertFalse(remaining.contains("ssh_hosts"))
     }
 
+    @Test
+    fun `tool approvals section restores grants yolo cleartext hosts and trusted packages`() {
+        val approvals = me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context)
+        val cleartext = me.rerere.rikkahub.data.network.CleartextApprovalStore(context)
+        val automation = me.rerere.rikkahub.automation.ExternalAutomationConfig(context)
+        perform {
+            approvals.restoreAll(setOf("stale_tool"), false)
+            cleartext.restoreAlways(setOf("stale.example.invalid"))
+            automation.restoreAll(false, setOf("com.example.stale"))
+        }
+        PendingLogicalApply.stage(
+            context,
+            mapOf(
+                "migration/tool_approvals.json" to MigrationPackage.encodeToolApprovals(
+                    ToolApprovalsBackup(
+                        alwaysAllowToolNames = listOf("shell", "workspace_local"),
+                        globalAutoApproveYolo = true,
+                        cleartextAlwaysHosts = listOf("192.168.1.10"),
+                        externalAutomationEnabled = true,
+                        externalAutomationTrustedPackages = listOf("com.example.tasker"),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(PendingLogicalApply.Outcome.APPLIED, applyPendingNow())
+        // workspace_ prefixed grants are per-workspace and must not enter the global set.
+        assertEquals(setOf("shell"), perform { approvals.current() })
+        assertTrue(perform { approvals.currentYolo() })
+        assertEquals(setOf("192.168.1.10"), perform { cleartext.currentAlways() })
+        assertTrue(perform { automation.isEnabled() })
+        assertEquals(setOf("com.example.tasker"), perform { automation.trustedPackages() })
+
+        perform {
+            approvals.restoreAll(emptySet(), false)
+            cleartext.restoreAlways(emptySet())
+            automation.restoreAll(false, emptySet())
+        }
+    }
+
+    @Test
+    fun `backup without tool approvals section keeps local grants`() {
+        val approvals = me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context)
+        perform { approvals.restoreAll(setOf("keep_me"), true) }
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+
+        assertEquals(PendingLogicalApply.Outcome.APPLIED, applyPendingNow())
+        assertEquals(setOf("keep_me"), perform { approvals.current() })
+        assertTrue(perform { approvals.currentYolo() })
+
+        perform { approvals.restoreAll(emptySet(), false) }
+    }
+
+    private fun appConfigStores(): AppConfigBackupStores =
+        AppConfigBackupStores(
+            context = context,
+            dataStores = AppConfigBackupStores.DataStores(
+                telegram = me.rerere.rikkahub.data.telegram.TelegramBotPreferences(context),
+                vault = VaultPreferences(context),
+                browser = me.rerere.rikkahub.browser.BrowserPreferences(context),
+                termux = me.rerere.rikkahub.data.preferences.TermuxPreferences(context),
+                notification =
+                    me.rerere.rikkahub.data.notifications.NotificationListenerPreferences(context),
+            ),
+            skillStores = AppConfigBackupStores.SkillStores(
+                sources = me.rerere.rikkahub.skills.SkillStoreSourceStore(context),
+                secrets = me.rerere.rikkahub.skills.js.SkillSecretsStore(context),
+            ),
+        )
+
+    @Test
+    fun `app config section restores telegram audit browser termux and misc config`() {
+        val telegram = me.rerere.rikkahub.data.telegram.TelegramBotPreferences(context)
+        val vaultPrefs = VaultPreferences(context)
+        PendingLogicalApply.stage(
+            context,
+            mapOf(
+                "migration/app_config.json" to encodeAppConfigBackup(
+                    AppConfigBackup(
+                        telegram = TelegramConfigBackup(
+                            botToken = "123:abc",
+                            enabled = true,
+                            whitelist = listOf(7L),
+                            customCommands = listOf("status|show status"),
+                        ),
+                        vaultAuditCap = 800,
+                        vaultAuditRetentionDays = 45,
+                        vaultAuditRollupMinutes = 15,
+                        browserToolEnabled = mapOf("browser_eval_js" to true),
+                        browserSearchEngineId = "bing",
+                        termux = TermuxConfigBackup(commandTimeoutMs = 90_000L),
+                        notificationWhitelist = listOf("com.example.mail"),
+                        skillStoreSources = listOf(
+                            SkillStoreSourceBackup(
+                                id = "s1",
+                                name = "Store",
+                                url = "https://example.invalid/catalog.json",
+                            ),
+                        ),
+                        appLocaleTag = "zh-CN",
+                        autoTask = AutoTaskConfigBackup(message = "keep going"),
+                        uiPreferences = UiPreferencesBackup(colorMode = "DARK", imModeEnabled = true),
+                        webServerLanWarningAcknowledged = true,
+                        collapsedProviderIds = listOf("p1"),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(PendingLogicalApply.Outcome.APPLIED, applyPendingNow())
+        val restoredTelegram = perform { telegram.current() }
+        assertEquals("123:abc", restoredTelegram.token)
+        assertTrue(restoredTelegram.enabled)
+        assertEquals(setOf(7L), restoredTelegram.whitelist)
+        assertEquals(listOf("status" to "show status"), restoredTelegram.customCommands)
+        val audit = perform { vaultPrefs.auditSnapshot() }
+        assertEquals(800, audit.cap)
+        assertEquals(45, audit.retentionDays)
+        assertEquals(15, audit.rollupMinutes)
+        val collected = perform { appConfigStores().collect() }
+        assertEquals(true, collected.browserToolEnabled["browser_eval_js"])
+        assertEquals("bing", collected.browserSearchEngineId)
+        assertEquals(90_000L, collected.termux.commandTimeoutMs)
+        assertEquals(listOf("com.example.mail"), collected.notificationWhitelist)
+        assertEquals(1, collected.skillStoreSources.size)
+        assertEquals("keep going", collected.autoTask.message)
+        assertEquals("DARK", collected.uiPreferences.colorMode)
+        assertTrue(collected.uiPreferences.imModeEnabled)
+        assertTrue(collected.webServerLanWarningAcknowledged)
+        assertEquals(listOf("p1"), collected.collapsedProviderIds)
+    }
+
+    @Test
+    fun `backup without app config section keeps local telegram config`() {
+        val telegram = me.rerere.rikkahub.data.telegram.TelegramBotPreferences(context)
+        perform {
+            telegram.restore(
+                me.rerere.rikkahub.data.telegram.TelegramBotConfig(
+                    "999:keep",
+                    true,
+                    null,
+                    setOf(1L),
+                    null,
+                    emptyList(),
+                    true,
+                    false,
+                    "SOCKS5",
+                    "",
+                    0,
+                    "",
+                    "",
+                    "",
+                ),
+            )
+        }
+        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+
+        assertEquals(PendingLogicalApply.Outcome.APPLIED, applyPendingNow())
+        assertEquals("999:keep", perform { telegram.current() }.token)
+    }
+
     private fun applyPendingNow(): PendingLogicalApply.Outcome = perform {
         PendingLogicalApply.applyPending(
             context,
@@ -247,6 +432,12 @@ class PendingLogicalApplyTest {
             vaultRepository(),
             SshHostRepository(db.sshHostDao()),
             ScheduledJobRepository(db.scheduledJobDao()),
+            ApprovalBackupStores(
+                me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context),
+                me.rerere.rikkahub.data.network.CleartextApprovalStore(context),
+                me.rerere.rikkahub.automation.ExternalAutomationConfig(context),
+            ),
+            appConfigStores(),
         )
     }
 

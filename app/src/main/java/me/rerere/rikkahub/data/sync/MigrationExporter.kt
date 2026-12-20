@@ -21,7 +21,7 @@ data class MigrationExportResult(
  *
  * 逻辑段由 [WebDavSync.prepareBackupFile] 统一写入（与网络备份共用同一套按域逻辑），
  * 这里只负责：
- * - 迁移范围固定为「把人带走」的全套：会话库 + 设置 + 技能 + 头像 + 四个逻辑域；
+ * - 迁移范围固定为「把人带走」的全套：会话库 + 设置 + 技能 + 头像 + 全部逻辑域；
  * - 强制整包加密（包内含明文密钥，未开启加密直接拒绝）；
  * - 统一命名为 `migration_<timestamp>.zip.enc`，与云端 `listMigrationFiles` 前缀约定对齐。
  */
@@ -50,6 +50,8 @@ class MigrationExporter(
                     WebDavConfig.BackupItem.VAULT_CREDENTIALS,
                     WebDavConfig.BackupItem.SSH_HOSTS,
                     WebDavConfig.BackupItem.SCHEDULED_JOBS,
+                    WebDavConfig.BackupItem.TOOL_APPROVALS,
+                    WebDavConfig.BackupItem.APP_CONFIG,
                 ),
             )
         val prepared = webDavSync.prepareBackupFile(scope)

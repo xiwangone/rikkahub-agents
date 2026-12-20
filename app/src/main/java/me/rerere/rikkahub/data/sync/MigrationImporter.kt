@@ -48,8 +48,8 @@ internal fun MigrationCredential.toParsedEntry(): CredentialImporter.ParsedEntry
 /**
  * 导入迁移包（全量覆盖）：
  * ① 校验清单（不是迁移包 / 版本不兼容 → 直接失败，不半途改数据）；
- * ② **先建回滚点**（调用方实现：再导一次同机备份包）；
- * ③ 交给 `WebDavSync.restoreFromLocalFile`：会话库/设置/文件挂起，`migration/` 逻辑段也挂起；
+ * ② 交给 `WebDavSync.restoreFromLocalFile`：覆盖前由恢复漏斗统一生成本机快照
+ *    （失败即中止），会话库/设置/文件挂起，`migration/` 逻辑段也挂起；
  * ④ 下次启动安装新库、Room 打开后，由 `PendingLogicalApply` 用本机 Keystore 重新加密写回。
  *
  * 顺序有意如此：现在**不能**直接写库 —— 新库要等下次启动才安装，提前写入会被挂起的新库覆盖，
@@ -67,7 +67,6 @@ class MigrationImporter(
         config: WebDavConfig,
         file: File,
         password: String? = null,
-        createRollbackPoint: suspend () -> Unit,
     ): MigrationImportResult {
         val plainZip =
             try {
@@ -127,10 +126,8 @@ class MigrationImporter(
                     jsonBudget,
                 ) != null
 
-            // ① 回滚点：必须在覆盖之前完成（由调用方决定怎么做）
-            createRollbackPoint()
-
-            // ② 覆盖恢复（范围以清单为准；清单里出现本机不认识的项就忽略）
+            // 覆盖恢复（范围以清单为准；清单里出现本机不认识的项就忽略）。
+            // 覆盖前快照在 restoreFromBackupFile 内统一生成，失败即中止恢复。
             val items =
                 manifest.items.mapNotNull { name ->
                     runCatching { WebDavConfig.BackupItem.valueOf(name) }.getOrNull()
@@ -144,7 +141,7 @@ class MigrationImporter(
                 )
             webDavSync.restoreFromLocalFile(plainZip, scope, password = password)
 
-            // ③ 只读统计（真正的写回发生在下次启动安装新库之后）
+            // 只读统计（真正的写回发生在下次启动安装新库之后）
             return MigrationImportResult(
                 credentialsImported = credentials.size,
                 credentialsSkipped = 0,

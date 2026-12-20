@@ -97,6 +97,18 @@ class ExternalAutomationConfig(context: Context) {
         dataStore.edit { it[KEY_RECENT_INVOCATIONS] = "[]" }
     }
 
+    /**
+     * Backup restore: replace the master toggle and trusted-package set in one
+     * edit. The invocation log is runtime state and is left untouched.
+     */
+    suspend fun restoreAll(enabled: Boolean, trustedPackages: Set<String>) {
+        val cleaned = trustedPackages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        dataStore.edit { prefs ->
+            prefs[KEY_ENABLED] = enabled
+            prefs[KEY_TRUSTED_PACKAGES] = json.encodeToString(cleaned)
+        }
+    }
+
     companion object {
         const val LOG_CAP = 20
         private val KEY_ENABLED = booleanPreferencesKey("external_automation_enabled")
