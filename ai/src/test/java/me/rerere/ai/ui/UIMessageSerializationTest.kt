@@ -12,15 +12,19 @@ import org.junit.Test
 class UIMessageSerializationTest {
 
     @Test
-    fun `synthetic marker is not serialized`() {
+    fun `synthetic marker survives serialization`() {
         val message = UIMessage.user("internal").copy(isSynthetic = true)
 
-        val encoded = Json.encodeToString(message)
-        val decoded = Json.decodeFromString<UIMessage>(encoded)
+        val decoded = Json.decodeFromString<UIMessage>(Json.encodeToString(message))
 
-        assertTrue(message.isSynthetic)
-        assertFalse(encoded.contains("isSynthetic"))
-        assertFalse(decoded.isSynthetic)
+        assertTrue(decoded.isSynthetic)
+    }
+
+    @Test
+    fun `messages stored before synthetic marker existed decode as ordinary messages`() {
+        val legacy = """{"id":"00000000-0000-0000-0000-000000000001","role":"user","parts":[]}"""
+
+        assertFalse(Json.decodeFromString<UIMessage>(legacy).isSynthetic)
     }
 
     @Test

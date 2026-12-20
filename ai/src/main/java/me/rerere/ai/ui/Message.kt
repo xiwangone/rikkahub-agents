@@ -4,7 +4,6 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.agent.ToolErrorEnvelope
 import me.rerere.ai.core.MessageRole
@@ -45,8 +44,8 @@ data class UIMessage(
     val translation: String? = null,
     // 上下文压缩检查点：此消息是它之前全部历史的摘要，组装请求时从最后一个检查点开始取
     val isContextCheckpoint: Boolean = false,
-    // 请求期间生成的内部消息；该标记仅在内存中使用
-    @Transient
+    // 系统合成消息（预算提醒、自动续写提示等）：落库保留标记，界面按系统
+    // 提示渲染、不冒充用户消息；旧 JSON 无此字段时默认 false。
     val isSynthetic: Boolean = false,
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {

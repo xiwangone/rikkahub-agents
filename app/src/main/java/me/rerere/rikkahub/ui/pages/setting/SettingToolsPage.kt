@@ -53,6 +53,7 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.setting.termux.SettingTermuxViewModel
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import androidx.compose.material3.TopAppBar
 
@@ -92,7 +93,7 @@ fun SettingToolsPage(
                     .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             CardGroup(title = { Text(stringResource(R.string.setting_tools_section_detail)) }) {
                 switchItem(
@@ -176,14 +177,26 @@ fun SettingToolsPage(
                         )
                     },
                     headlineContent = { Text(stringResource(R.string.setting_termux_turn_budget)) },
-                    supportingContent = { Text(stringResource(R.string.setting_termux_turn_budget_desc)) },
+                    supportingContent = {
+                        val budgetMinutes = budgetDraft.toLongOrNull()
+                        val inRange = budgetMinutes != null && budgetMinutes in 5L..60L
+                        Column {
+                            Text(stringResource(R.string.setting_termux_turn_budget_desc))
+                            if (!inRange) {
+                                Text(
+                                    text = stringResource(R.string.setting_termux_turn_budget_out_of_range),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    },
                     trailingContent = {
                         CardGroupValue("$currentBudgetMinutes ${stringResource(R.string.setting_termux_unit_minutes)}")
                     },
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SettingTextField(
@@ -198,8 +211,11 @@ fun SettingToolsPage(
                         )
                         FilledTonalButton(
                             onClick = {
-                                budgetDraft.toLongOrNull()?.let { termuxVm.setTurnBudgetMinutes(it) }
+                                budgetDraft.toLongOrNull()?.let {
+                                    if (it in 5L..60L) termuxVm.setTurnBudgetMinutes(it)
+                                }
                             },
+                            enabled = budgetDraft.toLongOrNull()?.let { it in 5L..60L } == true,
                         ) {
                             Icon(
                                 imageVector = HugeIcons.CheckmarkCircle02,

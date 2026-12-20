@@ -1,8 +1,12 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.limits.ToolRuntimeLimits
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.preferences.TermuxDefaults
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -11,6 +15,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 /**
  * Verifies that the per-turn wall-clock budget is now read from [ToolRuntimeLimits] rather
@@ -103,83 +108,14 @@ class GenerationHandlerTurnBudgetTest {
 
     @Test
     fun wrapUpGrace_isBudgetFifthClamped() {
-        // 30 分钟预算 → 宽限 5 分钟（上限）；20 分钟 → 4 分钟；1 分钟 → 30 秒（下限）。
-        assertEquals(5 * 60_000L, wrapUpGraceMsForBudget(30 * 60_000L))
-        assertEquals(4 * 60_000L, wrapUpGraceMsForBudget(20 * 60_000L))
-        assertEquals(30_000L, wrapUpGraceMsForBudget(1 * 60_000L))
+        // 长预算封顶 2 分钟；5 分钟 → 1 分钟；1 分钟 → 30 秒（下限）。
+        assertEquals(2 * 60_000L, wrapUpGraceMsForBudget(30 * 60_000L))
+        assertEquals(2 * 60_000L, wrapUpGraceMsForBudget(20 * 60_000L))
         assertEquals(2 * 60_000L, wrapUpGraceMsForBudget(10 * 60_000L))
+        assertEquals(60_000L, wrapUpGraceMsForBudget(5 * 60_000L))
+        assertEquals(30_000L, wrapUpGraceMsForBudget(1 * 60_000L))
     }
 
-    // ── 分档预算提醒（10 分钟规划 / 5 分钟收尾）─────────────────────────
-
-    private fun graceFor(budgetMs: Long) = wrapUpGraceMsForBudget(budgetMs)
-
-    @Test
-    fun budgetTier_30min_firesPlanAt10Min() {
-        val budget = 30 * 60_000L
-        val grace = graceFor(budget) // 5 分钟
-        assertEquals(null, nextBudgetReminderTier(700_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(600_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(599_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(301_000L, budget, grace, emptySet()))
-    }
-
-    @Test
-    fun budgetTier_30min_wrapUpTierSkippedAsGraceCoversIt() {
-        // 30 分钟预算的宽限窗就是 5 分钟：5 分钟档与收尾提醒重合，不另发。
-        val budget = 30 * 60_000L
-        val grace = graceFor(budget)
-        assertEquals(null, nextBudgetReminderTier(301_000L, budget, grace, setOf(BudgetReminderTier.PLAN_10_MIN)))
-        assertEquals(null, nextBudgetReminderTier(300_000L, budget, grace, emptySet()))
-        assertEquals(null, nextBudgetReminderTier(299_000L, budget, grace, emptySet()))
-    }
-
-    @Test
-    fun budgetTier_20min_bothTiersFireAndMostUrgentWinsOnJump() {
-        val budget = 20 * 60_000L
-        val grace = graceFor(budget) // 4 分钟
-        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(600_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.PLAN_10_MIN, nextBudgetReminderTier(400_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(300_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(299_000L, budget, grace, emptySet()))
-        assertEquals(null, nextBudgetReminderTier(240_000L, budget, grace, emptySet()))
-        // 一次跳过两档只发最紧急的：10 分钟档没发过、5 分钟档也跨过了 → 只发 5 分钟档。
-        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(280_000L, budget, grace, emptySet()))
-        // 10 分钟档已发过，剩 280 秒 → 补 5 分钟档。
-        assertEquals(
-            BudgetReminderTier.WRAP_UP_5_MIN,
-            nextBudgetReminderTier(280_000L, budget, grace, setOf(BudgetReminderTier.PLAN_10_MIN)),
-        )
-        // 两档都发过 → 不再发。
-        assertEquals(
-            null,
-            nextBudgetReminderTier(
-                280_000L,
-                budget,
-                grace,
-                setOf(BudgetReminderTier.PLAN_10_MIN, BudgetReminderTier.WRAP_UP_5_MIN),
-            ),
-        )
-    }
-
-    @Test
-    fun budgetTier_10min_planSkipped_wrapUpFires() {
-        // 10 分钟预算：600 秒阈值不小于预算，10 分钟档不生效；5 分钟档生效。
-        val budget = 10 * 60_000L
-        val grace = graceFor(budget) // 2 分钟
-        assertEquals(null, nextBudgetReminderTier(600_000L, budget, grace, emptySet()))
-        assertEquals(BudgetReminderTier.WRAP_UP_5_MIN, nextBudgetReminderTier(300_000L, budget, grace, emptySet()))
-        assertEquals(null, nextBudgetReminderTier(120_000L, budget, grace, emptySet()))
-    }
-
-    @Test
-    fun budgetTier_1min_noTierFires() {
-        // 1 分钟预算：两档阈值都不小于预算，都不生效；只剩宽限窗内的收尾提醒。
-        val budget = 1 * 60_000L
-        val grace = graceFor(budget) // 30 秒
-        assertEquals(null, nextBudgetReminderTier(59_000L, budget, grace, emptySet()))
-        assertEquals(null, nextBudgetReminderTier(31_000L, budget, grace, emptySet()))
-    }
 
     // ── 预算撞线处置（收尾已触发时不再标超时中断）───────────────────────
 
@@ -322,4 +258,278 @@ class GenerationHandlerTurnBudgetTest {
         assertTrue(clock.isBudgetExhausted(start + 15 * 60_000L))
         assertEquals(0L, clock.clampDelayMs(300_000L, start + 15 * 60_000L))
     }
+
+    @Test
+    fun syntheticNotice_usesUserRoleSoAllProvidersReceiveIt() {
+        // Claude / Google 只取第一条 system、过滤其余 system；末尾提醒必须走 user。
+        val notice = syntheticNotice("budget notice")
+        assertEquals(MessageRole.USER, notice.role)
+        assertTrue(notice.isSynthetic)
+    }
+
+    @Test
+    fun lastAssistantMessage_skipsSyntheticNoticeAtTail() {
+        val assistant = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text("working")),
+        )
+        val messages = listOf(
+            UIMessage.user("start"),
+            assistant,
+            syntheticNotice("TIME BUDGET NOTICE"),
+            syntheticNotice("CONTINUE: reply"),
+        )
+        // 合成提醒在末尾时，本步结果仍是助手消息而不是提醒。
+        assertEquals(assistant.id, lastAssistantMessage(messages)?.id)
+        assertEquals(
+            assistant.id,
+            messageByIdOrFallback(messages, assistant.id, syntheticNotice("fallback")).id,
+        )
+    }
+
+    @Test
+    fun messageByIdOrFallback_missingIdReturnsFallback() {
+        val fallback = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text("generated")),
+        )
+        val messages = listOf(UIMessage.user("start"), syntheticNotice("notice"))
+        assertEquals(fallback.id, messageByIdOrFallback(messages, fallback.id, fallback).id)
+        assertEquals(null, lastAssistantMessage(messages))
+    }
+
+    @Test
+    fun stripBudgetHints_removesHintTextAndKeepsToolOutput() {
+        val tool =
+            UIMessagePart.Tool(
+                toolCallId = "1",
+                toolName = "read_file",
+                input = "{}",
+                output =
+                    listOf(
+                        UIMessagePart.Text("real output"),
+                        UIMessagePart.Text(BUDGET_HINT_PREFIX + "本轮工具预算剩余约 4 分钟。"),
+                    ),
+            )
+        val message =
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(tool, UIMessagePart.Text("kept")),
+            )
+        val cleaned = stripBudgetHints(listOf(message))
+        val out = (cleaned[0].parts[0] as UIMessagePart.Tool).output
+        assertEquals(1, out.size)
+        assertEquals("real output", (out[0] as UIMessagePart.Text).text)
+        assertEquals(message.parts[1], cleaned[0].parts[1])
+    }
+
+    @Test
+    fun stripBudgetHints_withoutHint_returnsSameMessages() {
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("hello")))
+        assertEquals(listOf(message), stripBudgetHints(listOf(message)))
+    }
+
+
+    @Test
+    fun stripBudgetHints_keepsRealOutputStartingWithBudgetPrefix() {
+        val tool = UIMessagePart.Tool(
+            toolCallId = "1",
+            toolName = "read_file",
+            input = "{}",
+            output = listOf(
+                UIMessagePart.Text("[BUDGET] first line\nsecond line of a real log"),
+                UIMessagePart.Text("tail"),
+            ),
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        val cleaned = stripBudgetHints(listOf(message))
+        val out = (cleaned[0].parts[0] as UIMessagePart.Tool).output
+        assertEquals(2, out.size)
+    }
+
+    @Test
+    fun stripBudgetHints_onlyStripsLastOutputPart() {
+        val tool = UIMessagePart.Tool(
+            toolCallId = "1",
+            toolName = "read_file",
+            input = "{}",
+            output = listOf(
+                UIMessagePart.Text(budgetHintText("hint in the middle")),
+                UIMessagePart.Text("real tail"),
+            ),
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        val cleaned = stripBudgetHints(listOf(message))
+        val out = (cleaned[0].parts[0] as UIMessagePart.Tool).output
+        assertEquals(2, out.size)
+    }
+
+    @Test
+    fun stripBudgetHints_removesSyntheticBudgetNotice() {
+        val notice = syntheticNotice(budgetHintText("wrap up"))
+        val user = UIMessage.user("next")
+        assertEquals(listOf(user), stripBudgetHints(listOf(notice, user)))
+    }
+
+    @Test
+    fun truncatedStreamAction_emptyReplyWithFinishReason_autoContinues() {
+        val empty = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = emptyList(),
+            finishReason = "stop",
+        )
+        assertEquals(
+            TruncatedStreamAction.AUTO_CONTINUE,
+            truncatedStreamAction(empty, 0, autoContinueCount = 0),
+        )
+        assertEquals(
+            TruncatedStreamAction.MARK_INCOMPLETE,
+            truncatedStreamAction(empty, 0, autoContinueCount = 1),
+        )
+    }
+
+    @Test
+    fun truncatedStreamAction_reasoningOnlyWithFinishReason_autoContinues() {
+        val msg = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Reasoning("thinking")),
+            finishReason = "stop",
+        )
+        assertEquals(
+            TruncatedStreamAction.AUTO_CONTINUE,
+            truncatedStreamAction(msg, 0, autoContinueCount = 0),
+        )
+    }
+
+    @Test
+    fun truncatedStreamAction_visibleTextWithFinishReason_isNone() {
+        val msg = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text("done")),
+            finishReason = "stop",
+        )
+        assertEquals(
+            TruncatedStreamAction.NONE,
+            truncatedStreamAction(msg, 0, autoContinueCount = 0),
+        )
+    }
+
+    @Test
+    fun withoutBudgetHints_dropsSyntheticNoticeNode() {
+        val user = UIMessage.user("start")
+        val notice = syntheticNotice(budgetHintText("wrap up"))
+        val summary = UIMessage.assistant("summary")
+        val conversation = Conversation(
+            assistantId = Uuid.random(),
+            messageNodes = listOf(user.toMessageNode(), notice.toMessageNode(), summary.toMessageNode()),
+        )
+        val cleaned = conversation.withoutBudgetHints()
+        assertEquals(listOf(user.id, summary.id), cleaned.currentMessages.map { it.id })
+        assertEquals(2, cleaned.messageNodes.size)
+        assertTrue(cleaned.messageNodes.all { it.messages.isNotEmpty() })
+    }
+
+    @Test
+    fun withoutBudgetHints_preservesSelectedBranchAfterEarlierBranchStripped() {
+        val notice = syntheticNotice(budgetHintText("wrap up"))
+        val selected = UIMessage.assistant("selected branch")
+        val node = MessageNode(messages = listOf(notice, selected), selectIndex = 1)
+        val conversation = Conversation(assistantId = Uuid.random(), messageNodes = listOf(node))
+        val cleaned = conversation.withoutBudgetHints()
+        assertEquals(0, cleaned.messageNodes.single().selectIndex)
+        assertEquals(selected.id, cleaned.currentMessages.single().id)
+    }
+
+    @Test
+    fun withoutBudgetHints_repairsSelectIndexWhenSelectedBranchStripped() {
+        val kept = UIMessage.assistant("kept branch")
+        val notice = syntheticNotice(budgetHintText("wrap up"))
+        val node = MessageNode(messages = listOf(kept, notice), selectIndex = 1)
+        val conversation = Conversation(assistantId = Uuid.random(), messageNodes = listOf(node))
+        val cleaned = conversation.withoutBudgetHints()
+        assertEquals(0, cleaned.messageNodes.single().selectIndex)
+        assertEquals(kept.id, cleaned.currentMessages.single().id)
+    }
+
+    @Test
+    fun withoutBudgetHints_dropsPreexistingEmptyNodeAndClampsSelectIndex() {
+        val kept = UIMessage.assistant("kept")
+        val conversation = Conversation(
+            assistantId = Uuid.random(),
+            messageNodes = listOf(
+                MessageNode(messages = emptyList(), selectIndex = 0),
+                MessageNode(messages = listOf(kept), selectIndex = 5),
+            ),
+        )
+        val cleaned = conversation.withoutBudgetHints()
+        assertEquals(listOf(kept.id), cleaned.currentMessages.map { it.id })
+        assertEquals(0, cleaned.messageNodes.single().selectIndex)
+    }
+
+    @Test
+    fun stripBudgetHints_soleHintToolOutput_becomesNotExecutedEnvelope() {
+        val tool = UIMessagePart.Tool(
+            toolCallId = "1",
+            toolName = "workspace_shell",
+            input = "{}",
+            output = listOf(UIMessagePart.Text(budgetHintText("wrap up"))),
+            executionStartedAt = 123L,
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        val cleanedTool = stripBudgetHints(listOf(message)).single().parts.single() as UIMessagePart.Tool
+        assertTrue(cleanedTool.isExecuted)
+        assertFalse(cleanedTool.isInterruptedAttempt)
+        assertEquals(null, cleanedTool.executionStartedAt)
+        val text = (cleanedTool.output.single() as UIMessagePart.Text).text
+        assertTrue(text.contains("turn_budget_exhausted"))
+        assertTrue(text.contains("not executed"))
+        assertFalse(text.contains(BUDGET_HINT_PREFIX))
+    }
+
+    @Test
+    fun wrapUpInterceptToolOutput_stripLeavesNotExecutedEnvelope() {
+        val tool = UIMessagePart.Tool(
+            toolCallId = "1",
+            toolName = "workspace_shell",
+            input = "{}",
+            output = wrapUpInterceptToolOutput("wrap up"),
+        )
+        assertEquals(2, tool.output.size)
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool))
+        val cleanedTool = stripBudgetHints(listOf(message)).single().parts.single() as UIMessagePart.Tool
+        assertEquals(1, cleanedTool.output.size)
+        assertTrue((cleanedTool.output.single() as UIMessagePart.Text).text.contains("turn_budget_exhausted"))
+    }
+
+    @Test
+    fun withoutBudgetHintsAdjustingRange_shiftsEndPastDroppedNoticeNode() {
+        val user = UIMessage.user("start")
+        val assistant = UIMessage.assistant("working")
+        val notice = syntheticNotice(budgetHintText("wrap up"))
+        val summary = UIMessage.assistant("summary")
+        val conversation = Conversation(
+            assistantId = Uuid.random(),
+            messageNodes = listOf(
+                user.toMessageNode(),
+                assistant.toMessageNode(),
+                notice.toMessageNode(),
+                summary.toMessageNode(),
+            ),
+        )
+        // Regenerate feeds nodes before the summary: original range 0..2 includes the notice.
+        val (cleaned, adjusted) = conversation.withoutBudgetHintsAdjustingRange(0..2)
+        assertEquals(0..1, adjusted)
+        assertEquals(
+            listOf(user.id, assistant.id),
+            cleaned.currentMessages.subList(checkNotNull(adjusted).start, checkNotNull(adjusted).endInclusive + 1).map { it.id },
+        )
+    }
+
+    @Test
+    fun oneTurnNotice_isSyntheticAndStrippedNextTurn() {
+        val notice = oneTurnNotice("final summary")
+        assertTrue(notice.isSynthetic)
+        assertEquals(emptyList<UIMessage>(), stripBudgetHints(listOf(notice)))
+    }
+
 }

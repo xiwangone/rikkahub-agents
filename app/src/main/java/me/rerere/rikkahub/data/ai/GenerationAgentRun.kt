@@ -69,8 +69,8 @@ private const val TAG = "GenerationAgentRun"
 /** 收尾窗口下限：至少给模型 30 秒写总结。 */
 private const val MIN_WRAP_UP_GRACE_MS = 30_000L
 
-/** 收尾窗口上限：最多 5 分钟，避免长预算时把整轮拖太久。 */
-private const val MAX_WRAP_UP_GRACE_MS = 5 * 60_000L
+/** 收尾窗口上限：最多 2 分钟，留够一次无工具总结即可；长预算也不提前禁工具。 */
+private const val MAX_WRAP_UP_GRACE_MS = 2 * 60_000L
 
 /**
  * 已启动工具的最小完成窗口。
@@ -110,7 +110,7 @@ private const val MAX_WRAP_UP_STEPS = 2
 
 /**
  * 收尾窗口 = 轮次预算的 20%，夹在 [MIN_WRAP_UP_GRACE_MS, MAX_WRAP_UP_GRACE_MS] 之间。
- * 20 分钟预算 → 4 分钟；1 分钟预算 → 30 秒（下限）。
+ * 30 分钟预算 → 2 分钟（上限）；5 分钟预算 → 1 分钟。
  */
 internal fun wrapUpGraceMsForBudget(turnBudgetMs: Long): Long =
     (turnBudgetMs / 5).coerceIn(MIN_WRAP_UP_GRACE_MS, MAX_WRAP_UP_GRACE_MS)
@@ -194,6 +194,32 @@ internal fun terminalSummaryAppend(notice: UIMessage): StepDecision.Append =
     StepDecision.Append(notice, terminalSummary = true)
 
 /**
+ * 步边界合成提醒统一走 user 角色。
+ *
+ * Claude / Google provider 只取第一条 system 消息作系统指令、其余 system
+ * 一律过滤，末尾注入的 system 提醒根本进不了模型请求；user 角色各
+ * provider 都透传，与工作区/时间提醒、自动续写提示的既有口径一致。
+ */
+internal fun syntheticNotice(text: String): UIMessage =
+    UIMessage.user(text).copy(isSynthetic = true)
+
+/**
+ * 本轮正在积累的助手消息。合成提醒注入后它不再是历史末尾（末尾是
+ * user 角色提醒），凡是给助手消息盖 finishedAt、定案工具、取本步
+ * 结果的地方都必须按角色/id 找它，不能用 messages.last()——那会
+ * 拿到提醒，并把提醒当成工作消息继续合并。
+ */
+internal fun lastAssistantMessage(messages: List<UIMessage>): UIMessage? =
+    messages.lastOrNull { it.role == MessageRole.ASSISTANT }
+
+/** 按 id 取回变换后的同一条消息；找不到时回落到变换前的消息。 */
+internal fun messageByIdOrFallback(
+    messages: List<UIMessage>,
+    id: Uuid,
+    fallback: UIMessage,
+): UIMessage = messages.lastOrNull { it.id == id } ?: fallback
+
+/**
  * 生成失败时把一条消息里仍 Auto/Pending 的工具落成确定性终态。
  *
  * 系统失败（5xx / 解析失败，与用户无关）不再借用 [ToolApprovalState.Denied] 装——
@@ -222,6 +248,15 @@ internal fun settleGenerationFailedTools(message: UIMessage, cause: Throwable): 
         }
     }
     return if (newParts == message.parts) message else message.copy(parts = newParts)
+}
+
+/** Whether a step part is user-visible output (reasoning alone does not count). */
+private fun UIMessagePart.isVisibleStepContent(): Boolean = when (this) {
+    is UIMessagePart.Text -> text.isNotBlank()
+    is UIMessagePart.Tool -> true
+    is UIMessagePart.ServerTool -> true
+    is UIMessagePart.Image -> url.isNotBlank()
+    else -> false
 }
 
 /** What a step whose stream ended without a terminal marker needs next. */
@@ -259,7 +294,12 @@ internal fun truncatedStreamAction(
     // 部分提供商正常结束也不报 finishReason，带工具的步若因此判断流，工具会被定案为中断、永不执行。
     // 真正的断流由 streamTruncated 标出，仍按截断处理。
     val hasTool = newParts.any { it is UIMessagePart.Tool }
-    val truncated = message.streamTruncated || (message.finishReason == null && hasContent && !hasTool)
+    // 正常 finishReason 却无可见产出（空回复、或只有思考）：同样不能静默记成功，
+    // 走自动续写兜底，续写仍空则标未完成。带工具调用的步不算空。
+    val hasVisible = newParts.any { it.isVisibleStepContent() }
+    val emptyReply = message.finishReason != null && !hasVisible
+    val truncated = message.streamTruncated ||
+        (message.finishReason == null && hasContent && !hasTool) || emptyReply
     return when {
         !truncated -> TruncatedStreamAction.NONE
         autoContinueCount < maxAutoContinue -> TruncatedStreamAction.AUTO_CONTINUE
@@ -435,8 +475,6 @@ internal class GenerationAgentRun(
     private var loopGuardTripCount = 0
     private var wrapUpInjected = false
 
-    /** 分档预算提醒（10 分钟规划 / 5 分钟收尾）中已发过的档：每档整轮只发一次。 */
-    private var budgetReminderTiersSent = mutableSetOf<BudgetReminderTier>()
 
     /** 收尾提醒已安排但最终请求尚未开始（工具结果附提醒或步边界注入）。 */
     private var wrapUpFinalRequestPending = false
@@ -603,9 +641,13 @@ internal class GenerationAgentRun(
                 // 服务 5xx、JSON 解析失败、分块合并期异常等：把仍处在 Auto/Pending 的工具落成确定性
                 // 的 generation_failed 包络，否则下一轮回放会拿到半截状态的工具 part。审批态保留、
                 // 只补输出——借用 Denied 会把系统失败说成「用户拒绝」（见 settleGenerationFailedTools）。
-                val lastMsg = messages.lastOrNull()
-                if (lastMsg != null) {
-                    messages = messages.dropLast(1) + settleGenerationFailedTools(lastMsg, t)
+                // 失败定案落在最后一条助手消息上：合成提醒在末尾时
+                // messages.last() 是提醒，工具定案会落空。
+                val assistantIndex = messages.indexOfLast { it.role == MessageRole.ASSISTANT }
+                if (assistantIndex >= 0) {
+                    messages = messages.subList(0, assistantIndex) +
+                        settleGenerationFailedTools(messages[assistantIndex], t) +
+                        messages.subList(assistantIndex + 1, messages.size)
                     emitter.emit(GenerationChunk.Messages(messages))
                 }
                 // 失败信封已是终态：清掉合并窗口里的旧 pending 快照，否则 finally 的
@@ -664,10 +706,12 @@ internal class GenerationAgentRun(
             assistant = assistant,
             settings = settings,
         )
-        if (messages.isNotEmpty()) {
-            messages = messages.slice(0 until messages.lastIndex) + messages.last().copy(
+        // finishedAt 盖在最后一条助手消息上，末尾合成提醒不盖。
+        val assistantIndex = messages.indexOfLast { it.role == MessageRole.ASSISTANT }
+        if (assistantIndex >= 0) {
+            messages = messages.subList(0, assistantIndex) + messages[assistantIndex].copy(
                 finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
-            )
+            ) + messages.subList(assistantIndex + 1, messages.size)
         }
         emitter.emit(GenerationChunk.Messages(messages))
     }
@@ -1155,22 +1199,24 @@ internal class GenerationAgentRun(
         if (me.rerere.rikkahub.BuildConfig.DEBUG) {
             AppLog.i(TAG, "generateText: executing tool ${toolDef.name} with args: ${redactSecrets(parsedArgs)}")
         }
-        // 执行前先落「已开始执行」面包屑：进程被杀后重放时能看到「起过手但无输出」，拒绝静默重跑
-        scope.publish(tool.copy(executionStartedAt = System.currentTimeMillis()))
         val remainingMs = ToolRuntimeLimits.turnBudgetMs -
             (android.os.SystemClock.elapsedRealtime() - turnStartMs)
         val wrapUpGraceMs = wrapUpGraceMsForBudget(ToolRuntimeLimits.turnBudgetMs)
         if (wrapUpInjected || remainingMs <= wrapUpGraceMs) {
-            // 软预算：不再启动新工具。将提醒作为被拦截工具的结果返回，
-            // 随后 beforeStep 追加唯一的无工具总结请求。
+            // 软预算：不再启动新工具。结果里先留一条持久的未执行记录，
+            // 收尾提示附在末尾；下一轮剥掉提示后工具仍是明确未执行，
+            // 不会被当成执行中途中断。随后 beforeStep 追加无工具总结请求。
             wrapUpInjected = true
             wrapUpTerminalStep = true
             wrapUpFinalRequestPending = true
             AppLog.w(TAG, "generateText: ${toolDef.name} skipped — entering wrap-up window (${remainingMs}ms left)")
             return ToolCallOutcome.Intercept(
-                listOf(UIMessagePart.Text(context.resources.getString(R.string.ai_wrap_up_notice))),
+                wrapUpInterceptToolOutput(context.resources.getString(R.string.ai_wrap_up_notice)),
             )
         }
+        // 真正放行执行前才落「已开始执行」面包屑：被拦截的工具从未开始，
+        // 不能带这个标记；进程被杀后重放时靠它识别起过手但无输出的工具。
+        scope.publish(tool.copy(executionStartedAt = System.currentTimeMillis()))
         return ToolCallOutcome.Execute(
             // 已开始的工作给足最小完成窗口后必须真正跑完（见 MIN_TOOL_COMPLETION_MS）；超预算后的收尾由 beforeStep 负责。
             timeout = (remainingMs + wrapUpGraceMs).coerceAtLeast(MIN_TOOL_COMPLETION_MS).milliseconds,
@@ -1271,7 +1317,8 @@ internal class GenerationAgentRun(
         }
 
         if (step.stepIndex > 0) {
-            // 优雅收尾：预算进入宽限窗口时注入一次性收尾指令（合成消息，不落库不进历史请求之外的地方）
+            // 优雅收尾：预算进入宽限窗口时注入一次性收尾指令（合成消息落库展示，
+            // 带预算模板标记，新一轮开始前剥离，不残留进后续请求）
             val turnBudgetMs = ToolRuntimeLimits.turnBudgetMs
             val remainingBudgetMs = turnBudgetMs - elapsedMs
             val wrapUpGraceMs = wrapUpGraceMsForBudget(turnBudgetMs)
@@ -1301,29 +1348,6 @@ internal class GenerationAgentRun(
                     }
                 }
             }
-            // 分档预算提醒：宽限窗之上、预算之内的固定档位（10 分钟规划 / 5 分钟收尾），
-            // 每档整轮只发一次；长步跳过两档时只发最紧急的一档。宽限窗内由收尾提醒接管，
-            // 这里不发。只发建议性提醒，不改变工具可用性。
-            nextBudgetReminderTier(
-                remainingMs = remainingBudgetMs,
-                turnBudgetMs = turnBudgetMs,
-                wrapUpGraceMs = wrapUpGraceMs,
-                sent = budgetReminderTiersSent,
-            )?.let { tier ->
-                budgetReminderTiersSent += tier
-                val remainingMinutes = (remainingBudgetMs / 60_000L).toInt().coerceAtLeast(1)
-                val text = when (tier) {
-                    BudgetReminderTier.PLAN_10_MIN ->
-                        context.resources.getString(R.string.ai_budget_plan_notice, remainingMinutes)
-                    BudgetReminderTier.WRAP_UP_5_MIN ->
-                        context.resources.getString(R.string.ai_budget_wrap_up_notice, remainingMinutes)
-                }
-                AppLog.w(TAG, "generateText: turn budget tier ${tier.name} crossed (${remainingBudgetMs}ms left); injecting advisory reminder")
-                val notice = UIMessage.system(text).copy(isSynthetic = true)
-                // 与收尾提醒同款：两份历史都同步，否则提醒进不了下一次模型请求。
-                messages = messages + notice
-                return StepDecision.Append(notice)
-            }
             if (assistant.tokenBudgetSoftCap != null || assistant.tokenBudgetHardCap != null) {
                 val budgetStatus = TokenBudgetTracker.classify(
                     TokenBudgetTracker.aggregateMessages(messages),
@@ -1339,7 +1363,7 @@ internal class GenerationAgentRun(
                         // 与时间预算同款：提醒带 terminalSummary，工具禁用，下一边界硬停前
                         // 模型至少有一次无工具总结机会。
                         return appendTerminalSummaryNotice(
-                            UIMessage.system(context.resources.getString(R.string.ai_token_budget_notice)).copy(isSynthetic = true),
+                            oneTurnNotice(context.resources.getString(R.string.ai_token_budget_notice)),
                         )
                     }
 
@@ -1355,7 +1379,7 @@ internal class GenerationAgentRun(
                 if (!wrapUpInjected) {
                     AppLog.w(TAG, "generateText: loop-guard tripped $loopGuardTripCount times this turn; injecting wrap-up reminder for a final reply")
                     return appendTerminalSummaryNotice(
-                        UIMessage.system(context.resources.getString(R.string.ai_final_summary_notice)).copy(isSynthetic = true),
+                        oneTurnNotice(context.resources.getString(R.string.ai_final_summary_notice)),
                     )
                 }
                 AppLog.w(TAG, "generateText: loop-guard tripped $loopGuardTripCount times this turn; force-ending")
@@ -1369,7 +1393,7 @@ internal class GenerationAgentRun(
                     TAG,
                     "generateText: reply ended without finish reason; auto-continuing ($autoContinueCount/$MAX_AUTO_CONTINUE)",
                 )
-                val prompt = UIMessage.user(context.resources.getString(R.string.ai_auto_continue_prompt)).copy(isSynthetic = true)
+                val prompt = oneTurnNotice(context.resources.getString(R.string.ai_auto_continue_prompt))
                 messages += prompt
                 return StepDecision.RetryCurrentStep(inject = prompt)
             }
@@ -1406,7 +1430,7 @@ internal class GenerationAgentRun(
             if (!wrapUpInjected) {
                 AppLog.w(TAG, "generateText: step limit reached at step #${step.stepIndex}; injecting wrap-up reminder for a final reply")
                 return appendTerminalSummaryNotice(
-                    UIMessage.system(context.resources.getString(R.string.ai_final_summary_notice)).copy(isSynthetic = true),
+                    oneTurnNotice(context.resources.getString(R.string.ai_final_summary_notice)),
                 )
             }
             return StepDecision.Stop(AgentFinishReason.StepLimitReached)
@@ -1429,10 +1453,10 @@ internal class GenerationAgentRun(
         return terminalSummaryAppend(notice)
     }
 
-    private fun appendWrapUpSystemNotice(): StepDecision.Append {
-        val notice = UIMessage.system(context.resources.getString(R.string.ai_wrap_up_notice)).copy(isSynthetic = true)
-        return appendTerminalSummaryNotice(notice)
-    }
+    private fun appendWrapUpSystemNotice(): StepDecision.Append =
+        appendTerminalSummaryNotice(
+            oneTurnNotice(context.resources.getString(R.string.ai_wrap_up_notice)),
+        )
 
     /**
      * 收尾总结零文本时的兜底：总结流可能只产出思考、或在首个文本增量前被掐断，
@@ -1467,18 +1491,29 @@ internal class GenerationAgentRun(
     override fun deferGeneration(): Boolean = wrapUpFinalRequestPending
 
     /**
-     * 工具使用预算：接近上限时把收尾指令附到**最后一次工具结果**里。
+     * 工具使用预算提醒：一律附到**最后一次工具结果**里，不插会话消息、不额外发起一步。
      *
-     * 为什么不往会话里插一条消息：预算是工具执行侧的约束，插成 user/system 消息会让 UI 多出一个气泡，
-     * 观感像「被打断」；放进工具结果则模型照常看得到，且只出现在工具卡片内部。
-     * 与 [beforeStep] 的注入共用 [wrapUpInjected] 去重：先到先走，整轮只提醒一次。
+     * 文案只看当前剩余时间（无状态、无档位）：
+     * - 未进宽限窗：附「预算剩余约 N 分钟」；
+     * - 进入宽限窗：附收尾指令并转入无工具总结步（[wrapUpInjected] 去重，整轮一次）。
+     * 真正的越界防护是拦新工具的宽限窗与总结步，提醒只是给模型的情报。
      */
     private fun attachTurnBudgetHint() {
         if (wrapUpInjected) return
         val elapsedMs = android.os.SystemClock.elapsedRealtime() - turnStartMs
-        val wrapUpGraceMs = wrapUpGraceMsForBudget(ToolRuntimeLimits.turnBudgetMs)
-        if (ToolRuntimeLimits.turnBudgetMs - elapsedMs > wrapUpGraceMs) return
-        val hint = UIMessagePart.Text(context.resources.getString(R.string.ai_wrap_up_notice))
+        val turnBudgetMs = ToolRuntimeLimits.turnBudgetMs
+        val remainingMs = (turnBudgetMs - elapsedMs).coerceAtLeast(0L)
+        val wrapUpGraceMs = wrapUpGraceMsForBudget(turnBudgetMs)
+        val remainingMinutes = (remainingMs / 60_000L).toInt().coerceAtLeast(1)
+        val inWrapUp = remainingMs <= wrapUpGraceMs
+        val hintText = budgetHintText(
+            if (inWrapUp) {
+                context.resources.getString(R.string.ai_wrap_up_notice)
+            } else {
+                context.resources.getString(R.string.ai_budget_remaining_notice, remainingMinutes)
+            },
+        )
+        val hint = UIMessagePart.Text(hintText)
         var attached = false
         messages = messages.mapIndexed { index, message ->
             if (index != messages.lastIndex) return@mapIndexed message
@@ -1490,7 +1525,8 @@ internal class GenerationAgentRun(
             attached = true
             message.copy(parts = parts)
         }
-        if (attached) {
+        if (!attached) return
+        if (inWrapUp) {
             wrapUpInjected = true
             wrapUpTerminalStep = true
             wrapUpFinalRequestPending = true
@@ -1541,16 +1577,20 @@ internal class GenerationAgentRun(
                 .filter { !it.isExecuted }
                 .mapTo(mutableSetOf()) { it.toolCallId }
         }
+        // 本步助手消息按 id 取：合成提醒注入后历史末尾是 user 角色提醒，
+        // 用 messages.last() 会把 finishedAt/截断标记盖到提醒上，并把
+        // 提醒作为本步结果返回，下一步合并随即崩溃。
+        val currentAssistant = messageByIdOrFallback(messages, message.id, message)
         val withFinishedAt = settleTruncatedStreamTools(
-            messages.last().copy(
+            currentAssistant.copy(
                 finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
-                streamTruncated = messages.last().streamTruncated ||
+                streamTruncated = currentAssistant.streamTruncated ||
                     effectiveAction != TruncatedStreamAction.NONE,
             ),
             truncatedToolIds,
         )
         messages = upsertMessage(messages, withFinishedAt)
-        val finished = messages.last()
+        val finished = messageByIdOrFallback(messages, message.id, withFinishedAt)
         emitter.emit(GenerationChunk.Messages(messages))
         pendingOutputFlush.clear()
 

@@ -106,6 +106,9 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private val EMPTY_BASE64_IMAGE_REGEX = Regex("^data:image/[^;]*;base64,\\s*$")
 
+internal fun UIMessage.shouldShowStreamTruncatedBadge(): Boolean =
+    role == MessageRole.ASSISTANT && streamTruncated
+
 @Composable
 fun ChatMessage(
     node: MessageNode,
@@ -137,6 +140,10 @@ fun ChatMessage(
     sessionTotals: TokenBudgetTracker.Totals? = null,
 ) {
     val message = node.messages[node.selectIndex]
+    if (message.isSynthetic) {
+        ChatMessageSyntheticNotice(message = message, modifier = modifier)
+        return
+    }
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
@@ -187,6 +194,19 @@ fun ChatMessage(
                     avatar = settings.userAvatar,
                     nickname = settings.userNickname,
                     modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (message.shouldShowStreamTruncatedBadge()) {
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_msg_interrupted_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }
