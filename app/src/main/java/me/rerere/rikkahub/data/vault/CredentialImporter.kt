@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.vault
 
+/** 凭证库已知分组 id（工具参数描述与导入校验共用同一份，别各写一份清单）。 */
+internal val VAULT_KNOWN_GROUPS =
+    listOf("Git", "AI", "ECS", "Network", "System", "Notification", "SSH", "MCP", "Backend", "Other")
+
 /**
  * 凭证文件导入：格式识别 + 各格式解析分发。
  *
@@ -103,8 +107,7 @@ object CredentialImporter {
     )
 
     /** 已知分组 id（导出直接写 id，导入需按 id 精确还原）。 */
-    private val knownGroups =
-        setOf("Git", "AI", "ECS", "MCP", "Notification", "Backend", "Network", "SSH", "System", "Other")
+    private val knownGroups = VAULT_KNOWN_GROUPS.toSet()
 
     data class ParsedEntry(
         val name: String,
@@ -157,7 +160,7 @@ object CredentialImporter {
                 // 类型注释：如 "# type: api-key"（导出时写入，用于往返保留类型；不认识的值忽略）
                 line.startsWith("#") && line.removePrefix("#").trim().startsWith("type:") -> {
                     val t = line.substringAfter(':').trim()
-                    if (CredentialType.isValid(t)) pendingType = t
+                    if (CredentialType.isValid(t)) pendingType = CredentialType.normalize(t)
                 }
 
                 // 元数据注释：如 "# meta: {\"endpoint\":\"https://x\"}"（导出时写入，用于往返保留；

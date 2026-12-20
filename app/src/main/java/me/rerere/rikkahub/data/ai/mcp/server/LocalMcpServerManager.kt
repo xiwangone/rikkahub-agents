@@ -169,16 +169,29 @@ class LocalMcpServerManager(
                 "127.0.0.1"
             }
         val tokenRef = profile.authTokenRef.trim()
+        // 空引用 = 未设令牌（本机监听可无鉴权，对外监听在 start() 被拒）；
+        // 非空引用（裸名或 $$名，大小写不敏感）解析失败时 provider 返回 null，
+        // 服务端回 503 拒绝请求——与「未设令牌」严格区分，绝不放行。
         val tokenProvider: (suspend () -> String?)? =
             if (tokenRef.isEmpty()) {
                 null
             } else {
+                var loggedUnresolved = false
                 {
-                    runCatching {
+                    val value = runCatching {
                         val r = CredentialResolver(vaultRepository)
-                            .resolve(tokenRef, CredentialPurpose.MCP_AUTH, caller = "mcp")
+                            .resolveRef(tokenRef, CredentialPurpose.MCP_AUTH, caller = "mcp")
                         (r as? CredentialResolution.Granted)?.value
                     }.getOrNull()
+                    if (value.isNullOrBlank() && !loggedUnresolved) {
+                        loggedUnresolved = true
+                        AppLog.w(
+                            TAG,
+                            "Local MCP auth token reference unresolved: $tokenRef; " +
+                                "requests are rejected until the reference is fixed",
+                        )
+                    }
+                    value
                 }
             }
         start(

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.sync
 
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.data.vault.decryptStoredValue
 
 /**
  * 迁移包的数据来源：把「本机 Keystore 加密」的凭证与 provider 配置，转成迁移包里的**明文档**
@@ -38,7 +39,7 @@ internal suspend fun collectMigrationCredentials(
     var undecryptable = 0
     val credentials =
         vaultRepository.getAll().mapNotNull { entity ->
-            val plaintext = vaultRepository.decryptValue(entity)
+            val plaintext = vaultRepository.decryptStoredValue(entity)
             if (plaintext == null) {
                 undecryptable += 1
                 null

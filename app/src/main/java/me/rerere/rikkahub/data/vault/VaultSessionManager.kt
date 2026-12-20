@@ -52,6 +52,12 @@ private data class VaultSessionRecord(
     val allowedNames: List<String> = emptyList(),
 )
 
+/** 会话是否具备某作用域（all 为通配；存储与查询都按小写比对）。 */
+private fun VaultSessionRecord.hasScope(requiredScope: String): Boolean {
+    val wanted = requiredScope.trim().lowercase()
+    return scopes.any { it.trim().lowercase() == wanted || it.trim().lowercase() == "all" }
+}
+
 /**
  * Vault 解锁会话管理器（多会话版）。
  *
@@ -111,13 +117,16 @@ class VaultSessionManager(private val context: Context) {
         ttlMs: Long = TTL_MS,
         /** 非空时该会话只能访问这些凭证（空 = 不限制）。 */
         allowedNames: List<String> = emptyList(),
+        /** 会话作用域；默认可解密。显式传空集合 = 不授予任何作用域（不回退默认）。 */
+        scopes: List<String> = DEFAULT_SCOPES,
     ): String {
         val master = ensureMasterSecret()
         val id = randomId()
         val now = System.currentTimeMillis()
         val record = VaultSessionRecord(
             id = id, label = label, ttlMs = ttlMs, createdAt = now, lastUsedAt = now,
-            allowedNames = allowedNames,
+            scopes = scopes.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct(),
+            allowedNames = allowedNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
         )
         updateSessions(recoverFromCorruption = true) { current ->
             (current + record).let { all ->
@@ -151,7 +160,7 @@ class VaultSessionManager(private val context: Context) {
         val sessions = readSessions()
         val rec = sessions.find { it.id == id } ?: return false
         // 作用域校验
-        if (requiredScope != null && rec.scopes.none { it == requiredScope || it == "all" }) return false
+        if (requiredScope != null && !rec.hasScope(requiredScope)) return false
         // 名字级收敛（会话设了集合才生效；空集合 = 不限制，保持既有行为）
         if (requiredName != null && rec.allowedNames.isNotEmpty() && requiredName !in rec.allowedNames) {
             return false
@@ -166,27 +175,56 @@ class VaultSessionManager(private val context: Context) {
     }
 
     /**
-     * 是否有任意未过期授权会话（工具桥授权门禁用；ttlMs=MAX 视为永久有效）。
+     * 是否有未过期且具备 [requiredScope] 的授权会话（ttlMs=MAX 视为永久有效）。
      *
      * @param requiredName 指定后只统计允许访问该凭证的会话：会话的 [VaultSessionRecord.allowedNames]
-     *   非空且不含该名字时不计入；空集合 = 不限制（保持既有行为）。「一直有效」
-     *   （ttlMs=Long.MAX_VALUE）的会话同样受名字过滤——过期与名字是两个独立维度，
-     *   永不过期不等于可访问全部凭证。
+     *   非空且不含该名字时不计入；空集合 = 不限制。「一直有效」
+     *   （ttlMs=Long.MAX_VALUE）的会话同样受名字与作用域过滤——过期、名字、作用域是
+     *   独立维度，永不过期不等于可访问全部凭证。
+     *
+     * 不传 [requiredName] 只表示「存在某种解密授权」，是进入逐条按名过滤前的初步门，
+     * **不能**单独放行整库级操作（整库导入、生成新条目等）：那类操作必须用
+     * [hasUnrestrictedAuthorization]，否则限名会话能借初步门做整库的事。
+     * 作用域不含 decrypt/all 的会话（如只签发了 session 作用域）对任何名字都不计入。
      */
     suspend fun hasActiveAuthorization(
         requiredName: String? = null,
         now: Long = System.currentTimeMillis(),
+        requiredScope: String = SCOPE_DECRYPT,
     ): Boolean =
         readSessions().any { rec ->
-            val unexpired = if (rec.ttlMs == Long.MAX_VALUE) true else now < rec.createdAt + rec.ttlMs
-            unexpired && (requiredName == null || rec.allowedNames.isEmpty() || requiredName in rec.allowedNames)
+            rec.isValidAt(now) && rec.hasScope(requiredScope) &&
+                (requiredName == null || rec.allowedNames.isEmpty() || requiredName in rec.allowedNames)
         }
 
-    /** 会话列表（UI 展示，最新在前）。 */
+    /**
+     * 是否有未过期、具备 [requiredScope] 且**不限名字**的会话。
+     * 整库级操作（导入覆盖任意条目、生成新条目）只能由这类会话放行；
+     * 限名会话只能走逐条按名校验的路径。
+     */
+    suspend fun hasUnrestrictedAuthorization(
+        now: Long = System.currentTimeMillis(),
+        requiredScope: String = SCOPE_DECRYPT,
+    ): Boolean =
+        readSessions().any { rec ->
+            rec.isValidAt(now) && rec.hasScope(requiredScope) && rec.allowedNames.isEmpty()
+        }
+
+    /** 会话列表（UI 展示，最新在前；含作用域与限名，界面据此展示限制）。 */
     suspend fun listSessions(): List<VaultSessionInfo> =
         readSessions()
             .sortedByDescending { it.createdAt }
-            .map { VaultSessionInfo(it.id, it.label, it.ttlMs, it.createdAt, it.lastUsedAt) }
+            .map {
+                VaultSessionInfo(
+                    id = it.id,
+                    label = it.label,
+                    ttlMs = it.ttlMs,
+                    createdAt = it.createdAt,
+                    lastUsedAt = it.lastUsedAt,
+                    scopes = it.scopes,
+                    allowedNames = it.allowedNames,
+                )
+            }
 
     /** 撤销单个会话。 */
     suspend fun revokeSession(tokenId: String) {

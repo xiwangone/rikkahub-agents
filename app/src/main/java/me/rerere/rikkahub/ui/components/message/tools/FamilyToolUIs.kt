@@ -111,6 +111,9 @@ internal val VaultCredentialUpdateToolUI =
 internal val VaultExportEnvToolUI =
     TitledToolUI("vault_export_env", R.string.tool_ui_vault_export, HugeIcons.Bash)
 
+internal val VaultExportFileToolUI =
+    TitledToolUI("vault_export_file", R.string.tool_ui_vault_export, HugeIcons.Bash)
+
 internal val VaultExportLoadCredsToolUI =
     TitledToolUI("vault_export_loadcreds", R.string.tool_ui_vault_export_loadcreds, HugeIcons.Bash)
 
@@ -213,7 +216,7 @@ internal data class VaultExportApprovalDetails(
 )
 
 internal fun isVaultPlaintextExportTool(toolName: String): Boolean =
-    toolName == "vault_export_env" || toolName == "vault_export_loadcreds"
+    toolName == "vault_export_env" || toolName == "vault_export_loadcreds" || toolName == "vault_export_file"
 
 /** Reads only target metadata; credential arguments and values never enter the approval summary. */
 internal fun vaultExportApprovalDetails(

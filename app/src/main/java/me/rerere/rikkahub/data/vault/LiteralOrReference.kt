@@ -8,6 +8,33 @@ fun isVaultReference(raw: String?): Boolean =
     raw?.trim()?.startsWith(VAULT_REF_PREFIX) == true
 
 /**
+ * 引用规范化（单一口径）：trim → 剥可选的 `$$` 前缀 → 凭证名段大写。
+ *
+ * 凭证名入库时强制大写蛇形，引用侧大小写不敏感：`$$my_key`、`MY_KEY`、` $$My_Key `
+ * 都规范到同一键。字段段（第一个 `.` 之后）是明文元数据键名、本身大小写敏感，
+ * 原样保留。裸名与 `$$名` 都认，供「只存引用名」的字段兼容存量写法；
+ * 「字面量或引用」字段仍以 `$$` 前缀区分字面量，不走裸名分支。
+ *
+ * @return 规范键（`名字` 或 `名字.字段`）；空值、纯空格、`$$` 后无名、字段为空时 null。
+ */
+fun normalizeVaultRefKey(raw: String?): String? {
+    var text = raw?.trim().orEmpty()
+    if (text.startsWith(VAULT_REF_PREFIX)) text = text.removePrefix(VAULT_REF_PREFIX).trim()
+    if (text.isEmpty()) return null
+    val dot = text.indexOf('.')
+    val name = (if (dot < 0) text else text.substring(0, dot)).trim().uppercase()
+    if (name.isEmpty()) return null
+    if (dot < 0) return name
+    val field = text.substring(dot + 1).trim()
+    if (field.isEmpty()) return null
+    return "$name.$field"
+}
+
+/** 引用里的凭证名（规范化后）；无有效引用名时 null。 */
+fun vaultRefNameOf(raw: String?): String? =
+    normalizeVaultRefKey(raw)?.substringBefore('.')
+
+/**
  * 引用串的结构：凭证名 + 可选字段。
  *
  * [field] = null → 取**主值**（密文解密，老行为）；非 null → 取该条目的**明文元数据字段**。
@@ -25,12 +52,14 @@ data class VaultRef(val name: String, val field: String?)
  * （`CredentialResolver.resolveRef`），因为只有那里知道库里有什么。
  */
 fun parseVaultRef(rawRef: String): VaultRef {
-    val text = rawRef.trim()
+    // 与 normalizeVaultRefKey 同一口径：剥可选 $$、名段大写、字段段原样。
+    var text = rawRef.trim()
+    if (text.startsWith(VAULT_REF_PREFIX)) text = text.removePrefix(VAULT_REF_PREFIX).trim()
     val dot = text.indexOf('.')
     return if (dot < 0) {
-        VaultRef(text, null)
+        VaultRef(text.uppercase(), null)
     } else {
-        VaultRef(text.substring(0, dot).trim(), text.substring(dot + 1).trim())
+        VaultRef(text.substring(0, dot).trim().uppercase(), text.substring(dot + 1).trim())
     }
 }
 

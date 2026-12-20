@@ -331,13 +331,12 @@ class BackendInteractionNotifier(
 
     private fun api(setting: ProviderSetting.Backend) =
         BackendApi(
-            // baseUrl 可能是 $$名字.endpoint 引用：进 client 前先解析（未命中原样返回）
-            baseUrl = VaultProviderKeyRefs.resolveValue(setting.baseUrl),
+            // baseUrl / password / token 均可为 $$引用：统一严格解析，
+            // 未命中抛配置错误，绝不把引用字面量当真值发出。
+            baseUrl = VaultProviderKeyRefs.resolveOrThrow(setting.baseUrl, "Backend baseUrl"),
             username = setting.username,
-            // 与 token 一致：支持 `$$凭证名` 引用（未命中保持原样，便于暴露配置错误）
-            password = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveValue(setting.password),
-            // 支持 `$$凭证名` 引用（未命中保持原样，便于暴露配置错误）
-            token = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveValue(setting.token),
+            password = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(setting.password, "Backend password"),
+            token = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(setting.token, "Backend token"),
             client = client,
         )
 

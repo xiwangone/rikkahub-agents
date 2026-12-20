@@ -28,7 +28,7 @@ class VaultProviderKeyRefsClearTest {
         assertFalse(VaultProviderKeyRefs.canResolve("GITHUB_TOKEN"))
         assertFalse(VaultProviderKeyRefs.canResolve("GITHUB_TOKEN.api_key"))
         assertFalse(VaultProviderKeyRefs.canResolve("OTHER"))
-        assertEquals("\$\$GITHUB_TOKEN", VaultProviderKeyRefs.resolveValue("\$\$GITHUB_TOKEN"))
+        assertEquals("", VaultProviderKeyRefs.resolveValue("\$\$GITHUB_TOKEN"))
         assertNull(VaultProviderKeyRefs.resolveOrNull("\$\$GITHUB_TOKEN"))
     }
 

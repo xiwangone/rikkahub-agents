@@ -45,16 +45,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
-private val CardGroupCorner = 16.dp
-private val CardGroupItemSpacing = 2.dp
-private val CardGroupInnerCorner = 4.dp
+private val CardGroupCorner = UiSpacing.cornerLarge
+private val CardGroupItemSpacing = UiSpacing.item
+private val CardGroupInnerCorner = UiSpacing.cornerInner
 private val CardGroupTitleHorizontalInset = 4.dp
-private val CardGroupTitleVerticalInset = 6.dp
-private val CardGroupPreviewHorizontalInset = 16.dp
-private val DefaultCardGroupIconContainerSize = 32.dp
-private val DefaultCardGroupIconGlyphSize = 16.dp
+private val CardGroupTitleVerticalInset = 8.dp
+private val CardGroupPreviewHorizontalInset = UiSpacing.pageHorizontal
+private val DefaultCardGroupIconContainerSize = UiSpacing.iconContainer
+private val DefaultCardGroupIconGlyphSize = UiSpacing.iconGlyph
 
 @PublishedApi
 internal data class CardGroupItem(
@@ -190,12 +193,13 @@ fun CardGroupIcon(
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     containerSize: Dp = DefaultCardGroupIconContainerSize,
     iconSize: Dp = DefaultCardGroupIconGlyphSize,
+    containerShape: androidx.compose.ui.graphics.Shape = CircleShape,
 ) {
     Box(
         modifier =
             modifier
                 .size(containerSize)
-                .background(containerColor, CircleShape),
+                .background(containerColor, containerShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -221,7 +225,7 @@ fun CardGroupValue(
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
         )
@@ -242,18 +246,18 @@ private fun CardGroupFormItem(
         color = CustomColors.listItemColors.containerColor,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = UiSpacing.cardHorizontal, vertical = UiSpacing.cardVertical),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
         ) {
             if (item.headlineContent != null || item.leadingContent != null || item.trailingContent != null) {
                 Row(
                     verticalAlignment = if (item.supportingContent != null) Alignment.Top else Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                 ) {
                     item.leadingContent?.invoke()
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                     ) {
                         item.headlineContent?.let { headline ->
                             ProvideTextStyle(MaterialTheme.typography.bodyLarge, headline)
@@ -329,7 +333,18 @@ private fun CardGroupListItem(
         overlineContent = item.overlineContent,
         supportingContent = item.supportingContent,
         leadingContent = item.leadingContent,
-        trailingContent = item.trailingContent,
+        trailingContent = item.trailingContent ?: if (onClick != null) {
+            {
+                Icon(
+                    imageVector = HugeIcons.ArrowRight01,
+                    contentDescription = null,
+                    modifier = Modifier.size(UiSpacing.iconGlyph),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            null
+        },
         colors = item.colors ?: CustomColors.listItemColors,
     )
 }

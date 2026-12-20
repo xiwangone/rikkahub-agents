@@ -76,6 +76,41 @@ sealed interface VaultImportOutcome {
 
     /** 是 .vault 加密包但未提供口令。 */
     data object PasswordRequired : VaultImportOutcome
+
+    /** .vault 口令错误或包损坏（两者不可区分），调用方给明确提示。 */
+    data object WrongPasswordOrCorrupt : VaultImportOutcome
+}
+
+/**
+ * 统一改名（[CredentialVaultRepository.renameEntry]）的结果。
+ *
+ * 失败分支一律**不动源条目**：目标占用、解密失败、引用同步未完成时源条目都保留，
+ * 调用方据此给用户/模型可见的下一步，而不是静默丢数据。
+ */
+sealed interface VaultRenameOutcome {
+    /** 改名完成：新条目已建、引用已同步、源条目已删。[syncedRefs] 为同步的引用处数。 */
+    data class Renamed(val syncedRefs: Int) : VaultRenameOutcome
+
+    /** 新旧同名：无事发生，条目原样保留。 */
+    data object SameName : VaultRenameOutcome
+
+    /** 源条目不存在。 */
+    data object SourceMissing : VaultRenameOutcome
+
+    /** 新名不合规（大写蛇形）。 */
+    data object InvalidName : VaultRenameOutcome
+
+    /**
+     * 目标名已被另一条凭证占用且不能续做。[typeConflict] 为真表示两边类型不同
+     * （对齐类型可解），否则是值不同/不可比（只能换名字）。
+     */
+    data class TargetExists(val typeConflict: Boolean) : VaultRenameOutcome
+
+    /** 源条目解密失败：中止改名，源条目保留（不以空值建新名再删旧名）。 */
+    data object DecryptFailed : VaultRenameOutcome
+
+    /** 新条目已建但引用同步失败：新旧两条都保留，避免已改的引用悬空。 */
+    data class PartialSync(val message: String?) : VaultRenameOutcome
 }
 
 /** 清空审计的回执占位名（不是真实凭证）。 */
@@ -127,13 +162,22 @@ class CredentialVaultRepository(
     /** 审计写入串行化：聚合需「查目标 → 计次/插入」原子，单进程内用互斥锁就够（不动 Room 事务）。 */
     private val auditWriteMutex = Mutex()
 
+    /**
+     * 新建/改名的串行化：`name` 列没有唯一索引，DAO 的 ABORT 冲突策略只认自增主键，
+     * 「查同名 → 写入」不串行化时并发两路能各插一行同名记录，之后按名取条目取到哪行
+     * 全凭运气。本仓库是单例，进程内互斥即可把查与写做成原子段。
+     */
+    private val createMutex = Mutex()
+
     suspend fun getAll(): List<VaultCredentialEntity> = dao.getAll()
 
     /** 找出库内与给定值**完全相同**的条目名（比对指纹，不比明文）；已清洗后的值传入。 */
     suspend fun findSameValueNames(value: String): List<String> {
         // 指纹算不出时无法判重：返回空而不是把所有条目都当成同值（null == null 的陷阱）。
         val target = fingerprint(CredentialValueSanitizer.sanitize(value)) ?: return emptyList()
+        // 回收站条目不算可复用的同值条目：复用它等于把引用指向一个已被删除的条目。
         return dao.getAll().mapNotNull { e ->
+            if (isVaultEntryTrashed(e.metaJson)) return@mapNotNull null
             val v = decryptValue(e) ?: return@mapNotNull null
             if (fingerprint(v) == target) e.name else null
         }
@@ -181,7 +225,8 @@ class CredentialVaultRepository(
         val target = SshKeyGenerator.fingerprint(value)
         if (target != null) {
             val host = dao.getAll().firstOrNull { e ->
-                e.publicKey.isNotBlank() && SshKeyGenerator.fingerprint(e.publicKey) == target
+                !isVaultEntryTrashed(e.metaJson) &&
+                    e.publicKey.isNotBlank() && SshKeyGenerator.fingerprint(e.publicKey) == target
             }
             if (host != null) {
                 dao.update(host.copy(publicKey = value, updatedAt = now))
@@ -192,7 +237,7 @@ class CredentialVaultRepository(
 
         // ② 名称启发式
         for (candidate in SshKeyFormat.privateKeyNameCandidates(preferredName)) {
-            val host = dao.getByName(candidate) ?: continue
+            val host = dao.getByName(candidate)?.takeIf { !isVaultEntryTrashed(it.metaJson) } ?: continue
             dao.update(host.copy(publicKey = value, updatedAt = now))
             logAccess(host.name, "manual", "public_key_merged")
             return PublicKeyMergeResult(host.name, byFingerprint = false)
@@ -334,23 +379,55 @@ class CredentialVaultRepository(
 
     suspend fun getByName(name: String): VaultCredentialEntity? = dao.getByName(name)
 
-    /** 解密单条明文（展示/使用用；调用方负责用完即弃） */
-    fun decryptValue(entry: VaultCredentialEntity): String? =
-        ProviderCredentialCipher.decrypt(entry.valueEncrypted)
+    /**
+     * 移入 / 移出回收站：只改 meta 的 trashed_at 并同步引用缓存。
+     *
+     * 不能走 [save]：save 的 metaJson 传空表示「保留原 meta」，而恢复一个
+     * meta 只有 trashed_at 的条目时，去掉该键后编码结果恰好是空串——会被
+     * 当成「不改」回退到带 trashed_at 的旧 meta，恢复静默无效。本函数直接
+     * 写 DAO，空 meta 就是空 meta。
+     *
+     * @return 是否真的发生了状态迁移；条目不存在或已在目标状态返回 false，
+     *   调用方据此如实回报，不把「没动」说成「已恢复」。
+     */
+    suspend fun setTrashed(name: String, trashed: Boolean): Boolean {
+        val entry = dao.getByName(name) ?: return false
+        val meta = CredentialMeta.decode(entry.metaJson).toMutableMap()
+        if (trashed == meta.containsKey("trashed_at")) return false
+        if (trashed) {
+            meta["trashed_at"] = System.currentTimeMillis().toString()
+        } else {
+            meta.remove("trashed_at")
+        }
+        dao.update(
+            entry.copy(
+                metaJson = CredentialMeta.encode(meta),
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        // 引用缓存同步：移入回收站后 $$ 引用必须立即解析不到，恢复后立即能解析。
+        // 同步失败时丢弃该条目缓存（fail-closed），与 save 同口径。
+        try {
+            VaultProviderKeyRefs.updateOne(this, name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SQLiteException) {
+            AppLog.e("VaultCache", "Key-ref cache sync failed after trash change; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+        } catch (e: IllegalStateException) {
+            AppLog.e("VaultCache", "Key-ref cache sync failed after trash change; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+        }
+        return true
+    }
 
     /**
-     * 公钥入库前规范化（所有写入点统一走这里）。
-     *
-     * 为什么要写时规范化：公钥行的 base64 段一旦多了一个 `=`（剪贴板/换行/手工编辑都会
-     * 引入），严格解码直接失败，之后**所有**依赖它的环节一起失效 —— 指纹显示"(解析失败)"、
-     * 公钥并入按指纹匹配不上、部署到 authorized_keys 也报 "is not a public key file"，
-     * 而用户只看到"指纹解析失败"，完全想不到是存储里那一行本身是坏的。
-     * 只在"结构与 OpenSSH 一致、仅填充多余"时重写；解析不了的原样保留（不静默丢用户数据，
-     * 由使用侧通过 [SshKeyGenerator.publicKeyLineIssue] 报出具体原因）。
+     * Decrypt the main value (display/use; caller discards after use).
+     * Extra multi-value fields are not part of the main value; a corrupt
+     * envelope yields null instead of leaking envelope text as a secret.
      */
-    private fun normalizePublicKey(publicKey: String): String =
-        if (publicKey.isBlank()) publicKey
-        else (SshKeyGenerator.canonicalizePublicKeyLine(publicKey) ?: publicKey)
+    fun decryptValue(entry: VaultCredentialEntity): String? =
+        decryptStoredValue(entry)?.let { VaultMultiValue.mainOf(it) }
 
     /** 保存（新增/更新）：加密后落库。value 传空且已有同名条目时保留原值（编辑留空=不改）。 */
     suspend fun save(
@@ -382,7 +459,7 @@ class CredentialVaultRepository(
                     grp = group,
                     publicKey = pub,
                     type = resolveType(type, existing.type, name, "", pub),
-                    metaJson = metaJson.ifEmpty { existing.metaJson },
+                    metaJson = CredentialMeta.sanitize(metaJson).ifEmpty { existing.metaJson },
                     updatedAt = now,
                 )
             )
@@ -416,7 +493,11 @@ class CredentialVaultRepository(
         }
     }
 
-    /** Insert-only write for a rename target: an unexpected name collision must not overwrite data. */
+    /**
+     * 只新建、不覆盖：同名已存在直接抛 [IllegalStateException]，绝不静默覆盖已有条目
+     * （生成密钥 / 建占位 / 界面生成都走这里）。查与写在 [createMutex] 内串行，
+     * 并发同名新建只有一个能成，另一个明确失败。
+     */
     suspend fun insertNew(
         name: String,
         value: String,
@@ -426,7 +507,32 @@ class CredentialVaultRepository(
         type: String = "",
         metaJson: String = "",
         createdAt: Long? = null,
-    ) {
+    ) = createMutex.withLock {
+        // 同名预查读失败时无法确认条目不存在：拒绝新建（不拿读失败当不存在去覆盖），
+        // 同时丢弃该名字的引用缓存——缓存值此刻无法与 DB 核对，留着可能解析出旧值；
+        // 下次刷新成功时再补回。异常照常上抛，调用方明确知道本次没建成。
+        val existing = try {
+            dao.getByName(name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SQLiteException) {
+            AppLog.e("VaultCache", "Existence check failed before insert; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+            throw e
+        } catch (e: IllegalStateException) {
+            AppLog.e("VaultCache", "Existence check failed before insert; dropped cached entry for $name", e)
+            VaultProviderKeyRefs.removeOne(name)
+            throw e
+        }
+        check(existing == null) {
+            // 回收站同名仍占着名字：说清先恢复或永久删除，不只报「已存在」
+            // 让调用方以为列表里能找到它。
+            if (existing != null && isVaultEntryTrashed(existing.metaJson)) {
+                "Credential already exists in trash: $name (restore it or permanently delete it first)"
+            } else {
+                "Credential already exists: $name"
+            }
+        }
         require(validateCredentialName(name)) {
             "Credential name is invalid: $name (must be UPPER_SNAKE_CASE like GITHUB_TOKEN; no lowercase, hyphens, or spaces)"
         }
@@ -438,8 +544,12 @@ class CredentialVaultRepository(
         val now = System.currentTimeMillis()
         val cleanPub = normalizePublicKey(publicKey)
         val valueFp = if (cleanValue.isBlank()) null else fingerprint(cleanValue)
+        // 新建条目不带回收站标记：旧备份 / 旧 meta 里的 trashed_at 带进来会让新条目出生即消失。
+        val resolvedType = resolveType(type, "", name, cleanValue, cleanPub)
         val finalMeta = CredentialMeta.encode(
-            CredentialMeta.decode(metaJson) + listOfNotNull(valueFp?.let { "value_fp" to it }),
+            CredentialMeta.decode(metaJson) - "trashed_at" +
+                typedSummaryMeta(resolvedType, cleanValue, cleanPub) +
+                listOfNotNull(valueFp?.let { "value_fp" to it }),
         )
         dao.insertIfAbsent(
             VaultCredentialEntity(
@@ -448,8 +558,8 @@ class CredentialVaultRepository(
                 grp = group.ifBlank { "Other" },
                 publicKey = cleanPub,
                 valueEncrypted = ProviderCredentialCipher.encrypt(cleanValue),
-                valueLength = cleanValue.length,
-                type = resolveType(type, "", name, cleanValue, cleanPub),
+                valueLength = (VaultMultiValue.mainOf(cleanValue) ?: cleanValue).length,
+                type = resolvedType,
                 metaJson = finalMeta,
                 createdAt = createdAt ?: now,
                 updatedAt = now,
@@ -472,6 +582,42 @@ class CredentialVaultRepository(
             AppLog.e("VaultCache", "Key-ref cache sync failed after insert; dropped cached entry for $name", e)
             VaultProviderKeyRefs.removeOne(name)
         }
+    }
+
+    /**
+     * 统一改名：全字段保留 + 查冲突 + 解密失败中止，界面与各工具共用这一条路径。
+     *
+     * 顺序：校验新名 → 查源/目标（目标被占时只有同值副本可续做）→ 解密校验 →
+     * 建新条目（未显式覆盖的字段全部沿用源条目，含 metaJson 与创建时间）→
+     * [syncRefs] 同步配置引用 → 删源条目。任一步失败源条目都保留；
+     * 引用同步失败时新旧两条都留（部分引用可能已指向新名，删新条目会让它们悬空）。
+     *
+     * 覆盖参数为 null 表示沿用源条目；[valueOverride] 为空串同样表示沿用原值
+     * （编辑器留空 = 不改值，改名时不能把原值丢成空占位）；[metaJson] 传空串表示
+     * 显式清空元数据，传非法 JSON 则视为没传（不拿脏数据洗掉已有 meta）。
+     */
+    suspend fun renameEntry(
+        oldName: String,
+        newName: String,
+        valueOverride: String? = null,
+        description: String? = null,
+        group: String? = null,
+        publicKey: String? = null,
+        type: String? = null,
+        metaJson: String? = null,
+        syncRefs: suspend () -> Int = { 0 },
+    ): VaultRenameOutcome = createMutex.withLock {
+        VaultRenamer(dao, this).rename(
+            oldName = oldName,
+            newName = newName,
+            valueOverride = valueOverride,
+            description = description,
+            group = group,
+            publicKey = publicKey,
+            type = type,
+            metaJson = metaJson,
+            syncRefs = syncRefs,
+        )
     }
 
     /** 批量导入（解析结果 → 逐条 upsert，返回导入条数）。 */
@@ -509,7 +655,14 @@ class CredentialVaultRepository(
                         // 不改密钥，不该把类型一起丢掉（旧写法直接沿用 existing.type，
                         // 于是重导一次带 type 标注的文件仍补不上空类型）
                         type = e.type.ifBlank { existing.type },
-                        metaJson = e.metaJson.ifEmpty { existing.metaJson },
+                        // 导入 meta 先归一化：非法 JSON / 白名单外键不覆盖已有 meta；
+                        // 值未变，指纹沿用本机的（导入文件里的 value_fp 是别台设备的，带进来会误判重复）
+                        // 显式导入同名条目视为恢复使用：去掉回收站标记，不让导入结果静默消失。
+                        metaJson = CredentialMeta.encode(
+                            CredentialMeta.decode(
+                                importedMetaKeepingFingerprint(e.metaJson, existing.metaJson),
+                            ) - "trashed_at",
+                        ),
                         updatedAt = System.currentTimeMillis(),
                     )
                 )
@@ -566,7 +719,12 @@ class CredentialVaultRepository(
     ): VaultImportOutcome {
         val format = CredentialImporter.detectFormat(fileName, content) ?: return VaultImportOutcome.Unrecognized
         if (format == CredentialImporter.Format.VAULT && password.isBlank()) return VaultImportOutcome.PasswordRequired
-        val parsed = CredentialImporter.parseAsEntries(content, format, password)
+        val parsed = try {
+            CredentialImporter.parseAsEntries(content, format, password)
+        } catch (e: VaultDecryptException) {
+            AppLog.w("CredentialVaultRepository", "vault import decrypt failed", e)
+            return VaultImportOutcome.WrongPasswordOrCorrupt
+        }
         return VaultImportOutcome.Success(importEntries(parsed))
     }
 
@@ -583,12 +741,15 @@ class CredentialVaultRepository(
     ) {
         val now = System.currentTimeMillis()
         // 落库前统一清洗（剔除不可见控制符）；长度字段以清洗后的值为准，避免展示与实际不一致
-        val cleanValue = CredentialValueSanitizer.sanitize(value)
+        val rawCleanValue = CredentialValueSanitizer.sanitize(value)
         val cleanPub = normalizePublicKey(publicKey)
-        val encrypted = ProviderCredentialCipher.encrypt(cleanValue)
-        // 值指纹（不见值比对用）：随元数据落明文列，供 UI 与 AI 侧精确判重；空值/占位条目不写（否则占位之间会互相“重复”）
-        val valueFp = if (cleanValue.isBlank()) null else fingerprint(cleanValue)
         val existing = dao.getByName(name)
+        // A plain main-value update keeps extra fields; an explicit envelope
+        // (editor/import) is authoritative, including an emptied field list.
+        val cleanValue = existing?.let { decryptStoredValue(it) }
+            ?.let { VaultMultiValue.mergeMainUpdate(it, rawCleanValue) } ?: rawCleanValue
+        val encrypted = ProviderCredentialCipher.encrypt(cleanValue)
+        val valueFp = if (cleanValue.isBlank()) null else fingerprint(cleanValue)
         if (existing != null) {
             // keepPub 是唯一「留空即保留」开关：导入路径自己算（公钥留空 = 防重导清空），
             // UI 保存路径传 false —— 此时空串就是用户点了清空公钥，不能再回退旧值。
@@ -599,11 +760,19 @@ class CredentialVaultRepository(
                     grp = group.ifEmpty { existing.grp },
                     publicKey = finalPub,
                     valueEncrypted = encrypted,
-                    valueLength = cleanValue.length,
+                    valueLength = (VaultMultiValue.mainOf(cleanValue) ?: cleanValue).length,
                     type = resolveType(type, existing.type, name, cleanValue, finalPub),
-                    // 导入留空 = 保留原元数据（与 publicKey 同款语义，防重导清空）；指纹每次刷新
+                    // 导入留空 = 保留原元数据（与 publicKey 同款语义，防重导清空）；指纹每次刷新。
+                    // 写入新值即恢复使用：同名条目在回收站时去掉 trashed_at，否则新值写进去
+                    // 仍被回收站标记藏住，表现为「新建后直接消失」。
                     metaJson = CredentialMeta.encode(
-                        CredentialMeta.decode(metaJson.ifEmpty { existing.metaJson }) +
+                        CredentialMeta.decode(CredentialMeta.sanitize(metaJson).ifEmpty { existing.metaJson }) -
+                            "trashed_at" - "field_names" - "field_expiries" - "field_biometric" +
+                            typedSummaryMeta(
+                                resolveType(type, existing.type, name, cleanValue, finalPub),
+                                cleanValue,
+                                finalPub,
+                            ) +
                             listOfNotNull(valueFp?.let { "value_fp" to it }),
                     ),
                     updatedAt = now,
@@ -617,10 +786,17 @@ class CredentialVaultRepository(
                     grp = group.ifEmpty { "Other" },
                     publicKey = cleanPub,
                     valueEncrypted = encrypted,
-                    valueLength = cleanValue.length,
+                    valueLength = (VaultMultiValue.mainOf(cleanValue) ?: cleanValue).length,
                     type = resolveType(type, "", name, cleanValue, cleanPub),
                     metaJson = CredentialMeta.encode(
-                        CredentialMeta.decode(metaJson) + listOfNotNull(valueFp?.let { "value_fp" to it }),
+                        CredentialMeta.decode(metaJson) - "trashed_at" -
+                            "field_names" - "field_expiries" - "field_biometric" +
+                            typedSummaryMeta(
+                                resolveType(type, "", name, cleanValue, cleanPub),
+                                cleanValue,
+                                cleanPub,
+                            ) +
+                            listOfNotNull(valueFp?.let { "value_fp" to it }),
                     ),
                     createdAt = now,
                     updatedAt = now,
@@ -628,18 +804,6 @@ class CredentialVaultRepository(
             )
         }
     }
-
-    /**
-     * 类型解析：显式传入优先 → 否则沿用库内已有值 → 再否则按名称与结构推断。
-     * 历史数据 type 为空，首次保存/导入时自动补全，无需用户手工分类。
-     */
-    private fun resolveType(
-        requested: String,
-        existing: String,
-        name: String,
-        value: String,
-        publicKey: String,
-    ): String = requested.ifBlank { existing.ifBlank { CredentialType.infer(name, value, publicKey) } }
 
     /**
      * 回填缺失的类型（历史数据一次性补全，**幂等**）。
@@ -667,11 +831,21 @@ class CredentialVaultRepository(
         VaultProviderKeyRefs.removeOne(entry.name)
     }
 
-    suspend fun clearAll() {
+    /**
+     * 清空全部凭证，返回删除条数。
+     *
+     * 库删掉还不够：解析缓存是全量 name→明文、掩码缓存是全量明文规则，
+     * 不清掉已删凭证的 `$$引用` 会继续解析出明文、明文也会继续留在内存里。
+     * 清空本身记一条审计（占位名 + `vault_cleared`，属长留存动作），
+     * 否则「谁在什么时候把库清空了」无从查起。
+     */
+    suspend fun clearAll(): Int {
+        val removed = dao.count()
         dao.clearAll()
-        // 缓存是全量 name→明文：不清掉，已删凭证的 `$$引用` 会继续解析出明文。
-        // clear 是纯内存操作（置空 map + 发 revision），不抛异常，无需 try/catch 兜底。
         VaultProviderKeyRefs.clear()
+        SecretMasker.clearCache()
+        logAccess(AUDIT_CLEAR_RECEIPT, "manual", "vault_cleared")
+        return removed
     }
 
     suspend fun count(): Int = dao.count()
@@ -686,7 +860,8 @@ class CredentialVaultRepository(
      * 变成失败（解析器只关心解析结果）。失败记一条警告日志，不抛异常；
      * 取消（[CancellationException]）原样上抛。
      */
-    suspend fun logAccess(credentialName: String, caller: String, action: String) {
+    suspend fun logAccess(credentialName: String, caller: String, action: String, outcome: String? = null) {
+        val action = VaultFinalHelpers.encodeAction(action, outcome)
         // 守卫内联在本体里，不另拆函数：本类函数数已到 detekt TooManyFunctions
         // 阈值（25），拆成包装 + 私有原体会再 +1 顶格触发。
         runCatching {
@@ -836,3 +1011,56 @@ class CredentialVaultRepository(
         }
     }
 }
+
+/**
+ * 值留空导入时的 meta 合并：导入 meta 归一化后为空（没带 / 非法 / 全在白名单外）
+ * 就保留已有 meta；带了有效 meta 则用导入的，但 `value_fp` 换回本机已有指纹
+ * （值没变，导入文件里的指纹来自别台设备，留着会让判重失真）。
+ */
+internal fun importedMetaKeepingFingerprint(importedMetaJson: String, existingMetaJson: String): String {
+    val imported = CredentialMeta.decode(CredentialMeta.sanitize(importedMetaJson, stripValueFp = true))
+    if (imported.isEmpty()) return existingMetaJson
+    val existingFp = CredentialMeta.decode(existingMetaJson)["value_fp"]
+    return CredentialMeta.encode(imported + listOfNotNull(existingFp?.let { "value_fp" to it }))
+}
+
+/**
+ * 公钥入库前规范化（所有写入点统一走这里）。
+ *
+ * 为什么要写时规范化：公钥行的 base64 段一旦多了一个 `=`（剪贴板/换行/手工编辑都会
+ * 引入），严格解码直接失败，之后**所有**依赖它的环节一起失效 —— 指纹显示"(解析失败)"、
+ * 公钥并入按指纹匹配不上、部署到 authorized_keys 也报 "is not a public key file"，
+ * 而用户只看到"指纹解析失败"，完全想不到是存储里那一行本身是坏的。
+ * 只在"结构与 OpenSSH 一致、仅填充多余"时重写；解析不了的原样保留（不静默丢用户数据，
+ * 由使用侧通过 [SshKeyGenerator.publicKeyLineIssue] 报出具体原因）。
+ */
+internal fun normalizePublicKey(publicKey: String): String =
+    if (publicKey.isBlank()) publicKey
+    else (SshKeyGenerator.canonicalizePublicKeyLine(publicKey) ?: publicKey)
+
+/**
+ * 类型解析：显式传入优先 → 否则沿用库内已有值 → 再否则按名称与结构推断。
+ * 历史数据 type 为空，首次保存/导入时自动补全，无需用户手工分类。
+ */
+internal fun resolveType(
+    requested: String,
+    existing: String,
+    name: String,
+    value: String,
+    publicKey: String,
+): String {
+    // Alias spellings converge to the current type name on write. An unknown
+    // existing type is preserved (read paths fall back without crashing)
+    // rather than silently reclassified from the name alone.
+    val normalizedRequested = CredentialType.normalize(requested)
+    if (normalizedRequested in CredentialType.KNOWN) return normalizedRequested
+    if (requested.isNotBlank()) return normalizedRequested
+    val normalizedExisting = CredentialType.normalize(existing)
+    if (normalizedExisting in CredentialType.KNOWN) return normalizedExisting
+    if (existing.isNotBlank()) return existing
+    return CredentialType.infer(name, VaultMultiValue.mainOf(value) ?: value, publicKey)
+}
+
+/** Decrypt the full stored form, including any multi-value envelope. */
+fun CredentialVaultRepository.decryptStoredValue(entry: VaultCredentialEntity): String? =
+    ProviderCredentialCipher.decrypt(entry.valueEncrypted)

@@ -118,6 +118,11 @@ class CodexOAuthManager(
         sessions.clear()
     }
 
+    /** 回调异常分支终结登录后关服务器；仍有并行会话时不误关。 */
+    private fun stopCallbackServerIfIdle() {
+        if (sessions.isEmpty()) stopCallbackServer()
+    }
+
     @Synchronized
     private fun ensureCallbackServer(): Int {
         callbackPort?.let { return it }
@@ -137,16 +142,19 @@ class CodexOAuthManager(
                                 session == null -> {
                                     _status.value = CodexOAuthStatus.Error("OAuth state mismatch")
                                     call.respondText(callbackPage(false), ContentType.Text.Html)
+                                    stopCallbackServerIfIdle()
                                 }
 
                                 !error.isNullOrBlank() -> {
                                     _status.value = CodexOAuthStatus.Error(error, session.returnProviderId)
                                     call.respondText(callbackPage(false, session.returnProviderId), ContentType.Text.Html)
+                                    stopCallbackServerIfIdle()
                                 }
 
                                 code.isNullOrBlank() -> {
                                     _status.value = CodexOAuthStatus.Error("Missing authorization code", session.returnProviderId)
                                     call.respondText(callbackPage(false, session.returnProviderId), ContentType.Text.Html)
+                                    stopCallbackServerIfIdle()
                                 }
 
                                 else -> {

@@ -75,15 +75,9 @@ class LocalWorkspaceBackend(
     }
 
     // 在 Rootfs 内用 shell 写入: Rootfs 里的绝对路径软链只有 PRoot 内才能正确解析
-    override fun writeAbsoluteText(
-        path: String,
-        text: String,
-        overwrite: Boolean,
-        mode: String?,
-    ): WorkspaceFileEntry {
+    override fun writeAbsoluteBytes(path: String, bytes: ByteArray, overwrite: Boolean, mode: String?): WorkspaceFileEntry {
         val targetPath = resolveWritableTextPath(path)
         require(mode == null || mode.matches(OCTAL_MODE)) { "mode must be 3-4 octal digits, got: $mode" }
-        val bytes = text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= manager.maxWriteBytes) {
             "Content is too large to write: ${bytes.size} bytes (limit ${manager.maxWriteBytes} bytes). " +
                 "Split it into smaller writes, or write it via shell in chunks."

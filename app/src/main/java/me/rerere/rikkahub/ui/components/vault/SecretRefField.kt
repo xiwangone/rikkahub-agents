@@ -306,8 +306,8 @@ fun SecretRefField(
         entries = runCatching { repository.getAll() }.getOrDefault(entries)
     }
 
-    val isReference = value.startsWith(REF_PREFIX)
-    val refName = if (isReference) value.removePrefix(REF_PREFIX).trim() else ""
+    val isReference = value.trim().startsWith(REF_PREFIX)
+    val refName = if (isReference) value.trim().removePrefix(REF_PREFIX).trim() else ""
     // 只在解析层已安装时判定：启动早期 / 授权未就绪时一律不报，避免把"还没加载"误报成"引用失效"
     val refMissing = refName.isNotEmpty() &&
         VaultProviderKeyRefs.installed && !VaultProviderKeyRefs.canResolve(refName)
@@ -323,11 +323,15 @@ fun SecretRefField(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = HugeIcons.Key01,
-                    contentDescription = null,
-                    tint = if (refMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
+                if (refMissing) {
+                    Icon(
+                        imageVector = HugeIcons.Key01,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    VaultTypeMark(entries.firstOrNull { it.name == refName }?.type.orEmpty(), size = 32.dp)
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     label?.let { text ->
                         Text(
@@ -396,11 +400,15 @@ fun SecretRefField(
         visualTransformation = if (visible || isReference) VisualTransformation.None else PasswordVisualTransformation(),
         leadingIcon = if (isReference) {
             {
-                Icon(
-                    imageVector = HugeIcons.Key01,
-                    contentDescription = null,
-                    tint = if (refMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
+                if (refMissing) {
+                    Icon(
+                        imageVector = HugeIcons.Key01,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    VaultTypeMark(entries.firstOrNull { it.name == refName }?.type.orEmpty(), size = 28.dp)
+                }
             }
         } else {
             null

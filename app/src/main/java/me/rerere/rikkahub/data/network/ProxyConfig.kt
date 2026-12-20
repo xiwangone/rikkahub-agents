@@ -1,7 +1,9 @@
 package me.rerere.rikkahub.data.network
 
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
+import me.rerere.rikkahub.data.vault.isVaultReference
 import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.Proxy
@@ -12,10 +14,23 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
 
+private val defaultProxyPasswordResolve: (String) -> String? =
+    { VaultProviderKeyRefs.resolveOrNull(it) }
+
+/**
+ * 全局代理密码解析：字面量原样，`$$引用` 取真值，未命中返回 null 且记警告
+ * （只记引用名）——调用方据此不发代理鉴权，绝不把字面量当密码发出。
+ */
 internal fun resolveProxyPasswordForAuth(
     raw: String,
-    resolve: (String) -> String? = { VaultProviderKeyRefs.resolveOrNull(it) },
-): String? = resolve(raw)
+    resolve: (String) -> String? = defaultProxyPasswordResolve,
+): String? {
+    val value = resolve(raw)
+    if (value == null && resolve === defaultProxyPasswordResolve && isVaultReference(raw)) {
+        AppLog.w("ProxyConfig", "proxy password credential reference unresolved: ${raw.trim()}")
+    }
+    return value
+}
 
 fun String.toProxyOrNull(): Proxy? {
     val value = trim()

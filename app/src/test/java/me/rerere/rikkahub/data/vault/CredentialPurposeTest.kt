@@ -20,7 +20,7 @@ class CredentialPurposeTest {
     fun `authorization-gated purposes are all purposes`() {
         val gated = CredentialPurpose.values().filter { it.requiresAuthorization }.map { it.name }.toSet()
         assertEquals(
-            setOf("ENV_INJECT", "EXPORT", "HTTP_HEADER", "SSH_AUTH", "SSH_DEPLOY_KEY", "LOCAL_USE"),
+            setOf("ENV_INJECT", "EXPORT", "FILE_EXPORT", "HTTP_HEADER", "SSH_AUTH", "SSH_DEPLOY_KEY", "LOCAL_USE"),
             gated,
         )
     }

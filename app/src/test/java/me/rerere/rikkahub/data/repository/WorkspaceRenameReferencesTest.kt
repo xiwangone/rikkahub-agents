@@ -67,6 +67,7 @@ class WorkspaceRenameReferencesTest {
         id: String,
         passwordRef: String? = null,
         privateKeyRef: String? = null,
+        jumpHost: String? = null,
     ): WorkspaceEntity {
         val settings = SshWorkspaceSettings(
             host = "example.com",
@@ -74,6 +75,7 @@ class WorkspaceRenameReferencesTest {
             remoteDir = "/home/user",
             passwordRef = passwordRef,
             privateKeyRef = privateKeyRef,
+            jumpHost = jumpHost,
         )
         return WorkspaceEntity(
             id = id,
@@ -152,6 +154,41 @@ class WorkspaceRenameReferencesTest {
             // 批量提交失败：两台工作区都还是旧引用（逐台 upsert 的旧实现会在此处留 ws-1 已改、ws-2 未改）。
             assertEquals("\$\$OLD_NAME", dao.getAll().first { it.id == "ws-1" }.sshSettings()?.passwordRef)
             assertEquals("\$\$OLD_NAME", dao.getAll().first { it.id == "ws-2" }.sshSettings()?.passwordRef)
+        } finally {
+            runCatching { harness.close() }
+        }
+    }
+
+    @Test
+    fun `renameJumpHostReferences rewrites only matching ssh workspaces`() = runBlocking {
+        val context: Application = RuntimeEnvironment.getApplication()
+        val dao = CountingWorkspaceDao(
+            listOf(
+                sshWorkspace("ws-1", jumpHost = "bastion-old"),
+                sshWorkspace("ws-2", jumpHost = " bastion-old "),
+                sshWorkspace("ws-3", jumpHost = "other-host"),
+                sshWorkspace("ws-4"),
+                localWorkspace("ws-local"),
+            ),
+        )
+        val harness = newTestWorkspaceRepository(
+            baseDir = File(context.cacheDir, "ws-rename-jump"),
+            dao = dao,
+            context = context,
+        )
+        try {
+            val changed = harness.repository.renameJumpHostReferences("bastion-old", "bastion-new")
+            assertEquals(2, changed)
+            assertEquals(1, dao.upsertAllCalls)
+            assertEquals("bastion-new", dao.getAll().first { it.id == "ws-1" }.sshSettings()?.jumpHost)
+            assertEquals("bastion-new", dao.getAll().first { it.id == "ws-2" }.sshSettings()?.jumpHost)
+            assertEquals("other-host", dao.getAll().first { it.id == "ws-3" }.sshSettings()?.jumpHost)
+            assertNull(dao.getAll().first { it.id == "ws-4" }.sshSettings()?.jumpHost)
+            assertNull(dao.getAll().first { it.id == "ws-local" }.sshConfig)
+            // 同名/空名是无操作，不写库。
+            assertEquals(0, harness.repository.renameJumpHostReferences("bastion-new", "bastion-new"))
+            assertEquals(0, harness.repository.renameJumpHostReferences("", "bastion-new"))
+            assertEquals(1, dao.upsertAllCalls)
         } finally {
             runCatching { harness.close() }
         }

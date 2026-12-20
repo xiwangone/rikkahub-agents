@@ -38,7 +38,12 @@ class UndecryptableCredentialException(
     val field: String,
 ) : IllegalStateException("Credential cannot be decrypted: $field for host $hostName (the key may be lost). Re-enter the credentials for this host.")
 
-class SshHostRepository(private val dao: SshHostDao) {
+class SshHostRepository(
+    private val dao: SshHostDao,
+    // 主机改名后同步远程工作区跳板引用的回调；null 时运行时经 Koin 取
+    // WorkspaceRepository（避免构造期循环依赖），单测可注入假实现。
+    private val workspaceJumpHostRenamer: (suspend (oldName: String, newName: String) -> Unit)? = null,
+) {
     /**
      * 列表读取：仅供展示/备份/引用扫描。解不开的字段保留密文原文（见类注释分层口径），
      * 绝不能把返回实体的 secret 字段当作认证材料——连接一律走 [getByName]/[getByHost]/[getByHostAndPort]。
@@ -93,6 +98,9 @@ class SshHostRepository(private val dao: SshHostDao) {
                 rewrittenHost.withSecretsEncrypted(),
                 rewrittenOthers.map { it.withSecretsEncrypted() },
             )
+            // ssh_hosts 内部的 jumpHost/fallback 名已改写；远程工作区的 ssh_config.jumpHost
+            // 存的也是主机名，不在这一层改就会静默悬空（连接时才报「Jump host '…' does not exist」）。
+            rewriteWorkspaceJumpHostReferences(oldName, resolved.name)
         } else {
             dao.upsert(resolved.withSecretsEncrypted())
         }
@@ -185,6 +193,40 @@ class SshHostRepository(private val dao: SshHostDao) {
     suspend fun upsertAll(hosts: List<SshHostEntity>) {
         if (hosts.isEmpty()) return
         dao.upsertAll(hosts.map { it.withSecretsEncrypted() })
+    }
+
+    /**
+     * 主机改名后，把远程工作区里以旧名作跳板的 `ssh_config.jumpHost` 一并改成新名。
+     *
+     * 与 ssh_hosts 内部的引用改写分开：那是同表内的一笔事务，工作区在另一张表、
+     * 另一个仓储里，跨存储没有统一事务，只能尽力而为并留日志。
+     * 取不到 WorkspaceRepository（单测 / Koin 未初始化）就跳过并记警告，
+     * 改名本身不因此失败。删除主机不走这里：把工作区的跳板引用悄悄清掉
+     * 等于把流量改成直连，宁可让连接时报错。
+     */
+    private suspend fun rewriteWorkspaceJumpHostReferences(oldName: String, newName: String) {
+        val renamer = workspaceJumpHostRenamer ?: run {
+            val workspaceRepository = runCatching {
+                org.koin.core.context.GlobalContext.getOrNull()
+                    ?.getOrNull<WorkspaceRepository>()
+            }.getOrNull()
+            if (workspaceRepository == null) {
+                AppLog.w(
+                    "SshHostRepo",
+                    "workspace repository unavailable, jump host references not rewritten: $oldName -> $newName",
+                )
+                return
+            }
+            val rename: suspend (String, String) -> Unit = { old, new ->
+                workspaceRepository.renameJumpHostReferences(old, new)
+            }
+            rename
+        }
+        runCatching { renamer(oldName, newName) }
+            .onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLog.w("SshHostRepo", "rewriting workspace jump hosts $oldName -> $newName failed", e)
+            }
     }
 
     /**

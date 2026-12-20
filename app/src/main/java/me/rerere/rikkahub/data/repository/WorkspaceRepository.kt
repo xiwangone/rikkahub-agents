@@ -657,6 +657,7 @@ class WorkspaceRepository(
     suspend fun installRootfs(
         id: String,
         url: String,
+        expectedSha256: String? = null,
         onProgress: (RootfsInstallProgress) -> Unit = {},
     ): Boolean =
         executeRootfsMutation(
@@ -665,13 +666,14 @@ class WorkspaceRepository(
             restoreStateOnFailure = false,
             logTag = "installRootfs($url)",
         ) { workspace ->
-            rootfsInstaller.install(workspace.root, url, onProgress)
+            rootfsInstaller.install(workspace.root, url, expectedSha256, onProgress)
         }
 
     /** 无损覆盖更新发行版 rootfs（保留用户数据目录与已有镜像/证书配置）。 */
     suspend fun updateRootfs(
         id: String,
         url: String,
+        expectedSha256: String? = null,
         onProgress: (RootfsInstallProgress) -> Unit = {},
     ): Boolean =
         executeRootfsMutation(
@@ -680,7 +682,7 @@ class WorkspaceRepository(
             restoreStateOnFailure = true,
             logTag = "updateRootfs($url)",
         ) { workspace ->
-            rootfsInstaller.update(workspace.root, url, onProgress)
+            rootfsInstaller.update(workspace.root, url, expectedSha256, onProgress)
         }
 
     /** 从本地归档无损覆盖更新发行版 rootfs。 */
@@ -871,6 +873,18 @@ class WorkspaceRepository(
     ): WorkspaceFileEntry {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         return readFromBackend(workspace) { it.writeAbsoluteText(path, text, overwrite, mode) }
+    }
+
+    /** 按环境内绝对路径写入原始字节（二进制文件凭证注入用）；语义同 [writeAbsoluteText]。 */
+    suspend fun writeAbsoluteBytes(
+        id: String,
+        path: String,
+        bytes: ByteArray,
+        overwrite: Boolean,
+        mode: String? = null,
+    ): WorkspaceFileEntry {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        return readFromBackend(workspace) { it.writeAbsoluteBytes(path, bytes, overwrite, mode) }
     }
 
     /** 按环境内绝对路径创建目录, 已是目录时返回该条目 */
@@ -1135,6 +1149,30 @@ class WorkspaceRepository(
         if (renamed.isEmpty()) return 0
         dao.upsertAll(renamed)
         renamed.forEach { sshPool.close(it.id) }
+        return renamed.size
+    }
+
+    /**
+     * 把所有以 [oldName] 作跳板的 SSH 工作区改成 [newName]。
+     *
+     * `ssh_config.jumpHost` 存的是**已保存主机名**（与 SshHostsTool.resolveJump 同口径，
+     * 去掉首尾空白后精确比对）。主机改名不同步这里，引用会静默悬空，直到连接时才报
+     * 「Jump host '…' does not exist」。返回改动的工作区数。
+     *
+     * 与 [renameCredentialReferences] 同口径：先算全量再一次提交，中途失败整批回滚。
+     * 连接池不关：跳板换名不改连接参数，池里的连接照样有效。
+     * 删除主机不走这里——把引用悄悄清掉等于把流量改成直连，宁可让连接报错。
+     */
+    suspend fun renameJumpHostReferences(oldName: String, newName: String): Int {
+        if (oldName.isBlank() || newName.isBlank() || oldName == newName) return 0
+        val renamed = dao.getAll().mapNotNull { workspace ->
+            if (!workspace.isSsh()) return@mapNotNull null
+            val settings = workspace.sshSettings() ?: return@mapNotNull null
+            if (settings.jumpHost?.trim() != oldName) return@mapNotNull null
+            workspace.copy(sshConfig = JsonInstant.encodeToString(settings.copy(jumpHost = newName)))
+        }
+        if (renamed.isEmpty()) return 0
+        dao.upsertAll(renamed)
         return renamed.size
     }
 

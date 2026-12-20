@@ -24,6 +24,92 @@ import me.rerere.common.http.jsonObjectOrNull
  * - 其余导入、比对、合并与名称规范化工具仅在 App 进程内读写凭证库，工具返回值只含变量名与变更摘要。
  */
 
+private fun vaultExportParameters(): InputSchema.Obj =
+            InputSchema.Obj(
+                properties =
+                    buildJsonObject {
+                        // 目标工作区：不传 = 第一个本地工作区；传了 = 指定区（名字或 id，SSH 区需再传 confirm=true）。
+                        put(
+                            "workspace",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "Target workspace name or id; default = first local workspace")
+                            },
+                        )
+                        put(
+                            "confirm",
+                            buildJsonObject {
+                                put("type", "boolean")
+                                put("description", "Set true to confirm a remote (SSH) workspace as the source or destination for plaintext credentials. Required when workspace names an SSH workspace; ignored for local workspaces. Default false (remote targets are refused without it).")
+                            },
+                        )
+                        put(
+                            "names",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "Optional comma-separated credential names to export as a subset; omitted = whole authorized vault")
+                            },
+                        )
+                        put(
+                            "format",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "script (default, plaintext load-creds.sh) or encrypted (.vault JSON, AES-256-GCM; requires passphrase_credential_name)")
+                            },
+                        )
+                        put(
+                            "passphrase_credential_name",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "Vault credential whose value is the export passphrase for format=encrypted; the passphrase itself is never passed or returned")
+                            },
+                        )
+                        put(
+                            "fields",
+                            buildJsonObject {
+                                put("type", "string")
+                                put("description", "Optional per-credential field selection: NAME:field1,field2;NAME2:* (single fields or batch). Omitted = all fields. Unknown field names fail explicitly.")
+                            },
+                        )
+                        put(
+                            "include_main",
+                            buildJsonObject {
+                                put("type", "boolean")
+                                put("description", "With fields selection, include the main value too (default true). Set false to export only the selected fields.")
+                            },
+                        )
+                        put(
+                            "ttl_hours",
+                            buildJsonObject {
+                                put("type", "integer")
+                                put("description", "Lifetime hint written into the file header as expires_at (hours; 0 or omitted = never expire)")
+                            },
+                        )
+                    },
+                required = emptyList(),
+            )
+
+private fun vaultExportFooter(exportFormat: String): String =
+    if (exportFormat == "encrypted") {
+        "🔐 The file is an encrypted .vault JSON (AES-256-GCM; passphrase from the named credential). " +
+            "Import it back with vault_import_loadcreds or the UI import; delete it when done."
+    } else {
+        "Includes group/description/SSH public-key comments. After editing, sync it back with vault_import_loadcreds or the UI import.\n" +
+            "⚠️ This file contains plaintext secrets; delete it when done."
+    }
+
+private suspend fun exportableEntries(
+    repository: CredentialVaultRepository,
+    namesSpec: String?,
+): List<me.rerere.rikkahub.data.db.entity.VaultCredentialEntity> {
+    val wantedNames = namesSpec
+        ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
+    // Recycle-bin entries never join a whole-vault export.
+    return repository.getAll()
+        .filter { !isVaultEntryTrashed(it.metaJson) }
+        .filter { wantedNames == null || it.name in wantedNames }
+}
+
 /** 将凭证库导出为 load-creds.sh 风格脚本（含分组/描述/公钥注释，与导入格式对称）。 */
 fun vaultExportLoadCredsTool(
     context: android.content.Context,
@@ -35,38 +121,11 @@ fun vaultExportLoadCredsTool(
             "at /workspace/tmp/load-creds-export.sh. The script carries group headers, description comments, " +
             "SSH public key comments and export lines — fully symmetric with the importer, so editing the " +
             "script and importing it back loses nothing (value / description / group / public key). " +
-            "Requires active vault authorization. Plaintext secrets appear ONLY inside the generated file " +
-            "on the workspace; delete it after use.",
-    parameters = {
-        InputSchema.Obj(
-            properties =
-                buildJsonObject {
-                    // 目标工作区：不传 = 第一个本地工作区；传了 = 指定区（名字或 id，SSH 区需再传 confirm=true）。
-                    put(
-                        "workspace",
-                        buildJsonObject {
-                            put("type", "string")
-                            put("description", "Target workspace name or id; default = first local workspace")
-                        },
-                    )
-                    put(
-                        "confirm",
-                        buildJsonObject {
-                            put("type", "boolean")
-                            put("description", "Set true to confirm a remote (SSH) workspace as the source or destination for plaintext credentials. Required when workspace names an SSH workspace; ignored for local workspaces. Default false (remote targets are refused without it).")
-                        },
-                    )
-                    put(
-                        "ttl_hours",
-                        buildJsonObject {
-                            put("type", "integer")
-                            put("description", "Lifetime hint written into the file header as expires_at (hours; 0 or omitted = never expire)")
-                        },
-                    )
-                },
-            required = emptyList(),
-        )
-    },
+            "format=encrypted writes an encrypted .vault JSON instead (default path " +
+            "/workspace/tmp/load-creds-export.vault.json, AES-256-GCM with passphrase_credential_name). " +
+            "Requires active vault authorization. With format=script plaintext secrets appear ONLY inside " +
+            "the generated file on the workspace; delete it after use.",
+    parameters = { vaultExportParameters() },
     needsApproval = { true },
     prepareForApproval = { input ->
         val wsRepository =
@@ -74,7 +133,8 @@ fun vaultExportLoadCredsTool(
         if (wsRepository == null) {
             ToolApprovalPreparation.Failed(listOf(UIMessagePart.Text("❌ Workspace unavailable")))
         } else {
-            prepareVaultExportApprovalInput(wsRepository, input, "tmp/load-creds-export.sh")
+            val fmt = input.jsonObjectOrNull?.optString("format")?.trim()?.lowercase().orEmpty()
+            prepareVaultExportApprovalInput(wsRepository, input, vaultExportDefaultRelativePath(fmt))
         }
     },
     execute = { params ->
@@ -82,17 +142,31 @@ fun vaultExportLoadCredsTool(
         if (!sessionManager.hasActiveAuthorization()) {
             listOf(UIMessagePart.Text("❌ Not authorized: complete Vault authorization first (30 minutes or always valid), then call this tool"))
         } else {
-            val entries = repository.getAll()
+            val exportParams0 = params.jsonObjectOrNull
+            val entries = exportableEntries(repository, exportParams0?.optString("names"))
             // 名字级收敛：整库导出只导出白名单内的条目——受限会话不能把整个库倒出去。
             val quads =
                 entries.mapNotNull { e ->
                     if (!sessionManager.hasActiveAuthorization(e.name)) {
                         null
                     } else {
-                        repository.decryptValue(e)?.let { VaultExporter.Quad(e.name, it, e.description, e.grp, e.publicKey, e.type) }
+                        repository.decryptStoredValue(e)?.let { e.toQuad(it) }
                     }
                 }
-            if (quads.isEmpty()) {
+            val selectedQuads = try {
+                applyExportFieldSelection(
+                    quads,
+                    exportParams0?.optString("fields"),
+                    exportParams0?.optBoolean("include_main") != false,
+                )
+            } catch (e: VaultTypedException) {
+                return@Tool listOf(
+                    UIMessagePart.Text(
+                        vaultErrorEnvelope("invalid_argument", "validate_params", e.message ?: "invalid fields selection"),
+                    ),
+                )
+            }
+            if (selectedQuads.isEmpty()) {
                 if (entries.isEmpty()) {
                     listOf(UIMessagePart.Text("❌ The vault is empty, nothing to export"))
                 } else {
@@ -102,13 +176,27 @@ fun vaultExportLoadCredsTool(
                 val ttlHours = (params.jsonObjectOrNull?.optInt("ttl_hours") ?: 0).coerceIn(0, 24 * 365)
                 val expiresAtMs = if (ttlHours > 0) System.currentTimeMillis() + ttlHours * 3_600_000L else null
                 val expiresLabel = expiresAtMs?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: "never"
-                val script = "# expires_at: $expiresLabel\n" + VaultExporter.toLoadCreds(quads)
+                val exportFormat = exportParams0?.optString("format")?.trim()?.lowercase().orEmpty()
+                val script = buildVaultExportScript(
+                    format = exportFormat,
+                    expiresLabel = expiresLabel,
+                    quads = selectedQuads,
+                    passphrase = resolveExportPassphrase(repository, sessionManager, exportParams0),
+                ) ?: return@Tool listOf(
+                    UIMessagePart.Text(
+                        vaultErrorEnvelope(
+                            "invalid_argument",
+                            "validate_params",
+                            "format must be script, or encrypted with passphrase_credential_name naming an authorized vault credential",
+                        ),
+                    ),
+                )
                 val wsRepository =
                     runCatching { getKoin().get<me.rerere.rikkahub.data.repository.WorkspaceRepository>() }.getOrNull()
                         ?: return@Tool listOf(UIMessagePart.Text("❌ Workspace unavailable"))
                 val exportParams = params.jsonObjectOrNull ?: kotlinx.serialization.json.JsonObject(emptyMap())
                 val destination =
-                    resolveVaultExportDestination(wsRepository, exportParams, "tmp/load-creds-export.sh")
+                    resolveVaultExportDestination(wsRepository, exportParams, vaultExportDefaultRelativePath(exportFormat))
                         .getOrElse { e -> return@Tool listOf(UIMessagePart.Text("❌ ${e.message ?: "Cannot resolve workspace"}")) }
                 val target = destination.target
                 val path = destination.path
@@ -120,14 +208,13 @@ fun vaultExportLoadCredsTool(
                     .onFailure { AppLog.w("VaultTools", "Failed to write load-creds-export.sh", it) }
                     .getOrNull()
                     ?: return@Tool listOf(UIMessagePart.Text("❌ Failed to write the workspace file"))
-                quads.forEach { q -> repository.logAccess(q.name, "ai-tool", "export_loadcreds") }
+                selectedQuads.forEach { q -> repository.logAccess(q.name, "ai-tool", "export_loadcreds") }
+                val footer = vaultExportFooter(exportFormat)
                 listOf(
                     UIMessagePart.Text(
-                        "✅ Exported ${quads.size} credentials to $path\n" +
+                        "✅ Exported ${selectedQuads.size} credentials to $path\n" +
                             "Target: ${vaultTargetNote(target, path)}\n" +
-                            "expires_at: $expiresLabel\n" +
-                            "Includes group/description/SSH公钥 comments. After editing, sync it back with vault_import_loadcreds or the UI import.\n" +
-                            "⚠️ This file contains plaintext secrets; delete it when done.",
+                            "expires_at: $expiresLabel\n" + footer,
                     ),
                 )
             }
@@ -210,8 +297,8 @@ fun vaultCredentialMergeTool(
             ?: return@Tool listOf(UIMessagePart.Text("❌ Target credential does not exist: $target"))
 
         // 值指纹比对（不见值）：仅用于提示，是否合并由调用方决定
-        val sourceValue = repository.decryptValue(sourceEntry)
-        val targetValue = repository.decryptValue(targetEntry)
+        val sourceValue = repository.decryptStoredValue(sourceEntry)
+        val targetValue = repository.decryptStoredValue(targetEntry)
         val sameValue = sameValueByFingerprint(repository, sourceValue, targetValue)
 
         val synced =
@@ -320,7 +407,7 @@ private suspend fun readValueOrNull(
 }
 
 /**
- * 改名（含**引用同步**）的公共实现——被 update 工具与规范化助手共用。
+ * 改名（含**引用同步**）的公共入口——规范化助手共用，实际改名走仓库统一方法。
  *
  * 顺序有意为之：先建新名（含原密文）→ 同步引用 → 再删旧名；
  * 同步失败时**不删**新名（renameEverywhere 可能已改过一部分引用，删了会让它们悬空），
@@ -337,32 +424,8 @@ suspend fun renameCredentialWithRefs(
     oldName: String,
     newName: String,
 ): Int {
-    val existing = repository.getByName(oldName) ?: return 0
-    // 目标名已被占用：只有确认是上次部分同步留下的同值副本才续做。
-    // 下面用 save 写入，对已存在的名字是覆盖——不判密文指纹就可能抹掉另一条无关凭证。
-    repository.getByName(newName)?.let { occupied ->
-        val resumable = resumableRenameTarget(existing, occupied) { repository.decryptValue(it) }
-        check(resumable) {
-            "Target credential already exists: " +
-                (renameResumeBlockReason(existing, occupied) ?: "the stored value differs or cannot be compared") + ": $newName"
-        }
-    }
-    val value = repository.decryptValue(existing) ?: return 0
-    repository.save(
-        name = newName,
-        value = value,
-        description = existing.description,
-        group = existing.grp,
-        publicKey = existing.publicKey,
-        type = existing.type,
-        // 改名必须连元数据一起搬过去：endpoint/path/header/username 是 provider 解析
-        // 引用处要用的，漏传 = 改个名字就把这条凭证的用法信息洗掉了
-        metaJson = existing.metaJson,
-    )
-    // 同步失败时不删新建的条目：renameEverywhere 先写 settings、再逐台改主机、最后改工作区，
-    // 中途失败时部分引用已指向新名，删掉新条目会让这些引用悬空。
-    // 新旧两条都留着，由调用方按“部分同步”上报（与 vault_credential_update 同口径）。
-    val synced =
+    // 统一走仓库改名：全字段保留、目标占用查同值续做、解密失败中止且不删源条目。
+    val outcome = repository.renameEntry(oldName, newName) {
         VaultReferenceSync.renameEverywhere(
             settingsStore,
             sshHostRepository,
@@ -370,10 +433,29 @@ suspend fun renameCredentialWithRefs(
             oldName,
             newName,
         )
-    repository.delete(existing)
-    repository.logAccess(oldName, "ai-tool", "rename_from")
-    repository.logAccess(newName, "ai-tool", "rename_to")
-    return synced
+    }
+    return when (outcome) {
+        is VaultRenameOutcome.Renamed -> {
+            repository.logAccess(oldName, "ai-tool", "rename_from")
+            repository.logAccess(newName, "ai-tool", "rename_to")
+            outcome.syncedRefs
+        }
+        VaultRenameOutcome.SameName -> 0
+        VaultRenameOutcome.SourceMissing -> error("Source credential no longer exists: $oldName")
+        VaultRenameOutcome.InvalidName -> error("Target name is invalid: $newName")
+        is VaultRenameOutcome.TargetExists -> error(
+            "Target credential already exists: " +
+                if (outcome.typeConflict) {
+                    "the target name is held by a credential of a different type; align the types or pick another name"
+                } else {
+                    "the stored value differs or cannot be compared"
+                } + ": $newName",
+        )
+        VaultRenameOutcome.DecryptFailed ->
+            error("Cannot decrypt $oldName; rename aborted and the source entry is kept")
+        is VaultRenameOutcome.PartialSync ->
+            error("Reference sync failed (${outcome.message}); both entries are kept")
+    }
 }
 
 /** 受限会话下改名：源名与目标名都必须在白名单内，否则返回第一个未授权的名字，无则 null。 */
@@ -400,7 +482,7 @@ private suspend fun occupiedTargetFailure(
     val occupiedTarget = repository.getByName(new) ?: return null
     val sourceEntry = repository.getByName(old)
         ?: return "$old → $new: source credential no longer exists"
-    if (!resumableRenameTarget(sourceEntry, occupiedTarget) { repository.decryptValue(it) }) {
+    if (!resumableRenameTarget(sourceEntry, occupiedTarget) { repository.decryptStoredValue(it) }) {
         val reason = renameResumeBlockReason(sourceEntry, occupiedTarget) ?: "the stored value differs or cannot be compared"
         return "$old → $new: $reason; nothing was changed"
     }
@@ -542,6 +624,7 @@ fun vaultImportLoadCredsTool(
                 put("path", buildJsonObject { put("type", "string"); put("description", "Workspace path of the script, default /workspace/tmp/load-creds-export.sh") })
                 put("workspace", buildJsonObject { put("type", "string"); put("description", "Target workspace name or id; default = first local workspace") })
                 put("confirm", buildJsonObject { put("type", "boolean"); put("description", "Set true to confirm a remote (SSH) workspace as the source or destination for plaintext credentials. Required when workspace names an SSH workspace; ignored for local workspaces. Default false (remote targets are refused without it).") })
+                put("dry_run", buildJsonObject { put("type", "boolean"); put("description", "Preview only: report new / same-value / different-value overwrites by fingerprint without importing. Recommended before a real import. Default false.") })
             },
             required = emptyList(),
         )
@@ -549,8 +632,9 @@ fun vaultImportLoadCredsTool(
     needsApproval = { true },
     execute = { params ->
         val sessionManager = VaultSessionManager(context)
-        if (!sessionManager.hasActiveAuthorization()) {
-            listOf(UIMessagePart.Text("❌ Not authorized: complete Vault authorization first (30 minutes or always valid), then call this tool"))
+        // 导入会覆盖文件里任意同名条目，是整库级操作：限名会话不放行，须不限名会话。
+        if (!sessionManager.hasUnrestrictedAuthorization()) {
+            listOf(UIMessagePart.Text("❌ Not authorized: importing needs an unrestricted vault authorization (a name-restricted session cannot overwrite entries), then call this tool"))
         } else {
             val path = params.jsonObjectOrNull?.optString("path")?.ifBlank { null } ?: "/workspace/tmp/load-creds-export.sh"
             val wsRepository =
@@ -575,6 +659,9 @@ fun vaultImportLoadCredsTool(
                 if (parsed.isEmpty()) {
                     listOf(UIMessagePart.Text("❌ No entries parsed (does the format match load-creds.sh?)"))
                 } else {
+                    if (params.jsonObjectOrNull?.optBoolean("dry_run") == true) {
+                        return@Tool listOf(UIMessagePart.Text(buildImportPreview(parsed, repository)))
+                    }
                     val result = repository.importEntries(parsed)
                     parsed.forEach { p -> repository.logAccess(p.name, "ai-tool", "import_loadcreds") }
                     listOf(
@@ -670,7 +757,7 @@ private suspend fun buildVaultCompareReport(
     fun hash(s: String): String =
         java.util.Base64.getEncoder().encodeToString(sha.digest(s.encodeToByteArray()))
     suspend fun vaultValueHash(name: String): String? =
-        vaultEntries[name]?.let { repository.decryptValue(it) }?.let { hash(it) }
+        vaultEntries[name]?.let { repository.decryptStoredValue(it) }?.let { hash(it) }
 
     val onlyVault = vaultEntries.keys - fileEntries.keys
     val onlyFile = fileEntries.keys - vaultEntries.keys
@@ -711,3 +798,149 @@ private suspend fun buildVaultCompareReport(
         }
     }
 }
+
+/** Import preview classification without revealing values. */
+internal enum class ImportPreviewKind { NEW, SAME_VALUE, DIFFERENT_VALUE, BLANK_KEEPS_OLD }
+
+internal fun classifyImportPreview(
+    exists: Boolean,
+    importedBlank: Boolean,
+    sameFingerprint: Boolean,
+): ImportPreviewKind = when {
+    !exists -> ImportPreviewKind.NEW
+    importedBlank -> ImportPreviewKind.BLANK_KEEPS_OLD
+    sameFingerprint -> ImportPreviewKind.SAME_VALUE
+    else -> ImportPreviewKind.DIFFERENT_VALUE
+}
+
+/**
+ * Parse `NAME:field1,field2;NAME2:*` export field selection.
+ * A null set means all fields of that credential.
+ */
+internal fun parseExportFieldSelection(spec: String?): Map<String, Set<String>?> {
+    val text = spec?.trim().orEmpty()
+    if (text.isEmpty()) return emptyMap()
+    return text.split(';').map { it.trim() }.filter { it.isNotEmpty() }.associate { part ->
+        val name = part.substringBefore(':').trim()
+        val fields = part.substringAfter(':', "").trim()
+        if (name.isEmpty() || fields.isEmpty()) {
+            throw VaultTypedException(
+                "fields selection must look like NAME:field1,field2;NAME2:*",
+            )
+        }
+        name to if (fields == "*") {
+            null
+        } else {
+            fields.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
+    }
+}
+
+/** Apply export field selection; unlisted credentials export in full. */
+internal fun applyExportFieldSelection(
+    quads: List<VaultExporter.Quad>,
+    spec: String?,
+    includeMain: Boolean,
+): List<VaultExporter.Quad> {
+    val selection = parseExportFieldSelection(spec)
+    if (selection.isEmpty()) return quads
+    val known = quads.map { it.name }.toSet()
+    val unknownNames = selection.keys - known
+    if (unknownNames.isNotEmpty()) {
+        throw VaultTypedException(
+            "fields selection names unknown credential(s): " +
+                unknownNames.sorted().joinToString(", "),
+        )
+    }
+    return quads.map { quad ->
+        if (quad.name !in selection) {
+            quad
+        } else {
+            quad.copy(
+                plaintext = VaultMultiValue.select(
+                    quad.plaintext, includeMain, selection[quad.name],
+                ),
+            )
+        }
+    }
+}
+
+/** Imported secret field names in order (envelope fields or multi-fields). */
+internal fun importFieldNames(entry: CredentialImporter.ParsedEntry): List<String> {
+    val parsed = VaultMultiValue.parseOrNull(entry.value) ?: return emptyList()
+    if (parsed.fields.isNotEmpty()) return parsed.fieldNames
+    if (CredentialType.normalize(entry.type) == CredentialType.MULTI) {
+        return runCatching { VaultMultiField.parseFields(parsed.main).keys.toList() }
+            .getOrDefault(emptyList())
+    }
+    return emptyList()
+}
+
+private suspend fun buildImportPreview(
+    parsed: List<CredentialImporter.ParsedEntry>,
+    repository: CredentialVaultRepository,
+): String {
+    val groups = mutableMapOf<ImportPreviewKind, MutableList<String>>()
+    for (entry in parsed) {
+        val existing = repository.getByName(entry.name)
+        val same = existing != null && sameValueByFingerprint(
+            repository,
+            entry.value,
+            repository.decryptStoredValue(existing),
+        )
+        val kind = classifyImportPreview(existing != null, entry.value.isBlank(), same)
+        groups.getOrPut(kind) { mutableListOf() } += entry.name
+    }
+    return buildString {
+        append("Import preview (dry_run, nothing imported): parsed ${parsed.size}\n")
+        append("New (${groups[ImportPreviewKind.NEW]?.size ?: 0}): ")
+        append(groups[ImportPreviewKind.NEW].orEmpty().joinToString(", ")).append("\n")
+        append("Same value (${groups[ImportPreviewKind.SAME_VALUE]?.size ?: 0}): ")
+        append(groups[ImportPreviewKind.SAME_VALUE].orEmpty().joinToString(", ")).append("\n")
+        append("Blank keeps old (${groups[ImportPreviewKind.BLANK_KEEPS_OLD]?.size ?: 0}): ")
+        append(groups[ImportPreviewKind.BLANK_KEEPS_OLD].orEmpty().joinToString(", ")).append("\n")
+        append("Different value, would overwrite (${groups[ImportPreviewKind.DIFFERENT_VALUE]?.size ?: 0}): ")
+        append(groups[ImportPreviewKind.DIFFERENT_VALUE].orEmpty().joinToString(", "))
+        val fieldLines = parsed.mapNotNull { entry ->
+            val names = importFieldNames(entry)
+            if (names.isEmpty()) null else "${entry.name}: ${names.joinToString(", ")}"
+        }
+        if (fieldLines.isNotEmpty()) {
+            append("\nField mapping (names only, in order):\n")
+            append(fieldLines.joinToString("\n"))
+        }
+        append("\nValues compared by fingerprint only. Re-run without dry_run to import.")
+    }
+}
+
+/** Export passphrase from a named authorized credential; never from a raw parameter. */
+private suspend fun resolveExportPassphrase(
+    repository: CredentialVaultRepository,
+    sessionManager: VaultSessionManager,
+    params: kotlinx.serialization.json.JsonObject?,
+): String? {
+    val passName = params?.optString("passphrase_credential_name")?.trim().orEmpty()
+    if (passName.isEmpty()) return null
+    val entry = repository.getByName(passName) ?: return null
+    if (!sessionManager.hasActiveAuthorization(entry.name)) return null
+    // 回收站 / 单条生物识别锁的条目不作导出口令来源（本路径弹不了验证窗，明确失败）。
+    if (isVaultEntryTrashed(entry.metaJson)) return null
+    if (isVaultEntryBiometricLocked(entry.metaJson)) return null
+    return repository.decryptValue(entry)?.takeIf { it.isNotBlank() }
+}
+
+/** Build export content; null = invalid format/passphrase combination. */
+internal fun buildVaultExportScript(
+    format: String,
+    expiresLabel: String,
+    quads: List<VaultExporter.Quad>,
+    passphrase: String?,
+): String? = when (format) {
+    "", "script" -> "# expires_at: $expiresLabel\n" + VaultExporter.toLoadCreds(quads)
+    "encrypted" -> passphrase?.let { VaultExporter.exportWithGroups(it, quads) }
+    else -> null
+}
+
+/** Encrypted exports default to a .json path so a plaintext suffix never mislabels a .vault payload. */
+internal fun vaultExportDefaultRelativePath(format: String): String =
+    if (format == "encrypted") "tmp/load-creds-export.vault.json" else "tmp/load-creds-export.sh"

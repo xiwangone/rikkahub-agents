@@ -7,6 +7,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
@@ -26,7 +27,8 @@ interface KeyRoulette {
         /**
          * LRU 轮询，持久化存储到 cacheDir/lru_key_roulette.json
          * 通过 providerId 区分同类型的多个 provider 实例，在 next() 调用时传入。
-         * 文件内容经 AES-256-GCM 整包加密（Base64(IV + 密文)），不含明文 key。
+         * 缓存键只存 key 的 SHA-256 哈希（展开后的真值不落盘），文件内容再经
+         * AES-256-GCM 整包加密（Base64(IV + 密文)）。
          */
         fun lru(context: Context): KeyRoulette = LruKeyRoulette(context)
     }
@@ -37,13 +39,15 @@ private val SPLIT_KEY_REGEX = "[\\s,]+".toRegex() // 空格换行和逗号
 /**
  * provider 密钥「引用解析」钩子。
  *
- * provider 的 apiKey 允许写成 `$$凭证名`，由上层注入的解析器替换为真实值，
- * 使密钥不必以明文散落在配置里。
+ * provider 的 apiKey / baseUrl / 自定义头允许写成 `$$凭证名`，由上层注入的解析器
+ * 替换为真实值，使密钥不必以明文散落在配置里。
  *
- * - **未注入解析器时原样返回**，行为与从前完全一致（零风险）。
- * - 所有 provider 取 key 都经 [splitKey]，因此只需在该处解析即可全覆盖。
- * - 引用未命中（名字不存在/上层未提供）时**保留原样**，让配置错误显式暴露，
- *   而不是静默换成空值造成难排查的失败。
+ * - 规范化口径与上层一致：trim、剥 `$$`、凭证名段大写（大小写不敏感），
+ *   字段段（第一个 `.` 之后）原样保留。
+ * - 引用未命中（条目不存在/已删/解密失败，或解析器未注入）是**配置错误**：
+ *   [expand] 抛 [IllegalStateException]（消息只含引用名），绝不把 `$$名字`
+ *   字面量当真值发出去。需要自行处置未命中的位置用 [expandOrNull]。
+ * - 非引用字面量原样返回，行为与从前一致。
  *
  * 注意：`$$` 不是 shell 变量语法的一部分，仅在本层解析；解析结果不会写回配置。
  */
@@ -51,7 +55,7 @@ object ProviderKeyRefs {
     /** 引用前缀。 */
     const val PREFIX = "$$"
 
-    /** 解析器：引用名 → 真实值；返回 null 表示未命中。 */
+    /** 解析器：规范引用键（`名字` 或 `名字.字段`）→ 真实值；返回 null 表示未命中。 */
     @Volatile
     var resolve: ((String) -> String?)? = null
 
@@ -64,14 +68,84 @@ object ProviderKeyRefs {
     @Volatile
     var onExpanded: ((String) -> Unit)? = null
 
-    /** 展开单个 token；非引用或未命中原样返回。 */
-    fun expand(token: String): String {
-        if (!token.startsWith(PREFIX)) return token
-        val fn = resolve ?: return token
-        val name = token.removePrefix(PREFIX)
-        val value = fn(name) ?: return token
-        onExpanded?.invoke(name)
+    /** 规范引用键：trim、剥 `$$`、名段大写、字段段原样；无有效名时 null。 */
+    internal fun normalizeRefKey(raw: String): String? {
+        var text = raw.trim()
+        if (text.startsWith(PREFIX)) text = text.removePrefix(PREFIX).trim()
+        if (text.isEmpty()) return null
+        val dot = text.indexOf('.')
+        val name = (if (dot < 0) text else text.substring(0, dot)).trim().uppercase()
+        if (name.isEmpty()) return null
+        if (dot < 0) return name
+        val field = text.substring(dot + 1).trim()
+        if (field.isEmpty()) return null
+        return "$name.$field"
+    }
+
+    /** 该值是否为 `$$引用`（容忍前后空格）。 */
+    fun isReference(token: String): Boolean = token.trim().startsWith(PREFIX)
+
+    /**
+     * 展开单个值：字面量原样；引用命中给真值；引用未命中返回 null。
+     * 空/纯空格按字面量原样返回（无口令语义由调用方决定）。
+     */
+    fun expandOrNull(token: String): String? {
+        if (!isReference(token)) return token
+        val key = normalizeRefKey(token) ?: return null
+        val fn = resolve ?: return null
+        val value = fn(key) ?: return null
+        onExpanded?.invoke(key.substringBefore('.'))
         return value
+    }
+
+    /**
+     * 展开单个值：字面量原样；引用命中给真值；引用未命中抛配置错误，
+     * 不把 `$$名字` 字面量当真值使用。
+     */
+    fun expand(token: String): String =
+        expandOrNull(token) ?: throw IllegalStateException(
+            "Credential reference unresolved: ${token.trim()} " +
+                "(entry missing, deleted, or undecryptable; fix the reference in Settings)",
+        )
+
+    private val embeddedRef = Regex("\\$\\$[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")
+
+    /**
+     * 展开文本中的 `$$名字` 片段（HTTP 头的 `Bearer $$名字` 形态）。
+     *
+     * 引用意图按形态分档，不把字面量当真值发出，也不让字面 `$$` 拖垮
+     * 既有配置：
+     * - 整值恰好是 `$$名字`，或空白分隔的独立 token（`Bearer $$名字`）：
+     *   意图明确，未命中抛配置错误；
+     * - 其余嵌入位置（`prefix-$$名字-suffix`、`ab$$cd`、cookie 片段）：
+     *   命中才替换，未命中按字面量保留并记警告——自定义头的值本身就
+     *   可能含 `$$` 字面量（如口令片段）。
+     */
+    fun expandEmbedded(raw: String): String {
+        if (!raw.contains(PREFIX)) return raw
+        if (isReference(raw) && normalizeRefKey(raw) != null &&
+            embeddedRef.matchEntire(raw.trim()) != null
+        ) {
+            return expand(raw)
+        }
+        return embeddedRef.replace(raw) { m ->
+            val standalone = (m.range.first == 0 || raw[m.range.first - 1].isWhitespace()) &&
+                (m.range.last == raw.lastIndex || raw[m.range.last + 1].isWhitespace())
+            if (standalone) {
+                expand(m.value)
+            } else {
+                val expanded = expandOrNull(m.value)
+                if (expanded == null) {
+                    AppLogger.w(
+                        TAG,
+                        "expandEmbedded: keeping unresolved fragment literal: ${m.value}",
+                    )
+                    m.value
+                } else {
+                    expanded
+                }
+            }
+        }
     }
 }
 
@@ -79,6 +153,7 @@ private fun splitKey(key: String): List<String> {
     // 单个降级 token 不再拖垮整串多 key 列表：跳过它并记警告，其余可用 key 照常用。
     // 全部 token 都降级时仍抛错（fail-closed）：一个可用 key 都没有，不能静默当成“没填 key”。
     var skippedDegraded = false
+    var skippedRef = false
     val tokens = key
         .split(SPLIT_KEY_REGEX)
         .map { it.trim() }
@@ -95,12 +170,29 @@ private fun splitKey(key: String): List<String> {
                 true
             }
         }
-        // 引用展开（`$$名` → 真实值）：未注入解析器时原样通过
-        .map { ProviderKeyRefs.expand(it) }
+        // 引用展开（`$$名` → 真实值）：未命中的引用跳过并记警告，绝不把字面量当 key 发出；
+        // 其余可用 key 照常用，全部未命中时抛配置错误（见下）。
+        .mapNotNull { token ->
+            val expanded = ProviderKeyRefs.expandOrNull(token)
+            if (expanded == null) {
+                skippedRef = true
+                AppLogger.w(
+                    TAG,
+                    "splitKey: skipping unresolved credential reference $token " +
+                        "(entry missing, deleted, or undecryptable). Please fix the reference in Settings.",
+                )
+            }
+            expanded
+        }
         .distinct()
     if (tokens.isEmpty() && skippedDegraded) {
         throw IllegalStateException(
             "Provider API key is in degraded state (ciphertext could not be decrypted; original ciphertext is preserved). Please re-enter the API key in Settings.",
+        )
+    }
+    if (tokens.isEmpty() && skippedRef) {
+        throw IllegalStateException(
+            "Provider API key credential reference unresolved (entry missing, deleted, or undecryptable). Please fix the reference in Settings.",
         )
     }
     return tokens
@@ -119,9 +211,11 @@ private class DefaultKeyRoulette : KeyRoulette {
 private const val LRU_CACHE_FILE = "lru_key_roulette.json"
 private const val EXPIRE_DURATION_MS = 24 * 60 * 60 * 1000L // 1 天
 
-// 缓存文件内容：Base64(IV(12B) + AES-GCM 密文)，解密后是 JSON：Map<providerId, Map<apiKey, lastUsedTimestamp>>。
-// 内存镜像仍以明文 key 为键——next() 必须把选中的明文 key 交给调用方，内存里无法避免；
-// 落盘前整体加密，缓存文件里不出现明文 key。
+// 缓存文件内容：Base64(IV(12B) + AES-GCM 密文)，解密后是 JSON：
+// Map<providerId, Map<sha256:<key 哈希>, lastUsedTimestamp>>。
+// 内存镜像与落盘都只以哈希为键：轮询只需要判等与比新旧，不需要真值本身；
+// 真值只在 next() 的返回值里短暂出现。旧版以明文 key 为键的缓存（明文 JSON
+// 或已加密的旧 JSON）在载入时逐键哈希迁移，明文文件立即以密文重写清除。
 
 // 全局文件锁，防止多个 provider 实例并发读写同一文件
 private object LruFileLock
@@ -134,6 +228,28 @@ private typealias LruCache = Map<String, Map<String, Long>>
 // on the class — for next() calls on different instances to stay read-after-write
 // consistent with each other without re-reading the file on every call.
 private var memoryCache: LruCache? = null
+
+/** 缓存键前缀：带前缀的是哈希键；无前缀的是旧版明文键，载入时迁移。 */
+private const val HASHED_KEY_PREFIX = "sha256:"
+
+/** key 的缓存键：SHA-256 哈希（判等足够，不可逆推真值）。 */
+internal fun lruCacheKey(apiKey: String): String =
+    HASHED_KEY_PREFIX + MessageDigest.getInstance("SHA-256")
+        .digest(apiKey.encodeToByteArray())
+        .joinToString("") { "%02x".format(it) }
+
+/** 把旧版明文键逐键哈希；已是哈希键的原样保留（不二次哈希）。 */
+internal fun hashLruCacheKeys(cache: LruCache): LruCache =
+    cache.mapValues { (_, perKey) ->
+        perKey.entries.associate { (k, ts) ->
+            (if (k.startsWith(HASHED_KEY_PREFIX)) k else lruCacheKey(k)) to ts
+        }
+    }
+
+/** 仅供单测：清掉内存镜像，让下一次 next() 重新从指定 cacheDir 载入。 */
+internal fun resetLruMemoryCacheForTest() {
+    synchronized(LruFileLock) { memoryCache = null }
+}
 
 // 缓存文件加密参数：AES-256-GCM，密钥存 AndroidKeyStore，密文格式为 Base64(IV(12B) + 密文)。
 // 密钥创建属性（用途、分组模式、填充、256 位）与仓内既有凭证加密用法一致；
@@ -178,15 +294,20 @@ private class LruKeyRoulette(
             val allCache = (memoryCache ?: loadCache()).toMutableMap()
 
             // 取本 provider 的记录，过滤掉已过期条目和不在当前 key 列表中的条目
+            // （记录键是 key 的哈希，与当前 key 逐个哈希后比对）
+            val hashedKeys = keyList.associateWith { lruCacheKey(it) }
+            val currentHashes = hashedKeys.values.toSet()
             val providerCache = (allCache[providerId] ?: emptyMap())
-                .filter { (k, lastUsed) -> k in keyList && now - lastUsed < EXPIRE_DURATION_MS }
+                .filter { (k, lastUsed) -> k in currentHashes && now - lastUsed < EXPIRE_DURATION_MS }
                 .toMutableMap()
 
             // 优先选从未使用的 key，否则选最久未使用的
-            val selected = keyList.firstOrNull { it !in providerCache }
-                ?: providerCache.minByOrNull { it.value }!!.key
+            val leastRecentHash = providerCache.minByOrNull { it.value }?.key
+            val selected = keyList.firstOrNull { hashedKeys[it] !in providerCache }
+                ?: keyList.firstOrNull { hashedKeys[it] == leastRecentHash }
+                ?: keyList.first()
 
-            providerCache[selected] = now
+            providerCache[hashedKeys.getValue(selected)] = now
             allCache[providerId] = providerCache
 
             // 清理整个 provider 条目均已过期的记录
@@ -207,13 +328,17 @@ private class LruKeyRoulette(
             val content = file.readText().trim()
             if (content.isEmpty()) return emptyMap()
             if (content.startsWith("{")) {
-                // 旧版明文 JSON：解析后沿用轮询状态，本次 next() 结束时 saveCache 会以密文重写，完成迁移。
-                return try {
-                    Json.decodeFromString(content)
+                // 旧版明文 JSON（键是明文 key）：逐键哈希迁移轮询状态，并立即以
+                // 密文重写文件清除明文，不等异步写盘；解析不了也立即覆盖为空密文，
+                // 不让明文文件继续躺在 cacheDir 里。
+                val migrated = try {
+                    hashLruCacheKeys(Json.decodeFromString<LruCache>(content))
                 } catch (e: Exception) {
                     AppLogger.w(TAG, "loadCache: legacy plaintext cache is unreadable, starting empty", e)
                     emptyMap()
                 }
+                saveCache(migrated)
+                return migrated
             }
             val plainJson = decryptCacheJson(content)
             if (plainJson == null) {
@@ -221,7 +346,9 @@ private class LruKeyRoulette(
                 return emptyMap()
             }
             return try {
-                Json.decodeFromString(plainJson)
+                // 已加密的旧版缓存键仍可能是明文 key：同样逐键哈希迁移，
+                // 下一次 saveCache 落盘即为哈希键。
+                hashLruCacheKeys(Json.decodeFromString<LruCache>(plainJson))
             } catch (e: Exception) {
                 AppLogger.w(TAG, "loadCache: decrypted cache is unreadable, starting empty", e)
                 emptyMap()
@@ -234,7 +361,9 @@ private class LruKeyRoulette(
 
     private fun saveCache(cache: LruCache) {
         try {
-            File(context.cacheDir, LRU_CACHE_FILE).writeText(encryptCacheJson(Json.encodeToString(cache)))
+            // 落盘前再哈希一遍：任何路径带进来的明文键都不以明文形态进文件。
+            File(context.cacheDir, LRU_CACHE_FILE)
+                .writeText(encryptCacheJson(Json.encodeToString(hashLruCacheKeys(cache))))
         } catch (e: Exception) {
             AppLogger.w(TAG, "saveCache: failed to persist LRU key cache", e)
         }

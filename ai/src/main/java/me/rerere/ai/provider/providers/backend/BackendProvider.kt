@@ -49,6 +49,16 @@ import kotlin.uuid.Uuid
  *   共享服务端当前活跃会话）。当多个对话同时发往同一 `baseUrl` 时，按 `baseUrl` 串行排队并自动
  *   resume 各自会话，避免第二个对话直接因 409 `/submit 失败` 报错或串流。
  */
+/**
+ * Backend 凭据字段（password/token）展开：空保持空（无鉴权语义），字面量原样，
+ * `$$引用` 命中给真值，未命中抛配置错误（消息只含字段名与引用名）。
+ */
+internal fun expandBackendCredential(raw: String, what: String): String =
+    ProviderKeyRefs.expandOrNull(raw) ?: throw IllegalStateException(
+        "Backend $what credential reference unresolved: ${raw.trim()} " +
+            "(entry missing, deleted, or undecryptable; fix the reference in Settings)",
+    )
+
 class BackendProvider(
     private val clientFactory: (ProviderSetting.Backend) -> BackendApi,
     private val httpClient: OkHttpClient,
@@ -65,11 +75,12 @@ class BackendProvider(
     ) : this(
         clientFactory = { setting ->
             BackendApi(
-                // baseUrl 可能是 $$名字.endpoint 引用：进 client 前先解析（未命中原样返回）
+                // baseUrl / password / token 均可为 $$引用：进 client 前统一展开，
+                // 未命中抛配置错误，绝不把引用字面量当真值发出。
                 baseUrl = ProviderKeyRefs.expand(setting.baseUrl),
                 username = setting.username,
-                password = setting.password,
-                token = setting.token,
+                password = expandBackendCredential(setting.password, "password"),
+                token = expandBackendCredential(setting.token, "token"),
                 client = httpClient,
             )
         },
@@ -78,6 +89,10 @@ class BackendProvider(
         interactionHandler = interactionHandler,
         sessionPathStore = sessionPathStore,
     )
+
+    /** Backend 凭据字段展开：空保持空，字面量原样，引用未命中抛配置错误。 */
+    private fun expandCredential(raw: String, what: String): String =
+        expandBackendCredential(raw, what)
 
     // custom 类型复用 OpenAI 兼容协议（baseUrl + token 作为 apiKey）
     private val chatCompletionsAPI = ChatCompletionsAPI(client = httpClient, keyRoulette = KeyRoulette.default())
@@ -266,8 +281,8 @@ class BackendProvider(
                 BackendSseClient(
                     baseUrl = baseUrl,
                     username = providerSetting.username,
-                    password = providerSetting.password,
-                    token = providerSetting.token,
+                    password = expandCredential(providerSetting.password, "password"),
+                    token = expandCredential(providerSetting.token, "token"),
                     client = httpClient,
                     historyLoader = blockingLoader { api.getHistory() },
                     statusLoader = blockingLoader { api.getStatus() },
@@ -329,7 +344,7 @@ class BackendProvider(
                 baseUrl = baseUrl,
                 // 自定义后端可以不设鉴权：空 token 不能原样传给 KeyRoulette（空 key 会直接抛错），
                 // 给一个占位值，服务端不校验时会被忽略，需要鉴权的服务端仍会返回 401。
-                apiKey = providerSetting.token.ifBlank { "unused" },
+                apiKey = expandCredential(providerSetting.token, "token").ifBlank { "unused" },
             )
         chatCompletionsAPI.streamText(openaiSetting, messages, params).collect { emit(it) }
     }

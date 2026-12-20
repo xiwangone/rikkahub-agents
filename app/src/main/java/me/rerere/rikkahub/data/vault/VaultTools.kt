@@ -11,6 +11,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.rikkahub.data.log.AppLog
 
 /**
  * Vault 凭证工具（App 内 AI 凭证中枢）。
@@ -59,16 +60,20 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
     description =
         "List credentials stored in the vault (names only, never values). " +
             "Supports optional keyword search (matches name / description, case-insensitive), " +
-            "optional group filter, and sorting. SSH key entries show their public-key SHA256 fingerprint. " +
+            "optional group and type filters, and sorting. SSH key entries show their public-key SHA256 fingerprint. " +
+            "Pass compact=true to print only name/group/type/use per line (no meta, vfp, description) for large vaults. " +
             "Pass duplicates=true to also report suspicious same-group-same-length duplicates (read-only hint). " +
             "Results are sorted by group then name by default. " +
+            "Each line shows type, usage posture (use=...), placeholder marking for unfilled values, and last_used when known. " +
             "Use to discover which credential names are available before calling vault_ssh_exec / vault_http_exec.",
     parameters = {
         InputSchema.Obj(
             properties =
                 buildJsonObject {
-                    put("group", buildJsonObject { put("type", "string"); put("description", "Filter by group: Git/AI/ECS/MCP/Notification/SSH/Other") })
+                    put("group", buildJsonObject { put("type", "string"); put("description", "Filter by group: " + VAULT_KNOWN_GROUPS.joinToString("/")) })
                     put("keyword", buildJsonObject { put("type", "string"); put("description", "Optional search keyword (matches name or description, case-insensitive)") })
+                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type filter (e.g. api-key / ssh-key / ssh-certificate / basic-auth / totp / custom-fields / cloud-ak / oauth2-client-credentials / multi-fields / mtls-client-cert / cookie-session / saml-assertion)") })
+                    put("compact", buildJsonObject { put("type", "boolean"); put("description", "When true, print only name/group/type/use per line (no meta, vfp, description) for large vaults; default false") })
                     put("sort", buildJsonObject { put("type", "string"); put("description", "Sort order: name / group / length (default group-then-name)") })
                     put("duplicates", buildJsonObject { put("type", "boolean"); put("description", "When true, also report same-value entries (exact match by value fingerprint; plaintext is never compared) as a read-only hint") })
                 },
@@ -79,12 +84,15 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
         runCatching { repository.backfillMissingTypes() }
         val group = params.jsonObjectOrNull?.optString("group")
         val keyword = params.jsonObjectOrNull?.optString("keyword")?.trim()?.lowercase()
+        val typeFilter = params.jsonObjectOrNull?.optString("type")?.trim()?.lowercase()
+        val compact = params.jsonObjectOrNull?.optString("compact")?.toBooleanStrictOrNull() ?: false
         val sort = params.jsonObjectOrNull?.optString("sort")
         val showDupes = params.jsonObjectOrNull?.optString("duplicates")?.toBooleanStrictOrNull() ?: false
-        val all = repository.getAll()
+        val all = repository.getAll().filter { !CredentialMeta.decode(it.metaJson).containsKey("trashed_at") }
         val filtered =
             all
                 .filter { e -> group == null || e.grp == group }
+                .filter { e -> typeFilter.isNullOrBlank() || CredentialType.normalize(e.type) == CredentialType.normalize(typeFilter) }
                 .filter { e -> keyword == null || e.name.lowercase().contains(keyword) || e.description.lowercase().contains(keyword) }
         val entries =
             when (sort) {
@@ -93,6 +101,10 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
                 "length" -> filtered.sortedBy { it.valueLength }
                 else -> filtered.sortedWith(compareBy({ it.grp }, { it.name.lowercase() }))
             }
+        // last_used from audit aggregation; failure degrades to no annotation.
+        val statsByName = VaultFinalHelpers.statsByName(
+            runCatching { repository.recentAudit(500) }.getOrDefault(emptyList()),
+        )
         val sb = StringBuilder()
         if (showDupes) {
             // 精确判重：按值指纹（同指纹 = 同值；指纹随保存写进 meta，无指纹的旧条目不计入；
@@ -121,15 +133,37 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
         } else {
             sb.append("Vault entries (${entries.size}):\n")
             entries.forEach { e ->
+                if (compact) {
+                    val tt = if (e.type.isNotBlank()) " <${e.type}>" else ""
+                    val em = CredentialMeta.decode(e.metaJson)
+                    val placeholder = if (e.valueLength == 0) " placeholder(value-not-filled)" else ""
+                    sb.append("${e.name}  [${e.grp}]$tt$placeholder ${vaultUsageHint(e.type, em)}\n")
+                    return@forEach
+                }
                 val fp = if (e.publicKey.isNotBlank()) " fp=${SshKeyGenerator.fingerprint(e.publicKey) ?: "?"}" else ""
                 val tt = if (e.type.isNotBlank()) " <${e.type}>" else ""
                 val em = CredentialMeta.decode(e.metaJson)
                 val vfp = em["value_fp"]?.take(8)?.let { " vfp=$it" } ?: ""
                 val metaBrief =
-                    em.filterKeys { it != "value_fp" }.entries
+                    em.filterKeys {
+                        it != "value_fp" && it != "custom.posture_guide" &&
+                            it != "body_template" && it != "header_template"
+                    }.entries
                         .joinToString(", ") { (k, v) -> "$k=$v" }
                         .let { if (it.isBlank()) "" else " {$it}" }
-                sb.append("${e.name}  [${e.grp}]$tt len=${e.valueLength}$fp$vfp$metaBrief  ${e.description}\n")
+                val placeholder = if (e.valueLength == 0) " placeholder(value-not-filled)" else ""
+                val stats = statsByName[e.name]
+                val lastUsed = stats?.let {
+                    " last_used=" + java.time.Instant.ofEpochMilli(it.lastUsedMs).toString() +
+                        " uses=${it.count}" + (it.lastOutcome?.let { o -> " last_outcome=$o" } ?: "")
+                } ?: ""
+                val expiry = VaultFinalHelpers.expiryStatus(em, System.currentTimeMillis())
+                    ?.takeIf { it != "expires_ok" }?.let { " $it" } ?: ""
+                val lock = if (VaultFinalHelpers.isBiometricLocked(em)) " biometric_lock" else ""
+                sb.append(
+                    "${e.name}  [${e.grp}]$tt len=${e.valueLength}$placeholder " +
+                        "${vaultUsageHint(e.type, em)}$lastUsed$expiry$lock$fp$vfp$metaBrief  ${e.description}\n",
+                )
                 // 体检结论：只落 ERROR（WARN 是"写法非标准但可用"，逐条显示会刷屏）。
                 // 列表侧不解密条目值 → 私钥传 null，只覆盖公钥侧的形态/结构问题；
                 // 文本只取 Code 名，不拼 Issue.detail（那是界面文案，工具输出保持中性可机读）。
@@ -160,7 +194,7 @@ fun vaultCredentialPrepareTool(repository: CredentialVaultRepository): Tool = To
                 buildJsonObject {
                     put("name", buildJsonObject { put("type", "string"); put("description", "Credential name, e.g. NEW_SERVER_API_KEY") })
                     put("description", buildJsonObject { put("type", "string"); put("description", "What this credential is for") })
-                    put("group", buildJsonObject { put("type", "string"); put("description", "Vault group: Git/AI/ECS/MCP/Notification/SSH/Other") })
+                    put("group", buildJsonObject { put("type", "string"); put("description", "Vault group: " + VAULT_KNOWN_GROUPS.joinToString("/")) })
                     put("public_key", buildJsonObject { put("type", "string"); put("description", "Optional SSH public key line (plaintext, for SSH key entries; helps AI identify the key later)") })
                     put("meta", buildJsonObject {
                         put("type", "object")
@@ -201,14 +235,20 @@ fun vaultCredentialPrepareTool(repository: CredentialVaultRepository): Tool = To
                             obj.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { c -> k to c } }.toMap(),
                         )
                     } ?: ""
-                repository.save(
-                    name = finalName,
-                    value = "", // 占位：值留空，用户稍后填写
-                    description = desc,
-                    group = group,
-                    publicKey = pub,
-                    metaJson = metaJson,
-                )
+                // 只新建：预检与写入之间同名被占也明确拒绝，不清空已有条目的描述/分组/公钥
+                try {
+                    repository.insertNew(
+                        name = finalName,
+                        value = "", // 占位：值留空，用户稍后填写
+                        description = desc,
+                        group = group,
+                        publicKey = pub,
+                        metaJson = metaJson,
+                    )
+                } catch (e: IllegalStateException) {
+                    AppLog.w("VaultTools", "placeholder creation refused for existing name $finalName", e)
+                    return@Tool listOf(UIMessagePart.Text("❌ Credential already exists: $finalName (placeholder creation refused to avoid overwriting existing credential metadata and public key; use vault_credential_update to change metadata)"))
+                }
                 repository.logAccess(finalName, "ai-tool", "prepare")
                 listOf(
                     UIMessagePart.Text(
@@ -286,14 +326,16 @@ fun vaultGenKeyTool(
                     put("group", buildJsonObject { put("type", "string"); put("description", "Vault group (default SSH)") })
                     put("comment", buildJsonObject { put("type", "string"); put("description", "Public key comment suffix, e.g. 'pc-main@Yao'. Default 'generated@Yao'. Always include purpose + @Yao for traceability.") })
                     put("type", buildJsonObject { put("type", "string"); put("description", "Key type: ED25519 (recommended) / RSA / RSA4096 / ECDSA / ECDSA384 / ECDSA521 / WIREGUARD / AGE / OPENPGP (default RSA for backward compat)") })
+                    put("overwrite", buildJsonObject { put("type", "boolean"); put("description", "Explicitly replace an existing entry with the same name (default false: existing names are refused so a private key is never silently overwritten)") })
                     put("uid", buildJsonObject { put("type", "string"); put("description", "Identity for OPENPGP ('Name <email>') or subject for X.509 ('CN=host, O=Org'; a bare name is treated as CN). Defaults per type.") })
                 },
         )
     },
     needsApproval = { true },
     execute = { params ->
-        if (!VaultSessionManager(context).hasActiveAuthorization()) {
-            return@Tool listOf(UIMessagePart.Text("❌ Not authorized: complete Vault authorization first (30 minutes or always valid), then call this tool"))
+        // 生成新条目是整库级操作：限名会话不能借初步门新建任意条目，须不限名会话。
+        if (!VaultSessionManager(context).hasUnrestrictedAuthorization()) {
+            return@Tool listOf(UIMessagePart.Text("❌ Not authorized: generating a key needs an unrestricted vault authorization (a name-restricted session cannot create entries), then call this tool"))
         }
         val rawName = params.jsonObjectOrNull?.optString("name")?.ifBlank { null }
         val rawGroup = params.jsonObjectOrNull?.optString("group")?.ifBlank { null }
@@ -315,8 +357,9 @@ fun vaultGenKeyTool(
         if (!CredentialVaultRepository.validateCredentialName(finalName)) {
             return@Tool listOf(UIMessagePart.Text("❌ Credential name is invalid (must be UPPER_SNAKE_CASE, max 64 chars): $name"))
         }
-        if (repository.getByName(finalName) != null) {
-            return@Tool listOf(UIMessagePart.Text("❌ Credential name already exists: $finalName (specify a new name, or explicitly delete the old entry first, to avoid silently overwriting the existing private key)"))
+        val overwrite = params.jsonObjectOrNull?.optString("overwrite")?.toBooleanStrictOrNull() ?: false
+        if (!overwrite && repository.getByName(finalName) != null) {
+            return@Tool listOf(UIMessagePart.Text("❌ Credential name already exists: $finalName (specify a new name, delete the old entry first, or pass overwrite=true explicitly, to avoid silently overwriting the existing private key)"))
         }
         // 强制注释带 RikkaHub Agents 标识便于溯源；未指定时默认用途注释
         val comment =
@@ -327,16 +370,32 @@ fun vaultGenKeyTool(
             }
         val key = VaultKeyGenerator.generate(keyType, comment, uidStr ?: "")
         val fp = VaultKeyGenerator.fingerprintOf(key.publicText)
-        repository.save(
-            name = finalName,
-            value = key.privateText,
-            // 与界面路径的描述保持一致，并带上 RikkaHub Agents 标识便于溯源；
-            // 用英文避免硬编码中文（描述会入库并可能被多语言用户看到）
-            description = "Key pair (generated by RikkaHub Agents, ${keyType.label}, "
-                + DateTimeFormatter.ofPattern("yyyy-MM-dd", java.util.Locale.US).format(LocalDate.now()) + ")",
-            group = group,
-            publicKey = key.publicText,
-        )
+        // 描述用英文避免硬编码中文（描述会入库并可能被多语言用户看到）
+        val generatedDescription = "Key pair (generated by RikkaHub Agents, ${keyType.label}, " +
+            DateTimeFormatter.ofPattern("yyyy-MM-dd", java.util.Locale.US).format(LocalDate.now()) + ")"
+        if (overwrite) {
+            repository.save(
+                name = finalName,
+                value = key.privateText,
+                description = generatedDescription,
+                group = group,
+                publicKey = key.publicText,
+            )
+        } else {
+            // 只新建：预检后同名被占也拒绝，不静默覆盖已有私钥
+            try {
+                repository.insertNew(
+                    name = finalName,
+                    value = key.privateText,
+                    description = generatedDescription,
+                    group = group,
+                    publicKey = key.publicText,
+                )
+            } catch (e: IllegalStateException) {
+                AppLog.w("VaultTools", "key generation refused for existing name $finalName", e)
+                return@Tool listOf(UIMessagePart.Text("❌ Credential name already exists: $finalName (specify a new name, delete the old entry first, or pass overwrite=true explicitly, to avoid silently overwriting the existing private key)"))
+            }
+        }
         repository.logAccess(finalName, "ai-tool", "gen_key")
         listOf(
             UIMessagePart.Text(

@@ -53,7 +53,11 @@ data class Conversation(
     // Read-only list summary carried from storage; recomputed from the
     // messages on every save, never serialized with the conversation.
     @Transient
-    val preview: String = ""
+    val preview: String = "",
+    // 加载时跳过的消息页/损坏节点数（>0 表示内存快照不完整，保存时拒绝全量重写节点表，
+    // 否则被跳过的节点会被全删重插永久删除）。仅内存标记，不序列化、不落库。
+    @Transient
+    val skippedNodeCount: Int = 0
 ) {
     val files: List<Uri>
         get() = messageNodes
@@ -66,7 +70,11 @@ data class Conversation(
      */
     val currentMessages
         get(): List<UIMessage> {
-            return messageNodes.map { node -> node.messages[node.selectIndex] }
+            // 存量空 node / 越界 selectIndex 不让整轮请求崩溃：空 node 跳过，
+            // 越界时回落到该 node 的最后一条分支。正常写入路径不产生这两种形状。
+            return messageNodes.mapNotNull { node ->
+                node.messages.getOrNull(node.selectIndex) ?: node.messages.lastOrNull()
+            }
         }
 
     fun getMessageNodeByMessage(message: UIMessage): MessageNode? {
@@ -78,7 +86,9 @@ data class Conversation(
     }
 
     fun updateCurrentMessages(messages: List<UIMessage>): Conversation {
-        val newNodes = this.messageNodes.toMutableList()
+        // 空 node 没有可对应的消息，留着会让新消息的下标与 node 下标错位；
+        // 回写时直接丢掉（存量数据兜底，正常路径不产生空 node）。
+        val newNodes = this.messageNodes.filter { it.messages.isNotEmpty() }.toMutableList()
         // 一次性建立 messageId -> 节点下标 的索引：原实现对每条消息都全量扫描节点，
         // 长会话（数百个节点 × 每块携带的全量消息）下是 O(N²)，流式期间每 120ms
         // 触发一次会明显拖慢；索引化后为 O(N)。

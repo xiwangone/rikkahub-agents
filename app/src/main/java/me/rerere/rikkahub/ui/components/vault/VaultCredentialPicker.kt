@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
@@ -187,6 +186,7 @@ fun VaultCredentialPickerDialog(
                                     selected = typeFilter == t,
                                     onClick = { typeFilter = t },
                                     label = { Text(vaultTypeLabelText(t)) },
+                                    leadingIcon = { VaultTypeMark(t, size = 20.dp) },
                                 )
                             }
                         }
@@ -241,12 +241,15 @@ fun VaultCredentialPickerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            val typeDesign = vaultTypeDesign(entry.type)
+                            val (typeContainer, typeContent) = vaultToneColors(typeDesign.tone)
                             CardGroupIcon(
-                                icon = HugeIcons.Key01,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                icon = typeDesign.icon,
+                                containerColor = typeContainer,
+                                contentColor = typeContent,
                                 modifier = Modifier.size(34.dp),
                                 iconSize = 18.dp,
+                                containerShape = vaultIconShape(typeDesign.shape),
                             )
                             VaultEntryHeadline(
                                 entry = entry,

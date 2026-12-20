@@ -62,7 +62,11 @@ interface WorkspaceBackend {
      * 按环境内绝对路径写入 UTF-8 文本, 父目录不存在时自动创建; 返回的条目 path 为绝对路径。
      * [mode] 为八进制权限(如 755), 由调用方校验后传入, 为空时保持环境默认。
      */
-    fun writeAbsoluteText(path: String, text: String, overwrite: Boolean, mode: String? = null): WorkspaceFileEntry
+    fun writeAbsoluteText(path: String, text: String, overwrite: Boolean, mode: String? = null): WorkspaceFileEntry =
+        writeAbsoluteBytes(path, text.toByteArray(Charsets.UTF_8), overwrite, mode)
+
+    /** 按环境内绝对路径写入原始字节（二进制文件凭证注入用），语义同 [writeAbsoluteText]。 */
+    fun writeAbsoluteBytes(path: String, bytes: ByteArray, overwrite: Boolean, mode: String? = null): WorkspaceFileEntry
 
     /** 按环境内绝对路径创建目录, 已是目录时直接返回该条目 */
     fun createAbsoluteFolder(path: String): WorkspaceFileEntry

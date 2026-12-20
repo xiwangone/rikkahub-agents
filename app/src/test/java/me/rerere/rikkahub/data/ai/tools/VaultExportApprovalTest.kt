@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.vault.VAULT_EXPORT_FILE_MODE
 import me.rerere.rikkahub.data.vault.prepareVaultExportApprovalInput
+import me.rerere.rikkahub.data.vault.vaultExportDefaultRelativePath
 import me.rerere.rikkahub.data.vault.writeVaultExportFile
 import me.rerere.rikkahub.ui.components.message.tools.vaultExportApprovalDetails
 import me.rerere.rikkahub.ui.components.message.tools.vaultExportSafeArguments
@@ -25,6 +26,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, application = Application::class)
 class VaultExportApprovalTest {
+    @Test fun encryptedDefaultPathUsesJsonSuffix() {
+        assertEquals("tmp/load-creds-export.vault.json", vaultExportDefaultRelativePath("encrypted"))
+        assertEquals("tmp/load-creds-export.sh", vaultExportDefaultRelativePath("script"))
+        assertEquals("tmp/load-creds-export.sh", vaultExportDefaultRelativePath(""))
+    }
     @get:Rule
     val tempFolder = TemporaryFolder()
     private var harness: TestWorkspaceRepository? = null

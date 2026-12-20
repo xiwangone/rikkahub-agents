@@ -60,8 +60,8 @@ class ConversationRepository(
             limit = limit,
             sortByCreatedAt = sortByCreatedAt,
         ).map { entity ->
-            val nodes = loadMessageNodes(entity.id)
-            conversationEntityToConversation(entity, nodes)
+            val (nodes, skipped) = loadMessageNodes(entity.id)
+            conversationEntityToConversation(entity, nodes, skipped)
         }
     }
 
@@ -306,8 +306,8 @@ class ConversationRepository(
     suspend fun getConversationById(uuid: Uuid): Conversation? {
         val entity = conversationDAO.getConversationById(uuid.toString())
         return if (entity != null) {
-            val nodes = loadMessageNodes(entity.id)
-            conversationEntityToConversation(entity, nodes)
+            val (nodes, skipped) = loadMessageNodes(entity.id)
+            conversationEntityToConversation(entity, nodes, skipped)
         } else null
     }
 
@@ -337,6 +337,35 @@ class ConversationRepository(
         conversation: Conversation,
         syncFts: Boolean = true,
     ) = withContext(Dispatchers.IO) {
+        if (shouldRefuseNodeRewrite(conversation)) {
+            // 加载时跳过过消息页（blob 超限）或坏节点，快照不完整：按位置重建 node_index
+            // 会写错行，全删重插会删掉被跳过的节点。但也不能什么都不写——这一轮新消息
+            // 只在内存里，重启即丢（此前只记一条 e 级日志，用户看不到任何提示）。
+            // 改按节点 id 增量落盘：已有 id 只更新内容、保留库里的 node_index；新节点
+            // 追加在 max(node_index) 之后。这种降级会话里的删除不生效（只记日志）。
+            // FTS 同样不改：indexConversation 按快照重建，会把跳过的节点从索引里删掉。
+            AppLog.e(
+                TAG,
+                "updateConversation: partial snapshot (skipped=${conversation.skippedNodeCount}), " +
+                    "appending nodes by id instead of rewriting conv=${conversation.id}",
+            )
+            val convEntity = conversationToConversationEntity(conversation)
+            val nodeEntities = buildMessageNodeEntities(conversation.id.toString(), conversation.messageNodes)
+            database.withTransaction {
+                conversationDAO.update(convEntity)
+                if (nodeEntities.isNotEmpty()) {
+                    val conversationId = conversation.id.toString()
+                    val stored = messageNodeDAO.getNodeIdsAndIndexes(conversationId)
+                    val plan = planPartialNodeSave(
+                        nodeEntities = nodeEntities,
+                        storedIndexes = stored.associate { it.id to it.nodeIndex },
+                    )
+                    plan.updates.forEach { entity -> messageNodeDAO.update(entity) }
+                    if (plan.appends.isNotEmpty()) messageNodeDAO.insertAll(plan.appends)
+                }
+            }
+            return@withContext
+        }
         // 先在 IO 线程事务外完成全量 JSON 序列化，缩短 SQLite 写锁持有时间，避免阻塞侧栏分页流
         val convEntity = conversationToConversationEntity(conversation)
         val nodeEntities = buildMessageNodeEntities(conversation.id.toString(), conversation.messageNodes)
@@ -380,8 +409,8 @@ class ConversationRepository(
         val total = allIds.size
         allIds.forEachIndexed { index, id ->
             val entity = conversationDAO.getConversationById(id) ?: return@forEachIndexed
-            val nodes = loadMessageNodes(entity.id)
-            val conversation = conversationEntityToConversation(entity, nodes)
+            val (nodes, skipped) = loadMessageNodes(entity.id)
+            val conversation = conversationEntityToConversation(entity, nodes, skipped)
             messageFtsManager.indexConversation(conversation)
             onProgress(index + 1, total)
         }
@@ -399,8 +428,8 @@ class ConversationRepository(
         val total = allIds.size
         allIds.forEachIndexed { index, id ->
             val entity = conversationDAO.getConversationById(id) ?: return@forEachIndexed
-            val nodes = loadMessageNodes(entity.id)
-            val conversation = conversationEntityToConversation(entity, nodes)
+            val (nodes, skipped) = loadMessageNodes(entity.id)
+            val conversation = conversationEntityToConversation(entity, nodes, skipped)
             messageFtsManager.indexConversation(conversation)
             onProgress(index + 1, total)
         }
@@ -424,8 +453,9 @@ class ConversationRepository(
     /** 实体 → 会话。真实现在顶层 [conversationEntityToConversationImpl]。 */
     fun conversationEntityToConversation(
         conversationEntity: ConversationEntity,
-        messageNodes: List<MessageNode>
-    ): Conversation = conversationEntityToConversationImpl(conversationEntity, messageNodes)
+        messageNodes: List<MessageNode>,
+        skippedNodeCount: Int = 0
+    ): Conversation = conversationEntityToConversationImpl(conversationEntity, messageNodes, skippedNodeCount)
 
     fun getPinnedConversations(sortByCreatedAt: Boolean = false): Flow<List<Conversation>> {
         return conversationDAO
@@ -453,6 +483,21 @@ class ConversationRepository(
         )
     }
 
+    /** 单列更新会话标题，不触碰消息节点与预览。 */
+    suspend fun updateConversationTitle(conversationId: Uuid, title: String) {
+        conversationDAO.updateTitle(id = conversationId.toString(), title = title)
+    }
+
+    /** 单列更新会话置顶状态，不触碰消息节点与预览。 */
+    suspend fun updateConversationPinned(conversationId: Uuid, isPinned: Boolean) {
+        conversationDAO.updatePinned(id = conversationId.toString(), isPinned = isPinned)
+    }
+
+    /** 单列更新会话所属助手并清空文件夹归属（文件夹按助手分组）。 */
+    suspend fun updateConversationAssistantId(conversationId: Uuid, assistantId: Uuid) {
+        conversationDAO.updateAssistantId(id = conversationId.toString(), assistantId = assistantId.toString())
+    }
+
     private fun conversationSummaryToConversation(entity: LightConversationEntity): Conversation {
         return Conversation(
             id = Uuid.parse(entity.id),
@@ -468,7 +513,7 @@ class ConversationRepository(
         )
     }
 
-    private suspend fun loadMessageNodes(conversationId: String): List<MessageNode> {
+    private suspend fun loadMessageNodes(conversationId: String): Pair<List<MessageNode>, Int> {
         val favoriteNodeIds = favoriteDAO
             .getFavoriteNodeIdsOfConversation(conversationId)
             .mapNotNull { runCatching { Uuid.parse(it) }.getOrNull() }
@@ -476,6 +521,7 @@ class ConversationRepository(
 
         return database.withTransaction {
             val nodes = mutableListOf<MessageNode>()
+            var skipped = 0
             var offset = 0
             val pageSize = 64
             while (true) {
@@ -485,6 +531,7 @@ class ConversationRepository(
                     // 带上 conversationId 与 offset，否则「哪次会话的第几页被跳过」
                     // 在时间线里查不出来，缺失的消息页无法定位。
                     AppLog.e(TAG, "loadMessageNodes: blob too big, skipping page conv=$conversationId offset=$offset", e)
+                    skipped += pageSize
                     offset += pageSize
                     continue
                 } catch (e: CancellationException) {
@@ -492,12 +539,13 @@ class ConversationRepository(
                     throw e
                 } catch (e: IllegalStateException) {
                     AppLog.e(TAG, "loadMessageNodes: illegal state, skipping page conv=$conversationId offset=$offset", e)
+                    skipped += pageSize
                     offset += pageSize
                     continue
                 }
                 if (page.isEmpty()) break
                 page.forEach { entity ->
-                    val messages = decodeNodeMessages(entity.id, entity.messages) ?: return@forEach
+                    val messages = decodeNodeMessages(entity.id, entity.messages) ?: run { skipped += 1; return@forEach }
                     val nodeId = Uuid.parse(entity.id)
                     nodes.add(
                         MessageNode(
@@ -510,7 +558,7 @@ class ConversationRepository(
                 }
                 offset += page.size
             }
-            nodes
+            nodes to skipped
         }
     }
 
@@ -598,12 +646,21 @@ internal fun conversationToConversationEntityImpl(conversation: Conversation): C
 
 internal fun conversationEntityToConversationImpl(
     conversationEntity: ConversationEntity,
-    messageNodes: List<MessageNode>
+    messageNodes: List<MessageNode>,
+    skippedNodeCount: Int = 0
 ): Conversation {
     return Conversation(
         id = Uuid.parse(conversationEntity.id),
         title = conversationEntity.title,
-        messageNodes = messageNodes.filter { it.messages.isNotEmpty() },
+        // 存量空 node 读到直接丢掉，越界 selectIndex 钳制到分支范围内，
+        // 避免旧数据让取当前消息崩溃。
+        messageNodes = messageNodes.mapNotNull { node ->
+            if (node.messages.isEmpty()) {
+                null
+            } else {
+                node.copy(selectIndex = node.selectIndex.coerceIn(0, node.messages.lastIndex))
+            }
+        },
         createAt = Instant.ofEpochMilli(conversationEntity.createAt),
         updateAt = Instant.ofEpochMilli(conversationEntity.updateAt),
         assistantId = Uuid.parse(conversationEntity.assistantId),
@@ -624,6 +681,7 @@ internal fun conversationEntityToConversationImpl(
         isSubAgentRun = conversationEntity.isSubAgentRun,
         chatModelId = decodeChatModelId(conversationEntity.chatModelId),
         preview = conversationEntity.preview,
+        skippedNodeCount = skippedNodeCount,
     )
 }
 
@@ -647,7 +705,11 @@ internal fun computeConversationPreview(conversation: Conversation): String {
         val summary = summarizePreviewText(text)
         if (summary.isNotEmpty()) return summary
     }
-    return conversation.preview
+    // Light loads carry no nodes at all: keep the stored summary so a
+    // metadata-only save does not wipe it. A loaded conversation whose
+    // messages hold no user/assistant text (deleted, image- or tool-only)
+    // has no summary anymore, so the stale preview must not survive.
+    return if (conversation.messageNodes.isEmpty()) conversation.preview else ""
 }
 
 internal fun summarizePreviewText(raw: String): String {
@@ -660,7 +722,14 @@ internal fun summarizePreviewText(raw: String): String {
     text = text.replace(Regex("(?m)^\\s*>\\s?"), "")
     text = text.replace(Regex("(?m)^\\s*(?:[-*+]|\\d+[.)])\\s+"), "")
     text = text.replace(Regex("<[^>]+>"), " ")
-    text = text.replace(Regex("(\\*\\*|__|~~|\\*|_|`)"), "")
+    // Strip only paired emphasis markers; a lone "_" or "*" is content
+    // (file names, multiplication) and must survive into the preview.
+    text = text.replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
+    text = text.replace(Regex("__(.+?)__"), "$1")
+    text = text.replace(Regex("~~(.+?)~~"), "$1")
+    text = text.replace(Regex("\\*(.+?)\\*"), "$1")
+    text = text.replace(Regex("(?<!\\w)_(.+?)_(?!\\w)"), "$1")
+    text = text.replace(Regex("`([^`]+)`"), "$1")
     text = text.replace(Regex("\\s+"), " ").trim()
     return text.take(100)
 }
@@ -715,3 +784,43 @@ internal fun decodeChatSuggestions(conversationId: String, raw: String): List<St
     runCatching { JsonInstant.decodeFromString<List<String>>(raw) }
         .onFailure { AppLog.w(TAG, "decodeChatSuggestions: broken suggestions, fallback to empty, conv=$conversationId", it) }
         .getOrDefault(emptyList())
+
+/** 加载跳过过消息页/损坏节点时快照不完整，保存必须拒绝全量重写节点表。 */
+internal fun shouldRefuseNodeRewrite(conversation: Conversation): Boolean =
+    conversation.skippedNodeCount > 0
+
+/** 降级保存的落盘计划：[updates] 按 id 更新内容，[appends] 以新 node_index 追加。 */
+internal data class PartialNodeSavePlan(
+    val updates: List<MessageNodeEntity>,
+    val appends: List<MessageNodeEntity>,
+)
+
+/**
+ * 部分加载快照的增量落盘计划（纯函数，可单测）。
+ *
+ * 已落盘的节点只更新内容、沿用库里的 node_index（快照位置因跳页已错位）；
+ * 新节点按快照顺序追加在库内最大 index 之后。快照里同 id 重复出现时
+ * 只保留最后一份内容、沿用首次分配的位置，避免主键冲突整批失败。
+ * 库里有、快照里没有的节点（被跳过的页、降级态下删掉的节点）一律不动：
+ * 降级态的删除不落盘，这是保住旧数据的已知取舍。
+ */
+internal fun planPartialNodeSave(
+    nodeEntities: List<MessageNodeEntity>,
+    storedIndexes: Map<String, Int>,
+): PartialNodeSavePlan {
+    var nextIndex = (storedIndexes.values.maxOrNull() ?: -1) + 1
+    val updates = linkedMapOf<String, MessageNodeEntity>()
+    val appends = linkedMapOf<String, MessageNodeEntity>()
+    nodeEntities.forEach { entity ->
+        when {
+            entity.id in storedIndexes ->
+                updates[entity.id] = entity.copy(nodeIndex = storedIndexes.getValue(entity.id))
+            entity.id in appends -> appends[entity.id] = entity.copy(nodeIndex = appends.getValue(entity.id).nodeIndex)
+            else -> {
+                appends[entity.id] = entity.copy(nodeIndex = nextIndex)
+                nextIndex += 1
+            }
+        }
+    }
+    return PartialNodeSavePlan(updates.values.toList(), appends.values.toList())
+}

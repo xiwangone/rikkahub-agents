@@ -79,6 +79,7 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -118,7 +119,7 @@ fun DoctorScreen(vm: DoctorViewModel = koinViewModel()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = innerPadding + PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             item(key = "summary") {
                 SummaryCard(
@@ -212,7 +213,7 @@ private fun SummaryCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.cardVertical),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -225,7 +226,7 @@ private fun SummaryCard(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.inline),
             ) {
                 Button(
                     onClick = onRunAgain,
@@ -410,7 +411,7 @@ private fun DebugApiCard(manager: DebugApiManager) {
                 Text(stringResource(R.string.setting_page_doctor_debug_api_title))
             },
             supportingContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                     Text(stringResource(R.string.setting_page_doctor_debug_api_desc))
                     Text(
                         text =
@@ -450,8 +451,8 @@ private fun DebugApiCard(manager: DebugApiManager) {
             headlineContent = { Text(stringResource(R.string.setting_page_doctor_debug_api_listen)) },
         ) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
             ) {
                 FilterChip(
                     selected = listenCfg.mode == ListenConfig.MODE_LOOPBACK,
@@ -529,7 +530,7 @@ private fun DebugApiCard(manager: DebugApiManager) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SecretRefField(
@@ -554,7 +555,7 @@ private fun DebugApiCard(manager: DebugApiManager) {
                     Text(stringResource(android.R.string.ok))
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
                 TextButton(onClick = { revealedToken = !revealedToken }) {
                     Text(
                         stringResource(
@@ -585,7 +586,7 @@ private fun DebugApiCard(manager: DebugApiManager) {
 private fun tokenSourceLabel(stored: String): String =
     when {
         stored.isBlank() -> stringResource(R.string.setting_page_doctor_debug_api_src_auto)
-        stored.startsWith(VaultProviderKeyRefs.PREFIX) ->
+        stored.trim().startsWith(VaultProviderKeyRefs.PREFIX) ->
             stringResource(
                 if (VaultProviderKeyRefs.resolveOrNull(stored) != null) {
                     R.string.setting_page_doctor_debug_api_src_ref_ok

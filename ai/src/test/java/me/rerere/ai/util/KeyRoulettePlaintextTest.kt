@@ -3,6 +3,7 @@ package me.rerere.ai.util
 import android.content.ContextWrapper
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,6 +65,36 @@ class KeyRoulettePlaintextTest {
             "lru_key_roulette.json must not contain the plaintext API key",
             content.contains(secondKey),
         )
+    }
+
+    @Test
+    fun `legacy plaintext cache is purged and rotation state migrates by hash`() {
+        val cacheDir = newTempCacheDir()
+        val secondKey = "fixture-key-2222-not-a-credential"
+        // 旧版明文缓存：键是明文 key，记录第一个 key 刚用过。
+        File(cacheDir, "lru_key_roulette.json").writeText(
+            """{"legacy-test":{"$testApiKey":${System.currentTimeMillis()}}}""",
+        )
+        resetLruMemoryCacheForTest()
+        val roulette = KeyRoulette.lru(fakeContext(cacheDir))
+        // 迁移后轮询状态保留：第一个 key 刚用过，应选第二个。
+        assertEquals(secondKey, roulette.next("$testApiKey, $secondKey", providerId = "legacy-test"))
+        // 明文文件已被立即重写清除：内容不再是明文 JSON、不含任一明文 key。
+        val content = File(cacheDir, "lru_key_roulette.json").readText()
+        assertFalse(content.trimStart().startsWith("{"))
+        assertFalse(content.contains(testApiKey))
+        assertFalse(content.contains(secondKey))
+    }
+
+    @Test
+    fun `cache keys are hashes, never the key itself`() {
+        val hashed = lruCacheKey(testApiKey)
+        assertTrue(hashed.startsWith("sha256:"))
+        assertFalse(hashed.contains(testApiKey))
+        assertEquals(hashed, lruCacheKey(testApiKey))
+        // 旧明文键迁移为哈希，已哈希的键不二次哈希。
+        val migrated = hashLruCacheKeys(mapOf("p" to mapOf(testApiKey to 1L, hashed to 2L)))
+        assertEquals(setOf(hashed), migrated.getValue("p").keys)
     }
 
     // ── 工具 ────────────────────────────────────────────────────────

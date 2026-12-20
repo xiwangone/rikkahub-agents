@@ -57,6 +57,8 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultAppLock
 import me.rerere.rikkahub.data.vault.VaultBiometric
 import me.rerere.rikkahub.data.vault.VaultExporter
+import me.rerere.rikkahub.data.vault.countVaultReferences
+import me.rerere.rikkahub.data.vault.toQuad
 import me.rerere.rikkahub.data.vault.VaultFormats
 import me.rerere.rikkahub.data.vault.VaultImportOutcome
 import me.rerere.rikkahub.data.vault.VaultPreferences
@@ -75,6 +77,8 @@ import org.koin.compose.koinInject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import androidx.compose.material3.TopAppBar
+import me.rerere.rikkahub.data.vault.decryptStoredValue
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /**
  * 安全凭证库（二级设置页，Material 3 Expressive 分组卡片样式）。
@@ -97,6 +101,8 @@ fun VaultPage() {
     var importResult by remember { mutableStateOf<String?>(null) }
     var importPassword by remember { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
+    // 清空确认框的引用计数：null = 还没查到/查不到（如实显示未知，不假装 0 处）
+    var clearRefCount by remember { mutableStateOf<Int?>(null) }
     var exportPassword by remember { mutableStateOf("") }
     var exportResult by remember { mutableStateOf<String?>(null) }
     var exportFormat by remember { mutableStateOf(VaultFormats.FORMAT_VAULT) }
@@ -166,6 +172,9 @@ fun VaultPage() {
     var sessionToken by remember { mutableStateOf<String?>(null) }
     var sessionResult by remember { mutableStateOf<String?>(null) }
     val vaultSessionManager: VaultSessionManager = koinInject()
+    val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = koinInject()
+    val sshHostRepository: me.rerere.rikkahub.data.repository.SshHostRepository = koinInject()
+    val telegramBotPreferences: me.rerere.rikkahub.data.telegram.TelegramBotPreferences = koinInject()
     val biometricEnabled by vaultPreferences.biometricEnabled.collectAsState(initial = true)
 
     val biometricBuffer: BiometricResultBuffer = koinInject()
@@ -227,7 +236,7 @@ fun VaultPage() {
                         val entries = repository.getAll()
                         val plaintexts =
                             entries.mapNotNull { e ->
-                                repository.decryptValue(e)?.let { VaultExporter.Quad(e.name, it, e.description, e.grp, e.publicKey, e.type) }
+                                repository.decryptStoredValue(e)?.let { e.toQuad(it) }
                             }
                         withContext(Dispatchers.IO) {
                             val vaultJson = VaultExporter.exportWithGroups(backupPassword, plaintexts)
@@ -327,7 +336,7 @@ fun VaultPage() {
                         val entries = repository.getAll()
                         val plaintexts =
                             entries.mapNotNull { e ->
-                                repository.decryptValue(e)?.let { VaultExporter.Quad(e.name, it, e.description, e.grp, e.publicKey, e.type) }
+                                repository.decryptStoredValue(e)?.let { e.toQuad(it) }
                             }
                         withContext(Dispatchers.IO) {
                             val output =
@@ -402,6 +411,9 @@ fun VaultPage() {
 
                             VaultImportOutcome.PasswordRequired ->
                                 importResult = resources.getString(R.string.vault_export_password_required)
+
+                            VaultImportOutcome.WrongPasswordOrCorrupt ->
+                                importResult = resources.getString(R.string.vault_import_wrong_password)
                         }
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
@@ -428,7 +440,7 @@ fun VaultPage() {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = padding + PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
             ) {
                 item {
                     CardGroup {
@@ -450,7 +462,7 @@ fun VaultPage() {
                                 }
                             },
                             supportingContent = {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.inline)) {
                                     Text(stringResource(R.string.vault_page_intro))
                                     Button(onClick = { navController.navigate(Screen.VaultCredentials) }) {
                                         Text(stringResource(R.string.vault_manage_credentials))
@@ -664,7 +676,20 @@ fun VaultPage() {
                             backupRestoreLauncher.launch(arrayOf("application/json", "*/*"))
                         },
                         backupResult = backupResult,
-                        onShowClearDialog = { showClearDialog = true },
+                        onShowClearDialog = {
+                            showClearDialog = true
+                            clearRefCount = null
+                            scope.launch {
+                                clearRefCount = runCatching {
+                                    countVaultReferences(
+                                        names = repository.getAll().map { it.name }.toSet(),
+                                        settingsStore = settingsStore,
+                                        sshHostRepository = sshHostRepository,
+                                        telegramBotPreferences = telegramBotPreferences,
+                                    )
+                                }.getOrNull()
+                            }
+                        },
                         actionNeedsAuth = ::actionNeedsAuth,
                         formatTime = ::formatTime,
                     )
@@ -675,7 +700,8 @@ fun VaultPage() {
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(padding),
+                        .padding(padding)
+                        .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -719,7 +745,20 @@ fun VaultPage() {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text(stringResource(R.string.vault_clear_confirm_title)) },
-            text = { Text(stringResource(R.string.vault_clear_confirm_text)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+                    Text(stringResource(R.string.vault_clear_confirm_text))
+                    val refCount = clearRefCount
+                    Text(
+                        if (refCount != null) {
+                            stringResource(R.string.vault_clear_ref_count, refCount)
+                        } else {
+                            stringResource(R.string.vault_clear_ref_unknown)
+                        },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -727,6 +766,7 @@ fun VaultPage() {
                         scope.launch {
                             repository.clearAll()
                             refreshCount()
+                            refreshAudit()
                         }
                     },
                 ) { Text(stringResource(R.string.vault_clear), color = MaterialTheme.colorScheme.error) }

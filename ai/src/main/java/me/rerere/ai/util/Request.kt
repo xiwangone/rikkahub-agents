@@ -28,7 +28,7 @@ fun List<CustomHeader>.toHeaders(): Headers {
                         "Custom header '${it.name}' value is in degraded state (ciphertext could not be decrypted; original ciphertext is preserved). Please re-enter the header value in Settings.",
                     )
                 }
-                add(it.name, ProviderKeyRefs.expand(it.value))
+                add(it.name, ProviderKeyRefs.expandEmbedded(it.value))
             }
     }.build()
 }

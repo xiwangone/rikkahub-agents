@@ -421,6 +421,7 @@ object ToolUIRegistry {
             VaultCredentialPrepareToolUI,
             VaultCredentialUpdateToolUI,
             VaultExportEnvToolUI,
+            VaultExportFileToolUI,
             VaultExportLoadCredsToolUI,
             VaultHttpExecToolUI,
             VaultSshExecToolUI,

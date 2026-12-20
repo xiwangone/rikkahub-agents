@@ -43,9 +43,10 @@ object VaultReferenceLocator {
      */
     fun mentions(text: String, name: String): Boolean {
         if (text.isBlank() || name.isBlank()) return false
+        // 引用大小写不敏感，反查同样不敏感，否则小写引用会被漏报。
         val pattern =
-            PATTERN_CACHE.computeIfAbsent(name) { n ->
-                Regex(Regex.escape(PREFIX + n) + "(?![A-Za-z0-9_])")
+            PATTERN_CACHE.computeIfAbsent(name.uppercase()) { n ->
+                Regex(Regex.escape(PREFIX + n) + "(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
             }
         return pattern.containsMatchIn(text)
     }
@@ -62,7 +63,7 @@ object VaultReferenceLocator {
         if (text.isBlank()) return emptyList()
         return Regex(Regex.escape(PREFIX) + "([A-Za-z0-9_]+)")
             .findAll(text)
-            .map { it.groupValues[1] }
+            .map { it.groupValues[1].uppercase() }
             .distinct()
             .toList()
     }
@@ -158,7 +159,9 @@ internal fun danglingSshHostIssues(host: SshHostEntity, known: Set<String>): Lis
             .forEach { add(location + " → " + "\$\$" + it + "(not in vault)") }
     }
     fun checkName(location: String, name: String) {
-        if (name.isNotBlank() && name !in known) {
+        // 只存引用名的字段：裸名/$$名/小写都规范化后再判悬空。
+        val normalized = vaultRefNameOf(name)
+        if (name.isNotBlank() && normalized !in known) {
             add(location + " → " + name + "(not in vault)")
         }
     }
@@ -201,7 +204,8 @@ fun vaultDanglingRefsTool(
                 .forEach { issues += location + " → " + "\$\$" + it + "(not in vault)" }
         }
         fun checkName(location: String, name: String) {
-            if (name.isNotBlank() && name !in known) {
+            val normalized = vaultRefNameOf(name)
+            if (name.isNotBlank() && normalized !in known) {
                 issues += location + " → " + name + "(not in vault)"
             }
         }
@@ -432,3 +436,117 @@ internal suspend fun findSshHostCredentialReferences(
         }
     }
 }
+
+/** 一处可能按名引用凭证的配置字段：[exactName] 为真时字段本身就是凭证名，否则按 `$$名字` 文本匹配。 */
+internal data class VaultReferenceField(
+    val location: String,
+    val text: String,
+    val exactName: Boolean = false,
+)
+
+/**
+ * 收集全部可能引用凭证的配置字段（与失效引用检查同一覆盖面）。
+ *
+ * 清空凭证库前数引用、失效引用检查都以这份清单为准，新增配置面只补一处。
+ */
+internal fun collectVaultReferenceFields(
+    settings: me.rerere.rikkahub.data.datastore.Settings,
+    telegram: me.rerere.rikkahub.data.telegram.TelegramBotConfig,
+    hosts: List<SshHostEntity>,
+): List<VaultReferenceField> = buildList {
+    settings.providers.forEach { p ->
+        add(VaultReferenceField("Model providers: " + p.name, VaultReferenceLocator.providerSecrets(p)))
+    }
+    settings.mediaGenerationProviders.forEach { p ->
+        add(VaultReferenceField("Media generation: " + p.name, VaultReferenceLocator.mediaSecrets(p)))
+    }
+    settings.searchServices.forEach { options ->
+        add(VaultReferenceField("Search services: " + options.typeKey, VaultReferenceLocator.searchSecrets(options)))
+    }
+    settings.asrProviders.forEach { p ->
+        add(VaultReferenceField("ASR: " + p.name, VaultReferenceLocator.asrSecrets(p)))
+    }
+    settings.ttsProviders.forEach { p ->
+        add(VaultReferenceField("TTS: " + p.name, VaultReferenceLocator.ttsSecrets(p)))
+    }
+    settings.mcpServers.forEach { m ->
+        add(
+            VaultReferenceField(
+                "MCP servers: " + m.commonOptions.name.ifBlank { m.id.toString().take(8) },
+                m.commonOptions.headers.joinToString(" ") { it.second },
+            ),
+        )
+    }
+    (listOf(settings.s3Config) + settings.s3Configs).distinctBy { it.id }.forEach { s3 ->
+        add(VaultReferenceField("S3 backup: " + s3.name.ifBlank { s3.id.take(8) }, s3.secretAccessKey))
+    }
+    add(VaultReferenceField("S3 upload", settings.uploadS3Config.secretAccessKey))
+    (listOf(settings.webDavConfig) + settings.webDavConfigs).distinctBy { it.id }.forEach { dav ->
+        add(VaultReferenceField("WebDAV backup: " + dav.name.ifBlank { dav.id.take(8) }, dav.password))
+    }
+    settings.localMcpProfiles.forEach { profile ->
+        add(
+            VaultReferenceField(
+                "Local MCP: " + profile.name.ifBlank { profile.id },
+                profile.authTokenRef.trim(),
+                exactName = true,
+            ),
+        )
+    }
+    add(VaultReferenceField("Web bridge", settings.webBridgeCredentialRef.trim(), exactName = true))
+    add(VaultReferenceField("Web Bridge private key path", settings.webBridgePrivateKeyPath))
+    add(VaultReferenceField("Global proxy password", settings.networkSetting.proxyPassword))
+    add(VaultReferenceField("Tailscale auth key", settings.networkSetting.tailscaleAuthKey))
+    add(VaultReferenceField("Web bridge password", settings.webBridgePassword))
+    add(VaultReferenceField("Web service access password", settings.webServerAccessPassword))
+    add(VaultReferenceField("Telegram bot token", telegram.token))
+    add(VaultReferenceField("Telegram proxy password", telegram.proxyPassword))
+    hosts.forEach { host ->
+        add(
+            VaultReferenceField(
+                "SSH host: " + host.name,
+                host.vaultCredentialRef?.trim().orEmpty(),
+                exactName = true,
+            ),
+        )
+        add(
+            VaultReferenceField(
+                "SSH host: " + host.name,
+                host.vaultCertificateRef?.trim().orEmpty(),
+                exactName = true,
+            ),
+        )
+        add(VaultReferenceField("SSH host: ${host.name} password", host.password.orEmpty()))
+        add(VaultReferenceField("SSH host: ${host.name} privateKey", host.privateKey.orEmpty()))
+        add(VaultReferenceField("SSH host: ${host.name} passphrase", host.passphrase.orEmpty()))
+        add(VaultReferenceField("SSH host: ${host.name} certificate", host.certificate.orEmpty()))
+    }
+}
+
+/**
+ * 数出引用了 [names] 中凭证的配置处数：同一字段引用同一名字只算一处，
+ * 引用多个不同名字按名字个数计。纯函数，供清空确认与单测共用。
+ */
+internal fun countVaultReferences(fields: List<VaultReferenceField>, names: Set<String>): Int =
+    fields.sumOf { field ->
+        if (field.exactName) {
+            if (field.text.isNotBlank() && field.text in names) 1 else 0
+        } else {
+            VaultReferenceLocator.extractRefs(field.text).count { it in names }
+        }
+    }
+
+/** 清空凭证库前数引用：读当前配置与已保存主机，按 [countVaultReferences] 计数。 */
+suspend fun countVaultReferences(
+    names: Set<String>,
+    settingsStore: SettingsStore,
+    sshHostRepository: SshHostRepository,
+    telegramBotPreferences: TelegramBotPreferences,
+): Int = countVaultReferences(
+    collectVaultReferenceFields(
+        settings = settingsStore.settingsFlow.first(),
+        telegram = telegramBotPreferences.current(),
+        hosts = sshHostRepository.getAll(),
+    ),
+    names,
+)

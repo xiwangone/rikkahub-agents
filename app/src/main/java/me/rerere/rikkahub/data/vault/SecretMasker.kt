@@ -79,6 +79,12 @@ object SecretMasker {
     @Volatile
     internal var cachedRules: List<SecretRule> = emptyList()
 
+    /** 清空掩码缓存（清空凭证库后调用）：规则里是全量明文，库没了就不该继续留在内存。 */
+    fun clearCache() {
+        cachedRules = emptyList()
+        cachedVersion = -1
+    }
+
     /** 刷新掩码规则（suspend）。凭证未变更时走缓存。 */
     suspend fun refresh(repository: CredentialVaultRepository) {
         val entries = repository.getAll()
@@ -87,9 +93,13 @@ object SecretMasker {
         // 先算规则、最后一起写版本：并发场景下先写版本会让其他线程在规则就绪前
         // 命中缓存直接返回（首次冷启动拿到空规则 = 全部凭证不掩）；解密中途抛异常
         // 也只让本次刷新无效，下次仍会重算，不会永久卡在旧规则上。
-        val newRules = entries.mapNotNull { e ->
-            val v = repository.decryptValue(e)?.trim() ?: return@mapNotNull null
-            classify(e.name, v)
+        val newRules = entries.flatMap { e ->
+            val v = repository.decryptStoredValue(e)?.trim() ?: return@flatMap emptyList()
+            // Typed values (multi-field, cookie, SAML, mTLS, SSH certificate)
+            // also register each secret part, so an echoed single field is
+            // masked even when the whole stored value never appears.
+            val parts = typedSecretParts(e.type, v)
+            (listOf(v) + parts).mapNotNull { classify(e.name, it) }
         }
         cachedRules = newRules
         cachedVersion = version

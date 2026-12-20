@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.vault
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
@@ -27,6 +28,13 @@ import javax.crypto.spec.SecretKeySpec
  * - 口令经 PBKDF2-HMAC-SHA256（20 万次迭代）派生密钥；
  * - 导出包不含明文、不含 SSH 私钥。
  */
+/**
+ * .vault 包解密失败：口令错误或包内容损坏（GCM 校验下两者不可区分）。
+ * 调用方据此给明确提示，不把底层加密库的原始报错串直接展示给用户。
+ */
+class VaultDecryptException(cause: Throwable? = null) :
+    Exception("Incorrect password or corrupted .vault package", cause)
+
 object VaultExporter {
 
     private const val FORMAT = "rikkahub-vault"
@@ -107,19 +115,28 @@ object VaultExporter {
     fun import(
         vaultJson: String,
         password: String,
-    ): List<Quad> {
+    ): List<Quad> = try {
         val bundle = Json { ignoreUnknownKeys = true }.decodeFromString<VaultBundle>(vaultJson)
         require(bundle.format == FORMAT) { "Not a rikkahub-vault format" }
         val salt = Base64.getDecoder().decode(bundle.kdf.salt)
         val key = deriveKey(password, salt)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        return bundle.entries.map { (name, entry) ->
+        bundle.entries.map { (name, entry) ->
             val iv = Base64.getDecoder().decode(entry.iv)
             val ct = Base64.getDecoder().decode(entry.ct)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH, iv))
             val plaintext = cipher.doFinal(ct).decodeToString()
             Quad(name, plaintext, entry.desc, entry.group, entry.publicKey, entry.type, metaJson = entry.metaJson)
         }
+    } catch (e: java.security.GeneralSecurityException) {
+        // 口令错（GCM tag 校验失败）或包被篡改
+        throw VaultDecryptException(e)
+    } catch (e: IllegalArgumentException) {
+        // 格式不对 / base64 损坏 / 包截断
+        throw VaultDecryptException(e)
+    } catch (e: SerializationException) {
+        // JSON 结构损坏（截断等）
+        throw VaultDecryptException(e)
     }
 
     /**
@@ -195,6 +212,24 @@ object VaultExporter {
  * 与 [VaultExporter.Quad] 完全对称：CSV / Bitwarden 解析结果（同为 Quad）也复用本映射，
  * 因此新增字段时只需改这一处。
  */
+/**
+ * 实体 → 导出条目的**单点映射**：所有导出入口（界面备份 / 四格式导出 / 工具导出）
+ * 都走这里，字段增减只改一处，不会再出现某个入口漏传 meta 的情况。
+ *
+ * meta 经 [CredentialMeta.sanitize] 归一化并去掉本机指纹 `value_fp`
+ * （指纹与设备密钥绑定，导出到别处无意义，导入时按值重算）。
+ */
+fun me.rerere.rikkahub.data.db.entity.VaultCredentialEntity.toQuad(plaintext: String): VaultExporter.Quad =
+    VaultExporter.Quad(
+        name = name,
+        plaintext = plaintext,
+        description = description,
+        group = grp,
+        publicKey = publicKey,
+        type = type,
+        metaJson = CredentialMeta.sanitize(metaJson, stripValueFp = true),
+    )
+
 fun VaultExporter.Quad.toParsedEntry(): CredentialImporter.ParsedEntry =
     CredentialImporter.ParsedEntry(
         name = name,

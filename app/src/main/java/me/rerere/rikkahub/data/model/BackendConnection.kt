@@ -19,8 +19,9 @@ data class BackendConnection(
     val endpoint: String = "",
     /** 附加配置（backend 的 username/password/token/connectionMode 等——JSON 字符串） */
     val extra: String = "",
-    /** Vault 凭证引用（不存明文） */
-    val authRef: String? = null,
+    // 历史字段 authRef 已移除：它从未被任何执行路径消费，界面承诺与实际不符；
+    // 旧 JSON 里的该键由 ignoreUnknownKeys 忽略。凭据引用走提供方配置的
+    // token/password 字段（$$引用，运行时严格解析）。
     val enabled: Boolean = true,
     val createdAt: Long = 0,
 )

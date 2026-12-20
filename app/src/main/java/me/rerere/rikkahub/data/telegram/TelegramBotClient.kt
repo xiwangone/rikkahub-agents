@@ -25,6 +25,8 @@ import okhttp3.Callback
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import me.rerere.common.http.CleartextGate
+import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -33,6 +35,7 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.URI
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -127,9 +130,85 @@ internal fun resolveTelegramProxyPassword(
     resolve: (String) -> String? = { me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrNull(it) },
 ): String? = resolve(raw)
 
+/** Official Bot API endpoint, used when no custom base URL is configured. */
+internal const val TELEGRAM_OFFICIAL_API_BASE = "https://api.telegram.org"
+
+/** Why a custom Bot API base URL was rejected. */
+internal enum class TelegramApiBaseUrlError { INVALID, CLEARTEXT_PUBLIC }
+
+/**
+ * Validate and normalize a user-entered custom Bot API base URL.
+ *
+ * Blank input is valid and normalizes to "" (official endpoint). A non-blank
+ * value must be an absolute http(s) URL with a host, no userinfo/query/fragment;
+ * a path prefix is allowed for reverse-proxy mounts. Plain http is only accepted
+ * for loopback/private/link-local hosts (same classification as [CleartextGate]):
+ * the bot token travels in the URL path, so it must not cross the public
+ * internet unencrypted. Returns the normalized URL (no trailing slash), or null
+ * when [telegramApiBaseUrlError] reports a problem.
+ */
+internal fun normalizeTelegramApiBaseUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    if (telegramApiBaseUrlError(trimmed) != null) return null
+    return trimmed.trimEnd('/')
+}
+
+internal fun telegramApiBaseUrlError(raw: String): TelegramApiBaseUrlError? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.any { it.isWhitespace() }) return TelegramApiBaseUrlError.INVALID
+    val uri = runCatching { URI(trimmed) }.getOrNull()
+        ?: return TelegramApiBaseUrlError.INVALID
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return TelegramApiBaseUrlError.INVALID
+    val host = uri.host ?: return TelegramApiBaseUrlError.INVALID
+    if (uri.userInfo != null || uri.query != null || uri.fragment != null) {
+        return TelegramApiBaseUrlError.INVALID
+    }
+    if (uri.port != -1 && uri.port !in 1..65535) return TelegramApiBaseUrlError.INVALID
+    val path = uri.path.orEmpty()
+    if (path.split('/').any { it == ".." || it == "." }) {
+        return TelegramApiBaseUrlError.INVALID
+    }
+    if (scheme == "http" && !CleartextGate.isDirectCleartextHost(host)) {
+        return TelegramApiBaseUrlError.CLEARTEXT_PUBLIC
+    }
+    return null
+}
+
+/**
+ * Effective Bot API base for [raw] config value. Blank resolves to the official
+ * endpoint; an invalid stored value throws instead of silently falling back, so
+ * a misconfiguration is visible rather than quietly routing the token elsewhere.
+ */
+internal fun telegramEffectiveApiBase(raw: String): String {
+    val normalized = normalizeTelegramApiBaseUrl(raw)
+        ?: throw TelegramApiException(
+            -1,
+            "custom Telegram Bot API base URL is invalid: " + raw.trim(),
+        )
+    return normalized.ifEmpty { TELEGRAM_OFFICIAL_API_BASE }
+}
+
+internal fun telegramBotApiUrl(rawBase: String, token: String): String =
+    telegramEffectiveApiBase(rawBase) + "/bot" + token
+
+internal fun telegramFileApiUrl(rawBase: String, token: String, filePath: String): String =
+    telegramEffectiveApiBase(rawBase) + "/file/bot" + token + "/" + filePath.trimStart('/')
+
+/** Replace [token] occurrences in [text] with a redaction marker. */
+internal fun redactTelegramToken(text: String, token: String): String =
+    if (token.isNotBlank() && text.contains(token)) {
+        text.replace(token, "***REDACTED***")
+    } else {
+        text
+    }
+
+
 class TelegramBotClient(
     private val tokenProvider: () -> String,
-    proxyConfigProvider: () -> TelegramBotConfig,
+    private val configProvider: () -> TelegramBotConfig,
 ) {
     private val tag = "TelegramBotClient"
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
@@ -138,7 +217,23 @@ class TelegramBotClient(
     // proxy into the client at build time, so changing it requires restarting the bot (see
     // SettingTelegramPage, which locks the proxy fields while the bot is running).
     private val proxyConfig: TelegramBotConfig =
-        runCatching { proxyConfigProvider() }.getOrDefault(TelegramBotConfig())
+        runCatching { configProvider() }.getOrDefault(TelegramBotConfig())
+    // The API base URL is read per request (like the token), not snapshotted:
+    // this client is a process-wide singleton, so a snapshot would silently
+    // ignore an endpoint change until process death.
+    @Volatile
+    private var lastLoggedApiBase: String? = null
+
+    private fun apiBaseUrl(): String {
+        val cfg = runCatching { configProvider() }.getOrDefault(TelegramBotConfig())
+        val base = telegramEffectiveApiBase(cfg.apiBaseUrl)
+        if (base != lastLoggedApiBase) {
+            lastLoggedApiBase = base
+            AppLog.i(tag, "Telegram Bot API base: " + base)
+        }
+        return base
+    }
+
     private val resolvedProxy: Proxy? = telegramProxyOrNull(proxyConfig).also { resolved ->
         if (proxyConfig.proxyEnabled && resolved == null) {
             AppLog.w(tag, "Telegram proxy enabled but host/port invalid; continuing without a proxy")
@@ -149,7 +244,16 @@ class TelegramBotClient(
         val p = resolvedProxy ?: return@apply
         proxy(p)
         if (proxyConfig.proxyType == "HTTP" && proxyConfig.proxyUsername.isNotBlank()) {
-            val password = resolveTelegramProxyPassword(proxyConfig.proxyPassword) ?: return@apply
+            val password = resolveTelegramProxyPassword(proxyConfig.proxyPassword)
+            if (password == null) {
+                // 引用未命中：不发代理鉴权并明示，不把 $$字面量当密码。
+                AppLog.w(
+                    tag,
+                    "Telegram proxy password credential reference unresolved: " +
+                        proxyConfig.proxyPassword.trim(),
+                )
+                return@apply
+            }
             val credential = Credentials.basic(
                 proxyConfig.proxyUsername,
                 password,
@@ -174,6 +278,7 @@ class TelegramBotClient(
         .applyTelegramProxy()
         // 最小请求日志：只记 host + 状态码 + 耗时。Bot token 在 URL path 里，
         // maskUrl 只掩 query，完整拦截器会把 token 记进日志。
+        .addCleartextGate()
         .addInterceptor(SafeRequestLoggingInterceptor())
         .build()
         .also { me.rerere.rikkahub.utils.NetworkChangeMonitor.register(it) }
@@ -191,11 +296,27 @@ class TelegramBotClient(
         .callTimeout(120, TimeUnit.SECONDS)
         .applyTelegramProxy()
         // 最小请求日志：只记 host + 状态码 + 耗时（同 shortClient，token 在 path 里）。
+        .addCleartextGate()
         .addInterceptor(SafeRequestLoggingInterceptor())
         .build()
         .also { me.rerere.rikkahub.utils.NetworkChangeMonitor.register(it) }
 
-    private fun base() = "https://api.telegram.org/bot${tokenProvider()}"
+    /**
+     * 取可用 bot token：未配置或 `$$引用` 未命中（上层解析给空串）时抛配置错误，
+     * 不发出请求——更不把引用字面量拼进 URL。
+     */
+    private fun requireToken(): String {
+        val token = tokenProvider()
+        if (token.isBlank()) {
+            throw TelegramApiException(
+                -1,
+                "Telegram bot token is not configured or its credential reference is unresolved",
+            )
+        }
+        return token
+    }
+
+    private fun base() = apiBaseUrl() + "/bot" + requireToken()
 
     /**
      * Replace the live bot token in any string with "***REDACTED***". Used at the boundary
@@ -210,7 +331,7 @@ class TelegramBotClient(
             AppLog.w(tag, "tokenProvider failed while redacting token", t)
             ""
         }
-        return if (token.isNotBlank() && s.contains(token)) s.replace(token, "***REDACTED***") else s
+        return redactTelegramToken(s, token)
     }
 
     /** Like [redactToken] but produces a fresh IOException so the (immutable) message is scrubbed. */
@@ -391,7 +512,7 @@ class TelegramBotClient(
 
     /** Download a Telegram-hosted file by its relative file_path (returned from getFile). */
     suspend fun downloadFile(filePath: String, dest: File): Unit = withContext(Dispatchers.IO) {
-        val url = "https://api.telegram.org/file/bot${tokenProvider()}/$filePath"
+        val url = apiBaseUrl() + "/file/bot" + requireToken() + "/" + filePath.trimStart('/')
         val req = Request.Builder().url(url).get().build()
         try {
             shortClient.newCall(req).execute().use { resp ->

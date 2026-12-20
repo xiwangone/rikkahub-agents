@@ -11,7 +11,7 @@ import androidx.room.PrimaryKey
  * AndroidKeyStore 基建，Base64(IV + ciphertext) 格式），明文仅在 UI 展示时
  * 内存解密，不落盘、不进备份。
  *
- * 分组约定：Git / AI / ECS / MCP / Notification / Other（导入时按注释自动归类）。
+ * 分组约定：见 `VAULT_KNOWN_GROUPS`（Git / AI / ECS / Network / System / Notification / SSH / MCP / Backend / Other；导入时按注释自动归类）。
  */
 @Entity(tableName = "vault_credentials")
 data class VaultCredentialEntity(
@@ -24,7 +24,7 @@ data class VaultCredentialEntity(
     /** SSH 公钥（可选，明文存储；仅 SSH 私钥条目使用，非密钥类条目留空）。公钥本身公开可明文。 */
     @ColumnInfo(defaultValue = "")
     val publicKey: String = "",
-    /** 分组：Git / AI / ECS / MCP / Notification / Other */
+    /** 分组：见 `VAULT_KNOWN_GROUPS` */
     val grp: String = "Other",
     /**
      * 凭据类型（与通用凭据交换格式的类型名对齐：ssh-key / api-key / basic-auth /

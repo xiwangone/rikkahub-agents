@@ -55,9 +55,9 @@ fun vaultCredentialUpdateTool(
                     put("name", buildJsonObject { put("type", "string"); put("description", "Current credential name (required)") })
                     put("new_name", buildJsonObject { put("type", "string"); put("description", "Optional new name (rename)") })
                     put("description", buildJsonObject { put("type", "string"); put("description", "Optional new description") })
-                    put("group", buildJsonObject { put("type", "string"); put("description", "Optional new group: Git/AI/ECS/MCP/Notification/SSH/Other") })
+                    put("group", buildJsonObject { put("type", "string"); put("description", "Optional new group: " + VAULT_KNOWN_GROUPS.joinToString("/")) })
                     put("public_key", buildJsonObject { put("type", "string"); put("description", "Optional SSH public key line (plaintext). Empty string clears it; omit to keep unchanged.") })
-                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (e.g. ssh-key / api-key / basic-auth / totp / custom-fields / cloud-ak). Empty string resets to unclassified.") })
+                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (e.g. ssh-key / ssh-certificate / api-key / basic-auth / totp / custom-fields / cloud-ak / oauth2-client-credentials / multi-fields / mtls-client-cert / cookie-session / saml-assertion). Empty string resets to unclassified.") })
                     put("meta", buildJsonObject {
                         put("type", "object")
                         put(
@@ -117,7 +117,7 @@ fun vaultCredentialUpdateTool(
                         // 目标名已存在：上次改名“部分同步”留下的同值副本可续做（与批量/规范化/页面同口径），
                         // 值不同或用途类型冲突才拒绝——否则下面 save 到同名会覆盖另一条无关凭证。
                         val occupied = repository.getByName(newName)
-                        if (occupied != null && !resumableRenameTarget(existing, occupied) { repository.decryptValue(it) }) {
+                        if (occupied != null && !resumableRenameTarget(existing, occupied) { repository.decryptStoredValue(it) }) {
                             val reason = renameResumeBlockReason(existing, occupied) ?: "the stored value differs or cannot be compared"
                             return@Tool listOf(UIMessagePart.Text("❌ Target name already exists and cannot be resumed: $reason ($newName)"))
                         }
@@ -136,58 +136,65 @@ fun vaultCredentialUpdateTool(
                     if (changed.isEmpty()) {
                         listOf(UIMessagePart.Text("ℹ️ No fields to update (already up to date)"))
                     } else {
-                        // 二次校验：预检到写入之间目标名可能被另一个调用或页面占用，
-                        // save 对同名是覆盖，必须再确认一次（同值副本才续做，否则什么都不动）。
-                        if (targetName != name) {
-                            val occupiedNow = repository.getByName(targetName)
-                            if (occupiedNow != null &&
-                                !resumableRenameTarget(existing, occupiedNow) { repository.decryptValue(it) }
-                            ) {
-                                val reason = renameResumeBlockReason(existing, occupiedNow) ?: "the stored value differs or cannot be compared"
-                                return@Tool listOf(UIMessagePart.Text("❌ Target name was taken just before the write and cannot be resumed: $reason; nothing was changed ($targetName)"))
-                            }
-                        }
-                        val value = repository.decryptValue(existing)
-                            ?: return@Tool listOf(UIMessagePart.Text("❌ Decryption failed; update aborted to avoid overwriting the credential with empty values (the key may be temporarily unavailable, please retry later)"))
-                        repository.save(
-                            name = targetName,
-                            value = value,
-                            description = desc ?: existing.description,
-                            group = group ?: existing.grp,
-                            publicKey = newPub ?: existing.publicKey,
-                            type = typeParam?.ifBlank { "" } ?: existing.type,
-                            metaJson = mergedMetaJson,
-                        )
                         var syncedRefs = 0
                         if (targetName != name) {
-                            // 改名失败时先不删新条目：renameEverywhere 可能已经改过一部分引用（见下方 catch）
-                            syncedRefs =
-                                try {
-                                    VaultReferenceSync.renameEverywhere(
-                                        settingsStore = settingsStore,
-                                        sshHostRepository = sshHostRepository,
-                                        telegramBotPreferences = telegramBotPreferences,
-                                        oldName = name,
-                                        newName = targetName,
-                                    )
-                                } catch (error: kotlinx.coroutines.CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    // 改名不是原子操作：renameEverywhere 先写 settings、再逐台改主机、最后改工作区，
-                                    // 中途失败时 settings 里已经指向新名。此时删新条目会让这些引用悬空，
-                                    // 所以保留两条、如实报“部分同步”（与批量路径同口径）。
-                                    return@Tool listOf(
-                                        UIMessagePart.Text(
-                                            "⚠️ Reference sync partially failed; both \"$name\" and \"$targetName\" are kept. " +
-                                                "Some references may still point to the new name — retry the rename or check them manually. " +
-                                                "Reason: ${error.message ?: error::class.simpleName}",
-                                        ),
-                                    )
+                            // 统一改名：查冲突与解密校验在仓库内串行完成，失败不动源条目；
+                            // 未显式传的字段沿用源条目（含 meta），引用同步失败新旧都留。
+                            val outcome = repository.renameEntry(
+                                oldName = name,
+                                newName = targetName,
+                                description = desc,
+                                group = group,
+                                publicKey = newPub,
+                                type = typeParam,
+                                metaJson = if (metaParam != null) mergedMetaJson else null,
+                            ) {
+                                VaultReferenceSync.renameEverywhere(
+                                    settingsStore = settingsStore,
+                                    sshHostRepository = sshHostRepository,
+                                    telegramBotPreferences = telegramBotPreferences,
+                                    oldName = name,
+                                    newName = targetName,
+                                )
+                            }
+                            when (outcome) {
+                                is VaultRenameOutcome.Renamed -> {
+                                    syncedRefs = outcome.syncedRefs
+                                    repository.logAccess(name, "ai-tool", "rename_from")
+                                    repository.logAccess(targetName, "ai-tool", "rename_to")
                                 }
-                            repository.delete(existing)
-                            repository.logAccess(name, "ai-tool", "rename_from")
-                            repository.logAccess(targetName, "ai-tool", "rename_to")
+                                is VaultRenameOutcome.PartialSync -> return@Tool listOf(
+                                    UIMessagePart.Text(
+                                        "⚠️ Reference sync partially failed; both \"$name\" and \"$targetName\" are kept. " +
+                                            "Some references may still point to the new name — retry the rename or check them manually. " +
+                                            "Reason: ${outcome.message}",
+                                    ),
+                                )
+                                VaultRenameOutcome.DecryptFailed -> return@Tool listOf(
+                                    UIMessagePart.Text("❌ Decryption failed; rename aborted and the source entry is kept (the key may be temporarily unavailable, please retry later)"),
+                                )
+                                is VaultRenameOutcome.TargetExists -> return@Tool listOf(
+                                    UIMessagePart.Text(
+                                        "❌ Target name already exists and cannot be resumed: " +
+                                            (if (outcome.typeConflict) "the target name is held by a credential of a different type; align the types or pick another name" else "the stored value differs or cannot be compared") +
+                                            "; nothing was changed ($targetName)",
+                                    ),
+                                )
+                                else -> return@Tool listOf(
+                                    UIMessagePart.Text("❌ Rename failed ($outcome); nothing was changed"),
+                                )
+                            }
                         } else {
+                            // 同名只改元数据：值留空 = 保留原密文，不必解密（解不开也能改描述/分组）
+                            repository.save(
+                                name = name,
+                                value = "",
+                                description = desc ?: existing.description,
+                                group = group ?: existing.grp,
+                                publicKey = newPub ?: existing.publicKey,
+                                type = typeParam?.ifBlank { "" } ?: existing.type,
+                                metaJson = mergedMetaJson,
+                            )
                             repository.logAccess(name, "ai-tool", "update")
                         }
                         listOf(
@@ -245,7 +252,7 @@ fun vaultCredentialBulkUpdateTool(
                                             put("new_name", buildJsonObject { put("type", "string"); put("description", "Optional new name (rename)") })
                                             put("description", buildJsonObject { put("type", "string"); put("description", "Optional new description") })
                                             put("group", buildJsonObject { put("type", "string"); put("description", "Optional new group") })
-                                            put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (ssh-key / api-key / basic-auth / totp / custom-fields / cloud-ak)") })
+                                            put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (ssh-key / ssh-certificate / api-key / basic-auth / totp / custom-fields / cloud-ak / oauth2-client-credentials / multi-fields / mtls-client-cert / cookie-session / saml-assertion)") })
                                             put("meta", buildJsonObject { put("type", "object"); put("description", "Optional NON-sensitive metadata, merged key-by-key (an empty-string value deletes that key). Allowed keys: account / access_key_id / user_id / domain_id / project_id / region / endpoint / path / header / prefix / username / algorithm / digits / period") })
                                         },
                                     )
@@ -275,7 +282,6 @@ fun vaultCredentialBulkUpdateTool(
                     val type: String,
                     val publicKey: String,
                     val metaJson: String,
-                    val secretValue: String,
                     val expectedUpdatedAt: Long,
                     val changed: List<String>,
                 )
@@ -360,7 +366,7 @@ fun vaultCredentialBulkUpdateTool(
                             // 否则下面 save 到同名会覆盖另一条无关凭证。
                             val occupied = targetLookup.getOrNull()
                             if (occupied != null &&
-                                !resumableRenameTarget(existing, occupied) { repository.decryptValue(it) }
+                                !resumableRenameTarget(existing, occupied) { repository.decryptStoredValue(it) }
                             ) {
                                 val reason = renameResumeBlockReason(existing, occupied) ?: "the stored value differs or cannot be compared"
                                 preflightErrors += "Item ${index + 1}: target name already exists and cannot be resumed ($reason): $targetName"
@@ -388,13 +394,13 @@ fun vaultCredentialBulkUpdateTool(
                         if (type != existing.type) add("Type → $type")
                         if (metaJson != existing.metaJson) add("Metadata")
                     }
-                    val secretValue = if (changed.isEmpty() || existing.valueEncrypted.isBlank()) {
-                        ""
-                    } else {
-                        repository.decryptValue(existing) ?: run {
-                            preflightErrors += "Item ${index + 1}: cannot decrypt $name; aborted to avoid overwriting with empty values"
-                            return@forEachIndexed
-                        }
+                    // 改名预检解密：解不开就整批不写（不以空值建新名再删旧名）；
+                    // 同名只改元数据不碰值，解不开也能改描述/分组。
+                    val renameNeedsDecryptCheck =
+                        targetName != name && changed.isNotEmpty() && existing.valueEncrypted.isNotBlank()
+                    if (renameNeedsDecryptCheck && repository.decryptStoredValue(existing) == null) {
+                        preflightErrors += "Item ${index + 1}: cannot decrypt $name; rename aborted and the source entry is kept"
+                        return@forEachIndexed
                     }
                     prepared += PreparedUpdate(
                         name = name,
@@ -404,7 +410,6 @@ fun vaultCredentialBulkUpdateTool(
                         type = type,
                         publicKey = existing.publicKey,
                         metaJson = metaJson,
-                        secretValue = secretValue,
                         expectedUpdatedAt = existing.updatedAt,
                         changed = changed,
                     )
@@ -427,8 +432,6 @@ fun vaultCredentialBulkUpdateTool(
                             lines += "ℹ️ ${update.name} unchanged"
                             continue
                         }
-                        var targetCreated = false
-                        var syncDone = false
                         try {
                             val current = repository.getByName(update.name)
                             if (current == null || current.updatedAt != update.expectedUpdatedAt) {
@@ -436,63 +439,62 @@ fun vaultCredentialBulkUpdateTool(
                                 lines += "❌ ${update.name} changed after the pre-check, please re-read and retry"
                                 continue
                             }
-                            var targetOccupied = false
                             if (update.targetName != update.name) {
-                                // 同值副本（上次部分同步留下的）可续做；值不同才拦，避免占位的另一条凭证被当成目标。
-                                val occupied = repository.getByName(update.targetName)
-                                if (occupied != null &&
-                                    !resumableRenameTarget(current, occupied) { repository.decryptValue(it) }
-                                ) {
-                                    val reason = renameResumeBlockReason(current, occupied) ?: "the stored value differs or cannot be compared"
-                                    failed++
-                                    lines += "❌ ${update.name} → ${update.targetName}: $reason"
-                                    continue
-                                }
-                                targetOccupied = occupied != null
-                            }
-                            if (update.targetName != update.name) {
-                                // 续做时目标行已存在：name 列没有唯一索引，insertNew 会再插一行同名记录，
-                                // 所以改用 save 更新那一行（同值副本，值相同，只刷新描述/分组/类型/元数据）。
-                                if (targetOccupied) {
-                                    repository.save(
-                                        name = update.targetName,
-                                        value = update.secretValue,
-                                        description = update.description,
-                                        group = update.group,
-                                        publicKey = update.publicKey,
-                                        type = update.type,
-                                        metaJson = update.metaJson,
-                                    )
-                                } else {
-                                    repository.insertNew(
-                                        name = update.targetName,
-                                        value = update.secretValue,
-                                        description = update.description,
-                                        group = update.group,
-                                        publicKey = update.publicKey,
-                                        type = update.type,
-                                        metaJson = update.metaJson,
-                                        createdAt = current.createdAt,
-                                    )
-                                }
-                                targetCreated = true
-                                // 同步失败时不删刚建的新条目：renameEverywhere 可能已改过一部分引用，
-                                // 删掉新条目会让这些引用悬空；两条都留着，由下面 catch 按“部分同步”上报。
-                                VaultReferenceSync.renameEverywhere(
-                                    settingsStore = settingsStore,
-                                    sshHostRepository = sshHostRepository,
-                                    telegramBotPreferences = telegramBotPreferences,
+                                // 统一改名：查冲突/解密校验/全字段保留在仓库内完成，
+                                // 失败不动源条目，引用同步失败新旧两条都留。
+                                val outcome = repository.renameEntry(
                                     oldName = update.name,
                                     newName = update.targetName,
-                                )
-                                syncDone = true
-                                repository.delete(current)
-                                repository.logAccess(update.name, "ai-tool", "bulk_rename_from")
-                                repository.logAccess(update.targetName, "ai-tool", "bulk_rename_to")
+                                    description = update.description,
+                                    group = update.group,
+                                    publicKey = update.publicKey,
+                                    type = update.type,
+                                    metaJson = update.metaJson,
+                                ) {
+                                    VaultReferenceSync.renameEverywhere(
+                                        settingsStore = settingsStore,
+                                        sshHostRepository = sshHostRepository,
+                                        telegramBotPreferences = telegramBotPreferences,
+                                        oldName = update.name,
+                                        newName = update.targetName,
+                                    )
+                                }
+                                when (outcome) {
+                                    is VaultRenameOutcome.Renamed -> {
+                                        repository.logAccess(update.name, "ai-tool", "bulk_rename_from")
+                                        repository.logAccess(update.targetName, "ai-tool", "bulk_rename_to")
+                                    }
+                                    is VaultRenameOutcome.PartialSync -> {
+                                        failed++
+                                        lines += "⚠️ ${update.name} → ${update.targetName} not completed: both entries are kept because reference sync may have partially succeeded; verify the references, then retry the rename."
+                                        continue
+                                    }
+                                    VaultRenameOutcome.DecryptFailed -> {
+                                        failed++
+                                        lines += "❌ ${update.name} → ${update.targetName}: cannot decrypt the source entry; rename aborted and the source entry is kept"
+                                        continue
+                                    }
+                                    is VaultRenameOutcome.TargetExists -> {
+                                        failed++
+                                        lines += "❌ ${update.name} → ${update.targetName}: " +
+                                            if (outcome.typeConflict) {
+                                                "the target name is held by a credential of a different type; align the types or pick another name"
+                                            } else {
+                                                "the stored value differs or cannot be compared"
+                                            }
+                                        continue
+                                    }
+                                    else -> {
+                                        failed++
+                                        lines += "❌ ${update.name} → ${update.targetName}: rename failed ($outcome); nothing was changed"
+                                        continue
+                                    }
+                                }
                             } else {
+                                // 同名只改元数据：值留空保留原密文，不重写值
                                 repository.save(
                                     name = update.name,
-                                    value = update.secretValue,
+                                    value = "",
                                     description = update.description,
                                     group = update.group,
                                     publicKey = update.publicKey,
@@ -507,21 +509,7 @@ fun vaultCredentialBulkUpdateTool(
                             throw error
                         } catch (error: Exception) {
                             failed++
-                            val sourceRemains = runCatching { repository.getByName(update.name) }.getOrNull() != null
-                            val targetRemains = runCatching { repository.getByName(update.targetName) }.getOrNull() != null
-                            // 同步失败时不能删新条目：renameEverywhere 先写 settings、再逐台改主机、
-                            // 最后改工作区，中途失败时部分引用已指向新名（与单条路径同口径），
-                            // 删掉新条目会让这些引用悬空。两条都留着，如实报“部分同步”。
-                            // 同步成功后删旧条目失败属于另一种情况（引用已全指向新名），走下面的分支。
-                            val partialSync =
-                                !syncDone && shouldRollbackRename(targetCreated, sourceRemains, targetRemains)
-                            lines += if (partialSync) {
-                                "⚠️ ${update.name} → ${update.targetName} not completed: both entries are kept because reference sync may have partially succeeded; verify the references, then retry the rename."
-                            } else if (targetCreated && targetRemains) {
-                                "⚠️ ${update.name} → ${update.targetName}: the target entry exists and the source entry state needs verification; check the references and the Vault before proceeding."
-                            } else {
-                                "❌ ${update.name} update failed (${error::class.simpleName})"
-                            }
+                            lines += "❌ ${update.name} update failed (${error::class.simpleName}); verify the entry before retrying"
                         }
                     }
                     listOf(
@@ -543,7 +531,7 @@ fun vaultCredentialDeleteTool(
     name = "vault_credential_delete",
     description =
         "Delete a credential entry from the vault by name. The secret value is never shown to the AI. " +
-            "Deletion is IRREVERSIBLE — requires explicit user approval. " +
+            "Moves the entry to the recycle bin (restorable via vault_credential_trash); permanent deletion is a separate action there. " +
             "Use vault_credential_names first to confirm the exact name.",
     parameters = {
         InputSchema.Obj(
@@ -568,9 +556,12 @@ fun vaultCredentialDeleteTool(
                 if (existing == null) {
                     listOf(UIMessagePart.Text("❌ Credential does not exist: $name (use vault_credential_names to list available names)"))
                 } else {
-                    repository.delete(existing)
-                    repository.logAccess(name, "ai-tool", "delete")
-                    listOf(UIMessagePart.Text("🗑️ Deleted credential: $name"))
+                    if (!repository.setTrashed(existing.name, trashed = true)) {
+                        listOf(UIMessagePart.Text("Credential is already in the recycle bin: $name"))
+                    } else {
+                        repository.logAccess(name, "ai-tool", "trash")
+                        listOf(UIMessagePart.Text("Moved to trash: $name (restore via vault_credential_trash)"))
+                    }
                 }
             }
         }

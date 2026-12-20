@@ -68,14 +68,17 @@ internal class WebAuthTokenRateLimiter(
     }
 
     private fun stateFor(remoteHost: String, now: Long): ClientState? {
+        pruneExpired(now)
         clients[remoteHost]?.let { return it }
-        if (clients.size >= maxClientEntries) {
-            val expiredHost = clients.entries.firstOrNull { (_, state) ->
-                now >= state.windowStartedAt + windowMillis && now >= state.blockedUntil
-            }?.key ?: return null
-            clients.remove(expiredHost)
-        }
+        if (clients.size >= maxClientEntries) return null
         return ClientState(windowStartedAt = now).also { clients[remoteHost] = it }
+    }
+
+    /** 清理窗口与封禁都已过期的客户端条目，避免表满后新客户端被无谓挡住。 */
+    private fun pruneExpired(now: Long) {
+        clients.entries.removeIf { (_, state) ->
+            now >= state.windowStartedAt + windowMillis && now >= state.blockedUntil
+        }
     }
 
     private companion object {

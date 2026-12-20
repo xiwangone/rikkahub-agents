@@ -50,16 +50,19 @@ class GeminiOAuthManager(
 ) {
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     private var callbackPort: Int? = null
-    private val sessions = ConcurrentHashMap<String, String>()
+    private val sessions = ConcurrentHashMap<String, GeminiOAuthSession>()
     private val _status = MutableStateFlow<GeminiOAuthStatus>(GeminiOAuthStatus.Idle)
     val status: StateFlow<GeminiOAuthStatus> = _status.asStateFlow()
 
     fun startLogin() {
         val state = randomUrlSafe(32)
         try {
+            // 清理上次登录遗留的孤儿会话（与 Codex 对齐）：只清超过 10 分钟的。
+            val now = System.currentTimeMillis()
+            sessions.entries.removeIf { now - it.value.createdAt > ORPHAN_SESSION_TTL_MS }
             val port = ensureCallbackServer()
             val redirect = "http://localhost:$port$CALLBACK_PATH"
-            sessions[state] = redirect
+            sessions[state] = GeminiOAuthSession(redirect, System.currentTimeMillis())
             _status.value = GeminiOAuthStatus.Waiting
             AppLog.i("GeminiOAuth", "startLogin: port=$port redirect=$redirect")
 
@@ -102,6 +105,11 @@ class GeminiOAuthManager(
         sessions.clear()
     }
 
+    /** 回调异常分支终结登录后关服务器；仍有并行会话时不误关。 */
+    private fun stopCallbackServerIfIdle() {
+        if (sessions.isEmpty()) stopCallbackServer()
+    }
+
     @Synchronized
     private fun ensureCallbackServer(): Int {
         callbackPort?.let { return it }
@@ -116,22 +124,25 @@ class GeminiOAuthManager(
                             val callbackState = call.request.queryParameters["state"]
                             val code = call.request.queryParameters["code"]
                             val error = call.request.queryParameters["error"]
-                            val redirectUri = callbackState?.let(sessions::remove)
+                            val redirectUri = callbackState?.let(sessions::remove)?.redirectUri
                             when {
                                 redirectUri == null -> {
                                     _status.value = GeminiOAuthStatus.Error("OAuth state mismatch")
                                     call.respondText(callbackPage(false), ContentType.Text.Html)
+                                    stopCallbackServerIfIdle()
                                 }
 
                                 !error.isNullOrBlank() -> {
                                     _status.value = GeminiOAuthStatus.Error(error)
                                     call.respondText(callbackPage(false), ContentType.Text.Html)
+                                    stopCallbackServerIfIdle()
                                 }
 
                                 code.isNullOrBlank() -> {
                                     _status.value =
                                         GeminiOAuthStatus.Error("Missing authorization code")
                                     call.respondText(callbackPage(false), ContentType.Text.Html)
+                                    stopCallbackServerIfIdle()
                                 }
 
                                 else -> {
@@ -276,6 +287,7 @@ class GeminiOAuthManager(
         // Antigravity registers a single fixed loopback port with the OAuth client, so unlike a
         // free-choice port there is nothing to fall back to if it is taken.
         private val CALLBACK_PORTS = listOf(51121)
+        private const val ORPHAN_SESSION_TTL_MS = 10 * 60 * 1000L
     }
 }
 
@@ -285,3 +297,5 @@ sealed interface GeminiOAuthStatus {
     data class Success(val accountId: String) : GeminiOAuthStatus
     data class Error(val message: String) : GeminiOAuthStatus
 }
+
+private data class GeminiOAuthSession(val redirectUri: String, val createdAt: Long)

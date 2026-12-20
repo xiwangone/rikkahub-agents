@@ -555,6 +555,10 @@ class LocalTools(
             ),
         )
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialDeleteTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultCredentialOrganizeTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultCredentialTrashTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultCredentialPostureTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultCredentialHealthTool(vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultGenKeyTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpSignTool(vaultRepository, context))
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpVerifyTool(vaultRepository))
@@ -562,9 +566,12 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpDecryptTool(vaultRepository, context))
         tools.add(me.rerere.rikkahub.data.vault.vaultSshExecTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultHttpExecTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultTotpCodeTool(context, vaultRepository))
     },
     ToolEntry(LocalToolOption.VaultExportEnv) { tools, _ ->
         tools.add(me.rerere.rikkahub.data.vault.vaultExportEnvTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultExportFileTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultDeleteFileExportTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultExportLoadCredsTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultImportLoadCredsTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultCompareLoadCredsTool(context, vaultRepository))

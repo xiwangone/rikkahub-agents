@@ -15,7 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.ProviderSetting
@@ -28,6 +27,7 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 @Composable
 fun BackendProviderConfigure(
@@ -203,7 +203,7 @@ fun BackendProviderConfigure(
 
         CardGroup(title = { Text(stringResource(R.string.backend_diag_title)) }) {
             formItem {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
                     OutlinedButton(
                         enabled = !diagLoading,
                         onClick = {
@@ -247,10 +247,10 @@ private suspend fun backendStatusDigest(
 ): String {
     val st =
         me.rerere.ai.provider.providers.backend.BackendApi(
-            baseUrl = provider.baseUrl,
+            baseUrl = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(provider.baseUrl, "Backend baseUrl"),
             username = provider.username,
-            password = provider.password,
-            token = provider.token,
+            password = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(provider.password, "Backend password"),
+            token = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(provider.token, "Backend token"),
             client = client,
         ).getStatus() ?: return resources.getString(R.string.backend_diag_status_unavailable)
     return buildString {

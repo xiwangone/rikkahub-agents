@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.vault
 import androidx.annotation.VisibleForTesting
 import me.rerere.ai.util.ProviderKeyRefs
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
+import me.rerere.rikkahub.data.log.AppLog
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,7 +68,7 @@ object VaultProviderKeyRefs {
      */
     suspend fun refresh(repository: CredentialVaultRepository): Int {
         val entries = repository.getAll()
-        val map = buildCache(entries) { repository.decryptValue(it) }
+        val map = buildCache(entries) { repository.decryptStoredValue(it) }
         cache = map
         signalCacheChanged()
         // 每次刷新都重新注入：避免进程早期（缓存为空）时留下"解析不到"的印象
@@ -77,7 +78,7 @@ object VaultProviderKeyRefs {
 
     /** 装配两个钩子：解析器 + 展开通知（后者只入队，供生成链路写审计）。 */
     private fun installHooks() {
-        ProviderKeyRefs.resolve = { name -> cache[name] }
+        ProviderKeyRefs.resolve = { name -> lookup(name) }
         ProviderKeyRefs.onExpanded = { name -> recordExpanded(name) }
         installed = true
     }
@@ -103,15 +104,81 @@ object VaultProviderKeyRefs {
         expandedHits.clear()
     }
 
+    /** 缓存查找：规范键优先，历史原样键兜底（带点/小写旧名）。 */
+    private fun lookup(rawRef: String): String? {
+        val key = normalizeVaultRefKey(rawRef) ?: return null
+        return cache[key] ?: cache[rawRef.trim().removePrefix(PREFIX).trim()]
+    }
+
     /**
-     * 解析配置里的值：形如 `$$名字`（或 `$$名字.字段`）时替换为库内真值；**非引用或未命中原样返回**。
+     * 「字面量或引用」的严格解析结果：空、字面量、引用命中、引用未命中四态分开，
+     * 调用方据此区分「没配口令」与「配了引用但解析不到」——后者必须拒绝，
+     * 绝不能把 `$$名字` 字面量当真值使用，也不能退化成无口令放行。
+     */
+    sealed interface Resolution {
+        /** 未配置（空/纯空格）：保持各消费点既有的无口令语义。 */
+        data object Empty : Resolution
+
+        /** 非引用字面量，原样使用。 */
+        data class Literal(val value: String) : Resolution
+
+        /** 引用命中，[value] 为库内真值，[ref] 为规范引用键。 */
+        data class Resolved(val value: String, val ref: String) : Resolution
+
+        /** 非空引用未命中（条目不存在/已删/解密失败/引用名为空）：配置错误。 */
+        data class Unresolved(val ref: String) : Resolution
+    }
+
+    /** 严格解析「字面量或 `$$引用`」：trim 后以 `$$` 开头才算引用，其余为字面量。 */
+    fun resolveStrict(raw: String): Resolution {
+        val text = raw.trim()
+        if (text.isEmpty()) return Resolution.Empty
+        if (!text.startsWith(PREFIX)) return Resolution.Literal(raw)
+        val key = normalizeVaultRefKey(text)
+            ?: return Resolution.Unresolved(text.removePrefix(PREFIX).trim())
+        val value = lookup(text)
+        return if (value != null) Resolution.Resolved(value, key) else Resolution.Unresolved(key)
+    }
+
+    /**
+     * 严格解析「只存引用」的字段：裸名与 `$$名` 都认（存量兼容），大小写不敏感。
+     * 空 → [Resolution.Empty]；非空未命中 → [Resolution.Unresolved]，不退化为无口令。
+     */
+    fun resolveReferenceOnly(raw: String): Resolution {
+        val text = raw.trim()
+        if (text.isEmpty()) return Resolution.Empty
+        val key = normalizeVaultRefKey(text)
+            ?: return Resolution.Unresolved(text.removePrefix(PREFIX).trim())
+        val value = lookup(text)
+        return if (value != null) Resolution.Resolved(value, key) else Resolution.Unresolved(key)
+    }
+
+    /**
+     * 解析为真值，未命中抛配置错误（消息只含引用名，不含任何值）。
+     * 空 → 空串（保持无口令语义）；字面量原样；引用命中给真值。
+     */
+    fun resolveOrThrow(raw: String, what: String): String = when (val r = resolveStrict(raw)) {
+        Resolution.Empty -> ""
+        is Resolution.Literal -> r.value
+        is Resolution.Resolved -> r.value
+        is Resolution.Unresolved -> throw IllegalStateException(
+            "$what credential reference unresolved: $$${r.ref} " +
+                "(entry missing, deleted, or undecryptable; fix the reference in Settings)",
+        )
+    }
+
+    /**
+     * 解析配置里的值：形如 `$$名字`（或 `$$名字.字段`）时替换为库内真值。
      *
-     * 这是各配置读取点的统一入口（provider 的密钥轮询另有同源钩子）。
+     * 非引用原样返回；引用未命中返回空串——绝不把 `$$名字` 字面量当真值发出。
+     * 需要区分「未配置」与「引用失效」的消费点用 [resolveStrict] / [resolveOrThrow]。
      * 同步实现：只读内存缓存，可在任意取值处直接调用。
      */
-    fun resolveValue(raw: String): String {
-        if (!raw.startsWith(PREFIX)) return raw
-        return cache[raw.removePrefix(PREFIX)] ?: raw
+    fun resolveValue(raw: String): String = when (val r = resolveStrict(raw)) {
+        Resolution.Empty -> raw
+        is Resolution.Literal -> r.value
+        is Resolution.Resolved -> r.value
+        is Resolution.Unresolved -> ""
     }
 
     private val embeddedRef = Regex("\\$\\$[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")
@@ -119,13 +186,22 @@ object VaultProviderKeyRefs {
     /**
      * 解析文本中**任意位置**的 `$$名字` 片段：整值引用与“前缀 + 引用”两种形态都适用。
      *
-     * 与 [resolveValue] 的分工：后者要求整串就是引用（provider 密钥链路依赖“整值或原样”语义），
-     * 而 HTTP 头这类值是拼接形态（如 `Authorization: Bearer $$名字`），必须按片段替换。
-     * 未命中的片段**保持原样**（与 [resolveValue] 的降级行为一致，名字写错时调用方与用户都能发现）。
+     * 与 [resolveValue] 的分工：后者要求整串就是引用，而 HTTP 头这类值是拼接形态
+     * （如 `Authorization: Bearer $$名字`），必须按片段替换。未命中的片段替换为空串并记
+     * 警告日志（只记引用名）：字面量发出去只会换来难排查的鉴权失败，还会把引用名
+     * 暴露给对端。名字段大小写不敏感，字段段原样。
      */
     fun resolveEmbedded(raw: String): String {
         if (!raw.contains(PREFIX)) return raw
-        return embeddedRef.replace(raw) { m -> cache[m.value.removePrefix(PREFIX)] ?: m.value }
+        return embeddedRef.replace(raw) { m ->
+            val value = lookup(m.value)
+            if (value == null) {
+                AppLog.w("VaultProviderKeyRefs", "embedded credential reference unresolved: ${m.value}")
+                ""
+            } else {
+                value
+            }
+        }
     }
 
     /** 仅供单测注入缓存；生产路径只走 [refresh] / [updateOne]。 */
@@ -135,15 +211,16 @@ object VaultProviderKeyRefs {
     }
 
     /**
-     * 解析引用但**不降级**：非引用返回原值，引用未命中返回 null。
+     * 解析引用但**不降级**：字面量返回原值，空返回空串，引用未命中返回 null。
      *
-     * 与 [resolveValue] 的差别：后者解析不到会原样返回 `$$名字` 字面量（provider 密钥链路依赖此行为），
-     * 而“要么用真值、要么明确失败”的位置（如调试接口口令）必须用本函数，
-     * 否则条目名写错时字面量会被当成口令，调用方与用户都无从发现。
+     * 「要么用真值、要么明确失败」的位置用本函数或 [resolveStrict]；
+     * 引用名大小写不敏感、前后空格容忍，`$$` 后无名同样按未命中处理。
      */
-    fun resolveOrNull(raw: String): String? {
-        if (!raw.startsWith(PREFIX)) return raw
-        return cache[raw.removePrefix(PREFIX)]
+    fun resolveOrNull(raw: String): String? = when (val r = resolveStrict(raw)) {
+        Resolution.Empty -> ""
+        is Resolution.Literal -> r.value
+        is Resolution.Resolved -> r.value
+        is Resolution.Unresolved -> null
     }
 
     /**
@@ -160,7 +237,7 @@ object VaultProviderKeyRefs {
             signalCacheChanged()
             return
         }
-        val fresh = buildCache(listOf(entry)) { repository.decryptValue(it) }
+        val fresh = buildCache(listOf(entry)) { repository.decryptStoredValue(it) }
         val others = withoutEntry(cache, name)
         // 整名优先：本条目自己的键之外，不覆盖别的名占用的键（历史带点名字场景）
         cache = others + fresh.filterKeys { it !in others }
@@ -179,15 +256,15 @@ object VaultProviderKeyRefs {
      *
      * 缓存是全量 name→明文：不清掉，已删凭证的 `$$引用` 会继续解析出明文，
      * `canResolve` 也继续报 true，直到重启或下次保存/导入。钩子本身不用动，
-     * 指向空缓存后未命中按原样返回，与“引用已失效”的降级行为一致。
+     * 指向空缓存后未命中按解析失败处理（空串/null/配置错误），不发字面量。
      */
     fun clear() {
         cache = emptyMap()
         signalCacheChanged()
     }
 
-    /** 当前是否能解析某个引用（`名字` 或 `名字.字段`；只回答存在性，不返回值）。 */
-    fun canResolve(name: String): Boolean = cache.containsKey(name)
+    /** 当前是否能解析某个引用（裸名/`$$名`/`名字.字段` 均可，大小写不敏感；只回答存在性）。 */
+    fun canResolve(name: String): Boolean = lookup(name) != null
 
     /**
      * 建缓存：主值键 `名字` + 字段键 `名字.字段`。
@@ -204,18 +281,60 @@ object VaultProviderKeyRefs {
         decrypt: (VaultCredentialEntity) -> String?,
     ): Map<String, String> {
         val map = LinkedHashMap<String, String>()
-        entries.forEach { entry -> decrypt(entry)?.let { map[entry.name] = it } }
-        entries.forEach { entry ->
+        // 回收站条目不进引用缓存（删除即解析不到）；带单条生物识别锁的条目也不进：
+        // 同步缓存路径弹不了验证窗，锁的语义只能是「不经验证不可用」，不能静默放行。
+        val usable = entries.filter {
+            !isVaultEntryTrashed(it.metaJson) && !isVaultEntryBiometricLocked(it.metaJson)
+        }
+        usable.forEach { entry ->
+            decrypt(entry)?.let { stored ->
+                val value = VaultMultiValue.mainOf(stored) ?: return@let
+                // 规范键（名段大写）为主，历史原样名保留兜底，两键同值。
+                normalizeVaultRefKey(entry.name)?.let { map[it] = value }
+                map.putIfAbsent(entry.name, value)
+            }
+        }
+        usable.forEach { entry ->
+            val base = normalizeVaultRefKey(entry.name) ?: entry.name
             CredentialMeta.referenceableFields(entry.metaJson).forEach { (field, value) ->
-                map.putIfAbsent("${entry.name}.$field", value)
+                map.putIfAbsent("$base.$field", value)
+                if (base != entry.name) map.putIfAbsent("${entry.name}.$field", value)
+            }
+            // Secret fields fill only vacant keys (plaintext meta wins, same
+            // order as the resolver). Biometric-locked fields stay out: this
+            // synchronous cache cannot prompt, so locked means unavailable.
+            decrypt(entry)?.let { stored ->
+                putSecretFieldKeys(map, base, entry.name, stored, entry)
             }
         }
         return map
     }
 
-    /** 摘掉某条目的全部键（主值 + 它的所有字段）。 */
-    private fun withoutEntry(map: Map<String, String>, name: String): Map<String, String> =
-        map.filterKeys { it != name && !it.startsWith("$name.") }
+    private fun putSecretFieldKeys(
+        map: MutableMap<String, String>,
+        base: String,
+        entryName: String,
+        stored: String,
+        entry: VaultCredentialEntity,
+    ) {
+        CredentialResolver.secretFieldsOf(entry, stored)
+            .filter { !it.biometric }
+            .forEach { field ->
+                map.putIfAbsent("$base.${field.name}", field.value)
+                if (base != entryName) {
+                    map.putIfAbsent("$entryName.${field.name}", field.value)
+                }
+            }
+    }
+
+    /** 摘掉某条目的全部键（主值 + 它的所有字段；规范名与历史原样名都摘）。 */
+    private fun withoutEntry(map: Map<String, String>, name: String): Map<String, String> {
+        val normalized = normalizeVaultRefKey(name)
+        return map.filterKeys { key ->
+            key != name && !key.startsWith("$name.") &&
+                (normalized == null || (key != normalized && !key.startsWith("$normalized.")))
+        }
+    }
 
     /** 单次请求最多记这么多条命中（超出丢弃）。（internal 以便单测） */
     internal const val MAX_HITS_PER_REQUEST = 16

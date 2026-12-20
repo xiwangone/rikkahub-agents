@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.vault
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -78,6 +80,25 @@ class CredentialImportRoundTripTest {
     fun `vault bundle round trips`() {
         val json = VaultExporter.exportWithGroups(password, samples)
         assertSameEntries(VaultExporter.importEntries(json, password))
+    }
+
+    @Test
+    fun `vault wrong password gives friendly decrypt error`() {
+        val json = VaultExporter.exportWithGroups(password, samples)
+        val e = assertThrows(VaultDecryptException::class.java) {
+            VaultExporter.importEntries(json, "example-wrong-passphrase")
+        }
+        // 用户可见文案只说口令错或包损坏，不带底层加密库原始报错串
+        assertTrue(e.message!!.contains("Incorrect password"))
+        assertTrue(!e.message!!.contains("OpenSSL"))
+    }
+
+    @Test
+    fun `vault truncated package gives friendly decrypt error`() {
+        val json = VaultExporter.exportWithGroups(password, samples)
+        assertThrows(VaultDecryptException::class.java) {
+            VaultExporter.importEntries(json.take(json.length / 2), password)
+        }
     }
 
     @Test

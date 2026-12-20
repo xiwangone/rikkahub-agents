@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,12 +33,11 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.BackendConnection
 import me.rerere.rikkahub.data.model.BackendTypes
-import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
-import me.rerere.rikkahub.ui.components.ui.Select
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 
 /**
@@ -120,7 +118,7 @@ fun BackendServicePage() {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(innerPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
         ) {
             // 后端连接列表
             CardGroup {
@@ -167,7 +165,7 @@ fun BackendServicePage() {
                             )
                         },
                         trailingContent = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
                                 if (settings.executionBackend != conn.id) {
                                     TextButton(
                                         onClick = {
@@ -219,18 +217,10 @@ private fun BackendEditDialog(
     onSave: (BackendConnection) -> Unit,
     onDelete: (BackendConnection) -> Unit,
 ) {
-    val vaultRepo: CredentialVaultRepository = koinInject()
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var type by remember { mutableStateOf(initial?.type ?: BackendTypes.BACKEND) }
     var endpoint by remember { mutableStateOf(initial?.endpoint ?: "") }
-    var authRef by remember { mutableStateOf(initial?.authRef ?: "") }
-    var credentialNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var showErrors by remember { mutableStateOf(false) }
-
-    // 加载凭证库名称，供下拉选择
-    LaunchedEffect(Unit) {
-        credentialNames = runCatching { vaultRepo.getAll().map { it.name } }.getOrDefault(emptyList())
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -240,19 +230,6 @@ private fun BackendEditDialog(
                 SettingTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.backend_service_name_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = showErrors && name.isBlank(), supportingText = { if (showErrors && name.isBlank()) Text(stringResource(R.string.backend_service_name_required)) })
                 SettingTextField(value = type, onValueChange = { type = it }, label = { Text(stringResource(R.string.backend_service_type_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 SettingTextField(value = endpoint, onValueChange = { endpoint = it }, label = { Text(stringResource(R.string.backend_service_endpoint_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = showErrors && endpoint.isBlank(), supportingText = { if (showErrors && endpoint.isBlank()) Text(stringResource(R.string.backend_service_endpoint_required)) })
-                SettingTextField(value = authRef, onValueChange = { authRef = it }, label = { Text(stringResource(R.string.backend_service_auth_ref_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                // 凭证库下拉快捷选择：点击填入 authRef
-                if (credentialNames.isNotEmpty()) {
-                    Select(
-                        options = credentialNames,
-                        selectedOption = credentialNames.firstOrNull() ?: "",
-                        onOptionSelected = { authRef = it },
-                        optionToString = { it },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Text(stringResource(R.string.backend_service_vault_empty_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
             }
         },
         confirmButton = {
@@ -268,7 +245,6 @@ private fun BackendEditDialog(
                             name = name.trim(),
                             type = type.trim().ifBlank { BackendTypes.BACKEND },
                             endpoint = endpoint.trim(),
-                            authRef = authRef.trim().ifBlank { null },
                             createdAt = initial?.createdAt ?: System.currentTimeMillis(),
                         ),
                     )

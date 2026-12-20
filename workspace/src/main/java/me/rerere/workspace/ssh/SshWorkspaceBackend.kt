@@ -228,17 +228,11 @@ class SshWorkspaceBackend(
         }
     }
 
-    override fun writeAbsoluteText(
-        path: String,
-        text: String,
-        overwrite: Boolean,
-        mode: String?,
-    ): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
+    override fun writeAbsoluteBytes(path: String, bytes: ByteArray, overwrite: Boolean, mode: String?): WorkspaceFileEntry = pool.withWorkspaceMutationLock(id) {
         val file = normalizeAbsolute(path)
         val requestedBoundaryRoot = findWritableRootForAbsolutePath(file, layout.writableRoots)
         // mode 先校验再写：之前是写完才校验，非法 mode 报错时文件已落地。
         require(mode == null || mode.matches(OCTAL_MODE)) { "mode must be 3-4 octal digits, got: $mode" }
-        val bytes = text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= workspaceConfig.maxWriteBytes) {
             "Content is too large to write: ${bytes.size} bytes (limit ${workspaceConfig.maxWriteBytes} bytes). " +
                 "Split it into smaller writes, or write it via shell in chunks."
@@ -717,20 +711,31 @@ class SshWorkspaceBackend(
         val safePath = boundaryRoot?.let { requireWithinRoot(it, path, displayPath) } ?: path
         mkdirs(safePath.parentPath())
         if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath.parentPath(), displayPath)
+        // Windows 远端没有 POSIX 权限位：SFTP 回报的是合成位，chmod 多半
+        // 无效或报错，按位校验会让带 mode 的写一律失败。访问控制由 NTFS
+        // ACL 继承决定，这里跳过设位与校验并留日志，不静默假装已收紧。
+        val effectiveMode = effectiveSftpMode(mode, isWindows)
+        if (mode != null && isWindows) {
+            AppLogger.w(
+                TAG,
+                "writeSftpBytes: POSIX mode $mode not applicable on Windows remote, " +
+                    "relying on NTFS ACL inheritance: $displayPath",
+            )
+        }
         // 同目录临时文件先按请求设置并验证权限，再写敏感内容，最后原子改名到位。
         val temp = safePath.parentPath().joinChild(".${safePath.fileName()}.tmp-${java.util.UUID.randomUUID()}")
         try {
             if (boundaryRoot != null) requireWithinRoot(boundaryRoot, temp, displayPath)
-            if (mode == null) {
+            if (effectiveMode == null) {
                 put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.OVERWRITE)
             } else {
                 // Create only an empty file with the server's default mode, then protect and verify it
                 // before any sensitive bytes are sent. JSch reopens the path for APPEND with CREAT;
                 // concurrent replacement between checks is not atomic in path-based SFTP.
                 put(ByteArrayInputStream(byteArrayOf()), temp.sftpQuote(), ChannelSftp.OVERWRITE)
-                setTemporaryFileMode(temp, mode, boundaryRoot, displayPath)
+                setTemporaryFileMode(temp, effectiveMode, boundaryRoot, displayPath)
                 put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.APPEND)
-                requireTemporaryFileMode(temp, mode, boundaryRoot, displayPath)
+                requireTemporaryFileMode(temp, effectiveMode, boundaryRoot, displayPath)
             }
             if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath, displayPath)
             rename(temp.sftpQuote(), safePath.sftpQuote())
@@ -740,7 +745,7 @@ class SshWorkspaceBackend(
             throw e
         }
         val attributes = requireStat(safePath, displayPath)
-        if (mode != null) requireSftpFileMode(attributes.permissions, mode)
+        if (effectiveMode != null) requireSftpFileMode(attributes.permissions, effectiveMode)
         return attributes
     }
 
@@ -1078,6 +1083,15 @@ internal fun buildRemotePosixCommand(
     }
 }
 
+
+/**
+ * POSIX mode to enforce for a write, or null when none applies. A Windows
+ * remote has no POSIX permission bits (SFTP reports synthetic values and
+ * chmod is ineffective), so the requested mode is dropped there and NTFS
+ * ACL inheritance governs access instead.
+ */
+internal fun effectiveSftpMode(mode: String?, isWindows: Boolean): String? =
+    if (isWindows) null else mode
 
 /** Verifies the SFTP-reported permission bits, excluding the file-type bits. */
 internal fun requireSftpFileMode(actualPermissions: Int, expectedMode: String) {

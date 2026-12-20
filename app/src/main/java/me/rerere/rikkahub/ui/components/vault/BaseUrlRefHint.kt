@@ -23,9 +23,9 @@ internal sealed interface BaseUrlRefState {
  * 非引用返回 null，调用方据此不渲染提示，布局与从前一致。
  */
 internal fun baseUrlRefState(raw: String): BaseUrlRefState? {
-    if (!raw.startsWith(VaultProviderKeyRefs.PREFIX)) return null
+    if (!raw.trim().startsWith(VaultProviderKeyRefs.PREFIX)) return null
     val resolved = VaultProviderKeyRefs.resolveValue(raw).trim()
-    return if (resolved.isNotEmpty() && resolved != raw) {
+    return if (resolved.isNotEmpty()) {
         BaseUrlRefState.Resolved(resolved)
     } else {
         BaseUrlRefState.Unresolved

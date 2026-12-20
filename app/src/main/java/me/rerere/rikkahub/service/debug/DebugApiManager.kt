@@ -164,7 +164,7 @@ class DebugApiManager(context: Context) {
                 VaultProviderKeyRefs.revision,
             ) { enabled, token, listen, _ ->
                 // 仅当口令为 $$引用 时跟踪解析后真值；改其他无关凭证不会触发重启
-                val resolvedVaultToken = if (token.startsWith(VaultProviderKeyRefs.PREFIX)) {
+                val resolvedVaultToken = if (token.trim().startsWith(VaultProviderKeyRefs.PREFIX)) {
                     VaultProviderKeyRefs.resolveOrNull(token)
                 } else {
                     null
@@ -182,7 +182,7 @@ class DebugApiManager(context: Context) {
                     }
                     // 口令引用解析不到时拒绝启动，而不是拿 "$$名字" 字面量当口令——
                     // 后者会永久连不上且无从发现。
-                    if (token.startsWith(VaultProviderKeyRefs.PREFIX) &&
+                    if (token.trim().startsWith(VaultProviderKeyRefs.PREFIX) &&
                         VaultProviderKeyRefs.resolveOrNull(token) == null
                     ) {
                         AppLog.w(TAG, "debug api token ref unresolved, refusing to start")
@@ -197,7 +197,7 @@ class DebugApiManager(context: Context) {
                     server.tokenProvider = { VaultProviderKeyRefs.resolveOrNull(token)?.ifBlank { null } }
                     // 口令来源（/debug/info 自举信息用）：外部 AI 判断口令会不会随重启轮换
                     tokenKind.value = when {
-                        token.startsWith(VaultProviderKeyRefs.PREFIX) -> "vault"
+                        token.trim().startsWith(VaultProviderKeyRefs.PREFIX) -> "vault"
                         token.isBlank() -> "auto"
                         else -> "plain"
                     }

@@ -41,6 +41,13 @@ interface MessageNodeDAO {
     @Query("DELETE FROM message_node WHERE conversation_id = :conversationId")
     suspend fun deleteByConversation(conversationId: String): Int
 
+    /**
+     * 会话已落盘节点的 id 与库内 node_index（降级保存时区分「已有行」与
+     * 「新节点」：已有行按库内 index 更新内容、新节点追加在最大 index 之后）。
+     */
+    @Query("SELECT id, node_index AS nodeIndex FROM message_node WHERE conversation_id = :conversationId")
+    suspend fun getNodeIdsAndIndexes(conversationId: String): List<NodeIdAndIndex>
+
     // 使用 @RawQuery 绕过 Room 编译期校验，以便使用 json_each() 虚拟表
     @RawQuery
     suspend fun getTokenStatsRaw(query: SupportSQLiteQuery): MessageTokenStats
@@ -57,6 +64,8 @@ data class MessageTokenStats(
 )
 
 data class MessageDayCount(val day: String, val count: Int)
+
+data class NodeIdAndIndex(val id: String, val nodeIndex: Int)
 
 // 在 json_each() 的参数内校验 JSON，避免损坏行导致整个统计查询失败。
 // 使用 CASE 而非依赖 WHERE 条件的求值顺序，无效 JSON 按空数组处理。

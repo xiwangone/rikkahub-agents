@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -38,7 +39,8 @@ import javax.crypto.spec.SecretKeySpec
  * DB 已变、缓存同步失败时，绝不能留着旧值继续被 `$$引用` 解析出来：
  * - 单条同步失败 → 丢弃该条目缓存（下次刷新补回）；
  * - 全量刷新失败 → 清空整份缓存；
- * - 同步失败不改变本次 DB 操作的结果（写入/导入照常成功）。
+ * - 写入后的同步失败不改变本次 DB 操作的结果（写入/导入照常成功）；
+ * - 写入前的同名预查读失败则拒绝新建（读失败不能当条目不存在），缓存同样丢弃。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE, application = Application::class)
@@ -73,6 +75,9 @@ class VaultKeyRefSyncFailureTest {
         private var nextId = 1L
         var failGetByName: Boolean = false
         var failGetAll: Boolean = false
+        // 前 N 次 getByName 正常、之后开始失败：区分「同名预查读」与「写入后缓存同步读」。
+        var failGetByNameAfterCalls: Int = Int.MAX_VALUE
+        private var getByNameCalls: Int = 0
 
         override suspend fun getAll(): List<VaultCredentialEntity> {
             // 模拟 Room 读失败的现实类型：SQLiteException（锁定/IO/损坏），与生产侧捕的类型一致。
@@ -81,7 +86,10 @@ class VaultKeyRefSyncFailureTest {
         }
 
         override suspend fun getByName(name: String): VaultCredentialEntity? {
-            if (failGetByName) throw SQLiteException("simulated DB read failure")
+            getByNameCalls++
+            if (failGetByName || getByNameCalls > failGetByNameAfterCalls) {
+                throw SQLiteException("simulated DB read failure")
+            }
             return store[name]
         }
 
@@ -159,7 +167,9 @@ class VaultKeyRefSyncFailureTest {
     @Test
     fun `insertNew drops stale cache entry when sync read fails`() {
         VaultProviderKeyRefs.replaceCacheForTest(mapOf("MY_CRED" to "old-value"))
-        val dao = FakeVaultDao().apply { failGetByName = true }
+        // First getByName is the existence check (passes: no row yet); the post-insert
+        // cache sync read is the one that fails.
+        val dao = FakeVaultDao().apply { failGetByNameAfterCalls = 1 }
         val repo = repository(dao)
         perform {
             repo.insertNew(name = "MY_CRED", value = "new-value-123", description = "", group = "")
@@ -168,7 +178,26 @@ class VaultKeyRefSyncFailureTest {
         assertEquals("new-value-123", repo.decryptValue(dao.store.getValue("MY_CRED")))
         // Stale cached value must not stay resolvable.
         assertFalse(VaultProviderKeyRefs.canResolve("MY_CRED"))
-        assertEquals("\$\$MY_CRED", VaultProviderKeyRefs.resolveValue("\$\$MY_CRED"))
+        assertEquals("", VaultProviderKeyRefs.resolveValue("\$\$MY_CRED"))
+    }
+
+    @Test
+    fun `insertNew refuses and drops cache when existence check read fails`() {
+        VaultProviderKeyRefs.replaceCacheForTest(mapOf("MY_CRED" to "old-value"))
+        val dao = FakeVaultDao().apply { failGetByName = true }
+        val repo = repository(dao)
+        // A failed existence check must not be read as "no such entry": the insert is
+        // refused outright instead of risking an overwrite, and nothing is written.
+        assertThrows(SQLiteException::class.java) {
+            perform {
+                repo.insertNew(name = "MY_CRED", value = "new-value-123", description = "", group = "")
+            }
+        }
+        assertTrue(dao.store.isEmpty())
+        // The cached value cannot be verified against the DB right now, so it must not
+        // stay resolvable either.
+        assertFalse(VaultProviderKeyRefs.canResolve("MY_CRED"))
+        assertEquals("", VaultProviderKeyRefs.resolveValue("\$\$MY_CRED"))
     }
 
     @Test

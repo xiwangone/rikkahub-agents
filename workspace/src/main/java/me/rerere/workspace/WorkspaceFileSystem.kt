@@ -211,11 +211,15 @@ class WorkspaceFileSystem(
         overwrite: Boolean = false,
     ): WorkspaceFileEntry {
         require(source.isNotBlank() && source != ".") { "Refusing to move workspace root" }
-        val sourceFile = resolvePath(root, source)
-        val targetFile = resolvePath(root, target)
-        require(sourceFile.exists()) { "Source does not exist: $source" }
+        // 源与目标都按末级字面分量定位（见 resolveLeafTarget）：末级是软链时
+        // 移动/替换的是链接本身，不跟随到目标内容；断链也可移动。
+        val sourceFile = resolveLeafTarget(root, source, action = "move")
+        val targetFile = resolveLeafTarget(root, target, action = "move")
+        require(Files.exists(sourceFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Source does not exist: $source"
+        }
         requireSameOperation(sourceFile, targetFile, source, target, "move")
-        if (targetFile.exists()) {
+        if (Files.exists(targetFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             require(overwrite) { "Target already exists: $target" }
             // 先把原目标改名到同目录备份，改名成功后再删备份：改名失败时原目标仍可恢复，不丢数据
             val backupFile = File(targetFile.parentFile, ".${targetFile.name}.bak-${java.util.UUID.randomUUID()}")
@@ -235,9 +239,7 @@ class WorkspaceFileSystem(
                 AppLogger.e(TAG, "move failed: $source -> $target", e)
                 throw e
             }
-            runCatching {
-                if (backupFile.isDirectory) deleteRecursivelyNoFollow(backupFile) else backupFile.delete()
-            }
+            runCatching { deleteRecursivelyNoFollow(backupFile) }
             return targetFile.toEntry(root)
         }
         targetFile.parentFile?.mkdirs()
@@ -246,18 +248,27 @@ class WorkspaceFileSystem(
             // 回落到复制+删除，并把失败原因带进报错里。
             val reason =
                 when {
-                    !sourceFile.exists() -> "source no longer exists"
-                    targetFile.exists() -> "target already exists"
+                    !Files.exists(sourceFile.toPath(), LinkOption.NOFOLLOW_LINKS) ->
+                        "source no longer exists"
+                    Files.exists(targetFile.toPath(), LinkOption.NOFOLLOW_LINKS) ->
+                        "target already exists"
                     targetFile.parentFile?.canWrite() == false -> "target directory is not writable"
                     else -> "rename failed (for example, source and target are on different filesystems)"
                 }
             val budget = longArrayOf(0L)
             try {
-                copyInto(sourceFile, targetFile, budget, mutableSetOf())
-            } catch (error: Exception) {
-                runCatching {
-                    if (targetFile.isDirectory) deleteRecursivelyNoFollow(targetFile) else targetFile.delete()
+                if (Files.isSymbolicLink(sourceFile.toPath())) {
+                    // 跨文件系统移动软链：按原链接目标重建链接，不复制目标内容
+                    targetFile.parentFile?.mkdirs()
+                    Files.createSymbolicLink(
+                        targetFile.toPath(),
+                        Files.readSymbolicLink(sourceFile.toPath()),
+                    )
+                } else {
+                    copyInto(sourceFile, targetFile, budget, mutableSetOf())
                 }
+            } catch (error: Exception) {
+                runCatching { deleteRecursivelyNoFollow(targetFile) }
                 AppLogger.e(TAG, "move failed: $source -> $target ($reason); copy fallback also failed", error)
                 throw IllegalStateException(
                     "Failed to move $source to $target: $reason; copy fallback also failed: ${error.message}",
@@ -289,34 +300,48 @@ class WorkspaceFileSystem(
         overwrite: Boolean = false,
     ): WorkspaceFileEntry {
         require(source.isNotBlank() && source != ".") { "Refusing to copy workspace root" }
-        val sourceFile = resolvePath(root, source)
-        val targetFile = resolvePath(root, target)
-        require(sourceFile.exists()) { "Source does not exist: $source" }
+        // 源与目标都按末级字面分量定位：源是软链时由 copyInto 明确拒绝
+        // （与嵌套软链同一口径），不静默复制链接目标内容；目标是软链时
+        // 替换的是链接本身。
+        val sourceFile = resolveLeafTarget(root, source, action = "copy")
+        val targetFile = resolveLeafTarget(root, target, action = "copy")
+        require(Files.exists(sourceFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Source does not exist: $source"
+        }
         requireSameOperation(sourceFile, targetFile, source, target, "copy")
         var backupFile: File? = null
-        if (targetFile.exists()) {
+        if (Files.exists(targetFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             require(overwrite) { "Target already exists: $target" }
             // 先把原目标改名到同目录备份，复制成功后再删备份：复制失败时原目标仍可恢复，不丢数据
             backupFile = File(targetFile.parentFile, ".${targetFile.name}.bak-${java.util.UUID.randomUUID()}")
             require(targetFile.renameTo(backupFile)) { "Failed to replace target: $target" }
         }
+        targetFile.parentFile?.mkdirs()
         val budget = longArrayOf(0L)
         val visitedDirs = mutableSetOf<java.nio.file.Path>()
         runCatching { copyInto(sourceFile, targetFile, budget, visitedDirs) }
             .onFailure { error ->
-                runCatching {
-                    if (targetFile.isDirectory) deleteRecursivelyNoFollow(targetFile) else targetFile.delete()
-                }
-                backupFile?.let { backup ->
-                    runCatching { backup.renameTo(targetFile) }
+                runCatching { deleteRecursivelyNoFollow(targetFile) }
+                val backup = backupFile
+                if (backup != null) {
+                    val restored = runCatching { backup.renameTo(targetFile) }.getOrDefault(false)
+                    if (!restored) {
+                        AppLogger.e(
+                            TAG,
+                            "copy rollback failed: original kept at ${backup.absolutePath}",
+                        )
+                        throw IllegalStateException(
+                            "Copy failed and the original could not be restored; " +
+                                "it is kept at ${backup.absolutePath}",
+                            error,
+                        )
+                    }
                 }
                 throw error
             }
             .onSuccess {
                 backupFile?.let { backup ->
-                    runCatching {
-                        if (backup.isDirectory) deleteRecursivelyNoFollow(backup) else backup.delete()
-                    }
+                    runCatching { deleteRecursivelyNoFollow(backup) }
                 }
             }
         return targetFile.toEntry(root)
@@ -530,7 +555,17 @@ class WorkspaceFileSystem(
         val start = resolvePath(root, path)
         require(start.exists()) { "Path does not exist: $path" }
         val options = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
-        val matcher = if (regex) Regex(query, options) else Regex(Regex.escape(query), options)
+        // Caller-supplied pattern: an invalid one (including braces the
+        // Android ICU engine rejects) is a clear argument error, not a crash.
+        val matcher = try {
+            if (regex) Regex(query, options) else Regex(Regex.escape(query), options)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "Invalid search regex \"$query\": ${error.message}. " +
+                    "Escape literal braces as \\{ and \\}.",
+                error,
+            )
+        }
         val includeMatcher =
             includeGlob
                 ?.takeIf { it.isNotBlank() }
@@ -645,22 +680,33 @@ class WorkspaceFileSystem(
 }
 
 /**
- * 解析删除目标：父目录 canonical 化后校验仍在 [root] 内，末级分量按字面拼接。
- *
- * 不能对整条路径做 canonical 化：末级分量是软链时会被解析成真实目标，
- * 删除就落到目标内容上，链接本身反而留下来。父目录 canonical 化保留了
- * 逃逸检查——经父目录分量里的软链或 `..` 落到区外的删除仍被拒绝；
- * 末级软链指向区外时只删链接本身、不触碰区外内容，故允许删除，
- * 否则指向区外与已断开的链接在区内永远删不掉。`.` 与 `..` 按字面逐段
- * 消解（不跟随软链），消解后为空即删除根目录本身，拒绝。
- *
- * [backslashAsSeparator] 为 false 时反斜杠按普通文件名字符处理，
- * 供路径来自文件系统枚举（而非用户输入）的调用方使用。
+ * 解析删除目标：末级字面定位，见 [resolveLeafTarget]。
  */
 fun resolveDeleteTarget(
     root: File,
     path: String,
     backslashAsSeparator: Boolean = true,
+): File = resolveLeafTarget(root, path, backslashAsSeparator, action = "delete")
+
+/**
+ * 解析末级字面目标：父目录 canonical 化后校验仍在 [root] 内，末级分量按字面拼接。
+ *
+ * 不能对整条路径做 canonical 化：末级分量是软链时会被解析成真实目标，
+ * 删除/移动/替换就落到目标内容上，链接本身反而留下来。父目录 canonical 化保留了
+ * 逃逸检查——经父目录分量里的软链或 `..` 落到区外的操作仍被拒绝；
+ * 末级软链指向区外时只动链接本身、不触碰区外内容，故允许，
+ * 否则指向区外与已断开的链接在区内永远处理不掉。`.` 与 `..` 按字面逐段
+ * 消解（不跟随软链），消解后为空即操作根目录本身，拒绝。
+ *
+ * [backslashAsSeparator] 为 false 时反斜杠按普通文件名字符处理，
+ * 供路径来自文件系统枚举（而非用户输入）的调用方使用。
+ * [action] 只用于根目录拒绝文案（delete/move/copy/rename）。
+ */
+fun resolveLeafTarget(
+    root: File,
+    path: String,
+    backslashAsSeparator: Boolean = true,
+    action: String = "delete",
 ): File {
     if (!root.mkdirs() && !root.isDirectory) {
         error("Failed to create workspace root directory: ${root.path}")
@@ -677,7 +723,7 @@ fun resolveDeleteTarget(
             else -> segments.addLast(segment)
         }
     }
-    require(segments.isNotEmpty()) { "Refusing to delete workspace root" }
+    require(segments.isNotEmpty()) { "Refusing to $action workspace root" }
     val leaf = segments.removeLast()
     val rootFile = root.canonicalFile
     val parent =
@@ -712,6 +758,35 @@ fun deleteRecursivelyNoFollow(file: File): Boolean {
         Files.walkFileTree(file.toPath(), visitor)
         !visitor.failed
     }.getOrDefault(false)
+}
+
+/**
+ * 不跟随符号链接地复制文件或整棵目录树：树中任何软链（顶层或嵌套）都明确拒绝，
+ * 不静默复制链接目标内容，也不把区外内容带进来。目标须不存在（调用方先查重）。
+ *
+ * 与 [WorkspaceFileSystem.copy] 的区别：无字节预算，失败抛 [IOException]/
+ * [IllegalArgumentException]，供系统文件管理器通道等无预算口径的调用方使用；
+ * 复制中途失败时已写出的部分目标由调用方清理。
+ */
+fun copyRecursivelyNoFollow(source: File, target: File) {
+    require(!Files.isSymbolicLink(source.toPath())) {
+        "Refusing to copy symbolic link: ${source.name}"
+    }
+    if (Files.isDirectory(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        require(target.mkdirs() || target.isDirectory) {
+            "Failed to create directory: ${target.name}"
+        }
+        source.listFiles()
+            .orEmpty()
+            .sortedBy { it.name.lowercase() }
+            .forEach { copyRecursivelyNoFollow(it, File(target, it.name)) }
+        return
+    }
+    require(Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        "Unsupported entry type: ${source.name}"
+    }
+    target.parentFile?.mkdirs()
+    Files.copy(source.toPath(), target.toPath())
 }
 
 /**

@@ -10,8 +10,8 @@ import org.junit.Test
  *
  * 背景：MCP 的 `Authorization` 头需要 `Bearer <key>`，而 [VaultProviderKeyRefs.resolveValue]
  * 只认整串引用；若只支持整值，用户只能把 `Bearer ` 前缀一起存进凭证库（值不纯净）。
- * [VaultProviderKeyRefs.resolveEmbedded] 补上片段形态，同时保留"未命中保持原样"的降级语义
- * —— 名字写错时能立刻从请求头看出来，而不是默默送出空值。
+ * [VaultProviderKeyRefs.resolveEmbedded] 补上片段形态；未命中片段替换为空串并记日志，
+ * 绝不把 `$$名字` 字面量发给对端。
  */
 class VaultProviderKeyRefsEmbeddedTest {
 
@@ -70,8 +70,14 @@ class VaultProviderKeyRefsEmbeddedTest {
     }
 
     @Test
-    fun `unknown reference is left as is`() {
-        assertEquals("Bearer \$\$NO_SUCH_NAME", VaultProviderKeyRefs.resolveEmbedded("Bearer \$\$NO_SUCH_NAME"))
+    fun `unknown reference is dropped not sent verbatim`() {
+        assertEquals("Bearer ", VaultProviderKeyRefs.resolveEmbedded("Bearer \$\$NO_SUCH_NAME"))
+    }
+
+    @Test
+    fun `reference name is case insensitive`() {
+        assertEquals("Bearer sk-abc123", VaultProviderKeyRefs.resolveEmbedded("Bearer \$\$plain_key"))
+        assertEquals("X-Real-Header", VaultProviderKeyRefs.resolveEmbedded("\$\$with_field.header"))
     }
 
     @Test

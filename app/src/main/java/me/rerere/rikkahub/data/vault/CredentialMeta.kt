@@ -37,6 +37,51 @@ object CredentialMeta {
         // 值指纹（设备密钥 HMAC-SHA256 前 16 hex，见 CredentialVaultRepository.fingerprint）：
         // 供“不见值比对”（判重 / 判值是否变过）；无设备密钥离线反推不了。
         "value_fp",
+        // 文件型凭证的非敏感文件信息（内容本身仍走密文值）。
+        "file_name",
+        "file_kind",
+        "file_size",
+        "file_not_after",
+        "trashed_at", // recycle bin timestamp (ms); value stays encrypted
+        // OAuth2 client-credentials 的非敏感配置（client_secret 本身走密文值）。
+        "client_id",
+        "token_url",
+        "scope",
+        "api_base_url",
+        // 云 AK/SK 签名配置（secret key 本身走密文值；access_key_id/region 已在白名单）。
+        "sign_profile",
+        "service",
+        "query_param", // api-key query injection parameter name (value stays encrypted)
+        // Usage posture binding (template id/version or custom declarative posture; guide in custom.posture_guide).
+        "preset_id",
+        "preset_version",
+        "posture_name",
+        "posture_mode",
+        "posture_version",
+        "expires_at", // expiry epoch ms or ISO date; reminder only, value unaffected
+        "biometric_lock", // per-entry biometric gate flag (true/1/yes)
+        "expiry_remind_days", // reminder lead time in days (user choice)
+        "expiry_block", // true = block use after expiry; absent = remind only
+        // Typed-value posture: templates carry placeholders only, never field
+        // values; summaries carry names/dates/subjects, never secret material.
+        "field_names", // secret field name list in editor order (comma separated, names only)
+        "field_expiries", // per-field expiry reminders (name=ISO instant, dates only)
+        "field_biometric", // field names gated by biometric verification (names only)
+        "body_template", // multi-fields JSON body template with {{field}} placeholders
+        "header_template", // multi-fields header value template with {{field}} placeholders
+        "mtls_format", // pem / p12
+        "cert_subject",
+        "cert_issuer",
+        "cert_not_after",
+        "ssh_cert_principals",
+        "ssh_cert_key_id",
+        "ssh_cert_not_after",
+        "cookie_names", // cookie names only, values stay encrypted
+        "saml_audience",
+        "saml_name_id",
+        "saml_not_after",
+        "saml_field", // form field name, default SAMLResponse
+        "relay_state",
     )
 
     /** 自定义字段键前缀：`custom.<标签>`。值是**明文备注**，禁止放密钥/口令。 */
@@ -50,7 +95,14 @@ object CredentialMeta {
      * （比如拿它当口令去撞需要指纹的接口）。元数据侧照常展示（`vault_credential_meta`），
      * 只是不进引用通道。
      */
-    val NON_REFERENCEABLE_KEYS: Set<String> = setOf("value_fp")
+    val NON_REFERENCEABLE_KEYS: Set<String> = setOf(
+        "value_fp", "file_name", "file_kind", "file_size", "file_not_after", "trashed_at",
+        "field_names", "field_expiries", "field_biometric",
+        "body_template", "header_template", "mtls_format",
+        "cert_subject", "cert_issuer", "cert_not_after",
+        "ssh_cert_principals", "ssh_cert_key_id", "ssh_cert_not_after",
+        "cookie_names", "saml_not_after",
+    )
 
     private fun isAllowedKey(key: String): Boolean = key in ALLOWED_KEYS || key.startsWith(CUSTOM_PREFIX)
 
@@ -75,6 +127,19 @@ object CredentialMeta {
             val s = (v as? JsonPrimitive)?.contentOrNull
             if (isAllowedKey(k) && !s.isNullOrBlank()) k to s else null
         }.toMap()
+    }
+
+    /**
+     * 把任意来源的 metaJson 归一化为可落库形式：非法 JSON / 非白名单键 / 空值一律丢弃，
+     * 结果为空返回空串。导入与导出共用，避免脏 meta 覆盖已有条目的好 meta，
+     * 或把白名单外的键带出库外。
+     *
+     * [stripValueFp] 为真时同时去掉 `value_fp`：指纹由本机设备密钥算出，
+     * 随导出文件带到另一台设备只会是错的指纹，导入侧会按新值重算。
+     */
+    fun sanitize(metaJson: String, stripValueFp: Boolean = false): String {
+        val decoded = decode(metaJson)
+        return encode(if (stripValueFp) decoded - "value_fp" else decoded)
     }
 
     /** 非白名单键（供写入侧提示；不阻断，只是不落明文）。 */
@@ -123,3 +188,17 @@ object CredentialMeta {
     /** [referenceableFields] 的 JSON 入口（容错解码，规则同上）。 */
     fun referenceableFields(metaJson: String): Map<String, String> = referenceableFields(decode(metaJson))
 }
+
+/** 条目是否在回收站（meta 带 trashed_at）：回收站条目不参与任何正常使用路径。 */
+fun isVaultEntryTrashed(meta: Map<String, String>): Boolean = meta.containsKey("trashed_at")
+
+/** [isVaultEntryTrashed] 的 JSON 入口（容错解码，旧 meta / 脏数据不抛）。 */
+fun isVaultEntryTrashed(metaJson: String): Boolean = isVaultEntryTrashed(CredentialMeta.decode(metaJson))
+
+/** 条目是否带单条生物识别锁（meta biometric_lock=true/1/yes）。 */
+fun isVaultEntryBiometricLocked(meta: Map<String, String>): Boolean =
+    meta["biometric_lock"]?.lowercase() in setOf("true", "1", "yes")
+
+/** [isVaultEntryBiometricLocked] 的 JSON 入口。 */
+fun isVaultEntryBiometricLocked(metaJson: String): Boolean =
+    isVaultEntryBiometricLocked(CredentialMeta.decode(metaJson))

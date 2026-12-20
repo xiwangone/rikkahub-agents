@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -48,6 +47,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 private const val CLIPBOARD_LABEL = "vault-session"
 
@@ -79,7 +79,7 @@ internal fun VaultSessionSection(
     // 签发进行中：连点会签发两个会话，UI 只显示最新一个 token，另一个成孤儿有效会话。
     var issuingSession by remember { mutableStateOf(false) }
     Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         var sessionMode by remember { mutableStateOf(false) }
         var allowedNamesInput by remember { mutableStateOf("") }
@@ -203,7 +203,7 @@ internal fun VaultSessionSection(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                     ) {
                         OutlinedButton(
                             onClick = {
@@ -258,13 +258,33 @@ internal fun VaultSessionSection(
                         leadingContent = { CardGroupIcon(HugeIcons.Key01) },
                         headlineContent = { Text(s.label.ifBlank { labelFallback }) },
                         supportingContent = {
-                            Text(
-                                when {
-                                    remaining == Long.MAX_VALUE -> stringResource(R.string.vault_session_remaining_session)
-                                    remaining >= 24L * 60 * 60 * 1000 -> stringResource(R.string.vault_session_remaining_day, remaining / (24L * 60 * 60 * 1000))
-                                    else -> stringResource(R.string.vault_session_remaining_min, (remaining / 60000L).toInt())
-                                },
-                            )
+                            Column {
+                                Text(
+                                    when {
+                                        remaining == Long.MAX_VALUE -> stringResource(R.string.vault_session_remaining_session)
+                                        remaining >= 24L * 60 * 60 * 1000 -> stringResource(R.string.vault_session_remaining_day, remaining / (24L * 60 * 60 * 1000))
+                                        else -> stringResource(R.string.vault_session_remaining_min, (remaining / 60000L).toInt())
+                                    },
+                                )
+                                // 限制必须可见：限名/作用域会话与不限会话在列表里一眼分开，
+                                // 否则用户以为签的是全量授权，实际只能用几条凭证。
+                                Text(
+                                    if (s.allowedNames.isEmpty()) {
+                                        stringResource(
+                                            R.string.vault_session_scope_unrestricted,
+                                            s.scopes.joinToString(", ").ifBlank { "-" },
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string.vault_session_scope_restricted,
+                                            s.scopes.joinToString(", ").ifBlank { "-" },
+                                            s.allowedNames.joinToString(", "),
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         },
                         trailingContent = {
                             Row {

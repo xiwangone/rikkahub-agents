@@ -73,6 +73,7 @@ import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.vault.SecretRefField
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.koin.compose.koinInject
@@ -111,7 +112,7 @@ private fun ConfigureColumn(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
         modifier =
             modifier
                 .fillMaxSize()
@@ -248,7 +249,7 @@ fun MediaGenerationProviderModelsConfigure(
             models.forEach { model ->
                 formItem {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (model.modelId.isNotBlank()) {
@@ -432,7 +433,7 @@ private fun MediaModelPickerSheet(
                     .fillMaxHeight(0.75f)
                     .padding(8.dp)
                     .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
         ) {
             Row(
                 modifier =
@@ -486,7 +487,7 @@ private fun MediaModelPickerSheet(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.field),
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -497,7 +498,7 @@ private fun MediaModelPickerSheet(
                                 modifier = Modifier.size(30.dp),
                             )
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text(
@@ -506,7 +507,7 @@ private fun MediaModelPickerSheet(
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                                 ) {
                                     Tag(type = TagType.INFO) {
                                         Text(candidate.kind.label)
@@ -723,7 +724,7 @@ private suspend fun fetchRemoteMediaModels(
                 reqBuilder.addHeader("Authorization", "Bearer $resolvedKey")
             }
             setting.customHeaders.filter { it.name.isNotBlank() }.forEach { header ->
-                reqBuilder.header(header.name, VaultProviderKeyRefs.resolveValue(header.value))
+                reqBuilder.header(header.name, VaultProviderKeyRefs.resolveEmbedded(header.value))
             }
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()

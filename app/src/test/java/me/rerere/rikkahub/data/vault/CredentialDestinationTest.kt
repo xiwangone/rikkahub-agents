@@ -325,4 +325,107 @@ class CredentialDestinationTest {
         val unbound = entry(type = CredentialType.API_KEY)
         assertNull(CredentialBinding.checkEndpoint(unbound, CredentialDestination.Ssh("any.example.com", 22, "root")))
     }
+
+    // ── 冷门边界：大小写 / 端口 / 路径规范化 / userinfo ─────────────────────
+
+    @Test fun `http host case and explicit default port match`() {
+        val bound = entry(
+            type = CredentialType.API_KEY,
+            metaJson = """{"endpoint":"https://API.Example.COM:443/v1"}""",
+        )
+        assertNull(
+            CredentialBinding.check(
+                bound, "tok", CredentialUse.HTTP_HEADER,
+                CredentialDestination.Http("https://api.example.com/v1/users"),
+            ),
+        )
+        assertNull(
+            CredentialBinding.check(
+                bound, "tok", CredentialUse.HTTP_HEADER,
+                CredentialDestination.Http("HTTPS://api.example.com:443/v1"),
+            ),
+        )
+    }
+
+    @Test fun `http dot segments cannot escape the bound base path`() {
+        val bound = entry(
+            type = CredentialType.API_KEY,
+            metaJson = """{"endpoint":"https://api.example.com/v1"}""",
+        )
+        for (url in listOf(
+            "https://api.example.com/v1/../admin",
+            "https://api.example.com/v1/%2e%2e/admin",
+            "https://api.example.com/v1/sub/../../admin",
+        )) {
+            assertTrue(
+                url,
+                CredentialBinding.check(
+                    bound, "tok", CredentialUse.HTTP_HEADER,
+                    CredentialDestination.Http(url),
+                )!!.contains("not authorized for this destination"),
+            )
+        }
+        // 规范化后仍在基址之下的正常路径照常放行
+        assertNull(
+            CredentialBinding.check(
+                bound, "tok", CredentialUse.HTTP_HEADER,
+                CredentialDestination.Http("https://api.example.com/v1/sub/../users"),
+            ),
+        )
+        assertEquals("/admin", normalizeVaultEndpointPath("/v1/../admin"))
+        assertEquals("/v1/users", normalizeVaultEndpointPath("/v1/./users"))
+        assertEquals("/", normalizeVaultEndpointPath("/../.."))
+    }
+
+    @Test fun `http userinfo and endpoint query are rejected`() {
+        val bound = entry(
+            type = CredentialType.API_KEY,
+            metaJson = """{"endpoint":"https://api.example.com/v1"}""",
+        )
+        assertTrue(
+            CredentialBinding.check(
+                bound, "tok", CredentialUse.HTTP_HEADER,
+                CredentialDestination.Http("https://user:pass@api.example.com/v1/users"),
+            )!!.contains("not authorized for this destination"),
+        )
+        val withQuery = entry(
+            type = CredentialType.API_KEY,
+            metaJson = """{"endpoint":"https://api.example.com/v1?x=1"}""",
+        )
+        assertTrue(
+            CredentialBinding.check(
+                withQuery, "tok", CredentialUse.HTTP_HEADER,
+                CredentialDestination.Http("https://api.example.com/v1/users"),
+            )!!.contains("not authorized for this destination"),
+        )
+    }
+
+    @Test fun `ssh endpoint trailing slash accepted, path rejected`() {
+        val bound = entry(
+            type = CredentialType.SSH_KEY,
+            metaJson = """{"endpoint":"ssh://db.example.com:2222/"}""",
+        )
+        assertNull(
+            CredentialBinding.check(
+                bound, sshKeyValue, CredentialUse.SSH_KEY,
+                CredentialDestination.Ssh("db.example.com", 2222, "root"),
+            ),
+        )
+        val withPath = entry(
+            type = CredentialType.SSH_KEY,
+            metaJson = """{"endpoint":"ssh://db.example.com/home"}""",
+        )
+        assertTrue(
+            CredentialBinding.check(
+                withPath, sshKeyValue, CredentialUse.SSH_KEY,
+                CredentialDestination.Ssh("db.example.com", 22, "root"),
+            )!!.contains("not authorized for this destination"),
+        )
+    }
+
+    @Test fun `normalize path empty and invalid dot segments stay at root`() {
+        assertEquals("/", normalizeVaultEndpointPath(""))
+        assertEquals("/", normalizeVaultEndpointPath("/.."))
+        assertEquals("/a/", normalizeVaultEndpointPath("//a//"))
+    }
 }

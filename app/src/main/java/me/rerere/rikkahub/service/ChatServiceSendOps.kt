@@ -20,6 +20,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.GenerationRunTracker
+import me.rerere.rikkahub.data.ai.withoutBudgetHints
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -149,6 +150,9 @@ internal fun ChatService.sendMessageNowImpl(
                     withContext(NonCancellable) { saveConversation(conversationId, session.state.value) }
 
                     val currentConversation = session.state.value
+                    // 上一轮附在工具结果里的预算提示（含收尾指令）不带进新一轮：
+                    // 新一轮预算会重置，旧提示的数字/指令会误导模型。
+                    val cleanedConversation = currentConversation.withoutBudgetHints()
                     // Resolve the assistant from the conversation's own assistantId, not the
                     // global current-assistant pointer — otherwise switching assistants mid-
                     // generation makes one conversation preprocess input with another's config.
@@ -160,9 +164,9 @@ internal fun ChatService.sendMessageNowImpl(
 
                     // 添加消息到列表
                     val withUser =
-                        currentConversation.copy(
+                        cleanedConversation.copy(
                             messageNodes =
-                                currentConversation.messageNodes +
+                                cleanedConversation.messageNodes +
                                     UIMessage(
                                         role = MessageRole.USER,
                                         parts = processedContent,
@@ -458,10 +462,26 @@ internal fun ChatService.preprocessUserInputParts(
                         return@launch
                     }
                     if (message.role == MessageRole.USER) {
-                        // 如果是用户消息，则截止到当前消息
+                        // 如果是用户消息，则截止到当前消息。截断按剥离预算提示后的
+                        // 会话算并直接保存剥离结果：不把合成提醒 node（剥空后即空
+                        // node）先落库再等生成前清理。目标本身就是提醒 node 时
+                        // 剥离后不存在，明确跳过而不是生成一条没有该消息的回复。
+                        // assistant 分支的 messageRange 仍按剥离前下标传，
+                        // handleMessageComplete 内同步修正，两处口径不要混用。
+                        val cleaned = conversation.withoutBudgetHints()
+                        val cleanedIndexAt =
+                            cleaned.messageNodes.indexOfFirst { it.id == node?.id }
+                        if (cleanedIndexAt < 0) {
+                            AppLog.w(
+                                TAG,
+                                "regenerateAtMessage: node for message ${message.id} " +
+                                    "was a stripped notice; skipping",
+                            )
+                            return@launch
+                        }
                         val newConversation =
-                            conversation.copy(
-                                messageNodes = conversation.messageNodes.subList(0, indexAt + 1),
+                            cleaned.copy(
+                                messageNodes = cleaned.messageNodes.subList(0, cleanedIndexAt + 1),
                             )
                         saveConversation(conversationId, newConversation)
                         handleMessageComplete(conversationId)
@@ -683,14 +703,17 @@ internal suspend fun ChatService.cancelBackendGenerationIfNeeded(conversationId:
         val target = byExecution ?: byModel ?: return
         runCatching {
             me.rerere.ai.provider.providers.backend.BackendApi(
-                // baseUrl 可能是 $$名字.endpoint 引用：进 client 前先解析（未命中原样返回）
-                baseUrl = VaultProviderKeyRefs.resolveValue(target.baseUrl),
+                // baseUrl / password / token 均可为 $$引用：统一严格解析，未命中抛配置错误
+                baseUrl = VaultProviderKeyRefs.resolveOrThrow(target.baseUrl, "Backend baseUrl"),
                 username = target.username,
-                password = target.password,
-                token = target.token,
+                password = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(target.password, "Backend password"),
+                token = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrThrow(target.token, "Backend token"),
                 // ChatService has no OkHttp field; resolve the shared client
                 // from Koin (same precedent as WorkflowEngine's lazy lookups).
                 client = org.koin.java.KoinJavaComponent.getKoin().get<okhttp3.OkHttpClient>(),
             ).cancel()
+        }.onFailure { e ->
+            // 取消是尽力而为，但引用未命中等配置错误要可见，不静默吞掉。
+            AppLog.w("ChatService", "backend cancel skipped: ${e.message}")
         }
     }

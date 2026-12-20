@@ -15,13 +15,24 @@ enum class CredentialUse(
     val acceptedTypes: Set<String>,
 ) {
     /** vault_ssh_exec auth=key：SSH 私钥握手。 */
-    SSH_KEY("SSH key auth", setOf(CredentialType.SSH_KEY)),
+    SSH_KEY("SSH key auth", setOf(CredentialType.SSH_KEY, CredentialType.SSH_CERT)),
 
     /** vault_ssh_exec auth=password：SSH 口令认证。 */
     SSH_PASSWORD("SSH password auth", setOf(CredentialType.BASIC_AUTH)),
 
     /** vault_http_exec：凭证值注入 HTTP 请求头。云 AK 的密文与 API Key 同为"头部令牌"形态，一并接受。 */
-    HTTP_HEADER("HTTP header injection", setOf(CredentialType.API_KEY, CredentialType.CLOUD_AK)),
+    /** vault_totp_code：种子只在进程内算动态码，码本身交给调用方。 */
+    TOTP_CODE("TOTP code generation", setOf(CredentialType.TOTP)),
+
+    HTTP_HEADER(
+        "HTTP header injection",
+        setOf(
+            CredentialType.API_KEY, CredentialType.CLOUD_AK, CredentialType.OAUTH2_CC,
+            CredentialType.OAUTH2_REFRESH, CredentialType.BASIC_AUTH,
+            CredentialType.MULTI, CredentialType.MTLS, CredentialType.COOKIE,
+            CredentialType.SAML,
+        ),
+    ),
 }
 
 /** 凭证本次要去的目的地（目的地绑定只认这两种形状）。 */
@@ -98,7 +109,13 @@ object CredentialBinding {
 
     /** 生效类型：库里已标的类型为准；空时按写入侧同一口径从名字/值/公钥推断。 */
     internal fun effectiveType(entry: VaultCredentialEntity, value: String): String =
-        entry.type.ifBlank { CredentialType.infer(entry.name, value, entry.publicKey) }
+        if (entry.type.isBlank()) {
+            CredentialType.infer(entry.name, value, entry.publicKey)
+        } else {
+            // Legacy alias spellings resolve to the current type name; an
+            // unknown type stays as-is and simply mismatches every use.
+            CredentialType.normalize(entry.type)
+        }
 
     /**
      * SSH endpoint 匹配：`host` / `host:port` / `user@host` / `user@host:port`，
@@ -109,6 +126,10 @@ object CredentialBinding {
         var e = endpoint.trim()
         if (e.isEmpty()) return false
         if (e.startsWith("ssh://", ignoreCase = true)) e = e.substring(6)
+        // ssh://host[:port]/ 的尾斜杠是 URL 形态的常见写法，不含路径时接受；
+        // 带真实路径（host/path）仍不匹配（fail-closed，不猜路径语义）。
+        if (e.endsWith("/")) e = e.dropLast(1)
+        if (e.isEmpty() || '/' in e) return false
         val atIdx = e.lastIndexOf('@')
         val expectedUser = if (atIdx >= 0) e.substring(0, atIdx) else null
         val rest = if (atIdx >= 0) e.substring(atIdx + 1) else e
@@ -155,14 +176,22 @@ object CredentialBinding {
         val base = parseEndpointUrl(endpoint) ?: return false
         val req = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         if (base.host.isNullOrBlank() || req.host.isNullOrBlank()) return false
+        // endpoint 带 userinfo/query/fragment 语义不明，一律不匹配（fail-closed）；
+        // 请求带 userinfo 会把另一套口令发往目的地，同样拒绝。
+        if (base.userInfo != null || base.query != null || base.fragment != null) return false
+        if (req.userInfo != null) return false
         if (!base.scheme.equals(req.scheme, ignoreCase = true)) return false
         if (!base.host.equals(req.host, ignoreCase = true)) return false
         if (effectivePort(base) != effectivePort(req)) return false
-        val basePath = base.path.trimEnd('/')
+        // 路径先做点段规范化再比边界：/v1/../admin 与 /v1/%2e%2e/admin（URI.path
+        // 已解码百分号）规范化后是 /admin，不在 /v1 之下，不能靠字面前缀蒙混过关；
+        // 服务端同样会规范化，校验口径必须与服务端一致。
+        val basePath = normalizeVaultEndpointPath(base.path).trimEnd('/')
         if (basePath.isEmpty()) return true
-        val reqPath = req.path
+        val reqPath = normalizeVaultEndpointPath(req.path)
         return reqPath == basePath || reqPath.startsWith("$basePath/")
     }
+
 
     private fun parseEndpointUrl(endpoint: String): java.net.URI? {
         val trimmed = endpoint.trim()
@@ -175,4 +204,23 @@ object CredentialBinding {
         if (uri.port != -1) uri.port
         else if (uri.scheme.equals("https", ignoreCase = true)) 443
         else 80
+}
+
+/**
+ * 路径点段规范化（RFC 3986 remove_dot_segments 的等价实现）：
+ * `.` 段去掉，`..` 段回退一级（回退到根为止，不产生负深度）。
+ * 空路径按 `/` 处理。只处理已解码路径，不做百分号再编码。
+ */
+internal fun normalizeVaultEndpointPath(path: String): String {
+    if (path.isEmpty()) return "/"
+    val segments = mutableListOf<String>()
+    for (segment in path.split('/')) {
+        when (segment) {
+            "", "." -> Unit
+            ".." -> if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex)
+            else -> segments += segment
+        }
+    }
+    val joined = "/" + segments.joinToString("/")
+    return if (path.endsWith("/") && joined != "/") "$joined/" else joined
 }

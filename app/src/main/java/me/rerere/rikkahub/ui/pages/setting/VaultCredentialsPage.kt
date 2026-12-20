@@ -4,7 +4,10 @@ import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +21,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,15 +43,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AddCircle
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.hugeicons.stroke.Copy01
-import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.Key01
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.CappedLazyColumn
@@ -53,16 +61,22 @@ import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import androidx.compose.ui.platform.LocalResources
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.vault.CredentialMeta
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.data.vault.VaultOrganizeEntry
+import me.rerere.rikkahub.data.vault.VaultOrganizeFinding
+import me.rerere.rikkahub.data.vault.applyPresetMeta
+import me.rerere.rikkahub.data.vault.planVaultOrganize
+import me.rerere.rikkahub.data.vault.presetUpdateAvailable
+import me.rerere.rikkahub.data.vault.suggestVaultGroup
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
-import me.rerere.rikkahub.data.vault.renameResumeBlockReason
-import me.rerere.rikkahub.data.vault.resumableRenameTarget
-import me.rerere.rikkahub.data.vault.shouldBlockCreateForExistingName
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
 import me.rerere.rikkahub.ui.components.vault.sortVaultEntries
+import me.rerere.rikkahub.ui.components.vault.VaultTypeMark
 import me.rerere.rikkahub.ui.components.vault.vaultTypeLabel
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
 import java.io.IOException
@@ -89,6 +103,7 @@ fun VaultCredentialsPage() {
     var showEditor by remember { mutableStateOf<EditorMode?>(null) }
     var deleteTarget by remember { mutableStateOf<VaultCredentialEntity?>(null) }
     var showKeyGen by remember { mutableStateOf(false) }
+    var showFileImport by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf("") }
     // 视图：默认「平铺」（全库按排序连排，条目多时好找）；可切「按分组」分块浏览
@@ -96,12 +111,33 @@ fun VaultCredentialsPage() {
     // 「按分组」视图下被收起的分组（只影响展示，不持久化）
     var collapsedGroups by remember { mutableStateOf(emptySet<String>()) }
     // 排序：默认「最近更新」（凭证多时按时间比按名称常找）；可切「最近添加 / 名称」
-    var sortOrder by remember { mutableStateOf("updated") }
+    var sortOrder by remember { mutableStateOf("used") }
     // 重复检测（按值指纹精确判定；只在需要时查，避免每次进页面都全库解密）
     var duplicateGroups by remember { mutableStateOf<List<List<String>>?>(null) }
+    var lastUsedByName by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
 
     suspend fun refresh() {
-        entries = repository.getAll()
+        lastUsedByName = runCatching { repository.recentAudit(500) }.getOrDefault(emptyList()).groupBy { it.credentialName }.mapValues { (_, v) -> v.maxOf { it.tsMs } }
+        entries = repository.getAll().filter { !me.rerere.rikkahub.data.vault.CredentialMeta.decode(it.metaJson).containsKey("trashed_at") }
+    }
+
+    // 一键整理预览（null = 未打开）；只看元数据，不读值
+    var organizeFindings by remember { mutableStateOf<List<VaultOrganizeFinding>?>(null) }
+    var organizeTotal by remember { mutableStateOf(0) }
+    // 回收站列表（null = 未打开）；永久删除只在回收站内
+    var trashEntries by remember { mutableStateOf<List<VaultCredentialEntity>?>(null) }
+    var permanentTarget by remember { mutableStateOf<VaultCredentialEntity?>(null) }
+
+    suspend fun moveToTrash(entry: VaultCredentialEntity) {
+        if (repository.setTrashed(entry.name, trashed = true)) {
+            repository.logAccess(entry.name, "manual", "trash")
+        }
+    }
+
+    suspend fun loadTrash() {
+        trashEntries = repository.getAll()
+            .filter { CredentialMeta.decode(it.metaJson).containsKey("trashed_at") }
+            .sortedBy { it.name }
     }
 
     LaunchedEffect(Unit) { refresh() }
@@ -113,6 +149,7 @@ fun VaultCredentialsPage() {
             else revealedNames + name
     }
 
+    var dupeDeleteGroup by remember { mutableStateOf<List<String>?>(null) }
     duplicateGroups?.let { groups ->
         AlertDialog(
             onDismissRequest = { duplicateGroups = null },
@@ -121,13 +158,58 @@ fun VaultCredentialsPage() {
                 if (groups.isEmpty()) {
                     Text(stringResource(R.string.vault_dupes_empty))
                 } else {
-                    CappedLazyColumn {
-                        items(groups.size, key = { it }) { index ->
-                            Text(
-                                text = groups[index].joinToString("  ·  "),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
+                    Column {
+                        Text(
+                            stringResource(
+                                R.string.vault_dupes_summary,
+                                groups.size,
+                                groups.sumOf { it.size },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                        CappedLazyColumn {
+                            items(groups.size, key = { it }) { index ->
+                                val group = groups[index]
+                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    group.forEach { name ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable {
+                                                        val entry = entries.firstOrNull { it.name == name }
+                                                        if (entry != null) {
+                                                            duplicateGroups = null
+                                                            showEditor = EditorMode.Edit(entry)
+                                                        }
+                                                    }
+                                                    .padding(vertical = 6.dp),
+                                            )
+                                            IconButton(onClick = {
+                                                deleteTarget = entries.firstOrNull { it.name == name }
+                                            }) {
+                                                Icon(
+                                                    HugeIcons.Cancel01,
+                                                    stringResource(R.string.vault_delete),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    TextButton(onClick = { dupeDeleteGroup = group }) {
+                                        Text(stringResource(R.string.vault_dupes_keep_first))
+                                    }
+                                    if (index < groups.lastIndex) HorizontalDivider()
+                                }
+                            }
                         }
                     }
                 }
@@ -139,26 +221,131 @@ fun VaultCredentialsPage() {
             },
         )
     }
+    dupeDeleteGroup?.let { group ->
+        val extras = group.drop(1)
+        AlertDialog(
+            onDismissRequest = { dupeDeleteGroup = null },
+            title = { Text(stringResource(R.string.vault_dupes_keep_first)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.vault_dupes_delete_extras_confirm,
+                        group.first(),
+                        extras.joinToString(", "),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dupeDeleteGroup = null
+                    scope.launch {
+                        extras.forEach { name ->
+                            repository.getByName(name)?.let { moveToTrash(it) }
+                        }
+                        refresh()
+                        duplicateGroups = repository.findDuplicateGroups()
+                    }
+                }) { Text(stringResource(R.string.vault_move_to_trash), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { dupeDeleteGroup = null }) {
+                    Text(stringResource(R.string.vault_cancel))
+                }
+            },
+        )
+    }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.vault_list_title, entries.size)) },
+                title = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
+                        ) {
+                            Text(
+                                stringResource(R.string.vault_list_title),
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            // 条目数做小胶囊徽标，不再挤进标题括号里
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = entries.size.toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    },
                 navigationIcon = { BackButton() },
                 actions = {
+                    IconButton(onClick = { showFileImport = true }) {
+                        Icon(HugeIcons.FileImport, stringResource(R.string.vault_file_import))
+                    }
                     IconButton(onClick = { showKeyGen = true }) {
                         Icon(HugeIcons.Key01, stringResource(R.string.vault_new_key))
                     }
-                    IconButton(
-                        onClick = {
-                            scope.launch { duplicateGroups = repository.findDuplicateGroups() }
-                        },
-                    ) {
-                        Icon(HugeIcons.Copy01, stringResource(R.string.vault_dupes_title))
-                    }
                     IconButton(onClick = { showEditor = EditorMode.Create() }) {
                         Icon(HugeIcons.AddCircle, stringResource(R.string.vault_new))
+                    }
+                    Box {
+                        var moreMenuOpen by remember { mutableStateOf(false) }
+                        IconButton(onClick = { moreMenuOpen = true }) {
+                            Icon(HugeIcons.MoreVertical, stringResource(R.string.more_options))
+                        }
+                        DropdownMenu(
+                            expanded = moreMenuOpen,
+                            onDismissRequest = { moreMenuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.vault_dupes_title)) },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    scope.launch { duplicateGroups = repository.findDuplicateGroups() }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.vault_organize_title)) },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    scope.launch {
+                                        val all = repository.getAll()
+                                        val lastUsed = runCatching { repository.recentAudit(500) }.getOrDefault(emptyList())
+                                            .groupBy { it.credentialName }
+                                            .mapValues { (_, v) -> v.maxOf { it.tsMs } }
+                                        organizeTotal = all.size
+                                        organizeFindings = planVaultOrganize(
+                                            all.map {
+                                                VaultOrganizeEntry(
+                                                    it.name, it.type, it.grp,
+                                                    CredentialMeta.decode(it.metaJson), it.valueLength, lastUsed[it.name],
+                                                )
+                                            },
+                                            System.currentTimeMillis(),
+                                        )
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.vault_trash)) },
+                                onClick = {
+                                    moreMenuOpen = false
+                                    scope.launch { loadTrash() }
+                                },
+                            )
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -172,7 +359,7 @@ fun VaultCredentialsPage() {
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
             ) {
                 Icon(HugeIcons.Key01, null, modifier = Modifier.padding(8.dp))
                 Text(stringResource(R.string.vault_empty_title), style = MaterialTheme.typography.titleMedium)
@@ -204,14 +391,14 @@ fun VaultCredentialsPage() {
             val orderedGroups = remember(grouped, groupLabels) {
                 grouped.keys.sortedBy { g -> groupLabels[g]?.lowercase() ?: g.lowercase() }
             }
-            val sortedGroups = remember(grouped, sortOrder) {
-                grouped.mapValues { (_, list) -> sortVaultEntries(list, sortOrder) }
+            val sortedGroups = remember(grouped, sortOrder, lastUsedByName) {
+                grouped.mapValues { (_, list) -> sortVaultEntries(list, sortOrder, lastUsedByName) }
             }
-            val flatList = remember(filtered, sortOrder) { sortVaultEntries(filtered, sortOrder) }
+            val flatList = remember(filtered, sortOrder, lastUsedByName) { sortVaultEntries(filtered, sortOrder, lastUsedByName) }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding().padding(padding),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
             ) {
                 // 搜索框（名称/描述/分组过滤）
                 item(key = "search") {
@@ -235,7 +422,7 @@ fun VaultCredentialsPage() {
                 if (typeOptions.isNotEmpty()) {
                     item(key = "type_filter") {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         ) {
                             FilterChip(
@@ -248,6 +435,7 @@ fun VaultCredentialsPage() {
                                     selected = typeFilter == t,
                                     onClick = { typeFilter = t },
                                     label = { Text(vaultTypeLabel(ctx, t)) },
+                                    leadingIcon = { VaultTypeMark(t, size = 20.dp) },
                                 )
                             }
                         }
@@ -258,10 +446,11 @@ fun VaultCredentialsPage() {
                 // 约 100dp，而它们互不干扰，可以并列。
                 item(key = "sort_view") {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     ) {
                         listOf(
+                            "used" to R.string.vault_sort_used,
                             "updated" to R.string.vault_sort_updated,
                             "created" to R.string.vault_sort_created,
                             "name" to R.string.vault_sort_name,
@@ -293,7 +482,7 @@ fun VaultCredentialsPage() {
                         item(key = "group_$group") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
@@ -363,29 +552,36 @@ fun VaultCredentialsPage() {
                 scope.launch {
                     try {
                         if (oldName != null && oldName != name) {
-                            // 改名：先建新名（沿用编辑框里的值）→ 同步配置引用 → 再删旧名
-                            // （同步引用是必须的：配置里按名字引用，漏掉就会静默失效）
-                            // 目标名已存在：只有是上次“部分同步”留下的同值副本才续做
-                            // （继续同步引用、再删旧名）；值不同则拦下，不能覆盖另一条凭证。
-                            val occupied = repository.getByName(name)
-                            if (occupied != null) {
-                                val source = repository.getByName(oldName)
-                                if (source == null) {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        resources.getString(R.string.vault_rename_target_exists),
-                                        android.widget.Toast.LENGTH_LONG,
-                                    ).show()
-                                    return@launch
+                            // 统一改名：值留空沿用原值、全字段保留、目标占用查冲突、
+                            // 解密失败中止不删旧名；引用同步失败新旧两条都留。
+                            val sourceBefore = repository.getByName(oldName)
+                            val occupiedBefore = repository.getByName(name)
+                            val outcome = repository.renameEntry(
+                                oldName = oldName,
+                                newName = name,
+                                valueOverride = value.ifBlank { null },
+                                description = description,
+                                group = group,
+                                publicKey = publicKey,
+                                type = type,
+                                metaJson = metaJson,
+                            ) {
+                                VaultReferenceSync.renameEverywhere(
+                                    settingsStore, sshHostRepository, telegramBotPreferences, oldName, name,
+                                )
+                            }
+                            when (outcome) {
+                                is me.rerere.rikkahub.data.vault.VaultRenameOutcome.Renamed -> {
+                                    repository.logAccess(oldName, "manual", "rename_from")
+                                    repository.logAccess(name, "manual", "rename_to")
                                 }
-                                if (!resumableRenameTarget(source, occupied) { repository.decryptValue(it) }) {
+                                is me.rerere.rikkahub.data.vault.VaultRenameOutcome.TargetExists -> {
                                     // 类型冲突能靠对齐类型解决，值不同只能换名字——分开说，别让用户猜
-                                    val typeConflict = renameResumeBlockReason(source, occupied)
-                                    val message = if (typeConflict != null) {
+                                    val message = if (outcome.typeConflict && sourceBefore != null && occupiedBefore != null) {
                                         resources.getString(
                                             R.string.vault_rename_target_type_conflict,
-                                            source.type,
-                                            occupied.type,
+                                            sourceBefore.type,
+                                            occupiedBefore.type,
                                         )
                                     } else {
                                         resources.getString(R.string.vault_rename_target_exists)
@@ -393,44 +589,48 @@ fun VaultCredentialsPage() {
                                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                     return@launch
                                 }
-                            }
-                            repository.save(
-                                name = name,
-                                value = value,
-                                description = description,
-                                group = group,
-                                publicKey = publicKey,
-                                type = type,
-                                metaJson = metaJson,
-                            )
-                            val syncResult =
-                                runCatching {
-                                    VaultReferenceSync.renameEverywhere(
-                                        settingsStore, sshHostRepository, telegramBotPreferences, oldName, name,
-                                    )
+                                me.rerere.rikkahub.data.vault.VaultRenameOutcome.DecryptFailed -> {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        resources.getString(R.string.vault_rename_decrypt_failed),
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
                                 }
-                            val syncError = syncResult.exceptionOrNull()
-                            if (syncError != null) {
-                                if (syncError is kotlinx.coroutines.CancellationException) throw syncError
-                                // 同步失败时不删新条目：renameEverywhere 可能已经改过一部分引用，
-                                // 删掉新条目会让这些引用悬空。新旧两条都留着，提示用户核对后重试。
-                                android.widget.Toast.makeText(
-                                    context,
-                                    resources.getString(
-                                        R.string.vault_rename_sync_failed,
-                                        syncError.message?.let { " ($it)" }.orEmpty(),
-                                    ),
-                                    android.widget.Toast.LENGTH_LONG,
-                                ).show()
-                                return@launch
+                                is me.rerere.rikkahub.data.vault.VaultRenameOutcome.PartialSync -> {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        resources.getString(
+                                            R.string.vault_rename_sync_failed,
+                                            outcome.message?.let { " ($it)" }.orEmpty(),
+                                        ),
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
+                                }
+                                else -> {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        resources.getString(R.string.vault_rename_target_exists),
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                    return@launch
+                                }
                             }
-                            repository.getByName(oldName)?.let { repository.delete(it) }
-                            repository.logAccess(oldName, "manual", "rename_from")
-                            repository.logAccess(name, "manual", "rename_to")
-                        } else {
-                            // 新建时同名条目会被 save 的 upsert 静默覆盖（值/描述/类型全丢）；
-                            // 只在“确实是新建”时拦，编辑未改名（oldName == name）是正常保存自己。
-                            if (shouldBlockCreateForExistingName(oldName, repository.getByName(name) != null)) {
+                        } else if (oldName == null) {
+                            // 新建只许新建：同名已存在明确拒绝，绝不静默覆盖已有条目
+                            try {
+                                repository.insertNew(
+                                    name = name,
+                                    value = value,
+                                    description = description,
+                                    group = group,
+                                    publicKey = publicKey,
+                                    type = type,
+                                    metaJson = metaJson,
+                                )
+                            } catch (e: IllegalStateException) {
+                                AppLog.w("VaultCredentialsPage", "create refused for existing name $name", e)
                                 android.widget.Toast.makeText(
                                     context,
                                     resources.getString(R.string.vault_credential_name_taken, name),
@@ -438,6 +638,7 @@ fun VaultCredentialsPage() {
                                 ).show()
                                 return@launch
                             }
+                        } else {
                             repository.save(
                                 name = name,
                                 value = value,
@@ -487,7 +688,7 @@ fun VaultCredentialsPage() {
             onDismissRequest = { deleteTarget = null },
             title = { Text(stringResource(R.string.vault_delete_confirm_title, target.name)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
                     Text(stringResource(R.string.vault_delete_confirm_text))
                     // 值预览：掩码 + 指纹（不是明文），用于确认删的是哪一条
                     val preview =
@@ -515,13 +716,193 @@ fun VaultCredentialsPage() {
                     onClick = {
                         deleteTarget = null
                         scope.launch {
-                            repository.delete(target)
+                            moveToTrash(target)
                             refresh()
+                            if (duplicateGroups != null) {
+                                duplicateGroups = repository.findDuplicateGroups()
+                            }
                         }
                     },
-                ) { Text(stringResource(R.string.vault_delete), color = MaterialTheme.colorScheme.error) }
+                ) { Text(stringResource(R.string.vault_move_to_trash), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.vault_cancel)) } },
+        )
+    }
+
+
+    // 一键整理预览：只报告 + 应用安全元数据修正（分组建议/预置刷新/类型补全），值永不触碰
+    organizeFindings?.let { findings ->
+        val dialogContext = androidx.compose.ui.platform.LocalContext.current
+        val dialogResources = LocalResources.current
+        AlertDialog(
+            onDismissRequest = { organizeFindings = null },
+            title = { Text(stringResource(R.string.vault_organize_title)) },
+            text = {
+                Column {
+                    Text(
+                        stringResource(R.string.vault_organize_summary, organizeTotal, findings.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    if (findings.isEmpty()) {
+                        Text(stringResource(R.string.vault_organize_empty))
+                    } else {
+                        CappedLazyColumn {
+                            items(findings.size, key = { it }) { index ->
+                                val f = findings[index]
+                                val kindLabel = stringResource(
+                                    when (f.kind) {
+                                        "placeholder" -> R.string.vault_organize_kind_placeholder
+                                        "duplicate_value" -> R.string.vault_organize_kind_duplicate
+                                        "unclassified_type" -> R.string.vault_organize_kind_unclassified
+                                        "group_suggestion" -> R.string.vault_organize_kind_group
+                                        "meta_missing_endpoint" -> R.string.vault_organize_kind_endpoint
+                                        "preset_update_available" -> R.string.vault_organize_kind_preset
+                                        "expiry" -> R.string.vault_organize_kind_expiry
+                                        "stale_unused" -> R.string.vault_organize_kind_stale
+                                        "in_trash" -> R.string.vault_organize_kind_trash
+                                        else -> R.string.vault_organize_kind_other
+                                    },
+                                )
+                                Text(
+                                    text = "${f.name} · $kindLabel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    organizeFindings = null
+                    scope.launch {
+                        var regrouped = 0
+                        findings.filter { it.kind == "group_suggestion" }.forEach { f ->
+                            val entry = repository.getByName(f.name) ?: return@forEach
+                            val target = suggestVaultGroup(f.name) ?: return@forEach
+                            repository.save(entry.name, "", entry.description, target, entry.publicKey, entry.type, entry.metaJson)
+                            regrouped++
+                        }
+                        var presetRefreshed = 0
+                        findings.filter { it.kind == "preset_update_available" }.forEach { f ->
+                            val entry = repository.getByName(f.name) ?: return@forEach
+                            val meta = CredentialMeta.decode(entry.metaJson)
+                            val preset = presetUpdateAvailable(meta) ?: return@forEach
+                            repository.save(
+                                entry.name, "", entry.description, entry.grp, entry.publicKey,
+                                entry.type, CredentialMeta.encode(applyPresetMeta(meta, preset)),
+                            )
+                            presetRefreshed++
+                        }
+                        val backfilled = repository.backfillMissingTypes()
+                        repository.logAccess("", "manual", "organize_apply")
+                        refresh()
+                        android.widget.Toast.makeText(
+                            dialogContext,
+                            dialogResources.getString(
+                                R.string.vault_organize_applied, regrouped, presetRefreshed, backfilled,
+                            ),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }) { Text(stringResource(R.string.vault_organize_apply)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { organizeFindings = null }) {
+                    Text(stringResource(R.string.vault_cancel))
+                }
+            },
+        )
+    }
+
+    // 回收站：恢复或永久删除（永久删除只在这里）
+    trashEntries?.let { trashed ->
+        AlertDialog(
+            onDismissRequest = { trashEntries = null },
+            title = { Text(stringResource(R.string.vault_trash_title, trashed.size)) },
+            text = {
+                if (trashed.isEmpty()) {
+                    Text(stringResource(R.string.vault_trash_empty))
+                } else {
+                    CappedLazyColumn {
+                        items(trashed.size, key = { trashed[it].id }) { index ->
+                            val entry = trashed[index]
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                                )
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        if (repository.setTrashed(entry.name, trashed = false)) {
+                                            repository.logAccess(entry.name, "manual", "restore")
+                                        }
+                                        loadTrash()
+                                        refresh()
+                                    }
+                                }) { Text(stringResource(R.string.vault_trash_restore)) }
+                                TextButton(onClick = { permanentTarget = entry }) {
+                                    Text(
+                                        stringResource(R.string.vault_trash_permanent_delete),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { trashEntries = null }) {
+                    Text(stringResource(R.string.vault_cancel))
+                }
+            },
+        )
+    }
+    permanentTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { permanentTarget = null },
+            title = { Text(stringResource(R.string.vault_trash_permanent_delete)) },
+            text = { Text(stringResource(R.string.vault_trash_permanent_confirm, target.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    permanentTarget = null
+                    scope.launch {
+                        repository.delete(target)
+                        repository.logAccess(target.name, "manual", "permanent_delete")
+                        loadTrash()
+                        refresh()
+                    }
+                }) {
+                    Text(
+                        stringResource(R.string.vault_trash_permanent_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { permanentTarget = null }) {
+                    Text(stringResource(R.string.vault_cancel))
+                }
+            },
+        )
+    }
+
+    // 文件型凭证导入（PEM/kubeconfig/云凭证 JSON/PKCS#12）
+    if (showFileImport) {
+        VaultFileImportDialog(
+            onDismiss = { showFileImport = false },
+            onImported = {
+                showFileImport = false
+                scope.launch { refresh() }
+            },
         )
     }
 
@@ -538,4 +919,3 @@ fun VaultCredentialsPage() {
         )
     }
 }
-

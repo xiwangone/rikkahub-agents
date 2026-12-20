@@ -451,6 +451,34 @@ class SshHostRepositoryTest {
         assertEquals("203.0.113.1", dao.getByName("h1")?.host)
     }
 
+    @Test
+    fun `rename syncs workspace jump host references and delete does not`() = runBlocking {
+        val renames = mutableListOf<Pair<String, String>>()
+        val syncingRepo = SshHostRepository(dao) { old, new -> renames += old to new }
+        syncingRepo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        assertTrue(renames.isEmpty())
+        syncingRepo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        assertEquals(listOf("old" to "new"), renames)
+        // 删除不清空工作区的跳板引用：清掉等于把流量改成直连，宁可连接时报错。
+        syncingRepo.deleteByName("new")
+        assertEquals(listOf("old" to "new"), renames)
+    }
+
+    @Test
+    fun `workspace jump host sync failure does not roll back rename`() = runBlocking {
+        val failingRepo = SshHostRepository(dao) { _, _ -> error("synthetic workspace sync failure") }
+        failingRepo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        failingRepo.upsert(
+            SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+            previousName = "old",
+        )
+        assertNull(failingRepo.getByName("old"))
+        assertEquals("10.0.0.1", failingRepo.getByName("new")?.host)
+    }
+
     private class FakeSshHostDao : SshHostDao {
         private val store = LinkedHashMap<String, SshHostEntity>()
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }

@@ -36,7 +36,11 @@ object VaultReferenceSync {
         // 空的新名会把 `$$OLD` 替换成 `$$`（无效引用，反而破坏配置）→ 防御性拒绝，保持原样
         val hasBlankInput = text.isBlank() || oldName.isBlank() || newName.isBlank()
         if (hasBlankInput || oldName == newName) return text
-        val pattern = Regex(Regex.escape(PREFIX + oldName) + "(?![A-Za-z0-9_])")
+        // 引用大小写不敏感：$$old_name 与 $$OLD_NAME 都要同步，否则改名后悬空。
+        val pattern = Regex(
+            Regex.escape(PREFIX + oldName) + "(?![A-Za-z0-9_])",
+            RegexOption.IGNORE_CASE,
+        )
         // 注意：正则**替换串**里的 `$` 是特殊字符（`$1` = 分组引用），
         // 因此替换文本必须转义，否则 `$$NEW` 会被当作分组引用解析，替换结果错误。
         return pattern.replace(text, Regex.escapeReplacement(PREFIX + newName))
@@ -244,9 +248,17 @@ object VaultReferenceSync {
             // `$$名`），改名时必须一并同步，否则引用悬空、下次拨号报 unusable certificate。
             certificate = host.certificate?.let { renameInText(it, oldName, newName) },
             vaultCredentialRef =
-                if (host.vaultCredentialRef?.trim() == oldName) newName else host.vaultCredentialRef,
+                if (vaultRefNameOf(host.vaultCredentialRef) == oldName.uppercase()) {
+                    newName
+                } else {
+                    host.vaultCredentialRef
+                },
             vaultCertificateRef =
-                if (host.vaultCertificateRef?.trim() == oldName) newName else host.vaultCertificateRef,
+                if (vaultRefNameOf(host.vaultCertificateRef) == oldName.uppercase()) {
+                    newName
+                } else {
+                    host.vaultCertificateRef
+                },
         )
         val changedFields =
             listOf(
@@ -325,7 +337,7 @@ object VaultReferenceSync {
             }
         // 4) 本地 MCP 令牌引用（按名字整体匹配）
         val newLocalMcp = current.localMcpProfiles.map { profile ->
-            if (profile.authTokenRef.trim() == oldName) {
+            if (vaultRefNameOf(profile.authTokenRef) == oldName.uppercase()) {
                 changed++
                 profile.copy(authTokenRef = newName)
             } else {
@@ -334,7 +346,7 @@ object VaultReferenceSync {
         }
         // 5) Web 桥引用（按名字整体匹配）
         val newWebBridgeRef =
-            if (current.webBridgeCredentialRef.trim() == oldName) {
+            if (vaultRefNameOf(current.webBridgeCredentialRef) == oldName.uppercase()) {
                 changed++
                 newName
             } else {

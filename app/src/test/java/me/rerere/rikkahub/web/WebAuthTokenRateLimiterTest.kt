@@ -48,6 +48,19 @@ class WebAuthTokenRateLimiterTest {
     }
 
     @Test
+    fun expiredClientEntriesArePrunedSoNewClientsAreNotBlockedByFullTable() {
+        var now = 0L
+        val limiter = WebAuthTokenRateLimiter(clockMillis = { now }, maxClientEntries = 2)
+        assertEquals(0L, limiter.tryAcquire("192.168.1.20"))
+        assertEquals(0L, limiter.tryAcquire("192.168.1.21"))
+        // 表满且未过期：新客户端被挡
+        assertEquals(60_000L, limiter.tryAcquire("192.168.1.22"))
+        // 过期后条目被清理，新客户端放行
+        now += 60_000L
+        assertEquals(0L, limiter.tryAcquire("192.168.1.22"))
+    }
+
+    @Test
     fun accessTokenLifetimeIsOneDayForAWebSession() {
         assertEquals(24L * 60 * 60 * 1_000, WEB_JWT_TTL_MILLIS)
     }

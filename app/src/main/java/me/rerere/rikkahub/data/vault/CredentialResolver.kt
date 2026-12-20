@@ -42,6 +42,9 @@ enum class CredentialPurpose(val action: String, val requiresAuthorization: Bool
      *  ⚠ 仍需会话授权：不解锁就能无限次用私钥签名/解密 = 一个“签名预言机”，
      *  值虽不出进程，但签名/解密结果会交给 AI。 */
     LOCAL_USE("local_use", requiresAuthorization = true),
+
+    /** 文件型凭证注入为临时文件（vault_export_file），必须过授权门 */
+    FILE_EXPORT("export_file", requiresAuthorization = true),
 }
 
 /**
@@ -50,7 +53,12 @@ enum class CredentialPurpose(val action: String, val requiresAuthorization: Bool
 sealed interface CredentialResolution {
 
     /** 成功：明文只交给调用方在内存中使用，用完即弃。 */
-    data class Granted(val value: String, val entry: VaultCredentialEntity) : CredentialResolution
+    data class Granted(
+        val value: String,
+        val entry: VaultCredentialEntity,
+        /** Extra multi-value fields in editor order (empty for plain values). */
+        val fields: List<VaultMultiValue.Field> = emptyList(),
+    ) : CredentialResolution
 
     /** 凭证不存在。 */
     data class Missing(val name: String) : CredentialResolution
@@ -74,7 +82,12 @@ sealed interface CredentialResolution {
      * **不与"字段不存在"区分对外文案**——能分辨两者就等于给了一个"这条凭证里藏了什么"的
      * 探测面（拿 `$$X.a` 与 `$$X.b` 的结果差即可枚举）。
      */
-    data class MissingField(val name: String, val field: String) : CredentialResolution
+    data class MissingField(
+        val name: String,
+        val field: String,
+        /** Referable field names (names only) so the caller can pick a real one. */
+        val available: List<String> = emptyList(),
+    ) : CredentialResolution
 
 }
 
@@ -92,8 +105,9 @@ val CredentialResolution.message: String
         is CredentialResolution.Undecryptable -> "Credential decryption failed: $name"
         is CredentialResolution.Rejected -> reason
         is CredentialResolution.MissingField ->
-            "Credential $name has no referable plaintext field \"$field\":" +
-                "\$\$name takes the main value; \$\$name.field only supports plaintext metadata keys (endpoint/access_key_id/region/custom.* etc.)"
+            "Credential $name has no field \"$field\"; " +
+                "\$\$name takes the main value and \$\$name.field takes a named field. " +
+                "Available fields: " + available.joinToString(", ").ifEmpty { "(none)" }
     }
 
 /**
@@ -113,6 +127,10 @@ val CredentialResolution.message: String
  *   解析结果；真实原因记一条警告日志。取消（[CancellationException]）
  *   原样上抛，不当作解析失败。
  */
+private val COMPOSITE_TYPES = setOf(
+    CredentialType.MULTI, CredentialType.MTLS, CredentialType.SSH_CERT, CredentialType.SAML,
+)
+
 class CredentialResolver(
     private val repository: CredentialVaultRepository,
     /**
@@ -123,6 +141,12 @@ class CredentialResolver(
      * 返回 NotAuthorized（而不是静默放行）。不要把 null 读成"不检查"。
      */
     private val isAuthorized: (suspend (String) -> Boolean)? = null,
+    /**
+     * 单条生物识别锁（meta biometric_lock）的验证回调：带锁条目在使用前必须
+     * 经此验证通过。null 表示本路径无法弹验证窗——此时带锁条目一律拒绝
+     * （fail-closed），而不是把锁标记当摆设放行。
+     */
+    private val biometricGate: (suspend (VaultCredentialEntity) -> Boolean)? = null,
 ) {
 
     /**
@@ -147,10 +171,92 @@ class CredentialResolver(
      * 只在归一化结果与原名不同时多查一次，不递归；两个名字都查不到时
      * 返回 null（调用方按 Missing 处理，名字仍报原名）。
      */
+    /**
+     * 授权门：purpose 需要授权时按规范名查，历史原样名（小写/带空格旧名）再兜底一次，避免误拒。
+     * 未授权返回 [CredentialResolution.NotAuthorized]（已记审计），放行返回 null。
+     * 抽成独立函数是为了把 [resolve] 的圈复杂度压在阈值内。
+     */
+    private suspend fun authorizationRejection(
+        trimmed: String,
+        rawName: String,
+        purpose: CredentialPurpose,
+        caller: String,
+        audit: Boolean,
+    ): CredentialResolution.NotAuthorized? {
+        if (!purpose.requiresAuthorization) return null
+        val authorized = safeVaultRead("authorization check") {
+            isAuthorized?.invoke(trimmed) == true ||
+                (rawName.trim() != trimmed && isAuthorized?.invoke(rawName.trim()) == true)
+        } == true
+        if (authorized) return null
+        if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+        return CredentialResolution.NotAuthorized(trimmed)
+    }
+
+    /**
+     * 放行前校验：文件型凭证禁止当文本注入；给了 destination 时校验目的地绑定
+     * （use 为空 = 只校验目的地，两者都有 = 目的地 + 类型）。
+     * 拒绝返回 [CredentialResolution.Rejected]（已记审计），放行返回 null。
+     */
+    private suspend fun valueRejection(
+        trimmed: String,
+        entry: VaultCredentialEntity,
+        value: String,
+        purpose: CredentialPurpose,
+        destination: CredentialDestination?,
+        use: CredentialUse?,
+        caller: String,
+        audit: Boolean,
+    ): CredentialResolution.Rejected? {
+        // 文件型凭证的值是标记 + Base64，不是可注入的文本：除导出类用途外一律拒绝，
+        // 避免标记串被塞进请求头/环境变量后静默失效。文件注入走 vault_export_file。
+        val effectiveType = CredentialBinding.effectiveType(entry, value)
+        // Composite typed values (multi-field JSON, mTLS bundle, SSH
+        // certificate pairing, SAML assertion) are not plain text secrets:
+        // outside their dedicated injection channels and export, refuse
+        // instead of leaking the whole bundle into a header/env slot.
+        // Cookie values are plain header text and stay referenceable.
+        val dedicatedChannel = purpose in setOf(
+            CredentialPurpose.EXPORT, CredentialPurpose.FILE_EXPORT,
+            CredentialPurpose.HTTP_HEADER, CredentialPurpose.SSH_AUTH,
+        )
+        if (effectiveType in COMPOSITE_TYPES && !dedicatedChannel) {
+            if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+            return CredentialResolution.Rejected(
+                trimmed,
+                "Credential $trimmed is a $effectiveType credential; use it through " +
+                    "vault_http_exec/vault_ssh_exec so its fields are injected in-process",
+            )
+        }
+        if (effectiveType == CredentialType.FILE &&
+            purpose != CredentialPurpose.EXPORT && purpose != CredentialPurpose.FILE_EXPORT
+        ) {
+            if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+            return CredentialResolution.Rejected(
+                trimmed,
+                "Credential $trimmed is a file credential; inject it as a file with vault_export_file instead of using it as a text value",
+            )
+        }
+        if (destination == null) return null
+        val rejection = if (use != null) {
+            CredentialBinding.check(entry, value, use, destination)
+        } else {
+            CredentialBinding.checkEndpoint(entry, destination)
+        }
+        if (rejection == null) return null
+        if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+        return CredentialResolution.Rejected(trimmed, rejection)
+    }
+
     private suspend fun lookupByName(name: String): VaultCredentialEntity? {
         safeVaultRead("credential lookup") { repository.getByName(name) }?.let { return it }
+        // 引用侧大小写不敏感：名段大写后再查（入库名强制大写蛇形）。
+        val upper = name.uppercase()
+        if (upper != name) {
+            safeVaultRead("credential lookup (upper)") { repository.getByName(upper) }?.let { return it }
+        }
         val normalized = CredentialNameNormalizer.normalizeName(name)
-        if (normalized == name) return null
+        if (normalized == name || normalized == upper) return null
         return safeVaultRead("credential lookup (normalized)") { repository.getByName(normalized) }
     }
 
@@ -168,18 +274,13 @@ class CredentialResolver(
         destination: CredentialDestination? = null,
         use: CredentialUse? = null,
     ): CredentialResolution {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return CredentialResolution.Missing(name)
+        // 单一规范化口径：trim、剥可选 $$、名段大写。裸名与 $$名都认，
+        // 大小写不敏感——只存引用名的字段回填 $$名 时也能解析。
+        val trimmed = normalizeVaultRefKey(name) ?: return CredentialResolution.Missing(name.trim())
 
         // 授权门本身读会话 DataStore：查不到授权 = 拒绝（fail-closed），
         // 授权检查自己抛错同样按拒绝处理，不把库错变成调用链上的原始异常。
-        if (purpose.requiresAuthorization) {
-            val authorized = safeVaultRead("authorization check") { isAuthorized?.invoke(trimmed) } == true
-            if (!authorized) {
-                if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
-                return CredentialResolution.NotAuthorized(trimmed)
-            }
-        }
+        authorizationRejection(trimmed, name, purpose, caller, audit)?.let { return it }
 
         // 库读失败按"解析不到"处理：调用方只按 Granted / 非 Granted 分支，
         // 库错不该变成调用链上的原始异常（见 [resolveLiteralOrReference] 的
@@ -190,27 +291,44 @@ class CredentialResolver(
             return CredentialResolution.Missing(trimmed)
         }
 
-        val value = repository.decryptValue(entry)
-        if (value == null) {
+        // 回收站条目不参与任何使用路径（$$ 引用 / http / ssh / 导出都经这里）：
+        // 删除的语义是「不再能用」，不是「列表里藏起来但还能解析」。
+        if (isVaultEntryTrashed(entry.metaJson)) {
+            if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+            return CredentialResolution.Rejected(
+                trimmed,
+                "Credential $trimmed is in the recycle bin and cannot be used; " +
+                    "restore it first (vault_credential_trash action=restore)",
+            )
+        }
+
+        // 单条生物识别锁：验证回调缺失或未通过都拒绝，不静默放行。
+        if (isVaultEntryBiometricLocked(entry.metaJson)) {
+            val verified = safeVaultRead("biometric gate") {
+                biometricGate?.invoke(entry) == true
+            } == true
+            if (!verified) {
+                if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+                return CredentialResolution.Rejected(
+                    trimmed,
+                    "Credential $trimmed requires biometric verification before use " +
+                        "(biometric_lock); verify on the device when prompted, or remove " +
+                        "the lock in the credential editor",
+                )
+            }
+        }
+
+        val stored = repository.decryptStoredValue(entry)
+        val value = stored?.let { VaultMultiValue.mainOf(it) }
+        if (stored == null || value == null) {
             if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_undecryptable")
             return CredentialResolution.Undecryptable(trimmed)
         }
 
-        if (destination != null) {
-            // use 为空 = 只校验目的地绑定（已保存 SSH 主机路径）；两者都有 = 目的地 + 类型
-            val rejection = if (use != null) {
-                CredentialBinding.check(entry, value, use, destination)
-            } else {
-                CredentialBinding.checkEndpoint(entry, destination)
-            }
-            if (rejection != null) {
-                if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
-                return CredentialResolution.Rejected(trimmed, rejection)
-            }
-        }
+        valueRejection(trimmed, entry, value, purpose, destination, use, caller, audit)?.let { return it }
 
         if (audit) repository.logAccess(trimmed, caller, purpose.action)
-        return CredentialResolution.Granted(value, entry)
+        return CredentialResolution.Granted(value, entry, secretFieldsOf(entry, stored))
     }
 
     /**
@@ -235,7 +353,8 @@ class CredentialResolver(
         /** 只做目的地绑定校验（见 [resolve] 的 destination）；字段路径取的是明文元数据，不受影响。 */
         destination: CredentialDestination? = null,
     ): CredentialResolution {
-        val whole = rawRef.trim()
+        var whole = rawRef.trim()
+        if (whole.startsWith(VAULT_REF_PREFIX)) whole = whole.removePrefix(VAULT_REF_PREFIX).trim()
         val ref = parseVaultRef(whole)
         if (ref.field == null) return resolve(ref.name, purpose, caller, audit, destination = destination)
         // 整名优先：带点的串若能对上库里某条名字，按老语义取主值
@@ -245,11 +364,18 @@ class CredentialResolver(
         }
         if (ref.name.isEmpty()) return CredentialResolution.Missing(whole)
 
-        val resolution = fieldResolution(
-            lookupByName(ref.name),
-            ref.name,
-            ref.field,
-        )
+        val entry = lookupByName(ref.name)
+        val metaResolution = fieldResolution(entry, ref.name, ref.field)
+        // Plaintext metadata fields keep the no-gate path. A named secret
+        // field (listed in the field_names summary) goes through the same
+        // authorization and biometric gates as the main value.
+        val resolution = if (metaResolution is CredentialResolution.MissingField &&
+            entry != null && ref.field in secretFieldNames(entry)
+        ) {
+            secretFieldUse(entry, ref.name, ref.field, purpose, caller, audit)
+        } else {
+            metaResolution
+        }
         if (audit) {
             val action = if (resolution is CredentialResolution.Granted) {
                 "${purpose.action}_field"
@@ -261,7 +387,100 @@ class CredentialResolver(
         return resolution
     }
 
+    /** Secret-field use: authorization, biometric (entry or field), expiry. */
+    private suspend fun secretFieldUse(
+        entry: VaultCredentialEntity,
+        name: String,
+        field: String,
+        purpose: CredentialPurpose,
+        caller: String,
+        audit: Boolean,
+    ): CredentialResolution {
+        authorizationRejection(name, name, purpose, caller, audit)?.let { return it }
+        val meta = CredentialMeta.decode(entry.metaJson)
+        val fieldLocked = field in meta["field_biometric"].orEmpty()
+            .split(',').map { it.trim() }
+        if (isVaultEntryBiometricLocked(entry.metaJson) || fieldLocked) {
+            val verified = safeVaultRead("biometric gate") {
+                biometricGate?.invoke(entry) == true
+            } == true
+            if (!verified) {
+                if (audit) repository.logAccess(name, caller, "${purpose.action}_denied")
+                return CredentialResolution.Rejected(
+                    name,
+                    "Credential $name field \"$field\" requires biometric verification " +
+                        "before use; verify on the device when prompted, or remove the " +
+                        "lock in the credential editor",
+                )
+            }
+        }
+        val stored = repository.decryptStoredValue(entry)
+            ?: return CredentialResolution.Undecryptable(name)
+        return secretFieldResolution(entry, stored, name, field, System.currentTimeMillis())
+    }
+
     companion object {
+        /** Secret field names from the metadata summary (names only). */
+        internal fun secretFieldNames(entry: VaultCredentialEntity): List<String> =
+            CredentialMeta.decode(entry.metaJson)["field_names"].orEmpty()
+                .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+        /** All referable field names: secret fields plus plaintext meta keys. */
+        internal fun availableFieldNames(entry: VaultCredentialEntity): List<String> =
+            (secretFieldNames(entry) +
+                CredentialMeta.referenceableFields(entry.metaJson).keys).distinct()
+
+        /**
+         * Secret fields carried by a stored value: envelope extra fields for
+         * every type, plus the field object of a multi-fields main value.
+         */
+        internal fun secretFieldsOf(
+            entry: VaultCredentialEntity,
+            stored: String,
+        ): List<VaultMultiValue.Field> {
+            val parsed = VaultMultiValue.parseOrNull(stored) ?: return emptyList()
+            if (parsed.fields.isNotEmpty()) return parsed.fields
+            if (CredentialType.normalize(entry.type) == CredentialType.MULTI) {
+                return runCatching { VaultMultiField.parseFields(parsed.main) }
+                    .getOrDefault(emptyMap())
+                    .map { (name, value) -> VaultMultiValue.Field(name, value) }
+            }
+            return emptyList()
+        }
+
+        /** Pure secret-field verdict (no gates): value, expiry, or missing. */
+        internal fun secretFieldResolution(
+            entry: VaultCredentialEntity,
+            stored: String,
+            name: String,
+            field: String,
+            nowMs: Long,
+        ): CredentialResolution {
+            if (isVaultEntryTrashed(entry.metaJson)) {
+                return CredentialResolution.Rejected(
+                    name,
+                    "Credential $name is in the recycle bin and cannot be used; " +
+                        "restore it first (vault_credential_trash action=restore)",
+                )
+            }
+            val found = secretFieldsOf(entry, stored).firstOrNull { it.name == field }
+                ?: return CredentialResolution.MissingField(
+                    name, field, availableFieldNames(entry),
+                )
+            val expiry = found.expiresAtMs
+            if (expiry != null && nowMs >= expiry &&
+                CredentialMeta.decode(entry.metaJson)["expiry_block"] == "true"
+            ) {
+                return CredentialResolution.Rejected(
+                    name,
+                    "Credential $name field \"$field\" expired at " +
+                        "${java.time.Instant.ofEpochMilli(expiry)}; update that field " +
+                        "in the credential editor (rotation is manual, reminder only)",
+                )
+            }
+            return CredentialResolution.Granted(found.value, entry)
+        }
+
         /**
          * 字段引用的取值判定：**不碰库、不过门、不写审计**，只做"这条目的这个字段能不能引用"。
          *
@@ -273,8 +492,18 @@ class CredentialResolver(
             field: String,
         ): CredentialResolution {
             if (entry == null) return CredentialResolution.Missing(name)
+            // 字段引用与主值同口径：回收站条目的明文字段同样不可引用。
+            if (isVaultEntryTrashed(entry.metaJson)) {
+                return CredentialResolution.Rejected(
+                    name,
+                    "Credential $name is in the recycle bin and cannot be used; " +
+                        "restore it first (vault_credential_trash action=restore)",
+                )
+            }
             val value = CredentialMeta.resolveField(CredentialMeta.decode(entry.metaJson), field)
-                ?: return CredentialResolution.MissingField(name, field)
+                ?: return CredentialResolution.MissingField(
+                    name, field, availableFieldNames(entry),
+                )
             return CredentialResolution.Granted(value, entry)
         }
     }

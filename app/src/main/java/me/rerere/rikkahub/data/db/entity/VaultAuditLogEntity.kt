@@ -70,5 +70,5 @@ object VaultAuditDefaults {
     /** 保留天数 */
     const val RETENTION_DAYS = 30L
     /** 关键动作（导出 / 写回 / 清空回执）：不受滚动上限限制，长期留存 */
-    val PROTECTED_ACTIONS: List<String> = listOf("export", "export_env", "fill_back", "audit_cleared")
+    val PROTECTED_ACTIONS: List<String> = listOf("export", "export_env", "fill_back", "audit_cleared", "vault_cleared")
 }
