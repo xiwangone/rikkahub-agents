@@ -2,6 +2,7 @@ package me.rerere.llamacpp
 
 import android.app.ActivityManager
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,8 @@ import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.locallm.LocalGpuDecision
+import me.rerere.locallm.LocalGpuMode
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
 import java.io.File
@@ -107,6 +110,43 @@ class LlamaCppProvider(
      *  than racing the loaded model. */
     private val loadMutex = Mutex()
 
+    /** Durable "a GPU attempt is in flight" marker. Written with commit() before
+     *  GPU load/generation and cleared after it succeeds: a native fault kills the
+     *  process before any catch can run, so the marker surviving into the next
+     *  process is the only signal that GPU took the app down. On seeing a marker
+     *  this process did not arm, the mode is persisted back to CPU with the
+     *  fallback notice instead of crash-looping on every turn. */
+    private val gpuAttemptPrefs by lazy {
+        context.getSharedPreferences("llama_gpu_attempt", Context.MODE_PRIVATE)
+    }
+
+    @Volatile
+    private var gpuAttemptArmedHere = false
+
+    private fun armGpuAttempt() {
+        if (gpuAttemptArmedHere) return
+        gpuAttemptPrefs.edit().putBoolean(KEY_GPU_ATTEMPT, true).commit()
+        gpuAttemptArmedHere = true
+    }
+
+    private fun disarmGpuAttempt() {
+        if (!gpuAttemptArmedHere) return
+        gpuAttemptArmedHere = false
+        gpuAttemptPrefs.edit().remove(KEY_GPU_ATTEMPT).commit()
+    }
+
+    private fun gpuAttemptLeftOver(): Boolean =
+        !gpuAttemptArmedHere && gpuAttemptPrefs.getBoolean(KEY_GPU_ATTEMPT, false)
+
+    /** Persist the CPU degradation: mode, notice, and marker cleared together, so
+     *  the next turn loads CPU directly instead of re-trying GPU every message. */
+    private suspend fun degradeToCpu() {
+        disarmGpuAttempt()
+        gpuAttemptPrefs.edit().remove(KEY_GPU_ATTEMPT).commit()
+        prefs.setLlamaGpuMode(LocalGpuMode.CPU)
+        prefs.setLlamaGpuFallbackNotice(true)
+    }
+
     override suspend fun listModels(providerSetting: ProviderSetting.LlamaCppLocal): List<Model> =
         providerSetting.models
 
@@ -116,7 +156,23 @@ class LlamaCppProvider(
         params: TextGenerationParams,
     ): TextGenerationResult = loadMutex.withLock {
         ensureModelReady(messages, params)
-        generateFromLoadedModel(runtime, messages, params)
+        try {
+            val result = generateFromLoadedModel(runtime, messages, params)
+            disarmGpuAttempt()
+            result
+        } catch (t: CancellationException) {
+            disarmGpuAttempt()
+            throw t
+        } catch (t: Throwable) {
+            if (runtime.loadedGpuLayers <= 0) throw t
+            // GPU generation failed before producing a result: degrade to CPU once,
+            // visibly (settings notice) and persistently, instead of failing the
+            // turn or re-trying GPU on every following message.
+            degradeToCpu()
+            loadedPath.set(null)
+            ensureModelReady(messages, params, gpuLayersOverride = 0)
+            generateFromLoadedModel(runtime, messages, params)
+        }
     }
 
     override suspend fun streamText(
@@ -128,7 +184,28 @@ class LlamaCppProvider(
         // see the mutex's doc comment for why the generation itself must stay inside the lock.
         loadMutex.withLock {
             ensureModelReady(messages, params)
-            emitAll(streamFromLoadedModel(runtime, messages, params))
+            var emitted = false
+            try {
+                streamFromLoadedModel(runtime, messages, params).collect { chunk ->
+                    emitted = true
+                    emit(chunk)
+                }
+            } catch (t: CancellationException) {
+                disarmGpuAttempt()
+                throw t
+            } catch (t: Throwable) {
+                // Only retry when nothing reached the collector yet: chunks already
+                // emitted cannot be retracted, so a mid-stream failure surfaces as-is.
+                // It still persists the CPU degradation, or the next turn would
+                // walk into the same GPU failure again.
+                if (emitted && runtime.loadedGpuLayers > 0) degradeToCpu()
+                if (emitted || runtime.loadedGpuLayers <= 0) throw t
+                degradeToCpu()
+                loadedPath.set(null)
+                ensureModelReady(messages, params, gpuLayersOverride = 0)
+                emitAll(streamFromLoadedModel(runtime, messages, params))
+            }
+            disarmGpuAttempt()
         }
     }
 
@@ -136,23 +213,80 @@ class LlamaCppProvider(
      *  (a no-op when it is already loaded - see [ensureLoaded]). Shared by [generateText] and
      *  [streamText] so the two agree on exactly one load path; both already hold [loadMutex]
      *  before calling this. */
-    private suspend fun ensureModelReady(messages: List<UIMessage>, params: TextGenerationParams) {
+    private suspend fun ensureModelReady(
+        messages: List<UIMessage>,
+        params: TextGenerationParams,
+        gpuLayersOverride: Int? = null,
+    ) {
         val installed = prefs.installedModels(LocalRuntime.LlamaCpp)
         val modelPath = resolveModelPath(installed, params.model.modelId)
+        var gpuLayers = gpuLayersOverride ?: LocalGpuDecision.gpuLayers(
+            mode = prefs.llamaGpuMode(),
+            isAdreno = LocalGpuDecision.isAdrenoClass(
+                socManufacturer = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    android.os.Build.SOC_MANUFACTURER
+                } else {
+                    null
+                },
+                socModel = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    android.os.Build.SOC_MODEL
+                } else {
+                    null
+                },
+                hardware = android.os.Build.HARDWARE,
+                board = android.os.Build.BOARD,
+            ),
+        )
+        // A marker this process did not arm means the previous GPU attempt never
+        // finished - the process died inside it. Persist CPU instead of looping.
+        if (gpuLayers > 0 && gpuAttemptLeftOver()) {
+            degradeToCpu()
+            gpuLayers = 0
+        }
+        if (gpuLayers > 0) armGpuAttempt()
         // The load blocks the calling thread on a multi-gigabyte mmap, metadata parse and
         // context allocation, so it runs on Dispatchers.IO rather than whatever dispatcher the
         // caller used - mirrors LiteRtRuntime's engine init (LiteRtRuntime.kt:758). Without this,
         // a Main-confined caller like ProviderConnectionTester's rememberCoroutineScope would
-        // load the model on the UI thread and ANR.
-        withContext(Dispatchers.IO) {
-            ensureLoaded(
-                runtime = runtime,
-                loadedPath = loadedPath,
-                path = modelPath,
-                tools = ChatRequestMapper.toolDeclarations(params.tools),
-                systemPromptBytes = systemPromptBytesOf(messages),
-                availableRamBytes = readAvailableRamBytes(),
-            )
+        // load the model on the UI thread and ANR. Backend init (directory scan, dlopen,
+        // OpenCL platform probe) blocks the same way and stays inside IO too.
+        val effectiveGpuLayers = try {
+            withContext(Dispatchers.IO) {
+                // Backend modules (CPU/OpenCL) live in the app native library directory;
+                // ggml's default search path does not cover it on Android.
+                runCatching { LlamaCppJni.initBackends(context.applicationInfo.nativeLibraryDir) }
+                // Ask the loaded backends, not the SoC strings: with no vendor
+                // libOpenCL.so the OpenCL module never loads and offload would
+                // silently run CPU while reporting GPU layers.
+                var layers = gpuLayers
+                if (layers > 0) {
+                    val backend = runCatching { LlamaCppJni.gpuBackendName() }.getOrNull()
+                    if (backend.isNullOrBlank()) layers = 0
+                }
+                ensureLoaded(
+                    runtime = runtime,
+                    loadedPath = loadedPath,
+                    path = modelPath,
+                    tools = ChatRequestMapper.toolDeclarations(params.tools),
+                    systemPromptBytes = systemPromptBytesOf(messages),
+                    availableRamBytes = readAvailableRamBytes(),
+                    gpuLayers = layers,
+                )
+                layers
+            }
+        } catch (t: Throwable) {
+            // The attempt returned an error instead of taking the process down;
+            // a standing marker would force CPU for a transient failure.
+            disarmGpuAttempt()
+            throw t
+        }
+        if (effectiveGpuLayers == 0 && gpuLayers > 0) {
+            // No GPU backend on this device: CPU is the steady state, persist it
+            // with the notice rather than re-probing a dead path every turn.
+            degradeToCpu()
+        }
+        if (runtime.lastLoadFellBackToCpu) {
+            degradeToCpu()
         }
     }
 
@@ -183,6 +317,7 @@ class LlamaCppProvider(
 
     companion object {
         private const val DEFAULT_MAX_TOKENS = 2048
+        private const val KEY_GPU_ATTEMPT = "gpu_attempt_in_flight"
 
         /**
          * Resolves [modelId] - a bare file name, never a path - against [installed], the
@@ -232,13 +367,14 @@ class LlamaCppProvider(
             tools: List<ToolDeclaration>,
             systemPromptBytes: Int,
             availableRamBytes: Long,
+            gpuLayers: Int = 0,
         ) {
-            if (loadedPath.get() == path) {
+            if (loadedPath.get() == path && runtime.loadedGpuLayers == gpuLayers) {
                 runtime.replan(tools, systemPromptBytes)
                 return
             }
             loadedPath.set(null)
-            runtime.load(path, tools, systemPromptBytes, availableRamBytes)
+            runtime.load(path, tools, systemPromptBytes, availableRamBytes, gpuLayers = gpuLayers)
             loadedPath.set(path)
         }
 

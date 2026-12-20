@@ -10,6 +10,9 @@ data class LlamaCppCatalogEntry(
     val repo: String,        // HuggingFace repo path, e.g. "Qwen/Qwen3-4B-GGUF"
     val file: String,        // File inside the repo, e.g. "Qwen3-4B-Q4_K_M.gguf"
     val sizeBytes: Long,
+    /** sha256 of the file as registered in the publisher's file listing (LFS oid).
+     *  Verified after download; a mirror serving different bytes fails the install. */
+    val sha256: String,
     val minMemGb: Int,
     val tags: List<String> = emptyList(),
 ) {
@@ -48,6 +51,7 @@ object LlamaCppCatalog {
             repo = "Qwen/Qwen3-0.6B-GGUF",
             file = "Qwen3-0.6B-Q8_0.gguf",
             sizeBytes = 639446688L,
+            sha256 = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
             minMemGb = 4,
             tags = listOf("thinking", "tools"),
         ),
@@ -57,6 +61,7 @@ object LlamaCppCatalog {
             repo = "unsloth/Qwen3-1.7B-GGUF",
             file = "Qwen3-1.7B-Q4_K_M.gguf",
             sizeBytes = 1107409472L,
+            sha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
             minMemGb = 4,
             tags = listOf("thinking", "tools"),
         ),
@@ -65,6 +70,7 @@ object LlamaCppCatalog {
             repo = "Qwen/Qwen3-4B-GGUF",
             file = "Qwen3-4B-Q4_K_M.gguf",
             sizeBytes = 2497280256L,
+            sha256 = "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
             minMemGb = 8,
             tags = listOf("thinking", "tools"),
         ),

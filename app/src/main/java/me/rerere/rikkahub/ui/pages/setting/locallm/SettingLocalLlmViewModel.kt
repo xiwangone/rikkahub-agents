@@ -19,7 +19,9 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.locallm.AcceleratorProbe
 import me.rerere.locallm.LocalRuntime
+import me.rerere.locallm.LocalGpuMode
 import me.rerere.locallm.LocalRuntimePreferences
+import me.rerere.locallm.ModelMirrorSource
 import me.rerere.locallm.MemoryGuard
 import me.rerere.locallm.ModelInstall
 import me.rerere.locallm.litert.LiteRtModelMetadata
@@ -60,6 +62,61 @@ class SettingLocalLlmViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    /** Non-error notice: mirror fallback happened, or a manual install's sha256 to
+     *  verify. Shown until dismissed; never silently swallowed. */
+    private val _noticeMessage = MutableStateFlow<String?>(null)
+    val noticeMessage: StateFlow<String?> = _noticeMessage.asStateFlow()
+
+    fun dismissNotice() {
+        _noticeMessage.value = null
+        viewModelScope.launch { prefs.setLlamaGpuFallbackNotice(false) }
+    }
+
+    /** Custom mirror sources (built-ins are prepended by the UI). */
+    val mirrorCustom: StateFlow<List<ModelMirrorSource>> =
+        prefs.mirrorCustomFlow()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val mirrorSelectedId: StateFlow<String?> =
+        prefs.mirrorSelectedIdFlow()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun selectMirror(id: String) {
+        viewModelScope.launch { prefs.setSelectedMirror(id) }
+    }
+
+    /** Returns via [errorMessage] when the source is invalid or a duplicate. */
+    fun addMirror(name: String, baseInput: String) {
+        viewModelScope.launch {
+            if (!prefs.addMirrorSource(name, baseInput)) {
+                _errorMessage.value = context.getString(R.string.local_llm_mirror_add_invalid)
+            }
+        }
+    }
+
+    fun removeMirror(id: String) {
+        viewModelScope.launch { prefs.removeMirrorSource(id) }
+    }
+
+    /** llama.cpp GPU offload mode (AUTO/CPU/GPU). */
+    val llamaGpuMode: StateFlow<LocalGpuMode> =
+        prefs.llamaGpuModeFlow()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LocalGpuMode.AUTO)
+
+    fun setLlamaGpuMode(mode: LocalGpuMode) {
+        viewModelScope.launch {
+            prefs.setLlamaGpuMode(mode)
+            prefs.setLlamaGpuFallbackNotice(false)
+            if (runtime == LocalRuntime.LlamaCpp) probeAndCache()
+        }
+    }
+
+    /** True when a GPU load/generation degraded to CPU; banner in the llama pane. */
+    val llamaGpuFallback: StateFlow<Boolean> =
+        prefs.llamaGpuFallbackFlow()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+
     private val _accelerator = MutableStateFlow<String?>(null)
     val accelerator: StateFlow<String?> = _accelerator.asStateFlow()
 
@@ -93,6 +150,12 @@ class SettingLocalLlmViewModel(
         prefs
             .visionUnavailableFlow(runtime)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /** Integrity record per installed file: catalog-verified vs manual/imported. */
+    val modelIntegrity: StateFlow<Map<String, LocalRuntimePreferences.ModelIntegrity>> =
+        prefs
+            .modelIntegrityFlow(runtime)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** Last-known tok/s telemetry sample per model. Provider stamps a new sample after each
      *  successful stream. Settings renders "12.4 tok/s prefill · 2.7 tok/s decode" under the
@@ -307,7 +370,39 @@ class SettingLocalLlmViewModel(
         val accel =
             when (runtime) {
                 LocalRuntime.LiteRT -> AcceleratorProbe.probeLiteRt(context, forceCpu = forceCpuNow)
-                LocalRuntime.LlamaCpp -> "CPU"
+                LocalRuntime.LlamaCpp -> {
+                    val mode = prefs.llamaGpuMode()
+                    val adreno = me.rerere.locallm.LocalGpuDecision.isAdrenoClass(
+                        socManufacturer = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            android.os.Build.SOC_MANUFACTURER
+                        } else {
+                            null
+                        },
+                        socModel = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            android.os.Build.SOC_MODEL
+                        } else {
+                            null
+                        },
+                        hardware = android.os.Build.HARDWARE,
+                        board = android.os.Build.BOARD,
+                    )
+                    if (me.rerere.locallm.LocalGpuDecision.gpuLayers(mode, adreno) <= 0) {
+                        "CPU"
+                    } else {
+                        // Display what the loaded backends actually offer, not what
+                        // the SoC strings suggest: no vendor libOpenCL.so means the
+                        // OpenCL module never loaded and inference runs on CPU.
+                        val backend = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                me.rerere.llamacpp.LlamaCppJni.initBackends(
+                                    context.applicationInfo.nativeLibraryDir,
+                                )
+                                me.rerere.llamacpp.LlamaCppJni.gpuBackendName()
+                            }.getOrNull()
+                        }
+                        if (backend.isNullOrBlank()) "CPU" else "GPU (OpenCL)"
+                    }
+                }
             }
         prefs.setAccelerator(runtime, accel)
         _accelerator.value = accel
@@ -434,7 +529,16 @@ class SettingLocalLlmViewModel(
         fileName: String,
         target: java.io.File,
     ) {
-        ModelInstall.download(httpClient, url, target).collect { p ->
+        val mirror = prefs.selectedMirror()
+        val expected = catalogExpectation(fileName)
+        ModelInstall.download(
+            client = httpClient,
+            url = url,
+            target = target,
+            expectedSizeBytes = expected?.first,
+            expectedSha256 = expected?.second,
+            mirror = mirror,
+        ).collect { p ->
             when (p) {
                 is ModelInstall.Progress.Started -> {
                     _downloadProgress.value = Progress(0, 0L, p.totalBytes)
@@ -451,9 +555,38 @@ class SettingLocalLlmViewModel(
                     _downloadProgress.value = Progress(pct, p.bytesRead, total)
                 }
 
+                is ModelInstall.Progress.FellBack -> {
+                    // Append rather than replace: a later manual-sha256 notice must
+                    // not erase the fact that the mirror failed (or vice versa).
+                    val fallbackNotice = context.getString(
+                        R.string.local_llm_mirror_fallback_format,
+                        p.failedHost,
+                    )
+                    _noticeMessage.value = listOfNotNull(_noticeMessage.value, fallbackNotice)
+                        .joinToString("\n")
+                }
+
                 is ModelInstall.Progress.Done -> {
                     _downloadProgress.value = null
-                    prefs.addInstalledModel(runtime, fileName, p.file.absolutePath)
+                    if (expected?.second == null && p.sha256 != null) {
+                        // No registered hash for this file: surface the actual hash so
+                        // the user can verify a source they chose themselves. Append
+                        // so an earlier mirror-fallback notice stays visible.
+                        val shaNotice = context.getString(
+                            R.string.local_llm_manual_sha256_format,
+                            fileName,
+                            p.sha256,
+                        )
+                        _noticeMessage.value = listOfNotNull(_noticeMessage.value, shaNotice)
+                            .joinToString("\n")
+                    }
+                    prefs.addInstalledModel(
+                        runtime,
+                        fileName,
+                        p.file.absolutePath,
+                        verified = expected?.second != null,
+                        sha256 = p.sha256,
+                    )
                     val caps = deriveLocalModelCapabilities(runtime, fileName)
                     val model =
                         Model(
@@ -503,7 +636,23 @@ class SettingLocalLlmViewModel(
             _errorMessage.value = "Imported file is not a valid .$ext model: $fileName"
             return false
         }
-        prefs.addInstalledModel(runtime, fileName, absolutePath)
+        val sha256 = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { ModelInstall.sha256Hex(java.io.File(absolutePath)) }.getOrNull()
+        }
+        prefs.addInstalledModel(
+            runtime,
+            fileName,
+            absolutePath,
+            verified = false,
+            sha256 = sha256,
+        )
+        if (sha256 != null) {
+            _noticeMessage.value = context.getString(
+                R.string.local_llm_manual_sha256_format,
+                fileName,
+                sha256,
+            )
+        }
         val caps = deriveLocalModelCapabilities(runtime, fileName)
         val model =
             Model(
@@ -637,3 +786,14 @@ internal fun deriveLocalModelCapabilities(
             )
         }
     }
+
+/** Registered (size, sha256) for a catalog file, whichever runtime's catalog lists
+ *  it. Manual installs of a catalog file get verified too; unknown files return
+ *  null and surface their hash instead. */
+private fun catalogExpectation(fileName: String): Pair<Long, String?>? {
+    me.rerere.llamacpp.LlamaCppCatalog.ENTRIES.firstOrNull { it.file == fileName }
+        ?.let { return it.sizeBytes to it.sha256 }
+    me.rerere.locallm.litert.LiteRtCatalog.ENTRIES.firstOrNull { it.modelFile == fileName }
+        ?.let { return it.sizeBytes to it.sha256 }
+    return null
+}

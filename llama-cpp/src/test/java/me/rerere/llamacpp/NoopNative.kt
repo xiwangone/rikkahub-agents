@@ -6,7 +6,7 @@ package me.rerere.llamacpp
  * calls it actually cares about.
  */
 class NoopNative : LlamaCppNative {
-    override fun loadModel(path: String): Long = 1L
+    override fun loadModel(path: String, gpuLayers: Int): Long = 1L
     override fun freeModel(handle: Long) {}
     override fun modelInfo(handle: Long): String = "{}"
     override fun createContext(

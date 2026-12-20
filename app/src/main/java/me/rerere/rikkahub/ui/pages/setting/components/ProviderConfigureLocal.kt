@@ -28,6 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -60,7 +61,10 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.locallm.LocalGpuMode
 import me.rerere.locallm.LocalRuntime
+import me.rerere.locallm.ModelMirrorSource
+import me.rerere.locallm.ModelMirrors
 import me.rerere.locallm.ModelInstall
 import me.rerere.llamacpp.LlamaCppCatalog
 import me.rerere.llamacpp.LlamaCppCatalogEntry
@@ -70,6 +74,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ProviderDescriptors
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.setting.locallm.SettingLocalLlmViewModel
+import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -144,6 +149,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
     val installedModelFiles by vm.installedModelFiles.collectAsStateWithLifecycle()
     val visionUnavailableSet by vm.visionUnavailableSet.collectAsStateWithLifecycle()
     val perfTelemetry by vm.perfTelemetry.collectAsStateWithLifecycle()
+    val modelIntegrity by vm.modelIntegrity.collectAsStateWithLifecycle()
 
     // 从本地导入 .litertlm 模型文件：验证 magic 后复制进模型目录并注册。
     val context = LocalContext.current
@@ -228,6 +234,8 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
         onImport = { importLocalLauncher.launch(arrayOf("*/*")) },
     )
 
+    MirrorSourceSection(vm)
+
     // Manage installed files — rename or delete each downloaded .litertlm.
     if (provider.models.isNotEmpty()) {
         Text(
@@ -245,6 +253,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
                 // back in to taking that risk; the button reappears.
                 allowVisionRetry = crashRecoveryAccel == null,
                 perfSample = perfTelemetry[model.modelId],
+                integrity = modelIntegrity[model.modelId],
                 onRename = { newName -> vm.renameModel(model.modelId, newName) },
                 onDelete = { vm.deleteModel(model.modelId) },
                 onRetryVision = { vm.retryVisionEncoder(model.modelId) },
@@ -255,7 +264,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
     // Recommended-models curated picker. Sourced from Google AI Edge Gallery's allowlist
     // (LiteRtCatalog.ENTRIES). Per-entry Install button calls the same startManualDownload
     // path the URL-paste field uses, so the install flow is identical.
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field), modifier = Modifier.padding(top = 8.dp)) {
         Text(
             stringResource(R.string.local_llm_catalog_title),
             style = MaterialTheme.typography.titleSmall,
@@ -278,7 +287,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
     // Accelerator row with re-detect button.
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
     ) {
         Text(
             stringResource(R.string.local_llm_accelerator_label, accelerator ?: "auto"),
@@ -319,7 +328,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
     var maxTokensInput by remember(maxNumTokensOverride) {
         mutableStateOf(maxNumTokensOverride?.toString() ?: "")
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
         Text(
             stringResource(R.string.local_llm_max_tokens_label),
             style = MaterialTheme.typography.bodyMedium,
@@ -329,7 +338,7 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight)) {
             SettingTextField(
                 value = maxTokensInput,
                 onValueChange = { newValue ->
@@ -362,6 +371,8 @@ internal fun ColumnScope.ProviderConfigureLiteRT(
         percent = downloadProgress?.percent,
         downloading = downloadProgress != null,
         errorMessage = errorMessage,
+        noticeMessage = vm.noticeMessage.collectAsStateWithLifecycle().value,
+        onDismissNotice = { vm.dismissNotice() },
         modelIds = provider.models.map { it.modelId },
         onDeleteModel = { vm.deleteModel(it) },
     )
@@ -382,12 +393,12 @@ private fun LiteRtCatalogEntryCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.compact),
             modifier = Modifier.padding(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -419,8 +430,8 @@ private fun LiteRtCatalogEntryCard(
 
             if (entry.tags.isNotEmpty()) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     entry.tags.forEach { tag ->
                         val labelRes =
@@ -492,6 +503,7 @@ private fun InstalledModelRow(
     visionUnavailable: Boolean,
     allowVisionRetry: Boolean,
     perfSample: me.rerere.locallm.LocalRuntimePreferences.PerfSample?,
+    integrity: me.rerere.locallm.LocalRuntimePreferences.ModelIntegrity? = null,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
     onRetryVision: () -> Unit,
@@ -509,7 +521,7 @@ private fun InstalledModelRow(
             singleLine = true,
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             modifier = Modifier.fillMaxWidth(),
         ) {
             TextButton(onClick = { renaming = false }) {
@@ -529,7 +541,7 @@ private fun InstalledModelRow(
     } else {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -542,7 +554,7 @@ private fun InstalledModelRow(
                 if (visionUnavailable) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                     ) {
                         Text(
                             text = stringResource(R.string.local_llm_vision_unavailable_caption),
@@ -580,6 +592,25 @@ private fun InstalledModelRow(
                         color = LocalContentColor.current.copy(alpha = 0.7f),
                     )
                 }
+                // Catalog-verified vs manual/imported must stay distinguishable
+                // after install, not only in the transient download notice.
+                Text(
+                    text = when {
+                        integrity?.verified == true ->
+                            stringResource(R.string.local_llm_integrity_verified)
+                        integrity?.sha256 != null -> stringResource(
+                            R.string.local_llm_integrity_unverified_format,
+                            integrity.sha256.orEmpty(),
+                        )
+                        else -> stringResource(R.string.local_llm_integrity_unverified)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (integrity?.verified == true) {
+                        LocalContentColor.current.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
             }
             IconButton(onClick = { renaming = true }) {
                 Icon(HugeIcons.Edit01, stringResource(R.string.local_llm_rename))
@@ -704,6 +735,7 @@ internal fun ColumnScope.ProviderConfigureLlamaCpp(
     val errorMessage by vm.errorMessage.collectAsStateWithLifecycle()
     val installedModelFiles by vm.installedModelFiles.collectAsStateWithLifecycle()
     val perfTelemetry by vm.perfTelemetry.collectAsStateWithLifecycle()
+    val modelIntegrity by vm.modelIntegrity.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val toaster = LocalToaster.current
@@ -766,6 +798,10 @@ internal fun ColumnScope.ProviderConfigureLlamaCpp(
         onImport = { importLocalLauncher.launch(arrayOf("*/*")) },
     )
 
+    MirrorSourceSection(vm)
+
+    LlamaGpuModeSection(vm)
+
     if (provider.models.isNotEmpty()) {
         Text(
             stringResource(R.string.local_llm_manage_files_title),
@@ -778,6 +814,7 @@ internal fun ColumnScope.ProviderConfigureLlamaCpp(
                 visionUnavailable = false,
                 allowVisionRetry = false,
                 perfSample = perfTelemetry[model.modelId],
+                integrity = modelIntegrity[model.modelId],
                 onRename = { newName -> vm.renameModel(model.modelId, newName) },
                 onDelete = { vm.deleteModel(model.modelId) },
                 onRetryVision = {},
@@ -785,7 +822,7 @@ internal fun ColumnScope.ProviderConfigureLlamaCpp(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field), modifier = Modifier.padding(top = 8.dp)) {
         Text(
             stringResource(R.string.local_llm_catalog_title),
             style = MaterialTheme.typography.titleSmall,
@@ -809,6 +846,8 @@ internal fun ColumnScope.ProviderConfigureLlamaCpp(
         percent = downloadProgress?.percent,
         downloading = downloadProgress != null,
         errorMessage = errorMessage,
+        noticeMessage = vm.noticeMessage.collectAsStateWithLifecycle().value,
+        onDismissNotice = { vm.dismissNotice() },
         modelIds = provider.models.map { it.modelId },
         onDeleteModel = { vm.deleteModel(it) },
     )
@@ -829,7 +868,7 @@ private fun LlamaCppCatalogEntryCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.compact),
             modifier = Modifier.padding(12.dp),
         ) {
             Text(
@@ -839,8 +878,8 @@ private fun LlamaCppCatalogEntryCard(
 
             if (entry.tags.isNotEmpty()) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap),
                 ) {
                     entry.tags.forEach { tag ->
                         val labelRes =
@@ -953,7 +992,7 @@ private fun LocalModelInstallSection(
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
     ) {
         Button(
             onClick = {
@@ -985,11 +1024,13 @@ private fun LocalModelDownloadStatus(
     percent: Int?,
     downloading: Boolean,
     errorMessage: String?,
+    noticeMessage: String? = null,
+    onDismissNotice: () -> Unit = {},
     modelIds: List<String>,
     onDeleteModel: (String) -> Unit,
 ) {
     if (downloading) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.titleGap)) {
             if (percent != null && percent > 0) {
                 LinearProgressIndicator(
                     progress = { percent / 100f },
@@ -1005,6 +1046,22 @@ private fun LocalModelDownloadStatus(
         }
     }
 
+    noticeMessage?.let { msg ->
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            ),
+            modifier = Modifier.fillMaxWidth().clickable { onDismissNotice() },
+        ) {
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.padding(12.dp),
+            )
+        }
+    }
+
     errorMessage?.let { msg ->
         Text(
             text = stringResource(R.string.local_llm_status_error_format, msg),
@@ -1014,7 +1071,7 @@ private fun LocalModelDownloadStatus(
         if (modelIds.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
             ) {
                 modelIds.forEach { modelId ->
                     OutlinedButton(onClick = { onDeleteModel(modelId) }) {
@@ -1026,6 +1083,198 @@ private fun LocalModelDownloadStatus(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Download source picker shared by both local runtimes: built-in sources plus
+ * user-added custom mirrors, single-choice switching, custom sources deletable
+ * (with confirmation). Selection and customs persist in LocalRuntimePreferences.
+ */
+@Composable
+private fun MirrorSourceSection(vm: SettingLocalLlmViewModel) {
+    val custom by vm.mirrorCustom.collectAsStateWithLifecycle()
+    val selectedId by vm.mirrorSelectedId.collectAsStateWithLifecycle()
+    val selected = ModelMirrors.resolveSelected(custom, selectedId)
+    var adding by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newUrl by remember { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<ModelMirrorSource?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
+        Text(
+            stringResource(R.string.local_llm_mirror_title),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            stringResource(R.string.local_llm_mirror_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ModelMirrors.all(custom).forEach { source ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                RadioButton(
+                    selected = source.id == selected.id,
+                    onClick = { vm.selectMirror(source.id) },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(source.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        source.baseUrl + " · " + stringResource(
+                            if (source.builtIn) {
+                                R.string.local_llm_mirror_builtin
+                            } else {
+                                R.string.local_llm_mirror_custom
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!source.builtIn) {
+                    IconButton(onClick = { pendingDelete = source }) {
+                        Icon(HugeIcons.Delete01, stringResource(R.string.local_llm_delete))
+                    }
+                }
+            }
+        }
+        if (adding) {
+            SettingTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = { Text(stringResource(R.string.local_llm_mirror_name_label)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            SettingTextField(
+                value = newUrl,
+                onValueChange = { newUrl = it },
+                label = { Text(stringResource(R.string.local_llm_mirror_url_label)) },
+                placeholder = { Text(stringResource(R.string.local_llm_mirror_url_hint)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Text(
+                stringResource(R.string.local_llm_mirror_risk),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                TextButton(onClick = { adding = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+                Spacer(Modifier.weight(1f))
+                Button(
+                    onClick = {
+                        vm.addMirror(newName, newUrl)
+                        newName = ""
+                        newUrl = ""
+                        adding = false
+                    },
+                    enabled = newName.isNotBlank() &&
+                        ModelMirrors.normalizeBaseUrl(newUrl) != null,
+                ) {
+                    Text(stringResource(R.string.local_llm_rename_save))
+                }
+            }
+        } else {
+            OutlinedButton(onClick = { adding = true }) {
+                Text(stringResource(R.string.local_llm_mirror_add))
+            }
+        }
+    }
+
+    pendingDelete?.let { source ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.local_llm_mirror_delete_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.local_llm_mirror_delete_confirm_message, source.name))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.removeMirror(source.id)
+                    pendingDelete = null
+                }) {
+                    Text(stringResource(R.string.local_llm_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+/** llama.cpp GPU offload mode: AUTO (Adreno-class devices only), CPU, or GPU. */
+@Composable
+private fun LlamaGpuModeSection(vm: SettingLocalLlmViewModel) {
+    val mode by vm.llamaGpuMode.collectAsStateWithLifecycle()
+    val fallbackNotice by vm.llamaGpuFallback.collectAsStateWithLifecycle()
+
+    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
+        if (fallbackNotice) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                ),
+                modifier = Modifier.fillMaxWidth().clickable { vm.dismissNotice() },
+            ) {
+                Text(
+                    text = stringResource(R.string.local_llm_gpu_fallback_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.local_llm_gpu_mode_label),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            stringResource(R.string.local_llm_gpu_mode_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            val modes = LocalGpuMode.entries
+            modes.forEachIndexed { index, entry ->
+                SegmentedButton(
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                    label = {
+                        Text(
+                            stringResource(
+                                when (entry) {
+                                    LocalGpuMode.AUTO -> R.string.local_llm_gpu_auto
+                                    LocalGpuMode.CPU -> R.string.local_llm_gpu_cpu
+                                    LocalGpuMode.GPU -> R.string.local_llm_gpu_gpu
+                                },
+                            ),
+                        )
+                    },
+                    selected = mode == entry,
+                    onClick = { vm.setLlamaGpuMode(entry) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (mode == LocalGpuMode.GPU) {
+            Text(
+                stringResource(R.string.local_llm_gpu_risk),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }

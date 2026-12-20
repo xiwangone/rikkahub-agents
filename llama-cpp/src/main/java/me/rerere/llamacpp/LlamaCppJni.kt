@@ -21,7 +21,29 @@ object LlamaCppJni {
      * function here afterward, or freeing it twice, is undefined behaviour, since nothing
      * here tracks live handles to turn that into a checked error.
      */
-    external fun nativeLoadModel(path: String): Long
+    /**
+     * Loads ggml backend modules from [nativeLibraryDir] (the app's .so directory).
+     * Must run before the first model load; safe to call repeatedly. A backend whose
+     * vendor library is absent on this device is skipped, leaving the CPU backend.
+     */
+    external fun nativeInitBackends(nativeLibraryDir: String)
+
+    fun initBackends(nativeLibraryDir: String) = nativeInitBackends(nativeLibraryDir)
+
+    /**
+     * Name of the loaded GPU backend device (e.g. an Adreno OpenCL device), or
+     * null when no GPU backend module loaded on this device. Call after
+     * [initBackends]; this is the ground truth the SoC strings only approximate.
+     */
+    external fun nativeGpuBackendName(): String?
+
+    fun gpuBackendName(): String? = nativeGpuBackendName()
+
+    /** [gpuLayers] 0 = CPU only; a large value = full GPU offload where a GPU backend loaded. */
+    external fun nativeLoadModel(path: String, gpuLayers: Int): Long
+
+    /** CPU-only load, kept for existing callers/tests. */
+    fun nativeLoadModel(path: String): Long = nativeLoadModel(path, 0)
 
     /** Releases a handle from [nativeLoadModel]. Safe to call with 0; see its doc for the freed-handle caveat. */
     external fun nativeFreeModel(handle: Long)

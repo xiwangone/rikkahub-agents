@@ -35,7 +35,7 @@ android {
                 )
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
-                    "-DLLAMAJNI_ENABLE_OPENCL=OFF",
+                    "-DLLAMAJNI_ENABLE_OPENCL=ON",
                 )
             }
         }
@@ -56,6 +56,9 @@ android {
     packaging {
         // llama.cpp ships its own copies for tooling; keep only ours.
         jniLibs.pickFirsts += "**/libc++_shared.so"
+        // Link-time OpenCL stub (see src/main/cpp/opencl_stub.cpp): the device vendor
+        // libOpenCL.so must satisfy the backend at runtime, never this empty stub.
+        jniLibs.excludes += "**/libOpenCL.so"
     }
 }
 

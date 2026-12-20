@@ -602,4 +602,197 @@ class ModelInstallTest {
         assertFalse(ModelInstall.isValidModelFile(empty, "gguf"))
         assertFalse(ModelInstall.isValidModelFile(File(tempFolder.newFolder(), "nope.gguf"), "gguf"))
     }
+
+    // mirror fallback + catalog integrity ---------------------------------------
+
+    /** Answers by request host: mirror host gets [mirrorCode], official gets the body. */
+    private fun clientByHost(mirrorCode: Int, bodyBytes: ByteArray): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val host = chain.request().url.host
+                val code = if (host == "hf-mirror.com") mirrorCode else 200
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("M")
+                    .body(
+                        (if (code == 200) bodyBytes else ByteArray(0))
+                            .toResponseBody("application/octet-stream".toMediaType()),
+                    )
+                    .header("Content-Length", if (code == 200) bodyBytes.size.toString() else "0")
+                    .build()
+            })
+            .build()
+
+    @Test fun `mirror HTTP failure falls back to official with a FellBack event`() = runBlocking {
+        val body = ggufBytes(2000)
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val events = ModelInstall.download(
+            client = clientByHost(mirrorCode = 404, bodyBytes = body),
+            url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            target = target,
+            mirror = ModelMirrors.HF_MIRROR,
+        ).toList()
+        assertTrue(events.any { it is ModelInstall.Progress.FellBack })
+        val done = events.last() as ModelInstall.Progress.Done
+        assertArrayEquals(body, target.readBytes())
+        assertEquals(ModelInstall.sha256Hex(target), done.sha256)
+    }
+
+    @Test fun `sha256 mismatch deletes the file and fails`() = runBlocking {
+        val body = ggufBytes(2000)
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val events = ModelInstall.download(
+            client = clientReturning(body, body.size.toLong()),
+            url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            target = target,
+            expectedSha256 = "0".repeat(64),
+        ).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Failed)
+        assertFalse(target.exists())
+        assertFalse(File(target.absolutePath + ".partial").exists())
+    }
+
+    @Test fun `size mismatch deletes the file and fails`() = runBlocking {
+        val body = ggufBytes(2000)
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val events = ModelInstall.download(
+            client = clientReturning(body, body.size.toLong()),
+            url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            target = target,
+            expectedSizeBytes = body.size + 1L,
+        ).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Failed)
+        assertFalse(target.exists())
+    }
+
+    @Test fun `matching size and sha256 pass and Done carries the hash`() = runBlocking {
+        val body = ggufBytes(2000)
+        val dir = tempFolder.newFolder()
+        val probe = File(dir, "probe.gguf").apply { writeBytes(body) }
+        val sha = ModelInstall.sha256Hex(probe)
+        val target = File(dir, "model.gguf")
+        val events = ModelInstall.download(
+            client = clientReturning(body, body.size.toLong()),
+            url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            target = target,
+            expectedSizeBytes = body.size.toLong(),
+            expectedSha256 = sha,
+        ).toList()
+        val done = events.last() as ModelInstall.Progress.Done
+        assertEquals(sha, done.sha256)
+    }
+
+    @Test fun `mirror resolve URLs do not resume against a branch`() {
+        assertFalse(
+            ModelInstall.canSafelyResume(
+                "https://hf-mirror.com/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            ),
+        )
+        assertTrue(
+            ModelInstall.canSafelyResume(
+                "https://hf-mirror.com/Qwen/Qwen3-4B-GGUF/resolve/" +
+                    "0123456789abcdef0123456789abcdef01234567/model.gguf",
+            ),
+        )
+        assertTrue(ModelInstall.canSafelyResume("https://example.com/models/custom.gguf"))
+    }
+
+    @Test fun `canSafelyResume ignores query and encoding tricks`() {
+        val commit = "0123456789abcdef0123456789abcdef01234567"
+        assertFalse(
+            ModelInstall.canSafelyResume(
+                "https://hf-mirror.com/org/repo/resolve/main/a.gguf?x=/resolve/$commit/",
+            ),
+        )
+        assertFalse(
+            ModelInstall.canSafelyResume(
+                "https://hf-mirror.com/org/repo/resolve%2Fmain%2Fa.gguf",
+            ),
+        )
+        assertFalse(
+            ModelInstall.canSafelyResume(
+                "https://hf-mirror.com/org/repo/RESOLVE/main/a.gguf",
+            ),
+        )
+        assertTrue(
+            ModelInstall.canSafelyResume(
+                "https://hf-mirror.com/org/repo/resolve/$commit/a.gguf",
+            ),
+        )
+    }
+
+    @Test fun `custom prefix mirror failure falls back to official without prefix`() = runBlocking {
+        val body = ggufBytes(2000)
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val seenHosts = mutableListOf<String>()
+        val seenPaths = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val url = chain.request().url
+                seenHosts += url.host
+                seenPaths += url.encodedPath
+                val code = if (url.host == "mirror.example.com") 404 else 200
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("M")
+                    .body(
+                        (if (code == 200) body else ByteArray(0))
+                            .toResponseBody("application/octet-stream".toMediaType()),
+                    )
+                    .header("Content-Length", if (code == 200) body.size.toString() else "0")
+                    .build()
+            })
+            .build()
+        val custom = ModelMirrorSource("custom-x", "X", "https://mirror.example.com/hf")
+        val events = ModelInstall.download(
+            client = client,
+            url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            target = target,
+            mirror = custom,
+        ).toList()
+        assertTrue(events.any { it is ModelInstall.Progress.FellBack })
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(listOf("mirror.example.com", "huggingface.co"), seenHosts)
+        assertEquals("/hf/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf", seenPaths[0])
+        assertEquals("/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf", seenPaths[1])
+    }
+
+    @Test fun `partial from another host is discarded not resumed`() = runBlocking {
+        val body = ggufBytes(2000)
+        val dir = tempFolder.newFolder()
+        val target = File(dir, "model.gguf")
+        val partial = File(target.absolutePath + ".partial")
+        partial.writeBytes(ByteArray(500) { 0x55 })
+        ModelInstall.writePartialMeta(
+            partial,
+            ModelInstall.PartialMeta("other.example.com", null, null),
+        )
+        var rangeHeader: String? = "unset"
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                rangeHeader = chain.request().header("Range")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("M")
+                    .body(body.toResponseBody("application/octet-stream".toMediaType()))
+                    .header("Content-Length", body.size.toString())
+                    .build()
+            })
+            .build()
+        val commit = "a".repeat(40)
+        val events = ModelInstall.download(
+            client = client,
+            url = "https://huggingface.co/org/repo/resolve/$commit/model.gguf",
+            target = target,
+        ).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(null, rangeHeader)
+        assertArrayEquals(body, target.readBytes())
+    }
 }

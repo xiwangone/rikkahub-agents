@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "llama.h"
+#include "ggml-backend.h"
 #include "jni_util.h"
 #include "chat.h"
 #include "json.h"
@@ -26,15 +27,61 @@ Java_me_rerere_llamacpp_LlamaCppJni_nativeSystemInfo(JNIEnv *env, jobject) {
     })
 }
 
+// Loads ggml backend modules (CPU, OpenCL) from the app's native library directory.
+// With GGML_BACKEND_DL the default search path is the executable directory, which on
+// Android is not where the app's .so files live, so the directory is passed in from
+// Kotlin (applicationInfo.nativeLibraryDir). A backend whose dependencies are absent
+// (no vendor libOpenCL.so) fails dlopen and is skipped; the CPU backend still loads.
+// Idempotent: ggml's registry ignores already-loaded backends.
+extern "C" JNIEXPORT void JNICALL
+Java_me_rerere_llamacpp_LlamaCppJni_nativeInitBackends(JNIEnv *env, jobject, jstring dirIn) {
+    JNI_GUARD_VOID(env, {
+        const std::string dir = jstringToUtf8(env, dirIn);
+        if (!dir.empty()) {
+            ggml_backend_load_all_from_path(dir.c_str());
+        }
+        llama_backend_init();
+    })
+}
+
+// Reports the first loaded GPU backend device as "name (description)", or null
+// when no GPU backend module loaded (no vendor libOpenCL.so, non-arm64 build).
+// Kotlin uses this instead of SoC strings to decide whether offload is real.
+extern "C" JNIEXPORT jstring JNICALL
+Java_me_rerere_llamacpp_LlamaCppJni_nativeGpuBackendName(JNIEnv *env, jobject) {
+    JNI_GUARD(env, nullptr, {
+        const size_t count = ggml_backend_dev_count();
+        for (size_t i = 0; i < count; i++) {
+            ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+            ggml_backend_dev_props props;
+            ggml_backend_dev_get_props(dev, &props);
+            if (props.type == GGML_BACKEND_DEVICE_TYPE_GPU ||
+                props.type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+                std::string label = props.name != nullptr ? props.name : "GPU";
+                if (props.description != nullptr && props.description[0] != '\0') {
+                    label += " (";
+                    label += props.description;
+                    label += ")";
+                }
+                return env->NewStringUTF(label.c_str());
+            }
+        }
+        return nullptr;
+    })
+}
+
 extern "C" JNIEXPORT jlong JNICALL
-Java_me_rerere_llamacpp_LlamaCppJni_nativeLoadModel(JNIEnv *env, jobject, jstring pathIn) {
+Java_me_rerere_llamacpp_LlamaCppJni_nativeLoadModel(JNIEnv *env, jobject, jstring pathIn, jint gpuLayers) {
     JNI_GUARD(env, 0L, {
         llama_backend_init();
         const std::string path = jstringToUtf8(env, pathIn);
 
         llama_model_params params = llama_model_default_params();
-        // CPU only for now; the spec keeps GPU offload behind a CMake option.
-        params.n_gpu_layers = 0;
+        // 0 = CPU only; a large value = full GPU offload (clamped to the model's
+        // layer count by the loader). Decided Kotlin-side from the user's GPU mode
+        // and the device class; when no GPU backend loaded, offload requests fall
+        // back to CPU inside the loader instead of failing the load.
+        params.n_gpu_layers = gpuLayers;
         // Default params already select mmap; set it explicitly since the field this
         // used to be (a plain use_mmap bool) was replaced by this enum in b10228.
         params.load_mode = LLAMA_LOAD_MODE_MMAP;

@@ -18,7 +18,7 @@ class LlamaCppProviderTest {
 
     /** Streams a fixed reply so the provider's chunking is testable without native code. */
     private class ScriptedNative(private val pieces: List<String>) : LlamaCppNative {
-        override fun loadModel(path: String) = 1L
+        override fun loadModel(path: String, gpuLayers: Int) = 1L
         override fun freeModel(handle: Long) {}
         override fun modelInfo(handle: Long): String = """
             {"n_layers":26,"n_embd":2048,"n_head_kv":4,"n_embd_head_k":256,
@@ -51,7 +51,7 @@ class LlamaCppProviderTest {
         var loadModelCallCount = 0
             private set
 
-        override fun loadModel(path: String): Long {
+        override fun loadModel(path: String, gpuLayers: Int): Long {
             loadModelCallCount++
             return 1L
         }
@@ -136,7 +136,7 @@ class LlamaCppProviderTest {
         var loadModelCallCount = 0
             private set
 
-        override fun loadModel(path: String): Long {
+        override fun loadModel(path: String, gpuLayers: Int): Long {
             loadModelCallCount++
             return 1L
         }
@@ -291,7 +291,7 @@ class LlamaCppProviderTest {
             private set
         private var lastLoadedPath: String? = null
 
-        override fun loadModel(path: String): Long {
+        override fun loadModel(path: String, gpuLayers: Int): Long {
             loadModelCallCount++
             lastLoadedPath = path
             return 1L
@@ -410,7 +410,7 @@ class LlamaCppProviderTest {
      *  provider's own final (isPartial = false) parse. */
     private class ScriptedParseNative(private val parses: List<Pair<String, String>>) : LlamaCppNative {
         private var call = 0
-        override fun loadModel(path: String) = 1L
+        override fun loadModel(path: String, gpuLayers: Int) = 1L
         override fun freeModel(handle: Long) {}
         override fun modelInfo(handle: Long): String = """
             {"n_layers":26,"n_embd":2048,"n_head_kv":4,"n_embd_head_k":256,

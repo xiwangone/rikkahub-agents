@@ -90,7 +90,7 @@ object LiteRtModelDefaults {
             supportsThinking = true,
             supportsSpeculativeDecoding = true,
             minDeviceMemoryGb = 8,
-            sizeBytes = 2_588_147_712L,
+            sizeBytes = 2_481_831_936L,
         ),
         LiteRtModelConfig(
             modelFile = "gemma-4-E4B-it.litertlm",
@@ -107,7 +107,7 @@ object LiteRtModelDefaults {
             supportsThinking = true,
             supportsSpeculativeDecoding = true,
             minDeviceMemoryGb = 12,
-            sizeBytes = 3_659_530_240L,
+            sizeBytes = 3_486_040_064L,
         ),
         LiteRtModelConfig(
             modelFile = "gemma-4-12B-it.litertlm",
@@ -125,7 +125,7 @@ object LiteRtModelDefaults {
             supportsThinking = true,
             supportsSpeculativeDecoding = true,
             minDeviceMemoryGb = 16,
-            sizeBytes = 6_548_000_000L,
+            sizeBytes = 6_883_278_368L,
         ),
 
         // ---- Qwen2.5 (text only) -------------------------------------------------------
@@ -138,7 +138,7 @@ object LiteRtModelDefaults {
             maxContextLength = 4096,
             preferredAccelerators = listOf("gpu", "cpu"),
             minDeviceMemoryGb = 6,
-            sizeBytes = 1_597_931_520L,
+            sizeBytes = 1_597_922_856L,
         ),
 
         // ---- Qwen3 (text only, thinking mode) ------------------------------------------
@@ -159,6 +159,22 @@ object LiteRtModelDefaults {
             minDeviceMemoryGb = 4,
             sizeBytes = 498_000_000L,
         ),
+        // Current published file for the Qwen3 0.6B catalog entry (the older
+        // mixed_int4 file above is kept for already-installed copies). Its baked KV
+        // ceiling is not declared in the name, so stay at the conservative 2048 the
+        // mixed_int4 build used rather than guessing a larger ceiling.
+        LiteRtModelConfig(
+            modelFile = "Qwen3-0.6B.litertlm",
+            topK = 20,
+            topP = 0.95,
+            temperature = 0.6,
+            maxTokens = 2048,
+            maxContextLength = 2048,
+            preferredAccelerators = listOf("gpu", "cpu"),
+            supportsThinking = true,
+            minDeviceMemoryGb = 4,
+            sizeBytes = 613_722_264L,
+        ),
         LiteRtModelConfig(
             modelFile = "qwen3_0.6b_q4_block32_ekv1280.litertlm",
             topK = 20,
@@ -169,7 +185,7 @@ object LiteRtModelDefaults {
             preferredAccelerators = listOf("gpu", "cpu"),
             supportsThinking = true,
             minDeviceMemoryGb = 3,
-            sizeBytes = 347_000_000L,
+            sizeBytes = 347_251_840L,
         ),
         LiteRtModelConfig(
             modelFile = "Qwen3_1.7B.litertlm",
@@ -181,7 +197,7 @@ object LiteRtModelDefaults {
             preferredAccelerators = listOf("gpu", "cpu"),
             supportsThinking = true,
             minDeviceMemoryGb = 6,
-            sizeBytes = 2_057_000_000L,
+            sizeBytes = 1_754_890_240L,
         ),
         LiteRtModelConfig(
             modelFile = "qwen3_4b_mixed_int4.litertlm",
@@ -193,7 +209,7 @@ object LiteRtModelDefaults {
             preferredAccelerators = listOf("gpu", "cpu"),
             supportsThinking = true,
             minDeviceMemoryGb = 8,
-            sizeBytes = 2_659_000_000L,
+            sizeBytes = 2_272_935_936L,
         ),
 
         // ---- Phi-4 mini (text only) ----------------------------------------------------
@@ -208,7 +224,7 @@ object LiteRtModelDefaults {
             maxContextLength = 4096,
             preferredAccelerators = listOf("gpu", "cpu"),
             minDeviceMemoryGb = 12,
-            sizeBytes = 3_910_000_000L,
+            sizeBytes = 3_910_090_752L,
         ),
 
         // ---- SmolLM3 (text only, reasoning) --------------------------------------------
@@ -222,7 +238,7 @@ object LiteRtModelDefaults {
             preferredAccelerators = listOf("gpu", "cpu"),
             supportsThinking = true,
             minDeviceMemoryGb = 6,
-            sizeBytes = 2_002_000_000L,
+            sizeBytes = 2_004_664_320L,
         ),
     )
 }

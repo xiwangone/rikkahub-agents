@@ -1,5 +1,6 @@
 package me.rerere.llamacpp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
  * in the runtime, so it is not mirrored here.
  */
 interface LlamaCppNative {
-    fun loadModel(path: String): Long
+    fun loadModel(path: String, gpuLayers: Int): Long
     fun freeModel(handle: Long)
     fun modelInfo(handle: Long): String
     fun createContext(
@@ -59,7 +60,7 @@ interface LlamaCppNative {
 
 /** Delegates straight to [LlamaCppJni]'s String-in/String-out wrappers. */
 object RealLlamaCppNative : LlamaCppNative {
-    override fun loadModel(path: String) = LlamaCppJni.nativeLoadModel(path)
+    override fun loadModel(path: String, gpuLayers: Int) = LlamaCppJni.nativeLoadModel(path, gpuLayers)
     override fun freeModel(handle: Long) = LlamaCppJni.nativeFreeModel(handle)
     override fun modelInfo(handle: Long): String = LlamaCppJni.nativeModelInfo(handle)
     override fun createContext(
@@ -128,6 +129,16 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
     @Volatile
     private var plan: ContextPlan? = null
 
+    /** GPU layers the current model was loaded with (0 = CPU). */
+    @Volatile
+    var loadedGpuLayers: Int = 0
+        private set
+
+    /** True when the last load asked for GPU offload, failed, and degraded to CPU. */
+    @Volatile
+    var lastLoadFellBackToCpu: Boolean = false
+        private set
+
     private val mutex = Mutex()
 
     /** Guards [contextHandle] between [cancelGeneration] and the free step in
@@ -169,13 +180,58 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
         systemPromptBytes: Int,
         availableRamBytes: Long,
         threads: Int = defaultThreads(),
+        gpuLayers: Int = 0,
     ): ContextPlan = mutex.withLock {
         idleTeardownJob?.cancel()
         idleTeardownJob = null
         unloadLocked()
 
-        val model = native.loadModel(path)
-        val plan = try {
+        // GPU offload can fail at any stage - model load, context creation with
+        // GPU buffers, kernel compile - on a device whose OpenCL driver rejects
+        // the work. The whole attempt is one unit: on failure with offload
+        // requested, release whatever was allocated and retry once on CPU,
+        // recording the fallback so the caller can surface it. A too-large model
+        // and a cancelled coroutine are not GPU failures and never retry.
+        var fellBack = false
+        val attempt = try {
+            loadAttempt(path, tools, systemPromptBytes, availableRamBytes, threads, gpuLayers)
+        } catch (t: Throwable) {
+            if (t is CancellationException || t is ModelTooLargeException || gpuLayers <= 0) {
+                loadedGpuLayers = 0
+                lastLoadFellBackToCpu = false
+                throw t
+            }
+            fellBack = true
+            try {
+                loadAttempt(path, tools, systemPromptBytes, availableRamBytes, threads, 0)
+            } catch (retryError: Throwable) {
+                loadedGpuLayers = 0
+                lastLoadFellBackToCpu = false
+                throw retryError
+            }
+        }
+        lastLoadFellBackToCpu = fellBack
+        loadedGpuLayers = if (fellBack) 0 else gpuLayers
+        modelHandle = attempt.model
+        contextHandle = attempt.context
+        this.plan = attempt.plan
+        attempt.plan
+    }
+
+    private class LoadAttempt(val model: Long, val context: Long, val plan: ContextPlan)
+
+    /** One load try at exactly [gpuLayers]. On any failure every handle allocated
+     *  so far is released before the error propagates, so a retry starts clean. */
+    private fun loadAttempt(
+        path: String,
+        tools: List<ToolDeclaration>,
+        systemPromptBytes: Int,
+        availableRamBytes: Long,
+        threads: Int,
+        gpuLayers: Int,
+    ): LoadAttempt {
+        val model = native.loadModel(path, gpuLayers)
+        try {
             val info = parseModelInfo(native.modelInfo(model))
             val planned = ContextPlanner.plan(info, availableRamBytes, tools, systemPromptBytes)
 
@@ -205,26 +261,15 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
                 MemoryGuard.Decision.Ok -> Unit
             }
 
-            planned
-        } catch (t: Throwable) {
-            native.freeModel(model)
-            throw t
-        }
-
-        val ctx = try {
-            native.createContext(
-                model, plan.nCtx, plan.nBatch, plan.nUBatch,
-                plan.cacheTypeK.id, plan.cacheTypeV.id, threads,
+            val ctx = native.createContext(
+                model, planned.nCtx, planned.nBatch, planned.nUBatch,
+                planned.cacheTypeK.id, planned.cacheTypeV.id, threads,
             )
+            return LoadAttempt(model, ctx, planned)
         } catch (t: Throwable) {
             native.freeModel(model)
             throw t
         }
-
-        modelHandle = model
-        contextHandle = ctx
-        this.plan = plan
-        plan
     }
 
     /** Releases the loaded model and context, if any. Waits for an in-flight [generate]
@@ -263,6 +308,8 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
             modelHandle = 0
         }
         plan = null
+        loadedGpuLayers = 0
+        lastLoadFellBackToCpu = false
     }
 
     /**

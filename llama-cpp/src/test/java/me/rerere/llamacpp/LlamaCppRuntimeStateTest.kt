@@ -29,7 +29,7 @@ class LlamaCppRuntimeStateTest {
         val generations = mutableListOf<Long>()
         var blockOnGenerate: (() -> Unit)? = null
 
-        override fun loadModel(path: String): Long { loadedPath = path; return 1L }
+        override fun loadModel(path: String, gpuLayers: Int): Long { loadedPath = path; return 1L }
         override fun freeModel(handle: Long) { freedModel = true }
         override fun modelInfo(handle: Long): String = """
             {"n_layers":26,"n_embd":2048,"n_head_kv":4,"n_embd_head_k":256,
@@ -241,5 +241,66 @@ class LlamaCppRuntimeStateTest {
 
         assertTrue(native.freedContext)
         assertTrue(native.freedModel)
+    }
+
+    @Test
+    fun `createContext gpu failure degrades to cpu load`() = runBlocking {
+        var loadCalls = 0
+        var freed = 0
+        val native = object : LlamaCppNative by NoopNative() {
+            override fun loadModel(path: String, gpuLayers: Int): Long {
+                loadCalls++
+                return loadCalls.toLong()
+            }
+
+            override fun freeModel(handle: Long) {
+                freed++
+            }
+
+            override fun modelInfo(handle: Long): String = """
+                {"n_layers":26,"n_embd":2048,"n_head_kv":4,"n_embd_head_k":256,
+                 "n_embd_head_v":256,"n_vocab":262144,"n_ctx_train":32768,
+                 "sliding_window":0,"weights_bytes":2600000000}
+            """.trimIndent()
+
+            override fun createContext(
+                modelHandle: Long, nCtx: Int, nBatch: Int, nUBatch: Int,
+                cacheTypeK: String, cacheTypeV: String, nThreads: Int,
+            ): Long {
+                // First attempt is the GPU one (handle 1); CPU retry gets handle 2.
+                if (modelHandle == 1L) throw RuntimeException("gpu context failed")
+                return 2L
+            }
+        }
+        val runtime = LlamaCppRuntime(native)
+        runtime.load("/tmp/m.gguf", emptyList(), 0, 12_000_000_000L, gpuLayers = 999)
+        assertEquals(2, loadCalls)
+        assertEquals(1, freed)
+        assertEquals(0, runtime.loadedGpuLayers)
+        assertTrue(runtime.lastLoadFellBackToCpu)
+        runtime.unload()
+        assertEquals(0, runtime.loadedGpuLayers)
+        assertFalse(runtime.lastLoadFellBackToCpu)
+    }
+
+    @Test
+    fun `cancellation during gpu load is not degraded`() = runBlocking {
+        var loadCalls = 0
+        val native = object : LlamaCppNative by NoopNative() {
+            override fun loadModel(path: String, gpuLayers: Int): Long {
+                loadCalls++
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            }
+        }
+        val runtime = LlamaCppRuntime(native)
+        var thrown = false
+        try {
+            runtime.load("/tmp/m.gguf", emptyList(), 0, 12_000_000_000L, gpuLayers = 999)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            thrown = true
+        }
+        assertTrue(thrown)
+        assertEquals(1, loadCalls)
+        assertFalse(runtime.lastLoadFellBackToCpu)
     }
 }

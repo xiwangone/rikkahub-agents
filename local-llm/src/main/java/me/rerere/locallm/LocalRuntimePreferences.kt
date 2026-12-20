@@ -33,6 +33,16 @@ class LocalRuntimePreferences(private val context: Context) {
     private fun installedModelsKey(runtime: LocalRuntime) =
         stringPreferencesKey("installed_${runtime.displayName}")
 
+    /** Per-model integrity record: filename -> "verified|sha256" or
+     *  "unverified|sha256". Catalog downloads verify against the registered hash;
+     *  manual/imported files only record the hash they arrived with. Models
+     *  installed before this record existed read back as unverified with no hash
+     *  rather than being silently treated as verified. */
+    private fun modelIntegrityKey(runtime: LocalRuntime) =
+        stringPreferencesKey("model_integrity_${runtime.displayName}")
+
+    data class ModelIntegrity(val verified: Boolean, val sha256: String?)
+
     /** Per-runtime force-CPU override. The default is device-dependent (see
      *  [defaultForceCpu]): CPU for the Google Tensor crash class, GPU everywhere else.
      *  Users can flip it either way via the "Try GPU acceleration" toggle. */
@@ -262,7 +272,35 @@ class LocalRuntimePreferences(private val context: Context) {
     suspend fun installedModels(runtime: LocalRuntime): Map<String, String> =
         installedModelsFlow(runtime).first()
 
-    suspend fun addInstalledModel(runtime: LocalRuntime, fileName: String, absolutePath: String) {
+    fun modelIntegrityFlow(runtime: LocalRuntime): Flow<Map<String, ModelIntegrity>> =
+        context.localRuntimeDataStore.data.map { prefs ->
+            decodeIntegrityMap(prefs[modelIntegrityKey(runtime)])
+        }
+
+    private fun decodeIntegrityMap(raw: String?): Map<String, ModelIntegrity> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val rawMap = runCatching {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), String.serializer()),
+                raw,
+            )
+        }.getOrDefault(emptyMap())
+        return rawMap.mapValues { (_, value) ->
+            val parts = value.split("|", limit = 2)
+            ModelIntegrity(
+                verified = parts.getOrNull(0) == "verified",
+                sha256 = parts.getOrNull(1)?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
+    suspend fun addInstalledModel(
+        runtime: LocalRuntime,
+        fileName: String,
+        absolutePath: String,
+        verified: Boolean = false,
+        sha256: String? = null,
+    ) {
         context.localRuntimeDataStore.edit { prefs ->
             val raw = prefs[installedModelsKey(runtime)]
             val current = decodeInstalledMap(raw).toMutableMap()
@@ -270,6 +308,14 @@ class LocalRuntimePreferences(private val context: Context) {
             prefs[installedModelsKey(runtime)] = json.encodeToString(
                 MapSerializer(String.serializer(), String.serializer()),
                 current,
+            )
+            val integrity = decodeIntegrityMap(prefs[modelIntegrityKey(runtime)]).toMutableMap()
+            integrity[fileName] = ModelIntegrity(verified, sha256)
+            prefs[modelIntegrityKey(runtime)] = json.encodeToString(
+                MapSerializer(String.serializer(), String.serializer()),
+                integrity.mapValues { (_, v) ->
+                    (if (v.verified) "verified" else "unverified") + "|" + v.sha256.orEmpty()
+                },
             )
         }
     }
@@ -340,6 +386,91 @@ class LocalRuntimePreferences(private val context: Context) {
         return removed
     }
 
+    // ---- Model download mirror sources (shared by both runtimes) -------------------
+    // Custom sources and the selected source id. Built-ins live in code
+    // (ModelMirrors.BUILT_INS) and are never persisted, so they cannot be deleted or
+    // corrupted by a stale payload. A selected id that no longer resolves (custom
+    // source deleted) falls back to the official source at read time.
+
+    private val mirrorCustomKey = stringPreferencesKey("model_mirror_custom")
+    private val mirrorSelectedKey = stringPreferencesKey("model_mirror_selected")
+
+    fun mirrorCustomFlow(): Flow<List<ModelMirrorSource>> =
+        context.localRuntimeDataStore.data.map { ModelMirrors.decodeCustom(it[mirrorCustomKey]) }
+
+    suspend fun mirrorCustom(): List<ModelMirrorSource> = mirrorCustomFlow().first()
+
+    fun mirrorSelectedIdFlow(): Flow<String?> =
+        context.localRuntimeDataStore.data.map { it[mirrorSelectedKey] }
+
+    /** The currently selected source, resolved against built-ins + customs. */
+    suspend fun selectedMirror(): ModelMirrorSource =
+        ModelMirrors.resolveSelected(mirrorCustom(), mirrorSelectedIdFlow().first())
+
+    suspend fun setSelectedMirror(id: String) {
+        context.localRuntimeDataStore.edit { it[mirrorSelectedKey] = id }
+    }
+
+    /** Adds a custom source. Returns false when the name/base is invalid or duplicates
+     *  an existing source; the caller surfaces that instead of silently doing nothing. */
+    suspend fun addMirrorSource(name: String, baseInput: String): Boolean {
+        var added = false
+        context.localRuntimeDataStore.edit { prefs ->
+            val current = ModelMirrors.decodeCustom(prefs[mirrorCustomKey])
+            val next = ModelMirrors.addCustom(current, name, baseInput)
+            if (next != null) {
+                prefs[mirrorCustomKey] = ModelMirrors.encodeCustom(next)
+                added = true
+            }
+        }
+        return added
+    }
+
+    /** Deletes a custom source. If it was the selected one, selection resets to the
+     *  official source in the same edit so downloads never point at a deleted mirror. */
+    suspend fun removeMirrorSource(id: String) {
+        context.localRuntimeDataStore.edit { prefs ->
+            val current = ModelMirrors.decodeCustom(prefs[mirrorCustomKey])
+            val next = ModelMirrors.removeCustom(current, id)
+            if (next.size != current.size) {
+                if (next.isEmpty()) prefs.remove(mirrorCustomKey)
+                else prefs[mirrorCustomKey] = ModelMirrors.encodeCustom(next)
+            }
+            if (prefs[mirrorSelectedKey] == id) {
+                prefs[mirrorSelectedKey] = ModelMirrors.OFFICIAL_ID
+            }
+        }
+    }
+
+    // ---- llama.cpp GPU offload preference -------------------------------------------
+    // Stored as the enum name; unknown values read back as AUTO (see
+    // LocalGpuMode.fromStored), so an old or hand-edited payload cannot crash settings.
+
+    private val llamaGpuModeKey = stringPreferencesKey("llama_gpu_mode")
+
+    fun llamaGpuModeFlow(): Flow<LocalGpuMode> =
+        context.localRuntimeDataStore.data.map { LocalGpuMode.fromStored(it[llamaGpuModeKey]) }
+
+    suspend fun llamaGpuMode(): LocalGpuMode = llamaGpuModeFlow().first()
+
+    suspend fun setLlamaGpuMode(mode: LocalGpuMode) {
+        context.localRuntimeDataStore.edit { it[llamaGpuModeKey] = mode.name }
+    }
+
+    /** Set when a GPU-offload load/generation failed and degraded to CPU, so the
+     *  settings pane can say so instead of the fallback being silent. Cleared on
+     *  dismiss or when the user changes the GPU mode. */
+    private val llamaGpuFallbackKey = booleanPreferencesKey("llama_gpu_fallback_notice")
+
+    fun llamaGpuFallbackFlow(): Flow<Boolean> =
+        context.localRuntimeDataStore.data.map { it[llamaGpuFallbackKey] ?: false }
+
+    suspend fun setLlamaGpuFallbackNotice(shown: Boolean) {
+        context.localRuntimeDataStore.edit {
+            if (shown) it[llamaGpuFallbackKey] = true else it.remove(llamaGpuFallbackKey)
+        }
+    }
+
     suspend fun removeInstalledModel(runtime: LocalRuntime, fileName: String) {
         context.localRuntimeDataStore.edit { prefs ->
             val raw = prefs[installedModelsKey(runtime)]
@@ -355,6 +486,19 @@ class LocalRuntimePreferences(private val context: Context) {
                     MapSerializer(String.serializer(), String.serializer()),
                     current,
                 )
+            }
+            val integrity = decodeIntegrityMap(prefs[modelIntegrityKey(runtime)]).toMutableMap()
+            if (integrity.remove(fileName) != null) {
+                if (integrity.isEmpty()) {
+                    prefs.remove(modelIntegrityKey(runtime))
+                } else {
+                    prefs[modelIntegrityKey(runtime)] = json.encodeToString(
+                        MapSerializer(String.serializer(), String.serializer()),
+                        integrity.mapValues { (_, v) ->
+                            (if (v.verified) "verified" else "unverified") + "|" + v.sha256.orEmpty()
+                        },
+                    )
+                }
             }
             // Also drop any vision-unavailable flag for this file. Reinstalling the same
             // filename on a new SDK / new ROM should get a fresh chance to load with vision.

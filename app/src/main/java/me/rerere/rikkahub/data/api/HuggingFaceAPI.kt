@@ -35,7 +35,12 @@ interface HuggingFaceAPI {
     companion object {
         private const val BASE_URL = "https://huggingface.co"
 
-        fun create(httpClient: OkHttpClient): HuggingFaceAPI =
+        /**
+         * [baseUrl] is the selected download source's base (official or a mirror).
+         * Mirror hosts serve the same /api/models shape, so search follows the
+         * user's source choice instead of always hitting the official host.
+         */
+        fun create(httpClient: OkHttpClient, baseUrl: String = BASE_URL): HuggingFaceAPI =
             object : HuggingFaceAPI {
                 override suspend fun searchModels(
                     search: String,
@@ -44,7 +49,7 @@ interface HuggingFaceAPI {
                 ): List<HfModelSearchResult> =
                     withContext(Dispatchers.IO) {
                         val url =
-                            "$BASE_URL/api/models".toHttpUrl().newBuilder()
+                            "$baseUrl/api/models".toHttpUrl().newBuilder()
                                 .addQueryParameter("search", search)
                                 .addQueryParameter("filter", filter)
                                 .addQueryParameter("limit", limit.toString())
@@ -64,7 +69,7 @@ interface HuggingFaceAPI {
                     withContext(Dispatchers.IO) {
                         val cleanRepo = repoId.trim('/')
                         val url =
-                            "$BASE_URL/api/models/$cleanRepo".toHttpUrl().newBuilder()
+                            "$baseUrl/api/models/$cleanRepo".toHttpUrl().newBuilder()
                                 .addQueryParameter("blobs", blobs.toString())
                                 .build()
                         val request = Request.Builder().url(url).get().build()
