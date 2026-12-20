@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.data.db.entity.VaultAuditDefaults
 
@@ -59,6 +60,31 @@ class VaultPreferences(private val context: Context) {
         )
     }
 
+    /** 审计参数快照（备份导出）：指纹开关与设备相关，不在快照内。 */
+    suspend fun auditSnapshot(): VaultAuditConfig {
+        val prefs = store.data.first()
+        return VaultAuditConfig(
+            cap = prefs[Keys.AUDIT_CAP] ?: VaultAuditDefaults.CAP,
+            retentionDays = prefs[Keys.AUDIT_RETENTION_DAYS] ?: VaultAuditDefaults.RETENTION_DAYS.toInt(),
+            rollupMinutes = (prefs[Keys.AUDIT_ROLLUP_MINUTES] ?: VaultAuditDefaults.ROLLUP_MINUTES).coerceIn(
+                VaultAuditDefaults.ROLLUP_MINUTES_MIN,
+                VaultAuditDefaults.ROLLUP_MINUTES_MAX,
+            ),
+        )
+    }
+
+    /** 整份替换审计参数（备份恢复）；指纹开关保持本机现状。 */
+    suspend fun restoreAudit(config: VaultAuditConfig) {
+        store.edit {
+            it[Keys.AUDIT_CAP] = config.cap.coerceAtLeast(1)
+            it[Keys.AUDIT_RETENTION_DAYS] = config.retentionDays.coerceAtLeast(1)
+            it[Keys.AUDIT_ROLLUP_MINUTES] = config.rollupMinutes.coerceIn(
+                VaultAuditDefaults.ROLLUP_MINUTES_MIN,
+                VaultAuditDefaults.ROLLUP_MINUTES_MAX,
+            )
+        }
+    }
+
     suspend fun setAuditRollupMinutes(minutes: Int) {
         store.edit {
             it[Keys.AUDIT_ROLLUP_MINUTES] = minutes.coerceIn(
@@ -68,3 +94,10 @@ class VaultPreferences(private val context: Context) {
         }
     }
 }
+
+/** 凭证审计保留参数（条数上限 / 保留天数 / 聚合窗口分钟）。 */
+data class VaultAuditConfig(
+    val cap: Int,
+    val retentionDays: Int,
+    val rollupMinutes: Int,
+)

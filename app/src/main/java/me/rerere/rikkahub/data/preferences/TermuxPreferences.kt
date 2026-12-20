@@ -222,6 +222,19 @@ class TermuxPreferences(private val context: Context) {
         )
     }
 
+    /** 整份替换配置（备份恢复）：验证时间戳是运行时状态，保持本机现状。 */
+    suspend fun restoreConfig(config: TermuxRuntimeConfig) {
+        store.edit { prefs ->
+            prefs[commandTimeoutKey] = TermuxDefaults.clampCommandTimeoutMs(config.commandTimeoutMs)
+            prefs[turnBudgetKey] = TermuxDefaults.clampTurnBudgetMs(config.turnBudgetMs)
+            prefs[verifyTimeoutKey] = TermuxDefaults.clampVerifyTimeoutMs(config.verifyTimeoutMs)
+            prefs[workingDirKey] = TermuxDefaults.clampWorkingDir(config.defaultWorkingDir)
+            prefs[maxStdoutKey] = TermuxDefaults.clampMaxStdout(config.maxStdoutBytes)
+            prefs[maxStderrKey] = TermuxDefaults.clampMaxStderr(config.maxStderrBytes)
+            prefs[aptWrapKey] = config.aptWrapEnabled
+        }
+    }
+
     /** Blocking variant used by non-suspend callers. See [me.rerere.rikkahub.browser.BrowserPreferences.snapshotBlocking]. */
     fun snapshotBlocking(): TermuxRuntimeConfig = kotlinx.coroutines.runBlocking { snapshot() }
 }

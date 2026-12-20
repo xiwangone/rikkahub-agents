@@ -210,17 +210,11 @@ class RootfsPatcher(
         listOf("tmp", "var/tmp", "root").forEach { path ->
             File(linuxDir, path).mkdirs()
         }
+        // 临时目录须为 1777（带粘滞位）：所有人可写又没有粘滞位的目录会被视为不安全，
+        // 部分工具拒绝在里面建 socket；0777 时任一用户还可删他人文件
         listOf(File(linuxDir, "tmp"), File(linuxDir, "var/tmp")).forEach { dir ->
-            dir.setReadable(true, false)
-            dir.setWritable(true, false)
-            dir.setExecutable(true, false)
-            // /tmp 须为 1777（带粘滞位）：Java File API 设不了粘滞位，用 chmod 补；
-            // 0777 无粘滞位时任一用户可删他人文件
-            runCatching {
-                val chmod = File("/system/bin/chmod").takeIf { it.canExecute() } ?: File("/bin/chmod")
-                val proc = ProcessBuilder(chmod.absolutePath, "1777", dir.absolutePath).start()
-                proc.waitFor(2, TimeUnit.SECONDS)
-            }
+            // rootfs 里可能是指向绝对路径的软链接，在宿主机上解析不到，失败时跳过
+            runCatching { Files.setAttribute(dir.toPath(), "unix:mode", TEMP_DIR_MODE) }
         }
         File(linuxDir, "root").apply {
             setReadable(true, true)
@@ -242,6 +236,9 @@ class RootfsPatcher(
 
     companion object {
         private const val MAX_DNS_SERVERS = 6
+
+        /** 八进制 1777 */
+        private const val TEMP_DIR_MODE = 0b001_111_111_111
         private const val DEFAULT_HOSTNAME = "localhost"
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val LOCAL_RESOLVERS =

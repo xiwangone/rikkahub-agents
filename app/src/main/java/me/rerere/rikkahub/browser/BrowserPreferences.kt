@@ -182,4 +182,43 @@ class BrowserPreferences(private val context: Context) {
      * through the entire generation path for what is, at most, a single-digit-millisecond hit.
      */
     fun snapshotBlocking(): Map<String, Boolean> = kotlinx.coroutines.runBlocking { snapshot() }
+
+    /** 全部浏览器配置快照（备份导出）：工具开关、双超时与搜索引擎。 */
+    suspend fun snapshotConfig(): BrowserConfigSnapshot {
+        val prefs = data.first()
+        return BrowserConfigSnapshot(
+            toolEnabled = BrowserToolDefaults.ALL_TOOLS.associateWith { tool ->
+                prefs[keyFor(tool)] ?: (BrowserToolDefaults.DEFAULT_ENABLED[tool] ?: false)
+            },
+            perToolTimeoutMs = BrowserToolDefaults.clampPerToolTimeoutMs(
+                prefs[perToolTimeoutKey] ?: BrowserToolDefaults.DEFAULT_PER_TOOL_TIMEOUT_MS
+            ),
+            singleTaskTimeoutMs = BrowserToolDefaults.clampSingleTaskTimeoutMs(
+                prefs[singleTaskTimeoutKey] ?: BrowserToolDefaults.DEFAULT_SINGLE_TASK_TIMEOUT_MS
+            ),
+            searchEngineId = BrowserSearchEngine.fromId(prefs[searchEngineKey]).id,
+        )
+    }
+
+    /** 整份替换浏览器配置（备份恢复）：未知工具名忽略，缺失工具回落默认开关。 */
+    suspend fun restoreConfig(config: BrowserConfigSnapshot) {
+        store.edit { prefs ->
+            BrowserToolDefaults.ALL_TOOLS.forEach { tool ->
+                prefs[keyFor(tool)] =
+                    config.toolEnabled[tool] ?: (BrowserToolDefaults.DEFAULT_ENABLED[tool] ?: false)
+            }
+            prefs[perToolTimeoutKey] = BrowserToolDefaults.clampPerToolTimeoutMs(config.perToolTimeoutMs)
+            prefs[singleTaskTimeoutKey] =
+                BrowserToolDefaults.clampSingleTaskTimeoutMs(config.singleTaskTimeoutMs)
+            prefs[searchEngineKey] = BrowserSearchEngine.fromId(config.searchEngineId).id
+        }
+    }
 }
+
+/** 浏览器配置快照：工具开关表、双超时（毫秒）与搜索引擎标识。 */
+data class BrowserConfigSnapshot(
+    val toolEnabled: Map<String, Boolean>,
+    val perToolTimeoutMs: Long,
+    val singleTaskTimeoutMs: Long,
+    val searchEngineId: String,
+)

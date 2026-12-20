@@ -25,6 +25,7 @@
 - 文件：`workspace/src/main/jniLibs/**/libproot_exec.so`、`libproot_loader.so`
 - 上游：https://github.com/proot-me/proot
 - 许可：**GPL-2.0-or-later**（含部分 GPLv2+ 组件）
+- 版本：5.1.107.105（arm64-v8a 与 x86_64 两套预编译二进制，exec 与 loader 同批构建）
 - 说明：以预编译二进制形式随工作区模块分发。
 
 ### MuPDF

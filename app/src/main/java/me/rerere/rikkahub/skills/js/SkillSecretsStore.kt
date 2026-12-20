@@ -26,7 +26,8 @@ private const val TAG = "SkillSecretsStore"
  * with the plaintext fallback marker are rejected on read for the same reason.
  *
  * Key per (skillName, secretName) so different skills can't read each other's secrets.
- * Backup is excluded (keys aren't transferable; re-entry on new device is intentional).
+ * Backup carries the decrypted values only inside the passphrase-encrypted logical
+ * section, and restore re-encrypts them under the new device keystore.
  */
 class SkillSecretsStore(context: Context) {
 
@@ -86,6 +87,30 @@ class SkillSecretsStore(context: Context) {
             }
             rest.substring(0, sep) to rest.substring(sep + 2)
         }
+    }
+
+    /** 全部密钥的明文形态（备份导出）：解不开的条目跳过并记日志，不静默当空。 */
+    fun exportEntries(): List<Triple<String, String, String>> =
+        list().mapNotNull { (skillName, secretName) ->
+            val value = get(skillName, secretName)
+            if (value == null) {
+                AppLog.w(TAG, "exportEntries: undecryptable secret skipped for skill $skillName")
+                null
+            } else {
+                Triple(skillName, secretName, value)
+            }
+        }
+
+    /**
+     * 整份替换全部密钥（备份恢复）：先写入新条目（本机 Keystore 重新加密），
+     * 全部成功后再删掉不在新清单里的旧条目；中途失败时旧条目仍在。
+     */
+    fun restoreEntries(entries: List<Triple<String, String, String>>) {
+        val wanted = entries.map { it.first to it.second }.toSet()
+        entries.forEach { (skillName, secretName, value) -> set(skillName, secretName, value) }
+        list()
+            .filter { it !in wanted }
+            .forEach { (skillName, secretName) -> remove(skillName, secretName) }
     }
 
     /** Remove every secret stored for a skill, used when the user uninstalls it. */

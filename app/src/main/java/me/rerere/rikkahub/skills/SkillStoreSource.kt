@@ -109,6 +109,26 @@ class SkillStoreSourceStore(
         }
     }
 
+    /** 当前全部来源（备份导出）。 */
+    suspend fun currentSources(): List<SkillStoreSource> =
+        parseSources(dataStore.data.first()[KEY_SOURCES])
+
+    /** 整份替换来源清单（备份恢复）：URL 归一化后去重、限量，非法条目丢弃。 */
+    suspend fun restoreSources(sources: List<SkillStoreSource>) {
+        val cleaned =
+            sources
+                .mapNotNull { source ->
+                    val normalized = normalizeUrl(source.url) ?: return@mapNotNull null
+                    source.copy(
+                        name = source.name.trim().ifBlank { deriveName(normalized) },
+                        url = normalized,
+                    )
+                }
+                .distinctBy { it.url }
+                .take(MAX_SOURCES)
+        dataStore.edit { prefs -> prefs[KEY_SOURCES] = encodeSources(cleaned) }
+    }
+
     companion object {
         private val KEY_SOURCES = stringPreferencesKey("sources")
         private const val MAX_SOURCES = 20
