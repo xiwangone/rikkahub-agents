@@ -9,6 +9,9 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Test
 
 /**
@@ -145,5 +148,34 @@ class AppDiagnosticsStatePayloadsTest {
 
         assertEquals(testProvider.id, resolvedProvider.id)
         assertEquals(assistantModel.id, resolvedModel.id)
+    }
+
+    @Test
+    fun `select conversation messages picks most recent before char cap`() {
+        val entries = (0 until 10).map { i -> buildJsonObject { put("index", i) } }
+        val costs = List(10) { 100 }
+        val sel = selectConversationMessages(entries, costs, limit = 3, charCap = 10_000)
+        assertEquals(3, sel.returned)
+        assertEquals(7, sel.omitted)
+        assertTrue(sel.truncated)
+        assertEquals(listOf(7, 8, 9), sel.messages.map { it["index"].toString().toInt() })
+    }
+
+    @Test
+    fun `select conversation messages char cap keeps newest and reports omitted`() {
+        val entries = (0 until 10).map { i -> buildJsonObject { put("index", i) } }
+        val costs = List(10) { 100 }
+        val sel = selectConversationMessages(entries, costs, limit = null, charCap = 250)
+        assertEquals(2, sel.returned)
+        assertEquals(8, sel.omitted)
+        assertEquals(listOf(8, 9), sel.messages.map { it["index"].toString().toInt() })
+    }
+
+    @Test
+    fun `select conversation messages clamps explicit limit`() {
+        val entries = (0 until 600).map { i -> buildJsonObject { put("index", i) } }
+        val sel = selectConversationMessages(entries, List(600) { 1 }, limit = 10_000, charCap = 1_000_000)
+        assertEquals(MAX_CONVERSATION_LIMIT, sel.returned)
+        assertEquals(100, sel.omitted)
     }
 }

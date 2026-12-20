@@ -125,17 +125,11 @@ fun Application.configureWebApi(
         }
     }
 
-    // 认证不再由「启动时的设置快照」决定装不装。provider 始终注册，路由始终
-    // authenticate(WEB_AUTH_PROVIDER_NAME)；「这次请求要不要校验」逐请求现读设置：
-    //  - 已加载且关闭 JWT → skipWhen 命中，provider 整个跳过（与关闭态旧行为一致：无 principal）
-    //  - 已加载且开启 JWT → 走 authenticate() 校验，口令逐请求现读
-    //  - 尚未加载（Settings.dummy / init=true）→ 不跳过，authenticate() 里 fail-closed 拒绝
+    // Web 服务只要在运行就必须鉴权，loopback 也不例外：Android 的 127.0.0.1
+    // 不按 App 隔离，本机其他 App 同样能连。provider 始终注册且从不跳过；
+    // 口令逐请求现读，未配置口令或设置尚未加载时一律 fail-closed 拒绝。
     install(Authentication) {
         provider(WEB_AUTH_PROVIDER_NAME) {
-            skipWhen { _ ->
-                val settings = settingsStore.settingsFlow.value
-                !settings.init && !settings.webServerJwtEnabled
-            }
             authenticate { authContext ->
                 val settings = settingsStore.settingsFlow.value
                 if (settings.init) {
@@ -148,15 +142,30 @@ fun Application.configureWebApi(
                     return@authenticate
                 }
 
-                // 支持 `$$凭证名` 引用；逐请求现读，改口令后旧 token 立即失效
-                val currentPassword =
-                    me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrNull(settings.webServerAccessPassword)
-                        ?: ""
+                // 支持 `$$凭证名` 引用；逐请求现读，改口令后旧 token 立即失效。
+                // 未配置与引用未命中分开报：后者是配置错误，绝不拿字面量当口令/JWT 密钥。
+                val passwordResolution =
+                    me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
+                        .resolveStrict(settings.webServerAccessPassword)
+                val currentPassword = when (passwordResolution) {
+                    is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Literal ->
+                        passwordResolution.value
+                    is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Resolved ->
+                        passwordResolution.value
+                    else -> ""
+                }
                 if (currentPassword.isBlank()) {
+                    val unresolved =
+                        passwordResolution as?
+                            me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Unresolved
                     authContext.denyWebAuth(
                         AuthenticationFailedCause.InvalidCredentials,
                         HttpStatusCode.Forbidden,
-                        "Access password is not configured",
+                        if (unresolved != null) {
+                            "Access password credential reference unresolved: $$${unresolved.ref}"
+                        } else {
+                            "Access password is not configured"
+                        },
                     )
                     return@authenticate
                 }
@@ -193,8 +202,7 @@ fun Application.configureWebApi(
                     )
                 ) {
                     // 集中拦截：read 档只能走只读方法，写操作一律 403，
-                    // 不依赖每个写路由各自记得校验。JWT 关闭时 provider 被
-                    // skipWhen 整个跳过，不进这里，关闭态行为不变。
+                    // 不依赖每个写路由各自记得校验。
                     authContext.denyWebAuth(
                         AuthenticationFailedCause.InvalidCredentials,
                         HttpStatusCode.Forbidden,
@@ -211,13 +219,15 @@ fun Application.configureWebApi(
         route("/api") {
             webAuthTokenRoute(settingsStore, authTokenRateLimiter)
 
+            // ai-icon 只回内置品牌图标（按名称匹配 assets，无用户数据），Web UI 用
+            // img 标签加载、带不了 JWT 头，故有意放在鉴权外；其余路由都在下方。
             aiIconRoutes(context)
 
             // Vault 解密 API 已退役：凭证通道迁出 Web 完成——
             // App 内 AI 走 vault_* 直通（不经 Web）；沙箱 vault-get 改用 load-creds.sh 备用。
             // Web 服务恢复纯能力面（chat/files/settings——不含凭证）。
 
-            // 结构上只注册一次；开关为关时由 provider 的 skipWhen 逐请求放行
+            // 结构上只注册一次；除发 token 与内置图标外，所有路由都经 provider 鉴权
             authenticate(WEB_AUTH_PROVIDER_NAME) {
                 conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
                 folderRoutes(chatService, folderRepo, settingsStore)
@@ -250,12 +260,31 @@ private fun Route.webAuthTokenRoute(
         }
 
         val settings = settingsStore.settingsFlow.value
-        if (!settings.webServerJwtEnabled) throw BadRequestException("JWT auth is disabled")
 
-        // Supports `$$credential-name` references; an unresolved reference is never a literal password.
-        val accessPassword =
-            me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveOrNull(settings.webServerAccessPassword) ?: ""
-        if (accessPassword.isBlank()) throw BadRequestException("Access password is not configured")
+        // Supports `$$credential-name` references; an unresolved reference is a
+        // configuration error, never a literal password or JWT secret.
+        val passwordResolution =
+            me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
+                .resolveStrict(settings.webServerAccessPassword)
+        val accessPassword = when (passwordResolution) {
+            is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Literal ->
+                passwordResolution.value
+            is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Resolved ->
+                passwordResolution.value
+            else -> ""
+        }
+        if (accessPassword.isBlank()) {
+            val unresolved =
+                passwordResolution as?
+                    me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Unresolved
+            throw BadRequestException(
+                if (unresolved != null) {
+                    "Access password credential reference unresolved: $$${unresolved.ref}"
+                } else {
+                    "Access password is not configured"
+                },
+            )
+        }
 
         val request = call.receive<WebAuthTokenRequest>()
         if (!secureEquals(request.password, accessPassword)) {

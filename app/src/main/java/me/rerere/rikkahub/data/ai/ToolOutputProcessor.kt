@@ -73,9 +73,9 @@ internal class ToolOutputProcessor(
             appendLine("[Tool output truncated: $totalChars characters total]")
             appendLine("Do not re-run the tool for the full text; read the saved file instead.")
             if (writeError == null) {
-                appendLine("Full output saved to: /tool_outputs/$fileName")
-                appendLine("Use shell to read: `cat /tool_outputs/$fileName`")
-                appendLine("Use shell to search: `grep \"pattern\" /tool_outputs/$fileName`")
+                appendLine("Full output saved to: /tool_outputs/$fileName (App-private path: read it with the App file tool, NOT via a remote workspace shell).")
+                appendLine("Read it: read_file(path=\"/tool_outputs/$fileName\") — page with start_line/end_line or max_bytes.")
+                appendLine("Search it: read_file line windows; shell grep works only in a local sandbox that mounts /tool_outputs.")
             } else {
                 appendLine("CACHE_WRITE_FAILED (${writeError::class.simpleName}); full output is unavailable, showing preview only.")
             }

@@ -581,6 +581,13 @@ fun readFileTool(): Tool = Tool(
                     put("truncated", truncated)
                     put("bytes_read", bytes.size)
                     put("encoding", charset.name())
+                    put("total_lines", total)
+                    if (truncated) {
+                        // Byte-capped, not line-windowed: continue by raising max_bytes or by
+                        // reading a line range (start_line/end_line) — next_start_line only makes
+                        // sense for line windows.
+                        put("next_action", "byte_capped: raise max_bytes (<= $MAX_READ_BYTES) or pass start_line/end_line to continue")
+                    }
                 }.toString())
             } else {
                 val from = (startLine ?: 1).coerceIn(1, maxOf(1, total))
@@ -591,6 +598,7 @@ fun readFileTool(): Tool = Tool(
                 } else {
                     slice.joinToString("\n")
                 }
+                val nextStart = if (to < total) to + 1 else 0
                 fmTextPart(buildJsonObject {
                     put("content", body)
                     put("start_line", from)
@@ -599,6 +607,7 @@ fun readFileTool(): Tool = Tool(
                     put("truncated", truncated || from > 1 || to < total)
                     put("bytes_read", bytes.size)
                     put("encoding", charset.name())
+                    if (nextStart > 0) put("next_start_line", nextStart)
                     if (startLine == null && endLine == null && to < total) {
                         put("hint", "File has $total lines. Showing first $to lines to prevent context blowout. Pass start_line and end_line to inspect specific sections.")
                     }
@@ -768,6 +777,30 @@ internal fun removeMovedSource(
     delete: (File) -> Boolean = File::deleteRecursively,
 ): Boolean = !src.exists() || delete(src)
 
+/**
+ * Restore the pre-overwrite backup after a failed move swap. Returns null
+ * when the original is back in place; otherwise a message naming where the
+ * original is kept, so the failure is never folded into a generic IO error
+ * while the destination path is missing.
+ */
+internal fun restoreMoveBackup(backup: File, dst: File): String? {
+    if (dst.exists()) return null
+    if (!backup.exists()) return "rollback backup is missing: ${backup.absolutePath}"
+    return if (backup.renameTo(dst) && dst.exists()) {
+        null
+    } else {
+        "the original could not be restored and is kept at ${backup.absolutePath}"
+    }
+}
+
+internal fun moveRollbackFailure(backup: File, dst: File, baseMessage: String) =
+    fmTextPart(
+        fmErrEnvelope(
+            "io_error",
+            baseMessage + (restoreMoveBackup(backup, dst)?.let { " Rollback failed: $it" } ?: ""),
+        ),
+    )
+
 fun moveFileTool(): Tool = Tool(
     name = "move_file",
     description = """
@@ -839,8 +872,7 @@ fun moveFileTool(): Tool = Tool(
                             src.copyRecursively(tmp, overwrite = false)
                             if (!tmp.renameTo(dst)) {
                                 tmp.deleteRecursively()
-                                backup.renameTo(dst)
-                                return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to place moved file at destination."))
+                                return@Tool moveRollbackFailure(backup, dst, "Failed to place moved file at destination.")
                             }
                             if (!removeMovedSource(src)) {
                                 return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
@@ -850,8 +882,7 @@ fun moveFileTool(): Tool = Tool(
                             }
                         } catch (e: IOException) {
                             tmp.deleteRecursively()
-                            backup.renameTo(dst)
-                            return@Tool fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
+                            return@Tool moveRollbackFailure(backup, dst, e.message ?: "IO error")
                         }
                     }
                 } else {
@@ -870,8 +901,7 @@ fun moveFileTool(): Tool = Tool(
                         }
                         if (!tmp.renameTo(dst)) {
                             tmp.deleteRecursively()
-                            backup.renameTo(dst)
-                            return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to place moved file at destination."))
+                            return@Tool moveRollbackFailure(backup, dst, "Failed to place moved file at destination.")
                         }
                         if (!removeMovedSource(backup)) {
                             AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
@@ -881,8 +911,8 @@ fun moveFileTool(): Tool = Tool(
                         }
                     } catch (e: IOException) {
                         tmp.deleteRecursively()
-                        if (!dst.exists()) backup.renameTo(dst) else backup.deleteRecursively()
-                        return@Tool fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
+                        if (dst.exists()) backup.deleteRecursively()
+                        return@Tool moveRollbackFailure(backup, dst, e.message ?: "IO error")
                     }
                 }
             }
@@ -1028,11 +1058,42 @@ fun createDirectoryTool(): Tool = Tool(
 
 // ---------- file_info ----------
 
+/** file_info 的文本嗅探/行数统计上限（与 write_text_file 编辑模式上限一致）。 */
+private const val FILE_INFO_SNIFF_MAX_BYTES = 2L * 1024 * 1024
+
+/** [sniffTextFile] 的结果：是否文本、行数（仅文本）、能否用 write_text_file 编辑模式。 */
+private data class TextSniff(val isText: Boolean, val lineCount: Int?, val editable: Boolean)
+
+/**
+ * 文本嗅探 + 行数 + 编辑模式可用性，有界到 [FILE_INFO_SNIFF_MAX_BYTES]，
+ * 大二进制 stat 不因此变慢。抽成独立函数是为了把 fileInfoTool 的圈复杂度压回阈值内。
+ * 不可嗅探（目录 / 空 / 过大 / 读失败）返回 null。
+ */
+private fun sniffTextFile(file: File): TextSniff? {
+    if (file.isDirectory || file.length() <= 0 || file.length() > FILE_INFO_SNIFF_MAX_BYTES) return null
+    val bytes = try {
+        file.inputStream().use { readUpTo(it, FILE_INFO_SNIFF_MAX_BYTES.toInt()) }
+    } catch (_: Exception) {
+        return null
+    }
+    if (bytes.isEmpty()) return null
+    val sample = bytes.take(minOf(512, bytes.size))
+    val isText = countNonPrintable(sample).toDouble() / sample.size <= 0.15
+    return TextSniff(
+        isText = isText,
+        lineCount = if (isText) bytes.count { it == '\n'.code.toByte() } + 1 else null,
+        editable = isText && file.length() <= FILE_INFO_SNIFF_MAX_BYTES,
+    )
+}
+
+
 fun fileInfoTool(): Tool = Tool(
     name = "file_info",
     description = """
         Stat a single path. include_hash=true computes SHA-256 (slow for large files).
-        Returns {path, exists, size_bytes?, modified_at_ms?, is_directory?, mime?, sha256?}.
+        Returns {path, exists, size_bytes?, modified_at_ms?, is_directory?, mime?, sha256?};
+        for regular files up to 2 MiB it also reports is_text / line_count / editable
+        (editable = write_text_file edit mode can target it: text + <=2 MiB).
     """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
     parameters = {
         InputSchema.Obj(
@@ -1071,6 +1132,11 @@ fun fileInfoTool(): Tool = Tool(
             put("modified_at_ms", file.lastModified())
             put("is_directory", file.isDirectory)
             mimeFromExtension(file.name)?.let { put("mime", it) }
+            sniffTextFile(file)?.let { sniff ->
+                put("is_text", sniff.isText)
+                sniff.lineCount?.let { put("line_count", it) }
+                put("editable", sniff.editable)
+            }
             if (includeHash && !file.isDirectory) {
                 val sha256 = try {
                     val digest = MessageDigest.getInstance("SHA-256")

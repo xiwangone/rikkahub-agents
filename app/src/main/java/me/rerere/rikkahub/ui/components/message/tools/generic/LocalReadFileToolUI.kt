@@ -49,6 +49,8 @@ object LocalReadFileToolUI : ToolUIRenderer {
 
     private fun textPreview(context: ToolUIContext): String? {
         val text = context.content?.getStringContent("content")?.ifBlank { null } ?: return null
-        return text.lineSequence().take(8).joinToString("\n")
+        // 摘要只给前 3 行：完整内容要点开卡片看（与其它工具卡的摘要口径一致）。
+        // 之前给 8 行，遇到 known_hosts / 长源码时会铺满半屏。
+        return text.lineSequence().take(3).joinToString("\n")
     }
 }

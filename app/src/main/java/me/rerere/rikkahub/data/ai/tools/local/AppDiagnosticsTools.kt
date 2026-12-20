@@ -323,12 +323,13 @@ private fun diagnosticsParameters(): InputSchema =
                 put(
                     "description",
                     "logs and requests: case-insensitive substring filter; several terms may be " +
-                        "given separated by comma/space (matches any).",
+                        "given separated by comma/space (matches any). logs_file: case-insensitive " +
+                        "single-substring filter.",
                 )
             })
             put("limit", buildJsonObject {
                 put("type", "integer")
-                put("description", "logs, requests, usage and tool_scope: max entries to return.")
+                put("description", "logs, requests, usage, conversation (last N messages) and tool_scope: max entries to return.")
             })
             put("models_limit", buildJsonObject {
                 put("type", "integer")

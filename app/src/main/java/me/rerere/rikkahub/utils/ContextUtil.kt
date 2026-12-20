@@ -13,6 +13,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.MediaStore
 import android.provider.Settings
@@ -29,6 +31,40 @@ import java.io.OutputStream
 import me.rerere.rikkahub.data.log.AppLog
 
 private const val TAG = "ContextUtil"
+
+/**
+ * Runs [block] on the main thread: directly when already there, otherwise via
+ * [postToMain]. Split out as a pure dispatch so the thread choice is testable
+ * without a Looper.
+ */
+internal fun runOnMainThread(
+    isMainThread: Boolean,
+    postToMain: (() -> Unit) -> Unit,
+    block: () -> Unit,
+) {
+    if (isMainThread) block() else postToMain(block)
+}
+
+/**
+ * Shows a toast from any thread. Toast requires a Looper thread, so callers on
+ * background threads (tool execution, service scopes) must not call
+ * [Toast.makeText] directly: it throws and the reminder never appears.
+ * Failures go to [onFailure] instead of being swallowed.
+ */
+fun Context.showToastOnMainThread(
+    message: CharSequence,
+    duration: Int = Toast.LENGTH_SHORT,
+    onFailure: (Throwable) -> Unit = { AppLog.w(TAG, "show toast failed: ${it.message}") },
+) {
+    val show: () -> Unit = {
+        runCatching { Toast.makeText(this, message, duration).show() }.onFailure(onFailure)
+    }
+    runOnMainThread(
+        isMainThread = Looper.myLooper() == Looper.getMainLooper(),
+        postToMain = { Handler(Looper.getMainLooper()).post(it) },
+        block = show,
+    )
+}
 
 /**
  * Read clipboard data as text
@@ -54,11 +90,7 @@ fun Context.writeClipboardText(text: String) {
         AppLog.i(TAG, "writeClipboardText: ${text.length} chars")
     }.onFailure {
         AppLog.e(TAG, "writeClipboardText failed (${text.length} chars)", it)
-        Toast.makeText(
-            this,
-            getString(R.string.toast_clipboard_write_failed),
-            Toast.LENGTH_SHORT,
-        ).show()
+        showToastOnMainThread(getString(R.string.toast_clipboard_write_failed))
     }
 }
 
@@ -124,7 +156,7 @@ fun Context.openUrl(url: String) {
         intent.launchUrl(this, url.toUri())
     }.onFailure {
         AppLog.d(TAG, "open url failed", it)
-        Toast.makeText(this, getString(R.string.toast_open_url_failed, url), Toast.LENGTH_SHORT).show()
+        showToastOnMainThread(getString(R.string.toast_open_url_failed, url))
     }
 }
 

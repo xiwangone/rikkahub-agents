@@ -27,7 +27,7 @@ object TermuxDefaults {
     // Default is 10 min matching the constant that was in GenerationLoop.kt.
     /** Default per-turn wall-clock budget in ms. */
     const val DEFAULT_TURN_BUDGET_MS = 10L * 60L * 1_000L  // 10 min
-    const val MIN_TURN_BUDGET_MS     =  1L * 60L * 1_000L  //  1 min
+    const val MIN_TURN_BUDGET_MS     =  5L * 60L * 1_000L  //  5 min (settings range floor; older stored values clamp up on read)
     const val MAX_TURN_BUDGET_MS     = 60L * 60L * 1_000L  // 60 min
 
     // --- Verify smoke-test timeout ---------------------------------------------------------

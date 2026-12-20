@@ -52,6 +52,12 @@ class TermuxDefaultsTest {
     }
 
     @Test
+    fun turnBudget_legacyBelowFiveMinutes_clampsUpOnRead() {
+        assertEquals(5L * 60_000L, TermuxDefaults.clampTurnBudgetMs(1L * 60_000L))
+        assertEquals(5L * 60_000L, TermuxDefaults.MIN_TURN_BUDGET_MS)
+    }
+
+    @Test
     fun turnBudget_aboveCeiling_snapsToMax() {
         assertEquals(TermuxDefaults.MAX_TURN_BUDGET_MS,
             TermuxDefaults.clampTurnBudgetMs(Long.MAX_VALUE))

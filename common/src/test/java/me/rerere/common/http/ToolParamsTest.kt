@@ -49,6 +49,17 @@ class ToolParamsTest {
     }
 
     @Test
+    fun `intParamError distinguishes missing from invalid`() {
+        val args = obj("{\"a\":20,\"b\":\"20\",\"c\":20.5,\"d\":\"abc\",\"e\":null}")
+        assertNull(args.intParamError("missing"))
+        assertNull(args.intParamError("a"))
+        assertNull(args.intParamError("b"))
+        assertNull(args.intParamError("e"))
+        assertEquals(true, args.intParamError("c")?.contains("must be an integer"))
+        assertEquals(true, args.intParamError("d")?.contains("must be an integer"))
+    }
+
+    @Test
     fun `optLong coerces string longs`() {
         val args = obj("""{"a":1234567890123,"b":"1234567890123","c":"nope"}""")
         assertEquals(1234567890123L, args.optLong("a"))

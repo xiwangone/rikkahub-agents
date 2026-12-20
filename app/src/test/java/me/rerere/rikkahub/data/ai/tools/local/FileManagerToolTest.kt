@@ -253,6 +253,79 @@ class FileManagerToolTest {
         assertFalse(tmp.root.listFiles()!!.any { it.name.contains(".rkwr-") })
     }
 
+    // ========== write_text_file edit mode (old_text / new_text) ==========
+
+    @Test fun `write_text_file edit mode replaces a unique anchor`() {
+        val f = tmp.newFile("edit.txt")
+        f.writeText("alpha\nbeta\ngamma\n")
+        val result = invokeTool(
+            writeTextFileTool(NULL_CONTEXT),
+            """{"path":"${jp(f.absolutePath)}","old_text":"beta","new_text":"BETA"}"""
+        )
+        assertTrue(result["success"]!!.jsonPrimitive.boolean)
+        assertEquals("edit", result["mode"]!!.jsonPrimitive.content)
+        assertEquals("1", result["replacements"]!!.jsonPrimitive.content)
+        assertEquals("alpha\nBETA\ngamma\n", f.readText())
+        assertFalse(tmp.root.listFiles()!!.any { it.name.contains(".rkwr-") })
+    }
+
+    @Test fun `write_text_file edit mode tolerates indentation drift`() {
+        val f = tmp.newFile("indent.txt")
+        f.writeText("fun main() {\n    println(1)\n}\n")
+        // Anchor uses a TAB while the file indents with 4 spaces, so it can never be an exact
+        // substring — the line-trimmed strategy has to take over.
+        val result = invokeTool(
+            writeTextFileTool(NULL_CONTEXT),
+            """{"path":"${jp(f.absolutePath)}","old_text":"\tprintln(1)","new_text":"\tprintln(2)"}"""
+        )
+        assertTrue(result["success"]!!.jsonPrimitive.boolean)
+        assertEquals("line_trimmed", result["strategy"]!!.jsonPrimitive.content)
+        assertTrue(f.readText().contains("println(2)"))
+    }
+
+    @Test fun `write_text_file edit mode refuses an ambiguous anchor`() {
+        val f = tmp.newFile("dup.txt")
+        f.writeText("x = 1\nx = 1\n")
+        val before = f.readText()
+        val result = invokeTool(
+            writeTextFileTool(NULL_CONTEXT),
+            """{"path":"${jp(f.absolutePath)}","old_text":"x = 1","new_text":"x = 2"}"""
+        )
+        assertEquals("edit_anchor_problem", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+        assertEquals(before, f.readText())
+    }
+
+    @Test fun `write_text_file edit mode replace_all rewrites every occurrence`() {
+        val f = tmp.newFile("all.txt")
+        f.writeText("a\nb\na\n")
+        val result = invokeTool(
+            writeTextFileTool(NULL_CONTEXT),
+            """{"path":"${jp(f.absolutePath)}","old_text":"a","new_text":"z","replace_all":true}"""
+        )
+        assertTrue(result["success"]!!.jsonPrimitive.boolean)
+        assertEquals("2", result["replacements"]!!.jsonPrimitive.content)
+        assertEquals("z\nb\nz\n", f.readText())
+    }
+
+    @Test fun `write_text_file edit mode rejects content and old_text together`() {
+        val f = tmp.newFile("conflict.txt")
+        f.writeText("abc")
+        val result = invokeTool(
+            writeTextFileTool(NULL_CONTEXT),
+            """{"path":"${jp(f.absolutePath)}","content":"whole","old_text":"abc","new_text":"x"}"""
+        )
+        assertEquals("conflicting_args", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+        assertEquals("abc", f.readText())
+    }
+
+    @Test fun `write_text_file edit mode reports a missing file`() {
+        val result = invokeTool(
+            writeTextFileTool(NULL_CONTEXT),
+            """{"path":"${jp(File(tmp.root, "nope.txt").absolutePath)}","old_text":"a","new_text":"b"}"""
+        )
+        assertEquals("file_not_found", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+    }
+
     // ========== delete_file ==========
 
     @Test fun `delete_file removes a file`() {
@@ -521,5 +594,17 @@ class FileManagerToolTest {
         File(dir, "child.txt").writeText("x")
         assertTrue(removeMovedSource(dir))
         assertFalse(dir.exists())
+    }
+
+    @Test fun `restoreMoveBackup restores the original and reports a missing backup`() {
+        val backup = tmp.newFile("dst.txt.rkmv-old-1")
+        backup.writeText("original")
+        val dst = File(tmp.root, "dst.txt")
+        assertEquals(null, restoreMoveBackup(backup, dst))
+        assertEquals("original", dst.readText())
+
+        val missing = File(tmp.root, "gone.rkmv-old-2")
+        val report = restoreMoveBackup(missing, File(tmp.root, "other.txt"))
+        assertTrue(report.orEmpty().contains("gone.rkmv-old-2"))
     }
 }

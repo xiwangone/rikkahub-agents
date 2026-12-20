@@ -1,55 +1,145 @@
 package me.rerere.rikkahub.data.ai
 
-/**
- * 时间预算分档提醒的纯判定逻辑。
- *
- * 背景：收尾提醒原来只有一条（ai_wrap_up_notice，在宽限窗内触发一次）。
- * 用户报“有时可以正常收尾，有时又是直连打断”，并问“可以在最后 10 分钟或 5 分钟
- * 提醒预算剩余？”——宽限窗之上再加两档建议性提醒，让模型提前规划，而不是
- * 到宽限窗才第一次听说预算快没了。
- *
- * 与宽限窗的分工（刻意如此）：
- * - 这两档只是建议：不改变工具可用性，工具仍按宽限窗口（预算的 1/5，夹在 30 秒
- *   到 5 分钟之间，见 wrapUpGraceMsForBudget）拦截；收尾保证仍由收尾终端步负责。
- * - 阈值固定，不按比例：总结成本固定，比例会在 60 分钟预算留 6 分钟、10 分钟
- *   预算只留 1 分钟。
- * - 与宽限窗重合的档不发：该区域已有收尾提醒接管，重复发只是刷屏。
- *   例如 30 分钟预算的宽限窗是 5 分钟，5 分钟档与之重合，只发 10 分钟档。
- */
-enum class BudgetReminderTier(
-    /** 该档触发的剩余时间阈值（毫秒）：剩余额小于等于它时跨过该档。 */
-    val thresholdMs: Long,
-) {
-    /** 剩 10 分钟：规划口径，别启动耗时超过剩余时间的任务。 */
-    PLAN_10_MIN(10 * 60_000L),
-
-    /** 剩 5 分钟：收尾口径，收尾手头工作、不要再启动新任务、准备总结。 */
-    WRAP_UP_5_MIN(5 * 60_000L),
-}
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.ToolErrors
+import me.rerere.rikkahub.data.model.Conversation
 
 /**
- * 下一个该发的预算提醒档位，没有则返回 null。
+ * 时间预算撞线的处置判定。
  *
- * 规则（逐档触发、跳窗补发、最紧急一档）：
- * - 仅当阈值 < 预算时该档生效（10 分钟预算不发 10 分钟档；1 分钟预算两档都不发）。
- * - 仅当阈值 > 宽限窗时该档生效（与宽限窗重合的档由收尾提醒覆盖）。
- * - 剩余额小于等于阈值即算跨过该档；一次跳过两档时只发最紧急（阈值最小）的一档。
- * - 已发过的档不再发；剩余额已进宽限窗时不发（收尾提醒接管该边界）。
- * - 调用方保证每步边界只调一次；返回非空时调用方负责记下该档已发。
+ * 提醒本身不走这里：每一条工具结果由 GenerationAgentRun.attachTurnBudgetHint
+ * 附当前剩余时间，进宽限窗后附收尾指令并转入无工具总结步。提示统一带
+ * [BUDGET_HINT_PREFIX]/[BUDGET_HINT_SUFFIX] 模板，新一轮开始前由
+ * [stripBudgetHints] 剥离，不残留进后续请求。这里只定「步边界发现已超
+ * 预算」时该怎么办。
  */
-internal fun nextBudgetReminderTier(
-    remainingMs: Long,
-    turnBudgetMs: Long,
-    wrapUpGraceMs: Long,
-    sent: Set<BudgetReminderTier>,
-): BudgetReminderTier? {
-    if (remainingMs <= wrapUpGraceMs) return null
-    return BudgetReminderTier.values()
-        .filter { it.thresholdMs < turnBudgetMs }
-        .filter { it.thresholdMs > wrapUpGraceMs }
-        .filter { it !in sent }
-        .filter { remainingMs <= it.thresholdMs }
-        .minByOrNull { it.thresholdMs }
+
+/** 附在工具结果里的预算提示固定前缀（机器标记，不本地化）：用于识别并剥离，旧轮提示不残留到下一轮。 */
+internal const val BUDGET_HINT_PREFIX = "[BUDGET] "
+
+/** 预算提示固定后缀：与前缀一起构成完整模板，剥离时整段匹配，避免误删以相同前缀开头的真实工具输出。 */
+internal const val BUDGET_HINT_SUFFIX = " [/BUDGET]"
+
+/** 把预算提示正文包装成可识别、可剥离的完整模板。 */
+internal fun budgetHintText(body: String): String = BUDGET_HINT_PREFIX + body + BUDGET_HINT_SUFFIX
+
+/**
+ * 是否为预算提示模板。只认完整模板（前缀+正文+后缀）；旧版本只有前缀的
+ * 单行短提示也认（存量历史剥离），多行或超长文本一律当真实输出保留。
+ */
+internal fun isBudgetHintText(text: String): Boolean =
+    (text.startsWith(BUDGET_HINT_PREFIX) && text.endsWith(BUDGET_HINT_SUFFIX) &&
+        text.length > BUDGET_HINT_PREFIX.length + BUDGET_HINT_SUFFIX.length) ||
+        (text.startsWith(BUDGET_HINT_PREFIX) && '\n' !in text && text.length <= 320)
+
+/**
+ * 只在本轮有效的合成提醒：带可剥离模板标记，新一轮开始前由
+ * [stripBudgetHints] 整条去掉，不把上一轮的收尾/续写指令带进后续请求。
+ */
+internal fun oneTurnNotice(body: String): UIMessage =
+    UIMessage.user(budgetHintText(body)).copy(isSynthetic = true)
+
+/**
+ * 收尾窗口内被拦工具的持久结果：工具根本没有执行，必须留一条不随预算
+ * 提示一起剥掉的确定性结果。否则下一轮剥掉唯一提示后 output 变空，
+ * 工具会被当成执行中途中断（状态未知），而不是明确的未执行。
+ */
+internal fun wrapUpNotExecutedParts(): List<UIMessagePart> =
+    ToolErrors.partsFor(
+        error = ToolErrors.TURN_BUDGET_EXHAUSTED,
+        message = "Tool was not executed: the turn entered its wrap-up window before this call could start.",
+        hint = "No side effect happened. Retry the call in a later turn if it is still needed.",
+    )
+
+/** 被拦工具的完整 output：持久的未执行结果在前，本轮收尾提示在末尾（下一轮只剥末尾提示）。 */
+internal fun wrapUpInterceptToolOutput(noticeBody: String): List<UIMessagePart> =
+    wrapUpNotExecutedParts() + UIMessagePart.Text(budgetHintText(noticeBody))
+
+/**
+ * 去掉上一轮的预算提示：工具结果只剥末尾连续的提示 part（提示恒附在
+ * 末尾），合成提醒消息整条去掉；其余内容原样保留。无提示时原样返回。
+ *
+ * 工具 output 剥完变空说明它只有提示、从未执行（存量数据）：补一条
+ * 未执行结果并清掉执行开始标记，避免被误判为执行中途中断。
+ */
+internal fun stripBudgetHints(messages: List<UIMessage>): List<UIMessage> =
+    messages.mapNotNull { message ->
+        val onlyText = message.parts.singleOrNull() as? UIMessagePart.Text
+        if (message.isSynthetic && onlyText != null && isBudgetHintText(onlyText.text)) {
+            return@mapNotNull null
+        }
+        if (message.parts.none { it is UIMessagePart.Tool }) return@mapNotNull message
+        var changed = false
+        val parts =
+            message.parts.map { part ->
+                if (part is UIMessagePart.Tool) {
+                    var output = part.output
+                    while (true) {
+                        val last = output.lastOrNull() as? UIMessagePart.Text ?: break
+                        if (!isBudgetHintText(last.text)) break
+                        output = output.dropLast(1)
+                    }
+                    if (output.size == part.output.size) {
+                        part
+                    } else {
+                        changed = true
+                        if (output.isEmpty()) {
+                            part.copy(output = wrapUpNotExecutedParts(), executionStartedAt = null)
+                        } else {
+                            part.copy(output = output)
+                        }
+                    }
+                } else {
+                    part
+                }
+            }
+        if (changed) message.copy(parts = parts) else message
+    }
+
+/**
+ * Conversation 级清理（新轮开始前用）：去掉预算提示，并丢掉剥完变空的
+ * node——合成提醒独占一个 node 时，留空 node 会让取当前消息崩溃。
+ * 存量空 node 同样丢掉；selectIndex 按选中消息的 id 重新定位，选中分支
+ * 被剥掉或下标本身越界时钳制到剩余分支范围内。
+ */
+internal fun Conversation.withoutBudgetHints(): Conversation =
+    copy(
+        messageNodes = messageNodes.mapNotNull { node ->
+            val cleaned = stripBudgetHints(node.messages)
+            if (cleaned.isEmpty()) {
+                null
+            } else {
+                val selectedId = node.messages.getOrNull(node.selectIndex)?.id
+                val selectedIndex = cleaned.indexOfFirst { it.id == selectedId }
+                node.copy(
+                    messages = cleaned,
+                    selectIndex = if (selectedIndex >= 0) {
+                        selectedIndex
+                    } else {
+                        node.selectIndex.coerceIn(0, cleaned.lastIndex)
+                    },
+                )
+            }
+        },
+    )
+
+/**
+ * 清理预算提示并同步修正按 node 下标给出的消息范围（重新生成用）：
+ * 范围是在清理前按 node 下标算的，清理丢掉范围内的空 node 后，
+ * 起止下标都要减去被丢掉的个数，否则会多带一条本应排除的消息。
+ */
+internal fun Conversation.withoutBudgetHintsAdjustingRange(
+    range: ClosedRange<Int>?,
+): Pair<Conversation, ClosedRange<Int>?> {
+    val cleaned = withoutBudgetHints()
+    if (range == null) return cleaned to null
+    val droppedIndices = messageNodes.indices.filter { index ->
+        stripBudgetHints(messageNodes[index].messages).isEmpty()
+    }
+    val droppedBeforeStart = droppedIndices.count { it < range.start }
+    val droppedThroughEnd = droppedIndices.count { it <= range.endInclusive }
+    return cleaned to (range.start - droppedBeforeStart)..(range.endInclusive - droppedThroughEnd)
 }
 
 /** 预算撞线（step 边界发现 elapsed 已超预算）时的处置。 */

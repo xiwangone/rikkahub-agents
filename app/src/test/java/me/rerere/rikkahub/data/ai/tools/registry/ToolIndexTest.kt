@@ -138,10 +138,8 @@ class ToolIndexTest {
          * 注册了但有意不进索引的工具名。新增条目必须人工复核后在此登记：
          * - get_current_time：AppDiagnosticsTools 的模型探针里内联构造的临时工具，
          *   不在助手工具面；
-         * - web_extract：工厂存在但全仓无调用的死代码（2026-10-06 已除名），
-         *   不补索引、也不在本批删工厂（删是另立项清理）。
          */
-        private val REGISTERED_BUT_NOT_INDEXED = setOf("get_current_time", "web_extract")
+        private val REGISTERED_BUT_NOT_INDEXED = setOf("get_current_time")
 
         private val TOOL_NAME_PATTERN = Regex("\\bTool\\(\\s*name\\s*=\\s*\"([^\"]+)\"")
 

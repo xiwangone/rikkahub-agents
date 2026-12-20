@@ -618,6 +618,26 @@ private suspend fun TelegramBotService.handleToolApprovalCallback(
         val (approved, approvalScope, label) = decision
         val toolName = tool.toolName
 
+        // Persistent grants (chat/always) from an external channel take effect
+        // only after in-app confirmation, same as the Web API. Once/deny apply now.
+        if (approved && approvalScope != ChatService.ApprovalScope.Once) {
+            ExternalToolApprovals.queue.submit(
+                conversationId = convId,
+                toolCallId = toolCallId,
+                toolName = toolName,
+                scope = approvalScope,
+                reason = "",
+                answer = null,
+                source = ExternalToolApprovals.SOURCE_TELEGRAM,
+            )
+            client.answerCallbackQuery(cq.callbackQueryId, "Awaiting confirmation in the app")
+            AppLog.i(
+                TelegramBotService.TAG,
+                "cb:${cq.callbackQueryId} persistent approval for $toolName queued for in-app confirmation",
+            )
+            return@withLock
+        }
+
         val ackStart = System.currentTimeMillis()
         client.answerCallbackQuery(cq.callbackQueryId, label)
         AppLog.i(

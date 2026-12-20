@@ -31,6 +31,19 @@ fun JsonObject.optString(key: String): String? =
 fun JsonObject.optInt(key: String): Int? =
     (this[key] as? JsonPrimitive)?.intOrNull
 
+/**
+ * Error text when [key] is present but is not a readable integer, or null when
+ * the key is absent / JSON null / a valid integer (string integers included).
+ * Lets callers distinguish "not given" (use the default) from "given but
+ * invalid" (report it) instead of silently treating both as absent.
+ */
+fun JsonObject.intParamError(key: String): String? {
+    val node = this[key] ?: return null
+    if (node is kotlinx.serialization.json.JsonNull) return null
+    if (optInt(key) != null) return null
+    return "parameter '$key' must be an integer"
+}
+
 fun JsonObject.optLong(key: String): Long? =
     (this[key] as? JsonPrimitive)?.longOrNull
 

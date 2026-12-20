@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.webkit.MimeTypeMap
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -9,9 +12,123 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import java.io.File
+import java.io.FileOutputStream
 import me.rerere.common.http.optString
+import me.rerere.common.http.intParamError
+import me.rerere.common.http.optInt
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
+
+/** Max integer zoom for `show_image`'s optional scale (output PNG is w*scale x h*scale). */
+internal const val MAX_SHOW_IMAGE_SCALE = 8
+
+/** Long-edge cap for the rendered crop/zoom output, aligned with the in-app image cap. */
+internal const val MAX_SHOW_IMAGE_LONG_EDGE = 2048
+
+/** Total-pixel cap for the rendered output (2048 x 2048), so a tall image cannot slip past the long-edge cap alone. */
+internal const val MAX_SHOW_IMAGE_PIXELS = 2048L * 2048L
+
+/**
+ * Crop/zoom requested through `show_image`'s optional parameters (pure data so the
+ * validation and the envelope label are unit-testable without Android bitmaps).
+ */
+internal data class ShowImageTransform(
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    val scale: Int,
+) {
+    val label: String get() = "crop=$x,$y,$w,$h;scale=$scale"
+}
+
+/** Result of validating `show_image`'s crop_* / scale parameters. */
+internal sealed class ShowImageTransformResult {
+    /** No crop and scale 1: display the original file as-is. */
+    data object None : ShowImageTransformResult()
+
+    data class Ok(val transform: ShowImageTransform) : ShowImageTransformResult()
+
+    data class Error(val code: String, val message: String) : ShowImageTransformResult()
+}
+
+/**
+ * Validates the optional crop_* / scale args against the decoded image size.
+ *
+ * - All four crop_* must be given together (partial crop is an error).
+ * - Crop rectangle must be inside the image (0-based px); otherwise the error message
+ *   carries the actual width/height so the caller can correct the coordinates.
+ * - scale is an integer 1..[MAX_SHOW_IMAGE_SCALE]; without a crop it zooms the whole image.
+ */
+internal fun parseShowImageTransform(
+    cropX: Int?,
+    cropY: Int?,
+    cropW: Int?,
+    cropH: Int?,
+    scale: Int?,
+    imageWidth: Int,
+    imageHeight: Int,
+): ShowImageTransformResult {
+    val given = listOf(cropX, cropY, cropW, cropH).count { it != null }
+    if (given != 0 && given != 4) {
+        return ShowImageTransformResult.Error(
+            "crop_incomplete",
+            "crop_x, crop_y, crop_w and crop_h must all be given together (got $given of 4)",
+        )
+    }
+    val s = scale ?: 1
+    if (s !in 1..MAX_SHOW_IMAGE_SCALE) {
+        return ShowImageTransformResult.Error(
+            "invalid_scale",
+            "scale must be an integer between 1 and $MAX_SHOW_IMAGE_SCALE (got $s)",
+        )
+    }
+    if (imageWidth <= 0 || imageHeight <= 0) {
+        return ShowImageTransformResult.Error("decode_failed", "could not read the image dimensions")
+    }
+    if (given == 0) {
+        if (s == 1) return ShowImageTransformResult.None
+        outputSizeError(imageWidth, imageHeight, s)?.let { return it }
+        return ShowImageTransformResult.Ok(ShowImageTransform(0, 0, imageWidth, imageHeight, s))
+    }
+    val x = cropX ?: 0
+    val y = cropY ?: 0
+    val w = cropW ?: 0
+    val h = cropH ?: 0
+    cropRectError(x, y, w, h, imageWidth, imageHeight)?.let { return it }
+    outputSizeError(w, h, s)?.let { return it }
+    return ShowImageTransformResult.Ok(ShowImageTransform(x, y, w, h, s))
+}
+
+/** Structured error when the crop rectangle is not fully inside the image; null when it fits. */
+private fun cropRectError(
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    imageWidth: Int,
+    imageHeight: Int,
+): ShowImageTransformResult.Error? {
+    val originValid = x >= 0 && y >= 0 && w > 0 && h > 0
+    val fitsInside = x <= imageWidth - w && y <= imageHeight - h
+    if (originValid && fitsInside) return null
+    return ShowImageTransformResult.Error(
+        "crop_out_of_bounds",
+        "crop x=$x y=$y w=$w h=$h is outside the ${imageWidth}x${imageHeight} image",
+    )
+}
+
+/** Structured error when the scaled output would exceed the long-edge / total-pixel caps; null when it fits. */
+private fun outputSizeError(w: Int, h: Int, scale: Int): ShowImageTransformResult.Error? {
+    val outW = w.toLong() * scale
+    val outH = h.toLong() * scale
+    if (maxOf(outW, outH) <= MAX_SHOW_IMAGE_LONG_EDGE && outW * outH <= MAX_SHOW_IMAGE_PIXELS) return null
+    return ShowImageTransformResult.Error(
+        "output_too_large",
+        "scaled output ${outW}x$outH exceeds the ${MAX_SHOW_IMAGE_LONG_EDGE}px long-edge / " +
+            "$MAX_SHOW_IMAGE_PIXELS pixel cap; crop a smaller region or use a smaller scale",
+    )
+}
 
 /**
  * `show_image` — display an image file inline in the chat (in-app or Telegram).
@@ -24,28 +141,25 @@ import me.rerere.rikkahub.data.ai.tools.ToolErrors
  * Telegram bot: the existing reply pump in handleIncoming surfaces image parts to
  *               Telegram as photos automatically.
  *
+ * Optional crop_x/crop_y/crop_w/crop_h + scale crops and zooms a region into a PNG under
+ * cacheDir/image-crops and returns that instead — lets the model zoom into a screenshot.
+ *
  * Path arg accepts:
  *  - `~/foo.png` (workspace tilde-expanded by [AgentWorkspace])
  *  - `/sdcard/Pictures/...` (any user-visible path)
  *  - any path PathSafetyGuard allows
  *
  * No approval required — same risk profile as `take_screenshot`, which is also
- * auto-approved (the LLM can already see arbitrary screen content; reading a file
- * the file tools can already read isn't a privilege escalation).
- *
- * [modelCanSeeImages] gates what the LLM is told in the result envelope. The
- * `UIMessagePart.Image` is always returned (it's the *user's* display — the in-app bubble
- * or the Telegram photo). But when the active model has no image input modality, the text
- * envelope says so plainly: a text-only model handed `width`/`height`/`success:true` with
- * no caveat treats it as "I looked at it" and confabulates a description. Telling it
- * `visible_to_you: false` + an OCR pointer kills that at the source.
+ * see the `UIMessagePart.Image` directly. Text-only models additionally get
+ * `visible_to_you: false` and a `note` pointing them at OCR, so they don't confabulate a
+ * description from `width`/`height` alone.
  */
 fun showImageTool(
-    @Suppress("UNUSED_PARAMETER") context: Context,
+    context: Context,
     modelCanSeeImages: Boolean = true,
 ): Tool = Tool(
     name = "show_image",
-    description = "Display an image file inline in the chat (Telegram: sends as a real photo). Use when the user wants to see an image at a known path, or after take_photo/take_screenshot to surface the result. Path accepts ~ or absolute. Supported: PNG, JPEG, WebP, GIF, BMP.",
+    description = "Display an image file inline in the chat (Telegram: sends as a real photo). Use when the user wants to see an image at a known path, or after take_photo/take_screenshot to surface the result. Path accepts ~ or absolute. Supported: PNG, JPEG, WebP, GIF, BMP. Optional crop_x/crop_y/crop_w/crop_h (pixels) and scale (1-8) crop and zoom a region into a PNG saved in the app cache — use to inspect a small part of a screenshot.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -53,12 +167,33 @@ fun showImageTool(
                     put("type", "string")
                     put("description", "Absolute path or ~/... to an image file")
                 })
+                put("crop_x", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "Left edge (px) of the crop region; give all four crop_* together")
+                })
+                put("crop_y", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "Top edge (px) of the crop region")
+                })
+                put("crop_w", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "Crop width (px)")
+                })
+                put("crop_h", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "Crop height (px)")
+                })
+                put("scale", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "Integer zoom 1-$MAX_SHOW_IMAGE_SCALE applied after crop (default 1, nearest-neighbor-safe bilinear)")
+                })
             },
             required = listOf("path"),
         )
     },
     execute = { input ->
-        val rawPath = input.jsonObjectOrNull?.optString("path")
+        val params = input.jsonObjectOrNull
+        val rawPath = params?.optString("path")
         if (rawPath.isNullOrBlank()) {
             return@Tool listOf(UIMessagePart.Text(
                 ToolErrors.envelopeFor(error = "missing_path", message = "path is required").toString()
@@ -80,22 +215,119 @@ fun showImageTool(
                 "File extension '$ext' is not a recognised image type — supported: png, jpg, jpeg, webp, gif, bmp",
             )))
         }
+        for (key in listOf("crop_x", "crop_y", "crop_w", "crop_h", "scale")) {
+            params?.intParamError(key)?.let { err ->
+                return@Tool listOf(UIMessagePart.Text(
+                    ToolErrors.envelopeFor(error = "invalid_argument", message = err).toString(),
+                ))
+            }
+        }
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, opts)
-        val envelope = buildShowImageEnvelope(
-            path = file.absolutePath,
-            mime = mime,
-            sizeBytes = file.length(),
-            width = opts.outWidth,
-            height = opts.outHeight,
-            modelCanSeeImages = modelCanSeeImages,
-        )
-        listOf(
-            UIMessagePart.Image(url = "file://${file.absolutePath}"),
-            UIMessagePart.Text(envelope),
-        )
+        val transform =
+            when (
+                val r = parseShowImageTransform(
+                    cropX = params?.optInt("crop_x"),
+                    cropY = params?.optInt("crop_y"),
+                    cropW = params?.optInt("crop_w"),
+                    cropH = params?.optInt("crop_h"),
+                    scale = params?.optInt("scale"),
+                    imageWidth = opts.outWidth,
+                    imageHeight = opts.outHeight,
+                )
+            ) {
+                ShowImageTransformResult.None -> null
+                is ShowImageTransformResult.Error ->
+                    return@Tool listOf(UIMessagePart.Text(
+                        ToolErrors.envelopeFor(error = r.code, message = r.message).toString(),
+                    ))
+                is ShowImageTransformResult.Ok -> r.transform
+            }
+        if (transform == null) {
+            val envelope = buildShowImageEnvelope(
+                path = file.absolutePath,
+                mime = mime,
+                sizeBytes = file.length(),
+                width = opts.outWidth,
+                height = opts.outHeight,
+                modelCanSeeImages = modelCanSeeImages,
+            )
+            return@Tool listOf(
+                UIMessagePart.Image(url = "file://${file.absolutePath}"),
+                UIMessagePart.Text(envelope),
+            )
+        }
+        renderCroppedImage(context, file, transform, modelCanSeeImages)
     },
 )
+
+/** Crops/scales [file] per [transform], writes a PNG under cacheDir/image-crops and returns the tool parts. */
+private fun renderCroppedImage(
+    context: Context,
+    file: File,
+    transform: ShowImageTransform,
+    modelCanSeeImages: Boolean,
+): List<UIMessagePart> {
+    // Decode only the crop region when possible so a huge source image is never
+    // fully materialised just to cut out a small corner; fall back to a full decode.
+    val region = runCatching {
+        file.inputStream().use { input ->
+            BitmapRegionDecoder.newInstance(input)?.decodeRegion(
+                Rect(transform.x, transform.y, transform.x + transform.w, transform.y + transform.h),
+                BitmapFactory.Options(),
+            )
+        }
+    }.getOrNull()
+    val base = if (region == null) {
+        BitmapFactory.decodeFile(file.absolutePath)
+            ?: return listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(error = "decode_failed", message = "could not decode the image").toString(),
+            ))
+    } else {
+        null
+    }
+    val cropped = region ?: base?.let { Bitmap.createBitmap(it, transform.x, transform.y, transform.w, transform.h) }
+        ?: return listOf(UIMessagePart.Text(
+            ToolErrors.envelopeFor(error = "decode_failed", message = "could not decode the image").toString(),
+        ))
+    val scaled =
+        if (transform.scale == 1) {
+            cropped
+        } else {
+            Bitmap.createScaledBitmap(cropped, transform.w * transform.scale, transform.h * transform.scale, true)
+        }
+    val dir = File(context.cacheDir, "image-crops").apply { mkdirs() }
+    val out = File(dir, "crop_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.png")
+    val written = runCatching {
+        FileOutputStream(out).use { fos -> scaled.compress(Bitmap.CompressFormat.PNG, 100, fos) }
+    }.getOrDefault(false)
+    if (!written || out.length() == 0L) {
+        out.delete()
+        if (scaled !== cropped) cropped.recycle()
+        if (base != null && cropped !== base) base.recycle()
+        scaled.recycle()
+        return listOf(UIMessagePart.Text(
+            ToolErrors.envelopeFor(error = "write_failed", message = "could not write the cropped image").toString(),
+        ))
+    }
+    val envelope = buildShowImageEnvelope(
+        path = out.absolutePath,
+        mime = "image/png",
+        sizeBytes = out.length(),
+        width = scaled.width,
+        height = scaled.height,
+        modelCanSeeImages = modelCanSeeImages,
+        sourcePath = file.absolutePath,
+        transform = transform.label,
+    )
+    if (scaled !== cropped) cropped.recycle()
+    if (base != null && cropped !== base) base.recycle()
+    scaled.recycle()
+    return listOf(
+        UIMessagePart.Image(url = "file://${out.absolutePath}"),
+        UIMessagePart.Text(envelope),
+    )
+}
 
 /**
  * Builds the `show_image` result envelope (the text part the LLM reads). Extracted as a
@@ -104,7 +336,8 @@ fun showImageTool(
  * Vision models get the envelope unchanged — `success` + the file metadata — because they
  * see the `UIMessagePart.Image` directly. Text-only models additionally get
  * `visible_to_you: false` and a `note` pointing them at OCR, so they don't confabulate a
- * description from `width`/`height` alone.
+ * description from `width`/`height` alone. When the image was cropped/zoomed,
+ * sourcePath/transform are included so the caller can tell the output is a derived crop.
  */
 internal fun buildShowImageEnvelope(
     path: String,
@@ -113,6 +346,8 @@ internal fun buildShowImageEnvelope(
     width: Int,
     height: Int,
     modelCanSeeImages: Boolean,
+    sourcePath: String? = null,
+    transform: String? = null,
 ): String = buildJsonObject {
     put("success", true)
     put("path", path)
@@ -120,6 +355,8 @@ internal fun buildShowImageEnvelope(
     put("size_bytes", sizeBytes)
     put("width", width)
     put("height", height)
+    if (sourcePath != null) put("source_path", sourcePath)
+    if (transform != null) put("transform", transform)
     if (!modelCanSeeImages) {
         put("visible_to_you", false)
         put(

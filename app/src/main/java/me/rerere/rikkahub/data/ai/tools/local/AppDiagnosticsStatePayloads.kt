@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import me.rerere.common.http.intParamError
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
@@ -304,6 +305,68 @@ private suspend fun recentConversationsJson(
     }.toString()
 }
 
+
+/** Collects conversation message entries with per-entry character costs, without truncation. */
+private fun collectConversationEntries(
+    conversation: me.rerere.rikkahub.data.model.Conversation,
+    compact: Boolean,
+): Pair<List<JsonObject>, List<Int>> {
+    val entries = mutableListOf<JsonObject>()
+    val entryCosts = mutableListOf<Int>()
+    val indexed = conversation.messageNodes.withIndex()
+        .flatMap { (index, node) -> node.messages.map { index to it } }
+    for ((index, m) in indexed) {
+        val text = m.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+        val tools = m.parts.filterIsInstance<UIMessagePart.Tool>()
+        if (compact) {
+            if (text.isBlank() && tools.isEmpty()) continue
+            val entry = compactConversationEntry(index, m, text, tools)
+            entries.add(entry)
+            entryCosts.add(entry.toString().length)
+            continue
+        }
+        if (text.isBlank()) continue
+        val clipped = if (text.length > 2000) text.take(2000) + "…(truncated)" else text
+        entries.add(buildJsonObject {
+            put("index", index)
+            put("role", m.role.name.lowercase())
+            put("finishReason", m.finishReason)
+            put("text", clipped)
+        })
+        entryCosts.add(clipped.length)
+    }
+    return entries to entryCosts
+}
+
+/** Compact structural entry for one message (no body text). */
+private fun compactConversationEntry(
+    index: Int,
+    m: UIMessage,
+    text: String,
+    tools: List<UIMessagePart.Tool>,
+): JsonObject = buildJsonObject {
+    put("index", index)
+    put("role", m.role.name.lowercase())
+    put("finishReason", m.finishReason)
+    put("parts", m.parts.size)
+    put("chars", text.length)
+    if (tools.isNotEmpty()) {
+        put(
+            "tools",
+            JsonArray(
+                tools.map { t ->
+                    buildJsonObject {
+                        put("name", t.toolName)
+                        put("state", t.approvalState::class.simpleName.orEmpty())
+                        put("executed", t.isExecuted)
+                        put("outputParts", t.output.size)
+                    }
+                },
+            ),
+        )
+    }
+}
+
 internal suspend fun conversationsPayload(
     conversationRepo: ConversationRepository,
     settingsStore: SettingsStore,
@@ -323,53 +386,15 @@ internal suspend fun conversationsPayload(
     // 用于「某条消息在不在、那个工具是什么状态」这类核对——否则只能拉整段正文（上万 token）。
     val compact =
         params.optString("compact")?.equals("true", ignoreCase = true) == true
-    var totalChars = 0
-    val messagesJson = buildJsonArray {
-        loop@ for ((index, node) in conversation.messageNodes.withIndex()) {
-            for (m in node.messages) {
-                val text = m.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-                val tools = m.parts.filterIsInstance<UIMessagePart.Tool>()
-                if (compact) {
-                    if (text.isBlank() && tools.isEmpty()) continue
-                    add(
-                        buildJsonObject {
-                            put("index", index)
-                            put("role", m.role.name.lowercase())
-                            put("finishReason", m.finishReason)
-                            put("parts", m.parts.size)
-                            put("chars", text.length)
-                            if (tools.isNotEmpty()) {
-                                put(
-                                    "tools",
-                                    JsonArray(
-                                        tools.map { t ->
-                                            buildJsonObject {
-                                                put("name", t.toolName)
-                                                put("state", t.approvalState::class.simpleName.orEmpty())
-                                                put("executed", t.isExecuted)
-                                                put("outputParts", t.output.size)
-                                            }
-                                        },
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                    continue
-                }
-                if (text.isBlank()) continue
-                if (totalChars > 40_000) break@loop
-                val clipped = if (text.length > 2000) text.take(2000) + "…(truncated)" else text
-                totalChars += clipped.length
-                add(buildJsonObject {
-                    put("index", index)
-                    put("role", m.role.name.lowercase())
-                    put("finishReason", m.finishReason)
-                    put("text", clipped)
-                })
-            }
-        }
+    params.intParamError("limit")?.let { err ->
+        return ToolErrors.envelopeFor(error = "invalid_argument", message = err).toString()
     }
+    // 先收集全部条目（不做字符截断），再按 limit 选最近 N 条、最后才算字符上限，
+    // 否则长会话拿到的是早期消息的尾巴而不是最近 N 条。
+    val (entries, entryCosts) = collectConversationEntries(conversation, compact)
+    // limit：只保留最后 N 条（对 messages 数组生效）——长会话不必整段灌进上下文。
+    val selection = selectConversationMessages(entries, entryCosts, params.optInt("limit"))
+    val messagesJson = JsonArray(selection.messages)
     // 四档口径（立项 §一·补 ③）：消息 / 回合(user) / 生成(assistant) / 工具调用；
     // 另给「出现过的模型 uuid」（回答“当时跑的是哪个模型”）+ 末轮耗时（消息自带时间戳，无需采集）。
     val allMessages = conversation.messageNodes.flatMap { it.messages }
@@ -392,8 +417,67 @@ internal suspend fun conversationsPayload(
         )
         put("lastTurnMs", turnDurationMs(lastAssistant))
         put("messages", messagesJson)
-        put("truncated", totalChars > 40_000)
+        put("returned", selection.returned)
+        put("omitted", selection.omitted)
+        put("truncated", selection.truncated)
     }.toString()
+}
+
+/** 截取 payload 的最后 limit 条（limit 缺失或 ≤0 时原样返回）。 */
+internal fun applyConversationLimit(payload: JsonArray, limit: Int?): JsonArray {
+    if (limit == null || limit <= 0 || payload.size <= limit) return payload
+    return JsonArray(payload.takeLast(limit))
+}
+
+/** Conversation payload selection result with self-reported truncation counts. */
+internal data class ConversationSelection(
+    val messages: List<JsonObject>,
+    val returned: Int,
+    val omitted: Int,
+    val truncated: Boolean,
+)
+
+/** Hard cap for an explicit conversation limit, so one call cannot flood the context. */
+internal const val MAX_CONVERSATION_LIMIT = 500
+
+/** Character budget for the returned conversation messages. */
+internal const val CONVERSATION_CHAR_CAP = 40_000
+
+/**
+ * Selects the most recent [limit] entries first, then fits them into [charCap]
+ * keeping the newest entries. [limit] missing or <= 0 means all entries (still
+ * char-capped); an explicit limit is clamped to [MAX_CONVERSATION_LIMIT].
+ * Omitted/truncated are reported so truncation is never silent.
+ */
+internal fun selectConversationMessages(
+    entries: List<JsonObject>,
+    costs: List<Int>,
+    limit: Int?,
+    charCap: Int = CONVERSATION_CHAR_CAP,
+): ConversationSelection {
+    val effectiveLimit = when {
+        limit == null || limit <= 0 -> entries.size
+        else -> minOf(limit, MAX_CONVERSATION_LIMIT)
+    }
+    val byLimit = entries.takeLast(effectiveLimit)
+    val byLimitCosts = costs.takeLast(effectiveLimit)
+    var used = 0
+    var keepFrom = byLimit.size
+    for (i in byLimit.indices.reversed()) {
+        val cost = byLimitCosts.getOrElse(i) { 0 }
+        if (used + cost > charCap && keepFrom < byLimit.size) break
+        used += cost
+        keepFrom = i
+        if (used >= charCap) break
+    }
+    val kept = byLimit.drop(keepFrom)
+    val omitted = entries.size - kept.size
+    return ConversationSelection(
+        messages = kept,
+        returned = kept.size,
+        omitted = omitted,
+        truncated = omitted > 0,
+    )
 }
 
 /**
