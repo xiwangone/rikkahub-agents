@@ -12,7 +12,22 @@ import me.rerere.rikkahub.utils.toLocalTime
 import java.io.Reader
 import java.io.StringReader
 import java.io.StringWriter
+import java.util.Locale
 import kotlin.time.toJavaInstant
+
+/**
+ * Builds the engine used for assistant message templates.
+ *
+ * Method access validation stays on the library default: template context
+ * values are plain strings, so no application type needs to be registered.
+ * Register a type here before putting a non-string value into the context.
+ */
+internal fun buildTemplateEngine(loader: Loader<String>): PebbleEngine =
+    PebbleEngine.Builder()
+        .loader(loader)
+        .defaultLocale(Locale.getDefault())
+        .autoEscaping(false)
+        .build()
 
 class TemplateTransformer(
     private val engine: PebbleEngine,

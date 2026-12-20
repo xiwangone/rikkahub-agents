@@ -1,5 +1,6 @@
 package me.rerere.locallm.litert
 
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -233,6 +234,24 @@ class LiteRtRuntimeTest {
     @Test
     fun `argumentsToJson emits an empty object for a tool called with no arguments`() {
         assertEquals("{}", LiteRtRuntime.argumentsToJson(emptyMap()))
+    }
+
+    // ---- speculativeDecodingMode ---------------------------------------------------
+
+    @Test
+    fun `speculativeDecodingMode maps enabled to ON`() {
+        assertEquals(
+            SpeculativeDecodingMode.ON,
+            LiteRtRuntime.speculativeDecodingMode(enabled = true),
+        )
+    }
+
+    @Test
+    fun `speculativeDecodingMode maps disabled to explicit OFF`() {
+        assertEquals(
+            SpeculativeDecodingMode.OFF,
+            LiteRtRuntime.speculativeDecodingMode(enabled = false),
+        )
     }
 
     @Test

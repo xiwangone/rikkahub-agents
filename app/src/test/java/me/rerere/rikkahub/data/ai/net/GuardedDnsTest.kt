@@ -295,4 +295,56 @@ class GuardedDnsTest {
         assertNull(parseIpv4Part("0x+1"))
         assertNull(parseNumericIpv4Literal("0x-1"))
     }
+
+    @Test
+    fun `benchmarking and ipv4-mapped addresses are blocked at connect-time resolution`() {
+        // A mapped public address normalizes to its embedded IPv4 form and is
+        // judged as that address; a mapped private address stays blocked.
+        listOf("198.18.0.5", "198.19.255.1", "::ffff:127.0.0.1", "::ffff:192.168.1.10").forEach { ip ->
+            val dns = GuardedDns(fixedDns(ip), allowPrivate = false)
+            try {
+                dns.lookup("rebind.example")
+                fail("expected UnknownHostException for $ip")
+            } catch (e: UnknownHostException) {
+                assertTrue(e.message.orEmpty().contains("blocked_private_address"))
+            }
+        }
+    }
+
+    @Test
+    fun `mixed public and private answer set is rejected whole`() {
+        val dns = GuardedDns(fixedDns("93.184.216.34", "192.168.1.10"), allowPrivate = false)
+        try {
+            dns.lookup("rebind.example")
+            fail("expected UnknownHostException")
+        } catch (e: UnknownHostException) {
+            assertTrue(e.message.orEmpty().contains("blocked_private_address"))
+        }
+    }
+
+    @Test
+    fun `explicit private host covers literals and LAN names only`() {
+        assertTrue(isExplicitPrivateHost("192.168.1.10"))
+        assertTrue(isExplicitPrivateHost("127.0.0.1"))
+        assertTrue(isExplicitPrivateHost("nas.local"))
+        assertTrue(isExplicitPrivateHost("localhost"))
+        assertFalse(isExplicitPrivateHost("api.example.com"))
+        assertFalse(isExplicitPrivateHost("93.184.216.34"))
+    }
+
+    @Test
+    fun `media guard gives no private exception to a same-origin public hostname`() {
+        val base = "https://api.example.com/v1".toHttpUrl()
+        val target = "https://api.example.com/result.png".toHttpUrl()
+        val client = OkHttpClient.Builder()
+            .dns(fixedDns("192.168.1.10"))
+            .build()
+            .withMediaResultEgressGuard(base, target)
+        try {
+            client.dns.lookup("api.example.com")
+            fail("expected UnknownHostException")
+        } catch (e: UnknownHostException) {
+            assertTrue(e.message.orEmpty().contains("blocked_private_address"))
+        }
+    }
 }

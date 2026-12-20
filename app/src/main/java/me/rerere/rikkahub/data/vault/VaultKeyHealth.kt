@@ -142,6 +142,7 @@ object VaultKeyHealth {
         val container = when (SshKeyGenerator.privateKeyFormat(privatePem)) {
             SshKeyGenerator.PrivateKeyFormat.OPENSSH -> privatePem
             SshKeyGenerator.PrivateKeyFormat.PKCS8 -> SshKeyGenerator.toOpenSshPrivateKey(privatePem)
+            SshKeyGenerator.PrivateKeyFormat.ENCRYPTED_PKCS8,
             SshKeyGenerator.PrivateKeyFormat.UNKNOWN -> null
         }
         container?.let { SshKeyGenerator.opensshPublicBlob(it) }?.let { blob ->

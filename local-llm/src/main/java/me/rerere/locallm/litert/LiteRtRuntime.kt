@@ -20,6 +20,8 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ToolProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -141,7 +143,7 @@ class LiteRtRuntime(private val context: Context) {
 
     /**
      * Per-stream timing + token counts. `prefillTps` = input tokens / time from
-     * `sendMessageAsync` to first `onMessage`; `decodeTps` = output tokens / time from
+     * `sendMessageStream` to first `onMessage`; `decodeTps` = output tokens / time from
      * first onMessage to onDone. Token counts are character-based estimates (cumulative
      * String.length divided by ~4 chars/token) because the SDK does not surface a per-call
      * tokenizer counter — accurate within ~10% for English text, less for CJK.
@@ -665,7 +667,7 @@ class LiteRtRuntime(private val context: Context) {
          *  model file. */
         val fileSupportsSpeculativeDecoding: Boolean,
         /** True iff the caller requested speculative decoding AND the file supports it
-         *  AND the SDK's experimental flag was set during engine init. */
+         *  AND the engine was built with speculative decoding enabled. */
         val speculativeDecodingEngaged: Boolean,
     )
 
@@ -675,7 +677,7 @@ class LiteRtRuntime(private val context: Context) {
      * Mirrors Gallery's `LlmChatModelHelper.initialize()`:
      *   - EngineConfig with explicit `maxNumTokens`
      *   - `cacheDir` only when modelPath sits in `/data/local/tmp`
-     *   - the `enableSpeculativeDecoding` flag dance around construct + initialize
+     *   - speculative decoding passed per-engine via `EngineConfig.speculativeDecodingConfig`
      */
     @OptIn(ExperimentalApi::class)
     @Suppress("TooGenericExceptionCaught") // 有意 catch Throwable：原生 Conversation 创建失败可能是 Error，失败后必须关掉已建 Engine 再重抛，否则泄漏几 GB 原生内存。
@@ -714,29 +716,41 @@ class LiteRtRuntime(private val context: Context) {
             cacheDir = if (engineKey.modelPath.startsWith("/data/local/tmp"))
                 context.getExternalFilesDir(null)?.absolutePath
             else null,
+            // Per-engine config replaces the deprecated process-wide experimental flag:
+            // the mode is explicit in both directions so a load never inherits whatever
+            // a previous engine left behind in global state.
+            speculativeDecodingConfig = SpeculativeDecodingConfig(
+                mode = speculativeDecodingMode(engineKey.speculativeDecoding),
+            ),
         )
 
+        if (backend is Backend.NPU || visionBackend is Backend.NPU) {
+            // The handwritten NPU executor paths are gated by metadata inside the
+            // model package; a package without that metadata loads and runs on the
+            // generic path with no SDK warning, only slower. Log it so a throughput
+            // regression on QNN/NPU is attributable instead of silent.
+            AppLogger.w(
+                "LiteRtRuntime",
+                "Loading ${File(engineKey.modelPath).name} on $accel: handwritten NPU " +
+                    "executor paths depend on package metadata; packages without it " +
+                    "run the generic path and may be slower",
+            )
+        }
+
         val engine = withContext(Dispatchers.IO) {
-            // The flag dance: set BEFORE constructing the Engine, reset AFTER initialize().
-            ExperimentalFlags.enableSpeculativeDecoding = engineKey.speculativeDecoding
-            val e = try {
-                Engine(engineConfig).also { built ->
-                    runCatching { built.initialize() }.onFailure { t ->
-                        runCatching { built.close() }
-                            .onFailure { closeError ->
-                                AppLogger.e(
-                                    "LiteRtRuntime",
-                                    "Engine initialize failed and cleanup close also failed",
-                                    closeError,
-                                )
-                            }
-                        throw t
-                    }
+            Engine(engineConfig).also { built ->
+                runCatching { built.initialize() }.onFailure { t ->
+                    runCatching { built.close() }
+                        .onFailure { closeError ->
+                            AppLogger.e(
+                                "LiteRtRuntime",
+                                "Engine initialize failed and cleanup close also failed",
+                                closeError,
+                            )
+                        }
+                    throw t
                 }
-            } finally {
-                ExperimentalFlags.enableSpeculativeDecoding = false
             }
-            e
         }
 
         // Conversation creation can fail after the engine is fully initialised; the
@@ -955,7 +969,7 @@ class LiteRtRuntime(private val context: Context) {
             // How many of the message's tool calls have already been forwarded. The SDK
             // re-delivers the full list on each callback, so forward only the new tail.
             var emittedToolCalls = 0
-            conv.sendMessageAsync(
+            conv.sendMessageStream(
                 Contents.of(contentList),
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
@@ -1032,7 +1046,7 @@ class LiteRtRuntime(private val context: Context) {
                 // In the second case the native generation is STILL RUNNING: it keeps the
                 // GPU busy writing into a channel nobody reads, and because the mutex is
                 // released as soon as this block returns, the next turn can call
-                // sendMessageAsync on a Conversation that has not finished the previous
+                // sendMessageStream on a Conversation that has not finished the previous
                 // one. Cancel it so stopping actually stops.
                 if (!generationFinished.get()) {
                     AppLogger.i(
@@ -1126,5 +1140,11 @@ class LiteRtRuntime(private val context: Context) {
 
         internal fun isVisionExecutorError(joinedMessage: String): Boolean =
             isVisionExecutorErrorImpl(joinedMessage)
+
+        /** Map the caller's on/off request to the engine config mode. ON (not
+         *  ADAPTIVE) preserves the previous flag semantics exactly; OFF is explicit
+         *  rather than null so the load cannot inherit a runtime default change. */
+        internal fun speculativeDecodingMode(enabled: Boolean): SpeculativeDecodingMode =
+            if (enabled) SpeculativeDecodingMode.ON else SpeculativeDecodingMode.OFF
     }
 }

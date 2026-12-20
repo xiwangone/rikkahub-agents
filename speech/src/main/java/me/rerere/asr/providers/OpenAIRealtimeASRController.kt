@@ -167,10 +167,9 @@ class OpenAIRealtimeASRController(
                 pending.value = PendingTranscription()
                 releaseRecorder()
                 _state.update {
-                    it.copy(
-                        status = ASRStatus.Idle,
-                        errorMessage = null
-                    )
+                    // Keep a stop-time error visible; closing the socket after
+                    // a failed final commit must not clear it.
+                    it.copy(status = ASRStatus.Idle)
                 }
             }
         })
@@ -207,15 +206,31 @@ class OpenAIRealtimeASRController(
                 // Backends without server VAD (e.g. llama.cpp) only transcribe what the client commits;
                 // with server VAD this flushes the unfinished turn, or is answered with a commit-empty error.
                 pending.update { it.copy(awaitingCommit = true) }
-                socket.send(JSONObject().put("type", "input_audio_buffer.commit").toString())
-                val settled = withTimeoutOrNull(FINAL_TRANSCRIPT_TIMEOUT_MS) {
-                    pending.first { it.isSettled }
+                val commitSent = socket.send(
+                    JSONObject().put("type", "input_audio_buffer.commit").toString(),
+                )
+                val settled = if (commitSent) {
+                    withTimeoutOrNull(FINAL_TRANSCRIPT_TIMEOUT_MS) {
+                        pending.first { it.isSettled }
+                    }
+                } else {
+                    null
                 }
-                if (settled == null) AppLogger.w(TAG, "Timed out waiting for the final transcript")
+                // A failed commit or an unsettled final transcript means the
+                // tail of the dictation may be missing: surface it instead of
+                // returning to a clean idle state.
+                val stopError = when {
+                    !commitSent -> "Failed to send the final transcription commit; the end of the dictation may be missing"
+                    settled == null -> "Timed out waiting for the final transcript; the end of the dictation may be missing"
+                    else -> null
+                }
+                if (stopError != null) AppLogger.w(TAG, stopError)
                 socket.close(1000, "stop")
                 if (webSocket === socket) {
                     webSocket = null
-                    _state.update { it.copy(status = ASRStatus.Idle) }
+                    _state.update {
+                        it.copy(status = ASRStatus.Idle, errorMessage = stopError ?: it.errorMessage)
+                    }
                 }
             }
         } else {

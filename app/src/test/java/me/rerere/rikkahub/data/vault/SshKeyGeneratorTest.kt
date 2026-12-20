@@ -270,6 +270,45 @@ class SshKeyGeneratorTest {
         assertEquals(null, SshKeyGenerator.toPkcs8PrivateKey(other))
     }
 
+    @Test
+    fun `passphrase export writes an encrypted pkcs8 container that decrypts back`() {
+        val pair = SshKeyGenerator.generate(SshKeyGenerator.KeyType.ED25519)
+        val encrypted = SshKeyGenerator.encryptPrivateKey(pair.privateKeyPem, "correct horse".toCharArray())
+            ?: error("encrypted export returned null")
+        assertTrue(encrypted.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        assertEquals(
+            SshKeyGenerator.PrivateKeyFormat.ENCRYPTED_PKCS8,
+            SshKeyGenerator.privateKeyFormat(encrypted),
+        )
+        val der = Base64.getMimeDecoder().decode(
+            encrypted.lineSequence().filterNot { it.startsWith("-----") }.joinToString(""),
+        )
+        val info = org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo(der)
+        val decrypted = info.decryptPrivateKeyInfo(
+            org.bouncycastle.pkcs.jcajce.JcePKCSPBEInputDecryptorProviderBuilder()
+                .setProvider(org.bouncycastle.jce.provider.BouncyCastleProvider())
+                .build("correct horse".toCharArray()),
+        )
+        val pkcs8 = SshKeyGenerator.toPkcs8PrivateKey(pair.privateKeyPem) ?: error("pkcs8 conversion failed")
+        val pkcs8Der = Base64.getMimeDecoder().decode(
+            pkcs8.lineSequence().filterNot { it.startsWith("-----") }.joinToString(""),
+        )
+        assertArrayEquals(pkcs8Der, decrypted.encoded)
+        // Wrong passphrase must fail, not yield a usable key.
+        var wrongFailed = false
+        try {
+            info.decryptPrivateKeyInfo(
+                org.bouncycastle.pkcs.jcajce.JcePKCSPBEInputDecryptorProviderBuilder()
+                .setProvider(org.bouncycastle.jce.provider.BouncyCastleProvider())
+                    .build("wrong".toCharArray()),
+            )
+        } catch (e: org.bouncycastle.pkcs.PKCSException) {
+            wrongFailed = true
+        }
+        assertTrue(wrongFailed)
+        assertEquals(null, SshKeyGenerator.encryptPrivateKey(pair.privateKeyPem, CharArray(0)))
+    }
+
     /** mpint 是**有符号最小编码**：BigInteger.toByteArray() 的形状即为所需。 */
     private fun mpint(v: BigInteger): ByteArray = v.toByteArray()
 

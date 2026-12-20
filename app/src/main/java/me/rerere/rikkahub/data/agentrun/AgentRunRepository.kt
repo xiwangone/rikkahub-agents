@@ -132,40 +132,55 @@ class AgentRunRepository(private val dao: AgentRunDao) {
 
     fun observeRecent(limit: Int = 50): Flow<List<AgentRun>> = dao.observeRecent(limit)
 
+    // Read failures are logged before falling back: an empty result from a
+    // failed read must stay distinguishable from "no rows" in the log.
     suspend fun getRecent(limit: Int = 50): List<AgentRun> =
         runCatching { dao.getRecent(limit) }
-            .onFailure { if (it is CancellationException) throw it }
+            .onFailure { logReadFailure("getRecent", it) }
             .getOrDefault(emptyList())
 
     suspend fun getByDomainId(kind: AgentRunKind, domainId: String, limit: Int = 100): List<AgentRun> =
         runCatching { dao.getByDomainId(kind.wire, domainId, limit) }
-            .onFailure { if (it is CancellationException) throw it }
+            .onFailure { logReadFailure("getByDomainId($kind, $domainId)", it) }
             .getOrDefault(emptyList())
 
     suspend fun getChildren(parentRunId: String): List<AgentRun> =
         runCatching { dao.getChildren(parentRunId) }
-            .onFailure { if (it is CancellationException) throw it }
+            .onFailure { logReadFailure("getChildren($parentRunId)", it) }
             .getOrDefault(emptyList())
 
     /** In-flight rows untouched since [beforeMs] — for boot recovery. */
     suspend fun getStranded(beforeMs: Long): List<AgentRun> =
+        getStrandedOrNull(beforeMs) ?: emptyList()
+
+    /**
+     * Like [getStranded] but returns null when the read itself failed, so
+     * boot recovery can tell "ledger unreadable" apart from "nothing
+     * stranded" instead of reporting the latter.
+     */
+    suspend fun getStrandedOrNull(beforeMs: Long): List<AgentRun>? =
         runCatching { dao.findStranded(beforeMs) }
-            .onFailure { if (it is CancellationException) throw it }
-            .getOrDefault(emptyList())
+            .onFailure { logReadFailure("getStranded", it) }
+            .getOrNull()
 
     suspend fun getById(id: String): AgentRun? =
         runCatching { dao.getById(id) }
-            .onFailure { if (it is CancellationException) throw it }
+            .onFailure { logReadFailure("getById($id)", it) }
             .getOrNull()
 
     suspend fun count(): Int = runCatching { dao.count() }
-        .onFailure { if (it is CancellationException) throw it }
+        .onFailure { logReadFailure("count", it) }
         .getOrDefault(0)
 
     suspend fun countByStatusSince(status: AgentRunStatus, sinceMs: Long): Int =
         runCatching { dao.countByStatusSince(status.name, sinceMs) }
-            .onFailure { if (it is CancellationException) throw it }
+            .onFailure { logReadFailure("countByStatusSince($status)", it) }
             .getOrDefault(0)
+
+    private fun logReadFailure(what: String, error: Throwable) {
+        if (error is CancellationException) throw error
+        logSafe { AppLog.e(TAG, "$what failed", error) }
+    }
 
     /**
      * Flip every supplied row to [AgentRunStatus.process_lost] under the lock. Used by

@@ -1,3 +1,5 @@
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.jvm.toolchain.JavaToolchainService
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -46,6 +48,20 @@ android {
             useLegacyPackaging = false
         }
     }
+}
+
+// The LiteRT-LM 0.21.0 AAR ships Java 25 class files (69.0). Compilation and D8
+// handle them on the project's JDK 21, but the JVM unit-test worker loads the
+// classes directly and dies with UnsupportedClassVersionError below 25. Pin only
+// the test launcher to 25 (provisioned by the foojay resolver in settings) so the
+// rest of the build stays on the project's JDK.
+val javaToolchains = extensions.getByType<JavaToolchainService>()
+tasks.withType<Test>().configureEach {
+    javaLauncher.set(
+        javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(25))
+        },
+    )
 }
 
 kotlin {

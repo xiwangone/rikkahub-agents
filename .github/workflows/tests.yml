@@ -119,8 +119,9 @@ jobs:
           #   取消传导到底层请求），已修复并补断言覆盖；
           # 2026-11-14 纳入 workspace（143 例）、agent-tools（12 例）、oauth（2 例）：
           #   在 df5ad9c71 上全量运行 0 失败（旧的「需外网」「本地回环失败」未复现）；
-          #   local-llm 单开 JDK 21 job（本文件 unit-test-local-llm）：JDK 17 下 LiteRT
-          #   类文件 65.0 报 UnsupportedClassVersionError，JDK 21 下 150 例全过。
+          #   local-llm 单开 job（本文件 unit-test-local-llm）：LiteRT-LM 0.21.0 类文件
+          #   为 Java 25（69.0），单测 worker 由 local-llm/build.gradle.kts 的 toolchain
+          #   launcher 钉 JDK 25（foojay 自动供给），Gradle 本体仍跑 JDK 21。
           # 2026-11-24 纳入 mediagen（56 例，FakeHttp 拦截器、无真实网络）与
           #   terminal（144 例，JUnit3 风格 TestCase + 6 个 JUnit4 用例，纯 JVM 逻辑、
           #   不碰 native 方法）：此前 tests.yml 漏了这两个模块。
@@ -187,9 +188,11 @@ jobs:
         with:
           submodules: true
 
-      # local-llm 依赖的 LiteRT-LM 库是 Java 21 编译的类文件（65.0），JDK 17 下
-      # LiteRtToolDeclarationTest 报 UnsupportedClassVersionError；JDK 21 下 150 例全过。
-      # setup-build-env 只装 JDK 17，不能复用；这里按同一主源/回退源写法单装 JDK 21。
+      # LiteRT-LM 0.21.0 的类文件是 Java 25（69.0）：Gradle 本体跑 JDK 21 即可，
+      # 单测 worker 由 local-llm/build.gradle.kts 的 toolchain launcher 钉 JDK 25
+      # 并经 foojay resolver 自动下载；低于 25 的 worker 加载 SDK 类直接报
+      # UnsupportedClassVersionError。setup-build-env 只装 JDK 17，不能复用；
+      # 这里按同一主源/回退源写法单装 JDK 21。
       - name: JDK 21（主源）
         id: jdk-primary
         continue-on-error: true

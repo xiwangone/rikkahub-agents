@@ -468,12 +468,14 @@ object SshKeyGenerator {
     enum class PrivateKeyFormat(val label: String) {
         OPENSSH("OpenSSH"),
         PKCS8("PKCS#8"),
+        ENCRYPTED_PKCS8("PKCS#8 (encrypted)"),
         UNKNOWN("-"),
     }
 
     /** 判定私钥 PEM 的容器格式（只看头部）。 */
     fun privateKeyFormat(pem: String): PrivateKeyFormat = when {
         pem.contains("-----BEGIN OPENSSH PRIVATE KEY-----") -> PrivateKeyFormat.OPENSSH
+        pem.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") -> PrivateKeyFormat.ENCRYPTED_PKCS8
         pem.contains("-----BEGIN PRIVATE KEY-----") -> PrivateKeyFormat.PKCS8
         else -> PrivateKeyFormat.UNKNOWN
     }
@@ -488,7 +490,7 @@ object SshKeyGenerator {
         when (privateKeyFormat(pem)) {
             PrivateKeyFormat.OPENSSH -> return pem
             PrivateKeyFormat.PKCS8 -> Unit
-            PrivateKeyFormat.UNKNOWN -> return null
+            PrivateKeyFormat.ENCRYPTED_PKCS8, PrivateKeyFormat.UNKNOWN -> return null
         }
         val der = catchParse { pemDer(pem) } ?: return null
         return catchParse {
@@ -502,6 +504,36 @@ object SshKeyGenerator {
     }
 
     /**
+     * Encrypt a private key with [passphrase] as a PKCS#8 encrypted container
+     * (`BEGIN ENCRYPTED PRIVATE KEY`, PBES2: PBKDF2-HMAC-SHA256 + AES-256-CBC),
+     * readable by standard tools (openssl pkcs8, ssh-keygen conversion).
+     * The key is first normalised to PKCS#8; returns null when that
+     * normalisation is unsupported for this key or the passphrase is empty.
+     */
+    fun encryptPrivateKey(pem: String, passphrase: CharArray): String? {
+        if (passphrase.isEmpty()) return null
+        val pkcs8 = toPkcs8PrivateKey(pem) ?: return null
+        val der = catchParse { pemDer(pkcs8) } ?: return null
+        return catchParse {
+            val builder = org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfoBuilder(
+                org.bouncycastle.asn1.pkcs.PrivateKeyInfo.getInstance(der)
+            )
+            val encryptor = org.bouncycastle.pkcs.jcajce.JcePKCSPBEOutputEncryptorBuilder(
+                org.bouncycastle.asn1.nist.NISTObjectIdentifiers.id_aes256_CBC
+            )
+                .setPRF(
+                    org.bouncycastle.asn1.x509.AlgorithmIdentifier(
+                        org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers.id_hmacWithSHA256,
+                    )
+                )
+                .setIterationCount(ENCRYPTED_EXPORT_ITERATIONS)
+                .setProvider(org.bouncycastle.jce.provider.BouncyCastleProvider())
+                .build(passphrase)
+            pemWrap("ENCRYPTED PRIVATE KEY", builder.build(encryptor).encoded)
+        }
+    }
+
+    /**
      * 转成 PKCS#8 PEM（`BEGIN PRIVATE KEY`）。
      *
      * 目前支持 OpenSSH 容器里的 Ed25519（RFC 8410 结构固定）；
@@ -511,7 +543,7 @@ object SshKeyGenerator {
         when (privateKeyFormat(pem)) {
             PrivateKeyFormat.PKCS8 -> return pem
             PrivateKeyFormat.OPENSSH -> Unit
-            PrivateKeyFormat.UNKNOWN -> return null
+            PrivateKeyFormat.ENCRYPTED_PKCS8, PrivateKeyFormat.UNKNOWN -> return null
         }
         val seed = catchParse { opensshEd25519Seed(pem) } ?: return null
         return pemWrap("PRIVATE KEY", PKCS8_ED25519_PREFIX + seed)
@@ -716,6 +748,9 @@ object SshKeyGenerator {
         "-----BEGIN $type-----\n" +
             Base64.getEncoder().encodeToString(der).chunked(64).joinToString("\n") +
             "\n-----END $type-----\n"
+
+    /** PBKDF2 iteration count for passphrase-encrypted private key export. */
+    private const val ENCRYPTED_EXPORT_ITERATIONS = 200_000
 
     private const val OID_RSA = "1.2.840.113549.1.1.1"
     private const val OID_EC = "1.2.840.10045.2.1"

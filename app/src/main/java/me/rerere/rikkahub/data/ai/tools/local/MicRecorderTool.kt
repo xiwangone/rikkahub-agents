@@ -58,44 +58,60 @@ fun micRecorderTool(context: Context): Tool = Tool(
             MediaRecorder()
         }
 
+        var started = false
+        var stopFailed = false
+        var recorderError: Int? = null
+        var failure: String? = null
+        recorder.setOnErrorListener { _, what, _ -> recorderError = what }
         try {
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             recorder.setOutputFile(outputFile.absolutePath)
-
             try {
                 recorder.prepare()
             } catch (e: IOException) {
-                return@Tool listOf(
-                    UIMessagePart.Text(
-                        ToolErrors.envelopeFor(error = "tool_failed", message = "recorder failed: ${e.message ?: "unknown"}").toString()
-                    )
-                )
+                failure = "recorder failed: ${e.message ?: "unknown"}"
             }
-
-            try {
-                recorder.start()
-            } catch (_: IllegalStateException) {
-                return@Tool listOf(
-                    UIMessagePart.Text(
-                        ToolErrors.envelopeFor(error = "invalid_argument", message = "another recording in progress", hint = "Check the parameter values and retry with corrected arguments.").toString()
-                    )
-                )
+            if (failure == null) {
+                try {
+                    recorder.start()
+                    started = true
+                } catch (e: IllegalStateException) {
+                    failure = "recorder failed to start: ${e.message ?: "unknown"}"
+                }
             }
-
-            delay(durationMs.toLong())
+            if (started) delay(durationMs.toLong())
         } finally {
-            try {
-                recorder.stop()
-            } catch (_: Throwable) {
-                // start() may have failed; stop() can throw. Swallow.
+            if (started) {
+                try {
+                    recorder.stop()
+                } catch (_: RuntimeException) {
+                    // No valid audio was received (interrupted or pre-empted);
+                    // the output file is empty or corrupt, so this is a failure.
+                    stopFailed = true
+                }
             }
             try {
                 recorder.release()
-            } catch (_: Throwable) {
-                // Best-effort.
+            } catch (_: RuntimeException) {
+                // Release failure does not change the recording outcome.
             }
+        }
+
+        val problem = failure ?: micRecordingFailure(
+            started = started,
+            stopFailed = stopFailed,
+            recorderError = recorderError,
+            outputLength = if (outputFile.isFile) outputFile.length() else -1L,
+        )
+        if (problem != null) {
+            outputFile.delete()
+            return@Tool listOf(
+                UIMessagePart.Text(
+                    ToolErrors.envelopeFor(error = "tool_failed", message = problem).toString()
+                )
+            )
         }
 
         listOf(
@@ -104,8 +120,27 @@ fun micRecorderTool(context: Context): Tool = Tool(
                     put("success", true)
                     put("path", outputFile.absolutePath)
                     put("duration_ms", durationMs)
+                    put("size_bytes", outputFile.length())
                 }.toString()
             )
         )
     }
 )
+
+/**
+ * Decide whether a finished recording is usable. Returns a failure message, or
+ * null when the recording stopped cleanly and produced a non-empty file.
+ * [outputLength] is -1 when the output file does not exist.
+ */
+internal fun micRecordingFailure(
+    started: Boolean,
+    stopFailed: Boolean,
+    recorderError: Int?,
+    outputLength: Long,
+): String? = when {
+    !started -> "recorder did not start"
+    recorderError != null -> "recorder error during recording (code $recorderError)"
+    stopFailed -> "recording was interrupted before any valid audio was captured"
+    outputLength <= 0L -> "recording produced no audio data"
+    else -> null
+}

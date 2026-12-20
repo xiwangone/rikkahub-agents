@@ -101,6 +101,17 @@ class AgentRunBootRecoveryTest {
         assertEquals(AgentRunStatus.succeeded.name, repo.getById("done")!!.status)
     }
 
+    @Test
+    fun `ledger read failure skips the sweep without notifying`() = runBlocking {
+        val failing = object : AgentRunDao by FakeAgentRunDao() {
+            override suspend fun findStranded(beforeMs: Long): List<AgentRun> =
+                throw IllegalStateException("ledger unreadable")
+        }
+        val flipped = recovery(AgentRunRepository(failing)).runRecovery()
+        assertEquals(0, flipped)
+        assertEquals(0, notifyCount)
+    }
+
     private fun runRow(id: String, status: AgentRunStatus, updatedAtMs: Long): AgentRun =
         AgentRun(
             id = id,

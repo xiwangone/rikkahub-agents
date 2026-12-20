@@ -50,7 +50,13 @@ class AgentRunBootRecovery(
     suspend fun runRecovery(): Int {
         return runCatching {
             val cutoff = System.currentTimeMillis() - AgentRunDefaults.STRANDED_THRESHOLD_MS
-            val stranded = repository.getStranded(cutoff)
+            val stranded = repository.getStrandedOrNull(cutoff)
+            if (stranded == null) {
+                // Read failure is not "nothing stranded": skip this sweep and
+                // say so, leaving rows for the next start to retry.
+                logSafe { AppLog.e(TAG, "runRecovery: ledger read failed, sweep skipped") }
+                return@runCatching 0
+            }
             if (stranded.isEmpty()) {
                 logSafe { AppLog.i(TAG, "runRecovery: no stranded runs") }
                 return@runCatching 0

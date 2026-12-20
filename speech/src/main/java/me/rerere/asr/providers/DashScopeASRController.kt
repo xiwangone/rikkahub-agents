@@ -160,10 +160,8 @@ class DashScopeASRController(
                         this@DashScopeASRController.webSocket = null
                         releaseRecorder()
                         _state.update {
-                            it.copy(
-                                status = ASRStatus.Idle,
-                                errorMessage = null,
-                            )
+                            // Keep a stop-time error visible across the close.
+                            it.copy(status = ASRStatus.Idle)
                         }
                     }
                 },
@@ -217,18 +215,20 @@ class DashScopeASRController(
                 return@launch
             }
             if (!socket.send(sessionFinishEvent().toString())) {
-                AppLogger.w(TAG, "Failed to finish DashScope ASR session; closing WebSocket")
+                val message = "Failed to finish the ASR session; the end of the dictation may be missing"
+                AppLogger.w(TAG, message)
                 socket.cancel()
                 webSocket = null
-                _state.update { it.copy(status = ASRStatus.Idle) }
+                _state.update { it.copy(status = ASRStatus.Idle, errorMessage = message) }
                 return@launch
             }
             delay(SESSION_FINISH_TIMEOUT_MS)
             if (webSocket === socket) {
-                AppLogger.w(TAG, "Timed out waiting for session.finished; closing WebSocket")
+                val message = "Timed out waiting for the ASR session to finish; the end of the dictation may be missing"
+                AppLogger.w(TAG, message)
                 socket.close(1000, "session finish timeout")
                 webSocket = null
-                _state.update { it.copy(status = ASRStatus.Idle) }
+                _state.update { it.copy(status = ASRStatus.Idle, errorMessage = message) }
             }
         }
     }

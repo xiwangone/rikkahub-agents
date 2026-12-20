@@ -55,6 +55,7 @@ object VaultKeyGenerator {
         type: VaultKeyType,
         comment: String = SshKeyGenerator.DEFAULT_COMMENT,
         uid: String = "",
+        subjectAlternativeNames: String = "",
     ): GeneratedKey = when (type) {
         VaultKeyType.ED25519 -> ssh(SshKeyGenerator.KeyType.ED25519, comment)
         VaultKeyType.RSA2048 -> ssh(SshKeyGenerator.KeyType.RSA, comment)
@@ -65,8 +66,8 @@ object VaultKeyGenerator {
         VaultKeyType.WIREGUARD -> wireGuard()
         VaultKeyType.AGE -> age()
         VaultKeyType.OPENPGP -> openPgp(uid.ifBlank { OpenPgpKeyGenerator.DEFAULT_UID })
-        VaultKeyType.X509_CERT -> certificateKey(X509KeyGenerator.Kind.SELF_SIGNED_CERTIFICATE, uid)
-        VaultKeyType.X509_CSR -> certificateKey(X509KeyGenerator.Kind.CSR, uid)
+        VaultKeyType.X509_CERT -> certificateKey(X509KeyGenerator.Kind.SELF_SIGNED_CERTIFICATE, uid, subjectAlternativeNames)
+        VaultKeyType.X509_CSR -> certificateKey(X509KeyGenerator.Kind.CSR, uid, subjectAlternativeNames)
     }
 
     /** 该公钥是否有 OpenSSH 风格指纹可展示（非 SSH 类型没有，返回 null）。 */
@@ -117,8 +118,16 @@ object VaultKeyGenerator {
     }
 
     /** X.509 家族用 uid 参数承载 Subject（`CN=host, O=Org`；只写一个名字时按 CN 处理）。 */
-    private fun certificateKey(kind: X509KeyGenerator.Kind, subject: String): GeneratedKey {
-        val key = X509KeyGenerator.generate(kind, subject.ifBlank { X509KeyGenerator.DEFAULT_SUBJECT })
+    private fun certificateKey(
+        kind: X509KeyGenerator.Kind,
+        subject: String,
+        subjectAlternativeNames: String,
+    ): GeneratedKey {
+        val key = X509KeyGenerator.generate(
+            kind,
+            subject.ifBlank { X509KeyGenerator.DEFAULT_SUBJECT },
+            subjectAlternativeNames,
+        )
         return GeneratedKey(privateText = key.privateKeyPem, publicText = key.publicText)
     }
 }

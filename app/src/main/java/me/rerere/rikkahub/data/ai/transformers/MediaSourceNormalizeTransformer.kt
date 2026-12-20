@@ -18,6 +18,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.util.encodeBase64
 import me.rerere.rikkahub.data.ai.LoggedOkHttpClients
+import me.rerere.rikkahub.data.ai.net.GuardedDns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
@@ -53,6 +54,11 @@ object MediaSourceNormalizeTransformer : InputMessageTransformer {
             // 把请求引到内网/CGNAT 地址（SSRF），OkHttp 会在校验前就发出该连接。禁用重定向以 fail-closed。
             .followRedirects(false)
             .followSslRedirects(false)
+            // Resolve through GuardedDns at connect time as well: the
+            // isPubliclyRoutable pre-check resolves once, and without this a
+            // second resolution could return a private address (rebinding).
+            // GuardedDns validates the exact answer set the socket uses.
+            .dns(GuardedDns())
             .build()
     }
 

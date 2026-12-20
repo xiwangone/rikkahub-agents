@@ -205,4 +205,15 @@ class AgentRunRepositoryTest {
             repo.getById(alreadyDone)!!.status,
         )
     }
+
+    @Test
+    fun `stranded read failure is distinguishable from no stranded rows`() = runBlocking {
+        val failing = object : AgentRunDao by FakeAgentRunDao() {
+            override suspend fun findStranded(beforeMs: Long): List<AgentRun> =
+                throw IllegalStateException("ledger unreadable")
+        }
+        val repo = AgentRunRepository(failing)
+        assertEquals(null, repo.getStrandedOrNull(beforeMs = 1L))
+        assertEquals(emptyList<AgentRun>(), repo.getStranded(beforeMs = 1L))
+    }
 }

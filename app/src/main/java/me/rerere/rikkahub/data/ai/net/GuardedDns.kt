@@ -29,12 +29,20 @@ internal fun InetAddress.isBlockedTarget(): Boolean {
         val first = b[0].toInt() and 0xFF
         val second = b[1].toInt() and 0xFF
         if (first == 100 && second in 64..127) return true
+        // 198.18.0.0/15 benchmarking range is not site-local either.
+        if (first == 198 && second in 18..19) return true
     }
     // fc00::/7 (unique-local) is not covered by isSiteLocalAddress, which only matches
     // the deprecated fec0::/10 for Inet6Address.
     if (this is Inet6Address) {
         val first = address[0].toInt() and 0xFF
         if (first and 0xFE == 0xFC) return true
+        // IPv4-mapped form (::ffff:a.b.c.d): refuse outright rather than
+        // re-checking the embedded address, matching the media path.
+        val mapped = address.copyOfRange(0, 10).all { it == 0.toByte() } &&
+            (address[10].toInt() and 0xFF) == 0xFF &&
+            (address[11].toInt() and 0xFF) == 0xFF
+        if (mapped) return true
     }
     return false
 }
@@ -218,7 +226,14 @@ internal fun OkHttpClient.withMediaResultEgressGuard(
     targetUrl: HttpUrl,
     callTimeoutSeconds: Long = 0,
 ): OkHttpClient {
-    val allowedPrivateOrigin = baseUrl?.takeIf { it.originKey() == targetUrl.originKey() }
+    // The private-origin exception only covers an endpoint the user
+    // explicitly configured as private: a private IP literal, or a LAN name
+    // (localhost / .local / .internal / .home). A public hostname that merely
+    // matches the provider origin gets no exception, so a rebound DNS answer
+    // for it is still rejected by GuardedDns at connect time.
+    val allowedPrivateOrigin = baseUrl?.takeIf {
+        it.originKey() == targetUrl.originKey() && isExplicitPrivateHost(it.host)
+    }
     if (allowedPrivateOrigin == null && hostIsBlockedLiteral(targetUrl.host)) {
         throw UnknownHostException("blocked_private_address: ${targetUrl.host}")
     }
@@ -230,4 +245,16 @@ internal fun OkHttpClient.withMediaResultEgressGuard(
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+}
+
+/** True for a host the user explicitly pointed at a private endpoint. */
+internal fun isExplicitPrivateHost(host: String): Boolean {
+    val normalized = normalizeDnsHost(host)
+    if (normalized == "localhost" || normalized.endsWith(".localhost")) return true
+    if (normalized.endsWith(".local") || normalized.endsWith(".internal") ||
+        normalized.endsWith(".home")
+    ) {
+        return true
+    }
+    return hostIsBlockedLiteral(normalized)
 }

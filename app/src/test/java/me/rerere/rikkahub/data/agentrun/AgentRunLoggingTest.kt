@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  *
  * - 本次操作失败 (open/setStatus/markTerminal/markAllProcessLost
  *   抛错) 记 e; runRecovery 外层的 e 行按现有生产代码不可达 (仓库内部已
- *   吞掉 DAO 错, 见 `runRecovery with dao failure logs one i line and
+ *   吞掉 DAO 错, 见 `runRecovery with dao failure logs an error and
  *   returns 0`); 预期内状态 (非终态 markTerminal 是幂等 no-op、翻转 stranded
  *   行是扫荡的预期结果) 记 i; 超 cap 的 metadata 丢弃是降级继续, 记 w。
  *
@@ -179,20 +179,15 @@ class AgentRunLoggingTest {
     }
 
     /**
-     * DAO 失败时 runRecovery 的真实行为: [AgentRunRepository.getStranded] 内部
-     * runCatching 吞掉 DAO 错并返回空列表, runRecovery 见空列表记 1 条 i 行
-     * "runRecovery: no stranded runs" 并返回 0; 外层 onFailure 的 e 行
-     * "runRecovery failed" 按现有生产代码不可达 (getStranded /
-     * markAllProcessLost / notifyStranded 都在内部吞掉异常)。该死分支是
-     * 后续设计决定 (删掉还是让 getStranded 透传), 不在本批做; 本例只断言
-     * 真实行为。
+     * DAO 读取失败必须与「没有滞留任务」区分：记 e 行说明扫尾跳过，
+     * 不记 i 行 "no stranded runs"，返回 0。
      */
     @Test
-    fun `runRecovery with dao failure logs one i line and returns 0`() = runBlocking {
+    fun `runRecovery with dao failure logs an error and returns 0`() = runBlocking {
         val recovery = AgentRunBootRecovery(AgentRunRepository(ThrowingAgentRunDao()))
 
         assertEquals(0, recovery.runRecovery())
-        assertEquals(1, entries('I', "runRecovery: no stranded runs").size)
-        assertEquals(0, entries('E', "runRecovery failed").size)
+        assertEquals(0, entries('I', "runRecovery: no stranded runs").size)
+        assertEquals(1, entries('E', "runRecovery: ledger read failed").size)
     }
 }

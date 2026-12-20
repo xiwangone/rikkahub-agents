@@ -319,11 +319,17 @@ private fun ColumnScope.CrashReportSection(stackTrace: String) {
             onClick = {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("crash", stackTrace))
+                Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
             },
         ) {
             Text(stringResource(R.string.safe_mode_copy))
         }
     }
+    Text(
+        text = stringResource(R.string.safe_mode_crash_report_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Card(
         modifier =
             Modifier

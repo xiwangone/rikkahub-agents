@@ -236,8 +236,10 @@ fun batchMoveTool(): Tool = Tool(
                                 }
                             } else {
                                 tmp.deleteRecursively()
-                                backup.renameTo(target)
-                                failed += path to "io_error"
+                                val rollback = restoreMoveBackup(backup, target)
+                                failed += path to (
+                                    "io_error" + (rollback?.let { ": rollback failed, $it" } ?: "")
+                                    )
                             }
                         }
                     } else {
@@ -262,8 +264,10 @@ fun batchMoveTool(): Tool = Tool(
                             }
                         } else {
                             tmp.deleteRecursively()
-                            backup.renameTo(target)
-                            failed += path to "io_error"
+                            val rollback = restoreMoveBackup(backup, target)
+                            failed += path to (
+                                "io_error" + (rollback?.let { ": rollback failed, $it" } ?: "")
+                                )
                         }
                     }
                 }
