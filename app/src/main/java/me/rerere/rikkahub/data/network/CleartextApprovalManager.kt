@@ -24,6 +24,7 @@ import me.rerere.common.http.CleartextGate
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.log.AppLog
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "CleartextApproval"
 
@@ -35,10 +36,44 @@ private const val DENIED_NOTIFICATION_ID = 2003
 private const val APPROVAL_TIMEOUT_MS = 120_000L
 
 /** One cleartext host waiting for the user's decision in the app UI. */
-data class CleartextApprovalRequest(
+class CleartextApprovalRequest(
     val host: String,
+    internal val nonce: Long,
     internal val deferred: CompletableDeferred<CleartextApprovalScope?>,
 )
+
+/**
+ * FIFO of individual approval calls. Requests for the same host deliberately
+ * remain distinct: an ONCE decision belongs only to the request carrying its
+ * nonce, while longer-lived scopes are applied separately by the manager.
+ */
+internal class CleartextApprovalDispatcher {
+    private val lock = Any()
+    private val nextNonce = AtomicLong()
+    private val requests = mutableListOf<CleartextApprovalRequest>()
+    private val _pending = MutableStateFlow<CleartextApprovalRequest?>(null)
+    val pending: StateFlow<CleartextApprovalRequest?> = _pending.asStateFlow()
+
+    fun enqueue(host: String): CleartextApprovalRequest = synchronized(lock) {
+        CleartextApprovalRequest(
+            host = host,
+            nonce = nextNonce.incrementAndGet(),
+            deferred = CompletableDeferred(),
+        ).also { request ->
+            requests += request
+            if (_pending.value == null) _pending.value = request
+        }
+    }
+
+    fun remove(request: CleartextApprovalRequest) = synchronized(lock) {
+        requests.removeAll { it === request }
+        if (_pending.value === request) _pending.value = requests.firstOrNull()
+    }
+
+    fun resolve(request: CleartextApprovalRequest, scope: CleartextApprovalScope?) {
+        request.deferred.complete(scope)
+    }
+}
 
 /**
  * App-layer decision point behind [CleartextGate.handler].
@@ -57,10 +92,8 @@ data class CleartextApprovalRequest(
  * the caller gets an explicit error; nothing fails silently.
  */
 object CleartextApprovalManager {
-    private val lock = Any()
-    private val pendingByHost = mutableMapOf<String, CleartextApprovalRequest>()
-    private val _pending = MutableStateFlow<CleartextApprovalRequest?>(null)
-    val pending: StateFlow<CleartextApprovalRequest?> = _pending.asStateFlow()
+    private val approvalDispatcher = CleartextApprovalDispatcher()
+    val pending: StateFlow<CleartextApprovalRequest?> = approvalDispatcher.pending
 
     @Volatile
     private var appContext: Context? = null
@@ -136,29 +169,20 @@ object CleartextApprovalManager {
             )
             return false
         }
-        val request = synchronized(lock) {
-            pendingByHost.getOrPut(normalized) {
-                CleartextApprovalRequest(normalized, CompletableDeferred()).also { created ->
-                    if (_pending.value == null) _pending.value = created
-                }
-            }
-        }
+        // Every call gets its own nonce/deferred, even when another request
+        // for the same host is already waiting for the user's decision.
+        val request = approvalDispatcher.enqueue(normalized)
         val decision = try {
             runBlocking { withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { request.deferred.await() } }
         } finally {
-            synchronized(lock) {
-                if (pendingByHost[normalized] === request) pendingByHost.remove(normalized)
-                if (_pending.value === request) {
-                    _pending.value = pendingByHost.values.firstOrNull()
-                }
-            }
+            approvalDispatcher.remove(request)
         }
         return applyDecision(normalized, decision, approvalStore)
     }
 
     /** Answer the pending card. [scope] null means the user denied. */
     fun resolve(request: CleartextApprovalRequest, scope: CleartextApprovalScope?) {
-        request.deferred.complete(scope)
+        approvalDispatcher.resolve(request, scope)
     }
 
     private fun applyDecision(

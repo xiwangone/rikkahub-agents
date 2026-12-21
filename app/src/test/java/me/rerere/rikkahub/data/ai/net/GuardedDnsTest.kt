@@ -297,10 +297,10 @@ class GuardedDnsTest {
     }
 
     @Test
-    fun `benchmarking and ipv4-mapped addresses are blocked at connect-time resolution`() {
+    fun `ipv4-mapped addresses are blocked at connect-time resolution`() {
         // A mapped public address normalizes to its embedded IPv4 form and is
         // judged as that address; a mapped private address stays blocked.
-        listOf("198.18.0.5", "198.19.255.1", "::ffff:127.0.0.1", "::ffff:192.168.1.10").forEach { ip ->
+        listOf("::ffff:127.0.0.1", "::ffff:192.168.1.10").forEach { ip ->
             val dns = GuardedDns(fixedDns(ip), allowPrivate = false)
             try {
                 dns.lookup("rebind.example")
@@ -308,6 +308,77 @@ class GuardedDnsTest {
             } catch (e: UnknownHostException) {
                 assertTrue(e.message.orEmpty().contains("blocked_private_address"))
             }
+        }
+    }
+
+    @Test
+    fun `fake-ip range 198_18 slash 15 resolves normally`() {
+        // Clash/Mihomo TUN fake-ip 模式把公网域名都解析到 198.18.0.0/15，不能拦。
+        listOf("198.18.0.5", "198.19.255.1").forEach { ip ->
+            val dns = GuardedDns(fixedDns(ip), allowPrivate = false)
+            assertEquals(ip, dns.lookup("example.com").single().hostAddress)
+        }
+    }
+
+    @Test
+    fun `fake-ip range literal host is still blocked`() {
+        listOf("198.18.0.5", "198.19.255.1").forEach { host ->
+            assertTrue("$host literal should be blocked", hostIsBlockedLiteral(host))
+        }
+    }
+
+    @Test
+    fun `redirect to fake-ip range literal is blocked`() {
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val thread = Thread {
+            runCatching {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    socket.getOutputStream().write(
+                        (
+                            "HTTP/1.1 302 Found\r\n" +
+                                "Location: http://198.18.0.5/target\r\n" +
+                                "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            ).toByteArray(),
+                    )
+                }
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
+        try {
+            val client = OkHttpClient().withEgressGuard(
+                callTimeoutSeconds = 5,
+                allowedPrivateHosts = setOf("127.0.0.1"),
+            )
+            try {
+                client.newCall(
+                    Request.Builder().url("http://127.0.0.1:${server.localPort}/start").build(),
+                ).execute().use { }
+                fail("expected redirect to benchmarking literal to be blocked")
+            } catch (e: IOException) {
+                // The network interceptor runs after connect: where 198.18.0.5
+                // is routable (TUN fake-ip) it throws blocked_private_address
+                // before any request is sent; where it is not, the connect
+                // itself fails/times out first. Either way no HTTP request
+                // reaches the literal target. The literal predicate itself is
+                // asserted directly in the test above.
+                val message = e.message.orEmpty()
+                assertTrue(
+                    "unexpected failure: $message",
+                    message.contains("blocked_private_address") ||
+                        e is java.net.SocketTimeoutException ||
+                        e is java.net.ConnectException ||
+                        message.contains("timeout", ignoreCase = true),
+                )
+            }
+        } finally {
+            server.close()
+            thread.join(3_000)
         }
     }
 

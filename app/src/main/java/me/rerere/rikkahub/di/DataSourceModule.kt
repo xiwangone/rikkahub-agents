@@ -571,7 +571,6 @@ val dataSourceModule =
         single {
             RestoreSnapshotStore(
                 context = get(),
-                backupEncryptionManager = get(),
             )
         }
 

@@ -58,6 +58,7 @@ import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.retryAfterMs
+import me.rerere.ai.util.sseErrorAsHttpException
 import me.rerere.ai.util.stringSafe
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.common.android.Logging
@@ -244,6 +245,9 @@ class ChatCompletionsAPI(
                     bodyParseFailed = true
                     exception = e
                 } finally {
+                    if (response != null && !response.isSuccessful) {
+                        exception = response.sseErrorAsHttpException(bodyRaw)
+                    }
                     // 一次流失败只留 1 条：HTTP 状态 + 最终异常摘要（保留 localCanceled
                     // 与 sinceLastEventMs 两个诊断字段）。汇总行必须在 close() 之前
                     // 落盘：close 会唤醒收集端，写在它之后汇总行可能晚于流终止到达。
@@ -933,7 +937,7 @@ class ChatCompletionsAPI(
                                 }.onFailure {
                                     AppLogger.w(TAG, "failed to encode image to base64", it)
                                     put("type", "text")
-                                    put("text", "")
+                                    put("text", "Error: Failed to encode image to base64")
                                 }
                             }
                         })
@@ -1006,7 +1010,7 @@ class ChatCompletionsAPI(
                                         }.onFailure {
                                             AppLogger.w(TAG, "failed to encode image to base64", it)
                                             put("type", "text")
-                                            put("text", "")
+                                            put("text", "Error: Failed to encode image to base64")
                                         }
                                     }
                                 })

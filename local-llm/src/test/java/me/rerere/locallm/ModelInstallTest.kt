@@ -39,6 +39,27 @@ private fun clientReturning(bodyBytes: ByteArray, declaredContentLength: Long?):
         })
         .build()
 
+/** Builds a fully local fake response; [responseUrl] simulates a redirect destination. */
+private fun scriptedResponse(
+    request: okhttp3.Request,
+    code: Int,
+    bodyBytes: ByteArray,
+    declaredContentLength: Long,
+    headers: Map<String, String> = emptyMap(),
+    responseUrl: String? = null,
+): Response {
+    val responseRequest = if (responseUrl == null) request else request.newBuilder().url(responseUrl).build()
+    val builder = Response.Builder()
+        .request(responseRequest)
+        .protocol(Protocol.HTTP_1_1)
+        .code(code)
+        .message("Synthetic")
+        .body(bodyBytes.toResponseBody("application/octet-stream".toMediaType()))
+        .header("Content-Length", declaredContentLength.toString())
+    headers.forEach { (name, value) -> builder.header(name, value) }
+    return builder.build()
+}
+
 /** A GGUF magic header followed by [payloadSize] arbitrary bytes. */
 private fun ggufBytes(payloadSize: Int): ByteArray =
     byteArrayOf(0x47, 0x47, 0x55, 0x46) + ByteArray(payloadSize) { (it % 251).toByte() }
@@ -89,6 +110,26 @@ class ModelInstallTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    private suspend fun seedInterruptedDownload(
+        target: File,
+        url: String,
+        body: ByteArray,
+        etag: String? = null,
+        responseUrl: String = url,
+    ): ByteArray {
+        val prefix = body.copyOf(700)
+        val headers = etag?.let { mapOf("ETag" to it) }.orEmpty()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                scriptedResponse(chain.request(), 200, prefix, body.size.toLong(), headers, responseUrl)
+            })
+            .build()
+        val events = ModelInstall.download(client, url, target).toList()
+        assertTrue("synthetic truncated transfer should fail", events.last() is ModelInstall.Progress.Failed)
+        assertArrayEquals(prefix, File(target.absolutePath + ".partial").readBytes())
+        return prefix
+    }
 
     @Test fun `validUrl accepts well-formed https URLs`() {
         assertTrue(ModelInstall.isValidDownloadUrl("https://huggingface.co/foo/bar/resolve/main/model.task"))
@@ -640,6 +681,37 @@ class ModelInstallTest {
         assertEquals(ModelInstall.sha256Hex(target), done.sha256)
     }
 
+    @Test fun `mirror short download keeps the partial and does not fall back`() = runBlocking {
+        // 镜像中途断流（Content-Length 声明 5000，只到 3000）：不跨源回退、保留 partial 供同主机续传。
+        val full = ggufBytes(5000)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val mirror = chain.request().url.host == "hf-mirror.com"
+                val bytes = if (mirror) full.copyOf(3000) else full
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(bytes.toResponseBody("application/octet-stream".toMediaType()))
+                    .header("Content-Length", full.size.toString())
+                    .build()
+            })
+            .build()
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val events = ModelInstall.download(
+            client = client,
+            url = "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf",
+            target = target,
+            mirror = ModelMirrors.HF_MIRROR,
+        ).toList()
+        assertFalse(events.any { it is ModelInstall.Progress.FellBack })
+        val failed = events.last() as ModelInstall.Progress.Failed
+        assertFalse(failed.retryable)
+        assertFalse(target.exists())
+        assertTrue(File(target.absolutePath + ".partial").exists())
+    }
+
     @Test fun `sha256 mismatch deletes the file and fails`() = runBlocking {
         val body = ggufBytes(2000)
         val target = File(tempFolder.newFolder(), "model.gguf")
@@ -759,6 +831,124 @@ class ModelInstallTest {
         assertEquals(listOf("mirror.example.com", "huggingface.co"), seenHosts)
         assertEquals("/hf/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf", seenPaths[0])
         assertEquals("/Qwen/Qwen3-4B-GGUF/resolve/main/model.gguf", seenPaths[1])
+    }
+
+    @Test fun `same mirror resumes a partial when final URL and ETag still match`() = runBlocking {
+        val body = ggufBytes(2400)
+        val url = "https://mirror-a.example.com/model.gguf"
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val prefix = seedInterruptedDownload(target, url, body, etag = "\"v1\"")
+        val seenRanges = mutableListOf<String?>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                seenRanges += chain.request().header("Range")
+                val tail = body.copyOfRange(prefix.size, body.size)
+                scriptedResponse(
+                    chain.request(), 206, tail, tail.size.toLong(),
+                    mapOf("ETag" to "\"v1\"", "Content-Range" to "bytes ${prefix.size}-${body.size - 1}/${body.size}"),
+                )
+            })
+            .build()
+        val events = ModelInstall.download(client, url, target).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(listOf("bytes=${prefix.size}-"), seenRanges)
+        assertArrayEquals(body, target.readBytes())
+    }
+
+    @Test fun `switching mirror URL discards partial and starts from byte zero`() = runBlocking {
+        val body = ggufBytes(2400)
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        seedInterruptedDownload(target, "https://mirror-a.example.com/model.gguf", body, etag = "\"v1\"")
+        val newUrl = "https://mirror-b.example.com/model.gguf"
+        var range: String? = "unset"
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                range = chain.request().header("Range")
+                scriptedResponse(chain.request(), 200, body, body.size.toLong(), mapOf("ETag" to "\"v1\""))
+            })
+            .build()
+        val events = ModelInstall.download(client, newUrl, target).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(null, range)
+        assertArrayEquals(body, target.readBytes())
+    }
+
+    @Test fun `changed ETag in a 206 response discards partial and retries without Range`() = runBlocking {
+        val body = ggufBytes(2400)
+        val url = "https://mirror.example.com/model.gguf"
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val prefix = seedInterruptedDownload(target, url, body, etag = "\"v1\"")
+        val seenRanges = mutableListOf<String?>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val range = chain.request().header("Range")
+                seenRanges += range
+                if (range != null) {
+                    val tail = body.copyOfRange(prefix.size, body.size)
+                    scriptedResponse(
+                        chain.request(), 206, tail, tail.size.toLong(),
+                        mapOf("ETag" to "\"v2\"", "Content-Range" to "bytes ${prefix.size}-${body.size - 1}/${body.size}"),
+                    )
+                } else {
+                    scriptedResponse(chain.request(), 200, body, body.size.toLong(), mapOf("ETag" to "\"v2\""))
+                }
+            })
+            .build()
+        val events = ModelInstall.download(client, url, target).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(listOf("bytes=${prefix.size}-", null), seenRanges)
+        assertArrayEquals(body, target.readBytes())
+    }
+
+    @Test fun `changed redirect destination in a 206 response discards partial`() = runBlocking {
+        val body = ggufBytes(2400)
+        val url = "https://mirror.example.com/model.gguf"
+        val cdnOne = "https://cdn-one.example.com/model.gguf"
+        val cdnTwo = "https://cdn-two.example.com/model.gguf"
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        val prefix = seedInterruptedDownload(target, url, body, etag = "\"v1\"", responseUrl = cdnOne)
+        val seenRanges = mutableListOf<String?>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val range = chain.request().header("Range")
+                seenRanges += range
+                if (range != null) {
+                    val tail = body.copyOfRange(prefix.size, body.size)
+                    scriptedResponse(
+                        chain.request(), 206, tail, tail.size.toLong(),
+                        mapOf("ETag" to "\"v1\"", "Content-Range" to "bytes ${prefix.size}-${body.size - 1}/${body.size}"),
+                        responseUrl = cdnTwo,
+                    )
+                } else {
+                    scriptedResponse(
+                        chain.request(), 200, body, body.size.toLong(), mapOf("ETag" to "\"v1\""),
+                        responseUrl = cdnTwo,
+                    )
+                }
+            })
+            .build()
+        val events = ModelInstall.download(client, url, target).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(listOf("bytes=${prefix.size}-", null), seenRanges)
+        assertArrayEquals(body, target.readBytes())
+    }
+
+    @Test fun `partial without a validator is discarded before requesting a range`() = runBlocking {
+        val body = ggufBytes(2400)
+        val url = "https://mirror.example.com/model.gguf"
+        val target = File(tempFolder.newFolder(), "model.gguf")
+        seedInterruptedDownload(target, url, body)
+        var range: String? = "unset"
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                range = chain.request().header("Range")
+                scriptedResponse(chain.request(), 200, body, body.size.toLong())
+            })
+            .build()
+        val events = ModelInstall.download(client, url, target).toList()
+        assertTrue(events.last() is ModelInstall.Progress.Done)
+        assertEquals(null, range)
+        assertArrayEquals(body, target.readBytes())
     }
 
     @Test fun `partial from another host is discarded not resumed`() = runBlocking {

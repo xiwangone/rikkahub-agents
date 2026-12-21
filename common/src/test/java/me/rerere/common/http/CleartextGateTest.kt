@@ -158,7 +158,7 @@ class CleartextGateTest {
     }
 
     @Test
-    fun `application interceptor tags approved host and network hop reuses it`() {
+    fun `application interceptor tags approved target and network hop reuses it`() {
         var prompts = 0
         CleartextGate.handler = { _, _ -> prompts++; true }
         val request = Request.Builder().url("http://example.com/v1").build()
@@ -167,13 +167,51 @@ class CleartextGateTest {
         assertEquals(1, prompts)
 
         // Same-host redirect hop: no second prompt.
-        val sameHost = appChain.proceeded!!.newBuilder().url("http://example.com/other").build()
+        val sameHost = (appChain.proceeded ?: error("expected proceeded request")).newBuilder().url("http://example.com/other").build()
         CleartextNetworkInterceptor().intercept(FakeChain(sameHost))
         assertEquals(1, prompts)
 
         // Redirect to a different http host: fresh approval.
-        val otherHost = appChain.proceeded!!.newBuilder().url("http://other.example.net/").build()
-        CleartextNetworkInterceptor().intercept(FakeChain(otherHost))
+        val otherHost = (appChain.proceeded ?: error("expected proceeded request")).newBuilder().url("http://other.example.net/").build()
+        val otherChain = FakeChain(otherHost)
+        CleartextNetworkInterceptor().intercept(otherChain)
+        assertEquals(2, prompts)
+
+        // Once the redirect destination is approved, another hop to that
+        // exact target must reuse the decision instead of prompting again.
+        val sameTarget = (otherChain.proceeded ?: error("expected proceeded request")).newBuilder()
+            .url("http://other.example.net/next")
+            .build()
+        CleartextNetworkInterceptor().intercept(FakeChain(sameTarget))
+        assertEquals(2, prompts)
+
+        // A new redirect destination must not inherit the previous target's approval.
+        val newTarget = (otherChain.proceeded ?: error("expected proceeded request")).newBuilder()
+            .url("http://third.example.org/")
+            .build()
+        CleartextNetworkInterceptor().intercept(FakeChain(newTarget))
+        assertEquals(3, prompts)
+    }
+
+    @Test
+    fun `redirect to a different port on the same host needs its own one-call approval`() {
+        var prompts = 0
+        CleartextGate.handler = { _, _ -> prompts++; true }
+        val appChain = FakeChain(Request.Builder().url("http://example.com/start").build())
+        CleartextApplicationInterceptor().intercept(appChain)
+        assertEquals(1, prompts)
+
+        val otherPort = (appChain.proceeded ?: error("expected proceeded request")).newBuilder()
+            .url("http://example.com:8080/redirect")
+            .build()
+        val portChain = FakeChain(otherPort)
+        CleartextNetworkInterceptor().intercept(portChain)
+        assertEquals(2, prompts)
+
+        val samePort = (portChain.proceeded ?: error("expected proceeded request")).newBuilder()
+            .url("http://example.com:8080/next")
+            .build()
+        CleartextNetworkInterceptor().intercept(FakeChain(samePort))
         assertEquals(2, prompts)
     }
 

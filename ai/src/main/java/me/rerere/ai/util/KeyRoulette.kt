@@ -121,7 +121,7 @@ object ProviderKeyRefs {
      *   命中才替换，未命中按字面量保留并记警告——自定义头的值本身就
      *   可能含 `$$` 字面量（如口令片段）。
      */
-    fun expandEmbedded(raw: String): String {
+    fun expandEmbedded(raw: String, headerName: String? = null): String {
         if (!raw.contains(PREFIX)) return raw
         if (isReference(raw) && normalizeRefKey(raw) != null &&
             embeddedRef.matchEntire(raw.trim()) != null
@@ -136,9 +136,11 @@ object ProviderKeyRefs {
             } else {
                 val expanded = expandOrNull(m.value)
                 if (expanded == null) {
+                    // 只记头名与片段长度，不写片段内容：字面值可能是口令/cookie 片段。
                     AppLogger.w(
                         TAG,
-                        "expandEmbedded: keeping unresolved fragment literal: ${m.value}",
+                        "expandEmbedded: header ${headerName ?: "?"} keeps an unresolved " +
+                            "fragment literal (length ${m.value.length})",
                     )
                     m.value
                 } else {

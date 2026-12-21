@@ -69,6 +69,7 @@ import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.retainedHistoryImages
 import me.rerere.ai.util.shortRequestClient
 import me.rerere.ai.util.sanitizeForGeminiSchema
+import me.rerere.ai.util.sseErrorAsHttpException
 import me.rerere.ai.util.stringSafe
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.common.android.Logging
@@ -462,12 +463,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             ) {
                 var exception = t
                 var bodyParseFailed = false
+                val bodyRaw = response?.body?.stringSafe()
 
                 try {
                     if (t == null && response != null) {
-                        val bodyStr = response.body.stringSafe()
-                        if (!bodyStr.isNullOrEmpty()) {
-                            val bodyElement = json.parseToJsonElement(bodyStr)
+                        if (!bodyRaw.isNullOrEmpty()) {
+                            val bodyElement = json.parseToJsonElement(bodyRaw)
                             // 错误体只在 debug 下记全文：release 下它可能含全量错误体。
                             if (Logging.isDebugLoggingEnabled()) {
                                 AppLogger.d(TAG, "onFailure: error body $bodyElement")
@@ -488,13 +489,16 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     bodyParseFailed = true
                     exception = e
                 } finally {
+                    if (response != null && !response.isSuccessful) {
+                        exception = response.sseErrorAsHttpException(bodyRaw)
+                    }
                     // 一次流失败只留 1 条：HTTP 状态 + 最终异常摘要。汇总行必须在
                     // close() 之前落盘：close 会唤醒收集端，写在它之后汇总行可能
                     // 晚于流终止到达。
                     AppLogger.e(
                         TAG,
                         "onFailure: HTTP ${response?.code ?: "?"}: " +
-                            "${exception?.logSafeMessage() ?: "Stream failed"}" +
+                            "${exception?.logSafeMessage() ?: "Unknown error: ${response?.code ?: "?"}"}" +
                             if (bodyParseFailed) " (error body unparseable)" else "",
                         exception,
                     )

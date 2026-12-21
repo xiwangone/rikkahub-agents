@@ -171,8 +171,14 @@ class CleartextDeniedException(
         "Approve this host in the app to allow plain http, or use https.",
 )
 
-/** Marks a request whose cleartext host was already approved for this call. */
-private class CleartextApprovedTag(val host: String)
+/** Exact target whose cleartext use was approved for this call. */
+private data class CleartextApprovedTarget(val scheme: String, val host: String, val port: Int)
+
+/** Marks a request whose exact cleartext target was already approved for this call. */
+private class CleartextApprovedTag(val target: CleartextApprovedTarget)
+
+private fun cleartextApprovedTarget(url: okhttp3.HttpUrl) =
+    CleartextApprovedTarget(url.scheme, CleartextGate.normalizeHost(url.host), url.port)
 
 /** Origin (scheme + host + port) of the first hop, kept across redirect hops. */
 private class CleartextOriginTag(val scheme: String, val host: String, val port: Int)
@@ -222,6 +228,26 @@ internal fun requireNoHttpsDowngrade(request: Request) {
 }
 
 /**
+ * Whether a redirect hop leaves the first hop's origin. A same-host
+ * http:80 -> https:443 upgrade counts as the same origin, so credential
+ * headers survive the common "redirect plain http to https" setup; any
+ * other port change (or a host change) is still cross-origin.
+ */
+internal fun isCrossOriginHop(
+    originScheme: String,
+    originHost: String,
+    originPort: Int,
+    scheme: String,
+    host: String,
+    port: Int,
+): Boolean {
+    if (CleartextGate.normalizeHost(host) != originHost) return true
+    if (port == originPort) return false
+    val defaultPortUpgrade = originScheme == "http" && originPort == 80 && scheme == "https" && port == 443
+    return !defaultPortUpgrade
+}
+
+/**
  * Drop credential headers when a redirect leaves the origin host or
  * port. OkHttp itself only strips `Authorization` on a host change, so
  * a custom credential header would otherwise be forwarded to the
@@ -231,7 +257,7 @@ internal fun requireNoHttpsDowngrade(request: Request) {
 internal fun stripCredentialHeadersOnRedirect(request: Request): Request {
     val origin = request.tag(CleartextOriginTag::class.java) ?: return request
     val url = request.url
-    val crossOrigin = CleartextGate.normalizeHost(url.host) != origin.host || url.port != origin.port
+    val crossOrigin = isCrossOriginHop(origin.scheme, origin.host, origin.port, url.scheme, url.host, url.port)
     if (!crossOrigin) return request
     val names = request.headers.names().filter { isCredentialHeaderName(it) }
     if (names.isEmpty()) return request
@@ -243,10 +269,10 @@ internal fun stripCredentialHeadersOnRedirect(request: Request): Request {
 /**
  * Install the cleartext gate on this client. The application interceptor
  * decides before any connection is opened; the network interceptor
- * re-checks every redirect hop, so a redirect to a different http host
- * (including an https-to-http downgrade) needs its own approval. A hop
- * to the same host already approved for this call passes without asking
- * again, which is what "allow once" means for one request. An
+ * re-checks every redirect hop, so a redirect to a different http target
+ * (scheme, host, or port; including an https-to-http downgrade) needs its
+ * own approval. A hop to the same target already approved for this call
+ * passes without asking again, which is what "allow once" means for one request. An
  * https-to-http downgrade hop is always refused (see
  * [requireNoHttpsDowngrade]) and credential headers never follow a
  * redirect to another host or port (see
@@ -263,7 +289,7 @@ internal class CleartextApplicationInterceptor : Interceptor {
         val original = chain.request()
         val url = original.url
         // Tag the first hop's origin so redirect hops can tell a downgrade
-        // or host change from the original target. A derived client that
+        // or origin change from the original target. A derived client that
         // carries the gate twice keeps the first tag.
         val request = if (original.tag(CleartextOriginTag::class.java) == null) {
             original.newBuilder()
@@ -280,14 +306,12 @@ internal class CleartextApplicationInterceptor : Interceptor {
         }
         // A client derived from an already gated client carries the gate
         // twice; the tag keeps that from asking twice for one call.
-        if (request.tag(CleartextApprovedTag::class.java)?.host ==
-            CleartextGate.normalizeHost(url.host)
-        ) {
+        if (request.tag(CleartextApprovedTag::class.java)?.target == cleartextApprovedTarget(url)) {
             return chain.proceed(request)
         }
         CleartextGate.requireAllowed(url.scheme, url.host)
         val tagged = request.newBuilder()
-            .tag(CleartextApprovedTag::class.java, CleartextApprovedTag(CleartextGate.normalizeHost(url.host)))
+            .tag(CleartextApprovedTag::class.java, CleartextApprovedTag(cleartextApprovedTarget(url)))
             .build()
         return chain.proceed(tagged)
     }
@@ -297,17 +321,19 @@ internal class CleartextNetworkInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         // Downgrade refusal and credential-header stripping run before
         // the approval check so a hop to a direct (private) or
-        // previously approved host still cannot carry credentials in
+        // previously approved target still cannot carry credentials in
         // plain text or to a different origin.
         requireNoHttpsDowngrade(chain.request())
-        val request: Request = stripCredentialHeadersOnRedirect(chain.request())
+        var request: Request = stripCredentialHeadersOnRedirect(chain.request())
         val url = request.url
         if (url.scheme != "http" || CleartextGate.isDirectCleartextHost(url.host)) {
             return chain.proceed(request)
         }
-        val approvedHost = request.tag(CleartextApprovedTag::class.java)?.host
-        if (approvedHost != CleartextGate.normalizeHost(url.host)) {
+        if (request.tag(CleartextApprovedTag::class.java)?.target != cleartextApprovedTarget(url)) {
             CleartextGate.requireAllowed(url.scheme, url.host)
+            request = request.newBuilder()
+                .tag(CleartextApprovedTag::class.java, CleartextApprovedTag(cleartextApprovedTarget(url)))
+                .build()
         }
         return chain.proceed(request)
     }

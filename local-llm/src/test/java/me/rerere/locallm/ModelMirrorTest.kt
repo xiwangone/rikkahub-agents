@@ -157,4 +157,29 @@ class ModelMirrorTest {
         assertFalse(LocalGpuDecision.isAdrenoClass(null, "SMT-X510", "mtk"))
         assertFalse(LocalGpuDecision.isAdrenoClass("MediaTek", "MT6989", "mt6989"))
     }
+
+    @Test fun `ipv6 literal is normalized without double brackets and parses cleanly`() {
+        val normalized = ModelMirrors.normalizeBaseUrl("https://[2001:db8::1]/hf")
+        assertEquals("https://[2001:db8::1]/hf", normalized)
+        assertEquals("https://[2001:db8::1]:8443/hf", ModelMirrors.normalizeBaseUrl("[2001:db8::1]:8443/hf"))
+        assertEquals("[2001:db8::1]", java.net.URI(normalized.orEmpty()).host)
+    }
+
+    @Test fun `ipv6 loopback unspecified link-local and ipv4-mapped forms are rejected`() {
+        listOf(
+            "https://[::1]",
+            "https://[0:0:0:0:0:0:0:1]",
+            "https://[::]",
+            "https://[0:0:0:0:0:0:0:0]",
+            "https://[::ffff:127.0.0.1]",
+            "https://[::ffff:7f00:1]",
+            "https://[::ffff:169.254.169.254]",
+            "https://[::ffff:0.0.0.0]",
+            "https://[::127.0.0.1]",
+            "https://[fe80::1]",
+            "https://[febf::1]",
+        ).forEach { url ->
+            assertNull("should reject $url", ModelMirrors.normalizeBaseUrl(url))
+        }
+    }
 }

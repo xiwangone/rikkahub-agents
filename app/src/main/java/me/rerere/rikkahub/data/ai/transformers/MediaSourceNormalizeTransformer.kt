@@ -19,6 +19,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.util.encodeBase64
 import me.rerere.rikkahub.data.ai.LoggedOkHttpClients
 import me.rerere.rikkahub.data.ai.net.GuardedDns
+import me.rerere.rikkahub.data.ai.net.parseNumericIpv4Literal
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
@@ -284,10 +285,16 @@ private fun isPubliclyRoutable(host: String): Boolean {
     val addresses =
         runCatching { InetAddress.getAllByName(normalized) }.getOrNull() ?: return false
     if (addresses.isEmpty()) return false
-    return addresses.all { isPublicAddress(it) }
+    // Benchmarking range: refused as a literal host, allowed as a DNS answer
+    // (TUN fake-ip modes resolve public domains into 198.18.0.0/15).
+    val literalHost = normalized.contains(':') ||
+        parseNumericIpv4Literal(normalized) != null
+    return addresses.all { isPublicAddress(it, blockBenchmarking = literalHost) }
 }
 
-private fun isPublicAddress(address: InetAddress): Boolean {
+private fun isBenchmarkingRange(b0: Int, b1: Int): Boolean = b0 == 198 && b1 in 18..19
+
+private fun isPublicAddress(address: InetAddress, blockBenchmarking: Boolean): Boolean {
     if (address.isLoopbackAddress || address.isAnyLocalAddress) return false
     if (address.isLinkLocalAddress || address.isSiteLocalAddress) return false
     if (address.isMulticastAddress) return false
@@ -297,7 +304,8 @@ private fun isPublicAddress(address: InetAddress): Boolean {
         val b0 = raw[0].toInt() and 0xff
         val b1 = raw[1].toInt() and 0xff
         if (b0 == 100 && b1 in 64..127) return false // CGNAT 100.64.0.0/10
-        if (b0 == 198 && (b1 == 18 || b1 == 19)) return false // 198.18.0.0/15 (benchmarking)
+        // 198.18.0.0/15 benchmarking literal
+        if (blockBenchmarking && isBenchmarkingRange(b0, b1)) return false
     }
     if (raw.size != 16) return true
     val first = raw[0].toInt() and 0xff

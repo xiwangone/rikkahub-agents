@@ -1,5 +1,6 @@
 package me.rerere.ai.util
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -15,8 +16,8 @@ import me.rerere.common.android.Logging
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.ResponseBody
-import okhttp3.internal.http.RealResponseBody
 
 fun List<CustomHeader>.toHeaders(): Headers {
     return Headers.Builder().apply {
@@ -28,7 +29,7 @@ fun List<CustomHeader>.toHeaders(): Headers {
                         "Custom header '${it.name}' value is in degraded state (ciphertext could not be decrypted; original ciphertext is preserved). Please re-enter the header value in Settings.",
                     )
                 }
-                add(it.name, ProviderKeyRefs.expandEmbedded(it.value))
+                add(it.name, ProviderKeyRefs.expandEmbedded(it.value, it.name))
             }
     }.build()
 }
@@ -68,10 +69,58 @@ fun Request.Builder.configureSessionHeaders(url: String, sessionId: String?): Re
 }
 
 fun ResponseBody.stringSafe(): String? {
-    return when (this) {
-        is RealResponseBody -> string()
-        else -> null
+    // Synthetic bodies (and custom ResponseBody implementations) are still valid OkHttp
+    // response bodies. Restricting this to RealResponseBody silently discarded their content,
+    // which made SSE error handlers lose the actual error and its HTTP context in tests/adapters.
+    return runCatching { string() }.getOrNull()
+}
+
+/**
+ * Response metadata that is not represented directly by [HttpException] (notably headers and
+ * protocol) is retained as its cause when an SSE error body is malformed or otherwise parsed.
+ * Consumers that only classify [HttpException] by status/code continue to see the same type.
+ */
+internal class SseHttpResponseMetadataException(
+    val statusCode: Int,
+    val headers: Headers,
+    val protocol: okhttp3.Protocol,
+    val requestUrl: String,
+    val safeLogMessage: String? = null,
+    val redactMessageFromLogs: Boolean = false,
+) : java.io.IOException("SSE HTTP response metadata (HTTP $statusCode)")
+
+/**
+ * Convert an SSE failure response into the normal HTTP error while preserving its complete
+ * response metadata. [bodyRaw] may be supplied by callers that already consumed the body.
+ */
+fun Response.sseErrorAsHttpException(bodyRaw: String? = body?.stringSafe()): HttpException {
+    val bodyText = bodyRaw.orEmpty()
+    val bodyIsEmpty = bodyText.isBlank()
+    val bodyParsesAsJson = !bodyIsEmpty && runCatching { Json.parseToJsonElement(bodyText) }.isSuccess
+    val exception = if (bodyIsEmpty) {
+        HttpException(
+            message = "Stream failed (HTTP $code)",
+            statusCode = code,
+            retryAfterMs = retryAfterMs(),
+        )
+    } else {
+        errorAsHttpException(bodyText)
     }
+    exception.initCause(
+        SseHttpResponseMetadataException(
+            statusCode = code,
+            headers = headers,
+            protocol = protocol,
+            requestUrl = request.url.toString(),
+            safeLogMessage = when {
+                bodyIsEmpty -> null
+                !bodyParsesAsJson -> "SSE error body could not be parsed (HTTP $code)"
+                else -> null
+            },
+            redactMessageFromLogs = bodyIsEmpty,
+        ),
+    )
+    return exception
 }
 
 /**

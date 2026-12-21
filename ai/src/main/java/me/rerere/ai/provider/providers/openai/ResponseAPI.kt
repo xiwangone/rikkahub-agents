@@ -62,6 +62,7 @@ import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.retryAfterMs
+import me.rerere.ai.util.sseErrorAsHttpException
 import me.rerere.ai.util.stringSafe
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.common.android.Logging
@@ -378,6 +379,9 @@ class ResponseAPI(
                     // 解析失败时不记 body 原文：只在汇总行里留一句。
                     bodyParseError = e
                 }
+                if (response != null && !response.isSuccessful) {
+                    exception = response.sseErrorAsHttpException(bodyRaw)
+                }
                 if (receivedMeaningfulOutput.get()) {
                     exception = ResponseStreamFailureException(
                         receivedMeaningfulOutput = true,
@@ -390,7 +394,7 @@ class ResponseAPI(
                 AppLogger.e(
                     TAG,
                     "onFailure: HTTP ${response?.code ?: "?"}: " +
-                        "${exception.logSafeMessage() ?: "Stream failed"}" +
+                        "${exception.logSafeMessage() ?: "Response stream failed (HTTP ${response?.code ?: "?"})"}" +
                         if (bodyParseError != null) " (error body unparseable: ${bodyParseError.logSafeMessage()})" else "",
                     exception,
                 )

@@ -243,4 +243,55 @@ class LogRedactorTest {
         assertEquals("***", headers.getValue("x-custom-auth"))
         assertEquals("text/event-stream", headers.getValue("Accept"))
     }
+
+    @Test
+    fun `redacts telegram bot tokens in free text`() {
+        val token = "123456789:AAH_abcdefghijklmnopqrstuvwxyz12345"
+        val out = LogRedactor.maskText("https://api.telegram.org/bot$token/getUpdates")
+        assertFalse(out, out.contains(token))
+        assertTrue(out, out.contains("***"))
+    }
+
+    @Test
+    fun `redacts url userinfo credentials in maskUrl and maskText`() {
+        val url = "https://alice:SuperSecretPass99@proxy.example.com:8080/path?api_key=abcdef123456"
+        val maskedUrl = LogRedactor.maskUrl(url)
+        assertFalse(maskedUrl, maskedUrl.contains("SuperSecretPass99"))
+        assertFalse(maskedUrl, maskedUrl.contains("abcdef123456"))
+        assertTrue(maskedUrl, maskedUrl.contains("https://alice:***@proxy.example.com:8080/path"))
+
+        val maskedText = LogRedactor.maskText("connecting via $url failed")
+        assertFalse(maskedText, maskedText.contains("SuperSecretPass99"))
+        assertFalse(maskedText, maskedText.contains("abcdef123456"))
+    }
+
+    @Test
+    fun `redacts cookie, set-cookie, and basic authorization headers in free text`() {
+        val sample =
+            "Cookie: session_id=supersecretcookie123; theme=dark\n" +
+                "Set-Cookie: sid=anothersecret456; HttpOnly\n" +
+                "Authorization: Basic dXNlcjpzdXBlcnNlY3JldA=="
+        val out = LogRedactor.maskText(sample)
+        assertFalse(out, out.contains("supersecretcookie123"))
+        assertFalse(out, out.contains("anothersecret456"))
+        assertFalse(out, out.contains("dXNlcjpzdXBlcnNlY3JldA=="))
+        assertTrue(out, out.contains("Cookie: ***"))
+        assertTrue(out, out.contains("Set-Cookie: ***"))
+        assertTrue(out, out.contains("Authorization: Basic "))
+    }
+
+    @Test
+    fun `redacts pem private key blocks and seed or totp keyed secrets`() {
+        val pem =
+            "-----BEGIN RSA PRIVATE KEY-----\n" +
+                "MIIEpAIBAAKCAQEA1234567890abcdef\n" +
+                "-----END RSA PRIVATE KEY-----"
+        val outPem = LogRedactor.maskText("key dump:\n$pem\nend")
+        assertFalse(outPem, outPem.contains("MIIEpAIBAAKCAQEA"))
+        assertTrue(outPem, outPem.contains("[REDACTED PRIVATE KEY]"))
+
+        val outSeed = LogRedactor.maskText("seed=JBSWY3DPEHPK3PXP totp=9876543210")
+        assertFalse(outSeed, outSeed.contains("JBSWY3DPEHPK3PXP"))
+        assertFalse(outSeed, outSeed.contains("9876543210"))
+    }
 }

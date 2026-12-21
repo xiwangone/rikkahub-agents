@@ -80,14 +80,31 @@ fun Context.readClipboardText(): String {
 /**
  * Write text into clipboard
  */
-fun Context.writeClipboardText(text: String) {
+fun Context.writeClipboardText(
+    text: String,
+    sensitive: Boolean = false,
+    label: String = "text",
+) {
     val clipboardManager =
         getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
     runCatching {
-        clipboardManager.setPrimaryClip(android.content.ClipData.newPlainText("text", text))
+        val clip = android.content.ClipData.newPlainText(label, text)
+        if (sensitive) {
+            val extras = android.os.PersistableBundle().apply {
+                val key =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        android.content.ClipDescription.EXTRA_IS_SENSITIVE
+                    } else {
+                        "android.content.extra.IS_SENSITIVE"
+                    }
+                putBoolean(key, true)
+            }
+            clip.description.extras = extras
+        }
+        clipboardManager.setPrimaryClip(clip)
         // Never log the payload: clipboard writes routinely carry passwords/tokens, and
         // logcat is readable via adb and bugreports.
-        AppLog.i(TAG, "writeClipboardText: ${text.length} chars")
+        AppLog.i(TAG, "writeClipboardText: ${text.length} chars (sensitive=$sensitive)")
     }.onFailure {
         AppLog.e(TAG, "writeClipboardText failed (${text.length} chars)", it)
         showToastOnMainThread(getString(R.string.toast_clipboard_write_failed))

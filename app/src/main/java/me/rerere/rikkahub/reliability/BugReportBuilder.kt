@@ -15,6 +15,7 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.utils.LogRedactor
 
 private const val TAG = "BugReportBuilder"
 
@@ -113,7 +114,7 @@ class BugReportBuilder(
                     lines.joinToString("\n")
                 }
             proc.waitFor()
-            SecretRedactor.redact(raw)
+            LogRedactor.maskText(SecretRedactor.redact(raw))
         } catch (t: Throwable) {
             AppLog.w(TAG, "captureLogcat failed", t)
             "(logcat capture failed: ${t.message ?: t.javaClass.simpleName})"

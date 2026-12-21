@@ -530,7 +530,7 @@ class SettingLocalLlmViewModel(
         target: java.io.File,
     ) {
         val mirror = prefs.selectedMirror()
-        val expected = catalogExpectation(fileName)
+        val expected = catalogExpectation(url)
         ModelInstall.download(
             client = httpClient,
             url = url,
@@ -788,12 +788,14 @@ internal fun deriveLocalModelCapabilities(
     }
 
 /** Registered (size, sha256) for a catalog file, whichever runtime's catalog lists
- *  it. Manual installs of a catalog file get verified too; unknown files return
- *  null and surface their hash instead. */
-private fun catalogExpectation(fileName: String): Pair<Long, String?>? {
-    me.rerere.llamacpp.LlamaCppCatalog.ENTRIES.firstOrNull { it.file == fileName }
+ *  it. Only a URL identical to the entry's [resolveUrl] (same repo + file) gets the
+ *  expectation: a same-named file pasted from another repo/revision is a different
+ *  binary and must not be verified against the catalog; it returns null and
+ *  surfaces its hash instead. */
+internal fun catalogExpectation(url: String): Pair<Long, String?>? {
+    me.rerere.llamacpp.LlamaCppCatalog.ENTRIES.firstOrNull { it.resolveUrl() == url }
         ?.let { return it.sizeBytes to it.sha256 }
-    me.rerere.locallm.litert.LiteRtCatalog.ENTRIES.firstOrNull { it.modelFile == fileName }
+    me.rerere.locallm.litert.LiteRtCatalog.ENTRIES.firstOrNull { it.resolveUrl() == url }
         ?.let { return it.sizeBytes to it.sha256 }
     return null
 }

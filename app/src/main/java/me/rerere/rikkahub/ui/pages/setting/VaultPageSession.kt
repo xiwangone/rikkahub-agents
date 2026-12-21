@@ -48,6 +48,7 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.theme.UiSpacing
+import me.rerere.rikkahub.utils.writeClipboardText
 
 private const val CLIPBOARD_LABEL = "vault-session"
 
@@ -207,8 +208,7 @@ internal fun VaultSessionSection(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(CLIPBOARD_LABEL, token))
+                                context.writeClipboardText(token, sensitive = true, label = CLIPBOARD_LABEL)
                                 onSessionResultChange(sessionCopiedText)
                             },
                             modifier = Modifier.weight(1f),
@@ -293,8 +293,7 @@ internal fun VaultSessionSection(
                                         scope.launch {
                                             val token = vaultSessionManager.reissueTokenFor(s.id)
                                             if (token != null) {
-                                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(CLIPBOARD_LABEL, token))
+                                                context.writeClipboardText(token, sensitive = true, label = CLIPBOARD_LABEL)
                                                 onSessionResultChange(tokenCopiedText)
                                             }
                                         }

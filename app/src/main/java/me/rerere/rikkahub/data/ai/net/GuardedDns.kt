@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
  *
  * 169.254.169.254, the cloud metadata address, falls out of the link-local check.
  */
-internal fun InetAddress.isBlockedTarget(): Boolean {
+internal fun InetAddress.isBlockedTarget(blockBenchmarking: Boolean = true): Boolean {
     if (isLoopbackAddress || isAnyLocalAddress || isLinkLocalAddress ||
         isSiteLocalAddress || isMulticastAddress
     ) {
@@ -29,8 +29,11 @@ internal fun InetAddress.isBlockedTarget(): Boolean {
         val first = b[0].toInt() and 0xFF
         val second = b[1].toInt() and 0xFF
         if (first == 100 && second in 64..127) return true
-        // 198.18.0.0/15 benchmarking range is not site-local either.
-        if (first == 198 && second in 18..19) return true
+        if (blockBenchmarking && first == 198 && second in 18..19) return true
+        // 198.18.0.0/15 (benchmarking): blocked for IP literals, allowed when it is a DNS
+        // answer. TUN fake-ip modes resolve every public domain into this range, so
+        // blocking resolved answers breaks all guarded downloads in that setup, while a
+        // literal in the URL (initial or redirect hop) stays refused.
     }
     // fc00::/7 (unique-local) is not covered by isSiteLocalAddress, which only matches
     // the deprecated fec0::/10 for Inet6Address.
@@ -69,7 +72,7 @@ class GuardedDns(
         val addresses = delegate.lookup(hostname)
         if (allowPrivate || normalizeDnsHost(hostname) in normalizedAllowedPrivateHosts) return addresses
 
-        val blocked = addresses.firstOrNull { it.isBlockedTarget() }
+        val blocked = addresses.firstOrNull { it.isBlockedTarget(blockBenchmarking = false) }
         if (blocked != null) {
             throw UnknownHostException(
                 "blocked_private_address: $hostname resolves to ${blocked.hostAddress}",
@@ -151,7 +154,8 @@ private val NUMERIC_IPV4_ATTEMPT_RE =
     Regex("""^(0[xX][0-9a-fA-F]+|[0-9]+)(\.(0[xX][0-9a-fA-F]+|[0-9]+)){0,3}$""")
 
 /**
- * True when [host] is an IP literal that [isBlockedTarget] refuses. OkHttp routes a
+ * True when [host] is an IP literal that [isBlockedTarget] refuses (benchmarking-range
+ * literals included; only DNS answers in that range are allowed). OkHttp routes a
  * literal-IP host straight to the socket without consulting the custom [Dns] (its route
  * selector short-circuits `canParseAsIpAddress`), so [GuardedDns] never sees it; a caller
  * uses this to reject such a host before dialing.
@@ -211,7 +215,7 @@ internal fun OkHttpClient.withEgressGuard(
                 hostIsBlockedLiteral(host)
             val privateAddressOutsideAllowedOrigin = normalizedAllowedPrivateOrigins.isNotEmpty() &&
                 url.originKey() !in normalizedAllowedPrivateOrigins &&
-                chain.connection()?.route()?.socketAddress?.address?.isBlockedTarget() == true
+                chain.connection()?.route()?.socketAddress?.address?.isBlockedTarget(blockBenchmarking = false) == true
             if (!allowPrivate && (blockedLiteral || privateAddressOutsideAllowedOrigin)) {
                 throw UnknownHostException("blocked_private_address: $host")
             }

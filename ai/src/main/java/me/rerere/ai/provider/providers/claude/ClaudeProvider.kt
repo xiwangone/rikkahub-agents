@@ -73,6 +73,7 @@ import me.rerere.ai.util.parseErrorDetail
 import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.retainedHistoryImages
 import me.rerere.ai.util.retryAfterMs
+import me.rerere.ai.util.sseErrorAsHttpException
 import me.rerere.ai.util.shortRequestClient
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.android.Logging
@@ -544,6 +545,9 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                     // 解析失败时不记 body 原文：只在汇总行里留一句。
                     bodyParseError = e
                 } finally {
+                    if (response != null && !response.isSuccessful) {
+                        exception = response.sseErrorAsHttpException(bodyRaw)
+                    }
                     // 一次流失败只留 1 条：HTTP 状态 + 最终异常摘要。汇总行必须在
                     // close() 之前落盘：close 会唤醒收集端，写在它之后汇总行可能
                     // 晚于流终止到达。
@@ -919,7 +923,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 }.onFailure {
                     AppLogger.w(TAG, "encode image failed: $url", it)
                     put("type", "text")
-                    put("text", "")
+                    put("text", "Error: Failed to encode image to base64")
                 }
             }
         }

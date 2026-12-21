@@ -200,6 +200,28 @@ class ProviderKeyRefsTest {
     }
 
     @Test
+    fun `unresolved embedded fragment is logged by header name and length only`() {
+        val logged = mutableListOf<String>()
+        me.rerere.common.log.AppLogger.install(object : me.rerere.common.log.AppLogger.Sink {
+            override fun d(tag: String, message: String) { logged += message }
+            override fun i(tag: String, message: String) { logged += message }
+            override fun w(tag: String, message: String) { logged += message }
+            override fun w(tag: String, message: String, tr: Throwable?) { logged += message }
+            override fun e(tag: String, message: String) { logged += message }
+            override fun e(tag: String, message: String, tr: Throwable?) { logged += message }
+        })
+        ProviderKeyRefs.resolve = { null }
+        assertEquals(
+            "sid=ab\$\$Xy12z",
+            ProviderKeyRefs.expandEmbedded("sid=ab\$\$Xy12z", headerName = "Cookie"),
+        )
+        val line = logged.single()
+        assertTrue(line.contains("Cookie"))
+        assertTrue(line.contains("length 7"))
+        assertTrue(!line.contains("Xy12z"))
+    }
+
+    @Test
     fun `whole value reference still throws when unresolved`() {
         ProviderKeyRefs.resolve = { null }
         assertThrows(IllegalStateException::class.java) {

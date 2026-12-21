@@ -50,7 +50,9 @@ object ModelInstall {
 
         /** [retryable] marks failures a different host could plausibly fix (connect,
          *  timeout, HTTP error, wrong bytes from a mirror). The mirror fallback in
-         *  [download] keys off it; other failures surface immediately. */
+         *  [download] keys off it; other failures surface immediately. A mid-body
+         *  read interruption or short download is NOT retryable: falling back would
+         *  delete the partial and defeat resume on the same host. */
         data class Failed(val cause: Throwable, val retryable: Boolean = false) : Progress()
     }
 
@@ -312,15 +314,10 @@ object ModelInstall {
             return@flow
         }
         val partial = File(target.absolutePath + ".partial")
-        // Resume support: if a `.partial` survives from a prior interrupted attempt, ask
-        // the server for `Range: bytes=<existing-size>-`. HuggingFace's `/resolve/` URLs
-        // serve immutable per-commit files so the partial bytes are guaranteed to match
-        // the rest of the response. If the server returns 206 we append; if it returns
-        // 200 (Range not honored) we silently overwrite the partial; if 416 (partial >=
-        // server's file size, e.g. server file shrank or partial corrupt-trailing) we
-        // delete + restart from zero. Without this, leaving the Settings page mid-
-        // download cancelled the coroutine and the next tap re-downloaded the entire
-        // multi-GB file from scratch.
+        // Resume only when the sidecar identifies this exact request URL and has a
+        // validator (or the caller's trusted catalog SHA-256). The final redirect URL
+        // and validator are checked again against a 206 response before appending:
+        // mirrors/CDNs may serve different objects despite an unchanged request host.
         //
         // The per-commit guarantee only holds for a pinned commit hash in the resolve
         // path. A branch name (e.g. /resolve/main/) can move between attempts, and
@@ -330,14 +327,22 @@ object ModelInstall {
         val normalized = normalizeHuggingFaceUrl(url)
         val requestHost = runCatching { java.net.URI(normalized).host }.getOrNull()?.lowercase()
         var resumeFrom = if (partial.exists() && partial.length() > 0) partial.length() else 0L
-        // A partial is only resumable against the host that produced it, proven by
-        // the sidecar written when its bytes arrived. Switching mirror (or a legacy
-        // partial with no sidecar) restarts instead of splicing two sources.
+        // Bind partial bytes to the complete source URL, not merely the host. Legacy
+        // sidecars and partials without a validator are deliberately not resumable.
         val partialMeta = readPartialMeta(partial)
-        if (resumeFrom > 0 && partialMeta?.host != requestHost) {
+        val expectedSha = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val matchingTrustedDigest = expectedSha != null &&
+            partialMeta?.expectedSha256?.equals(expectedSha, ignoreCase = true) == true
+        val hasStoredValidator = usableEtag(partialMeta?.etag) != null || partialMeta?.lastModified != null
+        if (resumeFrom > 0 && (
+                partialMeta?.host != requestHost ||
+                    partialMeta?.requestUrlHash != urlFingerprint(normalized) ||
+                    (!hasStoredValidator && !matchingTrustedDigest)
+                )
+        ) {
             AppLogger.w(
                 TAG,
-                "Partial file source ${partialMeta?.host} does not match $requestHost; " +
+                "Partial file source or validator does not match the requested URL; " +
                     "discarding $resumeFrom partial bytes and restarting from 0",
             )
             deletePartial(partial)
@@ -360,7 +365,7 @@ object ModelInstall {
             // If-Range makes the server answer 200 (full body) instead of 206 when
             // the file changed since the partial was written; the 200 path below
             // then overwrites instead of splicing.
-            (partialMeta?.etag ?: partialMeta?.lastModified)?.let {
+            (usableEtag(partialMeta?.etag) ?: partialMeta?.lastModified)?.let {
                 requestBuilder.header("If-Range", it)
             }
         }
@@ -372,12 +377,42 @@ object ModelInstall {
         // Connect/DNS/timeout failures throw here, before any response exists. They are
         // the canonical mirror-fallback trigger, so they emit Failed(retryable) instead
         // of propagating out of the flow.
-        val response = try {
+        var response = try {
             guardedClient.newCall(request).execute()
         } catch (e: java.io.IOException) {
             AppLogger.w(TAG, "Download connect failed for $normalized: ${e.message}")
             emit(Progress.Failed(e, retryable = true))
             return@flow
+        }
+        if (resumeFrom > 0 && response.code == 206) {
+            // The final (post-redirect) URL must be the one that produced the
+            // partial, and either a strong validator must still match or a
+            // trusted catalog digest must cover the whole file. A changed
+            // redirect destination restarts even if the ETag happens to match:
+            // a different host may serve different bytes under the same tag.
+            val storedEtag = usableEtag(partialMeta?.etag)
+            val storedLastModified = partialMeta?.lastModified
+            val validatorMatches = partialMeta != null &&
+                (storedEtag != null || storedLastModified != null) &&
+                (storedEtag == null || storedEtag == usableEtag(response.header("ETag"))) &&
+                (storedLastModified == null || storedLastModified == response.header("Last-Modified"))
+            val responseMetaMatches = partialMeta != null &&
+                partialMeta.requestUrlHash == urlFingerprint(normalized) &&
+                partialMeta.finalUrlHash == urlFingerprint(response.request.url.toString()) &&
+                (validatorMatches || matchingTrustedDigest)
+            if (!responseMetaMatches) {
+                AppLogger.w(TAG, "Resume response source or validator changed; restarting")
+                response.close()
+                deletePartial(partial)
+                resumeFrom = 0L
+                val freshRequest = Request.Builder().url(normalized).build()
+                response = try {
+                    guardedClient.newCall(freshRequest).execute()
+                } catch (e: java.io.IOException) {
+                    emit(Progress.Failed(e, retryable = true))
+                    return@flow
+                }
+            }
         }
         response.use { response ->
             val finalUrl = response.request.url
@@ -385,20 +420,6 @@ object ModelInstall {
                 AppLogger.w(TAG, "Download refused: https request redirected to $finalUrl")
                 emit(Progress.Failed(
                     IllegalStateException("Download source redirected to a non-https address."),
-                    retryable = true,
-                ))
-                return@flow
-            }
-            // A resume that landed on a different host than the partial came from,
-            // with no validator to prove it is the same file, must not splice.
-            if (resumeFrom > 0 && response.code == 206 &&
-                !finalUrl.host.equals(requestHost, ignoreCase = true) &&
-                partialMeta?.etag == null
-            ) {
-                AppLogger.w(TAG, "Resume redirected to ${finalUrl.host}; discarding partial")
-                deletePartial(partial)
-                emit(Progress.Failed(
-                    IllegalStateException("Download source changed; tap Install again to restart."),
                     retryable = true,
                 ))
                 return@flow
@@ -450,6 +471,9 @@ object ModelInstall {
                     host = requestHost.orEmpty(),
                     etag = response.header("ETag"),
                     lastModified = response.header("Last-Modified"),
+                    requestUrlHash = urlFingerprint(normalized),
+                    finalUrlHash = urlFingerprint(finalUrl.toString()),
+                    expectedSha256 = expectedSha,
                 ),
             )
 
@@ -519,7 +543,8 @@ object ModelInstall {
                     "Download interrupted (${ioFailure::class.simpleName}: ${ioFailure.message}). " +
                     "Tap Install again to resume from where it stopped.",
                     ioFailure,
-                ), retryable = true))
+                    // 读取中断不跨源回退：回退会删 partial，断点续传失效；留给同主机续传。
+                ), retryable = false))
                 return@flow
             }
 
@@ -543,7 +568,8 @@ object ModelInstall {
                 emit(Progress.Failed(java.io.IOException(
                     "Download incomplete: received $totalRead of $total bytes. " +
                     "Tap Install again to resume from where it stopped."
-                ), retryable = true))
+                    // 下载不完整同样保留 partial、不跨源回退，下次在同一主机续传。
+                ), retryable = false))
                 return@flow
             }
             if (total == null) {
@@ -628,14 +654,33 @@ object ModelInstall {
         val host: String,
         val etag: String?,
         val lastModified: String?,
+        val requestUrlHash: String? = null,
+        val finalUrlHash: String? = null,
+        val expectedSha256: String? = null,
     )
+
+    private fun urlFingerprint(url: String): String = java.security.MessageDigest
+        .getInstance("SHA-256")
+        .digest(url.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun usableEtag(etag: String?): String? =
+        etag?.takeUnless { it.startsWith("W/", ignoreCase = true) }
 
     internal fun partialMetaFile(partial: File): File = File(partial.absolutePath + ".meta")
 
     internal fun writePartialMeta(partial: File, meta: PartialMeta) {
         runCatching {
             partialMetaFile(partial).writeText(
-                listOf(meta.host, meta.etag.orEmpty(), meta.lastModified.orEmpty())
+                listOf(
+                    "v2",
+                    meta.host,
+                    meta.etag.orEmpty(),
+                    meta.lastModified.orEmpty(),
+                    meta.requestUrlHash.orEmpty(),
+                    meta.finalUrlHash.orEmpty(),
+                    meta.expectedSha256.orEmpty(),
+                )
                     .joinToString("\n"),
             )
         }
@@ -645,12 +690,16 @@ object ModelInstall {
         val file = partialMetaFile(partial)
         if (!file.isFile) return null
         val lines = runCatching { file.readLines() }.getOrNull() ?: return null
-        val host = lines.getOrNull(0)?.trim()?.lowercase().orEmpty()
+        if (lines.firstOrNull()?.trim() != "v2") return null
+        val host = lines.getOrNull(1)?.trim()?.lowercase().orEmpty()
         if (host.isEmpty()) return null
         return PartialMeta(
             host = host,
-            etag = lines.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() },
-            lastModified = lines.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
+            etag = lines.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
+            lastModified = lines.getOrNull(3)?.trim()?.takeIf { it.isNotEmpty() },
+            requestUrlHash = lines.getOrNull(4)?.trim()?.takeIf { it.isNotEmpty() },
+            finalUrlHash = lines.getOrNull(5)?.trim()?.takeIf { it.isNotEmpty() },
+            expectedSha256 = lines.getOrNull(6)?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

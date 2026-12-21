@@ -60,6 +60,7 @@ import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.ai.util.retainedHistoryImages
 import me.rerere.ai.util.retryAfterMs
+import me.rerere.ai.util.sseErrorAsHttpException
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
@@ -185,6 +186,9 @@ internal class InteractionsAPI(
                     // 解析异常只在汇总行里留一句，不单独记一条。
                     bodyParseError = e
                 } finally {
+                    if (response != null && !response.isSuccessful) {
+                        exception = response.sseErrorAsHttpException(bodyRaw)
+                    }
                     // 本站此前失败时不记行（只在解析失败时记 1 条 e）：补 1 条汇总，
                     // 与其余 provider 一致——一次流失败留 1 条可查的记录。汇总行必须
                     // 在 close() 之前落盘：close 会唤醒收集端，写在它之后汇总行可能
@@ -192,7 +196,7 @@ internal class InteractionsAPI(
                     AppLogger.e(
                         TAG,
                         "onFailure: HTTP ${response?.code ?: "?"}: " +
-                            "${exception?.logSafeMessage() ?: "Stream failed"}" +
+                            "${exception?.logSafeMessage() ?: "Unknown error: ${response?.code ?: "?"}"}" +
                             if (bodyParseError != null) " (error body unparseable: ${bodyParseError.logSafeMessage()})" else "",
                         exception ?: bodyParseError,
                     )

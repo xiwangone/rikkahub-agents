@@ -59,10 +59,12 @@ object CrashHandler {
         throwable: Throwable,
     ) {
         val stackTrace =
-            buildString {
-                appendLine("Thread: ${thread.name}")
-                appendLine(throwable.stackTraceToString())
-            }.take(MAX_STACKTRACE_LENGTH)
+            LogRedactor.maskText(
+                buildString {
+                    appendLine("Thread: ${thread.name}")
+                    appendLine(throwable.stackTraceToString())
+                },
+            ).take(MAX_STACKTRACE_LENGTH)
         context
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit(commit = true) {

@@ -62,7 +62,7 @@ object LogRedactor {
     private const val KEYED_SECRET_KEYS =
         "authorization|proxy-authorization|x-api-key|api[-_]?key|apikey|x-auth-token|x-access-token|" +
             "access[-_]?token|auth[-_]?token|refresh[-_]?token|client[-_]?secret|secret|password|passwd|pwd|" +
-            "passphrase|credentials?|signature|private[-_]?key|bearer|" +
+            "passphrase|credentials?|signature|private[-_]?key|bearer|seed|totp|" +
             "code[-_]?verifier|authorization[-_]?code|code"
 
     /**
@@ -104,6 +104,26 @@ object LogRedactor {
         )
 
     private val BEARER_PREFIX_REGEX = Regex("""(?i)^Bearer\s+""")
+
+    /** PEM 私钥块（含多行正文）。 */
+    private val PEM_PRIVATE_KEY_REGEX =
+        Regex("""-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----""")
+
+    /** Telegram Bot Token（`<bot_id>:<30-40位字母数字下划线短横线>`）。 */
+    private val TELEGRAM_BOT_TOKEN_REGEX =
+        Regex("""(?:(?<=\bbot)|(?<![A-Za-z0-9_]))\d{8,12}:[A-Za-z0-9_-]{30,40}\b""")
+
+    /** URL 内嵌 userinfo 凭证（`scheme://user:pass@host`），保留 scheme 与用户名、掩掉口令。 */
+    private val URL_USERINFO_REGEX =
+        Regex("""(?i)\b([a-z][a-z0-9+.\-]*://)([^/\s:@"'<>]+):([^/\s@"'<>]+)@""")
+
+    /** 自由文本中的 Cookie / Set-Cookie 头（行内掩码，避免跨行吞掉正常日志）。 */
+    private val COOKIE_HEADER_REGEX =
+        Regex("""(?i)(\b(?:set-)?cookie\b\s*[:=]\s*)([^\r\n]+)""")
+
+    /** 自由文本中的 Authorization / Proxy-Authorization: Basic <base64> 凭证。 */
+    private val BASIC_AUTH_REGEX =
+        Regex("""(?i)(\b(?:proxy-)?authorization\b\s*[:=]\s*Basic\s+)([A-Za-z0-9+/=]+)""")
 
     /**
      * 对敏感值脱敏：前 3 后 3 + ***；长度不足 6 时完全隐藏。
@@ -155,10 +175,14 @@ object LogRedactor {
      * 对 URL 脱敏：query 中敏感参数的值替换为 `***`。
      */
     fun maskUrl(url: String): String {
-        val queryIndex = url.indexOf('?')
-        if (queryIndex < 0) return url
-        val base = url.substring(0, queryIndex)
-        val query = url.substring(queryIndex + 1)
+        val scrubbed =
+            URL_USERINFO_REGEX.replace(url) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}:***@"
+            }
+        val queryIndex = scrubbed.indexOf('?')
+        if (queryIndex < 0) return scrubbed
+        val base = scrubbed.substring(0, queryIndex)
+        val query = scrubbed.substring(queryIndex + 1)
         val maskedQuery =
             query.split('&').joinToString("&") { pair ->
                 val eq = pair.indexOf('=')
@@ -192,17 +216,35 @@ object LogRedactor {
         if (text.length > MAX_REDACT_CHARS) {
             return "[text too large to redact: ${text.length} chars]"
         }
-        var out = SECRET_PREFIX_REGEX.replace(text) { match ->
-            val raw = match.value
-            if (BEARER_PREFIX_REGEX.containsMatchIn(raw)) {
-                "Bearer " + maskSecret(raw.substringAfter(' '))
-            } else {
-                maskSecret(raw)
+        var out = PEM_PRIVATE_KEY_REGEX.replace(text, "[REDACTED PRIVATE KEY]")
+        out =
+            URL_USERINFO_REGEX.replace(out) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}:***@"
             }
-        }
+        out =
+            TELEGRAM_BOT_TOKEN_REGEX.replace(out) { match ->
+                maskSecret(match.value)
+            }
+        out =
+            BASIC_AUTH_REGEX.replace(out) { match ->
+                match.groupValues[1] + maskSecret(match.groupValues[2])
+            }
+        out =
+            COOKIE_HEADER_REGEX.replace(out) { match ->
+                match.groupValues[1] + "***"
+            }
+        out =
+            SECRET_PREFIX_REGEX.replace(out) { match ->
+                val raw = match.value
+                if (BEARER_PREFIX_REGEX.containsMatchIn(raw)) {
+                    "Bearer " + maskSecret(raw.substringAfter(' '))
+                } else {
+                    maskSecret(raw)
+                }
+            }
         out =
             QUERY_SECRET_REGEX.replace(out) { match ->
-                // group(1) = `?key=`（保留），group(2) = 值
+                // group(1) = ?key=（保留），group(2) = 值
                 match.groupValues[1] + maskSecret(match.groupValues[2])
             }
         out =

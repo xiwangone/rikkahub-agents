@@ -161,6 +161,9 @@ private fun InetAddress.isBlockedTarget(): Boolean {
         val first = b[0].toInt() and 0xFF
         val second = b[1].toInt() and 0xFF
         if (first == 100 && second in 64..127) return true
+        // This predicate only judges IP literals (see hostIsBlockedLiteral), so the
+        // benchmarking range is refused here; DNS answers never reach it.
+        if (first == 198 && second in 18..19) return true
     }
     // fc00::/7 (unique-local) is not covered by isSiteLocalAddress, which only matches
     // the deprecated fec0::/10 for Inet6Address.

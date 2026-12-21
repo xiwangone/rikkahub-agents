@@ -67,12 +67,12 @@ internal fun restoreNeedsSnapshot(
  * - 位置：noBackupFilesDir/restore-snapshots/，命名沿用 migration_rollback_ 前缀
  *   （旧版迁移回滚点在 cacheDir 同名前缀，[latest] 一并认，升级后仍可找回）；
  * - 保留最近 [MAX_RESTORE_SNAPSHOTS] 份，生成新快照后才清理旧的；
- * - 加密：有记住口令时沿用；没有时用一次性随机口令，口令经 Keystore 包裹存边车；
+ * - 加密：一律用一次性随机口令，口令经 Keystore 包裹存边车（不用记住口令：恢复会整份
+ *   替换设置里的加密开关与口令密文，回滚时记住口令可能已变或解不开）；
  * - 失败一律抛错：调用方必须中止恢复，不得假装有快照继续覆盖。
  */
 class RestoreSnapshotStore(
     private val context: Context,
-    private val backupEncryptionManager: BackupEncryptionManager,
 ) {
     private val dir: File get() = File(context.noBackupFilesDir, RESTORE_SNAPSHOT_DIR)
 
@@ -82,21 +82,16 @@ class RestoreSnapshotStore(
      */
     suspend fun create(prepare: suspend () -> PreparedBackup): File {
         val plainFile = prepare().file
-        var ephemeralPassword: String? = null
         var encryptedFile: File? = null
         var completed = false
         try {
-            encryptedFile =
-                if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                    backupEncryptionManager.maybeEncrypt(plainFile)
-                } else {
-                    val password = generatePassword()
-                    val encFile = File(plainFile.parentFile, plainFile.name + ".enc")
-                    BackupCrypto.encryptFile(plainFile, encFile, password)
-                    ephemeralPassword = password
-                    encFile
-                }
-            val target = moveIntoSnapshotDir(encryptedFile, ephemeralPassword)
+            // 一律用一次性随机口令 + Keystore 包裹边车：不依赖记住口令，
+            // 恢复覆盖 settings（含加密开关与口令密文）后照样能回滚。
+            val password = generatePassword()
+            val encFile = File(plainFile.parentFile, plainFile.name + ".enc")
+            encryptedFile = encFile
+            BackupCrypto.encryptFile(plainFile, encFile, password)
+            val target = moveIntoSnapshotDir(encFile, password)
             completed = true
             AppLog.i(TAG, "pre-restore snapshot created: ${target.name} (${target.length()} bytes)")
             prune()
@@ -164,7 +159,7 @@ class RestoreSnapshotStore(
         return !file.exists() || file.delete()
     }
 
-    /** 读边车里的一次性口令；无边车返回 null（走记住口令），解不开抛错不静默。 */
+    /** 读边车里的一次性口令；无边车返回 null（旧版快照，走记住口令），解不开抛错不静默。 */
     fun readPassword(file: File): String? {
         val sidecar = File(file.path + RESTORE_SNAPSHOT_PASSWORD_SUFFIX)
         if (!sidecar.isFile) return null

@@ -37,6 +37,12 @@ private const val MAX_HTTP_DOWNLOAD_BYTES = 32L * 1024 * 1024
 internal const val MAX_LOCAL_READ_BYTES = 32L * 1024 * 1024
 
 /**
+ * Per-file cap for inline audio/video base64 (20 MiB, aligned with common
+ * multimodal inline-data limits) so large media is not buffered whole in memory.
+ */
+internal const val MAX_MEDIA_BASE64_BYTES = 20L * 1024 * 1024
+
+/**
  * 分块读取输入流，累计超过 [maxBytes] 即抛 [java.io.IOException]。
  * 远端内容体积不可信，[InputStream.readBytes] 会按实际大小无界分配。
  */
@@ -202,6 +208,16 @@ data class EncodedImage(
     val mimeType: String
 )
 
+/** Stable, machine-recognizable failure raised when image encoding cannot produce a payload. */
+internal class ImageEncodingException(cause: Throwable? = null) :
+    IllegalStateException("image_encoding_failed: image could not be encoded", cause)
+
+/** Validate the encoder result before it can be cached or serialized into an outgoing request. */
+internal fun requireImageEncodingOutput(encoded: String, encoderSucceeded: Boolean): String {
+    if (!encoderSucceeded || encoded.isEmpty()) throw ImageEncodingException()
+    return encoded
+}
+
 internal enum class ExifTransformType {
     NONE,
     FLIP_HORIZONTAL,
@@ -259,7 +275,7 @@ private object EncodedImageCache {
 
 fun UIMessagePart.Image.encodeBase64(withPrefix: Boolean = true): Result<EncodedImage> {
     EncodedImageCache.get(url, withPrefix)?.let { return Result.success(it) }
-    return runCatching {
+    val result = runCatching {
     when {
         this.url.startsWith("file://") -> {
             val filePath =
@@ -308,7 +324,15 @@ fun UIMessagePart.Image.encodeBase64(withPrefix: Boolean = true): Result<Encoded
         }
         else -> throw IllegalArgumentException("Unsupported URL format: $url")
     }
-    }.onSuccess { EncodedImageCache.put(url, withPrefix, it) }
+    }
+    // Failures stay a failed Result (export and history replay degrade per part),
+    // but always as the typed, stable ImageEncodingException so request builders
+    // can surface a visible placeholder instead of an empty part.
+    val normalized = result.exceptionOrNull()?.let { failure ->
+        if (failure is ImageEncodingException) result
+        else Result.failure(ImageEncodingException(failure))
+    } ?: result
+    return normalized.onSuccess { EncodedImageCache.put(url, withPrefix, it) }
 }
 
 /**
@@ -441,7 +465,7 @@ fun UIMessagePart.Video.encodeBase64(withPrefix: Boolean = true): Result<String>
             if (!file.exists()) {
                 throw IllegalArgumentException("File does not exist: ${this.url}")
             }
-            val encoded = file.encodeToBase64Streaming()
+            val encoded = file.encodeToBase64Streaming(MAX_MEDIA_BASE64_BYTES)
             if (withPrefix) "data:video/mp4;base64,$encoded" else encoded
         }
 
@@ -458,7 +482,7 @@ fun UIMessagePart.Audio.encodeBase64(withPrefix: Boolean = true): Result<String>
             if (!file.exists()) {
                 throw IllegalArgumentException("File does not exist: ${this.url}")
             }
-            val encoded = file.encodeToBase64Streaming()
+            val encoded = file.encodeToBase64Streaming(MAX_MEDIA_BASE64_BYTES)
             if (withPrefix) "data:audio/mp3;base64,$encoded" else encoded
         }
 
@@ -508,10 +532,13 @@ private fun File.compressAndEncode(
 /** JPEG + base64 的统一出口：强制 JPEG，因为很多提供商不支持 webp。 */
 private fun Bitmap.compressToBase64Jpeg(quality: Int): String {
     val out = ByteArrayOutputStream()
-    Base64OutputStream(out, Base64.NO_WRAP).use { stream ->
+    val encoderSucceeded = Base64OutputStream(out, Base64.NO_WRAP).use { stream ->
         compress(Bitmap.CompressFormat.JPEG, quality, stream)
     }
-    return out.toString(Charsets.ISO_8859_1.name())
+    return requireImageEncodingOutput(
+        encoded = out.toString(Charsets.ISO_8859_1.name()),
+        encoderSucceeded = encoderSucceeded,
+    )
 }
 
 private fun File.normalizeByExif(bitmap: Bitmap): Bitmap {
@@ -551,14 +578,38 @@ private fun applyExifTransform(bitmap: Bitmap, transform: ExifTransformType): Bi
     }.getOrElse { bitmap }
 }
 
-private fun File.encodeToBase64Streaming(): String {
+internal fun File.checkBase64Size(maxBytes: Long = MAX_LOCAL_READ_BYTES) {
+    val fileSize = length()
+    if (fileSize > maxBytes) {
+        throw IllegalArgumentException(
+            "File exceeds the $maxBytes byte base64 limit ($fileSize bytes)",
+        )
+    }
+}
+
+private fun File.encodeToBase64Streaming(maxBytes: Long = MAX_LOCAL_READ_BYTES): String {
+    checkBase64Size(maxBytes)
     val byteArrayOutputStream = ByteArrayOutputStream()
     Base64OutputStream(byteArrayOutputStream, Base64.NO_WRAP).use { base64Stream ->
-        inputStream().use { input ->
-            input.copyTo(base64Stream, bufferSize = 8 * 1024)
-        }
+        inputStream().use { input -> copyBounded(input, base64Stream, maxBytes) }
     }
     return byteArrayOutputStream.toString(Charsets.ISO_8859_1.name())
+}
+
+private fun copyBounded(input: java.io.InputStream, out: java.io.OutputStream, maxBytes: Long) {
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) {
+            throw IllegalArgumentException(
+                "File exceeds the $maxBytes byte base64 limit",
+            )
+        }
+        out.write(buffer, 0, read)
+    }
 }
 
 internal fun calculateImageInSampleSize(
