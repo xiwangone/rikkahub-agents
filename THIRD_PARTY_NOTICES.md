@@ -29,9 +29,10 @@
 - 说明：以预编译二进制形式随工作区模块分发。
 
 ### MuPDF
-- 文件：`document/src/main/jniLibs/**/libmupdf_java.so`
+- 文件：`document/src/main/java/com/artifex/mupdf/fitz/`（Java 源，含 `android/` 子目录）；`document/src/main/jniLibs/arm64-v8a/libmupdf_java.so`、`document/src/main/jniLibs/x86_64/libmupdf_java.so`
 - 上游：https://mupdf.com / https://github.com/ArtifexSoftware/mupdf
 - 许可：**AGPL-3.0**（Artifex 亦提供商业授权）
+- 版本：1.28.5（Java 源与 arm64-v8a、x86_64 两套预编译二进制同批）
 - 说明：Gradle 依赖未声明其许可，特此补注；使用/再分发请遵守 AGPL-3.0 或获取商业许可。
 
 ### libsimple（SQLite FTS5 中文分词扩展）
