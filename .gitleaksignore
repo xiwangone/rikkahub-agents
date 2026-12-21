@@ -56,3 +56,4 @@ db07c2e9faa9d84d030b71416a4c6d77f03d3967:app/src/test/java/me/rerere/rikkahub/ui
 7ec878979d50745dee73551795ad1582addd0cdf:ai/src/test/java/me/rerere/ai/provider/providers/chatgpt/ChatGPTProviderTest.kt:generic-api-key:96
 747fb4567dc50f16db888841005226ec75379520:app/src/test/java/me/rerere/rikkahub/data/ai/RequestLoggingInterceptorTest.kt:generic-api-key:109
 34bad110c312e68d90c152a364a0b46cea157399:app/src/test/java/me/rerere/rikkahub/ui/pages/setting/SshTerminalHostLoadTest.kt:generic-api-key:81
+60e22a7a30dd1ce43c76bc4bcfe811584ea37984:app/src/test/java/me/rerere/rikkahub/data/vault/SshKeyGeneratorTest.kt:private-key:257
