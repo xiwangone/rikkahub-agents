@@ -329,9 +329,37 @@ class ConversationRepository(
         database.withTransaction {
             conversationDAO.insert(convEntity)
             messageNodeDAO.insertAll(nodeEntities)
+            // 索引与会话行、节点同事务：任一步失败整份回滚，不留无索引会话或孤儿索引。
+            messageFtsManager.indexConversationInTransaction(conversation)
         }
-        messageFtsManager.indexConversation(conversation)
     }
+
+    /**
+     * 批量导入的原子插入：整批会话、节点与索引在同一事务内提交，任一会话失败
+     * 整批回滚，不留已提交前缀。序列化在事务外先行完成，缩短写锁持有时间。
+     */
+    suspend fun insertConversationsAtomically(conversations: List<Conversation>) =
+        withContext(Dispatchers.IO) {
+            val prepared = conversations.map { conversation ->
+                Triple(
+                    conversation,
+                    conversationToConversationEntity(conversation),
+                    buildMessageNodeEntities(
+                        conversation.id.toString(),
+                        conversation.messageNodes,
+                    ),
+                )
+            }
+            if (prepared.isNotEmpty()) {
+                database.withTransaction {
+                    prepared.forEach { (conversation, convEntity, nodeEntities) ->
+                        conversationDAO.insert(convEntity)
+                        messageNodeDAO.insertAll(nodeEntities)
+                        messageFtsManager.indexConversationInTransaction(conversation)
+                    }
+                }
+            }
+        }
 
     suspend fun updateConversation(
         conversation: Conversation,
@@ -343,7 +371,7 @@ class ConversationRepository(
             // 只在内存里，重启即丢（此前只记一条 e 级日志，用户看不到任何提示）。
             // 改按节点 id 增量落盘：已有 id 只更新内容、保留库里的 node_index；新节点
             // 追加在 max(node_index) 之后。这种降级会话里的删除不生效（只记日志）。
-            // FTS 同样不改：indexConversation 按快照重建，会把跳过的节点从索引里删掉。
+            // FTS 只增改快照内消息并保留跳过节点的既有索引，不按不完整快照重建。
             AppLog.e(
                 TAG,
                 "updateConversation: partial snapshot (skipped=${conversation.skippedNodeCount}), " +
@@ -363,6 +391,12 @@ class ConversationRepository(
                     plan.updates.forEach { entity -> messageNodeDAO.update(entity) }
                     if (plan.appends.isNotEmpty()) messageNodeDAO.insertAll(plan.appends)
                 }
+                if (syncFts) {
+                    messageFtsManager.indexConversationInTransaction(
+                        conversation,
+                        preserveMissing = true,
+                    )
+                }
             }
             return@withContext
         }
@@ -374,9 +408,9 @@ class ConversationRepository(
             // 删除旧的节点，插入新的节点
             messageNodeDAO.deleteByConversation(conversation.id.toString())
             messageNodeDAO.insertAll(nodeEntities)
-        }
-        if (syncFts) {
-            messageFtsManager.indexConversation(conversation)
+            if (syncFts) {
+                messageFtsManager.indexConversationInTransaction(conversation)
+            }
         }
     }
 
@@ -387,8 +421,8 @@ class ConversationRepository(
         } else {
             conversation
         }
-        messageFtsManager.deleteConversation(conversation.id.toString())
         database.withTransaction {
+            messageFtsManager.deleteConversationInTransaction(conversation.id.toString())
             // message_node 会通过 CASCADE 自动删除
             conversationDAO.delete(
                 conversationToConversationEntity(conversation)

@@ -363,7 +363,8 @@ class RikkaHubApp : Application() {
             level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         ) {
             val koin = org.koin.core.context.GlobalContext.getOrNull() ?: return
-            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            val scope = koin.getOrNull<AppScope>() ?: return
+            scope.launch(Dispatchers.IO) {
                 runCatching {
                     koin.getOrNull<me.rerere.locallm.litert.LiteRtRuntime>()?.tryCloseIfIdle()
                 }
@@ -689,6 +690,15 @@ class RikkaHubApp : Application() {
             if (dir.exists() && !dir.deleteRecursively()) {
                 AppLog.w(TAG, "deleteTempFiles: could not delete temp dir ${dir.absolutePath}")
             }
+            // 超龄的导出/分享/预览缓存与备份临时残片一并清理，避免 cacheDir 只增不减；
+            // 回滚点文件由 cleanupStaleBackupTemps 内部豁免，不在此删除。
+            runCatching {
+                me.rerere.rikkahub.data.sync.cleanupStaleBackupTemps(cacheDir)
+                cleanupStaleCacheArtifacts(cacheDir)
+            }.onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                AppLog.w(TAG, "deleteTempFiles: stale cache cleanup failed", failure)
+            }
         }
     }
 
@@ -1007,4 +1017,49 @@ private fun RikkaHubApp.startWebPasswordMigrationNotifier() {
             settingsStore = get(),
         ).start()
     }.onFailure { AppLog.w(TAG, "web password migration notifier start failed", it) }
+}
+
+private const val STALE_CACHE_ARTIFACT_MAX_AGE_MS = 2L * 60L * 60L * 1000L
+
+private val STALE_CACHE_SUBDIRS =
+    listOf(
+        "bug_reports",
+        "skill_results",
+        "workspace_preview",
+        "workspace_share",
+        "skill-zip-import",
+    )
+
+private val STALE_CACHE_FILE_PREFIXES =
+    listOf(
+        "shortcut_camera_image_",
+        "rootfs-import-",
+    )
+
+/**
+ * 清理超龄的临时导出、分享、技能预览与导入残片。只删已知临时目录内的超龄条目
+ * 与已知前缀的超龄文件，不触碰缓存目录中的其他内容。
+ */
+internal fun cleanupStaleCacheArtifacts(
+    cacheDir: File,
+    maxAgeMs: Long = STALE_CACHE_ARTIFACT_MAX_AGE_MS,
+    nowMs: Long = System.currentTimeMillis(),
+) {
+    if (!cacheDir.isDirectory) return
+    val cutoff = nowMs - maxAgeMs
+    STALE_CACHE_SUBDIRS.forEach { subdirName ->
+        val subdir = File(cacheDir, subdirName)
+        if (!subdir.isDirectory) return@forEach
+        subdir.listFiles().orEmpty().forEach { entry ->
+            if (entry.lastModified() < cutoff) {
+                runCatching { entry.deleteRecursively() }
+            }
+        }
+    }
+    cacheDir.listFiles().orEmpty().forEach { entry ->
+        if (!entry.isFile || entry.lastModified() >= cutoff) return@forEach
+        if (STALE_CACHE_FILE_PREFIXES.any { entry.name.startsWith(it) }) {
+            runCatching { entry.delete() }
+        }
+    }
 }

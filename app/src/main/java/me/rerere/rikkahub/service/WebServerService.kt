@@ -153,6 +153,8 @@ class WebServerService : Service() {
         // instance never re-observed. Tied to onDestroy cancelling the scope, this was
         // safe in practice but the check should match what we actually mean.
         if (stateObserverJob?.isActive == true) return
+        // 记录观察开始时的启动序号：只对本轮启动的失败撤通知，不被上一轮残留错误误触发。
+        val baselineStartId = webServerManager.state.value.startId
         stateObserverJob =
             serviceScope.launch {
                 var wasRunning = false
@@ -163,6 +165,17 @@ class WebServerService : Service() {
                             val host = if (state.localhostOnly) "localhost" else (state.address ?: "localhost")
                             val url = "http://$host:${state.port}"
                             updateNotification(buildRunningNotification(url))
+                        }
+
+                        shouldStopOnError(
+                            error = state.error,
+                            isLoading = state.isLoading,
+                            startId = state.startId,
+                            baselineStartId = baselineStartId,
+                        ) -> {
+                            // 启动失败（端口占用等）：撤掉前台通知并停服务，不留常驻假运行态。
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
                         }
 
                         wasRunning && !state.isRunning && !state.isLoading -> {

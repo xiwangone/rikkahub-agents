@@ -162,10 +162,11 @@ fun Route.conversationRoutes(
         // DELETE /api/conversations/{id} - Delete conversation
         delete("/{id}") {
             val uuid = call.parameters["id"].toUuid("conversation id")
-            val conversation = conversationRepo.getConversationById(uuid)
+            conversationRepo.getConversationById(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            conversationRepo.deleteConversation(conversation)
+            // 与应用内删除同一入口：停生成、清内存与草稿后再删库。
+            chatService.deleteConversation(uuid)
             call.respond(HttpStatusCode.NoContent)
         }
 
@@ -303,6 +304,9 @@ fun Route.conversationRoutes(
             val messageId = call.parameters["messageId"].toUuid("message id")
             val request = call.receive<EditMessageRequest>()
 
+            if (chatService.isConversationGenerating(uuid)) {
+                throw BadRequestException("Cannot edit messages while generation is in progress")
+            }
             chatService.initializeConversation(uuid)
             chatService.editMessage(uuid, messageId, request.parts)
 
@@ -326,6 +330,9 @@ fun Route.conversationRoutes(
             val uuid = call.parameters["id"].toUuid("conversation id")
             val messageId = call.parameters["messageId"].toUuid("message id")
 
+            if (chatService.isConversationGenerating(uuid)) {
+                throw BadRequestException("Cannot delete messages while generation is in progress")
+            }
             chatService.initializeConversation(uuid)
             chatService.deleteMessage(uuid, messageId)
 
@@ -338,6 +345,9 @@ fun Route.conversationRoutes(
             val nodeId = call.parameters["nodeId"].toUuid("node id")
             val request = call.receive<SelectMessageNodeRequest>()
 
+            if (chatService.isConversationGenerating(uuid)) {
+                throw BadRequestException("Cannot switch message branches while generation is in progress")
+            }
             chatService.initializeConversation(uuid)
             chatService.selectMessageNode(uuid, nodeId, request.selectIndex)
 

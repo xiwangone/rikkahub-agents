@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
@@ -56,8 +57,14 @@ fun ChatService.translateMessage(
                         updateTranslationField(conversationId, message.id, translatedText)
                     }.collect { /* Final translation already handled in onStreamUpdate */ }
 
-                // Save the conversation after translation is complete
-                saveConversation(conversationId, getConversationFlow(conversationId).value)
+                // 翻译完成后的落盘与删除/编辑串行；会话已删除时不再写回。
+                mutexFor(conversationId).withLock {
+                    if (sessions.containsKey(conversationId) &&
+                        conversationRepo.existsConversationById(conversationId)
+                    ) {
+                        saveConversation(conversationId, getConversationFlow(conversationId).value)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -98,6 +105,17 @@ internal fun ChatService.updateTranslationField(
     // ---- 消息操作 ----
 
 suspend fun ChatService.editMessage(
+        conversationId: Uuid,
+        messageId: Uuid,
+        parts: List<UIMessagePart>,
+    ) {
+        // 编辑的读-改-写与删除、建议写回共用会话锁，避免旧快照覆盖并发变更。
+        mutexFor(conversationId).withLock {
+            editMessageLocked(conversationId, messageId, parts)
+        }
+    }
+
+private suspend fun ChatService.editMessageLocked(
         conversationId: Uuid,
         messageId: Uuid,
         parts: List<UIMessagePart>,
@@ -190,6 +208,16 @@ suspend fun ChatService.selectMessageNode(
         nodeId: Uuid,
         selectIndex: Int,
     ) {
+        mutexFor(conversationId).withLock {
+            selectMessageNodeLocked(conversationId, nodeId, selectIndex)
+        }
+    }
+
+private suspend fun ChatService.selectMessageNodeLocked(
+        conversationId: Uuid,
+        nodeId: Uuid,
+        selectIndex: Int,
+    ) {
         val currentConversation = getConversationFlow(conversationId).value
         val targetNode =
             currentConversation.messageNodes.firstOrNull { it.id == nodeId }
@@ -219,6 +247,16 @@ suspend fun ChatService.deleteMessage(
         conversationId: Uuid,
         messageId: Uuid,
         failIfMissing: Boolean = true,
+    ) {
+        mutexFor(conversationId).withLock {
+            deleteMessageLocked(conversationId, messageId, failIfMissing)
+        }
+    }
+
+private suspend fun ChatService.deleteMessageLocked(
+        conversationId: Uuid,
+        messageId: Uuid,
+        failIfMissing: Boolean,
     ) {
         val currentConversation = getConversationFlow(conversationId).value
         val updatedConversation = buildConversationAfterMessageDelete(currentConversation, messageId)

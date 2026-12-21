@@ -97,7 +97,43 @@ internal fun computeRunSlot(
     isManual: Boolean,
     jobNextRunAtMs: Long?,
     nowMs: Long,
-): Long = if (isManual) nowMs else (jobNextRunAtMs ?: nowMs)
+    scheduledAtMs: Long? = null,
+): Long = if (isManual) nowMs else (scheduledAtMs ?: jobNextRunAtMs ?: nowMs)
+
+/**
+ * start_at 守卫：计划窗口早于 start_at 的陈旧入队不得执行；时钟或调度漂移导致
+ * 提前到达 worker 的窗口同样延后到常规排期。手动触发不走此守卫。
+ */
+internal fun shouldDeferUntilStartAt(
+    startAtMs: Long?,
+    scheduledAtMs: Long,
+    nowMs: Long,
+): Boolean = startAtMs != null && (scheduledAtMs < startAtMs || nowMs < startAtMs)
+
+internal enum class CronRunAdmission { ACQUIRED, RETRY }
+
+internal fun cronRunAdmission(trackerAcquired: Boolean): CronRunAdmission =
+    if (trackerAcquired) CronRunAdmission.ACQUIRED else CronRunAdmission.RETRY
+
+/**
+ * 把本次运行结果合并到最新读取的任务记录上：保留用户在执行期间对提示词、周期
+ * 与启用开关的修改，仅在 once 或达到 maxRuns 时主动关闭；已停用时清掉下次时间。
+ */
+internal fun mergeCronRunOutcome(
+    latestJob: ScheduledJobEntity,
+    nowMs: Long,
+    newRunsSoFar: Int,
+): ScheduledJobEntity {
+    val runsSoFar = maxOf(latestJob.runsSoFar, newRunsSoFar)
+    val maxReached = latestJob.maxRuns != null && runsSoFar >= latestJob.maxRuns
+    val enabled = if (latestJob.scheduleType == "once" || maxReached) false else latestJob.enabled
+    return latestJob.copy(
+        lastRunAtMs = nowMs,
+        runsSoFar = runsSoFar,
+        enabled = enabled,
+        nextRunAtMs = if (enabled) latestJob.nextRunAtMs else null,
+    )
+}
 
 /**
  * A WorkManager replay re-fires the SAME enqueued work request, so a true replay's
@@ -136,9 +172,10 @@ internal fun historyRetentionFor(maxRuns: Int?, baseline: Int = 100): Int =
     maxOf(baseline, maxRuns ?: 0).coerceAtMost(MAX_HISTORY_RETENTION)
 
 /**
- * Tracks which jobs currently have a worker actively running. Prevents two
- * concurrent fires from racing on the same job — the second one writes a
- * 'concurrent_skip' history row and returns immediately.
+ * Tracks which jobs currently have a worker actively running. A competing worker
+ * returns WorkManager retry with its original scheduled slot instead of consuming
+ * that window as a skip. This is same-process admission only; it does not claim
+ * cross-process exactly-once delivery for external side effects.
  */
 private object CronJobRunningTracker {
     private val running = ConcurrentHashMap.newKeySet<String>()
@@ -170,16 +207,9 @@ class CronJobWorker(
         val jobId = inputData.getString(KEY_JOB_ID) ?: return Result.failure()
         val isManual = inputData.getBoolean(KEY_MANUAL, false)
 
-        if (!CronJobRunningTracker.start(jobId)) {
-            recordRun(
-                jobId,
-                scheduledAtMs = System.currentTimeMillis(),
-                outcome = "concurrent_skip",
-                mode = "?",
-                convId = null,
-                errorMessage = null,
-            )
-            return Result.success()
+        if (cronRunAdmission(CronJobRunningTracker.start(jobId)) == CronRunAdmission.RETRY) {
+            AppLog.i(TAG, "doWork: job $jobId already running; retrying scheduled slot")
+            return Result.retry()
         }
 
         val nowMs = System.currentTimeMillis()
@@ -191,13 +221,22 @@ class CronJobWorker(
 
             // Bounds re-check (defends against a stale enqueue surviving a job edit).
             if (boundsExpired(job, nowMs)) {
-                repo.update(job.copy(enabled = false))
+                disableLatest(jobId)
                 return Result.success()
             }
 
             // Slot stamp: manual fires use nowMs (they aren't bound to a scheduled slot);
-            // natural fires use job.nextRunAtMs so a true WorkManager replay can be detected.
-            val scheduledAtMs = computeRunSlot(isManual, job.nextRunAtMs, nowMs)
+            // scheduled and catch-up fires carry their original window in input data so
+            // replay detection and history use that window, not a later nextRunAtMs.
+            val enqueuedSlotMs = inputData.getLong(KEY_SCHEDULED_AT_MS, Long.MIN_VALUE)
+                .takeUnless { it == Long.MIN_VALUE }
+            val scheduledAtMs = computeRunSlot(isManual, job.nextRunAtMs, nowMs, enqueuedSlotMs)
+
+            if (!isManual && shouldDeferUntilStartAt(job.startAtUnixMs, scheduledAtMs, nowMs)) {
+                // 陈旧的 start_at 前窗口不执行、不记历史；按最新任务记录重排常规窗口。
+                rescheduleLatestIfEnabled(jobId)
+                return Result.success()
+            }
 
             // Replay guard runs BEFORE the optimistic insert, else the insert self-matches.
             // Manual fires skip the guard so the user can always force a fresh fire.
@@ -296,26 +335,7 @@ class CronJobWorker(
             // Manual fires (trigger_job_now) are bonus — they get a history row but
             // don't bump runs_so_far or lastRunAtMs (per spec Decision 13). The regular
             // schedule continues unaffected.
-            if (!isManual) {
-                // Derive runsSoFar from the authoritative success-count query (post-update,
-                // so the final outcome is already committed) rather than incrementing the
-                // cached field — this avoids runsSoFar drift after a replay.
-                val newRunsSoFar =
-                    if (outcome == "success") {
-                        runRepo.countSuccessful(job.id)
-                    } else {
-                        job.runsSoFar
-                    }
-                val maxReached = job.maxRuns != null && newRunsSoFar >= job.maxRuns
-                val updated =
-                    job.copy(
-                        lastRunAtMs = nowMs,
-                        runsSoFar = newRunsSoFar,
-                        enabled = if (job.scheduleType == "once" || maxReached) false else job.enabled,
-                    )
-                repo.update(updated)
-                if (updated.enabled) scheduler.schedule(updated)
-            }
+            if (!isManual) finishScheduledRun(job, outcome, nowMs)
 
             // Trim history at the end so this row's insert/update is reflected in the cap.
             runRepo.trim(jobId, keep = historyRetentionFor(job.maxRuns))
@@ -440,36 +460,6 @@ class CronJobWorker(
         return Triple(seq.finalOutcome, seq.errorMessage, null)
     }
 
-    private suspend fun recordRun(
-        jobId: String,
-        scheduledAtMs: Long,
-        outcome: String,
-        mode: String,
-        convId: Uuid?,
-        errorMessage: String?,
-    ) {
-        // Used for the concurrent_skip early return only. doWork() is already a suspend
-        // function on the worker's dispatcher, so this insert runs inline. No runBlocking
-        // bridge needed (which would have blocked the worker thread).
-        runCatching {
-            runRepo.insert(
-                ScheduledJobRunEntity(
-                    id = Uuid.random().toString(),
-                    jobId = jobId,
-                    mode = mode,
-                    scheduledAtMs = scheduledAtMs,
-                    startedAtMs = scheduledAtMs,
-                    finishedAtMs = scheduledAtMs,
-                    outcome = outcome,
-                    conversationId = convId?.toString(),
-                    errorMessage = errorMessage?.take(500),
-                ),
-            )
-        }.onFailure {
-            if (it is CancellationException) throw it
-            AppLog.w(TAG, "recordRun failed", it)
-        }
-    }
 
     private fun postFailureNotification(
         jobName: String,
@@ -501,9 +491,34 @@ class CronJobWorker(
         }
     }
 
+    private suspend fun finishScheduledRun(job: ScheduledJobEntity, outcome: String, nowMs: Long) {
+        // Derive runsSoFar from the authoritative success-count query (post-update,
+        // so the final outcome is already committed) rather than incrementing the
+        // cached field; this avoids runsSoFar drift after a replay.
+        val newRunsSoFar =
+            if (outcome == "success") runRepo.countSuccessful(job.id) else job.runsSoFar
+        // 收尾重读最新任务再合并运行态：执行期间用户改的提示词、周期或停用开关
+        // 不得被旧快照覆盖；任务已删则不复活、不重排。
+        val latestJob = repo.getById(job.id) ?: return
+        val updated = mergeCronRunOutcome(latestJob, nowMs, newRunsSoFar)
+        repo.update(updated)
+        if (updated.enabled) scheduler.schedule(updated)
+    }
+
+    private suspend fun disableLatest(jobId: String) {
+        repo.getById(jobId)?.let { latest ->
+            repo.update(latest.copy(enabled = false, nextRunAtMs = null))
+        }
+    }
+
+    private suspend fun rescheduleLatestIfEnabled(jobId: String) {
+        repo.getById(jobId)?.takeIf { it.enabled }?.let { scheduler.schedule(it) }
+    }
+
     companion object {
         const val KEY_JOB_ID = "cron_job_id"
         const val KEY_MANUAL = "cron_job_manual"
+        const val KEY_SCHEDULED_AT_MS = "cron_job_scheduled_at_ms"
         const val CHANNEL_ID = "rikkahub_cron_jobs"
     }
 }

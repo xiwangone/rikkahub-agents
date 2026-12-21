@@ -389,7 +389,7 @@ private fun ChatListNormal(
                         .padding(top = innerPadding.calculateTopPadding()),
             ) {
                 if (conversation.messageNodes.isEmpty()) {
-                    item(key = "qa_chat_quick_card") {
+                    item(key = "qa_chat_quick_card", contentType = "qa_chat_quick_card") {
                         QaChatQuickCard(
                             aiAutomationModeEnabled = settings.aiAutomationModeEnabled,
                             onSendPrompt = onClickSuggestion,
@@ -400,6 +400,7 @@ private fun ChatListNormal(
                 itemsIndexed(
                     items = conversation.messageNodes,
                     key = { index, item -> item.id },
+                    contentType = { _, item -> item.role },
                 ) { index, node ->
                     Column(
                         modifier = Modifier

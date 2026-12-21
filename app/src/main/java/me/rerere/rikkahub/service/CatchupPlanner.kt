@@ -29,6 +29,10 @@ object CatchupPlanner {
         val fireDelaysMs: List<Long>,
         /** Number of windows we deliberately did NOT fire (record as 'skipped_catchup'). */
         val skippedCatchupCount: Int,
+        /** Original scheduled window for each fire, aligned with [fireDelaysMs]. */
+        val fireSlotsMs: List<Long> = emptyList(),
+        /** Original scheduled windows dropped, capped at the skipped-row limit. */
+        val skippedSlotsMs: List<Long> = emptyList(),
     )
 
     fun plan(
@@ -58,7 +62,7 @@ object CatchupPlanner {
             // Missed once-fire — enqueue immediately. The worker writes a normal run row
             // so the user sees the fire in history (just slightly late). No skipped rows
             // because no windows were deliberately dropped.
-            CatchupPlan(listOf(0L), 0)
+            CatchupPlan(listOf(0L), 0, listOf(at))
         } else {
             // Fire is still in the future; normal scheduler.schedule() will handle it.
             CatchupPlan(emptyList(), 0)
@@ -75,27 +79,50 @@ object CatchupPlanner {
         val zone = job.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
         val et = ExecutionTime.forCron(cron)
 
-        val from = (lastRunMs ?: job.createdAtMs)
-        val missedCount = countMatchesBetween(et, zone, fromMsExclusive = from, toMsInclusive = nowMs)
+        val from = lastRunMs ?: job.createdAtMs
+        // start_at 为包含边界：从其前一毫秒起算，恰落在边界上的窗口仍可补发，
+        // 边界之前的窗口永不补发。
+        val startBoundedFrom = job.startAtUnixMs?.let { startAt ->
+            maxOf(from, if (startAt == Long.MIN_VALUE) startAt else startAt - 1L)
+        } ?: from
+        val missedSlots = matchingSlotsBetween(
+            et,
+            zone,
+            fromMsExclusive = startBoundedFrom,
+            toMsInclusive = nowMs,
+        )
+        val missedCount = missedSlots.size
 
         return when (job.catchup) {
             "skip" -> {
-                CatchupPlan(emptyList(), missedCount.coerceAtMost(SKIPPED_CAP))
+                val skippedSlots = missedSlots.take(SKIPPED_CAP)
+                CatchupPlan(emptyList(), skippedSlots.size, skippedSlotsMs = skippedSlots)
             }
 
             "fire_once" -> {
                 if (missedCount == 0) {
                     CatchupPlan(emptyList(), 0)
                 } else {
-                    CatchupPlan(listOf(0L), (missedCount - 1).coerceAtMost(SKIPPED_CAP))
+                    val skippedSlots = missedSlots.dropLast(1).take(SKIPPED_CAP)
+                    CatchupPlan(
+                        fireDelaysMs = listOf(0L),
+                        skippedCatchupCount = skippedSlots.size,
+                        fireSlotsMs = listOf(missedSlots.last()),
+                        skippedSlotsMs = skippedSlots,
+                    )
                 }
             }
 
             "fire_all" -> {
                 val capped = missedCount.coerceAtMost(FIRE_ALL_CAP)
                 val delays = (0 until capped).map { it * FIRE_ALL_STAGGER_MS }
-                val skipped = (missedCount - capped).coerceAtLeast(0)
-                CatchupPlan(delays, skipped)
+                val skippedSlots = missedSlots.drop(capped).take(SKIPPED_CAP)
+                CatchupPlan(
+                    fireDelaysMs = delays,
+                    skippedCatchupCount = skippedSlots.size,
+                    fireSlotsMs = missedSlots.take(capped),
+                    skippedSlotsMs = skippedSlots,
+                )
             }
 
             else -> {
@@ -104,25 +131,25 @@ object CatchupPlanner {
         }
     }
 
-    /** Walk forward from [fromMsExclusive] in cron-utils, counting matches up to [toMsInclusive]. */
-    private fun countMatchesBetween(
+    /** Walk forward from [fromMsExclusive], retaining matching slots through [toMsInclusive]. */
+    private fun matchingSlotsBetween(
         et: ExecutionTime,
         zone: ZoneId,
         fromMsExclusive: Long,
         toMsInclusive: Long,
-    ): Int {
-        if (toMsInclusive <= fromMsExclusive) return 0
+    ): List<Long> {
+        if (toMsInclusive <= fromMsExclusive) return emptyList()
         var cursor = Instant.ofEpochMilli(fromMsExclusive).atZone(zone)
-        var count = 0
+        val slots = mutableListOf<Long>()
         while (true) {
             val next = et.nextExecution(cursor).orElse(null) ?: break
             val nextMs = next.toInstant().toEpochMilli()
             if (nextMs > toMsInclusive) break
-            count++
+            slots += nextMs
             cursor = next
             // Safety net — should never happen but bail if we somehow loop > 10000.
-            if (count > 10_000) break
+            if (slots.size > 10_000) break
         }
-        return count
+        return slots
     }
 }

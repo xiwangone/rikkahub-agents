@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.data.db.entity.ScheduledJobEntity
 import me.rerere.rikkahub.data.db.entity.ScheduledJobRunEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,5 +146,87 @@ class CronJobWorkerReplayGuardTest {
             "natural fire must not be suppressed by a stale manual row",
             shouldSuppressAsReplay(manualRow, slotMs = naturalSlot, nowMs = naturalNow),
         )
+    }
+
+    @Test
+    fun `catchup fire stamps its own scheduled window instead of the regular next slot`() {
+        assertEquals(
+            1_000L,
+            computeRunSlot(
+                isManual = false,
+                jobNextRunAtMs = 5_000L,
+                nowMs = 1_500L,
+                scheduledAtMs = 1_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `overlapping worker retries without consuming its scheduled slot`() {
+        assertEquals(CronRunAdmission.RETRY, cronRunAdmission(trackerAcquired = false))
+        assertEquals(CronRunAdmission.ACQUIRED, cronRunAdmission(trackerAcquired = true))
+    }
+
+    @Test
+    fun `different catchup windows do not suppress each other as replay`() {
+        val firstWindow = row(scheduledAtMs = 1_000L, startedAtMs = 1_000L)
+        assertFalse(shouldSuppressAsReplay(firstWindow, slotMs = 2_000L, nowMs = 1_001L))
+        assertTrue(shouldSuppressAsReplay(firstWindow, slotMs = 1_000L, nowMs = 1_001L))
+    }
+
+    @Test
+    fun `start_at defers early and stale pre-start windows`() {
+        assertTrue(shouldDeferUntilStartAt(startAtMs = 2_000L, scheduledAtMs = 2_000L, nowMs = 1_999L))
+        assertFalse(shouldDeferUntilStartAt(startAtMs = 2_000L, scheduledAtMs = 2_000L, nowMs = 2_000L))
+        assertTrue(shouldDeferUntilStartAt(startAtMs = 2_000L, scheduledAtMs = 1_000L, nowMs = 3_000L))
+        assertFalse(shouldDeferUntilStartAt(startAtMs = null, scheduledAtMs = 1_000L, nowMs = 3_000L))
+    }
+
+    @Test
+    fun `merge run outcome preserves edits and disabled state made during execution`() {
+        val latest = ScheduledJobEntity(
+            id = "job-1",
+            name = "Edited name",
+            prompt = "new prompt",
+            assistantId = "assistant-1",
+            scheduleType = "cron",
+            cronExpression = "0 9 * * *",
+            timezone = "UTC",
+            enabled = false,
+            createdAtMs = 500L,
+            lastRunAtMs = 1_000L,
+            nextRunAtMs = 2_000L,
+            mode = "llm",
+            maxRuns = 10,
+            runsSoFar = 2,
+        )
+        val merged = mergeCronRunOutcome(latest, nowMs = 9_999L, newRunsSoFar = 3)
+        assertFalse(merged.enabled)
+        assertEquals("Edited name", merged.name)
+        assertEquals("new prompt", merged.prompt)
+        assertEquals(9_999L, merged.lastRunAtMs)
+        assertEquals(3, merged.runsSoFar)
+        assertEquals(null, merged.nextRunAtMs)
+    }
+
+    @Test
+    fun `merge run outcome closes the job when max runs is reached`() {
+        val latest = ScheduledJobEntity(
+            id = "job-2",
+            name = "Bounded",
+            prompt = "p",
+            assistantId = "assistant-1",
+            scheduleType = "cron",
+            cronExpression = "0 9 * * *",
+            enabled = true,
+            createdAtMs = 500L,
+            nextRunAtMs = 2_000L,
+            mode = "llm",
+            maxRuns = 3,
+            runsSoFar = 2,
+        )
+        val merged = mergeCronRunOutcome(latest, nowMs = 9_999L, newRunsSoFar = 3)
+        assertFalse(merged.enabled)
+        assertEquals(null, merged.nextRunAtMs)
     }
 }

@@ -42,7 +42,15 @@ class CronJobScheduler(
         val req =
             OneTimeWorkRequestBuilder<CronJobWorker>()
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
-                .setInputData(Data.Builder().putString(CronJobWorker.KEY_JOB_ID, job.id).build())
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
+                .setInputData(
+                    Data.Builder()
+                        .putString(CronJobWorker.KEY_JOB_ID, job.id)
+                        // 携带本窗口的原始计划时间：任务被编辑后 nextRunAtMs 变化，
+                        // 本次触发仍按自己窗口记账与防重放。
+                        .putLong(CronJobWorker.KEY_SCHEDULED_AT_MS, nextRun)
+                        .build(),
+                )
                 .build()
         wm.enqueueUniqueWork(workNameFor(job.id), ExistingWorkPolicy.REPLACE, req)
         AppLog.i(tag, "schedule: job=${job.id} name=${job.name} next=$nextRun delay=${delayMs}ms")
@@ -57,6 +65,7 @@ class CronJobScheduler(
         val req =
             OneTimeWorkRequestBuilder<CronJobWorker>()
                 .setInitialDelay(0L, TimeUnit.MILLISECONDS)
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
                 .setInputData(
                     Data
                         .Builder()

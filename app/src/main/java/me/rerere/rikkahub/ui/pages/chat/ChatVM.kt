@@ -794,7 +794,8 @@ class ChatVM(
                 if (!saveCurrentConversationWith(requirePersisted = true, update = move)) return@launch
                 settingsStore.updateAssistant(targetAssistantId)
             } else {
-                conversationRepo.updateConversation(move(conversationFull))
+                // 非当前会话走单列更新并同步活跃内存态，避免整对象旧快照覆盖并发写入。
+                chatService.moveConversationToAssistant(conversation.id, targetAssistantId)
             }
         }
     }

@@ -3197,16 +3197,6 @@
             column="6"/>
     </issue>
     <issue
-        id="WakelockTimeout"
-        message="Provide a timeout when requesting a wakelock with `PowerManager.Wakelock.acquire(long timeout)`. This will ensure the OS will cleanup any wakelocks that last longer than you intend, and will save your user&apos;s battery."
-        errorLine1="        if (!lock.isHeld) lock.acquire()"
-        errorLine2="                          ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/service/ChatGenerationForegroundService.kt"
-            line="115"
-            column="27"/>
-    </issue>
-    <issue
         id="ObsoleteSdkInt"
         message="Unnecessary; `SDK_INT` is always >= 26"
         errorLine1="        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"

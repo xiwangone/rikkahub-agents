@@ -8,6 +8,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -173,19 +174,18 @@ suspend fun ChatService.generateSuggestion(
                     ?.map { it.trim() }
                     ?.filter { it.isNotBlank() } ?: emptyList()
 
-            val latestConversation =
-                conversationRepo.getConversationById(conversationId)
-                    ?: sessions[conversationId]?.state?.value
-                    ?: conversation
-            saveConversation(
-                conversationId,
-                latestConversation.copy(
-                    chatSuggestions =
-                        suggestions.take(
-                            10,
-                        ),
-                ),
-            )
+            mutexFor(conversationId).withLock {
+                // 会话已从库中删除则不再写回，避免后台建议把已删会话插回数据库；
+                // 存在时优先基于内存态更新建议，避免用落后于流式落盘的库副本覆盖内容。
+                val stored = conversationRepo.getConversationById(conversationId)
+                    ?: return@withLock
+                val base = sessions[conversationId]?.state?.value ?: stored
+                saveConversation(
+                    conversationId,
+                    base.copy(chatSuggestions = suggestions.take(10)),
+                    syncFts = false,
+                )
+            }
         }.onFailure {
             if (it is CancellationException) throw it
             // Suggestion generation is auxiliary — log only, don't push onto the
@@ -221,7 +221,9 @@ internal fun ChatService.requireNoPendingToolCalls(messages: List<UIMessage>) {
      * 避免用旧快照把压缩期间产生的新内容盖掉。
      */
 internal suspend fun ChatService.requireConversationUnchanged(conversationId: Uuid, snapshot: List<UIMessage>) {
-        val latest = conversationRepo.getConversationById(conversationId)?.currentMessages ?: return
+        // 库中已无此会话（压缩期间被删除）同样视为已变更，中止写回防复活。
+        val latest = conversationRepo.getConversationById(conversationId)?.currentMessages
+            ?: throw IllegalStateException(str(R.string.chat_page_compress_conversation_changed))
         if (latest.size != snapshot.size ||
             latest.firstOrNull()?.id != snapshot.firstOrNull()?.id ||
             latest.lastOrNull()?.id != snapshot.lastOrNull()?.id
@@ -421,9 +423,11 @@ private suspend fun ChatService.runCompression(
 
             recordAgentTraceMemoryOnCompaction(settings, conversation, messagesToCompress)
 
-            requireConversationUnchanged(conversationId, allMessages)
-
-            saveConversation(conversationId, newConversation)
+            // 复核与写回在同一会话锁内，与删除/编辑串行，关闭复核后被删的窗口。
+            mutexFor(conversationId).withLock {
+                requireConversationUnchanged(conversationId, allMessages)
+                saveConversation(conversationId, newConversation)
+            }
         }.onFailure {
             if (it is CancellationException) throw it
             // 失败只以 Result 回到调用方时毫无日志：手动/自动压缩都曾因此"点了没反应"。

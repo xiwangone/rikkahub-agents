@@ -64,7 +64,48 @@ class CatchupPlannerTest {
             nowMs = ms(1, 11),        // 3 missed: 9, 10, 11
         )
         assertEquals(listOf(0L, 2_000L, 4_000L), plan.fireDelaysMs)
+        assertEquals(listOf(ms(1, 9), ms(1, 10), ms(1, 11)), plan.fireSlotsMs)
         assertEquals(0, plan.skippedCatchupCount)
+    }
+
+    @Test
+    fun `fire_all replanning is stable and later windows have distinct slots`() {
+        val first = CatchupPlanner.plan(job("fire_all"), lastRunMs = ms(1, 8), nowMs = ms(1, 10))
+        val repeated = CatchupPlanner.plan(job("fire_all"), lastRunMs = ms(1, 8), nowMs = ms(1, 10))
+        val later = CatchupPlanner.plan(job("fire_all"), lastRunMs = ms(1, 10), nowMs = ms(1, 12))
+        assertEquals(listOf(ms(1, 9), ms(1, 10)), first.fireSlotsMs)
+        assertEquals(first.fireSlotsMs, repeated.fireSlotsMs)
+        assertEquals(listOf(ms(1, 11), ms(1, 12)), later.fireSlotsMs)
+    }
+
+    @Test
+    fun `start_at excludes earlier windows and includes the boundary window`() {
+        val plan = CatchupPlanner.plan(
+            job("fire_all").copy(startAtUnixMs = ms(1, 10)),
+            lastRunMs = ms(1, 8),
+            nowMs = ms(1, 12),
+        )
+        assertEquals(listOf(ms(1, 10), ms(1, 11), ms(1, 12)), plan.fireSlotsMs)
+        assertEquals(0, plan.skippedCatchupCount)
+    }
+
+    @Test
+    fun `future start_at produces no catchup fires or skipped rows`() {
+        val plan = CatchupPlanner.plan(
+            job("fire_all").copy(startAtUnixMs = ms(1, 14)),
+            lastRunMs = ms(1, 8),
+            nowMs = ms(1, 13),
+        )
+        assertEquals(emptyList<Long>(), plan.fireSlotsMs)
+        assertEquals(emptyList<Long>(), plan.fireDelaysMs)
+        assertEquals(0, plan.skippedCatchupCount)
+    }
+
+    @Test
+    fun `fire_once stamps the latest window and records skipped window times`() {
+        val plan = CatchupPlanner.plan(job("fire_once"), lastRunMs = ms(1, 8), nowMs = ms(1, 11))
+        assertEquals(listOf(ms(1, 11)), plan.fireSlotsMs)
+        assertEquals(listOf(ms(1, 9), ms(1, 10)), plan.skippedSlotsMs)
     }
 
     @Test

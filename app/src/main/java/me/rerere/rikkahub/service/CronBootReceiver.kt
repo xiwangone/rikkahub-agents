@@ -186,22 +186,34 @@ class CronBootReceiver :
             // Write-order matters: if the process dies between enqueue and DB write,
             // no orphan skipped_catchup rows exist for fires that never had a chance.
             for ((idx, delayMs) in plan.fireDelaysMs.withIndex()) {
+                val slotMs = plan.fireSlotsMs.getOrNull(idx) ?: job.nextRunAtMs ?: nowMs
                 val req =
                     OneTimeWorkRequestBuilder<CronJobWorker>()
                         .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
-                        .setInputData(Data.Builder().putString(CronJobWorker.KEY_JOB_ID, job.id).build())
+                        .setBackoffCriteria(
+                            androidx.work.BackoffPolicy.EXPONENTIAL,
+                            30L,
+                            TimeUnit.SECONDS,
+                        )
+                        .setInputData(
+                            Data.Builder()
+                                .putString(CronJobWorker.KEY_JOB_ID, job.id)
+                                .putLong(CronJobWorker.KEY_SCHEDULED_AT_MS, slotMs)
+                                .build(),
+                        )
                         .build()
-                // Each catchup fire gets a distinct unique work name so they don't
-                // REPLACE-cancel each other.
+                // 原始窗口时间作稳定唯一名：重复开机广播以 KEEP 幂等入队，
+                // 不替换已排队的同一窗口补发。
                 wm.enqueueUniqueWork(
-                    "cron_job_${job.id}_catchup_$idx",
-                    ExistingWorkPolicy.REPLACE,
+                    "cron_job_${job.id}_catchup_$slotMs",
+                    ExistingWorkPolicy.KEEP,
                     req,
                 )
             }
 
             // Record skipped_catchup rows for windows we deliberately drop (after enqueue).
             for (i in 0 until plan.skippedCatchupCount) {
+                val skippedSlotMs = plan.skippedSlotsMs.getOrNull(i) ?: nowMs
                 runRepo.insert(
                     ScheduledJobRunEntity(
                         id =
@@ -210,7 +222,7 @@ class CronBootReceiver :
                                 .toString(),
                         jobId = job.id,
                         mode = job.mode,
-                        scheduledAtMs = nowMs, // we don't reconstruct each missed window's exact time
+                        scheduledAtMs = skippedSlotMs,
                         startedAtMs = nowMs,
                         finishedAtMs = nowMs,
                         outcome = "skipped_catchup",

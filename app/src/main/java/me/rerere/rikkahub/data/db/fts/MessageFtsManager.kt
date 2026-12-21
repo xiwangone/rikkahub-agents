@@ -93,67 +93,89 @@ class MessageFtsManager(private val database: AppDatabase) {
      */
     suspend fun indexConversation(conversation: Conversation) = withContext(Dispatchers.IO) {
         database.withTransaction {
-            val conversationId = conversation.id.toString()
-            val writable = db
-            val indexed = HashMap<String, IndexedMessage>()
-            val stale = mutableListOf<Long>()
-            writable.query(
-                """
-                SELECT f.rowid, f.node_id, f.message_id, f.text
-                FROM message_fts_rowid AS r JOIN message_fts AS f ON f.rowid = r.fts_rowid
-                WHERE r.conversation_id = ?
-                """.trimIndent(),
-                arrayOf(conversationId),
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val row = IndexedMessage(cursor.getLong(0), cursor.getString(1), cursor.getString(3))
-                    if (indexed.putIfAbsent(cursor.getString(2), row) != null) {
-                        stale.add(row.rowid)
-                    }
+            indexConversationInTransaction(conversation)
+        }
+    }
+
+    /**
+     * 在调用方已开启的数据库事务内更新索引，不再切换调度器或嵌套开启事务：
+     * 会话行、节点与索引必须同事务提交或回滚。嵌套 withContext 到其他线程会
+     * 让索引写入与外层事务分属不同 SQLite 会话，可能互相等锁。
+     *
+     * [preserveMissing] 为真时只增改快照内消息、保留快照未包含消息的既有索引，
+     * 供部分快照（跳过不可读节点）落盘使用，避免把跳过节点当已删除清掉索引。
+     */
+    internal fun indexConversationInTransaction(
+        conversation: Conversation,
+        preserveMissing: Boolean = false,
+    ) {
+        val conversationId = conversation.id.toString()
+        val writable = db
+        val indexed = HashMap<String, IndexedMessage>()
+        val stale = mutableListOf<Long>()
+        writable.query(
+            """
+            SELECT f.rowid, f.node_id, f.message_id, f.text
+            FROM message_fts_rowid AS r JOIN message_fts AS f ON f.rowid = r.fts_rowid
+            WHERE r.conversation_id = ?
+            """.trimIndent(),
+            arrayOf(conversationId),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val row = IndexedMessage(cursor.getLong(0), cursor.getString(1), cursor.getString(3))
+                if (indexed.putIfAbsent(cursor.getString(2), row) != null) {
+                    stale.add(row.rowid)
                 }
             }
-            conversation.messageNodes.forEach { node ->
-                val nodeId = node.id.toString()
-                node.messages.forEach { message ->
-                    val text = message.extractFtsText()
-                    val existing = indexed.remove(message.id.toString())
-                    if (existing != null && existing.nodeId == nodeId && existing.text == text) return@forEach
-                    existing?.let { stale.add(it.rowid) }
-                    if (text.isNotBlank()) {
-                        writable.execSQL(
-                            "INSERT INTO message_fts(text, node_id, message_id, conversation_id, title, update_at) VALUES (?, ?, ?, ?, ?, ?)",
-                            arrayOf(
-                                text,
-                                nodeId,
-                                message.id.toString(),
-                                conversationId,
-                                conversation.title,
-                                conversation.updateAt.toEpochMilli().toString(),
-                            ),
-                        )
-                        writable.execSQL(
-                            "INSERT OR REPLACE INTO message_fts_rowid(fts_rowid, conversation_id) VALUES (last_insert_rowid(), ?)",
-                            arrayOf(conversationId),
-                        )
-                    }
+        }
+        conversation.messageNodes.forEach { node ->
+            val nodeId = node.id.toString()
+            node.messages.forEach { message ->
+                val text = message.extractFtsText()
+                val existing = indexed.remove(message.id.toString())
+                if (existing != null && existing.nodeId == nodeId && existing.text == text) return@forEach
+                existing?.let { stale.add(it.rowid) }
+                if (text.isNotBlank()) {
+                    writable.execSQL(
+                        "INSERT INTO message_fts(text, node_id, message_id, conversation_id, title, update_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        arrayOf(
+                            text,
+                            nodeId,
+                            message.id.toString(),
+                            conversationId,
+                            conversation.title,
+                            conversation.updateAt.toEpochMilli().toString(),
+                        ),
+                    )
+                    writable.execSQL(
+                        "INSERT OR REPLACE INTO message_fts_rowid(fts_rowid, conversation_id) VALUES (last_insert_rowid(), ?)",
+                        arrayOf(conversationId),
+                    )
                 }
             }
+        }
+        if (!preserveMissing) {
             indexed.values.forEach { stale.add(it.rowid) }
-            stale.forEach { rowid ->
-                writable.execSQL("DELETE FROM message_fts WHERE rowid = ?", arrayOf(rowid))
-                writable.execSQL("DELETE FROM message_fts_rowid WHERE fts_rowid = ?", arrayOf(rowid))
-            }
+        }
+        stale.forEach { rowid ->
+            writable.execSQL("DELETE FROM message_fts WHERE rowid = ?", arrayOf(rowid))
+            writable.execSQL("DELETE FROM message_fts_rowid WHERE fts_rowid = ?", arrayOf(rowid))
         }
     }
 
     suspend fun deleteConversation(conversationId: String) = withContext(Dispatchers.IO) {
         database.withTransaction {
-            db.execSQL(
-                "DELETE FROM message_fts WHERE rowid IN (SELECT fts_rowid FROM message_fts_rowid WHERE conversation_id = ?)",
-                arrayOf(conversationId),
-            )
-            db.execSQL("DELETE FROM message_fts_rowid WHERE conversation_id = ?", arrayOf(conversationId))
+            deleteConversationInTransaction(conversationId)
         }
+    }
+
+    /** 在调用方已开启的数据库事务内删除会话索引，理由见 [indexConversationInTransaction]。 */
+    internal fun deleteConversationInTransaction(conversationId: String) {
+        db.execSQL(
+            "DELETE FROM message_fts WHERE rowid IN (SELECT fts_rowid FROM message_fts_rowid WHERE conversation_id = ?)",
+            arrayOf(conversationId),
+        )
+        db.execSQL("DELETE FROM message_fts_rowid WHERE conversation_id = ?", arrayOf(conversationId))
     }
 
     /**
@@ -218,9 +240,29 @@ class MessageFtsManager(private val database: AppDatabase) {
     }
 }
 
-private fun UIMessage.extractFtsText(): String =
-    parts.filterIsInstance<UIMessagePart.Text>()
-        .joinToString("\n") { it.text }
-        .take(10_000)
-        // 落单的代理字符会被 SQLite 和下一个字符拼在一起，存进去的内容和这里算出来的永远对不上
-        .replaceLoneSurrogates()
+internal const val MESSAGE_FTS_MAX_TEXT_CHARS = 10_000
+
+/**
+ * 有界抽取索引文本：边拼边截断到上限，不先把全部文本部件拼成大字符串再截断，
+ * 避免超长消息在每次落盘索引时产生无界中间分配。部件间以换行分隔，口径与
+ * 拼接后截断一致。
+ */
+internal fun UIMessage.extractFtsText(): String {
+    val text = StringBuilder()
+    var seenTextPart = false
+    for (part in parts) {
+        val textPart = part as? UIMessagePart.Text ?: continue
+        if (seenTextPart) {
+            if (text.length == MESSAGE_FTS_MAX_TEXT_CHARS) break
+            text.append('\n')
+        }
+        seenTextPart = true
+        val remaining = MESSAGE_FTS_MAX_TEXT_CHARS - text.length
+        if (remaining > 0) {
+            text.append(textPart.text, 0, minOf(textPart.text.length, remaining))
+        }
+        if (text.length == MESSAGE_FTS_MAX_TEXT_CHARS) break
+    }
+    // 落单的代理字符会被 SQLite 和下一个字符拼在一起，存进去的内容和这里算出来的永远对不上
+    return text.toString().replaceLoneSurrogates()
+}

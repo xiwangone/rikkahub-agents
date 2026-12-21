@@ -4,6 +4,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -17,6 +18,7 @@ import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sync.BackupCorruptException
+import me.rerere.rikkahub.data.sync.BackupProgress
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupMissingPassphraseException
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
@@ -87,6 +89,36 @@ class BackupVM(
      * 声明在 init 之后时，协程可能抢在字段初始化之前跑到，对 null 的 StateFlow 调 setValue 闪退。
      */
     val lastMigrationRollback = MutableStateFlow<File?>(null)
+
+    /** Progress of the running backup/restore, for display and the cancel entry point. */
+    val activeProgress = MutableStateFlow<BackupProgress?>(null)
+    @Volatile private var activeBackupJob: Job? = null
+
+    /** Cancels the running backup/restore job. */
+    fun cancelActiveBackup() {
+        activeBackupJob?.cancel()
+        activeBackupJob = null
+        activeProgress.value = null
+    }
+
+    /** Runs a cancellable local import/export on AppScope (page switches do not silently interrupt it). */
+    fun launchLocalTransfer(
+        onCancelled: () -> Unit = {},
+        block: suspend (onProgress: (BackupProgress) -> Unit) -> Unit,
+    ): Job {
+        val job = appScope.launch {
+            try {
+                block { activeProgress.value = it }
+            } catch (_: CancellationException) {
+                withContext(Dispatchers.Main) { onCancelled() }
+            } finally {
+                activeProgress.value = null
+                activeBackupJob = null
+            }
+        }
+        activeBackupJob = job
+        return job
+    }
 
     init {
         loadBackupFileItems()
@@ -203,48 +235,62 @@ class BackupVM(
         }
     }
 
-    /** 执行云端备份（后台跑完；进程存活期间退出页面不打断）。 */
+    /** Runs a cloud backup in the background with progress and cancellation support. */
     fun runBackup(onState: (BackupRunState) -> Unit) {
-        appScope.launch {
+        activeBackupJob = appScope.launch {
             postBackupState(onState, BackupRunState.Running)
-            val r = runCatching {
-                val stats = webDavSync.backup(settings.value.activeWebDavConfig())
-                recordBackupTime()
-                loadBackupFileItems()
-                stats
-            }.onFailure { if (it is CancellationException) throw it }
-            val ex = r.exceptionOrNull()
-            if (ex != null) AppLog.w(TAG, "runBackup failed", ex)
-            postBackupState(
-                onState,
-                when {
-                    r.isSuccess -> BackupRunState.BackupSucceeded(r.getOrThrow())
-                    // 缺记住口令不是普通失败：弹框让用户设口令后重试（此前只弹 toast，
-                    // 测试环境 toast 不可见时看起来像"加密后静默丢弃"）。
-                    ex is BackupMissingPassphraseException -> BackupRunState.NeedsPassword(null)
-                    else -> BackupRunState.Failed(ex)
-                },
-            )
+            try {
+                val r = runCatching {
+                    val stats = webDavSync.backup(settings.value.activeWebDavConfig()) { activeProgress.value = it }
+                    recordBackupTime()
+                    loadBackupFileItems()
+                    stats
+                }.onFailure { if (it is CancellationException) throw it }
+                val ex = r.exceptionOrNull()
+                if (ex != null) AppLog.w(TAG, "runBackup failed", ex)
+                postBackupState(
+                    onState,
+                    when {
+                        r.isSuccess -> BackupRunState.BackupSucceeded(r.getOrThrow())
+                        // 缺记住口令不是普通失败：弹框让用户设口令后重试（此前只弹 toast，
+                        // 测试环境 toast 不可见时看起来像"加密后静默丢弃"）。
+                        ex is BackupMissingPassphraseException -> BackupRunState.NeedsPassword(null)
+                        else -> BackupRunState.Failed(ex)
+                    },
+                )
+            } catch (_: CancellationException) {
+                postBackupState(onState, BackupRunState.Cancelled)
+            } finally {
+                activeProgress.value = null
+                activeBackupJob = null
+            }
         }
     }
 
-    /** 执行云端恢复（完成后需重启）。 */
+    /** Runs a cloud restore (restart required afterwards) with progress and cancellation support. */
     fun runRestore(item: WebDavBackupItem, onState: (BackupRunState) -> Unit) {
-        appScope.launch {
+        activeBackupJob = appScope.launch {
             postBackupState(onState, BackupRunState.Running)
-            val r = runCatching {
-                webDavSync.restore(config = settings.value.activeWebDavConfig(), item = item)
-                refreshLatestSnapshot()
-            }.onFailure { if (it is CancellationException) throw it }
-            val ex = r.exceptionOrNull()
-            postBackupState(
-                onState,
-                when {
-                    r.isSuccess -> BackupRunState.Success
-                    ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
-                    else -> BackupRunState.Failed(ex)
-                },
-            )
+            try {
+                val r = runCatching {
+                    webDavSync.restore(config = settings.value.activeWebDavConfig(), item = item) { activeProgress.value = it }
+                    refreshLatestSnapshot()
+                }.onFailure { if (it is CancellationException) throw it }
+                val ex = r.exceptionOrNull()
+                postBackupState(
+                    onState,
+                    when {
+                        r.isSuccess -> BackupRunState.Success
+                        ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
+                        else -> BackupRunState.Failed(ex)
+                    },
+                )
+            } catch (_: CancellationException) {
+                postBackupState(onState, BackupRunState.Cancelled)
+            } finally {
+                activeProgress.value = null
+                activeBackupJob = null
+            }
         }
     }
 
@@ -454,10 +500,14 @@ class BackupVM(
                 )
                 filesManager.getFile(entity).toUri().toString()
             },
-            onConversation = { conversation ->
-                conversationRepository.insertConversation(conversation)
-                importedConversations++
-            }
+            rollbackImage = { imageUrl ->
+                filesManager.deleteChatFiles(listOf(android.net.Uri.parse(imageUrl)))
+            },
+            onConversations = { conversations ->
+                // 整批同事务插入：失败时整批回滚，附件由导入器回调回滚。
+                conversationRepository.insertConversationsAtomically(conversations)
+                importedConversations += conversations.size
+            },
         )
 
         val targetAssistantId = currentSettings.assistantId
@@ -547,43 +597,57 @@ class BackupVM(
     }
 
     fun runBackupToS3(onState: (BackupRunState) -> Unit) {
-        appScope.launch {
+        activeBackupJob = appScope.launch {
             postBackupState(onState, BackupRunState.Running)
-            val r = runCatching {
-                val stats = s3Sync.backupToS3(settings.value.activeS3Config())
-                recordBackupTime()
-                loadS3BackupFileItems()
-                stats
-            }.onFailure { if (it is CancellationException) throw it }
-            val ex = r.exceptionOrNull()
-            if (ex != null) AppLog.w(TAG, "runBackupToS3 failed", ex)
-            postBackupState(
-                onState,
-                when {
-                    r.isSuccess -> BackupRunState.BackupSucceeded(r.getOrThrow())
-                    ex is BackupMissingPassphraseException -> BackupRunState.NeedsPassword(null)
-                    else -> BackupRunState.Failed(ex)
-                },
-            )
+            try {
+                val r = runCatching {
+                    val stats = s3Sync.backupToS3(settings.value.activeS3Config()) { activeProgress.value = it }
+                    recordBackupTime()
+                    loadS3BackupFileItems()
+                    stats
+                }.onFailure { if (it is CancellationException) throw it }
+                val ex = r.exceptionOrNull()
+                if (ex != null) AppLog.w(TAG, "runBackupToS3 failed", ex)
+                postBackupState(
+                    onState,
+                    when {
+                        r.isSuccess -> BackupRunState.BackupSucceeded(r.getOrThrow())
+                        ex is BackupMissingPassphraseException -> BackupRunState.NeedsPassword(null)
+                        else -> BackupRunState.Failed(ex)
+                    },
+                )
+            } catch (_: CancellationException) {
+                postBackupState(onState, BackupRunState.Cancelled)
+            } finally {
+                activeProgress.value = null
+                activeBackupJob = null
+            }
         }
     }
 
     fun runRestoreFromS3(item: S3BackupItem, onState: (BackupRunState) -> Unit) {
-        appScope.launch {
+        activeBackupJob = appScope.launch {
             postBackupState(onState, BackupRunState.Running)
-            val r = runCatching {
-                s3Sync.restoreFromS3(config = settings.value.activeS3Config(), item = item)
-                refreshLatestSnapshot()
-            }.onFailure { if (it is CancellationException) throw it }
-            val ex = r.exceptionOrNull()
-            postBackupState(
-                onState,
-                when {
-                    r.isSuccess -> BackupRunState.Success
-                    ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
-                    else -> BackupRunState.Failed(ex)
-                },
-            )
+            try {
+                val r = runCatching {
+                    s3Sync.restoreFromS3(config = settings.value.activeS3Config(), item = item) { activeProgress.value = it }
+                    refreshLatestSnapshot()
+                }.onFailure { if (it is CancellationException) throw it }
+                val ex = r.exceptionOrNull()
+                postBackupState(
+                    onState,
+                    when {
+                        r.isSuccess -> BackupRunState.Success
+                        ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
+                        else -> BackupRunState.Failed(ex)
+                    },
+                )
+            } catch (_: CancellationException) {
+                postBackupState(onState, BackupRunState.Cancelled)
+            } finally {
+                activeProgress.value = null
+                activeBackupJob = null
+            }
         }
     }
 
@@ -657,6 +721,7 @@ class BackupVM(
 /** 备份/恢复/删除的一次性运行状态（UI 据此显示进度与结果）。 */
 sealed class BackupRunState {
     data object Running : BackupRunState()
+    data object Cancelled : BackupRunState()
     data object Success : BackupRunState()
 
     /** 备份完成（携带打包统计：有凭证解不开时必须如实告知用户）。 */

@@ -492,7 +492,8 @@ internal fun cleanupStaleBackupTemps(cacheDir: File, maxAgeMs: Long = STALE_TEMP
                 name.startsWith("temp_restore_") ||
                 name.startsWith("temp_migration_") ||
                 name.startsWith("temp_chatbox_") ||
-                name.startsWith("temp_cherry_")
+                name.startsWith("temp_cherry_") ||
+                name.startsWith("safe-mode-")
         if (isBackupTemp) {
             runCatching { file.delete() }
         }

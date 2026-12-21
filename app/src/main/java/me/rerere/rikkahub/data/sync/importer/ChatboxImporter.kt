@@ -2,6 +2,10 @@ package me.rerere.rikkahub.data.sync.importer
 
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +30,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.UUID
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.time.Instant as KotlinInstant
@@ -52,7 +57,8 @@ object ChatboxImporter {
         providers: List<ProviderSetting>,
         shouldImportConversation: suspend (Uuid) -> Boolean = { true },
         saveImage: suspend (ChatboxImageResource) -> String? = { null },
-        onConversation: suspend (Conversation) -> Unit,
+        rollbackImage: suspend (String) -> Unit = {},
+        onConversations: suspend (List<Conversation>) -> Unit,
     ): ChatboxStreamingImportResult {
         var parsedConversations = 0
         val counters = ImportCounters()
@@ -62,60 +68,43 @@ object ChatboxImporter {
                 ?: error("Invalid Chatbox backup: $MANIFEST_PATH not found")
             validateManifest(manifest)
 
-            val settingsPath = manifest["data"]?.jsonObjectOrNull
-                ?.get("settings")?.jsonObjectOrNull
-                ?.get("path")?.asString
-                ?: DEFAULT_SETTINGS_PATH
-            val importedProviders = zip.readJsonObject(settingsPath, required = false)
-                ?.let(::parseProviders)
-                .orEmpty()
-                .distinctBy { it.id }
-                .filterNot { imported ->
-                    providers.any { existing ->
-                        existing.id != imported.id && providerIdentity(existing) == providerIdentity(imported)
-                    }
-                }
-            val allProviders = importedProviders + providers.filterNot { existing ->
-                importedProviders.any { it.id == existing.id }
-            }
+            val (importedProviders, allProviders) = mergeImportedProviders(zip, manifest, providers)
 
-            val resourcesByStorageKey = buildMap {
-                parseResources(manifest).forEach { resource ->
-                    resource.storageKeys.forEach { storageKey -> put(storageKey, resource) }
-                }
-            }
-            val savedResourceUrls = mutableMapOf<String, String>()
+            val resourcesByStorageKey = resourcesByStorageKey(manifest)
+            // 先暂存全部会话与附件字节，全部解析校验通过后才统一提交：
+            // 后段会话损坏或取消时，不留已落库的会话前缀与孤儿附件。
+            val pendingImages = linkedMapOf<String, PendingImage>()
+            val stagedResourceUrls = mutableMapOf<String, String>()
             val failedResourcePaths = mutableSetOf<String>()
+            val stagedConversations = arrayListOf<Conversation>()
 
             suspend fun resolveImage(storageKey: String): String? {
-                savedResourceUrls[storageKey]?.let { return it }
+                stagedResourceUrls[storageKey]?.let { return it }
                 val resource = resourcesByStorageKey[storageKey]
                 if (resource == null || resource.kind != "image") return null
-                resource.storageKeys.firstNotNullOfOrNull(savedResourceUrls::get)?.let { return it }
+                resource.storageKeys.firstNotNullOfOrNull(stagedResourceUrls::get)?.let { return it }
                 if (resource.path in failedResourcePaths) return null
                 val entry = zip.getEntry(resource.path)
                 if (entry == null || entry.isDirectory || !entry.hasAllowedSize(MAX_IMAGE_ENTRY_SIZE)) {
                     failedResourcePaths += resource.path
                     return null
                 }
-                val bytes = zip.readEntryBytes(entry, MAX_IMAGE_ENTRY_SIZE)
-                val url = saveImage(
-                    ChatboxImageResource(
+                val placeholderUrl = "chatbox-import-staged:///${resource.path}"
+                val pendingImage = pendingImages.getOrPut(resource.path) {
+                    PendingImage(
                         storageKey = storageKey,
-                        bytes = bytes,
+                        bytes = zip.readEntryBytes(entry, MAX_IMAGE_ENTRY_SIZE),
                         fileName = resource.path.substringAfterLast('/'),
                         mimeType = resource.mimeType.ifBlank { "image/*" },
+                        placeholderUrl = placeholderUrl,
                     )
-                )
-                if (url.isNullOrBlank()) {
-                    failedResourcePaths += resource.path
-                    return null
                 }
-                resource.storageKeys.forEach { savedResourceUrls[it] = url }
-                return url
+                resource.storageKeys.forEach { stagedResourceUrls[it] = pendingImage.placeholderUrl }
+                return pendingImage.placeholderUrl
             }
 
             parseSessionEntries(manifest).forEach { sessionEntry ->
+                currentCoroutineContext().ensureActive()
                 val session = zip.readJsonObject(sessionEntry.path, required = true)
                     ?: error("Invalid Chatbox backup: ${sessionEntry.path} not found")
                 val sessionId = session["id"]?.asString ?: sessionEntry.id
@@ -139,9 +128,19 @@ object ChatboxImporter {
                     counters.skippedSessions++
                 } else {
                     parsedConversations++
-                    onConversation(conversation)
+                    stagedConversations += conversation
                 }
             }
+
+            currentCoroutineContext().ensureActive()
+            commitStagedImport(
+                stagedConversations = stagedConversations,
+                pendingImages = pendingImages.values.toList(),
+                counters = counters,
+                saveImage = saveImage,
+                rollbackImage = rollbackImage,
+                onConversations = onConversations,
+            )
 
             return ChatboxStreamingImportResult(
                 providers = importedProviders,
@@ -153,6 +152,36 @@ object ChatboxImporter {
                 skippedSessions = counters.skippedSessions,
                 hasConversationSystemPrompt = counters.hasConversationSystemPrompt,
             )
+        }
+    }
+
+    private fun mergeImportedProviders(
+        zip: ZipFile,
+        manifest: JsonObject,
+        providers: List<ProviderSetting>,
+    ): Pair<List<ProviderSetting>, List<ProviderSetting>> {
+        val settingsPath = manifest["data"]?.jsonObjectOrNull
+            ?.get("settings")?.jsonObjectOrNull
+            ?.get("path")?.asString
+            ?: DEFAULT_SETTINGS_PATH
+        val importedProviders = zip.readJsonObject(settingsPath, required = false)
+            ?.let(::parseProviders)
+            .orEmpty()
+            .distinctBy { it.id }
+            .filterNot { imported ->
+                providers.any { existing ->
+                    existing.id != imported.id && providerIdentity(existing) == providerIdentity(imported)
+                }
+            }
+        val allProviders = importedProviders + providers.filterNot { existing ->
+            importedProviders.any { it.id == existing.id }
+        }
+        return importedProviders to allProviders
+    }
+
+    private fun resourcesByStorageKey(manifest: JsonObject): Map<String, ResourceEntry> = buildMap {
+        parseResources(manifest).forEach { resource ->
+            resource.storageKeys.forEach { storageKey -> put(storageKey, resource) }
         }
     }
 
@@ -609,7 +638,7 @@ object ChatboxImporter {
     private fun ZipFile.readEntryBytes(entry: ZipEntry, maxSize: Long): ByteArray {
         require(entry.hasAllowedSize(maxSize)) { "Chatbox backup entry is too large: ${entry.name}" }
         val initialSize = entry.size.coerceAtMost(8192).toInt()
-        return getInputStream(entry).use { input ->
+        val bytes = getInputStream(entry).use { input ->
             ByteArrayOutputStream(initialSize).use { output ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 var totalBytes = 0L
@@ -623,6 +652,12 @@ object ChatboxImporter {
                 output.toByteArray()
             }
         }
+        // 显式校验 CRC：流式读取不保证在读完时校验，损坏条目不得进入暂存提交。
+        val actualCrc = CRC32().apply { update(bytes) }.value
+        require(entry.crc >= 0 && actualCrc == entry.crc) {
+            "Corrupt Chatbox backup entry: ${entry.name} CRC mismatch"
+        }
+        return bytes
     }
 
     private fun ZipEntry.hasAllowedSize(maxSize: Long): Boolean = size in 0..maxSize
@@ -778,3 +813,87 @@ private data class ImportCounters(
     var skippedSessions: Int = 0,
     var hasConversationSystemPrompt: Boolean = false,
 )
+
+private data class PendingImage(
+    val storageKey: String,
+    val bytes: ByteArray,
+    val fileName: String,
+    val mimeType: String,
+    val placeholderUrl: String,
+)
+
+/**
+ * 提交暂存导入：先保存附件并把占位地址改写为真实地址，再以单次批量回调交付
+ * 全部会话。回调方必须让批量回调具备事务性；任一步失败都回滚已保存附件并
+ * 原样抛出。提交阶段不可取消，避免附件与数据库各落一半。
+ */
+private suspend fun commitStagedImport(
+    stagedConversations: List<Conversation>,
+    pendingImages: List<PendingImage>,
+    counters: ImportCounters,
+    saveImage: suspend (ChatboxImageResource) -> String?,
+    rollbackImage: suspend (String) -> Unit,
+    onConversations: suspend (List<Conversation>) -> Unit,
+) {
+    withContext(NonCancellable) {
+        val savedImageUrls = mutableListOf<String>()
+        val result = runCatching {
+            val committedImageUrls = linkedMapOf<String, String?>()
+            pendingImages.forEach { image ->
+                val committedUrl = saveImage(
+                    ChatboxImageResource(
+                        storageKey = image.storageKey,
+                        bytes = image.bytes,
+                        fileName = image.fileName,
+                        mimeType = image.mimeType,
+                    ),
+                )?.takeIf { it.isNotBlank() }
+                committedImageUrls[image.placeholderUrl] = committedUrl
+                if (committedUrl != null) savedImageUrls += committedUrl
+            }
+            val committedConversations = stagedConversations.map { conversation ->
+                rewriteStagedImageUrls(conversation, committedImageUrls, counters)
+            }
+            onConversations(committedConversations)
+        }
+        result.onFailure { failure ->
+            savedImageUrls.asReversed().distinct().forEach { url ->
+                runCatching { rollbackImage(url) }.onFailure(failure::addSuppressed)
+            }
+        }
+        result.getOrThrow()
+    }
+}
+
+private fun rewriteStagedImageUrls(
+    conversation: Conversation,
+    committedImageUrls: Map<String, String?>,
+    counters: ImportCounters,
+): Conversation = conversation.copy(
+    messageNodes = conversation.messageNodes.map { node ->
+        node.copy(
+            messages = node.messages.map { message ->
+                message.copy(
+                    parts = message.parts.mapNotNull { part ->
+                        rewriteStagedImagePart(part, committedImageUrls, counters)
+                    },
+                )
+            },
+        )
+    },
+)
+
+private fun rewriteStagedImagePart(
+    part: UIMessagePart,
+    committedImageUrls: Map<String, String?>,
+    counters: ImportCounters,
+): UIMessagePart? {
+    if (part !is UIMessagePart.Image || part.url !in committedImageUrls) return part
+    val url = committedImageUrls[part.url]
+    if (url.isNullOrBlank()) {
+        counters.importedImageParts--
+        counters.skippedImageParts++
+        return null
+    }
+    return part.copy(url = url)
+}

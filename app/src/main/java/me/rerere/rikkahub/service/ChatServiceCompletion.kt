@@ -113,7 +113,9 @@ fun ChatService.handleToolApproval(
                 }
             }
 
-        session.setJob(job, cancelPrevious = false)
+        synchronized(sendLockFor(conversationId)) {
+            session.setJob(job, cancelPrevious = false)
+        }
     }
 
 /** 审批范围枚举 → 存进 [ToolApprovalState.Approved.scope] 的键。 */
@@ -293,6 +295,9 @@ internal suspend fun ChatService.handleMessageComplete(
         conversationId: Uuid,
         messageRange: ClosedRange<Int>? = null,
     ) {
+        // 非界面入口（进程重启后的回调、定时任务）可能在会话未水合时触发补全：
+        // 先水合整份快照，再解析设置与落盘，避免拿空壳覆盖库中内容。
+        ensureHydrated(conversationId)
         val resolved = resolveCompletionModel(conversationId)
         val settings = resolved.settings
         val assistant = resolved.assistant
@@ -452,6 +457,7 @@ private suspend fun ChatService.runGenerationStream(
     val session = getOrCreateSession(conversationId)
     val streamState = StreamThrottleState()
     GenerationForegroundService.acquire(context, conversationId.toString())
+    try {
     val memories =
         if (assistant.useGlobalMemory) {
             memoryRepository.getCoreMemoriesOfAssistant(me.rerere.rikkahub.data.repository.MemoryRepository.GLOBAL_MEMORY_ID)
@@ -499,6 +505,11 @@ private suspend fun ChatService.runGenerationStream(
         }.collect { chunk ->
             onGenerationStreamChunk(conversationId, settings, senderName, streamState, chunk)
         }
+    } finally {
+        // 兜底释放：流启动前（如读取记忆）抛异常或提前取消时 onCompletion 不触发；
+        // release 按会话幂等，不会误停其他会话的前台通知。
+        GenerationForegroundService.release(context, conversationId.toString())
+    }
 }
 
 private suspend fun ChatService.onGenerationStreamCompletion(
@@ -659,7 +670,14 @@ private suspend fun ChatService.onGenerationStreamChunk(
                                 AppLog.e(TAG, "periodic persist exhausted retries (conv=$conversationId)", err)
                             },
                         ) {
-                            saveConversation(conversationId, updatedConversation, syncFts = false)
+                            // 周期防杀落盘不回写内存：落盘期间流已继续推进，同步旧快照
+                            // 会让界面短暂回跳。工具跃迁的即时落盘仍同步内存。
+                            saveConversation(
+                                conversationId,
+                                updatedConversation,
+                                syncMemory = false,
+                                syncFts = false,
+                            )
                         }
                     }
                 }
