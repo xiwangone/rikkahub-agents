@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import java.io.BufferedReader
+import java.io.StringReader
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -12,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -197,5 +200,141 @@ class AcpProtocolTest {
         assertFalse(ToolApprovalDefaults.allowsAlwaysAllow(ACP_SUBAGENT_TOOL_NAME))
         assertFalse(ToolApprovalDefaults.isAutoApprovable(ACP_SUBAGENT_TOOL_NAME))
         assertTrue(ToolApprovalDefaults.requiresHeadlessAuthorization(ACP_SUBAGENT_TOOL_NAME))
+    }
+
+    @Test
+    fun `cwd must be absolute unix windows or unc`() {
+        assertTrue(acpCwdIsAbsolute("/home/u/proj"))
+        assertTrue(acpCwdIsAbsolute("/"))
+        assertTrue(acpCwdIsAbsolute("C:\\work"))
+        assertTrue(acpCwdIsAbsolute("d:/work"))
+        assertTrue(acpCwdIsAbsolute("\\\\srv\\share"))
+        assertTrue(acpCwdIsAbsolute("\\\\srv\\share\\dir"))
+        assertFalse(acpCwdIsAbsolute("."))
+        assertFalse(acpCwdIsAbsolute("~/proj"))
+        assertFalse(acpCwdIsAbsolute("proj/sub"))
+        assertFalse(acpCwdIsAbsolute("C:"))
+        assertFalse(acpCwdIsAbsolute("C:work"))
+        // A bare UNC prefix or server without a share is not a usable path.
+        assertFalse(acpCwdIsAbsolute("\\\\"))
+        assertFalse(acpCwdIsAbsolute("\\\\srv"))
+        assertFalse(acpCwdIsAbsolute("\\\\srv\\"))
+    }
+
+    @Test
+    fun `remote home probe parses pwd and powershell output`() {
+        assertEquals("pwd", acpRemoteHomeCommand(windows = false))
+        assertEquals("pwd", acpRemoteHomeCommand(windows = null))
+        assertTrue(acpRemoteHomeCommand(windows = true).startsWith("powershell "))
+        assertEquals("/home/u", acpParseRemoteHome("/home/u\n"))
+        assertEquals(
+            "C:\\Users\\u",
+            acpParseRemoteHome("\r\nPath\r\n----\r\nC:\\Users\\u\r\n\r\n"),
+        )
+        assertNull(acpParseRemoteHome(""))
+        assertNull(acpParseRemoteHome("relative/path\n"))
+        assertNull(acpParseRemoteHome("'pwd' is not recognized as an internal command\n"))
+    }
+
+    @Test
+    fun `unresolvable cwd maps to invalid argument`() {
+        assertEquals(
+            "invalid_argument",
+            acpErrorCode("cwd", "could not determine the remote home directory for cwd"),
+        )
+        assertTrue(acpErrorHint("invalid_argument").contains("absolute"))
+    }
+
+    @Test
+    fun `permission reply cancels when grant cap blocks auto-approval`() {
+        val request = AcpIncoming.ClientRequest(
+            id = JsonPrimitive(8),
+            method = "session/request_permission",
+            params = parse("""{"options":[{"optionId":"once","kind":"allow_once"}]}"""),
+        )
+        val (line, granted) = acpClientRequestReply(request, allowPermissionGrant = false)
+        assertFalse(granted)
+        assertTrue(line.contains("\"cancelled\""))
+    }
+
+    @Test
+    fun `permission summary records action metadata and caps length`() {
+        val params = parse(
+            """{"toolCall":{"kind":"execute","title":"Run pytest"},"options":[{"optionId":"once","kind":"allow_once"}]}""",
+        )
+        assertEquals("execute: Run pytest: option=once", acpPermissionSummary(params, "once"))
+        val longTitle = "x".repeat(300)
+        val longParams = parse("""{"title":"$longTitle"}""")
+        assertTrue(acpPermissionSummary(longParams, "once").length <= 160)
+    }
+
+    @Test
+    fun `permission summary strips control characters from remote text`() {
+        val params = parse(
+            """{"toolCall":{"kind":"exe\ncute","title":"run\u0000this\r\nnow\u001b[31m"}}""",
+        )
+        val summary = acpPermissionSummary(params, "on\nce")
+        assertFalse(summary.any { it.code < 0x20 || it.code == 0x7F })
+        assertEquals("exe cute: run this now [31m: option=on ce", summary)
+        assertEquals("exe cute", acpPermissionKind(params))
+    }
+
+    @Test
+    fun `permission error stage maps to acp_permission_limit`() {
+        assertEquals("acp_permission_limit", acpErrorCode("permission", "exceeded cap"))
+        assertTrue(acpErrorHint("acp_permission_limit").contains("permission approval cap"))
+    }
+
+    @Test
+    fun `readLineCapped rejects oversized line with protocol stage exception`() {
+        assertEquals("ok", readLineCapped(BufferedReader(StringReader("ok\n")), maxChars = 10))
+        try {
+            readLineCapped(BufferedReader(StringReader("01234567890\n")), maxChars = 10)
+            fail("expected AcpStageException for oversized line")
+        } catch (e: AcpStageException) {
+            assertEquals("protocol", e.stage)
+            assertTrue(e.message.orEmpty().contains("longer than 10"))
+        }
+    }
+
+    @Test
+    fun `readiness also requires that the selected saved host exists`() {
+        assertTrue(acpConfigReady("fl", "agy acp", setOf("fl", "backup")))
+        assertFalse(acpConfigReady("fl", "agy acp", emptySet()))
+        assertFalse(acpConfigReady("fl", "agy acp", setOf("FL")))
+        assertFalse(acpConfigReady("", "agy acp", setOf("fl")))
+    }
+
+    @Test
+    fun `deleted host clears ACP selection and same-name recreation stays unconfigured`() {
+        val enabled = Settings().withAcpSubagentConfig(
+            enabled = true,
+            hostName = "fl",
+            command = "agy acp",
+        )
+        val afterDelete = enabled.withAcpSubagentHostDeleted("fl")
+        assertFalse(afterDelete.acpSubagentEnabled)
+        assertEquals("", afterDelete.acpSubagentHostName)
+        assertEquals("agy acp", afterDelete.acpSubagentCommand)
+        assertFalse(
+            acpConfigReady(afterDelete.acpSubagentHostName, afterDelete.acpSubagentCommand, setOf("fl")),
+        )
+        // Deleting an unrelated host leaves the selection alone.
+        assertEquals(enabled, enabled.withAcpSubagentHostDeleted("other"))
+    }
+
+    @Test
+    fun `renaming selected host preserves readiness under the new saved name`() {
+        val enabled = Settings().withAcpSubagentConfig(
+            enabled = true,
+            hostName = "old",
+            command = "agy acp",
+        )
+        val renamed = enabled.withAcpSubagentHostRenamed("old", "new")
+        assertTrue(renamed.acpSubagentEnabled)
+        assertEquals("new", renamed.acpSubagentHostName)
+        assertTrue(acpConfigReady(renamed.acpSubagentHostName, renamed.acpSubagentCommand, setOf("new")))
+        assertEquals(enabled, enabled.withAcpSubagentHostRenamed("other", "new"))
+        assertEquals(enabled, enabled.withAcpSubagentHostRenamed(null, "new"))
     }
 }

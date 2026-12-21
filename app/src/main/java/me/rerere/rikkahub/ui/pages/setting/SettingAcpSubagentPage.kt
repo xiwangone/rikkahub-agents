@@ -34,6 +34,8 @@ import me.rerere.hugeicons.stroke.Robot01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.acpConfigComplete
+import me.rerere.rikkahub.data.ai.tools.local.acpConfigReady
+import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostDeleted
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
@@ -99,12 +101,16 @@ fun SettingAcpSubagentPage() {
     val saveFailedFormat = stringResource(R.string.ssh_hosts_save_failed)
 
     var hosts by remember { mutableStateOf<List<SshHostEntity>>(emptyList()) }
+    var hostsLoaded by remember { mutableStateOf(false) }
     var showNewHost by remember { mutableStateOf(false) }
 
     fun reloadHosts() {
         scope.launch {
             runCatching { sshHostRepository.getAll() }
-                .onSuccess { hosts = it }
+                .onSuccess {
+                    hosts = it
+                    hostsLoaded = true
+                }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
                     AppLog.w("AcpSubagentPage", "failed to load saved hosts: ${e.message}")
@@ -115,8 +121,38 @@ fun SettingAcpSubagentPage() {
 
     LaunchedEffect(Unit) { reloadHosts() }
 
-    val configured = acpConfigComplete(settings.acpSubagentHostName, settings.acpSubagentCommand)
-    val selectedHostKnown = hosts.any { it.name == settings.acpSubagentHostName }
+    // A selected host that no longer exists (deleted elsewhere, or a restore
+    // that changed the host list) clears the selection instead of leaving a
+    // stale binding a same-name host could silently revive. A failed
+    // settings write is shown, not swallowed.
+    LaunchedEffect(hostsLoaded, hosts, settings.acpSubagentHostName) {
+        val selectedHost = settings.acpSubagentHostName
+        if (hostsLoaded && selectedHost.isNotBlank() && hosts.none { it.name == selectedHost }) {
+            runCatching {
+                settingsStore.update { current ->
+                    current.withAcpSubagentHostDeleted(selectedHost)
+                }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                AppLog.w("AcpSubagentPage", "failed to clear stale ACP host: ${e.message}")
+                toaster.show(saveFailedFormat.format(e.message ?: e.javaClass.simpleName))
+            }
+        }
+    }
+
+    // Until the host list has loaded, fall back to the non-empty check so the
+    // page does not flash an unconfigured state; once loaded, readiness also
+    // requires the selected host to still exist.
+    val configured = if (hostsLoaded) {
+        acpConfigReady(
+            settings.acpSubagentHostName,
+            settings.acpSubagentCommand,
+            hosts.map { it.name },
+        )
+    } else {
+        acpConfigComplete(settings.acpSubagentHostName, settings.acpSubagentCommand)
+    }
+    val selectedHostKnown = !hostsLoaded || hosts.any { it.name == settings.acpSubagentHostName }
 
     Scaffold(
         topBar = {

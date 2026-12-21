@@ -76,6 +76,7 @@ import me.rerere.rikkahub.data.ai.tools.local.sshJobPollTool
 import me.rerere.rikkahub.data.ai.tools.local.sshDownloadTool
 import me.rerere.rikkahub.data.ai.tools.local.acpConfigComplete
 import me.rerere.rikkahub.data.ai.tools.local.acpSubagentTool
+import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostDeleted
 import me.rerere.rikkahub.data.ai.tools.local.sshExecSavedTool
 import me.rerere.rikkahub.data.ai.tools.local.vaultDeployKeyTool
 import me.rerere.rikkahub.data.ai.tools.local.sshExecTool
@@ -308,12 +309,18 @@ class LocalTools(
     },
     )
 
-    private fun connectivityToolEntries(cronExtraKnownToolNames: MutableSet<String> = mutableSetOf()): List<ToolEntry> = listOf(
-    ToolEntry(LocalToolOption.Ssh) { tools, _ ->
+    /** SSH host tools; deleting a host also clears a stale ACP selection. */
+    private fun sshToolEntry(): ToolEntry = ToolEntry(LocalToolOption.Ssh) { tools, _ ->
         tools.add(sshExecTool(context, settingsStore))
         tools.add(saveSshHostTool(sshHostRepository))
         tools.add(listSshHostsTool(sshHostRepository))
-        tools.add(deleteSshHostTool(sshHostRepository))
+        tools.add(
+            deleteSshHostTool(sshHostRepository) { hostName ->
+                settingsStore.update { settings ->
+                    settings.withAcpSubagentHostDeleted(hostName)
+                }
+            },
+        )
         tools.add(sshExecSavedTool(context, sshHostRepository, vaultRepository, settingsStore))
         tools.add(sshPresetsTool())
         tools.add(sshJobPollTool(context, sshHostRepository, vaultRepository))
@@ -321,7 +328,10 @@ class LocalTools(
         tools.add(sshDownloadTool(context, sshHostRepository, vaultRepository))
         tools.add(forgetSshHostKeyTool(context))
         tools.add(vaultDeployKeyTool(context, sshHostRepository, vaultRepository))
-    },
+    }
+
+    private fun connectivityToolEntries(cronExtraKnownToolNames: MutableSet<String> = mutableSetOf()): List<ToolEntry> = listOf(
+    sshToolEntry(),
     ToolEntry(LocalToolOption.TelegramBot) { tools, _ ->
         tools.add(telegramSetTokenTool(telegramBotPreferences, telegramBotClient))
         tools.add(telegramStatusTool(context, telegramBotPreferences, telegramBotClient))
@@ -570,6 +580,7 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialDeleteTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialOrganizeTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialTrashTool(context, vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultCredentialPermanentDeleteTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialPostureTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialHealthTool(vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultGenKeyTool(context, vaultRepository))

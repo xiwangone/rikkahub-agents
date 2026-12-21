@@ -513,8 +513,15 @@ fun listSshHostsTool(repo: SshHostRepository): Tool = Tool(
     }
 )
 
-/** Delete a saved host by name. */
-fun deleteSshHostTool(repo: SshHostRepository): Tool = Tool(
+/**
+ * Delete a saved host by name. [onDeleted] runs after a successful delete
+ * (for example to clear settings that referenced the host); its failure is
+ * reported in the result instead of failing the already-completed delete.
+ */
+fun deleteSshHostTool(
+    repo: SshHostRepository,
+    onDeleted: suspend (String) -> Unit = {},
+): Tool = Tool(
     name = "delete_ssh_host",
     description = "Delete a saved SSH host entry by name (removes the saved connection config). NOTE: this does NOT touch known_hosts keys; use ssh_forget_host_key to remove a stored host key.".trimIndent().replace("\n", " "),
     parameters = {
@@ -553,9 +560,20 @@ fun deleteSshHostTool(repo: SshHostRepository): Tool = Tool(
             ))
         }
         val result = repo.deleteByName(name)
+        var settingsSyncFailed = false
+        if (result.deleted) {
+            // The host is already deleted: report a sync failure in the
+            // result rather than claiming the delete itself failed.
+            runCatching { onDeleted(name) }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                settingsSyncFailed = true
+                AppLog.w("SshHostsTool", "post-delete settings sync failed for $name: ${e.message}")
+            }
+        }
         listOf(UIMessagePart.Text(buildJsonObject {
             put("success", true)
             put("name", name)
+            if (settingsSyncFailed) put("settings_sync_failed", true)
             if (result.cleanedReferences.isNotEmpty()) {
                 put("references_cleaned_from", buildJsonArray { result.cleanedReferences.forEach { add(it) } })
             }

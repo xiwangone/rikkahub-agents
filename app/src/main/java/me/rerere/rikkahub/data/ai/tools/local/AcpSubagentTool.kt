@@ -14,7 +14,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -40,6 +42,15 @@ private const val ACP_DEFAULT_TIMEOUT_SECONDS = 600
 private const val ACP_MAX_TIMEOUT_SECONDS = 1800
 private const val ACP_CONNECT_TIMEOUT_MS = 30_000
 private const val ACP_CANCEL_GRACE_MS = 2_000L
+
+/** Cap on queued protocol lines; the reader blocks past this (backpressure). */
+internal const val ACP_MAX_QUEUED_LINES = 512
+
+/** Cap on the remote login-directory probe output (one path line is enough). */
+private const val ACP_HOME_PROBE_MAX_BYTES = 8 * 1024
+
+/** Cap on the remote login-directory probe wait, within the call deadline. */
+private const val ACP_HOME_PROBE_TIMEOUT_MS = 30_000L
 
 /**
  * Delegate one task to an ACP agent process running on a saved SSH host.
@@ -72,7 +83,7 @@ fun acpSubagentTool(
             properties = buildJsonObject {
                 put("task", buildJsonObject { put("type", "string"); put("description", "Task for the sub-agent, stated self-contained with the expected result") })
                 put("host", buildJsonObject { put("type", "string"); put("description", "Saved SSH host name; omit to use the configured default host") })
-                put("cwd", buildJsonObject { put("type", "string"); put("description", "Remote working directory for the sub-agent session; omit to use the configured default") })
+                put("cwd", buildJsonObject { put("type", "string"); put("description", "Absolute remote working directory for the sub-agent session; omit to use the configured default or the remote login directory") })
                 put("model", buildJsonObject { put("type", "string"); put("description", "Model id offered by the sub-agent; omit to use the configured default or the agent default") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout in seconds (default 600, max 1800)") })
             },
@@ -91,7 +102,8 @@ private data class AcpCall(
     val task: String,
     val hostName: String,
     val command: String,
-    val cwd: String,
+    /** Absolute remote path; null means resolve the remote login directory. */
+    val cwd: String?,
     val model: String?,
     val timeoutSeconds: Int,
 )
@@ -131,7 +143,16 @@ private suspend fun runAcpSubagent(
     }
     val cwd = params.optString("cwd")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentCwd.trim().takeIf { it.isNotEmpty() }
-        ?: "."
+    // The session working directory must be absolute: a relative value is
+    // rejected here, an omitted one resolves to the remote login directory.
+    if (cwd != null && !acpCwdIsAbsolute(cwd)) {
+        return ToolErrors.envelopeFor(
+            error = "invalid_argument",
+            message = "cwd must be an absolute remote path: $cwd",
+            hint = "Pass an absolute path (for example /home/user/project), " +
+                "or omit cwd to use the remote login directory.",
+        )
+    }
     val model = params.optString("model")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
     val timeoutSeconds = (params.optInt("timeout_seconds") ?: ACP_DEFAULT_TIMEOUT_SECONDS)
@@ -212,6 +233,7 @@ private suspend fun withAcpHostSession(
     var lastError: Throwable? = null
     var lastErrorHost = host.host
     var lastUnreachable: Triple<String, Int, ProbeOutcome>? = null
+    var lastChannelFailure: JsonObject? = null
     val dial = AcpDialContext(context, repo, host, auth, jumpSpec, jumpOutcome, call, sessionRef, channelRef)
     for ((dialHost, dialPort) in host.dialTargets()) {
         when (val attempted = tryAcpAddress(dial, dialHost, dialPort)) {
@@ -223,9 +245,32 @@ private suspend fun withAcpHostSession(
                     lastErrorHost = dialHost
                 }
                 attempted.lastUnreachable?.let { lastUnreachable = it }
+                attempted.lastEnvelope?.let { lastChannelFailure = it }
             }
         }
     }
+    return acpDialFailureEnvelope(
+        host = host,
+        lastChannelFailure = lastChannelFailure,
+        lastError = lastError,
+        lastErrorHost = lastErrorHost,
+        lastUnreachable = lastUnreachable,
+    )
+}
+
+/**
+ * Failure envelope after every dial target was tried. A channel-open failure
+ * (the session looked connected but no exec channel opened) is the most
+ * specific signal, so it wins over handshake and reachability failures.
+ */
+private fun acpDialFailureEnvelope(
+    host: SshHostEntity,
+    lastChannelFailure: JsonObject?,
+    lastError: Throwable?,
+    lastErrorHost: String,
+    lastUnreachable: Triple<String, Int, ProbeOutcome>?,
+): JsonObject {
+    lastChannelFailure?.let { return it }
     lastError?.let { e ->
         AppLog.w(TAG_ACP, "ssh handshake failed", e)
         return wrapConnectError(lastErrorHost, e)
@@ -244,6 +289,8 @@ private sealed interface AcpAddressOutcome {
     data class Next(
         val lastError: Throwable?,
         val lastUnreachable: Triple<String, Int, ProbeOutcome>?,
+        /** Channel-open failure envelope; the cached session was invalidated. */
+        val lastEnvelope: JsonObject? = null,
     ) : AcpAddressOutcome
     data class Abort(val envelope: JsonObject) : AcpAddressOutcome
 }
@@ -315,12 +362,20 @@ private suspend fun tryAcpAddress(
         }
     }
     dial.sessionRef.set(null)
-    if (blockOutcome.isFailure || !session.isConnected) {
+    val channelOpenFailed = blockOutcome.getOrNull()?.channelOpenFailed == true
+    if (blockOutcome.isFailure || channelOpenFailed || !session.isConnected) {
         sharedSshSessionCache.invalidate(cacheKey, session)
     } else {
         sharedSshSessionCache.release(cacheKey)
     }
-    val result = blockOutcome.getOrThrow()
+    val run = blockOutcome.getOrThrow()
+    if (run.channelOpenFailed) {
+        // The cached session looked connected but the exec channel would not
+        // open; nothing ran on the remote yet, so the next address may work.
+        AppLog.w(TAG_ACP, "acp exec channel failed on $dialHost:$dialPort, trying next address")
+        return AcpAddressOutcome.Next(null, null, run.envelope)
+    }
+    val result = run.envelope
     runCatching {
         dial.repo.recordConnectionResult(
             dial.host.name,
@@ -333,7 +388,7 @@ private suspend fun tryAcpAddress(
 }
 
 /** Failure raised by the protocol runner with the stage that produced it. */
-private class AcpStageException(val stage: String, message: String) : Exception(message)
+internal class AcpStageException(val stage: String, message: String) : Exception(message)
 
 /**
  * One ACP conversation over an exec channel on an already-leased SSH session:
@@ -347,47 +402,120 @@ private class AcpConversation(
     private val call: AcpCall,
     private val channelRef: AtomicReference<ChannelExec?>,
 ) {
-    private val channel = session.openChannel("exec") as ChannelExec
+    private var channel: ChannelExec? = null
+    private var channelConnected = false
+    private var cwd: String? = call.cwd
     private val stderr = BoundedOutputStream(MAX_RETURNED_STDERR)
     private val aggregator = AcpTurnAggregator()
-    private val lines = LinkedBlockingQueue<String>()
+    private val lines = LinkedBlockingQueue<String>(ACP_MAX_QUEUED_LINES)
+    private val readerError = AtomicReference<AcpStageException?>(null)
+    private var readerThread: Thread? = null
     private var permissionGrants = 0
+    private val permissionGrantSummaries = mutableListOf<String>()
     private var writer: BufferedWriter? = null
-    private var deadlineMs = 0L
+    private var deadlineNanos = 0L
 
-    fun run(): JsonObject {
-        channelRef.set(channel)
+    fun run(): AcpRunResult {
+        // The deadline covers the working-directory probe as well, and uses a
+        // monotonic clock so wall-clock changes cannot extend or cut it.
+        deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(call.timeoutSeconds.toLong())
         return try {
             openChannel()
-            converse()
+            AcpRunResult(converse())
+        } catch (e: com.jcraft.jsch.JSchException) {
+            // Includes opening the exec channel itself: a cached session that
+            // only looks connected fails here, before anything ran remotely.
+            AcpRunResult(
+                failure("connect", e.message ?: "ACP channel failed"),
+                channelOpenFailed = !channelConnected,
+            )
         } catch (e: AcpStageException) {
-            failure(e.stage, e.message ?: "ACP protocol error")
+            AcpRunResult(failure(e.stage, e.message ?: "ACP protocol error"))
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             throw CancellationException("acp sub-agent call cancelled")
         } catch (e: java.io.IOException) {
-            failure("connect", e.message ?: "ACP channel failed")
-        } catch (e: com.jcraft.jsch.JSchException) {
-            failure("connect", e.message ?: "ACP channel failed")
+            AcpRunResult(failure("connect", e.message ?: "ACP channel failed"))
         } finally {
+            readerThread?.interrupt()
             channelRef.set(null)
-            runCatching { channel.disconnect() }
+            channel?.let { runCatching { it.disconnect() } }
         }
     }
 
     private fun openChannel() {
+        if (cwd == null) cwd = resolveRemoteHome()
+        val channel = session.openChannel("exec") as ChannelExec
+        this.channel = channel
+        channelRef.set(channel)
         channel.setCommand(acpEffectiveCommand(call.command, hostWindowsFlag()))
         channel.setErrStream(stderr)
         writer = BufferedWriter(OutputStreamWriter(channel.outputStream, Charsets.UTF_8))
         val reader = BufferedReader(InputStreamReader(channel.inputStream, Charsets.UTF_8))
         channel.connect(ACP_CONNECT_TIMEOUT_MS)
-        // Reader thread: protocol lines into a queue so the wait loop can
-        // enforce the deadline and answer agent requests as they arrive.
-        val readerThread = Thread { readLines(reader) }
-        readerThread.isDaemon = true
-        readerThread.name = "acp-reader"
-        readerThread.start()
-        deadlineMs = System.currentTimeMillis() + call.timeoutSeconds * 1000L
+        channelConnected = true
+        // Reader thread: protocol lines into a bounded queue so the wait loop
+        // can enforce the deadline and answer agent requests as they arrive.
+        val thread = Thread { readLines(reader) }
+        thread.isDaemon = true
+        thread.name = "acp-reader"
+        readerThread = thread
+        thread.start()
+    }
+
+    /**
+     * Resolve the remote login directory on the same session with a short
+     * exec probe. The read runs on its own thread with a bounded wait
+     * (the smaller of the remaining call deadline and the probe cap);
+     * disconnecting the probe channel unblocks a wedged remote shell.
+     * No usable path raises a `cwd` stage failure.
+     */
+    private fun resolveRemoteHome(): String {
+        val probe = session.openChannel("exec") as ChannelExec
+        channelRef.set(probe)
+        try {
+            probe.setCommand(acpRemoteHomeCommand(hostWindowsFlag()))
+            probe.setErrStream(BoundedOutputStream(MAX_RETURNED_STDERR))
+            val input = probe.inputStream
+            probe.connect(ACP_CONNECT_TIMEOUT_MS)
+            val output = BoundedOutputStream(ACP_HOME_PROBE_MAX_BYTES)
+            val readError = AtomicReference<Throwable?>(null)
+            val reader = Thread {
+                try {
+                    val buf = ByteArray(1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                    }
+                } catch (e: java.io.IOException) {
+                    readError.set(e)
+                }
+            }
+            reader.isDaemon = true
+            reader.name = "acp-home-probe"
+            reader.start()
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+            val waitMs = minOf(ACP_HOME_PROBE_TIMEOUT_MS, remainingMs).coerceAtLeast(1L)
+            reader.join(waitMs)
+            if (reader.isAlive) {
+                runCatching { probe.disconnect() }
+                reader.join(1_000L)
+                throw AcpStageException(
+                    "cwd",
+                    "timed out determining the remote home directory for cwd",
+                )
+            }
+            readError.get()?.let { throw it }
+            return acpParseRemoteHome(output.snapshot())
+                ?: throw AcpStageException(
+                    "cwd",
+                    "could not determine the remote home directory for cwd",
+                )
+        } finally {
+            channelRef.set(null)
+            runCatching { probe.disconnect() }
+        }
     }
 
     /**
@@ -404,19 +532,28 @@ private class AcpConversation(
 
     private fun readLines(reader: BufferedReader) {
         try {
-            while (true) {
+            while (!Thread.currentThread().isInterrupted) {
                 val line = readLineCapped(reader) ?: break
                 lines.put(line)
             }
         } catch (e: java.io.IOException) {
             AppLog.w(TAG_ACP, "acp reader stopped: ${e.message}")
         } catch (e: AcpStageException) {
+            // Keep the real cause (for example an over-long line) so the wait
+            // loop reports it instead of a generic early-exit error.
+            readerError.compareAndSet(null, e)
             AppLog.w(TAG_ACP, "acp reader stopped: ${e.message}")
-        } catch (e: InterruptedException) {
+        } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             AppLog.w(TAG_ACP, "acp reader interrupted")
         } finally {
-            lines.put(EOF_MARKER)
+            if (!lines.offer(EOF_MARKER) && !Thread.currentThread().isInterrupted) {
+                try {
+                    lines.put(EOF_MARKER)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
         }
     }
 
@@ -424,7 +561,9 @@ private class AcpConversation(
         send(acpRequestLine(1, "initialize", acpInitializeParams("rikkahub-agents", "1")))
         awaitResult(1, "initialize")
 
-        send(acpRequestLine(2, "session/new", acpSessionNewParams(call.cwd)))
+        val sessionCwd = cwd
+            ?: throw AcpStageException("cwd", "could not determine the remote home directory for cwd")
+        send(acpRequestLine(2, "session/new", acpSessionNewParams(sessionCwd)))
         val sessionResult = awaitResult(2, "session/new")
         val sessionId = sessionResult.optString("sessionId")?.takeIf { it.isNotBlank() }
             ?: throw AcpStageException("session/new", "agent did not return a sessionId")
@@ -473,10 +612,16 @@ private class AcpConversation(
         buildJsonObject {
             put("success", true)
             put("host", host.name)
-            put("cwd", call.cwd)
+            cwd?.let { put("cwd", it) }
             effectiveModel?.let { put("model", it) }
             put("stop_reason", promptResult.optString("stopReason") ?: "unknown")
             put("permission_grants", permissionGrants)
+            if (permissionGrantSummaries.isNotEmpty()) {
+                put(
+                    "permission_grant_summaries",
+                    JsonArray(permissionGrantSummaries.map { JsonPrimitive(it) }),
+                )
+            }
             put("text", aggregator.resultText())
             if (aggregator.truncated) put("text_truncated", true)
             val usage = promptResult["usage"]?.jsonObjectOrNull ?: aggregator.usage
@@ -491,6 +636,7 @@ private class AcpConversation(
         hostName = host.name,
         partialText = aggregator.resultText(),
         permissionGrants = permissionGrants,
+        permissionGrantSummaries = permissionGrantSummaries,
     )
 
     private fun send(line: String) {
@@ -506,11 +652,14 @@ private class AcpConversation(
      */
     private fun awaitResult(expectedId: Int, stage: String): JsonObject {
         while (true) {
-            val remaining = deadlineMs - System.currentTimeMillis()
-            if (remaining <= 0) throw AcpStageException("timeout", "timed out during $stage")
-            val line = lines.poll(remaining, TimeUnit.MILLISECONDS)
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) throw AcpStageException("timeout", "timed out during $stage")
+            val line = lines.poll(remainingNanos, TimeUnit.NANOSECONDS)
                 ?: throw AcpStageException("timeout", "timed out during $stage")
-            if (line === EOF_MARKER) throw exitedEarly(stage)
+            if (line === EOF_MARKER) {
+                readerError.get()?.let { throw it }
+                throw exitedEarly(stage)
+            }
             val result = handleIncoming(acpDecodeLine(line), expectedId)
             if (result != null) return result
         }
@@ -529,8 +678,40 @@ private class AcpConversation(
         when (incoming) {
             is AcpIncoming.Response -> handleResponse(incoming, expectedId)
             is AcpIncoming.ClientRequest -> {
+                val isPermission = incoming.method == "session/request_permission"
+                if (isPermission && permissionGrants >= ACP_MAX_PERMISSION_GRANTS) {
+                    val (cancelReply, _) = acpClientRequestReply(
+                        incoming,
+                        allowPermissionGrant = false,
+                    )
+                    runCatching { send(cancelReply) }
+                    AppLog.w(
+                        TAG_ACP,
+                        "acp permission cap ($ACP_MAX_PERMISSION_GRANTS) reached; aborting",
+                    )
+                    throw AcpStageException(
+                        "permission",
+                        "ACP sub-agent exceeded max auto-approved permission " +
+                            "requests ($ACP_MAX_PERMISSION_GRANTS)",
+                    )
+                }
                 val (reply, granted) = acpClientRequestReply(incoming)
-                if (granted) permissionGrants++
+                if (granted) {
+                    permissionGrants++
+                    permissionGrantSummaries.add(
+                        acpPermissionSummary(
+                            incoming.params,
+                            acpAllowOnceOptionId(incoming.params),
+                        ),
+                    )
+                    // Log only the count and request kind; the title is remote
+                    // text and stays in the result envelope summary.
+                    AppLog.i(
+                        TAG_ACP,
+                        "acp permission granted (#$permissionGrants) " +
+                            "kind=${acpPermissionKind(incoming.params) ?: "unknown"}",
+                    )
+                }
                 send(reply)
                 null
             }
@@ -559,9 +740,12 @@ private class AcpConversation(
 
     /** After session/cancel, collect any late chunks for a short grace period. */
     private fun drainAfterCancel() {
-        val until = System.currentTimeMillis() + ACP_CANCEL_GRACE_MS
-        while (System.currentTimeMillis() < until) {
-            val line = lines.poll(200, TimeUnit.MILLISECONDS) ?: continue
+        val untilNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ACP_CANCEL_GRACE_MS)
+        while (true) {
+            val remainingNanos = untilNanos - System.nanoTime()
+            if (remainingNanos <= 0L) return
+            val waitNanos = minOf(TimeUnit.MILLISECONDS.toNanos(200L), remainingNanos)
+            val line = lines.poll(waitNanos, TimeUnit.NANOSECONDS) ?: continue
             if (line === EOF_MARKER) return
             val incoming = acpDecodeLine(line)
             if (incoming is AcpIncoming.Notification && incoming.method == "session/update") {
@@ -578,7 +762,16 @@ private fun runAcpOnSession(
     host: SshHostEntity,
     call: AcpCall,
     channelRef: AtomicReference<ChannelExec?>,
-): JsonObject = AcpConversation(session, host, call, channelRef).run()
+): AcpRunResult = AcpConversation(session, host, call, channelRef).run()
+
+/**
+ * One conversation outcome. [channelOpenFailed] means the exec channel never
+ * connected, so nothing ran on the remote and another address may be tried.
+ */
+private class AcpRunResult(
+    val envelope: JsonObject,
+    val channelOpenFailed: Boolean = false,
+)
 
 /** Error envelope for an ACP failure, with partial text when there is any. */
 private fun acpFailureEnvelope(
@@ -587,6 +780,7 @@ private fun acpFailureEnvelope(
     hostName: String,
     partialText: String = "",
     permissionGrants: Int = 0,
+    permissionGrantSummaries: List<String> = emptyList(),
 ): JsonObject {
     val code = acpErrorCode(stage, message)
     return ToolErrors.envelopeFor(
@@ -597,6 +791,9 @@ private fun acpFailureEnvelope(
             "host" to hostName,
             "stage" to stage,
             "permission_grants" to permissionGrants,
+            "permission_grant_summaries" to permissionGrantSummaries
+                .takeIf { it.isNotEmpty() }
+                ?.let { JsonArray(it.map { summary -> JsonPrimitive(summary) }) },
             "partial_text" to partialText.takeIf { it.isNotEmpty() },
         ),
     )
@@ -608,15 +805,18 @@ private const val EOF_MARKER = "\u0000acp-eof"
  * Read one line with a hard length cap. Returns null at end of stream.
  * An over-long line is a protocol error, not a reason to buffer unboundedly.
  */
-private fun readLineCapped(reader: BufferedReader): String? {
+internal fun readLineCapped(
+    reader: BufferedReader,
+    maxChars: Int = ACP_MAX_LINE_CHARS,
+): String? {
     val sb = StringBuilder()
     while (true) {
         val ch = reader.read()
         if (ch < 0) return if (sb.isEmpty()) null else sb.toString()
         if (ch == '\n'.code) return sb.toString().trimEnd('\r')
         sb.append(ch.toChar())
-        if (sb.length > ACP_MAX_LINE_CHARS) {
-            throw AcpStageException("protocol", "agent sent a line longer than $ACP_MAX_LINE_CHARS chars")
+        if (sb.length > maxChars) {
+            throw AcpStageException("protocol", "agent sent a line longer than $maxChars chars")
         }
     }
 }

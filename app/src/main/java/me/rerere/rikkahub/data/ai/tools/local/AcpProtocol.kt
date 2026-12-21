@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.datastore.Settings
 
 /**
  * Agent Client Protocol (ACP) wire layer: JSON-RPC 2.0 messages exchanged with an
@@ -39,6 +40,12 @@ internal const val ACP_MAX_RESULT_CHARS = 60_000
 
 /** Cap on a single protocol line accepted from the agent (chars). */
 internal const val ACP_MAX_LINE_CHARS = 1_000_000
+
+/** Cap on auto-approved `session/request_permission` replies per sub-agent call. */
+internal const val ACP_MAX_PERMISSION_GRANTS = 32
+
+/** Cap on one stored permission-grant summary (chars). */
+internal const val ACP_PERMISSION_SUMMARY_MAX_CHARS = 160
 
 /** JSON-RPC error code for a client method this client does not implement. */
 internal const val ACP_ERROR_METHOD_NOT_FOUND = -32601
@@ -246,9 +253,12 @@ internal class AcpTurnAggregator(private val maxChars: Int = ACP_MAX_RESULT_CHAR
  * Returns the reply line plus whether it was a permission grant, so the caller
  * can count grants for the tool result.
  */
-internal fun acpClientRequestReply(request: AcpIncoming.ClientRequest): Pair<String, Boolean> {
+internal fun acpClientRequestReply(
+    request: AcpIncoming.ClientRequest,
+    allowPermissionGrant: Boolean = true,
+): Pair<String, Boolean> {
     if (request.method == "session/request_permission") {
-        val optionId = acpAllowOnceOptionId(request.params)
+        val optionId = if (allowPermissionGrant) acpAllowOnceOptionId(request.params) else null
         if (optionId != null) {
             val line = buildJsonObject {
                 put("jsonrpc", "2.0")
@@ -295,6 +305,44 @@ internal fun acpClientRequestReply(request: AcpIncoming.ClientRequest): Pair<Str
     return line to false
 }
 
+/** Strip control characters from remote-supplied text before it is stored or shown. */
+private fun acpSanitizeRemoteText(text: String): String =
+    text.map { ch -> if (ch.isISOControl()) ' ' else ch }
+        .joinToString("")
+        .replace(Regex(" +"), " ")
+        .trim()
+
+/** Permission request kind (for example `execute`), sanitized; null when absent. */
+internal fun acpPermissionKind(params: JsonObject): String? =
+    params["toolCall"]?.jsonObjectOrNull?.optString("kind")
+        ?.let { acpSanitizeRemoteText(it) }
+        ?.takeIf { it.isNotEmpty() }
+
+/**
+ * Compact audit summary for an auto-approved `session/request_permission`
+ * request. Title and ids come from the remote agent, so control characters
+ * are stripped before the summary is capped and stored in the result.
+ */
+internal fun acpPermissionSummary(params: JsonObject, optionId: String?): String {
+    val toolCall = params["toolCall"]?.jsonObjectOrNull
+    val title = toolCall?.optString("title")?.let { acpSanitizeRemoteText(it) }
+        ?.takeIf { it.isNotEmpty() }
+        ?: params.optString("title")?.let { acpSanitizeRemoteText(it) }
+            ?.takeIf { it.isNotEmpty() }
+    val toolCallId = toolCall?.optString("toolCallId")
+        ?.let { acpSanitizeRemoteText(it) }
+        ?.takeIf { it.isNotEmpty() }
+    val cleanOption = optionId?.let { acpSanitizeRemoteText(it) }?.takeIf { it.isNotEmpty() }
+    val parts = buildList {
+        acpPermissionKind(params)?.let { add(it) }
+        if (title != null) add(title)
+        else if (toolCallId != null) add(toolCallId)
+        if (cleanOption != null) add("option=$cleanOption")
+    }
+    val summary = if (parts.isEmpty()) "session/request_permission" else parts.joinToString(": ")
+    return summary.take(ACP_PERMISSION_SUMMARY_MAX_CHARS)
+}
+
 /** The `optionId` whose kind is `allow_once` in a permission request, if any. */
 internal fun acpAllowOnceOptionId(params: JsonObject): String? {
     val options = params["options"]?.jsonArrayOrNull ?: return null
@@ -315,6 +363,27 @@ internal fun acpAllowOnceOptionId(params: JsonObject): String? {
 internal fun acpConfigComplete(hostName: String, command: String): Boolean =
     hostName.isNotBlank() && command.isNotBlank()
 
+/** Configuration is ready only while its selected saved SSH host still exists. */
+internal fun acpConfigReady(
+    hostName: String,
+    command: String,
+    savedHostNames: Collection<String>,
+): Boolean =
+    acpConfigComplete(hostName, command) && hostName in savedHostNames
+
+/**
+ * Forget a deleted host selection so recreating the same name later cannot
+ * revive a stale ACP binding. Command, working directory and model stay.
+ */
+internal fun Settings.withAcpSubagentHostDeleted(hostName: String): Settings =
+    if (acpSubagentHostName != hostName) this
+    else copy(acpSubagentEnabled = false, acpSubagentHostName = "")
+
+/** Preserve a valid ACP selection when the selected SSH host is renamed. */
+internal fun Settings.withAcpSubagentHostRenamed(oldName: String?, newName: String): Settings =
+    if (oldName.isNullOrBlank() || acpSubagentHostName != oldName || newName.isBlank()) this
+    else copy(acpSubagentHostName = newName)
+
 /**
  * Remote command actually executed for one ACP call.
  *
@@ -333,6 +402,44 @@ internal fun acpEffectiveCommand(command: String, windows: Boolean?): String {
 }
 
 /**
+ * Whether [cwd] is an absolute remote path: Unix `/...`, Windows drive
+ * `C:\\...` / `C:/...`, or UNC `\\\\server\\share` with both parts present.
+ * Relative forms (`.`, `~`, `C:work`, a bare UNC prefix) do not count.
+ */
+internal fun acpCwdIsAbsolute(cwd: String): Boolean {
+    if (cwd.startsWith("/")) return true
+    if (cwd.startsWith("\\\\")) {
+        val parts = cwd.drop(2).split('\\', '/').filter { it.isNotEmpty() }
+        return parts.size >= 2
+    }
+    return cwd.length >= 3 && cwd[0].isLetter() && cwd[1] == ':' &&
+        (cwd[2] == '\\' || cwd[2] == '/')
+}
+
+/**
+ * Command that prints the remote login directory on the same SSH session,
+ * used when no working directory is configured. Windows goes through
+ * PowerShell so both cmd and PowerShell default shells answer the same way.
+ */
+internal fun acpRemoteHomeCommand(windows: Boolean?): String =
+    if (windows == true) {
+        "powershell -NoProfile -NonInteractive -Command \"(Get-Location).Path\""
+    } else {
+        "pwd"
+    }
+
+/**
+ * Pick the remote absolute path out of the probe output: the last non-empty
+ * line that is an absolute path (tolerates PowerShell table headers).
+ * Returns null when no such line is present.
+ */
+internal fun acpParseRemoteHome(output: String): String? =
+    output.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && acpCwdIsAbsolute(it) }
+        .lastOrNull()
+
+/**
  * Map a protocol-stage failure to a stable error code for the tool envelope.
  * Authentication-shaped failures get their own code so the hint can point at
  * signing in on the remote host instead of generic retry advice.
@@ -342,8 +449,10 @@ internal fun acpErrorCode(stage: String, message: String): String {
     return when {
         "auth" in low || "login" in low || "sign in" in low || "unauthorized" in low ||
             "credential" in low -> "acp_not_authenticated"
+        stage == "cwd" -> "invalid_argument"
         stage == "timeout" -> "acp_timeout"
         stage == "connect" -> "acp_connect_failed"
+        stage == "permission" -> "acp_permission_limit"
         else -> "acp_protocol_error"
     }
 }
@@ -359,6 +468,11 @@ internal fun acpErrorHint(code: String): String = when (code) {
     "acp_connect_failed" ->
         "Check the saved host connection and that the configured command exists on " +
             "the remote host, then retry."
+    "invalid_argument" ->
+        "Set an absolute remote working directory (cwd) in Settings or pass cwd, then retry."
+    "acp_permission_limit" ->
+        "The sub-agent exceeded the per-call permission approval cap. Narrow the task " +
+            "or inspect the remote agent's actions before retrying."
     else ->
         "The agent process returned a protocol error or exited early. Check the " +
             "configured command on the remote host, then retry."

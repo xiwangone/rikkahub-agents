@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SyntheticSettingsKeyStore
 import me.rerere.rikkahub.data.datastore.SyntheticSettingsSecurityProvider
 import me.rerere.rikkahub.data.db.dao.SshHostDao
@@ -19,6 +20,7 @@ import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -153,6 +155,54 @@ class SshHostSaveDeleteToolTest {
         val obj = Json.parseToJsonElement(out).jsonObject
         assertTrue(obj["success"]!!.jsonPrimitive.content.toBoolean())
         assertNull(obj["references_cleaned_from"])
+    }
+
+    @Test
+    fun `deleting selected ACP host clears readiness and same-name recreation does not restore it`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(name = "relay", host = "relay.example", user = "u", createdAtMs = 1L))
+        }
+        var settings = Settings().copy(
+            acpSubagentEnabled = true,
+            acpSubagentHostName = "relay",
+            acpSubagentCommand = "agy acp",
+        )
+        val out = exec(
+            deleteSshHostTool(repo) { deletedName ->
+                settings = settings.withAcpSubagentHostDeleted(deletedName)
+            },
+            """{"name":"relay"}""",
+        )
+        assertTrue(Json.parseToJsonElement(out).jsonObject.getValue("success").jsonPrimitive.content.toBoolean())
+        assertFalse(settings.acpSubagentEnabled)
+        assertEquals("", settings.acpSubagentHostName)
+        runBlocking {
+            repo.upsert(
+                SshHostEntity(name = "relay", host = "relay-new.example", user = "u", createdAtMs = 2L),
+            )
+            assertFalse(
+                acpConfigReady(
+                    settings.acpSubagentHostName,
+                    settings.acpSubagentCommand,
+                    repo.getAll().map { it.name },
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `post-delete settings sync failure is reported without failing the delete`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(name = "relay", host = "relay.example", user = "u", createdAtMs = 1L))
+        }
+        val out = exec(
+            deleteSshHostTool(repo) { throw IllegalStateException("settings write failed") },
+            """{"name":"relay"}""",
+        )
+        val obj = Json.parseToJsonElement(out).jsonObject
+        assertTrue(obj.getValue("success").jsonPrimitive.content.toBoolean())
+        assertTrue(obj.getValue("settings_sync_failed").jsonPrimitive.content.toBoolean())
+        assertNull(runBlocking { repo.getByName("relay") })
     }
 
     private class FakeSshHostDao : SshHostDao {

@@ -60,6 +60,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.local.SshTestConnectionResult
 import me.rerere.rikkahub.data.ai.tools.local.testSshHostConnection
+import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostDeleted
+import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostRenamed
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshHostProbeMode
 import me.rerere.rikkahub.data.datastore.SshHostSort
@@ -487,13 +489,31 @@ fun SettingSshHostsPage() {
             },
             onDismiss = { showEdit = false },
             onSave = { entity ->
+                val previousName = editing?.name
                 scope.launch {
                     runCatching {
                         // 改名时把旧名带上：仓储层 upsert 新行后删旧行，不留重复行。
-                        sshHostRepository.upsert(entity, previousName = editing?.name)
+                        sshHostRepository.upsert(entity, previousName = previousName)
                     }.onSuccess {
                         reload()
                         showEdit = false
+                        // Keep the ACP sub-agent selection pointing at the
+                        // renamed host; a failed settings write is shown
+                        // instead of silently leaving the stale name.
+                        runCatching {
+                            settingsStore.update { s ->
+                                s.withAcpSubagentHostRenamed(previousName, entity.name)
+                            }
+                        }.onFailure { e ->
+                            if (e is CancellationException) throw e
+                            AppLog.w(
+                                "SshHostsPage",
+                                "failed to sync ACP host rename: err=${e.message}",
+                            )
+                            toaster.show(
+                                saveFailedFormat.format(e.message ?: e.javaClass.simpleName),
+                            )
+                        }
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         AppLog.w(
@@ -523,6 +543,28 @@ fun SettingSshHostsPage() {
                         sshHostRepository.deleteByName(target.name)
                     }.onSuccess { result ->
                         reload()
+                        if (result.deleted) {
+                            // Clear a stale ACP selection for the deleted
+                            // host. The host is already gone, so a failed
+                            // settings write is reported as a save failure,
+                            // never as a failed delete.
+                            runCatching {
+                                settingsStore.update { s ->
+                                    s.withAcpSubagentHostDeleted(target.name)
+                                }
+                            }.onFailure { e ->
+                                if (e is CancellationException) throw e
+                                AppLog.w(
+                                    "SshHostsPage",
+                                    "failed to clear ACP host after delete: err=${e.message}",
+                                )
+                                toaster.show(
+                                    saveFailedFormat.format(
+                                        e.message ?: e.javaClass.simpleName,
+                                    ),
+                                )
+                            }
+                        }
                         if (!result.deleted) {
                             toaster.show(hostNotFoundFormat.format(target.name))
                         } else if (result.cleanedReferences.isEmpty()) {
