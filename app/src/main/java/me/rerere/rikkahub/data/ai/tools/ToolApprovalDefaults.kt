@@ -504,6 +504,56 @@ object ToolApprovalDefaults {
                 toolName in snapshot.alwaysAllowGrants)
     }
 
+    /** Outcome of the unified headless approval decision. */
+    enum class ApprovalDecision {
+        /** Covered by YOLO or a persistent grant (existing behaviour, unchanged). */
+        ALLOW_BLANKET,
+
+        /** Covered by the run's task-scoped authorisation. */
+        ALLOW_TASK_SCOPE,
+
+        /** Not covered; the call is held and recorded, never silently run. */
+        DENY,
+    }
+
+    data class HeadlessDecision(
+        val decision: ApprovalDecision,
+        val detail: String,
+    ) {
+        val allowed: Boolean get() = decision != ApprovalDecision.DENY
+    }
+
+    /**
+     * Unified headless decision: tool name + args in, decision out. Order:
+     * forbidden tools deny first (no blanket path, no task scope), then the
+     * existing YOLO / persistent-grant policy, then the run's task scope.
+     * Task scope is additive and opt-in: with [taskRunId] null or no scope
+     * registered, the result is exactly [isHeadlessAutoApproved].
+     */
+    fun decideHeadless(
+        toolName: String,
+        args: kotlinx.serialization.json.JsonObject?,
+        snapshot: HeadlessApprovalSnapshot,
+        taskRunId: String? = null,
+        commandId: String? = null,
+    ): HeadlessDecision {
+        if (toolName == "ask_user" || !isAutoApprovable(toolName)) {
+            return HeadlessDecision(ApprovalDecision.DENY, headlessSkipReason(toolName))
+        }
+        if (isHeadlessAutoApproved(toolName, snapshot)) {
+            return HeadlessDecision(ApprovalDecision.ALLOW_BLANKET, "covered by YOLO or persistent grant")
+        }
+        if (taskRunId != null) {
+            return when (val scoped = TaskAuthorization.decide(taskRunId, toolName, args, commandId)) {
+                is TaskAuthorization.Decision.Allow ->
+                    HeadlessDecision(ApprovalDecision.ALLOW_TASK_SCOPE, "covered by task scope $taskRunId")
+                is TaskAuthorization.Decision.Deny ->
+                    HeadlessDecision(ApprovalDecision.DENY, scoped.detail)
+            }
+        }
+        return HeadlessDecision(ApprovalDecision.DENY, headlessSkipReason(toolName))
+    }
+
     /**
      * Human-readable reason a headless fire skips [toolName]. Shared by the
      * cron and workflow runners so both run histories word the gap the same

@@ -5269,4 +5269,17 @@
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">취소</string>
     <string name="backup_page_operation_cancelled">백업/복원이 취소되었습니다</string>
+  <string name="risk_status_task_scope">작업 범위: %1$d</string>
+  <string name="setting_page_tool_approvals_unattended_title">무인 승인 모드</string>
+  <string name="setting_page_tool_approvals_mode_yolo">YOLO / 영구 허용 (현재)</string>
+  <string name="setting_page_tool_approvals_mode_yolo_desc">무인 실행은 기존처럼 YOLO와 항상 허용으로 결정됩니다.</string>
+  <string name="setting_page_tool_approvals_mode_task">작업 범위 승인 (선택)</string>
+  <string name="setting_page_tool_approvals_mode_task_desc">작업이나 워크플로 생성 시 연결한 작업 범위(정확한 도구, 대상, 시간 제한, 해당 실행에만 유효)도 인정합니다. YOLO는 그대로 유지됩니다.</string>
+  <string name="setting_page_tool_approvals_task_templates_title">작업 범위 템플릿</string>
+  <string name="setting_page_tool_approvals_task_template_pending">확인 대기</string>
+  <string name="setting_page_tool_approvals_task_template_confirmed">확인됨</string>
+  <string name="setting_page_tool_approvals_task_template_confirm">확인</string>
+  <string name="setting_page_tool_approvals_task_template_revoke">제거</string>
+  <string name="setting_page_tool_approvals_task_shell_warning">로컬 명령 실행 포함: 네트워크/경로 격리 없음. 최대 30분, 20회.</string>
+  <string name="setting_page_tool_approvals_task_scopes_active">실행 중 작업 범위 %1$d개</string>
 </resources>

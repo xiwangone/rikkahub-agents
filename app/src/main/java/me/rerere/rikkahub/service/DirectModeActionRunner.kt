@@ -99,12 +99,13 @@ class DirectModeActionRunner(
     suspend fun run(
         actions: List<Action>,
         availableTools: List<Tool>,
+        taskRunId: String? = null,
     ): SequenceResult {
         val snapshot = approvalSnapshot()
         val skipped = mutableListOf<String>()
         var executed = 0
         for ((idx, action) in actions.withIndex()) {
-            val result = runOne(idx, action, availableTools, snapshot)
+            val result = runOne(idx, action, availableTools, snapshot, taskRunId)
             when (result) {
                 is StepResult.Success -> {
                     executed++
@@ -176,6 +177,7 @@ class DirectModeActionRunner(
         action: Action,
         availableTools: List<Tool>,
         snapshot: ToolApprovalDefaults.HeadlessApprovalSnapshot,
+        taskRunId: String? = null,
     ): StepResult {
         val hardlineReason = HardlineCommandGuard.checkTool(action.tool, action.args.toString())
         if (hardlineReason != null) {
@@ -188,15 +190,21 @@ class DirectModeActionRunner(
         // Headless authorisation — same central decision as the chat path, minus
         // the chat-only halves (no conversation here): the tool's own declared
         // approval first, then the shared YOLO / persistent-grant policy.
-        if (tool.needsApproval(action.args) &&
-            !ToolApprovalDefaults.isHeadlessAutoApproved(action.tool, snapshot)
-        ) {
-            AppLog.w(
-                TAG,
-                "direct-mode action $idx tool=${action.tool} skipped: " +
-                    ToolApprovalDefaults.headlessSkipReason(action.tool),
+        if (tool.needsApproval(action.args)) {
+            val decision = ToolApprovalDefaults.decideHeadless(
+                toolName = action.tool,
+                args = action.args,
+                snapshot = snapshot,
+                taskRunId = taskRunId,
+                commandId = taskRunId?.let { "$it:direct:$idx" },
             )
-            return StepResult.AuthorizationSkipped(action.tool)
+            if (!decision.allowed) {
+                AppLog.w(
+                    TAG,
+                    "direct-mode action $idx tool=${action.tool} held: ${decision.detail}",
+                )
+                return StepResult.AuthorizationSkipped(action.tool)
+            }
         }
         return try {
             val out = withTimeoutOrNull(60_000L) { tool.execute(action.args) }

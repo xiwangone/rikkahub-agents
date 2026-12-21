@@ -202,6 +202,8 @@ class CronJobWorker(
     private val chatToolFactory: ChatToolFactory by inject()
     private val directRunner: DirectModeActionRunner by inject()
     private val agentRunRepo: AgentRunRepository by inject()
+    private val toolApprovalPrefs:
+        me.rerere.rikkahub.data.preferences.ToolApprovalPreferences by inject()
 
     override suspend fun doWork(): Result {
         val jobId = inputData.getString(KEY_JOB_ID) ?: return Result.failure()
@@ -456,8 +458,17 @@ class CronJobWorker(
             AppLog.w(TAG, "runDirect: no chat model for assistant $assistantUuid, using local tools only")
             localTools.getTools(assistant.localTools, invocationCtx)
         }
-        val seq = directRunner.run(parsed, tools)
-        return Triple(seq.finalOutcome, seq.errorMessage, null)
+        // Task-scoped authorisation (opt-in mode only): materialise the
+        // job's bound template into a single-run scope for this fire.
+        val taskRunId = me.rerere.rikkahub.data.ai.tools.TaskAuthFire.begin(
+            "cron:${job.id}", toolApprovalPrefs,
+        )
+        try {
+            val seq = directRunner.run(parsed, tools, taskRunId)
+            return Triple(seq.finalOutcome, seq.errorMessage, null)
+        } finally {
+            me.rerere.rikkahub.data.ai.tools.TaskAuthFire.end(taskRunId)
+        }
     }
 
 

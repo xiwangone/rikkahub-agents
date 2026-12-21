@@ -171,6 +171,7 @@ class RikkaHubApp : Application() {
         // Restore any headless conversation IDs that survived a process kill; must run
         // before any cron worker fires so mark/unmark are consistent.
         HeadlessConversations.init(this)
+        me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.init(this)
 
         // Restore, per conversation, which cold tools already had their full schema unlocked.
         // Must run before the first tool injection: a restart that forgot this would regress those

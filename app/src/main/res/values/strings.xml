@@ -5266,4 +5266,17 @@
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">Cancel</string>
     <string name="backup_page_operation_cancelled">Backup/restore cancelled</string>
+  <string name="risk_status_task_scope">Task scopes: %1$d</string>
+  <string name="setting_page_tool_approvals_unattended_title">Unattended authorisation mode</string>
+  <string name="setting_page_tool_approvals_mode_yolo">YOLO / persistent grants (current)</string>
+  <string name="setting_page_tool_approvals_mode_yolo_desc">Headless fires are decided by YOLO and Always Allow grants, as before.</string>
+  <string name="setting_page_tool_approvals_mode_task">Task-scoped authorisation (opt-in)</string>
+  <string name="setting_page_tool_approvals_mode_task_desc">Additionally honour per-task scopes bound when a job or workflow is created: exact tools, destinations and a time limit, for that run only. YOLO stays available and unchanged.</string>
+  <string name="setting_page_tool_approvals_task_templates_title">Task-scope templates</string>
+  <string name="setting_page_tool_approvals_task_template_pending">Pending confirmation</string>
+  <string name="setting_page_tool_approvals_task_template_confirmed">Confirmed</string>
+  <string name="setting_page_tool_approvals_task_template_confirm">Confirm</string>
+  <string name="setting_page_tool_approvals_task_template_revoke">Remove</string>
+  <string name="setting_page_tool_approvals_task_shell_warning">Includes local command execution: no network or path isolation. Capped at 30 minutes and 20 uses.</string>
+  <string name="setting_page_tool_approvals_task_scopes_active">%1$d task scope(s) registered for running tasks</string>
 </resources>

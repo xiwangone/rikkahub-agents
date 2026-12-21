@@ -5273,4 +5273,17 @@
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">Отмена</string>
     <string name="backup_page_operation_cancelled">Резервное копирование/восстановление отменено</string>
+  <string name="risk_status_task_scope">Области задач: %1$d</string>
+  <string name="setting_page_tool_approvals_unattended_title">Режим авторизации без присмотра</string>
+  <string name="setting_page_tool_approvals_mode_yolo">YOLO / постоянные разрешения (текущий)</string>
+  <string name="setting_page_tool_approvals_mode_yolo_desc">Запуски без присмотра решаются YOLO и разрешениями «Всегда разрешать», как раньше.</string>
+  <string name="setting_page_tool_approvals_mode_task">Авторизация по области задачи (по выбору)</string>
+  <string name="setting_page_tool_approvals_mode_task_desc">Дополнительно учитываются области задач, привязанные при создании задания или workflow: точные инструменты, назначения и лимит времени, только для этого запуска. YOLO остаётся без изменений.</string>
+  <string name="setting_page_tool_approvals_task_templates_title">Шаблоны областей задач</string>
+  <string name="setting_page_tool_approvals_task_template_pending">Ожидает подтверждения</string>
+  <string name="setting_page_tool_approvals_task_template_confirmed">Подтверждено</string>
+  <string name="setting_page_tool_approvals_task_template_confirm">Подтвердить</string>
+  <string name="setting_page_tool_approvals_task_template_revoke">Удалить</string>
+  <string name="setting_page_tool_approvals_task_shell_warning">Включает выполнение локальных команд: без сетевой/путевой изоляции. Лимит 30 минут и 20 вызовов.</string>
+  <string name="setting_page_tool_approvals_task_scopes_active">Зарегистрировано областей задач: %1$d</string>
 </resources>

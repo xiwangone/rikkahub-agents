@@ -5268,4 +5268,17 @@
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">取消</string>
     <string name="backup_page_operation_cancelled">已取消備份/還原</string>
+  <string name="risk_status_task_scope">任務級授權：%1$d</string>
+  <string name="setting_page_tool_approvals_unattended_title">無人值守授權模式</string>
+  <string name="setting_page_tool_approvals_mode_yolo">YOLO / 持久授權（現行）</string>
+  <string name="setting_page_tool_approvals_mode_yolo_desc">無人值守觸發仍由 YOLO 與「始終允許」授權決定，與現在一致。</string>
+  <string name="setting_page_tool_approvals_mode_task">任務級授權（可選開啟）</string>
+  <string name="setting_page_tool_approvals_mode_task_desc">額外認建立定時任務/工作流時綁定的任務級授權：精確工具、目的地與時限，只對那一次運行有效。YOLO 保留不變。</string>
+  <string name="setting_page_tool_approvals_task_templates_title">任務級授權範本</string>
+  <string name="setting_page_tool_approvals_task_template_pending">待確認</string>
+  <string name="setting_page_tool_approvals_task_template_confirmed">已確認</string>
+  <string name="setting_page_tool_approvals_task_template_confirm">確認</string>
+  <string name="setting_page_tool_approvals_task_template_revoke">移除</string>
+  <string name="setting_page_tool_approvals_task_shell_warning">含本機命令執行面：無網絡/路徑硬隔離。時限上限 30 分鐘、次數上限 20 次。</string>
+  <string name="setting_page_tool_approvals_task_scopes_active">%1$d 個任務級授權正在運行中</string>
 </resources>

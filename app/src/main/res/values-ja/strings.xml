@@ -5269,4 +5269,17 @@
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">キャンセル</string>
     <string name="backup_page_operation_cancelled">バックアップ／復元をキャンセルしました</string>
+  <string name="risk_status_task_scope">タスクスコープ: %1$d</string>
+  <string name="setting_page_tool_approvals_unattended_title">無人実行の認可モード</string>
+  <string name="setting_page_tool_approvals_mode_yolo">YOLO / 永続許可（現行）</string>
+  <string name="setting_page_tool_approvals_mode_yolo_desc">無人実行は従来どおり YOLO と「常に許可」で判定されます。</string>
+  <string name="setting_page_tool_approvals_mode_task">タスクスコープ認可（任意）</string>
+  <string name="setting_page_tool_approvals_mode_task_desc">ジョブやワークフローの作成時に結び付けたタスクスコープ（正確なツール・宛先・時間制限、その実行のみ有効）も認めます。YOLO はそのまま残ります。</string>
+  <string name="setting_page_tool_approvals_task_templates_title">タスクスコープのテンプレート</string>
+  <string name="setting_page_tool_approvals_task_template_pending">確認待ち</string>
+  <string name="setting_page_tool_approvals_task_template_confirmed">確認済み</string>
+  <string name="setting_page_tool_approvals_task_template_confirm">確認</string>
+  <string name="setting_page_tool_approvals_task_template_revoke">削除</string>
+  <string name="setting_page_tool_approvals_task_shell_warning">ローカルコマンド実行を含みます：ネットワーク/パスの隔離はありません。上限30分・20回。</string>
+  <string name="setting_page_tool_approvals_task_scopes_active">実行中タスクのスコープ %1$d 件</string>
 </resources>

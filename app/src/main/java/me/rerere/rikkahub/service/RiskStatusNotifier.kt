@@ -46,10 +46,13 @@ data class RiskStatus(
     val alwaysAllowTools: Set<String> = emptySet(),
     /** Chat-scope grant keys currently held in memory. */
     val sessionAllowGrants: Set<String> = emptySet(),
+    /** Task-scoped authorisations currently registered (pending or active). */
+    val taskScopes: Set<String> = emptySet(),
 ) {
     val anyActive: Boolean
         get() = yolo || webServer || debugApi || tunnel || cleartextHosts.isNotEmpty() ||
-            alwaysAllowTools.isNotEmpty() || sessionAllowGrants.isNotEmpty()
+            alwaysAllowTools.isNotEmpty() || sessionAllowGrants.isNotEmpty() ||
+            taskScopes.isNotEmpty()
 
     /** True when a bypass turned on or a grant set grew relative to [previous]. */
     fun isExpansionOf(previous: RiskStatus): Boolean =
@@ -59,6 +62,7 @@ data class RiskStatus(
             (!previous.tunnel && tunnel) ||
             alwaysAllowTools.any { it !in previous.alwaysAllowTools } ||
             sessionAllowGrants.any { it !in previous.sessionAllowGrants } ||
+            taskScopes.any { it !in previous.taskScopes } ||
             cleartextHosts.any { it !in previous.cleartextHosts }
 
     /** Stable keys of the active switches, in display order. */
@@ -121,31 +125,36 @@ class RiskStatusNotifier(
         scope.launch {
             var previous: RiskStatus? = null
             combine(
-                toolApprovalPreferences.globalYoloFlow,
-                webServerManager.state,
-                debugApiManager.running,
-                TsnetBridge.desiredRunningFlow,
                 combine(
+                    toolApprovalPreferences.globalYoloFlow,
+                    webServerManager.state,
+                    debugApiManager.running,
+                    TsnetBridge.desiredRunningFlow,
                     combine(
-                        cleartextApprovalStore.alwaysApprovedFlow,
-                        cleartextApprovalStore.sessionApproved,
-                    ) { always, session -> (always + session).sorted() },
-                    combine(
-                        toolApprovalPreferences.alwaysAllowFlow,
-                        ToolApprovalAllowList.grantsFlow,
-                    ) { always, session -> always to session },
-                ) { hosts, grants -> hosts to grants },
-            ) { yolo, web, debug, tunnel, hostsAndGrants ->
-                val (cleartextHosts, grants) = hostsAndGrants
-                RiskStatus(
-                    yolo = yolo,
-                    webServer = web.isRunning,
-                    debugApi = debug,
-                    tunnel = tunnel,
-                    cleartextHosts = cleartextHosts,
-                    alwaysAllowTools = grants.first,
-                    sessionAllowGrants = grants.second,
-                )
+                        combine(
+                            cleartextApprovalStore.alwaysApprovedFlow,
+                            cleartextApprovalStore.sessionApproved,
+                        ) { always, session -> (always + session).sorted() },
+                        combine(
+                            toolApprovalPreferences.alwaysAllowFlow,
+                            ToolApprovalAllowList.grantsFlow,
+                        ) { always, session -> always to session },
+                    ) { hosts, grants -> hosts to grants },
+                ) { yolo, web, debug, tunnel, hostsAndGrants ->
+                    val (cleartextHosts, grants) = hostsAndGrants
+                    RiskStatus(
+                        yolo = yolo,
+                        webServer = web.isRunning,
+                        debugApi = debug,
+                        tunnel = tunnel,
+                        cleartextHosts = cleartextHosts,
+                        alwaysAllowTools = grants.first,
+                        sessionAllowGrants = grants.second,
+                    )
+                },
+                me.rerere.rikkahub.data.ai.tools.TaskAuthorization.scopesFlow,
+            ) { status, taskScopes ->
+                status.copy(taskScopes = taskScopes.map { it.taskRunId }.toSet())
             }.distinctUntilChanged().collect { status ->
                 when (riskNoticeFor(previous, status)) {
                     RiskNotice.None -> Unit
@@ -218,6 +227,14 @@ class RiskStatusNotifier(
                     context.getString(
                         R.string.risk_status_session_allow,
                         status.sessionAllowGrants.size,
+                    ),
+                )
+            }
+            if (status.taskScopes.isNotEmpty()) {
+                add(
+                    context.getString(
+                        R.string.risk_status_task_scope,
+                        status.taskScopes.size,
                     ),
                 )
             }

@@ -285,7 +285,18 @@ class WorkflowEngine(
         // Execute the action sequence. ActionRunner enforces per-action timeout +
         // HARDLINE + headless authorisation (unauthorised actions are skipped
         // and named in the summary; all-skipped fires record FAILED).
-        val result = actionRunner.run(def.actions, tools)
+        // Task-scoped authorisation (opt-in mode only): materialise the
+        // workflow's bound template into a single-run scope for this fire.
+        val toolApprovalPrefs = org.koin.java.KoinJavaComponent.getKoin()
+            .get<me.rerere.rikkahub.data.preferences.ToolApprovalPreferences>()
+        val taskRunId = me.rerere.rikkahub.data.ai.tools.TaskAuthFire.begin(
+            "workflow:$workflowId", toolApprovalPrefs,
+        )
+        val result = try {
+            actionRunner.run(def.actions, tools, taskRunId)
+        } finally {
+            me.rerere.rikkahub.data.ai.tools.TaskAuthFire.end(taskRunId)
+        }
         val status = if (result.success) WorkflowRunStatus.SUCCESS else WorkflowRunStatus.FAILED
         return persistAndReturn(workflowId, firedAtMs, started, status, result.error, result.summary, ledgerId)
     }
@@ -479,6 +490,7 @@ class WorkflowActionRunner(
     suspend fun run(
         actions: List<WorkflowAction>,
         availableTools: List<Tool>,
+        taskRunId: String? = null,
     ): RunResult {
         val snapshot = approvalSnapshot()
         val outputs = mutableListOf<String>()
@@ -514,12 +526,8 @@ class WorkflowActionRunner(
                         skipped.toList(),
                     )
             if (tool.needsApproval(action.args) &&
-                !me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.isHeadlessAutoApproved(action.tool, snapshot)
+                !isAuthorised(idx, action, snapshot, taskRunId)
             ) {
-                logSafe(
-                    "workflow action $idx tool=${action.tool} skipped: " +
-                        me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.headlessSkipReason(action.tool),
-                )
                 if (action.tool !in skipped) skipped += action.tool
                 continue
             }
@@ -572,6 +580,26 @@ class WorkflowActionRunner(
             )
         }
         return RunResult(true, null, summarize().take(2000), skipped.toList())
+    }
+
+    /** Headless authorisation for one action; held calls are logged by name. */
+    private fun isAuthorised(
+        idx: Int,
+        action: WorkflowAction,
+        snapshot: me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.HeadlessApprovalSnapshot,
+        taskRunId: String?,
+    ): Boolean {
+        val decision = me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.decideHeadless(
+            toolName = action.tool,
+            args = action.args,
+            snapshot = snapshot,
+            taskRunId = taskRunId,
+            commandId = taskRunId?.let { "$it:workflow:$idx" },
+        )
+        if (!decision.allowed) {
+            logSafe("workflow action $idx tool=${action.tool} held: ${decision.detail}")
+        }
+        return decision.allowed
     }
 
     /**

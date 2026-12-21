@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -85,6 +87,14 @@ fun SettingToolApprovalsPage() {
     val settingsStore: SettingsStore = koinInject()
     val granted by prefs.alwaysAllowFlow.collectAsStateWithLifecycle(initialValue = emptySet())
     val yolo by prefs.globalYoloFlow.collectAsStateWithLifecycle(initialValue = false)
+    val unattendedMode by prefs.unattendedModeFlow.collectAsStateWithLifecycle(
+        initialValue = ToolApprovalPreferences.MODE_YOLO,
+    )
+    val taskScopes by me.rerere.rikkahub.data.ai.tools.TaskAuthorization.scopesFlow
+        .collectAsStateWithLifecycle()
+    var taskTemplates by remember {
+        mutableStateOf(me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.all())
+    }
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle(
         initialValue = settingsStore.settingsFlow.value,
     )
@@ -330,6 +340,158 @@ fun SettingToolApprovalsPage() {
                                 SwitchDefaults.colors()
                             },
                     )
+                }
+            }
+
+            // Unattended authorisation mode: YOLO stays exactly as it was;
+            // task-scoped authorisation is an additional opt-in. Default is
+            // the current behaviour, so nothing changes until the user picks
+            // the task-scope mode here.
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.setting_page_tool_approvals_unattended_title,
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf(
+                        ToolApprovalPreferences.MODE_YOLO to
+                            (R.string.setting_page_tool_approvals_mode_yolo to
+                                R.string.setting_page_tool_approvals_mode_yolo_desc),
+                        ToolApprovalPreferences.MODE_TASK_SCOPE to
+                            (R.string.setting_page_tool_approvals_mode_task to
+                                R.string.setting_page_tool_approvals_mode_task_desc),
+                    ).forEach { (mode, labels) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    scope.launch { prefs.setUnattendedMode(mode) }
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = unattendedMode == mode,
+                                onClick = {
+                                    scope.launch { prefs.setUnattendedMode(mode) }
+                                },
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
+                            ) {
+                                Text(
+                                    text = stringResource(labels.first),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = stringResource(labels.second),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (taskScopes.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                R.string.setting_page_tool_approvals_task_scopes_active,
+                                taskScopes.size,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (taskTemplates.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                R.string.setting_page_tool_approvals_task_templates_title,
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        taskTemplates.forEach { template ->
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
+                            ) {
+                                Text(
+                                    text = template.ownerKey + " · " +
+                                        template.toolNames.sorted().joinToString(", "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (template.confirmed) {
+                                            R.string.setting_page_tool_approvals_task_template_confirmed
+                                        } else {
+                                            R.string.setting_page_tool_approvals_task_template_pending
+                                        },
+                                    ) + " · " + template.lifetimeMinutes + " min" +
+                                        (template.maxUses?.let { " · max $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (template.includesShell) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.setting_page_tool_approvals_task_shell_warning,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                                ) {
+                                    if (!template.confirmed) {
+                                        TextButton(onClick = {
+                                            me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
+                                                .setConfirmed(template.ownerKey, true)
+                                            taskTemplates =
+                                                me.rerere.rikkahub.data.ai.tools
+                                                    .TaskAuthTemplates.all()
+                                        }) {
+                                            Text(
+                                                stringResource(
+                                                    R.string
+                                                        .setting_page_tool_approvals_task_template_confirm,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                    TextButton(onClick = {
+                                        me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
+                                            .remove(template.ownerKey)
+                                        taskTemplates =
+                                            me.rerere.rikkahub.data.ai.tools
+                                                .TaskAuthTemplates.all()
+                                    }) {
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .setting_page_tool_approvals_task_template_revoke,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

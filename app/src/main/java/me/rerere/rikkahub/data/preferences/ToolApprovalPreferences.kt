@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +53,7 @@ class ToolApprovalPreferences(private val context: Context) {
     private val store = context.toolApprovalDataStore
     private val K_ALWAYS_ALLOW = stringSetPreferencesKey("always_allow_tool_names")
     private val K_GLOBAL_YOLO = booleanPreferencesKey("global_auto_approve_yolo")
+    private val K_UNATTENDED_MODE = stringPreferencesKey("unattended_auth_mode")
 
     // Filtered on every read: a stale workspace_-prefixed entry (from before this
     // filtering existed) must never resurface in the settings list or an auto-approve
@@ -72,6 +74,24 @@ class ToolApprovalPreferences(private val context: Context) {
 
     suspend fun setYolo(enabled: Boolean) {
         store.edit { it[K_GLOBAL_YOLO] = enabled }
+    }
+
+    /**
+     * Unattended authorisation mode: [MODE_YOLO] keeps the existing behaviour
+     * (YOLO / persistent grants decide headless fires); [MODE_TASK_SCOPE]
+     * additionally honours per-task scopes bound at creation time. Default
+     * is [MODE_YOLO] so existing installs see no behaviour change. The mode
+     * never disables YOLO by itself; it only opts task scopes in.
+     */
+    val unattendedModeFlow: Flow<String> = store.data.map {
+        it[K_UNATTENDED_MODE] ?: MODE_YOLO
+    }
+
+    suspend fun currentUnattendedMode(): String = unattendedModeFlow.first()
+
+    suspend fun setUnattendedMode(mode: String) {
+        require(mode == MODE_YOLO || mode == MODE_TASK_SCOPE) { "unknown unattended mode: $mode" }
+        store.edit { it[K_UNATTENDED_MODE] = mode }
     }
 
     suspend fun grantAlways(toolName: String) {
@@ -116,6 +136,11 @@ class ToolApprovalPreferences(private val context: Context) {
 
     /** 备份导出用快照：(always-allow 集, 全局 auto-approve)，已滤掉 workspace_ 前缀条目。 */
     suspend fun snapshot(): Pair<Set<String>, Boolean> = current() to currentYolo()
+
+    companion object {
+        const val MODE_YOLO = "yolo"
+        const val MODE_TASK_SCOPE = "task_scope"
+    }
 
     /** 备份恢复用整份替换：一次 edit 同时写两键，避免恢复一半时进程被杀留下混合态。 */
     suspend fun restoreAll(alwaysAllow: Set<String>, globalYolo: Boolean) {

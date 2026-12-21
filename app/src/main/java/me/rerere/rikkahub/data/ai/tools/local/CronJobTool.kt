@@ -91,10 +91,22 @@ object ScheduleJobValidator {
         // over the authorisation error (which needs the user, not the model).
         // Hard error, like the other validators: the model surfaces it to the
         // user, who grants the authorisation in a chat and retries creation.
+        // Optional task-scoped authorisation bound at creation: tools it
+        // covers do not need a blanket grant. The template starts
+        // unconfirmed; fires hold those calls until the user confirms it
+        // in Settings (and only when the unattended mode opts task scopes in).
+        val (taskAuth, taskAuthError) =
+            me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
+                "cron:pending", input["task_auth"] as? JsonObject,
+            )
+        if (taskAuthError != null) {
+            return ValidationError("bad_task_auth", taskAuthError)
+        }
+        val coveredByTaskAuth = taskAuth?.toolNames.orEmpty()
         ToolApprovalDefaults.headlessAuthorizationDetail(
             toolNames = actions.mapNotNull { el ->
                 (el as? JsonObject)?.let { (it["tool"] as? JsonPrimitive)?.contentOrNull }
-            },
+            }.filter { it !in coveredByTaskAuth },
             snapshot = approval,
             kind = "job",
         )?.let { return ValidationError("authorization_required", it) }
@@ -245,8 +257,32 @@ private suspend fun createScheduledJob(
         createdAtMs = nowMs,
     )
     repo.upsert(job)
+    // Bind the creation-time task-scope template to this job (unconfirmed
+    // until the user confirms it in Settings). Absent task_auth, any stale
+    // template for a reused id is dropped.
+    val (taskAuth, _) = me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
+        "cron:${job.id}", obj["task_auth"] as? JsonObject,
+    )
+    if (taskAuth != null && mode == "direct") {
+        me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.put(taskAuth)
+    } else {
+        me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.remove("cron:${job.id}")
+    }
     scheduler.schedule(job)
     return buildJsonObject { put("success", true); put("job", jobToJson(job)) }.toString()
+}
+
+private fun taskAuthProperty(): JsonObject = buildJsonObject {
+    put("type", "object")
+    put(
+        "description",
+        "Optional task-scoped authorisation for direct actions: {tools:[exact tool names], " +
+            "lifetime_minutes?:1..240, max_uses?:int, destinations?:{tool:[{kind:http,scheme,host," +
+            "path_prefix?}|{kind:file,path_prefix}|{kind:ssh_host,host_id}]}}. Covered tools need " +
+            "no blanket grant; the scope starts unconfirmed and the user confirms it in Settings. " +
+            "Shell-class tools are capped at 30 minutes and 20 uses. Per-call-confirmation tools " +
+            "can never be included.",
+    )
 }
 
 private fun scheduleTimingProperties(): JsonObject = buildJsonObject {
@@ -344,6 +380,7 @@ fun scheduleJobDirectTool(
                     })
                 })
                 scheduleTimingProperties().forEach { (k, v) -> put(k, v) }
+                put("task_auth", taskAuthProperty())
             },
             required = listOf("name","actions","schedule_type"),
         )
@@ -448,6 +485,7 @@ fun scheduleJobTool(
                     })
                 })
                 scheduleTimingProperties().forEach { (k, v) -> put(k, v) }
+                put("task_auth", taskAuthProperty())
             },
             required = listOf("name","mode","schedule_type"),
         )

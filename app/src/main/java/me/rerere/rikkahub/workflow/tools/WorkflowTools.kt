@@ -93,26 +93,7 @@ fun workflowCreateTool(
             Use any tool currently registered for this assistant. workflow_run is NOT allowed
             as an action (no chaining in v1).
             """.trimIndent(),
-        parameters = {
-            InputSchema.Obj(
-                properties =
-                    buildJsonObject {
-                        put(
-                            "definition",
-                            buildJsonObject {
-                                put("type", "object")
-                                put(
-                                    "description",
-                                    "The workflow definition. Required keys: name, trigger, actions. " +
-                                        "Optional: description, enabled (default true), conditions (array), " +
-                                        "cooldown_seconds (default 0), max_runs_per_day (default unlimited), id.",
-                                )
-                            },
-                        )
-                    },
-                required = listOf("definition"),
-            )
-        },
+        parameters = { workflowCreateParameters() },
         needsApproval = { true },
         execute = { json ->
             val definitionEl =
@@ -127,9 +108,16 @@ fun workflowCreateTool(
                 is WorkflowJson.ParseResult.Ok -> {
                     // Headless authorisation, checked after parse so shape /
                     // unknown-tool errors win over the authorisation error.
-                    me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.headlessAuthorizationDetail(
-                        parsed.definition.actions.map { it.tool }, approvalSnapshot(), "workflow",
-                    )?.let { return@Tool errorResponse("authorization_required", it) }
+                    val taskAuth = when (
+                        val checked = checkWorkflowTaskAuth(
+                            json.jsonObjectOrNull?.get("task_auth") as? JsonObject,
+                            parsed.definition.actions.map { it.tool },
+                            approvalSnapshot(),
+                        )
+                    ) {
+                        is TaskAuthCheck.Err -> return@Tool errorResponse(checked.code, checked.detail)
+                        is TaskAuthCheck.Ok -> checked.template
+                    }
                     // Stamp the authoring assistant from the caller context — the engine reads
                     // this back at fire time to resolve the right tool surface deterministically.
                     // If the user-declared definition pre-set an authoringAssistantId we trust it
@@ -150,6 +138,11 @@ fun workflowCreateTool(
                     }
                     runCatching { repository.upsert(def) }.fold(
                         onSuccess = {
+                            taskAuth?.let {
+                                me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.put(
+                                    it.copy(ownerKey = "workflow:${def.id}"),
+                                )
+                            }
                             listOf(
                                 UIMessagePart.Text(
                                     buildJsonObject {
@@ -316,6 +309,7 @@ fun workflowUpdateTool(
                                 put("description", "Full workflow definition with id matching an existing row.")
                             },
                         )
+                        put("task_auth", taskAuthSchemaProperty())
                     },
                 required = listOf("definition"),
             )
@@ -334,8 +328,23 @@ fun workflowUpdateTool(
                 is WorkflowJson.ParseResult.Ok -> {
                     // Headless authorisation — same check as workflow_create:
                     // an unauthorised action must not be smuggled in via update.
+                    // A fresh task_auth in this call covers its tools; otherwise
+                    // the already-bound template (if any) still covers its own.
+                    val (taskAuth, taskAuthError) =
+                        me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
+                            "workflow:${parsed.definition.id}",
+                            json.jsonObjectOrNull?.get("task_auth") as? JsonObject,
+                        )
+                    if (taskAuthError != null) {
+                        return@Tool errorResponse("bad_task_auth", taskAuthError)
+                    }
+                    val covered = taskAuth?.toolNames
+                        ?: me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
+                            .get("workflow:${parsed.definition.id}")?.toolNames
+                        ?: emptySet()
                     me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.headlessAuthorizationDetail(
-                        parsed.definition.actions.map { it.tool }, approvalSnapshot(), "workflow",
+                        parsed.definition.actions.map { it.tool }.filter { it !in covered },
+                        approvalSnapshot(), "workflow",
                     )?.let { return@Tool errorResponse("authorization_required", it) }
                     val existing =
                         repository.getById(parsed.definition.id)
@@ -547,3 +556,70 @@ private fun errorResponse(
             ).toString(),
         ),
     )
+
+/** Shared `task_auth` parameter schema for workflow_create / workflow_update. */
+private fun taskAuthSchemaProperty(): JsonObject = buildJsonObject {
+    put("type", "object")
+    put(
+        "description",
+        "Optional task-scoped authorisation: {tools:[exact tool names], " +
+            "lifetime_minutes?:1..240, max_uses?:int, destinations?:{...}}. " +
+            "Covered action tools need no blanket grant; the scope starts " +
+            "unconfirmed until the user confirms it in Settings. On update it " +
+            "replaces the bound template and resets it to unconfirmed.",
+    )
+}
+
+private sealed interface TaskAuthCheck {
+    data class Ok(
+        val template: me.rerere.rikkahub.data.ai.tools.TaskAuthTemplate?,
+    ) : TaskAuthCheck
+
+    data class Err(val code: String, val detail: String) : TaskAuthCheck
+}
+
+/**
+ * Creation-time task-scope check shared by workflow_create: parse the
+ * optional task_auth parameter, then run the headless authorisation check
+ * over the action tools it does not cover.
+ */
+private fun checkWorkflowTaskAuth(
+    raw: JsonObject?,
+    actionTools: List<String>,
+    snapshot: me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.HeadlessApprovalSnapshot,
+): TaskAuthCheck {
+    val (template, error) = me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
+        "workflow:pending", raw,
+    )
+    if (error != null) return TaskAuthCheck.Err("bad_task_auth", error)
+    val detail = me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
+        .headlessAuthorizationDetail(
+            actionTools.filter { it !in template?.toolNames.orEmpty() },
+            snapshot,
+            "workflow",
+        )
+    return if (detail != null) {
+        TaskAuthCheck.Err("authorization_required", detail)
+    } else {
+        TaskAuthCheck.Ok(template)
+    }
+}
+
+private fun workflowCreateParameters(): InputSchema.Obj = InputSchema.Obj(
+    properties = buildJsonObject {
+        put(
+            "definition",
+            buildJsonObject {
+                put("type", "object")
+                put(
+                    "description",
+                    "The workflow definition. Required keys: name, trigger, actions. " +
+                        "Optional: description, enabled (default true), conditions (array), " +
+                        "cooldown_seconds (default 0), max_runs_per_day (default unlimited), id.",
+                )
+            },
+        )
+        put("task_auth", taskAuthSchemaProperty())
+    },
+    required = listOf("definition"),
+)

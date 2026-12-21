@@ -5276,4 +5276,17 @@
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">إلغاء</string>
     <string name="backup_page_operation_cancelled">تم إلغاء النسخ الاحتياطي/الاستعادة</string>
+  <string name="risk_status_task_scope">نطاقات المهام: %1$d</string>
+  <string name="setting_page_tool_approvals_unattended_title">وضع التفويض دون إشراف</string>
+  <string name="setting_page_tool_approvals_mode_yolo">YOLO / الأذونات الدائمة (الحالي)</string>
+  <string name="setting_page_tool_approvals_mode_yolo_desc">تُحسم عمليات التشغيل دون إشراف بواسطة YOLO وأذونات السماح الدائم، كما كان من قبل.</string>
+  <string name="setting_page_tool_approvals_mode_task">التفويض بنطاق المهمة (اختياري)</string>
+  <string name="setting_page_tool_approvals_mode_task_desc">يُعترف أيضًا بنطاقات المهام المرتبطة عند إنشاء مهمة أو سير عمل: أدوات دقيقة ووجهات وحد زمني، لذلك التشغيل فقط. يبقى YOLO دون تغيير.</string>
+  <string name="setting_page_tool_approvals_task_templates_title">قوالب نطاقات المهام</string>
+  <string name="setting_page_tool_approvals_task_template_pending">بانتظار التأكيد</string>
+  <string name="setting_page_tool_approvals_task_template_confirmed">تم التأكيد</string>
+  <string name="setting_page_tool_approvals_task_template_confirm">تأكيد</string>
+  <string name="setting_page_tool_approvals_task_template_revoke">إزالة</string>
+  <string name="setting_page_tool_approvals_task_shell_warning">يشمل تنفيذ أوامر محلية: بلا عزل للشبكة أو المسار. الحد 30 دقيقة و20 مرة.</string>
+  <string name="setting_page_tool_approvals_task_scopes_active">%1$d نطاق مهمة مسجل لمهام جارية</string>
 </resources>
