@@ -27,7 +27,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
+import me.rerere.rikkahub.data.ai.tools.hardlineSupportsTool
 import me.rerere.rikkahub.utils.isBindAvailable
 import me.rerere.rikkahub.utils.isRemoteHostAllowed
 import java.io.ByteArrayOutputStream
@@ -211,7 +214,7 @@ class LocalMcpServer(
             "ping" -> respond(id, buildJsonObject {}) to null
             "tools/list" -> {
                 val result = buildJsonObject {
-                    put("tools", JsonArray(registry.all().map { it.toMcpToolDefinition() }))
+                    put("tools", JsonArray(LocalMcpHardlineGuard.toolsForListing(registry.all()).map { it.toMcpToolDefinition() }))
                 }
                 respond(id, result) to null
             }
@@ -247,6 +250,11 @@ class LocalMcpServer(
         requestId: String,
         remoteHost: String,
     ): JsonObject {
+        // Hardline floor first: a standing YOLO / always-allow grant or a tapped
+        // approval must not execute a blocked command through this direct surface.
+        LocalMcpHardlineGuard.refusalReason(tool, arguments)?.let { reason ->
+            return errorContent("command blocked by hardline policy: $reason")
+        }
         val approved = approvalBridge.requireApproval(tool, arguments, requestId, remoteHost)
         if (!approved) {
             return errorContent("tool rejected by user (approval not granted)")
@@ -275,4 +283,42 @@ class LocalMcpServer(
         McpJson.json.encodeToString(
             McpJsonRpcResponse(jsonrpc = "2.0", id = id, result = result, error = error)
         )
+}
+
+/**
+ * Hardline floor for the local MCP direct-execution surface. Command-shaped
+ * tools are checked before approval; a command-shaped tool the guard does not
+ * understand is hidden from tools/list and refused at tools/call, so an
+ * uninspected command path cannot be reached by naming it directly.
+ */
+internal object LocalMcpHardlineGuard {
+    private val commandArgumentNames = setOf("command", "commands", "executable")
+    private val directCommandTools = setOf(
+        "termux_run_command",
+        "termux_session_start",
+        "termux_session_send",
+        "ssh_exec",
+        "ssh_exec_saved",
+        "shizuku_exec",
+        "workspace_shell",
+        "workspace_run_background",
+        "vault_ssh_exec",
+    )
+
+    private fun requiresGuard(tool: Tool): Boolean {
+        if (tool.name in directCommandTools) return true
+        val properties = (tool.parameters() as? InputSchema.Obj)?.properties ?: return false
+        return properties.keys.any { it in commandArgumentNames }
+    }
+
+    fun toolsForListing(tools: Collection<Tool>): List<Tool> =
+        tools.filter { tool -> !requiresGuard(tool) || hardlineSupportsTool(tool.name) }
+
+    fun refusalReason(tool: Tool, arguments: JsonObject): String? {
+        if (!requiresGuard(tool)) return null
+        if (!hardlineSupportsTool(tool.name)) {
+            return "command tool has no hardline guard"
+        }
+        return HardlineCommandGuard.checkToolParsed(tool.name, arguments)
+    }
 }

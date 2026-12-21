@@ -1,7 +1,12 @@
 package me.rerere.rikkahub.automation
 
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
@@ -78,5 +83,17 @@ class ExternalAutomationDispatcherTest {
         assertEquals("return_package", ExternalAutomationDispatcher.EXTRA_RETURN_PACKAGE)
         assertEquals("status", ExternalAutomationDispatcher.EXTRA_STATUS)
         assertEquals("message", ExternalAutomationDispatcher.EXTRA_MESSAGE)
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    @Test fun `external run marking is browser headless without auto approval`() {
+        val convId = Uuid.parse("00000000-0000-4000-8000-0000000000e2")
+        try {
+            HeadlessConversations.markBrowserHeadless(convId)
+            assertTrue(HeadlessConversations.isHeadless(convId))
+            assertFalse(HeadlessConversations.shouldAutoApprove(convId))
+        } finally {
+            HeadlessConversations.unmark(convId)
+        }
     }
 }

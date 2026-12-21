@@ -54,6 +54,9 @@ data class RiskStatus(
     /** True when a bypass turned on or a grant set grew relative to [previous]. */
     fun isExpansionOf(previous: RiskStatus): Boolean =
         (!previous.yolo && yolo) ||
+            (!previous.webServer && webServer) ||
+            (!previous.debugApi && debugApi) ||
+            (!previous.tunnel && tunnel) ||
             alwaysAllowTools.any { it !in previous.alwaysAllowTools } ||
             sessionAllowGrants.any { it !in previous.sessionAllowGrants } ||
             cleartextHosts.any { it !in previous.cleartextHosts }

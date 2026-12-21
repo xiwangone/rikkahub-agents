@@ -24,7 +24,9 @@ private const val PREFS_KEY_AUTO_APPROVE = "auto_approve_ids"
  *  2. **Auto-approval** (`shouldAutoApprove`) — should side-effecting tools
  *     (termux_run_command, ssh_exec, …) skip the user-approval gate? True only when
  *     the caller has NO approval channel at all (cron / sub-agent / workflow /
- *     skill-tester / external-automation). Set via `mark()` only.
+ *     skill-tester). Set via `mark()` only. External automation deliberately
+ *     uses `markBrowserHeadless()`: its origin is outside the app, so tool
+ *     approvals wait for an in-app decision.
  *
  * The Telegram bot is a deliberate split: it IS browser-headless (the user's phone
  * shouldn't get a popup whenever the LLM browses something), but it is NOT
@@ -75,8 +77,7 @@ object HeadlessConversations {
 
     /**
      * Mark FULLY headless: no in-app UI AND no other approval channel. Tools
-     * auto-approve. Use for cron / sub-agent / workflow / skill-tester /
-     * external-automation flows.
+     * auto-approve. Use for cron / sub-agent / workflow / skill-tester flows.
      */
     fun mark(conversationId: Uuid) {
         ids.add(conversationId)
@@ -87,9 +88,9 @@ object HeadlessConversations {
     /**
      * Mark BROWSER-headless only: the conversation has no in-app UI (so browser
      * tools should run pool-headless and the fast-path router should be skipped),
-     * but the caller has its OWN approval channel and tools must still go through
-     * the per-tool approval gate. Use for the Telegram bot, which prompts the
-     * user via inline keyboards.
+     * but tools must still go through the per-tool approval gate. Use for the
+     * Telegram bot (inline-keyboard prompts) and external automation (the
+     * approval stays pending in the conversation for an in-app decision).
      */
     fun markBrowserHeadless(conversationId: Uuid) {
         ids.add(conversationId)

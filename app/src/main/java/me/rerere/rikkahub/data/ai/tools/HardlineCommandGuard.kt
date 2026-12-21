@@ -227,12 +227,25 @@ object HardlineCommandGuard {
         "termux_session_start",
     )
 
+    // Auxiliary argument names that can carry code into a shell session or alter
+    // how the shell interprets the main command (stdin fed to an interpreter,
+    // environment values expanded by the shell, an inline script body).
+    private val AUXILIARY_COMMAND_FIELDS = listOf("stdin", "env", "environment", "script")
+
     private fun checkSingleOrBatchCommands(input: JsonObject): String? {
         val single = input.optString("command")
         single?.let { checkCommand(it) }?.let { return it }
-        return input["commands"]?.jsonArrayOrNull
+        input["commands"]?.jsonArrayOrNull
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             ?.firstNotNullOfOrNull { checkCommand(it) }
+            ?.let { return it }
+        // String scan of auxiliary fields: catches a literal blocked command
+        // passed via stdin/env/script. This is not a shell parser; indirect
+        // references and obfuscation remain outside its reach.
+        for (field in AUXILIARY_COMMAND_FIELDS) {
+            input[field]?.let(::walkAndCheck)?.let { return it }
+        }
+        return null
     }
 
     fun checkTool(toolName: String, inputJson: String): String? {
@@ -257,14 +270,15 @@ object HardlineCommandGuard {
                     ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                     ?.joinToString(" ")
                 if (exe != null || args != null) {
-                    checkCommand("${exe.orEmpty()} ${args.orEmpty()}")
-                } else null
+                    checkCommand("${exe.orEmpty()} ${args.orEmpty()}")?.let { return it }
+                }
+                checkSingleOrBatchCommands(input)
             }
             // 设备侧 shell、SSH 与沙箱工作区 shell 同构（单命令或 commands 批量），统一检查 command 与 commands[]。
             toolName in SHELL_COMMAND_TOOLS -> checkSingleOrBatchCommands(input)
             toolName == "termux_session_send" ->
-                checkCommand(input.optString("input"))
-            toolName == "app_force_stop" || toolName == "app_disable" || toolName == "app_enable" || toolName == "app_uninstall" -> {
+                checkCommand(input.optString("input")) ?: checkSingleOrBatchCommands(input)
+            toolName in setOf("app_force_stop", "app_disable", "app_enable", "app_uninstall") -> {
                 val pkg = input.optString("package")
                 checkCommand("am force-stop $pkg") // 复用 checkCommand 的 shell 注入防护；包名本身由工具内 PACKAGE_REGEX 兜底
             }
@@ -363,3 +377,19 @@ object HardlineCommandGuard {
         return null
     }
 }
+
+/**
+ * Whether [HardlineCommandGuard.checkToolParsed] knows which arguments of
+ * [toolName] carry shell content. Direct-execution surfaces use this to refuse
+ * command-shaped tools the guard cannot inspect instead of executing unchecked.
+ * The shell-tool names mirror the guard's internal set; keep both in sync.
+ */
+internal fun hardlineSupportsTool(toolName: String): Boolean =
+    toolName in setOf(
+        "termux_run_command", "termux_session_send",
+        "ssh_exec", "ssh_exec_saved", "shizuku_exec",
+        "workspace_shell", "workspace_run_background", "vault_ssh_exec",
+        "termux_session_start",
+        "app_force_stop", "app_disable", "app_enable", "app_uninstall",
+        "appops_set", "settings_put", "subagent_dispatch", "browser_eval_js",
+    ) || toolName.startsWith("mcp__")

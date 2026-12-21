@@ -63,4 +63,23 @@ class RiskStatusTest {
         assertEquals(RiskNotice.AnnounceOff, riskNoticeFor(one, RiskStatus()))
         assertEquals(RiskNotice.None, riskNoticeFor(one, one))
     }
+
+    @Test
+    fun `service switch expansion alerts on top of existing risk`() {
+        val previous = RiskStatus(cleartextHosts = listOf("example.com"))
+        assertEquals(
+            RiskNotice.AnnounceExpanded,
+            riskNoticeFor(previous, previous.copy(webServer = true)),
+        )
+        assertEquals(
+            RiskNotice.AnnounceExpanded,
+            riskNoticeFor(previous, previous.copy(debugApi = true)),
+        )
+        assertEquals(
+            RiskNotice.AnnounceExpanded,
+            riskNoticeFor(previous, previous.copy(tunnel = true)),
+        )
+        val allOn = previous.copy(webServer = true, debugApi = true, tunnel = true)
+        assertEquals(RiskNotice.ShowSilently, riskNoticeFor(allOn, previous))
+    }
 }

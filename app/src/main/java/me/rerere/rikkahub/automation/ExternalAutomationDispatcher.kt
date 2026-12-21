@@ -29,8 +29,10 @@ import me.rerere.rikkahub.data.log.AppLog
  *
  * Two intent actions are recognised:
  *  - `me.rerere.rikkahub.RUN_TASK` — fire-and-forget headless run. The provided prompt
- *    runs against the user's current assistant in a fresh conversation marked headless
- *    (auto-approves tools at fire time, HARDLINE still applies). If the caller provided
+ *    runs against the user's current assistant in a fresh conversation marked
+ *    browser-headless only: browser routing skips the in-app surface, but side-effecting
+ *    tools still wait for an in-app approval decision (a standing YOLO / always-allow
+ *    grant the user already made still applies, HARDLINE still applies). If the caller provided
  *    `return_action` + `return_package`, the dispatcher posts callback broadcasts:
  *    `accepted` immediately and a terminal `completed` / `failed` / `cancelled` /
  *    `blocked` / `rejected` broadcast when the run finishes.
@@ -161,7 +163,11 @@ class ExternalAutomationDispatcher(
         ).copy(title = "[External] ${prompt.take(40).ifBlank { "(empty)" }}")
         conversationRepo.insertConversation(conv)
         chatService.initializeConversation(conv.id)
-        HeadlessConversations.mark(conv.id)
+        // External origin: browser-headless routing only, never auto-approval.
+        // Tool approvals stay pending in the conversation until the user decides
+        // in the app; the trust gate above authorises starting the run, not
+        // executing every side-effecting tool it may call.
+        HeadlessConversations.markBrowserHeadless(conv.id)
         // Phase 24 — open the cross-pillar ledger row. domain_id is the caller's request_id
         // when supplied (lets the ledger correlate to the caller's own logs); otherwise the
         // conversation id, which is always unique. Best-effort — never breaks the run.

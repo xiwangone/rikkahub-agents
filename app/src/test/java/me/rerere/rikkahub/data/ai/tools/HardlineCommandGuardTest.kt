@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -390,6 +392,47 @@ class HardlineCommandGuardTest {
             val reason = HardlineCommandGuard.checkTool("workspace_shell", """{"command":"$cmd"}""")
             assertNull("expected '$cmd' NOT to be blocked (routine cleanup), got: $reason", reason)
         }
+    }
+
+    @Test fun `auxiliary stdin env and script fields are scanned`() {
+        assertNotNull(
+            HardlineCommandGuard.checkTool(
+                "ssh_exec",
+                """{"command":"sh","stdin":"rm -rf /"}""",
+            ),
+        )
+        assertNotNull(
+            HardlineCommandGuard.checkTool(
+                "workspace_shell",
+                """{"command":"echo ok","env":{"X":"shutdown -h now"}}""",
+            ),
+        )
+        assertNotNull(
+            HardlineCommandGuard.checkTool(
+                "ssh_exec",
+                """{"command":"bash","script":"mkfs.ext4 /dev/sdb1"}""",
+            ),
+        )
+        assertNotNull(
+            HardlineCommandGuard.checkTool(
+                "termux_run_command",
+                """{"command":"sh","stdin":"rm -rf /"}""",
+            ),
+        )
+        assertNull(
+            HardlineCommandGuard.checkTool(
+                "ssh_exec",
+                """{"command":"cat","stdin":"ordinary input","env":{"MODE":"test"}}""",
+            ),
+        )
+    }
+
+    @Test fun `supportsTool covers guarded command tools only`() {
+        assertTrue(hardlineSupportsTool("ssh_exec"))
+        assertTrue(hardlineSupportsTool("termux_run_command"))
+        assertTrue(hardlineSupportsTool("workspace_shell"))
+        assertFalse(hardlineSupportsTool("synthetic_unchecked_shell"))
+        assertFalse(hardlineSupportsTool("get_time"))
     }
 
     private fun assertBlocked(cmd: String) {
