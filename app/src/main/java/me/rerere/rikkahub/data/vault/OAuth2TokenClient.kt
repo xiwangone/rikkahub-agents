@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import me.rerere.common.http.addCleartextGate
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -193,6 +194,9 @@ internal object OAuth2TokenClient {
 
     private val tokenHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // Token URLs already reject public plain http; the gate keeps the
+            // same policy if a caller ever bypasses that validation.
+            .addCleartextGate()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)

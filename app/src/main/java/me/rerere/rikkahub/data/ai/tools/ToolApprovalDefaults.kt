@@ -313,6 +313,7 @@ object ToolApprovalDefaults {
         // Also excluded from "Always Allow" (see NO_ALWAYS_ALLOW): a standing grant would let a
         // single bad turn wipe several credentials in a row.
         "vault_credential_delete",
+        "vault_credential_permanent_delete",
         "vault_credential_merge",
         "vault_credential_normalize_names",
         "vault_gen_key",
@@ -364,6 +365,7 @@ object ToolApprovalDefaults {
         // nothing in the app can undo it, so a permanent "Always Allow" would be a standing
         // licence for the model to prune the user's vault unattended.
         "vault_credential_delete",
+        "vault_credential_permanent_delete",
         "vault_credential_merge",
         // vault_ssh_exec / vault_http_exec: the credential value leaves the app
         // (SSH session / HTTP header) on every call, so a standing "Always Allow" would
@@ -397,8 +399,19 @@ object ToolApprovalDefaults {
         "external_automation_remove_trusted_package",
     )
 
-    /** Plaintext exports contain recoverable credentials and therefore require a fresh choice per call. */
-    val NO_CHAT_SCOPE: Set<String> = setOf("vault_export_env", "vault_export_loadcreds", "vault_export_file")
+    /**
+     * Tools that require a fresh choice per call; a chat-scoped grant is not
+     * sufficient. Plaintext exports carry recoverable credentials, and
+     * permanent deletion is irreversible. This set stays narrow on purpose:
+     * other per-call tools remain chat-scopable (the dividing line is grant
+     * persistence, not tool kind).
+     */
+    val NO_CHAT_SCOPE: Set<String> = setOf(
+        "vault_export_env",
+        "vault_export_loadcreds",
+        "vault_export_file",
+        "vault_credential_permanent_delete",
+    )
 
     /** Whether a tool may be granted once for the current conversation. */
     fun allowsChatScope(toolName: String): Boolean = toolName !in NO_CHAT_SCOPE

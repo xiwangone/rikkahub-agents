@@ -420,6 +420,7 @@ object ToolUIRegistry {
             VaultCredentialMetaToolUI,
             VaultCredentialPrepareToolUI,
             VaultCredentialUpdateToolUI,
+            VaultCredentialPermanentDeleteToolUI,
             VaultExportEnvToolUI,
             VaultExportFileToolUI,
             VaultExportLoadCredsToolUI,

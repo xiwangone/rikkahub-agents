@@ -110,6 +110,21 @@ private suspend fun exportableEntries(
         .filter { wantedNames == null || it.name in wantedNames }
 }
 
+/** Note naming entries skipped for biometric lock; empty when none were skipped. */
+internal fun biometricSkippedNote(skippedNames: List<String>): String =
+    if (skippedNames.isEmpty()) {
+        ""
+    } else {
+        "\nSkipped biometric-locked credentials (export them from the app UI after verification): " +
+            skippedNames.joinToString(", ")
+    }
+
+private fun emptyExportMessage(vaultEmpty: Boolean, skippedNote: String): String = when {
+    vaultEmpty -> "❌ The vault is empty, nothing to export"
+    skippedNote.isNotEmpty() -> "❌ No credentials exported.$skippedNote"
+    else -> "❌ No credentials exported: session is not authorized for any entry in the vault"
+}
+
 /** 将凭证库导出为 load-creds.sh 风格脚本（含分组/描述/公钥注释，与导入格式对称）。 */
 fun vaultExportLoadCredsTool(
     context: android.content.Context,
@@ -123,7 +138,7 @@ fun vaultExportLoadCredsTool(
             "script and importing it back loses nothing (value / description / group / public key). " +
             "format=encrypted writes an encrypted .vault JSON instead (default path " +
             "/workspace/tmp/load-creds-export.vault.json, AES-256-GCM with passphrase_credential_name). " +
-            "Requires active vault authorization. With format=script plaintext secrets appear ONLY inside " +
+            "Requires active vault authorization. Biometric-locked entries (entry or field lock) are skipped and reported by name; export those from the app UI after verification. With format=script plaintext secrets appear ONLY inside " +
             "the generated file on the workspace; delete it after use.",
     parameters = { vaultExportParameters() },
     needsApproval = { true },
@@ -153,7 +168,7 @@ fun vaultExportLoadCredsTool(
                         repository.decryptStoredValue(e)?.let { e.toQuad(it) }
                     }
                 }
-            val selectedQuads = try {
+            val fieldSelected = try {
                 applyExportFieldSelection(
                     quads,
                     exportParams0?.optString("fields"),
@@ -166,12 +181,14 @@ fun vaultExportLoadCredsTool(
                     ),
                 )
             }
+            // This tool cannot prompt for biometric verification, so locked
+            // entries are skipped whole (never partially stripped: a partial
+            // envelope re-imported later would overwrite the locked fields).
+            val lockFilter = dropBiometricLockedForExport(fieldSelected)
+            val selectedQuads = lockFilter.exportable
+            val skippedNote = biometricSkippedNote(lockFilter.skippedNames)
             if (selectedQuads.isEmpty()) {
-                if (entries.isEmpty()) {
-                    listOf(UIMessagePart.Text("❌ The vault is empty, nothing to export"))
-                } else {
-                    listOf(UIMessagePart.Text("❌ No credentials exported: session is not authorized for any entry in the vault"))
-                }
+                listOf(UIMessagePart.Text(emptyExportMessage(entries.isEmpty(), skippedNote)))
             } else {
                 val ttlHours = (params.jsonObjectOrNull?.optInt("ttl_hours") ?: 0).coerceIn(0, 24 * 365)
                 val expiresAtMs = if (ttlHours > 0) System.currentTimeMillis() + ttlHours * 3_600_000L else null
@@ -214,7 +231,7 @@ fun vaultExportLoadCredsTool(
                     UIMessagePart.Text(
                         "✅ Exported ${selectedQuads.size} credentials to $path\n" +
                             "Target: ${vaultTargetNote(target, path)}\n" +
-                            "expires_at: $expiresLabel\n" + footer,
+                            "expires_at: $expiresLabel" + skippedNote + "\n" + footer,
                     ),
                 )
             }
@@ -834,6 +851,26 @@ internal fun parseExportFieldSelection(spec: String?): Map<String, Set<String>?>
             fields.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         }
     }
+}
+
+/** Result of the biometric-lock export filter: exportable quads + skipped names. */
+internal data class ExportLockFilter(
+    val exportable: List<VaultExporter.Quad>,
+    val skippedNames: List<String>,
+)
+
+/**
+ * Drop entries carrying an entry lock or any field lock from a tool export.
+ * Whole-entry skip (not field stripping) keeps re-import safe: a partial
+ * envelope would be authoritative on import and silently drop the locked
+ * fields. Metadata summary keys decide; values are never inspected here.
+ */
+internal fun dropBiometricLockedForExport(quads: List<VaultExporter.Quad>): ExportLockFilter {
+    val skipped = quads.filter { vaultEntryHasBiometricLock(it.metaJson) }
+    return ExportLockFilter(
+        exportable = quads - skipped.toSet(),
+        skippedNames = skipped.map { it.name },
+    )
 }
 
 /** Apply export field selection; unlisted credentials export in full. */

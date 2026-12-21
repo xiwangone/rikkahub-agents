@@ -51,6 +51,7 @@ import me.rerere.rikkahub.data.datastore.SshHostSort
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.vault.CredentialType
+import me.rerere.rikkahub.data.vault.decryptValue
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.ui.SelectTextField
 import me.rerere.rikkahub.ui.components.setting.sshKeyChoiceAvailability

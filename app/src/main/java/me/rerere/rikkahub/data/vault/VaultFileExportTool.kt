@@ -11,6 +11,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optString
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.java.KoinJavaComponent.getKoin
 
@@ -37,6 +38,38 @@ internal fun isVaultFileExportRelativePath(path: String): Boolean {
     val rest = normalized.removePrefix("tmp/vault-files/")
     return rest.isNotBlank() && !rest.contains('/') && !rest.contains('\\') &&
         rest != "." && rest != ".."
+}
+
+/**
+ * Pre-delete symlink check for the export file and its sidecars: every path
+ * segment that exists must be a real directory (or the file itself), never a
+ * symlink, so a planted link under tmp/vault-files cannot redirect the
+ * delete outside that directory. Missing segments are fine (already gone).
+ *
+ * Boundary: this is a pre-check, not an atomic no-follow delete — a path
+ * swapped between check and delete (TOCTOU) is not covered, because the
+ * workspace backends expose no restricted-root atomic delete. The check
+ * still removes the standing-symlink case, which needs no race to exploit.
+ */
+internal suspend fun isVaultFileExportDeletePathSafe(
+    relativePath: String,
+    listDirectory: suspend (String) -> List<WorkspaceFileEntry>,
+): Boolean {
+    if (!isVaultFileExportRelativePath(relativePath)) return false
+    val basePath = relativePath.trim().trimStart('/')
+    val listings = mutableMapOf<String, List<WorkspaceFileEntry>>()
+    for (target in listOf(basePath, "$basePath.env", "$basePath.md")) {
+        val segments = target.split('/')
+        var parent = ""
+        for ((index, segment) in segments.withIndex()) {
+            val entries = listings.getOrPut(parent) { listDirectory(parent) }
+            val entry = entries.firstOrNull { it.name == segment } ?: break
+            if (entry.isSymlink) return false
+            if (index < segments.lastIndex && !entry.isDirectory) return false
+            parent = if (parent.isEmpty()) segment else "$parent/$segment"
+        }
+    }
+    return true
 }
 
 fun vaultExportFileTool(
@@ -264,6 +297,22 @@ fun vaultDeleteFileExportTool(
                     listOf(UIMessagePart.Text("❌ " + "Workspace unavailable"))
                 } else {
                     val basePath = relativePath.trimStart('/')
+                    val safeToDelete = runCatching {
+                        isVaultFileExportDeletePathSafe(relativePath) { directory ->
+                            wsRepository.listFiles(workspaceId, WorkspaceStorageArea.FILES, directory)
+                        }
+                    }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        AppLog.w("VaultTools", "Failed to verify vault file export delete path", e)
+                    }.getOrDefault(false)
+                    if (!safeToDelete) {
+                        return@Tool listOf(
+                            UIMessagePart.Text(
+                                "❌ Refusing to delete $relativePath: a path segment is a symlink or " +
+                                    "could not be verified; delete it manually and tell the user",
+                            ),
+                        )
+                    }
                     // 主文件 + .env/.md 伴随一并删；任一失败都显式回报（明文可能残留）
                     val results = listOf(basePath, "$basePath.env", "$basePath.md").map { target ->
                         target to runCatching {

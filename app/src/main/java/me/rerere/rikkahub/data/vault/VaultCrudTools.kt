@@ -531,7 +531,7 @@ fun vaultCredentialDeleteTool(
     name = "vault_credential_delete",
     description =
         "Delete a credential entry from the vault by name. The secret value is never shown to the AI. " +
-            "Moves the entry to the recycle bin (restorable via vault_credential_trash); permanent deletion is a separate action there. " +
+            "Moves the entry to the recycle bin (restorable via vault_credential_trash); permanent deletion is the separate vault_credential_permanent_delete tool. " +
             "Use vault_credential_names first to confirm the exact name.",
     parameters = {
         InputSchema.Obj(

@@ -202,3 +202,22 @@ fun isVaultEntryBiometricLocked(meta: Map<String, String>): Boolean =
 /** [isVaultEntryBiometricLocked] 的 JSON 入口。 */
 fun isVaultEntryBiometricLocked(metaJson: String): Boolean =
     isVaultEntryBiometricLocked(CredentialMeta.decode(metaJson))
+
+/** Names of extra fields gated by biometric verification (summary only). */
+fun vaultBiometricFieldNames(meta: Map<String, String>): List<String> =
+    meta["field_biometric"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** True when the entry itself or any extra field carries a biometric lock. */
+fun vaultEntryHasBiometricLock(metaJson: String): Boolean {
+    val meta = CredentialMeta.decode(metaJson)
+    return isVaultEntryBiometricLocked(meta) || vaultBiometricFieldNames(meta).isNotEmpty()
+}
+
+/**
+ * Whether opening the editor must verify first: the editor prefills the main
+ * value and every extra field, so the global switch, an entry lock, or any
+ * field lock all require verification before any plaintext is filled in.
+ * Reads metadata only; never decrypts.
+ */
+fun vaultEditorNeedsBiometric(globalBiometricEnabled: Boolean, metaJson: String): Boolean =
+    globalBiometricEnabled || vaultEntryHasBiometricLock(metaJson)

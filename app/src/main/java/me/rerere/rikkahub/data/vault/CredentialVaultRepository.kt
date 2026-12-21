@@ -5,16 +5,9 @@ import me.rerere.rikkahub.data.crypto.KeystoreHmacKey
 import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
 import me.rerere.rikkahub.data.db.dao.VaultAuditLogDao
 import me.rerere.rikkahub.data.db.dao.VaultCredentialDao
-import java.io.IOException
-import java.security.GeneralSecurityException
-import java.security.ProviderException
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import me.rerere.rikkahub.data.db.entity.VaultAuditDefaults
-import me.rerere.rikkahub.data.db.entity.VaultAuditLogEntity
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.log.AppLog
 
@@ -114,60 +107,34 @@ sealed interface VaultRenameOutcome {
 }
 
 /** 清空审计的回执占位名（不是真实凭证）。 */
-private const val AUDIT_CLEAR_RECEIPT = "—"
+internal const val AUDIT_CLEAR_RECEIPT = "—"
 
 class CredentialVaultRepository(
-    private val dao: VaultCredentialDao,
-    private val auditDao: VaultAuditLogDao,
-    private val vaultPreferences: VaultPreferences,
+    internal val dao: VaultCredentialDao,
+    internal val auditDao: VaultAuditLogDao,
+    internal val vaultPreferences: VaultPreferences,
     /**
      * 值指纹的设备密钥来源：默认取 AndroidKeyStore 里的 HMAC 密钥（惰性调用，只在
      * 算指纹时才碰 KeyStore，构造仓库本身不碰）。单测可注入固定密钥。
      */
-    private val fingerprintKeyProvider: () -> javax.crypto.SecretKey =
+    internal val fingerprintKeyProvider: () -> javax.crypto.SecretKey =
         { KeystoreHmacKey.getOrCreate(FINGERPRINT_KEY_ALIAS) },
 ) {
 
-    /**
-     * 值指纹（设备密钥 HMAC-SHA256，截断为 16 位十六进制）。
-     *
-     * 用途是**不见值比对**——回答"两条是否相同 / 值是否变过"，而不暴露明文。
-     * 密钥是设备级生成、不出 KeyStore 的 HMAC 密钥：离线字典反推必须拿到本设备
-     * 的密钥，换设备或清应用数据都会换密钥。此指纹仅用于本地比对，不要写进配
-     * 置或日志。存量条目 meta 里的旧指纹（无盐 SHA-256）在条目下次保存时才刷新
-     * 为新指纹；判重列表按存量指纹分组，跨代条目在重存前可能漏判（与"无指纹旧条
-     * 目不计入"是同一口径的惰性迁移）。
-     *
-     * 密钥不可用（KeyStore 损坏/锁死/StrongBox 故障）时返回 null，不抛异常：
-     * 调用方按「指纹不可用」降级——判重跳过、新条目不写指纹；保存本身不受影响。
-     * 只接住 KeyStore 相关的失败类型；其他编程错误继续抛出。
-     */
-    fun fingerprint(value: String): String? {
-        return try {
-            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-            mac.init(fingerprintKeyProvider())
-            mac.doFinal(value.toByteArray()).toFingerprintHex()
-        } catch (e: GeneralSecurityException) {
-            AppLog.w(TAG, "fingerprint unavailable: keystore failure", e)
-            null
-        } catch (e: ProviderException) {
-            AppLog.w(TAG, "fingerprint unavailable: keystore provider failure", e)
-            null
-        } catch (e: IOException) {
-            AppLog.w(TAG, "fingerprint unavailable: keystore io failure", e)
-            null
-        }
-    }
-
     /** 审计写入串行化：聚合需「查目标 → 计次/插入」原子，单进程内用互斥锁就够（不动 Room 事务）。 */
-    private val auditWriteMutex = Mutex()
+    internal val auditWriteMutex = Mutex()
 
     /**
-     * 新建/改名的串行化：`name` 列没有唯一索引，DAO 的 ABORT 冲突策略只认自增主键，
-     * 「查同名 → 写入」不串行化时并发两路能各插一行同名记录，之后按名取条目取到哪行
-     * 全凭运气。本仓库是单例，进程内互斥即可把查与写做成原子段。
+     * Single write lock for every credential mutation (save / trash /
+     * import / rename / delete / conditional write-back). `name` has no
+     * unique index, and several flows are read-check-write sequences, so
+     * serializing them in-process makes each sequence atomic against the
+     * others. The DAO is only reached through this repository (and the
+     * renamer it drives under the same lock), so no second writer exists.
+     * Public entry points take the lock; `*Locked` bodies assume it is held
+     * and must never call a public entry point (the mutex is not reentrant).
      */
-    private val createMutex = Mutex()
+    internal val writeMutex = Mutex()
 
     suspend fun getAll(): List<VaultCredentialEntity> = dao.getAll()
 
@@ -216,7 +183,10 @@ class CredentialVaultRepository(
      *
      * 返回 null = 没找到宿主，调用方自行决定（提示或按普通条目新建）。
      */
-    suspend fun mergePublicKeyLine(publicKeyLine: String, preferredName: String = ""): PublicKeyMergeResult? {
+    suspend fun mergePublicKeyLine(publicKeyLine: String, preferredName: String = ""): PublicKeyMergeResult? =
+        writeMutex.withLock { mergePublicKeyLineLocked(publicKeyLine, preferredName) }
+
+    private suspend fun mergePublicKeyLineLocked(publicKeyLine: String, preferredName: String = ""): PublicKeyMergeResult? {
         val value = normalizePublicKey(publicKeyLine.trim())
         if (value.isEmpty()) return null
         val now = System.currentTimeMillis()
@@ -268,6 +238,17 @@ class CredentialVaultRepository(
         rawValue: String,
         preferredName: String,
         description: String = "",
+        group: String = "",
+        type: String = "",
+        endpoint: String? = null,
+    ): QuickImportResult = writeMutex.withLock {
+        quickImportLocked(rawValue, preferredName, description, group, type, endpoint)
+    }
+
+    private suspend fun quickImportLocked(
+        rawValue: String,
+        preferredName: String,
+        description: String = "",
         /** 为空 = 不指定（新建时回退 "Other"，改名时保留旧分组）。 */
         group: String = "",
         /** 显式类型（提供商 apiKey 传 "api-key"）；为空则按既有规则推断。 */
@@ -280,7 +261,7 @@ class CredentialVaultRepository(
 
         // 公钥不单列：粘贴的是公钥行 → 先并入对应私钥条目（指纹 → 名称），命中即复用、不新建
         if (SshKeyFormat.isPublicKeyLine(sanitized)) {
-            mergePublicKeyLine(sanitized, preferredName)?.let { merged ->
+            mergePublicKeyLineLocked(sanitized, preferredName)?.let { merged ->
                 return QuickImportResult(
                     name = merged.hostName,
                     reusedExisting = true,
@@ -312,7 +293,7 @@ class CredentialVaultRepository(
                 val metaChanged = mergedMeta != existing.metaJson
                 val descChanged = nextDescription != existing.description
                 if (metaChanged || descChanged) {
-                    save(
+                    saveLocked(
                         name = sameName,
                         value = "",
                         description = nextDescription,
@@ -333,7 +314,7 @@ class CredentialVaultRepository(
                     CredentialMeta.decode(existing.metaJson) +
                         listOfNotNull(endpointMeta?.let { "endpoint" to it }),
                 )
-                save(
+                saveLocked(
                     name = newName,
                     value = sanitized,
                     description = description.ifBlank { existing.description },
@@ -343,7 +324,7 @@ class CredentialVaultRepository(
                     metaJson = carriedMeta,
                 )
                 // 引用同步由调用方在 renamedFrom != null 时做（只改库内会让配置里的旧引用失效）
-                delete(existing)
+                deleteLocked(existing)
                 logAccess(sameName, "repository", "rename_from")
                 logAccess(newName, "repository", "rename_to")
                 return QuickImportResult(
@@ -367,7 +348,7 @@ class CredentialVaultRepository(
         // 于是两个中文提供商导入都叫 CRED，后一个的值悄悄顶掉前一个）。
         val name = CredentialNameNormalizer.uniqueName(desiredBase) { dao.getByName(it) != null }
         val metaJson = endpointMeta?.let { CredentialMeta.encode(mapOf("endpoint" to it)) }.orEmpty()
-        save(name = name, value = sanitized, description = description, group = group, type = type, metaJson = metaJson)
+        saveLocked(name = name, value = sanitized, description = description, group = group, type = type, metaJson = metaJson)
         return QuickImportResult(
             name = name,
             reusedExisting = false,
@@ -390,7 +371,10 @@ class CredentialVaultRepository(
      * @return 是否真的发生了状态迁移；条目不存在或已在目标状态返回 false，
      *   调用方据此如实回报，不把「没动」说成「已恢复」。
      */
-    suspend fun setTrashed(name: String, trashed: Boolean): Boolean {
+    suspend fun setTrashed(name: String, trashed: Boolean): Boolean =
+        writeMutex.withLock { setTrashedLocked(name, trashed) }
+
+    private suspend fun setTrashedLocked(name: String, trashed: Boolean): Boolean {
         val entry = dao.getByName(name) ?: return false
         val meta = CredentialMeta.decode(entry.metaJson).toMutableMap()
         if (trashed == meta.containsKey("trashed_at")) return false
@@ -405,29 +389,9 @@ class CredentialVaultRepository(
                 updatedAt = System.currentTimeMillis(),
             ),
         )
-        // 引用缓存同步：移入回收站后 $$ 引用必须立即解析不到，恢复后立即能解析。
-        // 同步失败时丢弃该条目缓存（fail-closed），与 save 同口径。
-        try {
-            VaultProviderKeyRefs.updateOne(this, name)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SQLiteException) {
-            AppLog.e("VaultCache", "Key-ref cache sync failed after trash change; dropped cached entry for $name", e)
-            VaultProviderKeyRefs.removeOne(name)
-        } catch (e: IllegalStateException) {
-            AppLog.e("VaultCache", "Key-ref cache sync failed after trash change; dropped cached entry for $name", e)
-            VaultProviderKeyRefs.removeOne(name)
-        }
+        syncKeyRefCache(name, "trash change")
         return true
     }
-
-    /**
-     * Decrypt the main value (display/use; caller discards after use).
-     * Extra multi-value fields are not part of the main value; a corrupt
-     * envelope yields null instead of leaking envelope text as a secret.
-     */
-    fun decryptValue(entry: VaultCredentialEntity): String? =
-        decryptStoredValue(entry)?.let { VaultMultiValue.mainOf(it) }
 
     /** 保存（新增/更新）：加密后落库。value 传空且已有同名条目时保留原值（编辑留空=不改）。 */
     suspend fun save(
@@ -438,6 +402,18 @@ class CredentialVaultRepository(
         publicKey: String = "",
         type: String = "",
         /** 非敏感元数据（明文 JSON，白名单见 CredentialMeta）；编辑时留空 = 保留原值。 */
+        metaJson: String = "",
+    ): Unit = writeMutex.withLock {
+        saveLocked(name, value, description, group, publicKey, type, metaJson)
+    }
+
+    private suspend fun saveLocked(
+        name: String,
+        value: String,
+        description: String,
+        group: String,
+        publicKey: String = "",
+        type: String = "",
         metaJson: String = "",
     ) {
         // 命名规范校验（大写蛇形）。存量脏名改到此名时同样拦截；导入路径见 importEntries
@@ -475,27 +451,12 @@ class CredentialVaultRepository(
             )
         }
         logAccess(name, "repository", if (existing != null) "save_update" else "save_create")
-        // provider 可能以 `$$名字` 引用本条目：值变化要反映到解析缓存（增量，避免整库解密）
-        // 缓存同步失败不能让 DB 写入变失败，但也不能留着旧值继续被解析：
-        // 丢弃该条目缓存（fail-closed），下次刷新时再补回。
-        // 同步只做一次 Room 读（getByName），现实失败是 SQLiteException（锁定/IO/损坏）
-        // 与 IllegalStateException（连接池已关闭）；解密与元数据解析均为容错路径，不抛异常。
-        try {
-            VaultProviderKeyRefs.updateOne(this, name)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SQLiteException) {
-            AppLog.e("VaultCache", "Key-ref cache sync failed after save; dropped cached entry for $name", e)
-            VaultProviderKeyRefs.removeOne(name)
-        } catch (e: IllegalStateException) {
-            AppLog.e("VaultCache", "Key-ref cache sync failed after save; dropped cached entry for $name", e)
-            VaultProviderKeyRefs.removeOne(name)
-        }
+        syncKeyRefCache(name, "save")
     }
 
     /**
      * 只新建、不覆盖：同名已存在直接抛 [IllegalStateException]，绝不静默覆盖已有条目
-     * （生成密钥 / 建占位 / 界面生成都走这里）。查与写在 [createMutex] 内串行，
+     * （生成密钥 / 建占位 / 界面生成都走这里）。查与写在 writeMutex 内串行，
      * 并发同名新建只有一个能成，另一个明确失败。
      */
     suspend fun insertNew(
@@ -507,7 +468,7 @@ class CredentialVaultRepository(
         type: String = "",
         metaJson: String = "",
         createdAt: Long? = null,
-    ) = createMutex.withLock {
+    ) = writeMutex.withLock {
         // 同名预查读失败时无法确认条目不存在：拒绝新建（不拿读失败当不存在去覆盖），
         // 同时丢弃该名字的引用缓存——缓存值此刻无法与 DB 核对，留着可能解析出旧值；
         // 下次刷新成功时再补回。异常照常上抛，调用方明确知道本次没建成。
@@ -567,21 +528,7 @@ class CredentialVaultRepository(
         )
         // Audit/provider cache failures must not turn a successful insert into an ambiguous rename result.
         runCatching { logAccess(name, "repository", "save_create") }
-        // 缓存同步失败不能让 DB 写入变失败，但也不能留着旧值继续被解析：
-        // 丢弃该条目缓存（fail-closed），下次刷新时再补回。
-        // 同步只做一次 Room 读（getByName），现实失败是 SQLiteException 与 IllegalStateException
-        // （连接池已关闭）；解密与元数据解析均容错，不抛。
-        try {
-            VaultProviderKeyRefs.updateOne(this, name)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SQLiteException) {
-            AppLog.e("VaultCache", "Key-ref cache sync failed after insert; dropped cached entry for $name", e)
-            VaultProviderKeyRefs.removeOne(name)
-        } catch (e: IllegalStateException) {
-            AppLog.e("VaultCache", "Key-ref cache sync failed after insert; dropped cached entry for $name", e)
-            VaultProviderKeyRefs.removeOne(name)
-        }
+        syncKeyRefCache(name, "insert")
     }
 
     /**
@@ -606,7 +553,7 @@ class CredentialVaultRepository(
         type: String? = null,
         metaJson: String? = null,
         syncRefs: suspend () -> Int = { 0 },
-    ): VaultRenameOutcome = createMutex.withLock {
+    ): VaultRenameOutcome = writeMutex.withLock {
         VaultRenamer(dao, this).rename(
             oldName = oldName,
             newName = newName,
@@ -620,8 +567,23 @@ class CredentialVaultRepository(
         )
     }
 
-    /** 批量导入（解析结果 → 逐条 upsert，返回导入条数）。 */
-    suspend fun importEntries(entries: List<CredentialImporter.ParsedEntry>): ImportResult {
+    /**
+     * Batch import (parsed entries upserted one by one).
+     *
+     * A plain import is an explicit user restore: importing a trashed name
+     * clears its recycle-bin marker. With [preserveTrashState] (migration
+     * restore, which is not that explicit action) an entry trashed on either
+     * side stays trashed, so a migration never silently resurrects it.
+     */
+    suspend fun importEntries(
+        entries: List<CredentialImporter.ParsedEntry>,
+        preserveTrashState: Boolean = false,
+    ): ImportResult = writeMutex.withLock { importEntriesLocked(entries, preserveTrashState) }
+
+    private suspend fun importEntriesLocked(
+        entries: List<CredentialImporter.ParsedEntry>,
+        preserveTrashState: Boolean,
+    ): ImportResult {
         var imported = 0
         var skipped = 0
         val overwritten = mutableListOf<String>()
@@ -632,17 +594,8 @@ class CredentialVaultRepository(
             val keepValue = existing != null && e.value.isBlank()
             // 导入公钥留空 = 保留原公钥（防重导清空已存公钥）
             val keepPub = existing != null && e.publicKey.isBlank()
-            // 同名且值不同 → 记为"被覆盖"（用指纹比对，不比较明文）
-            if (!keepValue && existing != null && e.value.isNotBlank()) {
-                val oldValue = decryptValue(existing)
-                val newValue = CredentialValueSanitizer.sanitize(e.value)
-                // 指纹算不出时不计入"被覆盖"（null == null 会把不同值误判为相同；少计比多计安全）。
-                val oldFp = oldValue?.let { fingerprint(it) }
-                val newFp = fingerprint(newValue)
-                val valueChanged = oldFp != null && newFp != null && oldFp != newFp
-                if (valueChanged) {
-                    overwritten += e.name
-                }
+            if (!keepValue && existing != null && importOverwritesDifferentValue(existing, e.value)) {
+                overwritten += e.name
             }
             if (keepValue) {
                 // 只更新元数据
@@ -679,6 +632,9 @@ class CredentialVaultRepository(
                 )
             }
             imported++
+            if (preserveTrashState && importKeepsTrashState(e.metaJson, existing?.metaJson)) {
+                setTrashedLocked(e.name, trashed = true)
+            }
         }
         // 批量导入涉及多条：保留全量刷新（一次性，避免逐条解密带来的重复开销）
         // 刷新失败不能让导入变失败，但也不能留着整库旧值继续被解析：
@@ -813,7 +769,7 @@ class CredentialVaultRepository(
      *
      * 有意**不改 updatedAt**：避免污染"最后修改"语义，也避免多余触发掩码规则刷新。
      */
-    suspend fun backfillMissingTypes(): Int {
+    suspend fun backfillMissingTypes(): Int = writeMutex.withLock {
         val updated = dao.getAll().mapNotNull { e ->
             if (e.type.isNotBlank()) return@mapNotNull null
             val value = decryptValue(e) ?: return@mapNotNull null
@@ -823,7 +779,10 @@ class CredentialVaultRepository(
         return updated.size
     }
 
-    suspend fun delete(entry: VaultCredentialEntity) {
+    suspend fun delete(entry: VaultCredentialEntity): Unit =
+        writeMutex.withLock { deleteLocked(entry) }
+
+    private suspend fun deleteLocked(entry: VaultCredentialEntity) {
         logAccess(entry.name, "repository", "delete")
         dao.delete(entry)
         // 删除后同步移除缓存，避免继续解析到已删条目。
@@ -839,7 +798,7 @@ class CredentialVaultRepository(
      * 清空本身记一条审计（占位名 + `vault_cleared`，属长留存动作），
      * 否则「谁在什么时候把库清空了」无从查起。
      */
-    suspend fun clearAll(): Int {
+    suspend fun clearAll(): Int = writeMutex.withLock {
         val removed = dao.count()
         dao.clearAll()
         VaultProviderKeyRefs.clear()
@@ -849,106 +808,6 @@ class CredentialVaultRepository(
     }
 
     suspend fun count(): Int = dao.count()
-
-    // ── 密钥使用审计 ──────────────────────────────────────────────
-
-    /**
-     * 记录一次密钥调用（查看/导出/备份）。
-     * 写入后执行双上限清理：超 30 天先删，仍超 500 条则 trim。
-     *
-     * 审计写是尽力而为：审计库 / DataStore 出错不能把一次本已成功的取凭证
-     * 变成失败（解析器只关心解析结果）。失败记一条警告日志，不抛异常；
-     * 取消（[CancellationException]）原样上抛。
-     */
-    suspend fun logAccess(credentialName: String, caller: String, action: String, outcome: String? = null) {
-        val action = VaultFinalHelpers.encodeAction(action, outcome)
-        // 守卫内联在本体里，不另拆函数：本类函数数已到 detekt TooManyFunctions
-        // 阈值（25），拆成包装 + 私有原体会再 +1 顶格触发。
-        runCatching {
-            // 归属维度：生成链路经协程上下文透传（AuditContext），零调用方变更；后台任务无会话则为空
-            val ctx = coroutineContext[AuditContext]
-            val now = System.currentTimeMillis()
-            // 聚合：**机械取用**（provider 取 key 等，见 [VaultAuditDefaults.ROLLUP_ACTIONS]）在窗口内重复
-            // 只计次、不插新行 —— 否则每次请求一条，会把审计表刷满并挤掉事件性记录（导出/注入/删除…）。
-            // 事件性动作不聚合：必须能回答“哪一次、什么时候”。
-            val rollupMinutes =
-                if ("$caller/$action" in VaultAuditDefaults.ROLLUP_ACTIONS) vaultPreferences.auditRollupMinutes.first() else 0
-            auditWriteMutex.withLock {
-                val target = if (rollupMinutes > 0) {
-                    auditDao.findRollupTarget(
-                        credentialName = credentialName,
-                        caller = caller,
-                        action = action,
-                        conversationId = ctx?.conversationId,
-                        sinceMs = now - rollupMinutes * 60_000L,
-                    )
-                } else {
-                    null
-                }
-                if (target != null) {
-                    auditDao.bumpCount(target.id, now)
-                } else {
-                    auditDao.insert(
-                        VaultAuditLogEntity(
-                            credentialName = credentialName,
-                            caller = caller,
-                            action = action,
-                            conversationId = ctx?.conversationId,
-                            modelId = ctx?.modelId,
-                            assistantId = ctx?.assistantId,
-                            source = ctx?.source,
-                            tsMs = now,
-                        )
-                    )
-                }
-            }
-            val retentionDays = vaultPreferences.auditRetentionDays.first()
-            val cutoff = System.currentTimeMillis() - retentionDays * 24L * 60 * 60 * 1000
-            auditDao.deleteOlderThan(cutoff, VaultAuditDefaults.PROTECTED_ACTIONS)
-            val cap = vaultPreferences.auditCap.first()
-            if (auditDao.count() > cap) {
-                auditDao.trimTo(cap, VaultAuditDefaults.PROTECTED_ACTIONS)
-            }
-        }.onFailure { e ->
-            if (e is CancellationException) throw e
-            AppLog.w("VaultAudit", "logAccess failed for $credentialName/$action", e)
-        }
-    }
-
-    /** 最近审计记录（默认 100 条）。 */
-    suspend fun recentAudit(limit: Int = 100): List<VaultAuditLogEntity> =
-        auditDao.getRecent(limit)
-
-    /**
-     * 只读查询（`diagnostics kind=audit` 用）：按凭证/动作/时间窗口过滤。
-     *
-     * 只回**元数据行**（凭证名/caller/action/次数/时间/归属），**永不回凭证明文或密文**。
-     */
-    suspend fun queryAudit(
-        credential: String = "",
-        action: String = "",
-        sinceMs: Long = 0L,
-        limit: Int = 50,
-    ): List<VaultAuditLogEntity> =
-        auditDao.queryAudit(credential.trim(), action.trim(), sinceMs, limit.coerceIn(1, 200))
-
-    /**
-     * 清空审计记录，并留下一条**回执**。
-     *
-     * 清空这个动作本身必须留痕：否则“谁在什么时候抹掉了记录”无从查起，
-     * 审计就成了可一键销毁的形式。回执以 [AUDIT_CLEAR_RECEIPT] 作占位名，
-     * 不与真实凭证混同。
-     */
-    suspend fun clearAudit() {
-        auditDao.clearAll()
-        auditDao.insert(
-            VaultAuditLogEntity(
-                credentialName = AUDIT_CLEAR_RECEIPT,
-                caller = "manual",
-                action = "audit_cleared",
-            )
-        )
-    }
 
     companion object {
         private const val TAG = "CredentialVaultRepository"
@@ -1064,3 +923,8 @@ internal fun resolveType(
 /** Decrypt the full stored form, including any multi-value envelope. */
 fun CredentialVaultRepository.decryptStoredValue(entry: VaultCredentialEntity): String? =
     ProviderCredentialCipher.decrypt(entry.valueEncrypted)
+
+/** Migration import keeps recycle-bin state from either side of the merge. */
+internal fun importKeepsTrashState(incomingMetaJson: String, existingMetaJson: String?): Boolean =
+    isVaultEntryTrashed(incomingMetaJson) ||
+        (existingMetaJson != null && isVaultEntryTrashed(existingMetaJson))

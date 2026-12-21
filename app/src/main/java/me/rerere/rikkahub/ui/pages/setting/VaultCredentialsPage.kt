@@ -70,6 +70,11 @@ import me.rerere.rikkahub.data.vault.planVaultOrganize
 import me.rerere.rikkahub.data.vault.presetUpdateAvailable
 import me.rerere.rikkahub.data.vault.suggestVaultGroup
 import me.rerere.rikkahub.data.vault.VaultReferenceSync
+import me.rerere.rikkahub.data.vault.logAccess
+import me.rerere.rikkahub.data.vault.recentAudit
+import me.rerere.rikkahub.data.vault.decryptValue
+import me.rerere.rikkahub.data.vault.fingerprint
+import me.rerere.rikkahub.data.vault.deleteTrashedIfUnchanged
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
@@ -875,8 +880,11 @@ fun VaultCredentialsPage() {
                 TextButton(onClick = {
                     permanentTarget = null
                     scope.launch {
-                        repository.delete(target)
-                        repository.logAccess(target.name, "manual", "permanent_delete")
+                        // Conditional: a restore/edit since the dialog opened
+                        // aborts the delete instead of removing a live entry.
+                        if (repository.deleteTrashedIfUnchanged(target)) {
+                            repository.logAccess(target.name, "manual", "permanent_delete")
+                        }
                         loadTrash()
                         refresh()
                     }

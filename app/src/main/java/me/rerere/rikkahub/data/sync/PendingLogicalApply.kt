@@ -244,7 +244,12 @@ object PendingLogicalApply {
 
         section(MigrationPackage.CREDENTIALS_NAME) { raw ->
             val credentials = MigrationPackage.parseCredentials(raw) ?: error("invalid credentials.json")
-            val outcome = vaultRepository.importEntries(credentials.map { it.toParsedEntry() })
+            // Migration restore is not an explicit user restore: entries
+            // trashed on either side stay in the recycle bin.
+            val outcome = vaultRepository.importEntries(
+                credentials.map { it.toParsedEntry() },
+                preserveTrashState = true,
+            )
             AppLog.i(TAG, "credentials: imported=${outcome.imported} skipped=${outcome.skipped}")
         }
 

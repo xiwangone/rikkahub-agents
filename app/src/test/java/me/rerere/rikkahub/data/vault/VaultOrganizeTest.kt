@@ -8,7 +8,9 @@ class VaultOrganizeTest {
     @Test fun approvalTiers() {
         assertEquals(VaultApprovalTier.USE, vaultApprovalTier("organize_preview", false))
         assertEquals(VaultApprovalTier.MUTATE, vaultApprovalTier("organize_apply", false))
-        assertEquals(VaultApprovalTier.MUTATE, vaultApprovalTier("permanent_delete", false))
+        // Permanent deletion moved to its own tool with per-call approval;
+        // the legacy trash action only returns a pointer error, no prompt.
+        assertEquals(VaultApprovalTier.USE, vaultApprovalTier("permanent_delete", false))
         assertEquals(VaultApprovalTier.EXTERNAL, vaultApprovalTier("organize_preview", true))
     }
 

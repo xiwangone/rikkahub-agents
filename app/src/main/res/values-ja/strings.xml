@@ -1840,6 +1840,7 @@
   <string name="setting_page_permissions_group_special">特別なアクセス</string>
   <string name="setting_page_permissions_status_auto_granted">自動</string>
   <string name="setting_page_permissions_status_denied">タップして付与</string>
+  <string name="setting_page_permissions_status_unknown">不明</string>
   <string name="setting_page_permissions_status_granted">付与済み</string>
   <string name="setting_page_scheduled_jobs">スケジュールジョブ</string>
   <string name="setting_page_scheduled_jobs_delete">削除</string>
@@ -3186,6 +3187,12 @@
   <string name="notification_no_title">（タイトルなし）</string>
   <string name="notification_label_title">%1$s: %2$s</string>
   <string name="workspace_cmd_exec_failed">コマンドの実行に失敗</string>
+  <string name="perm_usage_stats_label">使用状況へのアクセス</string>
+  <string name="perm_usage_stats_desc">アプリの使用状況統計の表示を許可します。使用状況へのアクセス設定で許可してください。</string>
+  <string name="perm_all_files_label">すべてのファイルへのアクセス</string>
+  <string name="perm_all_files_desc">共有ストレージ内のファイル一覧表示と読み取りを許可します。すべてのファイルへのアクセス設定で許可してください。</string>
+  <string name="perm_install_unknown_apps_label">不明なアプリのインストール</string>
+  <string name="perm_install_unknown_apps_desc">Play ストア以外の提供元からこのアプリがパッケージをインストールすることを許可します。</string>
   <string name="perm_float_window_label">オーバーレイ権限</string>
   <string name="perm_float_window_desc">自動化の実行中に「エージェント稼働中」のオーバーレイを表示できるようにします。</string>
   <string name="perm_write_settings_label">システム設定の変更</string>
@@ -4115,6 +4122,9 @@
   <string name="tool_ui_vault_meta">資格情報の詳細</string>
   <string name="tool_ui_vault_prepare">資格情報の新規作成</string>
   <string name="tool_ui_vault_update">資格情報を更新</string>
+  <string name="tool_ui_vault_permanent_delete">資格情報を完全削除</string>
+  <string name="vault_editor_locked_body">%1$s は生体認証でロックされています。編集を開くには認証が必要です。認証までは値は表示されません。</string>
+  <string name="vault_editor_locked_verify">認証して編集</string>
   <string name="tool_ui_vault_export">資格情報を環境変数へ書き出し</string>
   <string name="tool_ui_vault_http">資格情報付き HTTP リクエスト</string>
   <string name="tool_ui_vault_ssh">資格情報付き SSH 実行</string>
@@ -5257,4 +5267,6 @@
   <string name="setting_acp_subagent_assistants_desc">このツールを使えるアシスタントを選択します（「アシスタント権限」の同名スイッチと同じ）。</string>
   <string name="setting_acp_subagent_setup_hint">設定方法: まずリモートホストにエージェントプログラムをインストールし、そのホストで一度サインインしてください（SSH で対話実行）。次に上のコマンド（例: agy acp）を入力します。プログラムがリモートの PATH にない場合はフルパス（例: /root/.local/bin/agy acp）を入力してください。委任タスクは実行前に毎回承認が必要です。</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
+    <string name="backup_page_cancel_operation">キャンセル</string>
+    <string name="backup_page_operation_cancelled">バックアップ／復元をキャンセルしました</string>
 </resources>

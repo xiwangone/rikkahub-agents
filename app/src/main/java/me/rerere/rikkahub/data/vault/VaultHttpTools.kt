@@ -16,6 +16,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.SafeRequestLoggingInterceptor
 import me.rerere.rikkahub.utils.LogRedactor
+import me.rerere.common.http.addCleartextGate
 import me.rerere.common.http.jsonObjectOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -248,6 +249,10 @@ private const val MAX_RESPONSE_BODY = 8192
 
 private val vaultHttpBaseClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
+        // Defense in depth: the tool already rejects public plain http and
+        // requires acknowledgement for private hosts; the gate also covers
+        // every derived client (mTLS variants) and redirect hops.
+        .addCleartextGate()
         .addInterceptor(SafeRequestLoggingInterceptor())
         .build()
 }
@@ -340,7 +345,7 @@ private suspend fun runVaultHttpExec(
     val effectiveBody = posture.bodyOverride ?: body
     // Refresh-token grant: exchange before the request so a rotated refresh
     // token can be written back encrypted; access token stays in memory cache.
-    val refreshToken = resolveRefreshAccessToken(repository, granted, credName, url, secret)
+    val refreshToken = resolveRefreshAccessToken(repository, granted, credName, url)
         .getOrElse { e ->
             if (e is CancellationException) throw e
             return fail(e.message ?: "OAuth2 refresh failed")
@@ -768,23 +773,36 @@ private suspend fun resolveRefreshAccessToken(
     granted: CredentialResolution.Granted,
     credName: String,
     url: String,
-    secret: String,
 ): Result<String?> =
-    // 同一凭证的 refresh 单飞：并发换取会拿同一旧 refresh token 重放，
-    // 轮换型提供方可能因此吊销整个 token 家族。
+    // One refresh at a time per credential: concurrent exchanges would replay
+    // the same old refresh token, and rotating providers may revoke the family.
     VaultOAuth2Tokens.withRefreshLock(granted.entry.name) {
-        resolveRefreshAccessTokenLocked(repository, granted, credName, url, secret)
+        resolveRefreshAccessTokenLocked(repository, granted, credName, url)
     }
 
-private suspend fun resolveRefreshAccessTokenLocked(
+internal suspend fun resolveRefreshAccessTokenLocked(
     repository: CredentialVaultRepository,
     granted: CredentialResolution.Granted,
     credName: String,
     url: String,
-    secret: String,
+    fetchRefreshToken: (OAuth2ClientConfig, OAuth2RefreshSecret, Long) -> OAuth2RefreshResult =
+        { config, refreshSecret, now -> OAuth2TokenClient.fetchRefreshToken(config, refreshSecret, now) },
 ): Result<String?> {
     if (granted.entry.type != CredentialType.OAUTH2_REFRESH) return Result.success(null)
-    val config = OAuth2ClientConfig.fromMeta(CredentialMeta.decode(granted.entry.metaJson))
+    // Re-read under the refresh lock: a predecessor may have rotated and
+    // written back a newer token, and the entry may have been trashed or
+    // deleted while waiting. The granted snapshot is never trusted here.
+    val freshEntry = repository.getByName(granted.entry.name)
+        ?: return Result.failure(OAuth2TokenException("Credential $credName no longer exists"))
+    if (isVaultEntryTrashed(freshEntry.metaJson)) {
+        return Result.failure(
+            OAuth2TokenException("Credential $credName is in the recycle bin and cannot be used"),
+        )
+    }
+    if (freshEntry.type != CredentialType.OAUTH2_REFRESH) {
+        return Result.failure(OAuth2TokenException("Credential $credName changed type during refresh"))
+    }
+    val config = OAuth2ClientConfig.fromMeta(CredentialMeta.decode(freshEntry.metaJson))
         ?: return Result.failure(
             OAuth2TokenException(
                 "OAuth2 refresh credential $credName is missing client_id/token_url metadata; " +
@@ -794,15 +812,10 @@ private suspend fun resolveRefreshAccessTokenLocked(
     OAuth2TokenClient.validateApiTarget(config, url)?.let {
         return Result.failure(OAuth2TokenException(it))
     }
-    // 等锁期间先到者可能已轮换并回写新 refresh token：重读条目拿最新值，
-    // 不能再拿入参里的旧 secret 去换（那正是重放）。条目已被移入回收站则停。
-    val freshEntry = repository.getByName(granted.entry.name)
-    if (freshEntry != null && isVaultEntryTrashed(freshEntry.metaJson)) {
-        return Result.failure(
-            OAuth2TokenException("Credential $credName is in the recycle bin and cannot be used"),
+    val currentSecret = repository.decryptValue(freshEntry)?.takeIf { it.isNotBlank() }
+        ?: return Result.failure(
+            OAuth2TokenException("OAuth2 refresh credential $credName has an empty or unreadable stored value"),
         )
-    }
-    val currentSecret = freshEntry?.let { repository.decryptValue(it) }?.takeIf { it.isNotBlank() } ?: secret
     VaultOAuth2Tokens.cache.usable(credName, config, currentSecret)?.let { return Result.success(it) }
     val refreshSecret = OAuth2RefreshSecret.parse(currentSecret)
         ?: return Result.failure(
@@ -810,7 +823,7 @@ private suspend fun resolveRefreshAccessTokenLocked(
         )
     val result = try {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            OAuth2TokenClient.fetchRefreshToken(config, refreshSecret, System.currentTimeMillis())
+            fetchRefreshToken(config, refreshSecret, System.currentTimeMillis())
         }
     } catch (e: CancellationException) {
         throw e
@@ -818,20 +831,11 @@ private suspend fun resolveRefreshAccessTokenLocked(
         return Result.failure(e)
     }
     val rotated = result.rotatedRefreshToken
-    // 轮换后的新 refresh token 才是本槽位 secret：缓存键按它的摘要分槽，避免旧槽复用。
+    // The rotated refresh token is the new slot secret: cache under its digest.
     val effectiveSecret = if (rotated != null && rotated != refreshSecret.refreshToken) {
         val rotatedEncoded = OAuth2RefreshSecret.encode(refreshSecret.copy(refreshToken = rotated))
-        try {
-            val writeBackEntry = freshEntry ?: granted.entry
-            repository.save(
-                name = writeBackEntry.name,
-                value = rotatedEncoded,
-                description = writeBackEntry.description,
-                group = writeBackEntry.grp,
-                publicKey = writeBackEntry.publicKey,
-                type = writeBackEntry.type,
-                metaJson = writeBackEntry.metaJson,
-            )
+        val persisted = try {
+            repository.updateRefreshTokenIfUnchanged(freshEntry, currentSecret, rotatedEncoded)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -841,8 +845,23 @@ private suspend fun resolveRefreshAccessTokenLocked(
                 ),
             )
         }
+        if (!persisted) {
+            return Result.failure(
+                OAuth2TokenException(
+                    "Refresh token rotated but credential $credName was deleted or changed during refresh; " +
+                        "the rotated token was not written back and must not be used",
+                ),
+            )
+        }
         rotatedEncoded
     } else {
+        // No rotation: still refuse if the row changed during the request,
+        // so a deleted/trashed credential cannot mint a usable access token.
+        if (repository.getByName(freshEntry.name) != freshEntry) {
+            return Result.failure(
+                OAuth2TokenException("Credential $credName was deleted or changed during refresh"),
+            )
+        }
         currentSecret
     }
     VaultOAuth2Tokens.cache.put(credName, config, result.cached, effectiveSecret)

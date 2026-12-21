@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.sync
 
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
+import me.rerere.rikkahub.data.vault.CredentialMeta
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.decryptStoredValue
 
@@ -23,7 +24,9 @@ internal fun toMigrationCredential(
         type = entity.type,
         group = entity.grp,
         description = entity.description,
-        metaJson = entity.metaJson.takeIf { it.isNotBlank() },
+        // Sanitize plaintext metadata (whitelist) and drop the device-bound
+        // fingerprint; whitelisted state such as trashed_at is preserved.
+        metaJson = CredentialMeta.sanitize(entity.metaJson, stripValueFp = true).takeIf { it.isNotBlank() },
         publicKey = entity.publicKey.takeIf { it.isNotBlank() },
     )
 

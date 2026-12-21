@@ -1835,6 +1835,7 @@
   <string name="setting_page_permissions_group_special">Особый доступ</string>
   <string name="setting_page_permissions_status_auto_granted">АВТО</string>
   <string name="setting_page_permissions_status_denied">НАЖМИТЕ ДЛЯ ПРЕДОСТАВЛЕНИЯ</string>
+  <string name="setting_page_permissions_status_unknown">НЕИЗВЕСТНО</string>
   <string name="setting_page_permissions_status_granted">ПРЕДОСТАВЛЕНО</string>
   <string name="setting_page_scheduled_jobs">Запланированные задачи</string>
   <string name="setting_page_scheduled_jobs_delete">Удалить</string>
@@ -3183,6 +3184,12 @@
   <string name="notification_no_title">(без заголовка)</string>
   <string name="notification_label_title">%1$s: %2$s</string>
   <string name="workspace_cmd_exec_failed">Не удалось выполнить команду</string>
+  <string name="perm_usage_stats_label">Доступ к статистике использования</string>
+  <string name="perm_usage_stats_desc">Разрешает просмотр статистики использования приложений. Предоставьте доступ в настройках статистики использования.</string>
+  <string name="perm_all_files_label">Доступ ко всем файлам</string>
+  <string name="perm_all_files_desc">Разрешает просматривать список и читать файлы в общем хранилище. Предоставьте доступ в настройках доступа ко всем файлам.</string>
+  <string name="perm_install_unknown_apps_label">Установка неизвестных приложений</string>
+  <string name="perm_install_unknown_apps_desc">Разрешает этому приложению устанавливать пакеты из источников, отличных от Play Маркета.</string>
   <string name="perm_float_window_label">Разрешение наложения</string>
   <string name="perm_float_window_desc">Разрешить показ оверлея «агент работает» во время автоматизации.</string>
   <string name="perm_write_settings_label">Изменение системных настроек</string>
@@ -4119,6 +4126,9 @@
   <string name="tool_ui_vault_meta">Сведения об учётных данных</string>
   <string name="tool_ui_vault_prepare">Новые учётные данные (заготовка)</string>
   <string name="tool_ui_vault_update">Обновить учётные данные</string>
+  <string name="tool_ui_vault_permanent_delete">Удалить учётные данные навсегда</string>
+  <string name="vault_editor_locked_body">%1$s защищены биометрией. Подтвердите личность, чтобы открыть редактор; до этого значения скрыты.</string>
+  <string name="vault_editor_locked_verify">Подтвердить и редактировать</string>
   <string name="tool_ui_vault_export">Экспорт учётных данных в переменные среды</string>
   <string name="tool_ui_vault_http">HTTP-запрос с учётными данными</string>
   <string name="tool_ui_vault_ssh">SSH-команда с учётными данными</string>
@@ -5261,4 +5271,6 @@
   <string name="setting_acp_subagent_assistants_desc">Выберите ассистентов, которым разрешён этот инструмент (то же, что одноимённый переключатель в разделе «Права ассистентов»).</string>
   <string name="setting_acp_subagent_setup_hint">Настройка: сначала установите программу агента на удалённом хосте и один раз войдите там (запустите её интерактивно по SSH), затем укажите команду выше, например agy acp. Если программы нет в удалённом PATH, укажите полный путь, например /root/.local/bin/agy acp. Каждая делегированная задача по-прежнему требует вашего подтверждения перед запуском.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
+    <string name="backup_page_cancel_operation">Отмена</string>
+    <string name="backup_page_operation_cancelled">Резервное копирование/восстановление отменено</string>
 </resources>

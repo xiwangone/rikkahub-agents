@@ -59,6 +59,7 @@ import me.rerere.rikkahub.data.vault.VaultBiometric
 import me.rerere.rikkahub.data.vault.VaultExporter
 import me.rerere.rikkahub.data.vault.countVaultReferences
 import me.rerere.rikkahub.data.vault.toQuad
+import me.rerere.rikkahub.data.vault.vaultEntryHasBiometricLock
 import me.rerere.rikkahub.data.vault.VaultFormats
 import me.rerere.rikkahub.data.vault.VaultImportOutcome
 import me.rerere.rikkahub.data.vault.VaultPreferences
@@ -78,6 +79,9 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import androidx.compose.material3.TopAppBar
 import me.rerere.rikkahub.data.vault.decryptStoredValue
+import me.rerere.rikkahub.data.vault.logAccess
+import me.rerere.rikkahub.data.vault.recentAudit
+import me.rerere.rikkahub.data.vault.clearAudit
 import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /**
@@ -145,8 +149,8 @@ fun VaultPage() {
     val auditExportLauncher =
         rememberSafeLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
             if (uri != null) {
-                val successStr = context.getString(R.string.vault_audit_export_success)
-                val failedStr = context.getString(R.string.vault_audit_export_failed)
+                val successStr = resources.getString(R.string.vault_audit_export_success)
+                val failedStr = resources.getString(R.string.vault_audit_export_failed)
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -222,18 +226,20 @@ fun VaultPage() {
                 val titleStr = context.getString(R.string.vault_biometric_export_title)
                 val cancelledStr = context.getString(R.string.vault_export_cancelled)
                 val successStr = context.getString(R.string.vault_backup_success)
-                val partialStr = context.getString(R.string.vault_backup_partial)
+                val partialStr = resources.getString(R.string.vault_backup_partial)
                 val failedStr = context.getString(R.string.vault_export_failed)
                 scope.launch {
                     runCatching {
-                        if (biometricEnabled) {
+                        val entries = repository.getAll()
+                        // Whole-vault backup carries locked entries too: verify
+                        // when the global switch is on or any entry/field is locked.
+                        if (biometricEnabled || entries.any { vaultEntryHasBiometricLock(it.metaJson) }) {
                             val ok = VaultBiometric.authenticate(context, biometricBuffer, titleStr)
                             if (!ok) {
                                 backupResult = cancelledStr
                                 return@launch
                             }
                         }
-                        val entries = repository.getAll()
                         val plaintexts =
                             entries.mapNotNull { e ->
                                 repository.decryptStoredValue(e)?.let { e.toQuad(it) }
@@ -266,7 +272,7 @@ fun VaultPage() {
         rememberSafeLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null && backupPassword.isNotBlank()) {
                 val restoreSuccessStr = context.getString(R.string.vault_backup_restore_success)
-                val restorePartialStr = context.getString(R.string.vault_backup_restore_partial)
+                val restorePartialStr = resources.getString(R.string.vault_backup_restore_partial)
                 val restoreFailedStr = context.getString(R.string.vault_backup_restore_failed)
                 scope.launch {
                     runCatching {
@@ -318,7 +324,7 @@ fun VaultPage() {
                 val titleStr = context.getString(R.string.vault_biometric_export_title)
                 val cancelledStr = context.getString(R.string.vault_export_cancelled)
                 val successStr = context.getString(R.string.vault_export_success)
-                val partialStr = context.getString(R.string.vault_export_partial)
+                val partialStr = resources.getString(R.string.vault_export_partial)
                 val failedStr = context.getString(R.string.vault_export_failed)
                 scope.launch {
                     runCatching {
@@ -326,14 +332,16 @@ fun VaultPage() {
                             exportResult = passwordRequiredStr
                             return@launch
                         }
-                        if (biometricEnabled && exportFormat == VaultFormats.FORMAT_VAULT) {
+                        val entries = repository.getAll()
+                        // Every format carries the same plaintext, so the gate
+                        // is format-independent: global switch or any lock.
+                        if (biometricEnabled || entries.any { vaultEntryHasBiometricLock(it.metaJson) }) {
                             val ok = VaultBiometric.authenticate(context, biometricBuffer, titleStr)
                             if (!ok) {
                                 exportResult = cancelledStr
                                 return@launch
                             }
                         }
-                        val entries = repository.getAll()
                         val plaintexts =
                             entries.mapNotNull { e ->
                                 repository.decryptStoredValue(e)?.let { e.toQuad(it) }

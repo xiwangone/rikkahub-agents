@@ -31,6 +31,7 @@ import me.rerere.hugeicons.stroke.CheckList
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.CoinsDollar
 import me.rerere.hugeicons.stroke.Connect
+import me.rerere.hugeicons.stroke.Delete03
 import me.rerere.hugeicons.stroke.Edit02
 import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Key01
@@ -61,6 +62,7 @@ internal class TitledToolUI(
 
     override fun iconColorKey(context: ToolUIContext): ToolIconColor =
         when (context.tool.toolName) {
+            "vault_credential_permanent_delete" -> ToolIconColor.RED
             "vault_http_exec",
             "vault_ssh_exec",
             "get_tool_schema",
@@ -107,6 +109,13 @@ internal val VaultCredentialPrepareToolUI =
 
 internal val VaultCredentialUpdateToolUI =
     TitledToolUI("vault_credential_update", R.string.tool_ui_vault_update, HugeIcons.Edit02)
+
+internal val VaultCredentialPermanentDeleteToolUI =
+    TitledToolUI(
+        "vault_credential_permanent_delete",
+        R.string.tool_ui_vault_permanent_delete,
+        HugeIcons.Delete03,
+    )
 
 internal val VaultExportEnvToolUI =
     TitledToolUI("vault_export_env", R.string.tool_ui_vault_export, HugeIcons.Bash)

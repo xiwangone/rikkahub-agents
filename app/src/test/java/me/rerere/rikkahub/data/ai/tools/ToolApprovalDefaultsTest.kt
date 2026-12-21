@@ -42,10 +42,14 @@ class ToolApprovalDefaultsTest {
     }
 
     @Test
-    fun `plaintext vault exports all require per-call approval`() {
-        // vault_export_file writes recoverable plaintext like env/loadcreds:
-        // no persistent grant, no per-chat grant, no unattended auto-approval.
-        listOf("vault_export_env", "vault_export_loadcreds", "vault_export_file").forEach { name ->
+    fun `plaintext vault exports and permanent deletion require per-call approval`() {
+        // vault_export_file writes recoverable plaintext like env/loadcreds,
+        // and permanent deletion is irreversible: no persistent grant, no
+        // per-chat grant, no unattended auto-approval for any of them.
+        listOf(
+            "vault_export_env", "vault_export_loadcreds", "vault_export_file",
+            "vault_credential_permanent_delete",
+        ).forEach { name ->
             assertTrue(name, ToolApprovalDefaults.requiresApproval(name))
             org.junit.Assert.assertFalse(name, ToolApprovalDefaults.allowsAlwaysAllow(name))
             org.junit.Assert.assertFalse(name, ToolApprovalDefaults.allowsChatScope(name))

@@ -2067,6 +2067,7 @@
   <string name="setting_page_permissions_status_granted">GRANTED</string>
   <string name="setting_page_permissions_status_auto_granted">AUTO</string>
   <string name="setting_page_permissions_status_denied">TAP TO GRANT</string>
+  <string name="setting_page_permissions_status_unknown">UNKNOWN</string>
   <string name="setting_provider_delete_title">Remove provider?</string>
   <string name="setting_provider_delete_body">This will permanently remove %1$s and all its configured models. You can re-add it later.</string>
   <string name="setting_provider_delete_confirm">Remove</string>
@@ -3963,6 +3964,12 @@
   <string name="notification_no_title">(no title)</string>
   <string name="notification_label_title">%1$s: %2$s</string>
   <string name="workspace_cmd_exec_failed">Command execution failed</string>
+  <string name="perm_usage_stats_label">Usage access</string>
+  <string name="perm_usage_stats_desc">Allows viewing app usage statistics. Grant this in Usage access settings.</string>
+  <string name="perm_all_files_label">All files access</string>
+  <string name="perm_all_files_desc">Allows listing and reading shared storage files. Grant this in All files access settings.</string>
+  <string name="perm_install_unknown_apps_label">Install unknown apps</string>
+  <string name="perm_install_unknown_apps_desc">Allows this app to install packages from sources other than the Play Store.</string>
   <string name="perm_float_window_label">Floating window</string>
   <string name="perm_float_window_desc">Allows Yao to show the agent-in-progress floating hint during automation.</string>
   <string name="perm_write_settings_label">Modify system settings</string>
@@ -4255,6 +4262,9 @@
   <string name="tool_ui_vault_meta">Credential details</string>
   <string name="tool_ui_vault_prepare">New credential placeholder</string>
   <string name="tool_ui_vault_update">Update credential</string>
+  <string name="tool_ui_vault_permanent_delete">Permanently delete credential</string>
+  <string name="vault_editor_locked_body">%1$s is biometric-locked. Verify to open the editor; its values stay hidden until then.</string>
+  <string name="vault_editor_locked_verify">Verify and edit</string>
   <string name="tool_ui_vault_export">Export credentials to env</string>
   <string name="tool_ui_vault_http">HTTP request with credential</string>
   <string name="tool_ui_vault_ssh">SSH exec with credential</string>
@@ -5254,4 +5264,6 @@
   <string name="setting_acp_subagent_assistants_desc">Pick the assistants allowed to use this tool (same as the ACP sub-agent switch under Assistant permissions).</string>
   <string name="setting_acp_subagent_setup_hint">Setup: install the agent program on the remote host first and sign in there once (run it interactively over SSH), then fill in the command above, for example agy acp. If the program is not on the remote PATH, use its full path, for example /root/.local/bin/agy acp. Each delegated task still needs your approval before it runs.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
+    <string name="backup_page_cancel_operation">Cancel</string>
+    <string name="backup_page_operation_cancelled">Backup/restore cancelled</string>
 </resources>

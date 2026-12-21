@@ -1837,6 +1837,7 @@
   <string name="setting_page_permissions_group_special">특수 액세스</string>
   <string name="setting_page_permissions_status_auto_granted">자동</string>
   <string name="setting_page_permissions_status_denied">탭하여 부여</string>
+  <string name="setting_page_permissions_status_unknown">알 수 없음</string>
   <string name="setting_page_permissions_status_granted">부여됨</string>
   <string name="setting_page_scheduled_jobs">예약 작업</string>
   <string name="setting_page_scheduled_jobs_delete">삭제</string>
@@ -3186,6 +3187,12 @@
   <string name="notification_no_title">(제목 없음)</string>
   <string name="notification_label_title">%1$s: %2$s</string>
   <string name="workspace_cmd_exec_failed">명령 실행 실패</string>
+  <string name="perm_usage_stats_label">사용 정보 액세스</string>
+  <string name="perm_usage_stats_desc">앱 사용 통계 조회를 허용합니다. 사용 정보 액세스 설정에서 허용하세요.</string>
+  <string name="perm_all_files_label">모든 파일 액세스</string>
+  <string name="perm_all_files_desc">공유 저장소의 파일 목록 조회와 읽기를 허용합니다. 모든 파일 액세스 설정에서 허용하세요.</string>
+  <string name="perm_install_unknown_apps_label">알 수 없는 앱 설치</string>
+  <string name="perm_install_unknown_apps_desc">Play 스토어 외부 출처에서 이 앱이 패키지를 설치하도록 허용합니다.</string>
   <string name="perm_float_window_label">오버레이 권한</string>
   <string name="perm_float_window_desc">자동화가 진행되는 동안 \'에이전트 작업 중\' 오버레이를 표시하도록 허용합니다.</string>
   <string name="perm_write_settings_label">시스템 설정 수정</string>
@@ -4115,6 +4122,9 @@
   <string name="tool_ui_vault_meta">자격 증명 상세</string>
   <string name="tool_ui_vault_prepare">자격 증명 자리 표시자 추가</string>
   <string name="tool_ui_vault_update">자격 증명 업데이트</string>
+  <string name="tool_ui_vault_permanent_delete">자격 증명 영구 삭제</string>
+  <string name="vault_editor_locked_body">%1$s은(는) 생체 인증으로 잠겨 있습니다. 편집기를 열려면 인증하세요. 인증 전에는 값이 표시되지 않습니다.</string>
+  <string name="vault_editor_locked_verify">인증하고 편집</string>
   <string name="tool_ui_vault_export">자격 증명을 환경 변수로 내보내기</string>
   <string name="tool_ui_vault_http">자격 증명으로 HTTP 요청</string>
   <string name="tool_ui_vault_ssh">자격 증명으로 SSH 실행</string>
@@ -5257,4 +5267,6 @@
   <string name="setting_acp_subagent_assistants_desc">이 도구를 사용할 어시스턴트를 선택합니다(어시스턴트 권한의 같은 이름 스위치와 동일).</string>
   <string name="setting_acp_subagent_setup_hint">설정 방법: 먼저 원격 호스트에 에이전트 프로그램을 설치하고 그 호스트에서 한 번 로그인하세요(SSH로 대화형 실행). 그런 다음 위 명령(예: agy acp)을 입력하세요. 프로그램이 원격 PATH에 없으면 전체 경로(예: /root/.local/bin/agy acp)를 입력하세요. 위임 작업은 실행 전에 매번 승인이 필요합니다.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
+    <string name="backup_page_cancel_operation">취소</string>
+    <string name="backup_page_operation_cancelled">백업/복원이 취소되었습니다</string>
 </resources>

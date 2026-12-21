@@ -1552,6 +1552,7 @@
   <string name="setting_page_permissions_status_granted">ممنوح</string>
   <string name="setting_page_permissions_status_auto_granted">تلقائي</string>
   <string name="setting_page_permissions_status_denied">انقر للمنح</string>
+  <string name="setting_page_permissions_status_unknown">غير معروف</string>
   <string name="setting_provider_delete_title">إزالة المزوّد؟</string>
   <string name="setting_provider_delete_body">سيؤدي هذا إلى إزالة %1$s وجميع نماذجه المُكوَّنة نهائيًا. يمكنك إعادة إضافته لاحقًا.</string>
   <string name="setting_provider_delete_confirm">إزالة</string>
@@ -2648,6 +2649,12 @@
   <string name="notification_no_title">(بلا عنوان)</string>
   <string name="notification_label_title">%1$s: %2$s</string>
   <string name="workspace_cmd_exec_failed">فشل تنفيذ الأمر</string>
+  <string name="perm_usage_stats_label">الوصول إلى إحصاءات الاستخدام</string>
+  <string name="perm_usage_stats_desc">يسمح بعرض إحصاءات استخدام التطبيقات. امنح الإذن من إعدادات إحصاءات الاستخدام.</string>
+  <string name="perm_all_files_label">الوصول إلى جميع الملفات</string>
+  <string name="perm_all_files_desc">يسمح بسرد الملفات في مساحة التخزين المشتركة وقراءتها. امنح الإذن من إعدادات الوصول إلى جميع الملفات.</string>
+  <string name="perm_install_unknown_apps_label">تثبيت تطبيقات غير معروفة</string>
+  <string name="perm_install_unknown_apps_desc">يسمح لهذا التطبيق بتثبيت الحزم من مصادر غير متجر Play.</string>
   <string name="perm_float_window_label">إذن النافذة العائمة</string>
   <string name="perm_float_window_desc">السماح بإظهار نافذة «الوكيل يعمل» أثناء الأتمتة.</string>
   <string name="perm_write_settings_label">تعديل إعدادات النظام</string>
@@ -4122,6 +4129,9 @@
   <string name="tool_ui_vault_meta">تفاصيل بيانات الاعتماد</string>
   <string name="tool_ui_vault_prepare">بيانات اعتماد جديدة (مؤقتة)</string>
   <string name="tool_ui_vault_update">تحديث بيانات الاعتماد</string>
+  <string name="tool_ui_vault_permanent_delete">حذف بيانات الاعتماد نهائيًا</string>
+  <string name="vault_editor_locked_body">%1$s مقفلة بالبصمة. تحقق لفتح المحرر؛ تبقى القيم مخفية حتى ذلك الحين.</string>
+  <string name="vault_editor_locked_verify">التحقق والتحرير</string>
   <string name="tool_ui_vault_export">تصدير بيانات الاعتماد إلى متغيرات البيئة</string>
   <string name="tool_ui_vault_http">طلب HTTP ببيانات اعتماد</string>
   <string name="tool_ui_vault_ssh">تنفيذ SSH ببيانات اعتماد</string>
@@ -5264,4 +5274,6 @@
   <string name="setting_acp_subagent_assistants_desc">اختر المساعدين المسموح لهم باستخدام هذه الأداة (مثل مفتاح ACP الفرعي في صفحة صلاحيات المساعدين).</string>
   <string name="setting_acp_subagent_setup_hint">الإعداد: ثبّت برنامج الوكيل على المضيف البعيد أولا وسجّل الدخول هناك مرة واحدة (شغّله تفاعليا عبر SSH)، ثم املأ الأمر أعلاه، مثلا agy acp. إذا لم يكن البرنامج في PATH البعيد فاستخدم مساره الكامل، مثلا /root/.local/bin/agy acp. كل مهمة مفوضة ما تزال تحتاج إلى موافقتك قبل التشغيل.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
+    <string name="backup_page_cancel_operation">إلغاء</string>
+    <string name="backup_page_operation_cancelled">تم إلغاء النسخ الاحتياطي/الاستعادة</string>
 </resources>

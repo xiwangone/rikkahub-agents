@@ -1864,6 +1864,7 @@
   <string name="setting_page_permissions_group_special">特殊存取權限</string>
   <string name="setting_page_permissions_status_auto_granted">自動</string>
   <string name="setting_page_permissions_status_denied">點選授予</string>
+  <string name="setting_page_permissions_status_unknown">未知</string>
   <string name="setting_page_permissions_status_granted">已授予</string>
   <string name="setting_page_scheduled_jobs">排程任務</string>
   <string name="setting_page_scheduled_jobs_delete">刪除</string>
@@ -3828,6 +3829,12 @@
   <string name="notification_no_title">（無標題）</string>
   <string name="notification_label_title">%1$s: %2$s</string>
   <string name="workspace_cmd_exec_failed">命令執行失敗</string>
+  <string name="perm_usage_stats_label">使用情況存取權</string>
+  <string name="perm_usage_stats_desc">允許檢視應用程式使用情況統計資料。請在「使用情況存取權」設定中授予。</string>
+  <string name="perm_all_files_label">所有檔案存取權</string>
+  <string name="perm_all_files_desc">允許列出並讀取共用儲存空間中的檔案。請在「所有檔案存取權」設定中授予。</string>
+  <string name="perm_install_unknown_apps_label">安裝未知應用程式</string>
+  <string name="perm_install_unknown_apps_desc">允許此應用程式安裝來自 Play 商店以外來源的套件。</string>
   <string name="perm_float_window_label">懸浮窗權限</string>
   <string name="perm_float_window_desc">允許 Yao 在自動化進行時顯示「智能體工作中」懸浮提示。</string>
   <string name="perm_write_settings_label">修改系統設置</string>
@@ -4120,6 +4127,9 @@
   <string name="tool_ui_vault_meta">憑證詳情</string>
   <string name="tool_ui_vault_prepare">新增憑證佔位</string>
   <string name="tool_ui_vault_update">更新憑證</string>
+  <string name="tool_ui_vault_permanent_delete">永久刪除憑證</string>
+  <string name="vault_editor_locked_body">%1$s 已啟用指紋鎖。驗證後才能開啟編輯器；驗證前不顯示任何值。</string>
+  <string name="vault_editor_locked_verify">驗證並編輯</string>
   <string name="tool_ui_vault_export">匯出憑證到環境變數</string>
   <string name="tool_ui_vault_http">帶憑證請求 HTTP</string>
   <string name="tool_ui_vault_ssh">帶憑證 SSH 執行</string>
@@ -5256,4 +5266,6 @@
   <string name="setting_acp_subagent_assistants_desc">選擇允許使用該工具的助手（等同於「助手權限」頁裡面的同名開關）。</string>
   <string name="setting_acp_subagent_setup_hint">設定方法：先在遠端主機裝好代理程式並在那台機器上登入一次（SSH 互動執行一次），再填寫上面的命令，例如 agy acp。程式不在遠端 PATH 裡時填全路徑，例如 /root/.local/bin/agy acp。每次委派任務執行前仍需你審批。</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
+    <string name="backup_page_cancel_operation">取消</string>
+    <string name="backup_page_operation_cancelled">已取消備份/還原</string>
 </resources>

@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.datastore.resolveAssistantFor
 import me.rerere.rikkahub.data.db.entity.VaultAuditLogEntity
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.data.vault.queryAudit
 import org.koin.java.KoinJavaComponent.getKoin
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool

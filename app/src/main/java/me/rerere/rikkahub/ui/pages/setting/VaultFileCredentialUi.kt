@@ -32,6 +32,7 @@ import me.rerere.rikkahub.data.vault.CredentialType
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultFileCredential
 import me.rerere.rikkahub.data.vault.VaultMultiValue
+import me.rerere.rikkahub.data.vault.logAccess
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.components.vault.formatVaultFileSize
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult

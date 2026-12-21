@@ -51,4 +51,15 @@ class MigrationSourcesTest {
         assertEquals("ssh-ed25519 AAAA", entry.publicKey)
         assertEquals("private-key-material", entry.value)
     }
+
+    @Test
+    fun `trash state survives migration mapping and device fingerprint is dropped`() {
+        val entity = VaultCredentialEntity(
+            name = "TRASHED_CRED",
+            metaJson = "{\"trashed_at\":\"1700000000000\",\"value_fp\":\"0123456789abcdef\"}",
+            valueEncrypted = "cipher",
+        )
+        val entry = toMigrationCredential(entity, plaintextValue = "fake-value")
+        assertEquals("{\"trashed_at\":\"1700000000000\"}", entry.metaJson)
+    }
 }

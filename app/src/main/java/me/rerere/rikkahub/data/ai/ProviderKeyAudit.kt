@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.vault.AuditContext
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
+import me.rerere.rikkahub.data.vault.logAccess
 import org.koin.java.KoinJavaComponent.getKoin
 
 /**

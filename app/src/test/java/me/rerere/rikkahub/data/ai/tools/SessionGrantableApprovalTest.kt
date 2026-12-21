@@ -37,8 +37,11 @@ class SessionGrantableApprovalTest {
     }
 
     @Test
-    fun `plaintext Vault exports require a fresh explicit decision for every call`() {
-        for (tool in listOf("vault_export_env", "vault_export_loadcreds", "vault_export_file")) {
+    fun `plaintext Vault exports and permanent deletion require a fresh decision for every call`() {
+        for (tool in listOf(
+            "vault_export_env", "vault_export_loadcreds", "vault_export_file",
+            "vault_credential_permanent_delete",
+        )) {
             assertTrue(ToolApprovalDefaults.requiresApproval(tool))
             assertFalse(ToolApprovalDefaults.allowsChatScope(tool))
             assertFalse(ToolApprovalDefaults.allowsAlwaysAllow(tool))

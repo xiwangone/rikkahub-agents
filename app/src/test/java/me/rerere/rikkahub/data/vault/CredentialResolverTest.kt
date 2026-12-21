@@ -345,4 +345,42 @@ class CredentialResolverTest {
             assertEquals("NO_SUCH_CRED", (r as CredentialResolution.Missing).name)
         }
     }
+
+    @Test
+    fun `secret field reference honors endpoint binding`() {
+        perform {
+            val stored = VaultMultiValue.encode(
+                "fake-main",
+                listOf(VaultMultiValue.Field(name = "pass", value = "field-secret")),
+            )
+            val entry = VaultCredentialEntity(
+                name = "BOUND_CRED",
+                metaJson = CredentialMeta.encode(
+                    mapOf("endpoint" to "ssh://prod-host:22", "field_names" to "pass"),
+                ),
+                valueEncrypted = ProviderCredentialCipher.encrypt(stored),
+            )
+            val resolver = CredentialResolver(
+                emptyRepository(entries = mapOf(entry.name to entry)),
+                isAuthorized = { true },
+            )
+            val denied = resolver.resolveRef(
+                "BOUND_CRED.pass",
+                CredentialPurpose.SSH_AUTH,
+                caller = "test",
+                audit = false,
+                destination = CredentialDestination.Ssh("evil-host", 22, "root"),
+            )
+            assertTrue(denied is CredentialResolution.Rejected)
+            val granted = resolver.resolveRef(
+                "BOUND_CRED.pass",
+                CredentialPurpose.SSH_AUTH,
+                caller = "test",
+                audit = false,
+                destination = CredentialDestination.Ssh("prod-host", 22, "root"),
+            )
+            assertTrue(granted is CredentialResolution.Granted)
+            assertEquals("field-secret", (granted as CredentialResolution.Granted).value)
+        }
+    }
 }

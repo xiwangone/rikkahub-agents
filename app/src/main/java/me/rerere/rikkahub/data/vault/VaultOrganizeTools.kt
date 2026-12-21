@@ -15,7 +15,7 @@ internal enum class VaultApprovalTier { USE, MUTATE, EXTERNAL }
 
 internal fun vaultApprovalTier(action: String, external: Boolean): VaultApprovalTier = when {
     external -> VaultApprovalTier.EXTERNAL
-    action in setOf("update", "delete", "trash", "restore", "permanent_delete", "export", "organize_apply", "bulk_update", "merge", "normalize", "import", "posture_apply_preset", "posture_define_custom", "posture_import") ->
+    action in setOf("update", "delete", "trash", "restore", "export", "organize_apply", "bulk_update", "merge", "normalize", "import", "posture_apply_preset", "posture_define_custom", "posture_import") ->
         VaultApprovalTier.MUTATE
     else -> VaultApprovalTier.USE
 }
@@ -189,7 +189,7 @@ fun vaultCredentialOrganizeTool(
     },
 )
 
-/** 回收站：删除先入回收站（meta trashed_at），可恢复；永久删除单独动作。 */
+/** Recycle bin: trash/restore only. Permanent deletion is a separate per-call tool. */
 fun vaultCredentialTrashTool(
     context: android.content.Context,
     repository: CredentialVaultRepository,
@@ -197,12 +197,13 @@ fun vaultCredentialTrashTool(
     name = "vault_credential_trash",
     description =
         "Recycle bin for credentials. action=list shows trashed entries; action=trash moves an entry to trash " +
-            "(value kept encrypted, hidden from normal use); action=restore brings it back; " +
-            "action=permanent_delete irreversibly deletes a trashed entry. Values are never shown.",
+            "(value kept encrypted, hidden from normal use); action=restore brings it back. " +
+            "Values are never shown. Permanent deletion requires the separate " +
+            "vault_credential_permanent_delete tool, which needs a fresh approval for every call.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("action", buildJsonObject { put("type", "string"); put("description", "list / trash / restore / permanent_delete") })
+                put("action", buildJsonObject { put("type", "string"); put("description", "list / trash / restore") })
                 put("name", buildJsonObject { put("type", "string"); put("description", "Credential name (not needed for list)") })
             },
             required = listOf("action"),
@@ -234,7 +235,6 @@ fun vaultCredentialTrashTool(
                 if (entry == null) {
                     text(vaultErrorEnvelope("not_found", "lookup", "credential does not exist: $name"))
                 } else {
-                    val meta = CredentialMeta.decode(entry.metaJson).toMutableMap()
                     when (action) {
                         "trash" -> {
                             if (!repository.setTrashed(entry.name, trashed = true)) {
@@ -252,16 +252,84 @@ fun vaultCredentialTrashTool(
                                 text("Restored from trash: $name")
                             }
                         }
-                        "permanent_delete" -> {
-                            if (!meta.containsKey("trashed_at")) {
-                                text(vaultErrorEnvelope("not_in_trash", "state", "permanent_delete only works on trashed entries; trash it first"))
-                            } else {
-                                repository.delete(entry)
-                                repository.logAccess(name, "ai-tool", "permanent_delete")
-                                text("Permanently deleted: $name")
-                            }
-                        }
-                        else -> text(vaultErrorEnvelope("bad_action", "parameters", "action must be list/trash/restore/permanent_delete"))
+                        "permanent_delete" -> text(
+                            vaultErrorEnvelope(
+                                "use_permanent_delete_tool",
+                                "parameters",
+                                "permanent deletion moved to the separate vault_credential_permanent_delete tool",
+                            ),
+                        )
+                        else -> text(vaultErrorEnvelope("bad_action", "parameters", "action must be list/trash/restore"))
+                    }
+                }
+            }
+        }
+    },
+)
+
+/**
+ * Permanently delete one trashed credential. Separate tool on purpose: the
+ * approval sets key on tool names, so only a dedicated name can carry the
+ * per-call contract (no Always Allow, no YOLO/headless auto-approval, no
+ * chat-scoped grant). Only recycle-bin entries can be deleted this way, and
+ * only the exact row inspected: a concurrent restore or edit aborts it.
+ */
+fun vaultCredentialPermanentDeleteTool(
+    context: android.content.Context,
+    repository: CredentialVaultRepository,
+): Tool = Tool(
+    name = "vault_credential_permanent_delete",
+    description =
+        "Permanently and irreversibly delete ONE credential that is already in the Vault recycle bin. " +
+            "This cannot be undone: the encrypted value is gone and no restore is possible. " +
+            "Every call requires a fresh user approval. Entries not in the recycle bin are refused; " +
+            "trash the entry first with vault_credential_trash if permanent deletion is really intended. " +
+            "Values are never shown.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put(
+                    "name",
+                    buildJsonObject {
+                        put("type", "string")
+                        put("description", "Credential name already in the recycle bin")
+                    },
+                )
+            },
+            required = listOf("name"),
+        )
+    },
+    needsApproval = { true },
+    execute = { params ->
+        val name = params.jsonObjectOrNull?.optString("name")?.trim()?.ifBlank { null }
+        when {
+            name == null -> text(vaultErrorEnvelope("missing_name", "parameters", "name is required"))
+            !VaultSessionManager(context).hasActiveAuthorization(name) ->
+                text(vaultErrorEnvelope("vault_locked", "authorization", "complete Vault authorization first, then retry"))
+            else -> {
+                val entry = repository.getByName(name)
+                when {
+                    entry == null ->
+                        text(vaultErrorEnvelope("not_found", "lookup", "credential does not exist: $name"))
+                    !isVaultEntryTrashed(entry.metaJson) ->
+                        text(
+                            vaultErrorEnvelope(
+                                "not_in_trash",
+                                "state",
+                                "permanent deletion only works on trashed entries; trash it first",
+                            ),
+                        )
+                    !repository.deleteTrashedIfUnchanged(entry) ->
+                        text(
+                            vaultErrorEnvelope(
+                                "state_changed",
+                                "state",
+                                "credential changed before deletion; verify it is still in the recycle bin and retry",
+                            ),
+                        )
+                    else -> {
+                        repository.logAccess(name, "ai-tool", "permanent_delete")
+                        text("Permanently deleted: $name (irreversible)")
                     }
                 }
             }

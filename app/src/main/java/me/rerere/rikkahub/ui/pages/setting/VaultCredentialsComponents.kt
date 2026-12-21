@@ -81,6 +81,7 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.data.vault.SshKeyGenerator
 import me.rerere.rikkahub.data.vault.CredentialMeta
 import me.rerere.rikkahub.data.vault.isVaultEntryBiometricLocked
+import me.rerere.rikkahub.data.vault.vaultEditorNeedsBiometric
 import me.rerere.rikkahub.data.vault.CredentialNameNormalizer
 import me.rerere.rikkahub.data.vault.CredentialType
 import me.rerere.rikkahub.data.vault.SecretGenerator
@@ -109,6 +110,8 @@ import me.rerere.rikkahub.ui.components.ui.Select
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.heightIn
 import me.rerere.rikkahub.data.vault.decryptStoredValue
+import me.rerere.rikkahub.data.vault.logAccess
+import me.rerere.rikkahub.data.vault.decryptValue
 import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /** 编辑器模式：新建 or 编辑已有 */
@@ -535,9 +538,82 @@ internal data class VaultFieldDraft(
     val biometric: Boolean = false,
 )
 
-/** 新增/编辑对话框 */
+/**
+ * Editor entry point. Editing prefills the main value and every extra field
+ * in plaintext, so when the global switch is on or the entry/any field is
+ * biometric-locked, verification happens here first — before the content
+ * composable (which decrypts) is ever composed. This single gate covers
+ * every caller (list card, duplicate dialog, secret-reference field).
+ */
 @Composable
 internal fun CredentialEditorDialog(
+    mode: EditorMode,
+    existingGroups: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (oldName: String?, name: String, value: String, description: String, group: String, publicKey: String, type: String, metaJson: String) -> Unit,
+) {
+    val editEntry = (mode as? EditorMode.Edit)?.entry
+    if (editEntry == null) {
+        CredentialEditorDialogContent(mode, existingGroups, onDismiss, onSave)
+        return
+    }
+    val vaultPreferences: VaultPreferences = koinInject()
+    val biometricBuffer: BiometricResultBuffer = koinInject()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val scope = rememberCoroutineScope()
+    // Unknown until the preference loads: fail closed (no plaintext yet).
+    var globalEnabled by remember(editEntry.id) { mutableStateOf<Boolean?>(null) }
+    var verified by remember(editEntry.id) { mutableStateOf(false) }
+    var authenticating by remember(editEntry.id) { mutableStateOf(false) }
+    LaunchedEffect(editEntry.id) {
+        vaultPreferences.biometricEnabled.collect { globalEnabled = it }
+    }
+    val needsBiometric = globalEnabled?.let { vaultEditorNeedsBiometric(it, editEntry.metaJson) }
+    if (needsBiometric == false || verified) {
+        CredentialEditorDialogContent(mode, existingGroups, onDismiss, onSave)
+        return
+    }
+    fun authenticate() {
+        if (authenticating || verified) return
+        authenticating = true
+        val appContext = context.applicationContext
+        scope.launch {
+            try {
+                val ok = VaultBiometric.authenticate(
+                    context = appContext,
+                    buffer = biometricBuffer,
+                    title = resStr(resources, R.string.vault_biometric_view_title),
+                    subtitle = editEntry.name,
+                )
+                if (ok) verified = true
+            } finally {
+                authenticating = false
+            }
+        }
+    }
+    // Prompt once as soon as the gate is known to apply; retry stays manual.
+    LaunchedEffect(needsBiometric) {
+        if (needsBiometric == true) authenticate()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.vault_biometric_view_title)) },
+        text = { Text(stringResource(R.string.vault_editor_locked_body, editEntry.name)) },
+        confirmButton = {
+            TextButton(onClick = { authenticate() }, enabled = needsBiometric == true && !authenticating) {
+                Text(stringResource(R.string.vault_editor_locked_verify))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.vault_cancel)) }
+        },
+    )
+}
+
+/** Editor body: decrypts and prefills plaintext; compose only after the gate. */
+@Composable
+private fun CredentialEditorDialogContent(
     mode: EditorMode,
     existingGroups: List<String>,
     onDismiss: () -> Unit,

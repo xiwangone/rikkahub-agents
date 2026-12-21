@@ -274,6 +274,7 @@ Entry("browser_back", "browser/BrowserToolDefaults.kt#ALL_TOOLS", "LocalToolOpti
         Entry("vault_credential_normalize_names", "data/vault/VaultSyncTools.kt#vaultCredentialNormalizeTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
         Entry("vault_credential_organize", "data/vault/VaultOrganizeTools.kt#vaultCredentialOrganizeTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
         Entry("vault_credential_trash", "data/vault/VaultOrganizeTools.kt#vaultCredentialTrashTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
+        Entry("vault_credential_permanent_delete", "data/vault/VaultOrganizeTools.kt#vaultCredentialPermanentDeleteTool", "LocalToolOption.VaultTools", "VAULT", "TitledToolUI", InvocationKind.STANDARD),
         Entry("vault_credential_health", "data/vault/VaultFinalTools.kt#vaultCredentialHealthTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
         Entry("vault_credential_posture", "data/vault/VaultPresetTools.kt#vaultCredentialPostureTool", "LocalToolOption.VaultTools", "VAULT", null, InvocationKind.STANDARD),
         Entry("vault_credential_prepare", "data/vault/VaultTools.kt#vaultCredentialPrepareTool", "LocalToolOption.VaultTools", "VAULT", "TitledToolUI", InvocationKind.STANDARD),

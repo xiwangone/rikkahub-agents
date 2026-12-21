@@ -302,6 +302,16 @@ class CredentialResolver(
             )
         }
 
+        // Destination binding is checked before the biometric prompt: a
+        // mismatched destination must not trigger a verification window.
+        // The full value/type check still runs after decryption below.
+        if (destination != null) {
+            CredentialBinding.checkEndpoint(entry, destination)?.let { rejection ->
+                if (audit) repository.logAccess(trimmed, caller, "${purpose.action}_denied")
+                return CredentialResolution.Rejected(trimmed, rejection)
+            }
+        }
+
         // 单条生物识别锁：验证回调缺失或未通过都拒绝，不静默放行。
         if (isVaultEntryBiometricLocked(entry.metaJson)) {
             val verified = safeVaultRead("biometric gate") {
@@ -350,7 +360,7 @@ class CredentialResolver(
         purpose: CredentialPurpose,
         caller: String = "app",
         audit: Boolean = true,
-        /** 只做目的地绑定校验（见 [resolve] 的 destination）；字段路径取的是明文元数据，不受影响。 */
+        /** Destination binding check (see [resolve]); plaintext metadata fields are unaffected, secret fields are checked the same way. */
         destination: CredentialDestination? = null,
     ): CredentialResolution {
         var whole = rawRef.trim()
@@ -372,7 +382,7 @@ class CredentialResolver(
         val resolution = if (metaResolution is CredentialResolution.MissingField &&
             entry != null && ref.field in secretFieldNames(entry)
         ) {
-            secretFieldUse(entry, ref.name, ref.field, purpose, caller, audit)
+            secretFieldUse(entry, ref.name, ref.field, purpose, caller, audit, destination)
         } else {
             metaResolution
         }
@@ -387,7 +397,7 @@ class CredentialResolver(
         return resolution
     }
 
-    /** Secret-field use: authorization, biometric (entry or field), expiry. */
+    /** Secret-field use: authorization, endpoint binding, biometric (entry or field), expiry. */
     private suspend fun secretFieldUse(
         entry: VaultCredentialEntity,
         name: String,
@@ -395,8 +405,17 @@ class CredentialResolver(
         purpose: CredentialPurpose,
         caller: String,
         audit: Boolean,
+        destination: CredentialDestination? = null,
     ): CredentialResolution {
         authorizationRejection(name, name, purpose, caller, audit)?.let { return it }
+        // A secret field is credential material like the main value: the
+        // endpoint binding applies before any biometric prompt or decryption.
+        if (destination != null) {
+            CredentialBinding.checkEndpoint(entry, destination)?.let { rejection ->
+                if (audit) repository.logAccess(name, caller, "${purpose.action}_denied")
+                return CredentialResolution.Rejected(name, rejection)
+            }
+        }
         val meta = CredentialMeta.decode(entry.metaJson)
         val fieldLocked = field in meta["field_biometric"].orEmpty()
             .split(',').map { it.trim() }
