@@ -5289,4 +5289,15 @@
   <string name="setting_page_tool_approvals_task_template_revoke">إزالة</string>
   <string name="setting_page_tool_approvals_task_shell_warning">يشمل تنفيذ أوامر محلية: بلا عزل للشبكة أو المسار. الحد 30 دقيقة و20 مرة.</string>
   <string name="setting_page_tool_approvals_task_scopes_active">%1$d نطاق مهمة مسجل لمهام جارية</string>
+  <string name="shortcut_voice_input">الإدخال الصوتي</string>
+  <string name="notification_approval_tool">الأداة %1$s تحتاج إلى موافقة</string>
+  <string name="notification_reply">رد</string>
+  <string name="notification_reply_hint">اكتب ردًا</string>
+  <string name="notification_locked_hidden">رسالة جديدة</string>
+  <string name="setting_clipboard_hint_title">تلميح اللصق من الحافظة</string>
+  <string name="setting_clipboard_hint_desc">عند العودة إلى التطبيق، اقترح لصق رابط أو نص طويل أو صورة من الحافظة. يُقرأ على الجهاز فقط ولا يُحفظ ولا يُرفع.</string>
+  <string name="clipboard_hint_text">توجد نصوص قابلة للصق في الحافظة</string>
+  <string name="clipboard_hint_image">توجد صورة قابلة للإرفاق في الحافظة</string>
+  <string name="clipboard_hint_paste">لصق</string>
+  <string name="clipboard_hint_dismiss">تجاهل</string>
 </resources>

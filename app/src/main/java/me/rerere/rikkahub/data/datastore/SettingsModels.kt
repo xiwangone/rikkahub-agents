@@ -605,6 +605,8 @@ data class DisplaySetting(
     val ttsOnlyReadOutsideBrackets: Boolean = false,
     val autoPlayTTSAfterGeneration: Boolean = false,
     val pasteLongTextAsFile: Boolean = false,
+    /** 回到应用时若剪贴板是链接/长文本/图片，给一条可点粘贴提示；默认关。 */
+    val clipboardHintEnabled: Boolean = false,
     val pasteLongTextThreshold: Int = 1000,
     /**
      * 附件**内联**上限（解析后正文的字符数）。

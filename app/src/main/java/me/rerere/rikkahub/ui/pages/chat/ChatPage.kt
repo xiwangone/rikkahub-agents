@@ -83,6 +83,7 @@ fun ChatPage(
     files: List<Uri>,
     nodeId: Uuid? = null,
     assistantId: Uuid? = null,
+    autoVoice: Boolean = false,
 ) {
     val vm: ChatVM =
         koinViewModel(
@@ -150,6 +151,13 @@ fun ChatPage(
 
     // 语音模式启动器（放在自适应抽屉分支之上：窗口尺寸变化不重建会话）
     val startVoiceMode = rememberVoiceModeStarter(vm, setting)
+    var autoVoiceStarted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(autoVoice) {
+        if (autoVoice && !autoVoiceStarted) {
+            autoVoiceStarted = true
+            startVoiceMode()
+        }
+    }
 
     val inputState = vm.inputState
 

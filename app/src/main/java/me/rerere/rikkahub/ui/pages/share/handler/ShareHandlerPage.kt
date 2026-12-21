@@ -42,7 +42,7 @@ import org.koin.core.parameter.parametersOf
 @Composable
 fun ShareHandlerPage(
     text: String,
-    image: String?,
+    images: List<String> = emptyList(),
 ) {
     val vm: ShareHandlerVM = koinViewModel(parameters = { parametersOf(text) })
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -89,9 +89,9 @@ fun ShareHandlerPage(
                             style = MaterialTheme.typography.bodySmall,
                         )
 
-                        image?.let {
+                        images.forEach { image ->
                             AsyncImage(
-                                model = it,
+                                model = image,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -110,7 +110,7 @@ fun ShareHandlerPage(
                                     navigateToChatPage(
                                         navigator = navController,
                                         initText = vm.shareText.base64Encode(),
-                                        initFiles = image?.let { listOf(it.toUri()) } ?: emptyList(),
+                                        initFiles = images.map { it.toUri() },
                                     )
                                 }
                             },

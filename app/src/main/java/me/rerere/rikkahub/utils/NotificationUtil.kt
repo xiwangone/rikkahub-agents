@@ -32,6 +32,9 @@ class NotificationConfig {
 
     // 默认通知效果
     var useDefaults: Boolean = false
+    var actions: List<NotificationCompat.Action> = emptyList()
+    var publicTitle: String? = null
+    var publicContent: String? = null
 }
 
 object NotificationUtil {
@@ -88,6 +91,16 @@ object NotificationUtil {
             setOnlyAlertOnce(config.onlyAlertOnce)
             setVisibility(config.visibility)
 
+            config.actions.forEach { addAction(it) }
+            if (config.publicTitle != null) {
+                setPublicVersion(
+                    NotificationCompat.Builder(context, channelId)
+                        .setContentTitle(config.publicTitle)
+                        .setContentText(config.publicContent.orEmpty())
+                        .setSmallIcon(config.smallIcon)
+                        .build()
+                )
+            }
             config.subText?.let { setSubText(it) }
             config.category?.let { setCategory(it) }
             config.contentIntent?.let { setContentIntent(it) }

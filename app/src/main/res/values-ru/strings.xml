@@ -5286,4 +5286,15 @@
   <string name="setting_page_tool_approvals_task_template_revoke">Удалить</string>
   <string name="setting_page_tool_approvals_task_shell_warning">Включает выполнение локальных команд: без сетевой/путевой изоляции. Лимит 30 минут и 20 вызовов.</string>
   <string name="setting_page_tool_approvals_task_scopes_active">Зарегистрировано областей задач: %1$d</string>
+  <string name="shortcut_voice_input">Голосовой ввод</string>
+  <string name="notification_approval_tool">Инструменту %1$s нужно разрешение</string>
+  <string name="notification_reply">Ответить</string>
+  <string name="notification_reply_hint">Введите ответ</string>
+  <string name="notification_locked_hidden">Новое сообщение</string>
+  <string name="setting_clipboard_hint_title">Подсказка вставки из буфера</string>
+  <string name="setting_clipboard_hint_desc">При возврате в приложение предлагать вставить ссылку, длинный текст или изображение из буфера. Читается только на устройстве, не сохраняется и не отправляется.</string>
+  <string name="clipboard_hint_text">В буфере есть текст для вставки</string>
+  <string name="clipboard_hint_image">В буфере есть изображение для вложения</string>
+  <string name="clipboard_hint_paste">Вставить</string>
+  <string name="clipboard_hint_dismiss">Скрыть</string>
 </resources>

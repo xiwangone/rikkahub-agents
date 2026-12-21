@@ -180,6 +180,7 @@
       android:theme="@style/Theme.Rikkahub.Scanner" />
     <activity
       android:name=".RouteActivity"
+      android:resizeableActivity="true"
       android:configChanges="keyboardHidden|orientation|screenSize|uiMode|screenLayout|smallestScreenSize|density"
       android:exported="true"
       android:launchMode="singleTask"
@@ -203,6 +204,14 @@
         <category android:name="android.intent.category.DEFAULT" />
 
         <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+
+        <category android:name="android.intent.category.DEFAULT" />
+
+        <data android:mimeType="image/*" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -218,6 +227,14 @@
       </intent-filter>
       <intent-filter>
         <action android:name="me.rerere.rikkahub.action.IMAGE_GEN" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="me.rerere.rikkahub.action.NEW_CHAT" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="me.rerere.rikkahub.action.VOICE_INPUT" />
         <category android:name="android.intent.category.DEFAULT" />
       </intent-filter>
 
@@ -538,6 +555,11 @@
         <action android:name="android.service.notification.NotificationListenerService" />
       </intent-filter>
     </service>
+
+    <receiver
+      android:name=".service.ChatNotificationActionReceiver"
+      android:enabled="true"
+      android:exported="false" />
 
     <receiver
       android:name=".service.CronBootReceiver"

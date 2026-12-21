@@ -92,6 +92,12 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Fullscreen
 import me.rerere.hugeicons.stroke.LockKey
 import me.rerere.hugeicons.stroke.Zap
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.TextButton
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.costguards.TokenBudgetTracker
 import me.rerere.rikkahub.data.datastore.Settings
@@ -117,7 +123,11 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.utils.ClipboardHintContent
 import me.rerere.rikkahub.utils.SoundEffectPlayer
+import me.rerere.rikkahub.utils.htmlToMarkdown
+import me.rerere.rikkahub.utils.readClipboardHint
+import me.rerere.rikkahub.utils.readClipboardHtml
 import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -636,6 +646,7 @@ private fun TextInputRow(
     val fileReadFailedTemplate = stringResource(R.string.chat_input_file_read_failed, "%s")
 
     val filesManager: FilesManager = koinInject()
+    val pasteContext = LocalContext.current
     val assistant = settings.getCurrentAssistant()
     val quickMessages =
         remember(settings.quickMessages, assistant.quickMessageIds) {
@@ -702,6 +713,25 @@ private fun TextInputRow(
                                     }
                                 }
                                 uri != null
+                            }
+                        }
+
+                        transferableContent.hasMediaType(MediaType.Text) &&
+                            pasteContext.readClipboardHtml() != null
+                        -> {
+                            val html = pasteContext.readClipboardHtml().orEmpty()
+                            val markdown = htmlToMarkdown(html)
+                            if (markdown.isNotBlank()) {
+                                if (settings.displaySetting.pasteLongTextAsFile &&
+                                    markdown.length > settings.displaySetting.pasteLongTextThreshold
+                                ) {
+                                    state.addFiles(listOf(filesManager.createChatTextFile(markdown)))
+                                } else {
+                                    state.appendText(markdown)
+                                }
+                                transferableContent.consume { true }
+                            } else {
+                                transferableContent
                             }
                         }
 
@@ -797,6 +827,32 @@ private fun TextInputRow(
             )
         }
 
+        ClipboardHintRow(
+            enabled = settings.displaySetting.clipboardHintEnabled,
+            onApplyText = { text ->
+                if (settings.displaySetting.pasteLongTextAsFile &&
+                    text.length > settings.displaySetting.pasteLongTextThreshold
+                ) {
+                    state.addFiles(listOf(filesManager.createChatTextFile(text)))
+                    toaster.show(
+                        message = pasteLongTextAsFileMsg,
+                        duration = 2.seconds,
+                        type = ToastType.Normal,
+                    )
+                } else {
+                    state.appendText(text)
+                }
+            },
+            onApplyImage = { uri ->
+                pasteScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        filesManager.createChatFilesByContentsWithResult(listOf(uri))
+                    }
+                    state.addImages(result.saved)
+                }
+            },
+        )
+
         TextField(
             state = state.textContent,
             modifier =
@@ -855,3 +911,58 @@ keyboardOptions =
     }
 }
 
+
+@Composable
+private fun ClipboardHintRow(
+    enabled: Boolean,
+    onApplyText: (String) -> Unit,
+    onApplyImage: (android.net.Uri) -> Unit,
+) {
+    if (!enabled) return
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hint by remember { mutableStateOf<ClipboardHintContent?>(null) }
+    var dismissedKey by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(lifecycleOwner, enabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hint = context.readClipboardHint()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val current = hint ?: return
+    val key = when (current) {
+        is ClipboardHintContent.Text -> "text:" + current.text.hashCode()
+        is ClipboardHintContent.Image -> "image:" + current.uri
+    }
+    if (key == dismissedKey) return
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(
+                when (current) {
+                    is ClipboardHintContent.Text -> R.string.clipboard_hint_text
+                    is ClipboardHintContent.Image -> R.string.clipboard_hint_image
+                }
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = {
+            when (current) {
+                is ClipboardHintContent.Text -> onApplyText(current.text)
+                is ClipboardHintContent.Image -> onApplyImage(current.uri)
+            }
+            dismissedKey = key
+        }) {
+            Text(stringResource(R.string.clipboard_hint_paste))
+        }
+        TextButton(onClick = { dismissedKey = key }) {
+            Text(stringResource(R.string.clipboard_hint_dismiss))
+        }
+    }
+}

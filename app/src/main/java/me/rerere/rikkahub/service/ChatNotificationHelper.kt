@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -44,19 +45,85 @@ internal class ChatNotificationHelper(
                 ?.toText()
                 ?.trim()
                 ?.takeIf(String::isNotEmpty) ?: return
-        sendCompletionNotification(conversationId, senderName, replyText)
+        sendCompletionNotification(conversationId, senderName, replyText, withReply = true)
     }
 
     fun sendNeedsApprovalNotification(
         conversationId: Uuid,
         senderName: String,
         replyMessageId: Uuid,
-    ) = sendActionNeededNotification(
-        conversationId,
-        senderName,
-        replyMessageId,
-        R.string.floating_chat_tool_needs_approval,
-    )
+    ) {
+        val pendingTool = getConversation(conversationId)
+            .messageNodes.asSequence()
+            .flatMap { it.messages.asSequence() }
+            .firstOrNull { it.id == replyMessageId && it.role == MessageRole.ASSISTANT }
+            ?.parts?.filterIsInstance<UIMessagePart.Tool>()
+            ?.firstOrNull { it.isPending }
+        if (pendingTool == null) {
+            sendActionNeededNotification(
+                conversationId, senderName, replyMessageId,
+                R.string.floating_chat_tool_needs_approval,
+            )
+            return
+        }
+        val notificationId = getDoneNotificationId(conversationId)
+        fun actionIntent(action: String, requestCode: Int): PendingIntent {
+            val intent = Intent(context, ChatNotificationActionReceiver::class.java).apply {
+                this.action = action
+                putExtra(ChatNotificationActionReceiver.EXTRA_CONVERSATION_ID, conversationId.toString())
+                putExtra(ChatNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(ChatNotificationActionReceiver.EXTRA_TOOL_CALL_ID, pendingTool.toolCallId)
+                putExtra(ChatNotificationActionReceiver.EXTRA_TOOL_NAME, pendingTool.toolName)
+            }
+            return PendingIntent.getBroadcast(
+                context, requestCode, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        val base = conversationId.hashCode()
+        val actions = buildList {
+            add(
+                NotificationCompat.Action.Builder(
+                    0, context.getString(R.string.chat_message_tool_approve_once),
+                    actionIntent(ChatNotificationActionReceiver.ACTION_APPROVE_ONCE, base + 1),
+                ).build()
+            )
+            // 逐次确认类工具不在通知里给会话级选项，只留单次与拒绝。
+            if (me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
+                    .allowsAlwaysAllow(pendingTool.toolName)
+            ) {
+                add(
+                    NotificationCompat.Action.Builder(
+                        0, context.getString(R.string.chat_message_tool_approve_chat),
+                        actionIntent(ChatNotificationActionReceiver.ACTION_APPROVE_CHAT, base + 2),
+                    ).build()
+                )
+            }
+            add(
+                NotificationCompat.Action.Builder(
+                    0, context.getString(R.string.chat_message_tool_deny),
+                    actionIntent(ChatNotificationActionReceiver.ACTION_DENY, base + 3),
+                ).build()
+            )
+        }
+        cancelLiveUpdateNotification(conversationId)
+        context.sendNotification(
+            channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
+            notificationId = notificationId,
+        ) {
+            title = senderName
+            content = context.getString(
+                R.string.notification_approval_tool, pendingTool.toolName
+            )
+            autoCancel = true
+            useDefaults = true
+            category = NotificationCompat.CATEGORY_MESSAGE
+            contentIntent = getPendingIntent(context, conversationId)
+            this.actions = actions
+            publicTitle = context.getString(R.string.app_name)
+            publicContent = context.getString(R.string.notification_locked_hidden)
+        }
+    }
 
     fun sendNeedsAnswerNotification(
         conversationId: Uuid,
@@ -91,11 +158,32 @@ internal class ChatNotificationHelper(
         conversationId: Uuid,
         senderName: String,
         contentText: String,
+        withReply: Boolean = false,
     ) {
         cancelLiveUpdateNotification(conversationId)
+        val notificationId = getDoneNotificationId(conversationId)
+        val replyAction = if (withReply) {
+            val intent = Intent(context, ChatNotificationActionReceiver::class.java).apply {
+                action = ChatNotificationActionReceiver.ACTION_REPLY
+                putExtra(ChatNotificationActionReceiver.EXTRA_CONVERSATION_ID, conversationId.toString())
+                putExtra(ChatNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val pending = PendingIntent.getBroadcast(
+                context, conversationId.hashCode() + 4, intent,
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val remoteInput = RemoteInput.Builder(ChatNotificationActionReceiver.KEY_REPLY)
+                .setLabel(context.getString(R.string.notification_reply_hint))
+                .build()
+            NotificationCompat.Action.Builder(
+                0, context.getString(R.string.notification_reply), pending
+            ).addRemoteInput(remoteInput).build()
+        } else {
+            null
+        }
         context.sendNotification(
             channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
-            notificationId = getDoneNotificationId(conversationId),
+            notificationId = notificationId,
         ) {
             title = senderName
             content = contentText.take(50)
@@ -103,6 +191,9 @@ internal class ChatNotificationHelper(
             useDefaults = true
             category = NotificationCompat.CATEGORY_MESSAGE
             contentIntent = getPendingIntent(context, conversationId)
+            actions = listOfNotNull(replyAction)
+            publicTitle = context.getString(R.string.app_name)
+            publicContent = context.getString(R.string.notification_locked_hidden)
         }
     }
 

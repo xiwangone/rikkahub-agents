@@ -5279,4 +5279,15 @@
   <string name="setting_page_tool_approvals_task_template_revoke">Remove</string>
   <string name="setting_page_tool_approvals_task_shell_warning">Includes local command execution: no network or path isolation. Capped at 30 minutes and 20 uses.</string>
   <string name="setting_page_tool_approvals_task_scopes_active">%1$d task scope(s) registered for running tasks</string>
+  <string name="shortcut_voice_input">Voice Input</string>
+  <string name="notification_approval_tool">Tool %1$s needs approval</string>
+  <string name="notification_reply">Reply</string>
+  <string name="notification_reply_hint">Type a reply</string>
+  <string name="notification_locked_hidden">New message</string>
+  <string name="setting_clipboard_hint_title">Clipboard paste hint</string>
+  <string name="setting_clipboard_hint_desc">When returning to the app, offer to paste a link, long text, or image from the clipboard. Read only on this device, never stored or uploaded.</string>
+  <string name="clipboard_hint_text">Clipboard has text you can paste</string>
+  <string name="clipboard_hint_image">Clipboard has an image you can attach</string>
+  <string name="clipboard_hint_paste">Paste</string>
+  <string name="clipboard_hint_dismiss">Dismiss</string>
 </resources>

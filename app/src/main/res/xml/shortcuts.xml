@@ -1,6 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_new_chat"
+        android:shortcutShortLabel="@string/chat_page_new_chat"
+        android:shortcutLongLabel="@string/chat_page_new_chat">
+        <intent
+            android:action="me.rerere.rikkahub.action.NEW_CHAT"
+            android:targetClass="me.rerere.rikkahub.RouteActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="voice_input"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutShortLabel="@string/shortcut_voice_input"
+        android:shortcutLongLabel="@string/shortcut_voice_input">
+        <intent
+            android:action="me.rerere.rikkahub.action.VOICE_INPUT"
+            android:targetClass="me.rerere.rikkahub.RouteActivity" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
         android:shortcutId="camera"
         android:enabled="true"
         android:icon="@drawable/ic_lucide_camera"

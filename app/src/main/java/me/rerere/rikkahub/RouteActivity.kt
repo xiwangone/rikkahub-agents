@@ -2,7 +2,6 @@ package me.rerere.rikkahub
 
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -142,6 +141,9 @@ import me.rerere.rikkahub.ui.pages.setting.SettingWebServerPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebBridgePage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
+import me.rerere.rikkahub.utils.resolveSharedStreamUri
+import me.rerere.rikkahub.utils.resolveSharedStreamUris
+import me.rerere.rikkahub.utils.sharedTextAsMarkdown
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
@@ -160,6 +162,8 @@ private const val TAG = "RouteActivity"
 const val IM_MODE_PREFERENCE = "im_mode"
 private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val ACTION_IMAGE_GEN = "me.rerere.rikkahub.action.IMAGE_GEN"
+private const val ACTION_NEW_CHAT = "me.rerere.rikkahub.action.NEW_CHAT"
+private const val ACTION_VOICE_INPUT = "me.rerere.rikkahub.action.VOICE_INPUT"
 
 class RouteActivity : ComponentActivity() {
     companion object {
@@ -260,13 +264,19 @@ class RouteActivity : ComponentActivity() {
         val destination = when (intent.action) {
             ACTION_TRANSLATE -> Screen.Translator
             ACTION_IMAGE_GEN -> Screen.ImageGen
+            ACTION_NEW_CHAT -> Screen.Chat(Uuid.random().toString())
+            ACTION_VOICE_INPUT -> Screen.Chat(Uuid.random().toString(), autoVoice = true)
             Intent.ACTION_VIEW -> QaDeepLinks.resolve(
                 uri = intent.data,
                 activeAssistantId = settingsStore.settingsFlow.value.assistantId.toString(),
             ) ?: validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
             Intent.ACTION_SEND -> Screen.ShareHandler(
-                text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
-                streamUri = intent.resolveSharedStreamUri(),
+                text = intent.sharedTextAsMarkdown(),
+                streamUris = listOfNotNull(intent.resolveSharedStreamUri()),
+            )
+            Intent.ACTION_SEND_MULTIPLE -> Screen.ShareHandler(
+                text = intent.sharedTextAsMarkdown(),
+                streamUris = intent.resolveSharedStreamUris(),
             )
             Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
@@ -292,18 +302,6 @@ class RouteActivity : ComponentActivity() {
      */
     private fun validConversationIdOrNull(raw: String?): String? =
         raw?.takeIf { Uuid.parseOrNull(it) != null }
-
-    // 标准分享传的是 Uri Parcelable 而非 String；内部快捷方式链路传 String，两种都接受。
-    private fun Intent.resolveSharedStreamUri(): String? {
-        val uri =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-            }
-        return uri?.toString() ?: getStringExtra(Intent.EXTRA_STREAM)
-    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -513,7 +511,8 @@ class RouteActivity : ComponentActivity() {
                                     text = key.text,
                                     files = key.files.map { it.toUri() },
                                     nodeId = key.nodeId?.let { Uuid.parseOrNull(it) },
-                                    assistantId = key.assistantId?.let { Uuid.parseOrNull(it) }
+                                    assistantId = key.assistantId?.let { Uuid.parseOrNull(it) },
+                                    autoVoice = key.autoVoice
                                 )
                             }
 
@@ -524,7 +523,7 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.ShareHandler> { key ->
                                 ShareHandlerPage(
                                     text = key.text,
-                                    image = key.streamUri
+                                    images = key.streamUris
                                 )
                             }
 
@@ -904,7 +903,8 @@ sealed interface Screen : NavKey {
         val nodeId: String? = null,
         // Explicit assistant for a brand-new conversation (IM home picker);
         // null keeps the current-assistant behavior.
-        val assistantId: String? = null
+        val assistantId: String? = null,
+        val autoVoice: Boolean = false
     ) : Screen
 
     /** IM mode home: conversation list plus assistant grid, stack bottom. */
@@ -912,7 +912,7 @@ sealed interface Screen : NavKey {
     data object Home : Screen
 
     @Serializable
-    data class ShareHandler(val text: String, val streamUri: String? = null) : Screen
+    data class ShareHandler(val text: String, val streamUris: List<String> = emptyList()) : Screen
 
     @Serializable
     data object History : Screen

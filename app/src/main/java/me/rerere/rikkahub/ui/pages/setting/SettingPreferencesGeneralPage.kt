@@ -310,6 +310,16 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_skip_crop_image_desc)) },
                     )
                     switchItem(
+                        checked = displaySetting.clipboardHintEnabled,
+                        onCheckedChange = { updateDisplaySetting { s -> s.copy(clipboardHintEnabled = it) } },
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_clipboard_hint_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_clipboard_hint_desc))
+                        },
+                    )
+                    switchItem(
                         checked = displaySetting.pasteLongTextAsFile,
                         onCheckedChange = { updateDisplaySetting { s -> s.copy(pasteLongTextAsFile = it) } },
                         headlineContent = {

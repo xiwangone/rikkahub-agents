@@ -5281,4 +5281,15 @@
   <string name="setting_page_tool_approvals_task_template_revoke">移除</string>
   <string name="setting_page_tool_approvals_task_shell_warning">含本機命令執行面：無網絡/路徑硬隔離。時限上限 30 分鐘、次數上限 20 次。</string>
   <string name="setting_page_tool_approvals_task_scopes_active">%1$d 個任務級授權正在運行中</string>
+  <string name="shortcut_voice_input">語音輸入</string>
+  <string name="notification_approval_tool">工具 %1$s 需要審批</string>
+  <string name="notification_reply">回覆</string>
+  <string name="notification_reply_hint">輸入回覆</string>
+  <string name="notification_locked_hidden">有新訊息</string>
+  <string name="setting_clipboard_hint_title">剪貼簿貼上提示</string>
+  <string name="setting_clipboard_hint_desc">回到應用時，若剪貼簿是連結、長文字或圖片，給一條貼上提示。只在本機讀取，不儲存不上傳。</string>
+  <string name="clipboard_hint_text">剪貼簿有可貼上的文字</string>
+  <string name="clipboard_hint_image">剪貼簿有可附加的圖片</string>
+  <string name="clipboard_hint_paste">貼上</string>
+  <string name="clipboard_hint_dismiss">忽略</string>
 </resources>
