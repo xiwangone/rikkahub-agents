@@ -28,6 +28,10 @@ import java.util.Base64
 
 private const val TAG = "WorkspaceTools"
 
+/** Note attached when write_file replaced a non-UTF-8 original (diff skipped). */
+internal const val WRITE_FILE_ORIGINAL_NOT_TEXT_NOTE =
+    "The previous file content was not UTF-8 text; it was replaced and no diff is shown."
+
 val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_read_file" to false,
     "workspace_write_file" to false,
@@ -289,12 +293,23 @@ private fun createWriteFileTool(
         val mode = sanitizeFileMode(params.string("mode"))
         // 执行前读旧内容（文件不存在 → 视为空）：新建文件 diff 全绿、覆盖写显示红绿改动。
         // 与 edit_file 保持一致：diff 存 metadata，不随工具结果发给模型、不占上下文。
-        val originalText = runCatching { workspaceRepository.readAbsoluteText(wsId, path) }.getOrNull()
+        // Original exists but is not UTF-8 text: do not present it as a new file;
+        // annotate the result and skip the diff.
+        val originalRead = runCatching { workspaceRepository.readAbsoluteText(wsId, path) }
+        val originalNotText = originalRead.exceptionOrNull() is WorkspaceFileNotTextException
+        val originalText = originalRead.getOrNull()
         val entry = workspaceRepository.writeAbsoluteText(wsId, path, text, overwrite, mode)
-        val diff = me.rerere.rikkahub.data.vault.SecretMasker.mask(generateUnifiedDiff(originalText.orEmpty(), text, entry.path).orEmpty())
+        val diff = if (originalNotText) {
+            null
+        } else {
+            me.rerere.rikkahub.data.vault.SecretMasker.mask(generateUnifiedDiff(originalText.orEmpty(), text, entry.path).orEmpty())
+        }
+        val resultJson = entry.toJson().let { json ->
+            if (!originalNotText) json else JsonObject(json + ("diff_skipped" to JsonPrimitive(WRITE_FILE_ORIGINAL_NOT_TEXT_NOTE)))
+        }
         listOf(
             UIMessagePart.Text(
-                text = entry.toJson().toString(),
+                text = resultJson.toString(),
                 metadata = diff?.let { d -> DiffMetadata(diff = d).toMetadata() },
             )
         )

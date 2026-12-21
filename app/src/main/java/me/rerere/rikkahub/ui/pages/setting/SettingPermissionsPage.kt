@@ -142,6 +142,13 @@ fun SettingPermissionsPage() {
                                                 MaterialTheme.colorScheme.errorContainer,
                                                 MaterialTheme.colorScheme.onErrorContainer,
                                             )
+
+                                        Status.UNKNOWN ->
+                                            Triple(
+                                                HugeIcons.Shield01,
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                     }
                                 CardGroupIcon(
                                     icon = icon,
@@ -167,6 +174,10 @@ fun SettingPermissionsPage() {
                                         Status.DENIED -> {
                                             stringResource(R.string.setting_page_permissions_status_denied)
                                         }
+
+                                        Status.UNKNOWN -> {
+                                            stringResource(R.string.setting_page_permissions_status_unknown)
+                                        }
                                     }
                                 if (row.status == Status.GRANTED) {
                                     CardGroupValue(statusText)
@@ -176,6 +187,7 @@ fun SettingPermissionsPage() {
                                             Status.GRANTED -> MaterialTheme.colorScheme.primary
                                             Status.AUTO_GRANTED -> MaterialTheme.colorScheme.outline
                                             Status.DENIED -> MaterialTheme.colorScheme.error
+                                            Status.UNKNOWN -> MaterialTheme.colorScheme.outline
                                         }
                                     Text(
                                         text = statusText,

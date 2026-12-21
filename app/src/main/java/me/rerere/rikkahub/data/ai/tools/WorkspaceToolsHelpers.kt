@@ -130,6 +130,8 @@ internal suspend fun loadShellPresets(
         workspaceRepository.readAbsoluteText(workspaceId, presetsPath)
     }.getOrElse {
         if (it is CancellationException) throw it
+        // File exists but is not UTF-8 text: treat as corrupted, not as missing.
+        if (it is WorkspaceFileNotTextException) throw ShellPresetsCorruptedException(it)
         return JsonObject(emptyMap())
     }
     return runCatching { Json.parseToJsonElement(text).jsonObject }
@@ -442,12 +444,19 @@ internal suspend fun WorkspaceRepository.readAbsoluteText(
     // Strict decode: edit callers write this text back, so a lenient
     // decode would silently replace non-UTF-8 bytes with U+FFFD across
     // the whole file. Fail explicitly and leave the file untouched.
-    require(!bytes.isBinaryContent()) {
-        "File is not valid UTF-8 text: $path. Convert it to UTF-8 before editing, " +
-            "or use export/download for the original bytes."
-    }
+    if (bytes.isBinaryContent()) throw WorkspaceFileNotTextException(path)
     return bytes.toString(Charsets.UTF_8)
 }
+
+/**
+ * Thrown by [readAbsoluteText] for non-UTF-8 (or likely binary) files. The file
+ * exists, so callers must not treat this as "not found". Still an
+ * IllegalArgumentException, so existing error paths are unchanged.
+ */
+internal class WorkspaceFileNotTextException(path: String) : IllegalArgumentException(
+    "File is not valid UTF-8 text: $path. Convert it to UTF-8 before editing, " +
+        "or use export/download for the original bytes.",
+)
 
 /**
  * 按环境内绝对路径读入内存。路径映射交给工作区后端: 本地由它处理 /workspace、bind mount

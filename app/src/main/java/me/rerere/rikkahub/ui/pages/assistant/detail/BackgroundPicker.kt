@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,9 @@ import me.rerere.hugeicons.stroke.Image02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.context.LocalToaster
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 @Composable
@@ -53,6 +57,7 @@ fun BackgroundPicker(
     val context = LocalContext.current
     // 资源取值走 LocalResources（configuration-aware）：Composable 作用域内用 context.getString 会被 lint 判为配置变化后取到过期值。
     val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
     var showPickOption by remember { mutableStateOf(false) }
     var showUrlInput by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf("") }
@@ -61,17 +66,24 @@ fun BackgroundPicker(
         rememberSafeLauncherForActivityResult(
             contract = ActivityResultContracts.GetContent(),
         ) { uri: Uri? ->
-            uri?.let {
-                val result = filesManager.createChatFilesByContentsWithResult(listOf(it))
-                result.saved.firstOrNull()?.let { localUri ->
-                    onUpdate(localUri.toString())
-                }
-                if (result.failed.isNotEmpty()) {
-                    val name = filesManager.getFileNameFromUri(it) ?: it.lastPathSegment ?: "file"
-                    toaster.show(
-                        resources.getString(R.string.chat_input_file_read_failed, name),
-                        type = ToastType.Error,
-                    )
+            uri?.let { pickedUri ->
+                scope.launch {
+                    val (result, failedName) = withContext(Dispatchers.IO) {
+                        val copyResult = filesManager.createChatFilesByContentsWithResult(listOf(pickedUri))
+                        val name = if (copyResult.failed.isNotEmpty()) {
+                            filesManager.getFileNameFromUri(pickedUri) ?: pickedUri.lastPathSegment ?: "file"
+                        } else null
+                        copyResult to name
+                    }
+                    result.saved.firstOrNull()?.let { localUri ->
+                        onUpdate(localUri.toString())
+                    }
+                    if (failedName != null) {
+                        toaster.show(
+                            resources.getString(R.string.chat_input_file_read_failed, failedName),
+                            type = ToastType.Error,
+                        )
+                    }
                 }
             }
         }

@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,17 +52,78 @@ class WorkspaceImportBatchTest {
 
     @Test
     fun `cancellation keeps already imported files and reports cancelled`() = runTest {
+        val opened = mutableListOf<String>()
+        val snapshots = mutableListOf<WorkspaceImportOutcome>()
         val outcome = runWorkspaceImportBatch(
-            sources = listOf(source("a.txt"), source("b.txt"), source("c.txt")),
+            sources = listOf(
+                WorkspaceImportSource("a.txt") { opened += "a.txt"; ByteArrayInputStream(byteArrayOf()) },
+                WorkspaceImportSource("b.txt") { opened += "b.txt"; ByteArrayInputStream(byteArrayOf()) },
+                WorkspaceImportSource("c.txt") { opened += "c.txt"; ByteArrayInputStream(byteArrayOf()) },
+            ),
             openFailedReason = "cannot open",
             onProgress = {},
+            onOutcome = { snapshots += it },
         ) { name, stream ->
             stream.readBytes()
             if (name == "b.txt") throw CancellationException("cancelled by user")
         }
+        assertEquals(listOf("a.txt", "b.txt"), opened)
         assertEquals(1, outcome.imported)
         assertTrue(outcome.cancelled)
         assertTrue(outcome.failures.isEmpty())
+        assertEquals(1, snapshots.last().imported)
+        assertTrue(snapshots.last().cancelled)
+    }
+
+    @Test
+    fun `job cancellation crossing IO boundary returns partial cancelled outcome`() = runTest {
+        val opened = mutableListOf<String>()
+        val importStarted = CompletableDeferred<Unit>()
+        val result = CompletableDeferred<WorkspaceImportOutcome>()
+        val job = launch {
+            result.complete(
+                runWorkspaceImportBatchOnIo(
+                    sources = listOf("a.txt", "b.txt", "c.txt").map { name ->
+                        WorkspaceImportSource(name) {
+                            opened += name
+                            ByteArrayInputStream(byteArrayOf())
+                        }
+                    },
+                    openFailedReason = "cannot open",
+                    onProgress = {},
+                ) { name, stream ->
+                    stream.readBytes()
+                    if (name == "b.txt") {
+                        importStarted.complete(Unit)
+                        awaitCancellation()
+                    }
+                },
+            )
+        }
+
+        importStarted.await()
+        job.cancelAndJoin()
+
+        val outcome = result.await()
+        assertEquals(listOf("a.txt", "b.txt"), opened)
+        assertEquals(1, outcome.imported)
+        assertTrue(outcome.cancelled)
+        assertTrue(outcome.failures.isEmpty())
+    }
+
+    @Test
+    fun `empty batch does not open sources or report cancellation`() = runTest {
+        val progress = mutableListOf<WorkspaceImportProgress>()
+        val outcome = runWorkspaceImportBatch(
+            sources = emptyList(),
+            openFailedReason = "cannot open",
+            onProgress = { progress += it },
+        ) { _, _ -> error("must not be called") }
+
+        assertEquals(0, outcome.imported)
+        assertTrue(outcome.failures.isEmpty())
+        assertFalse(outcome.cancelled)
+        assertTrue(progress.isEmpty())
     }
 
     @Test

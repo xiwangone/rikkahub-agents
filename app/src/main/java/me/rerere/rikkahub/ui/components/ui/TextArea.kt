@@ -51,8 +51,10 @@ import me.rerere.hugeicons.stroke.Fullscreen
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.modifier.onClick
+import me.rerere.rikkahub.utils.readUtf8Bounded
 
 private const val TAG = "TextArea"
+internal const val MAX_TEXT_AREA_IMPORT_BYTES = 2L * 1024 * 1024
 
 /**
  * A multi-line text input component with a header and file import functionality.
@@ -100,8 +102,7 @@ fun TextArea(
                             withContext(Dispatchers.IO) {
                                 context.contentResolver
                                     .openInputStream(uri)
-                                    ?.bufferedReader()
-                                    ?.use { reader -> reader.readText() }
+                                    ?.use { it.readUtf8Bounded(MAX_TEXT_AREA_IMPORT_BYTES, "text file") }
                                     ?: error("Failed to read file")
                             }
                         state.setTextAndPlaceCursorAtEnd(content)

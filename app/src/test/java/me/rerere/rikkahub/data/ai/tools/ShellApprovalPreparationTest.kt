@@ -67,8 +67,8 @@ class ShellApprovalPreparationTest {
             ),
             context = RuntimeEnvironment.getApplication(),
         )
-        val repository = harness!!.repository
-        val layout = repository.layout(workspaceId)!!
+        val repository = requireNotNull(harness).repository
+        val layout = requireNotNull(repository.layout(workspaceId))
         val presetsPath = shellPresetsPath(layout)
         val presetsFile = File(harness!!.filesDir, SHELL_PRESETS_RELATIVE_PATH)
         presetsFile.parentFile?.mkdirs()
@@ -200,6 +200,48 @@ class ShellApprovalPreparationTest {
 
         assertTrue(result is ToolApprovalPreparation.Failed)
         assertTrue((result as ToolApprovalPreparation.Failed).output.isNotEmpty())
+    }
+
+
+    @Test
+    fun `non utf8 presets file reports corrupted and non utf8 overwrite skips diff`() = runBlocking {
+        val baseDir = tempFolder.newFolder("workspace-base-nontext")
+        val workspaceId = "synthetic-workspace"
+        harness = newTestWorkspaceRepository(
+            baseDir = baseDir,
+            dao = listBackedWorkspaceDao(
+                listOf(WorkspaceEntity(id = workspaceId, name = "Synthetic", root = "default", createdAt = 1, updatedAt = 1)),
+            ),
+            context = RuntimeEnvironment.getApplication(),
+        )
+        val repository = requireNotNull(harness).repository
+        val layout = requireNotNull(repository.layout(workspaceId))
+        val presetsPath = shellPresetsPath(layout)
+        val presetsFile = File(requireNotNull(harness).filesDir, SHELL_PRESETS_RELATIVE_PATH)
+        presetsFile.parentFile?.mkdirs()
+        presetsFile.writeBytes(byteArrayOf(0x7B, 0xFF.toByte(), 0xFE.toByte(), 0x7D))
+
+        val (command, presetError) = resolveShellCommandOrError(
+            repository,
+            workspaceId,
+            presetsPath,
+            buildJsonObject { put("preset", "anything") },
+        )
+        assertEquals(null, command)
+        assertTrue("expected preset_file_corrupted, got $presetError", requireNotNull(presetError).contains("preset_file_corrupted"))
+
+        val noteFile = File(requireNotNull(harness).filesDir, "note.txt")
+        noteFile.writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x00, 0x01))
+        val writeTool = createWorkspaceTools(workspaceId, repository).single { it.name == "workspace_write_file" }
+        val parts = writeTool.execute(
+            buildJsonObject {
+                put("workspace", "Synthetic")
+                put("path", layout.workspaceDir + "/note.txt")
+                put("text", "replacement")
+            },
+        )
+        val text = (parts.single() as UIMessagePart.Text).text
+        assertTrue("expected diff_skipped note, got $text", text.contains("diff_skipped"))
     }
 
     private class TestProvider(

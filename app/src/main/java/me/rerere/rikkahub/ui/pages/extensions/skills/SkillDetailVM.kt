@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
+import me.rerere.rikkahub.data.files.readBoundedSkillText
 import java.io.File
 
 data class SkillFile(
@@ -75,7 +76,13 @@ class SkillDetailVM(
         return dirs + files
     }
 
-    fun readFile(skillFile: SkillFile): String = skillFile.file.readText()
+    suspend fun readFile(skillFile: SkillFile): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                readBoundedSkillText(skillFile.file, SkillManager.MAX_SKILL_FILE_BYTES)
+                    ?: error("Skill file exceeds the ${SkillManager.MAX_SKILL_FILE_BYTES / 1024} KiB limit")
+            }
+        }
 
     // Returns null on success, error message on failure
     fun saveFile(

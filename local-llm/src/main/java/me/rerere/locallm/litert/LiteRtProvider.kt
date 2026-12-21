@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.Model
@@ -82,6 +84,14 @@ class LiteRtProvider(
     private val prefs: LocalRuntimePreferences,
     private val settingsUpdater: suspend (transform: (List<ProviderSetting>) -> List<ProviderSetting>) -> Unit,
 ) : Provider<ProviderSetting.LiteRtLocal> {
+
+    /**
+     * Serializes the full load-then-infer sequence across concurrent callers (e.g. main chat
+     * and background title/suggestion generation) so a second caller cannot swap the engine
+     * or scramble conversation KV state between [LiteRtRuntime.ensureLoaded] and
+     * [LiteRtRuntime.streamTurns]. Mirrors [LlamaCppProvider.loadMutex].
+     */
+    private val inferenceMutex = Mutex()
 
     /**
      * Self-heal a permanently corrupt model: delete the file from disk, remove it from
@@ -172,6 +182,7 @@ class LiteRtProvider(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = flow {
+        inferenceMutex.withLock {
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
         val modelPath = installed[params.model.modelId]
             ?: throw IllegalStateException("Model ${params.model.modelId} not installed")
@@ -187,18 +198,20 @@ class LiteRtProvider(
             )
         }
 
-        // Re-check memory right before loading: the install-time check is stale by the
-        // time the user actually chats, and other apps may have taken the headroom
-        // since. Refuse with a clear message instead of letting the native engine OOM.
-        val modelFile = java.io.File(modelPath)
-        when (val mem = me.rerere.locallm.MemoryGuard.canLoad(context, modelFile.length())) {
-            is me.rerere.locallm.MemoryGuard.Decision.TooLarge -> throw IllegalStateException(
-                "Not enough free memory to load \"${params.model.modelId}\" " +
-                    "(needs ${mem.requiredFreeBytes / 1_000_000} MB free, " +
-                    "only ${mem.availMemBytes / 1_000_000} MB available). " +
-                    "Close other apps or pick a smaller model.",
-            )
-            is me.rerere.locallm.MemoryGuard.Decision.Ok -> Unit
+        // Re-check memory only when loading/reloading: once the model is already resident
+        // in memory, its own weights account for the reduced availMem and re-checking every
+        // turn would falsely reject follow-up messages.
+        if (!runtime.isModelLoaded(modelPath)) {
+            val modelFile = java.io.File(modelPath)
+            when (val mem = me.rerere.locallm.MemoryGuard.canLoad(context, modelFile.length())) {
+                is me.rerere.locallm.MemoryGuard.Decision.TooLarge -> throw IllegalStateException(
+                    "Not enough free memory to load \"${params.model.modelId}\" " +
+                        "(needs ${mem.requiredFreeBytes / 1_000_000} MB free, " +
+                        "only ${mem.availMemBytes / 1_000_000} MB available). " +
+                        "Close other apps or pick a smaller model.",
+                )
+                is me.rerere.locallm.MemoryGuard.Decision.Ok -> Unit
+            }
         }
 
         // Pass the cached accelerator so ensureLoaded does not re-probe on every turn.
@@ -642,6 +655,7 @@ class LiteRtProvider(
         // agent loop to do that; reporting "stop" would end the turn with the model's
         // request silently dropped.
         emit(StreamChunk.Finish(finishReason = if (toolCallCount > 0) "tool_calls" else "stop"))
+        }
     }
 
     /**

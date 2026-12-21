@@ -25,6 +25,19 @@ import kotlin.math.roundToInt
 private val MAX_HEIGHT = 10000.dp
 private val MAX_WIDTH = 10000.dp
 
+/** ARGB_8888 pixel budget for chat-export bitmaps (~64 MiB max, avoiding 185+ MiB OOM on 3x screens). */
+internal const val MAX_EXPORT_BITMAP_PIXELS = 16_000_000L
+
+internal fun clampExportBitmapHeightPx(
+    widthPx: Int,
+    requestedHeightPx: Int,
+    maxPixels: Long = MAX_EXPORT_BITMAP_PIXELS,
+): Int {
+    if (widthPx <= 0 || requestedHeightPx <= 0) return requestedHeightPx.coerceAtLeast(1)
+    val maxHeightForWidth = (maxPixels / widthPx.toLong()).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    return requestedHeightPx.coerceAtMost(maxHeightForWidth)
+}
+
 val LocalExportContext = staticCompositionLocalOf { false }
 
 /**
@@ -57,8 +70,9 @@ class BitmapComposer(
         suspendCancellableCoroutine { continuation ->
             mainScope.launch {
                 // Step 1: Interpret the pixels while taking into account the screen density
-                val contentWidthInPixels = (screenDensity.density * (width ?: MAX_WIDTH).value).roundToInt()
-                val contentHeightInPixels = (screenDensity.density * (height ?: MAX_HEIGHT).value).roundToInt()
+                val contentWidthInPixels = (screenDensity.density * (width ?: MAX_WIDTH).value).roundToInt().coerceAtLeast(1)
+                val rawHeightInPixels = (screenDensity.density * (height ?: MAX_HEIGHT).value).roundToInt().coerceAtLeast(1)
+                val contentHeightInPixels = clampExportBitmapHeightPx(contentWidthInPixels, rawHeightInPixels)
 
                 // Step 2: Create a container to hold the ComposeView temporarily
                 val composeViewContainer =
@@ -135,8 +149,8 @@ class BitmapComposer(
                         )
 
                         // Re-layout with the actual measured dimensions
-                        val actualWidth = composeViewContainer.measuredWidth
-                        val actualHeight = composeViewContainer.measuredHeight
+                        val actualWidth = composeViewContainer.measuredWidth.coerceAtLeast(1)
+                        val actualHeight = clampExportBitmapHeightPx(actualWidth, composeViewContainer.measuredHeight)
                         composeViewContainer.layout(0, 0, actualWidth, actualHeight)
 
                         val bitmap = composeView.drawToBitmap() // layout finished, draw to bitmap

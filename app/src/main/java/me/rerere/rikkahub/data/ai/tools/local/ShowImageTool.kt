@@ -28,6 +28,52 @@ internal const val MAX_SHOW_IMAGE_LONG_EDGE = 2048
 /** Total-pixel cap for the rendered output (2048 x 2048), so a tall image cannot slip past the long-edge cap alone. */
 internal const val MAX_SHOW_IMAGE_PIXELS = 2048L * 2048L
 
+/** Maximum number of source pixels materialised by a full-image decode fallback. */
+internal const val MAX_SHOW_IMAGE_DECODE_PIXELS = 2048L * 2048L
+
+/** Pixel bounds after mapping a crop to a sampled full-image decode. */
+internal data class ShowImageDecodeCrop(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+/**
+ * Smallest power-of-two sample size whose decoded dimensions fit [maxPixels].
+ * Returns null for invalid dimensions/caps rather than risking an unbounded decode.
+ */
+internal fun showImageDecodeSampleSize(
+    width: Int,
+    height: Int,
+    maxPixels: Long = MAX_SHOW_IMAGE_DECODE_PIXELS,
+): Int? {
+    if (width <= 0 || height <= 0 || maxPixels <= 0) return null
+    var sampleSize = 1
+    while (decodedDimension(width, sampleSize).toLong() * decodedDimension(height, sampleSize) > maxPixels) {
+        if (sampleSize > Int.MAX_VALUE / 2) return null
+        sampleSize *= 2
+    }
+    return sampleSize
+}
+
+private fun decodedDimension(source: Int, sampleSize: Int): Int =
+    ((source.toLong() + sampleSize - 1) / sampleSize).toInt()
+
+/** Maps source-image crop coordinates onto the conservatively rounded sampled bitmap bounds. */
+internal fun showImageDecodeCrop(
+    transform: ShowImageTransform,
+    sampleSize: Int,
+    decodedWidth: Int,
+    decodedHeight: Int,
+): ShowImageDecodeCrop? {
+    if (sampleSize <= 0 || decodedWidth <= 0 || decodedHeight <= 0) return null
+    val rightInSource = transform.x.toLong() + transform.w
+    val bottomInSource = transform.y.toLong() + transform.h
+    val left = transform.x / sampleSize
+    val top = transform.y / sampleSize
+    val right = ((rightInSource + sampleSize - 1) / sampleSize).coerceAtMost(decodedWidth.toLong()).toInt()
+    val bottom = ((bottomInSource + sampleSize - 1) / sampleSize).coerceAtMost(decodedHeight.toLong()).toInt()
+    val emptyCrop = right <= left || bottom <= top
+    if (left < 0 || top < 0 || emptyCrop) return null
+    return ShowImageDecodeCrop(left, top, right, bottom)
+}
+
 /**
  * Crop/zoom requested through `show_image`'s optional parameters (pure data so the
  * validation and the envelope label are unit-testable without Android bitmaps).
@@ -223,7 +269,11 @@ fun showImageTool(
             }
         }
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, opts)
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.onFailure {
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(error = "decode_failed", message = "could not read the image dimensions").toString(),
+            ))
+        }
         val transform =
             when (
                 val r = parseShowImageTransform(
@@ -257,7 +307,14 @@ fun showImageTool(
                 UIMessagePart.Text(envelope),
             )
         }
-        renderCroppedImage(context, file, transform, modelCanSeeImages)
+        renderCroppedImage(
+            context = context,
+            file = file,
+            transform = transform,
+            sourceWidth = opts.outWidth,
+            sourceHeight = opts.outHeight,
+            modelCanSeeImages = modelCanSeeImages,
+        )
     },
 )
 
@@ -266,68 +323,98 @@ private fun renderCroppedImage(
     context: Context,
     file: File,
     transform: ShowImageTransform,
+    sourceWidth: Int,
+    sourceHeight: Int,
     modelCanSeeImages: Boolean,
 ): List<UIMessagePart> {
-    // Decode only the crop region when possible so a huge source image is never
-    // fully materialised just to cut out a small corner; fall back to a full decode.
-    val region = runCatching {
-        file.inputStream().use { input ->
-            BitmapRegionDecoder.newInstance(input)?.decodeRegion(
-                Rect(transform.x, transform.y, transform.x + transform.w, transform.y + transform.h),
-                BitmapFactory.Options(),
+    val decodedBitmaps = mutableListOf<Bitmap>()
+    fun track(bitmap: Bitmap): Bitmap {
+        if (decodedBitmaps.none { it === bitmap }) decodedBitmaps += bitmap
+        return bitmap
+    }
+    var output: File? = null
+    try {
+        // Decode only the requested region at full resolution when possible.
+        val region = runCatching {
+            file.inputStream().use { input ->
+                BitmapRegionDecoder.newInstance(input)?.decodeRegion(
+                    Rect(transform.x, transform.y, transform.x + transform.w, transform.y + transform.h),
+                    BitmapFactory.Options(),
+                )
+            }
+        }.getOrNull()
+
+        val cropped = if (region != null) {
+            track(region)
+        } else {
+            // A full-image fallback must never materialise the source at native size.
+            val sampleSize = showImageDecodeSampleSize(sourceWidth, sourceHeight)
+                ?: return decodeFailure("image dimensions cannot be decoded safely")
+            val base = runCatching {
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sampleSize },
+                )
+            }.getOrNull()?.let(::track)
+                ?: return decodeFailure("could not decode the image within the pixel limit")
+            val bounds = showImageDecodeCrop(transform, sampleSize, base.width, base.height)
+                ?: return decodeFailure("could not map the requested crop to the sampled image")
+            track(
+                Bitmap.createBitmap(
+                    base,
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                ),
             )
         }
-    }.getOrNull()
-    val base = if (region == null) {
-        BitmapFactory.decodeFile(file.absolutePath)
-            ?: return listOf(UIMessagePart.Text(
-                ToolErrors.envelopeFor(error = "decode_failed", message = "could not decode the image").toString(),
+        val scaled = track(
+            if (cropped.width == transform.w * transform.scale && cropped.height == transform.h * transform.scale) {
+                cropped
+            } else {
+                Bitmap.createScaledBitmap(cropped, transform.w * transform.scale, transform.h * transform.scale, true)
+            },
+        )
+        val dir = File(context.cacheDir, "image-crops").apply { mkdirs() }
+        val out = File(dir, "crop_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.png")
+        output = out
+        val written = runCatching {
+            FileOutputStream(out).use { fos -> scaled.compress(Bitmap.CompressFormat.PNG, 100, fos) }
+        }.getOrDefault(false)
+        if (!written || out.length() == 0L) {
+            out.delete()
+            return listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(error = "write_failed", message = "could not write the cropped image").toString(),
             ))
-    } else {
-        null
-    }
-    val cropped = region ?: base?.let { Bitmap.createBitmap(it, transform.x, transform.y, transform.w, transform.h) }
-        ?: return listOf(UIMessagePart.Text(
-            ToolErrors.envelopeFor(error = "decode_failed", message = "could not decode the image").toString(),
-        ))
-    val scaled =
-        if (transform.scale == 1) {
-            cropped
-        } else {
-            Bitmap.createScaledBitmap(cropped, transform.w * transform.scale, transform.h * transform.scale, true)
         }
-    val dir = File(context.cacheDir, "image-crops").apply { mkdirs() }
-    val out = File(dir, "crop_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.png")
-    val written = runCatching {
-        FileOutputStream(out).use { fos -> scaled.compress(Bitmap.CompressFormat.PNG, 100, fos) }
-    }.getOrDefault(false)
-    if (!written || out.length() == 0L) {
-        out.delete()
-        if (scaled !== cropped) cropped.recycle()
-        if (base != null && cropped !== base) base.recycle()
-        scaled.recycle()
-        return listOf(UIMessagePart.Text(
-            ToolErrors.envelopeFor(error = "write_failed", message = "could not write the cropped image").toString(),
-        ))
+        val envelope = buildShowImageEnvelope(
+            path = out.absolutePath,
+            mime = "image/png",
+            sizeBytes = out.length(),
+            width = scaled.width,
+            height = scaled.height,
+            modelCanSeeImages = modelCanSeeImages,
+            sourcePath = file.absolutePath,
+            transform = transform.label,
+        )
+        return listOf(
+            UIMessagePart.Image(url = "file://${out.absolutePath}"),
+            UIMessagePart.Text(envelope),
+        )
+    } catch (_: OutOfMemoryError) {
+        output?.delete()
+        return decodeFailure("image could not be decoded within available memory")
+    } finally {
+        decodedBitmaps.forEach { bitmap ->
+            if (!bitmap.isRecycled) runCatching { bitmap.recycle() }
+        }
     }
-    val envelope = buildShowImageEnvelope(
-        path = out.absolutePath,
-        mime = "image/png",
-        sizeBytes = out.length(),
-        width = scaled.width,
-        height = scaled.height,
-        modelCanSeeImages = modelCanSeeImages,
-        sourcePath = file.absolutePath,
-        transform = transform.label,
-    )
-    if (scaled !== cropped) cropped.recycle()
-    if (base != null && cropped !== base) base.recycle()
-    scaled.recycle()
-    return listOf(
-        UIMessagePart.Image(url = "file://${out.absolutePath}"),
-        UIMessagePart.Text(envelope),
-    )
 }
+
+private fun decodeFailure(message: String): List<UIMessagePart> = listOf(
+    UIMessagePart.Text(ToolErrors.envelopeFor(error = "decode_failed", message = message).toString()),
+)
 
 /**
  * Builds the `show_image` result envelope (the text part the LLM reads). Extracted as a

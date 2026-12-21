@@ -555,4 +555,44 @@ class LlamaCppProviderTest {
 
             runtime.unload()
         }
+
+    @Test
+    fun `cpu model reloads cleanly after tryUnloadIfIdle instead of throwing no model is loaded`() =
+        runBlocking {
+            val native = ScriptedParseNative(listOf("ok" to ""))
+            val runtime = LlamaCppRuntime(native)
+            val loadedPath = AtomicReference<String?>(null)
+
+            // First CPU load (gpuLayers = 0)
+            LlamaCppProvider.ensureLoaded(
+                runtime = runtime,
+                loadedPath = loadedPath,
+                path = "/tmp/cpu-model.gguf",
+                tools = emptyList(),
+                systemPromptBytes = 0,
+                availableRamBytes = 12_000_000_000L,
+                gpuLayers = 0,
+            )
+            assertEquals(true, runtime.isLoaded)
+            assertEquals("/tmp/cpu-model.gguf", loadedPath.get())
+
+            // Simulate idle / onTrimMemory unload while provider still holds loadedPath
+            assertEquals(true, runtime.tryUnloadIfIdle())
+            assertEquals(false, runtime.isLoaded)
+
+            // Second CPU request for the same model must reload rather than calling replan() on an unloaded runtime
+            LlamaCppProvider.ensureLoaded(
+                runtime = runtime,
+                loadedPath = loadedPath,
+                path = "/tmp/cpu-model.gguf",
+                tools = emptyList(),
+                systemPromptBytes = 0,
+                availableRamBytes = 12_000_000_000L,
+                gpuLayers = 0,
+            )
+            assertEquals(true, runtime.isLoaded)
+            assertEquals("/tmp/cpu-model.gguf", loadedPath.get())
+
+            runtime.unload()
+        }
 }

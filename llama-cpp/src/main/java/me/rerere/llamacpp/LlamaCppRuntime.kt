@@ -129,6 +129,10 @@ class LlamaCppRuntime(private val native: LlamaCppNative = RealLlamaCppNative) {
     @Volatile
     private var plan: ContextPlan? = null
 
+    /** True when a native model handle is currently loaded in memory. */
+    val isLoaded: Boolean
+        get() = modelHandle != 0L
+
     /** GPU layers the current model was loaded with (0 = CPU). */
     @Volatile
     var loadedGpuLayers: Int = 0

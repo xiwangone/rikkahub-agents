@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.utils.readUtf8Bounded
 import java.io.File
 
 private const val GLOBAL_AGENTS_FILE_NAME = "AGENTS.md"
@@ -94,7 +95,13 @@ internal fun GlobalAgentsMdDialog(
     LaunchedEffect(file) {
         val loaded =
             withContext(Dispatchers.IO) {
-                runCatching { if (file.isFile) file.readText() else "" }
+                runCatching {
+                    if (file.isFile) {
+                        file.inputStream().use { it.readUtf8Bounded(MAX_GLOBAL_AGENTS_BYTES.toLong(), "AGENTS.md") }
+                    } else {
+                        ""
+                    }
+                }
             }
         loaded
             .onSuccess { if (!touched) draft = it }
@@ -113,22 +120,28 @@ internal fun GlobalAgentsMdDialog(
     val importLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            runCatching {
-                ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                    ?: error("empty stream")
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.openInputStream(uri)?.use {
+                            it.readUtf8Bounded(MAX_GLOBAL_AGENTS_BYTES.toLong(), "AGENTS.md")
+                        } ?: error("empty stream")
+                    }
+                }
+                loaded
+                    .onSuccess { imported ->
+                        draft = imported
+                        touched = true
+                        loadFailed = false
+                    }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        toaster.show(
+                            resources.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
+                            type = ToastType.Error,
+                        )
+                    }
             }
-                .onSuccess { imported ->
-                    draft = imported
-                    touched = true
-                    loadFailed = false
-                }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    toaster.show(
-                        resources.getString(R.string.workspace_global_agents_io_failed, it.message ?: ""),
-                        type = ToastType.Error,
-                    )
-                }
         }
 
     val exportLauncher =

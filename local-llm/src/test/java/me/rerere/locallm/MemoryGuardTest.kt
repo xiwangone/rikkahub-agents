@@ -81,4 +81,12 @@ class MemoryGuardTest {
             kotlin.math.abs(decision.requiredFreeBytes - expected) <= tolerance,
         )
     }
+
+    @Test fun `usable avail mem subtracts the low memory threshold`() {
+        assertEquals(3_000_000_000L, MemoryGuard.usableAvailMem(4_000_000_000L, 1_000_000_000L))
+    }
+
+    @Test fun `usable avail mem never goes negative`() {
+        assertEquals(0L, MemoryGuard.usableAvailMem(500_000_000L, 1_000_000_000L))
+    }
 }

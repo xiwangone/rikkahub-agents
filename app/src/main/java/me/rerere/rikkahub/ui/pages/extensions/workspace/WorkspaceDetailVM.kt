@@ -627,22 +627,20 @@ class WorkspaceDetailVM(
         }
         importJob = viewModelScope.launch {
             val outcome = try {
-                withContext(Dispatchers.IO) {
-                    runWorkspaceImportBatch(
-                        sources = sources,
-                        openFailedReason = context.getString(
-                            me.rerere.rikkahub.R.string.workspace_detail_import_open_failed,
-                        ),
-                        onProgress = { _importProgress.value = it },
-                    ) { name, stream ->
-                        repository.importFile(
-                            id = id,
-                            area = area,
-                            destinationPath = destinationPath,
-                            fileName = name,
-                            inputStream = stream,
-                        )
-                    }
+                runWorkspaceImportBatchOnIo(
+                    sources = sources,
+                    openFailedReason = context.getString(
+                        me.rerere.rikkahub.R.string.workspace_detail_import_open_failed,
+                    ),
+                    onProgress = { _importProgress.value = it },
+                ) { name, stream ->
+                    repository.importFile(
+                        id = id,
+                        area = area,
+                        destinationPath = destinationPath,
+                        fileName = name,
+                        inputStream = stream,
+                    )
                 }
             } finally {
                 _importProgress.value = null
@@ -665,7 +663,7 @@ class WorkspaceDetailVM(
                     lines,
                 )
             }
-            if (outcome.imported > 0) {
+            if (outcome.imported > 0 || outcome.cancelled) {
                 refresh(preserveError = failureSummary)
             } else if (failureSummary != null) {
                 _state.update { it.copy(error = failureSummary) }

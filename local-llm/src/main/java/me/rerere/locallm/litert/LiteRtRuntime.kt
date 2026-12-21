@@ -23,7 +23,10 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ToolProvider
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -87,6 +90,9 @@ class LiteRtRuntime(private val context: Context) {
     // block behind a running inference); every write still happens under [mutex].
     @Volatile
     private var loaded: LoadedModel? = null
+
+    /** True when the runtime currently holds a loaded engine for [modelPath]. */
+    fun isModelLoaded(modelPath: String): Boolean = loaded?.engineKey?.modelPath == modelPath
 
     /**
      * In-session fallback accelerator. If the preferred/probed accelerator failed and we
@@ -210,10 +216,7 @@ class LiteRtRuntime(private val context: Context) {
                         "LiteRtRuntime",
                         "armIdleTeardown: idle ${sinceLastUseMs}ms >= ${delay}ms; closing engine",
                     )
-                    try { current.conversation.close() } catch (e: IllegalStateException) { AppLogger.e("LiteRtRuntime", "Idle teardown: conversation close failed", e) }
-                    try { current.engine.close() } catch (e: IllegalStateException) { AppLogger.e("LiteRtRuntime", "Idle teardown: engine close failed", e) }
-                    loaded = null
-                    lastTelemetry = null
+                    closeLocked()
                 }
             }
         }
@@ -739,38 +742,46 @@ class LiteRtRuntime(private val context: Context) {
 
         val engine = withContext(Dispatchers.IO) {
             Engine(engineConfig).also { built ->
-                runCatching { built.initialize() }.onFailure { t ->
-                    runCatching { built.close() }
-                        .onFailure { closeError ->
-                            AppLogger.e(
-                                "LiteRtRuntime",
-                                "Engine initialize failed and cleanup close also failed",
-                                closeError,
-                            )
-                        }
+                try {
+                    built.initialize()
+                } catch (t: Throwable) {
+                    withContext(NonCancellable) {
+                        runCatching { built.close() }
+                            .onFailure { closeError ->
+                                AppLogger.e(
+                                    "LiteRtRuntime",
+                                    "Engine initialize failed and cleanup close also failed",
+                                    closeError,
+                                )
+                            }
+                    }
                     throw t
                 }
             }
         }
 
-        // Conversation creation can fail after the engine is fully initialised; the
-        // engine would otherwise leak (several GB of native memory per attempt, and
-        // ensureLoaded retries across accelerators). Close it on any failure here.
+        // Conversation creation can fail (or be cancelled) after the engine is fully
+        // initialised; the engine would otherwise leak (several GB of native memory per
+        // attempt, and ensureLoaded retries across accelerators). Close it in NonCancellable
+        // on any failure or cancellation here.
         val conv = try {
+            coroutineContext.ensureActive()
             createConversationWithFlags(
                 engine = engine,
                 backend = backend,
                 spec = conversationSpec,
             )
         } catch (t: Throwable) {
-            runCatching { engine.close() }
-                .onFailure { closeError ->
-                    AppLogger.e(
-                        "LiteRtRuntime",
-                        "Conversation creation failed and engine cleanup close also failed",
-                        closeError,
-                    )
-                }
+            withContext(NonCancellable) {
+                runCatching { engine.close() }
+                    .onFailure { closeError ->
+                        AppLogger.e(
+                            "LiteRtRuntime",
+                            "Conversation creation failed and engine cleanup close also failed",
+                            closeError,
+                        )
+                    }
+            }
             throw t
         }
         return LoadResult(engine, conv, accel, engineKey.supportImage)
@@ -1112,10 +1123,20 @@ class LiteRtRuntime(private val context: Context) {
     }
 
     private fun closeLocked() {
-        try { loaded?.conversation?.close() } catch (e: IllegalStateException) { AppLogger.e("LiteRtRuntime", "closeIfLoaded: conversation close failed", e) }
-        try { loaded?.engine?.close() } catch (e: IllegalStateException) { AppLogger.e("LiteRtRuntime", "closeIfLoaded: engine close failed", e) }
-        loaded = null
-        lastTelemetry = null
+        val current = loaded ?: return
+        try {
+            current.conversation.close()
+        } catch (e: Exception) {
+            AppLogger.e("LiteRtRuntime", "closeLocked: conversation close failed", e)
+        }
+        try {
+            current.engine.close()
+        } catch (e: Exception) {
+            AppLogger.e("LiteRtRuntime", "closeLocked: engine close failed", e)
+        } finally {
+            loaded = null
+            lastTelemetry = null
+        }
     }
 
     companion object {

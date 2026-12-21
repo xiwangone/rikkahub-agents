@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -369,9 +370,16 @@ class LlamaCppProvider(
             availableRamBytes: Long,
             gpuLayers: Int = 0,
         ) {
-            if (loadedPath.get() == path && runtime.loadedGpuLayers == gpuLayers) {
-                runtime.replan(tools, systemPromptBytes)
-                return
+            if (runtime.isLoaded && loadedPath.get() == path && runtime.loadedGpuLayers == gpuLayers) {
+                try {
+                    runtime.replan(tools, systemPromptBytes)
+                    return
+                } catch (e: IllegalStateException) {
+                    // An idle or memory-trim unload may have raced between the isLoaded
+                    // check and replan()'s mutex; fall through to a fresh load.
+                    if (e.message != "no model is loaded") throw e
+                    loadedPath.set(null)
+                }
             }
             loadedPath.set(null)
             runtime.load(path, tools, systemPromptBytes, availableRamBytes, gpuLayers = gpuLayers)
@@ -478,6 +486,8 @@ class LlamaCppProvider(
 
             val worker = launch(Dispatchers.IO) {
                 try {
+                    // Bail out before entering native prefill if the collector already cancelled.
+                    coroutineContext.ensureActive()
                     runtime.generate(appliedTemplateJson, params.maxTokens ?: DEFAULT_MAX_TOKENS) { piece ->
                         accumulated.append(piece)
                         val parsed = runtime.parse(accumulated.toString(), true, appliedTemplateJson)

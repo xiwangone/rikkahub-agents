@@ -67,6 +67,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.showFailure
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.readUtf8Bounded
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.exportImage
 import me.rerere.rikkahub.utils.getActivity
@@ -124,12 +125,16 @@ fun ChatExportSheet(
                     stringResource(id = R.string.chat_page_export_success, "Markdown")
                 OutlinedCard(
                     onClick = {
-                        if (exportToMarkdown(context, conversation, selectedMessages, includeReasoning)) {
-                            toaster.show(
-                                markdownSuccessMessage,
-                                type = ToastType.Success,
-                            )
-                            onDismissRequest()
+                        scope.launch(Dispatchers.IO) {
+                            if (exportToMarkdown(context, conversation, selectedMessages, includeReasoning)) {
+                                withContext(Dispatchers.Main) {
+                                    toaster.show(
+                                        markdownSuccessMessage,
+                                        type = ToastType.Success,
+                                    )
+                                    onDismissRequest()
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -150,9 +155,13 @@ fun ChatExportSheet(
                 val textSuccessMessage = stringResource(id = R.string.chat_page_export_success, "TXT")
                 OutlinedCard(
                     onClick = {
-                        if (exportToText(context, conversation, selectedMessages, includeReasoning)) {
-                            toaster.show(textSuccessMessage, type = ToastType.Success)
-                            onDismissRequest()
+                        scope.launch(Dispatchers.IO) {
+                            if (exportToText(context, conversation, selectedMessages, includeReasoning)) {
+                                withContext(Dispatchers.Main) {
+                                    toaster.show(textSuccessMessage, type = ToastType.Success)
+                                    onDismissRequest()
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -167,9 +176,13 @@ fun ChatExportSheet(
                 val jsonSuccessMessage = stringResource(id = R.string.chat_page_export_success, "JSON")
                 OutlinedCard(
                     onClick = {
-                        if (exportToJson(context, conversation)) {
-                            toaster.show(jsonSuccessMessage, type = ToastType.Success)
-                            onDismissRequest()
+                        scope.launch(Dispatchers.IO) {
+                            if (exportToJson(context, conversation)) {
+                                withContext(Dispatchers.Main) {
+                                    toaster.show(jsonSuccessMessage, type = ToastType.Success)
+                                    onDismissRequest()
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -282,8 +295,7 @@ fun ChatExportSheet(
                                             val jsonString =
                                                 context.contentResolver
                                                     .openInputStream(selectedUri)
-                                                    ?.bufferedReader()
-                                                    ?.use { it.readText() }
+                                                    ?.use { it.readUtf8Bounded(MAX_SESSION_IMPORT_BYTES, "session JSON") }
                                             jsonString?.let {
                                                 JsonInstant.decodeFromString<Conversation>(it)
                                                     .copy(id = kotlin.uuid.Uuid.random())
@@ -317,7 +329,7 @@ fun ChatExportSheet(
     }
 }
 
-private fun exportToText(
+private suspend fun exportToText(
     context: Context,
     conversation: Conversation,
     messages: List<UIMessage>,
@@ -346,8 +358,10 @@ private fun exportToText(
     return shareTempFile(context, filename, "text/plain", text.toByteArray(Charsets.UTF_8))
 }
 
+internal const val MAX_SESSION_IMPORT_BYTES = 32L * 1024 * 1024
+
 @Suppress("LongMethod", "CyclomaticComplexMethod") // Markdown 各类型分支平铺导出，与 TXT/JSON 路径逐段对照；拆开会打散同一份排布
-private fun exportToMarkdown(
+private suspend fun exportToMarkdown(
     context: Context,
     conversation: Conversation,
     messages: List<UIMessage>,
@@ -514,31 +528,36 @@ private suspend fun exportToImage(
         )
 
     return try {
-        val dir = context.appTempFolder
-        val file = dir.resolve(filename)
-        if (!file.exists()) {
-            file.createNewFile()
-        } else {
-            file.delete()
-            file.createNewFile()
+        val file = withContext(Dispatchers.IO) {
+            val dir = context.appTempFolder
+            val target = dir.resolve(filename)
+            if (!target.exists()) {
+                target.createNewFile()
+            } else {
+                target.delete()
+                target.createNewFile()
+            }
+
+            FileOutputStream(target).use { fos ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+            }
+
+            // Save to gallery (best-effort; a gallery-save failure must not abort sharing)
+            runCatching { context.exportImage(activity, bitmap, filename) }
+                .onFailure { AppLog.e(TAG, "exportToImage: save image to gallery failed", it) }
+            target
         }
 
-        FileOutputStream(file).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+        // Share the file on Main
+        withContext(Dispatchers.Main) {
+            val uri =
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+            shareFile(context, uri, "image/png")
         }
-
-        // Save to gallery (best-effort; a gallery-save failure must not abort sharing)
-        runCatching { context.exportImage(activity, bitmap, filename) }
-            .onFailure { AppLog.e(TAG, "exportToImage: save image to gallery failed", it) }
-
-        // Share the file
-        val uri =
-            FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file,
-            )
-        shareFile(context, uri, "image/png")
         true
     } catch (e: IOException) {
         AppLog.e(TAG, "exportToImage: share image failed", e)
@@ -587,18 +606,20 @@ private fun shareFile(
 /**
  * 导出会话为 JSON 文件，可用于导入恢复
  */
-fun exportToJson(
+suspend fun exportToJson(
     context: Context,
     conversation: Conversation,
 ): Boolean {
     val filename = "chat-export-${LocalDateTime.now().toLocalString()}.json"
 
     return try {
-        val jsonString = JsonInstant.encodeToString(Conversation.serializer(), conversation)
-        shareTempFile(context, filename, "application/json", jsonString.toByteArray())
+        val bytes = withContext(Dispatchers.IO) {
+            JsonInstant.encodeToString(Conversation.serializer(), conversation).toByteArray()
+        }
+        shareTempFile(context, filename, "application/json", bytes)
     } catch (e: IllegalArgumentException) {
         // encodeToString 抛 SerializationException（IllegalArgumentException 子类）
-        showExportFailure(context, e)
+        withContext(Dispatchers.Main) { showExportFailure(context, e) }
         false
     }
 }
@@ -614,30 +635,35 @@ private fun showExportFailure(context: Context, e: Exception) {
 
 // 文本类导出的公共收尾：写临时文件 + FileProvider + 分享。
 // 成功返回 true；写盘或分享失败时弹失败提示并返回 false，调用方只在 true 时报成功。
-private fun shareTempFile(
+private suspend fun shareTempFile(
     context: Context,
     filename: String,
     mimeType: String,
     bytes: ByteArray,
 ): Boolean {
     return try {
-        val dir = context.appTempFolder
-        val file = dir.resolve(filename)
-        if (file.exists()) {
-            file.delete()
-        }
-        file.createNewFile()
-        FileOutputStream(file).use {
-            it.write(bytes)
+        val file = withContext(Dispatchers.IO) {
+            val dir = context.appTempFolder
+            val target = dir.resolve(filename)
+            if (target.exists()) {
+                target.delete()
+            }
+            target.createNewFile()
+            FileOutputStream(target).use {
+                it.write(bytes)
+            }
+            target
         }
 
-        val uri =
-            FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file,
-            )
-        shareFile(context, uri, mimeType)
+        withContext(Dispatchers.Main) {
+            val uri =
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+            shareFile(context, uri, mimeType)
+        }
         true
     } catch (e: IOException) {
         // 文件读写 IOException、FileProvider.getUriForFile 抛 IllegalArgumentException、

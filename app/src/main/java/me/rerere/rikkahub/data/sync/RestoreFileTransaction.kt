@@ -17,6 +17,7 @@ internal object RestoreFileTransaction {
         resolveTarget: (String) -> File,
         validateInstalledState: () -> Unit,
         failAfterOperations: Int? = null,
+        syncDir: (File) -> Unit = ::syncDirectory,
     ) {
         check(!transaction.exists()) { "Unrecovered restore transaction" }
         check(transaction.mkdirs()) { "Cannot create restore transaction" }
@@ -26,27 +27,32 @@ internal object RestoreFileTransaction {
         durableWrite(File(transaction, "journal"), targets.indices.joinToString("\n") { i ->
             listOf(names[i], present[i].toString(), identifyTarget(targets[i])).joinToString("\t")
         })
-        syncDirectory(transaction)
+        syncDir(transaction)
         var operations = 0
         fun operationCompleted() {
             operations++
             if (failAfterOperations == operations) error("Injected restore installation failure")
         }
         try {
+            val dirtyOriginalDirs = LinkedHashSet<File>()
             targets.forEachIndexed { i, target ->
                 if (present[i]) {
                     move(target, File(originals, names[i]))
-                    syncDirectory(originals)
+                    dirtyOriginalDirs.add(originals)
+                    target.parentFile?.let { dirtyOriginalDirs.add(it) }
                     operationCompleted()
                 }
             }
+            syncDirectories(dirtyOriginalDirs, syncDir)
+            val dirtyTargetDirs = LinkedHashSet<File>()
             stagedToTargets.forEach { (staged, target) ->
                 require(targets.any { it == target }) { "Install target was not journaled" }
                 require(staged.isFile) { "Missing staged restore file: $staged" }
                 move(staged, target)
-                syncDirectory(requireNotNull(target.parentFile))
+                dirtyTargetDirs.add(requireNotNull(target.parentFile))
                 operationCompleted()
             }
+            syncDirectories(dirtyTargetDirs, syncDir)
             validateInstalledState()
         } catch (failure: Throwable) {
             try { rollback(transaction, resolveTarget) }

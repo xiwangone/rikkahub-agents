@@ -35,3 +35,20 @@ internal fun syncDirectory(directory: File) {
         throw IllegalStateException("Cannot durably sync restore directory", e)
     }
 }
+
+/**
+ * Coalesces directory fsyncs across a batch of renames so each unique parent directory
+ * is synced at most once instead of once per file.
+ */
+internal fun syncDirectories(
+    directories: Iterable<File>,
+    syncOne: (File) -> Unit = ::syncDirectory,
+) {
+    val seen = LinkedHashSet<String>()
+    for (dir in directories) {
+        val key = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+        if (seen.add(key)) {
+            syncOne(dir)
+        }
+    }
+}

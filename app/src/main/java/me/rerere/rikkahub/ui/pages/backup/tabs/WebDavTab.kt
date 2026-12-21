@@ -154,6 +154,12 @@ fun WebDavTab(
                     }
                 }
 
+                is BackupRunState.Cancelled -> {
+                    isBackingUp = false
+                    toaster.show(
+                        resources.getString(R.string.backup_page_operation_cancelled),
+                    )
+                }
                 is BackupRunState.NeedsPassword -> {
                     isBackingUp = false
                     showEncryptionDialog = true
@@ -509,6 +515,14 @@ fun WebDavTab(
                     },
                 )
             }
+            if (isBackingUp) {
+                OutlinedButton(
+                    onClick = { vm.cancelActiveBackup() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.backup_page_cancel_operation))
+                }
+            }
         }
     }
 
@@ -583,6 +597,13 @@ fun WebDavTab(
                                                     restoringItemId = null
                                                     showBackupFiles = false
                                                     onShowRestartDialog()
+                                                }
+
+                                                is BackupRunState.Cancelled -> {
+                                                    restoringItemId = null
+                                                    toaster.show(
+                                                        resources.getString(R.string.backup_page_operation_cancelled),
+                                                    )
                                                 }
 
                                                 is BackupRunState.NeedsPassword -> {

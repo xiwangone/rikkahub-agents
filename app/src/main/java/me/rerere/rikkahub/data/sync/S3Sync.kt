@@ -6,6 +6,7 @@ import android.content.Context
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -58,26 +59,37 @@ class S3Sync(
         AppLog.i(TAG, "testS3: Connection successful")
     }
 
-    suspend fun backupToS3(config: S3Config): BackupStats = withContext(Dispatchers.IO) {
+    suspend fun backupToS3(
+        config: S3Config,
+        onProgress: ((BackupProgress) -> Unit)? = null,
+    ): BackupStats = withContext(Dispatchers.IO) {
+        ensureActive()
         // 展开交给 prepareBackupFile：它需要先看**原始勾选**做旧配置兼容判断。
         // 网络备份按迁移包逻辑：含明文密钥（settings apiKey / 逻辑域凭据）→ 必须整包口令加密
         requireBackupEncryption()
+        onProgress?.invoke(BackupProgress(BackupProgressStage.PACKAGING))
         val prepared = prepareBackupFile(config)
+        ensureActive()
         val plainFile = prepared.file
+        onProgress?.invoke(BackupProgress(BackupProgressStage.ENCRYPTING, 0L, plainFile.length()))
         // 加密失败（缺口令）时明文包不能留在 cacheDir
         val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
             .onFailure { if (plainFile.exists()) plainFile.delete() }
             .getOrThrow()
+        ensureActive()
         val client = getS3Client(config)
         val key = "rikkahub_backups/${file.name}"
 
         try {
-            AppLog.i(TAG, "backupToS3: uploading ${file.name} (${file.length().fileSizeToString()})")
+            val total = file.length()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, 0L, total))
+            AppLog.i(TAG, "backupToS3: uploading ${file.name} (${total.fileSizeToString()})")
             client.putObject(
                 key = key,
                 file = file,
                 contentType = "application/zip"
             ).getOrThrow()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, total, total))
 
             AppLog.i(TAG, "backupToS3: Uploaded ${file.name} (${file.length().fileSizeToString()})")
             // 统计随返回值交给 UI：有解不开的凭证必须让用户知道
@@ -122,7 +134,12 @@ class S3Sync(
         S3BackupFileList(items = sorted.take(MAX_LISTED_BACKUP_FILES), totalCount = sorted.size)
     }
 
-    suspend fun restoreFromS3(config: S3Config, item: S3BackupItem) = withContext(Dispatchers.IO) {
+    suspend fun restoreFromS3(
+        config: S3Config,
+        item: S3BackupItem,
+        onProgress: ((BackupProgress) -> Unit)? = null,
+    ) = withContext(Dispatchers.IO) {
+        ensureActive()
         // 旧配置兼容判断必须在展开前取：展开会把旧 FILES 抹掉，之后就认不出旧配置了。
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
@@ -132,8 +149,11 @@ class S3Sync(
 
         try {
             // Download backup file directly to file to avoid OOM
+            onProgress?.invoke(BackupProgress(BackupProgressStage.DOWNLOADING))
             AppLog.i(TAG, "restoreFromS3: Downloading ${item.displayName}")
             client.downloadObjectToFile(item.key, backupFile).getOrThrow()
+            ensureActive()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.DECRYPTING, 0L, backupFile.length()))
 
             AppLog.i(TAG, "restoreFromS3: Downloaded ${backupFile.length().fileSizeToString()}")
 
@@ -422,6 +442,7 @@ class S3Sync(
             BoundedBackupZipInputStream(BufferedInputStream(FileInputStream(backupFile), 64 * 1024)).use { zipIn ->
                 var entry: ZipEntry?
                 while (zipIn.nextEntry.also { entry = it } != null) {
+                    ensureActive()
                     entry?.let { zipEntry ->
                         counts.processed++
 

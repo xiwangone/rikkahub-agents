@@ -672,6 +672,7 @@ private fun TextInputRow(
         var isFocused by remember { mutableStateOf(false) }
         var isFullScreen by remember { mutableStateOf(false) }
         var completionList by remember { mutableStateOf<ChatCompletionList?>(null) }
+        val pasteScope = rememberCoroutineScope()
         val receiveContentListener =
             remember(
                 settings.displaySetting.pasteLongTextAsFile,
@@ -683,16 +684,22 @@ private fun TextInputRow(
                             transferableContent.consume { item ->
                                 val uri = item.uri
                                 if (uri != null) {
-                                    val result = filesManager.createChatFilesByContentsWithResult(listOf(uri))
-                                    if (result.failed.isNotEmpty()) {
-                                        val name = filesManager.getFileNameFromUri(uri)
-                                            ?: uri.lastPathSegment ?: "file"
-                                        toaster.show(
-                                            message = fileReadFailedTemplate.format(name),
-                                            type = ToastType.Error,
-                                        )
+                                    pasteScope.launch {
+                                        val (result, failedName) = withContext(Dispatchers.IO) {
+                                            val copyResult = filesManager.createChatFilesByContentsWithResult(listOf(uri))
+                                            val name = if (copyResult.failed.isNotEmpty()) {
+                                                filesManager.getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
+                                            } else null
+                                            copyResult to name
+                                        }
+                                        if (failedName != null) {
+                                            toaster.show(
+                                                message = fileReadFailedTemplate.format(failedName),
+                                                type = ToastType.Error,
+                                            )
+                                        }
+                                        state.addImages(result.saved)
                                     }
-                                    state.addImages(result.saved)
                                 }
                                 uri != null
                             }

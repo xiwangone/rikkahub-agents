@@ -42,9 +42,11 @@ import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.ImageUtils
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+import me.rerere.rikkahub.utils.readUtf8Bounded
 import org.koin.compose.koinInject
 
 private const val TAG = "AssistantImporter"
+internal const val MAX_ASSISTANT_IMPORT_BYTES = 4L * 1024 * 1024
 
 @Composable
 fun AssistantImporter(
@@ -319,8 +321,7 @@ private suspend fun importAssistantFromUri(
                         val json =
                             context.contentResolver
                                 .openInputStream(uri)
-                                ?.bufferedReader()
-                                .use { it?.readText() }
+                                ?.use { it.readUtf8Bounded(MAX_ASSISTANT_IMPORT_BYTES, "assistant JSON") }
                                 ?: error(context.getString(R.string.assistant_importer_read_json_failed))
                         json to null
                     }

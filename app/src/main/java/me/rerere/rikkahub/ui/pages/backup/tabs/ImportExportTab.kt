@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
@@ -46,9 +47,12 @@ import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.sync.BackupCorruptException
+import me.rerere.rikkahub.data.sync.BackupProgress
+import me.rerere.rikkahub.data.sync.BackupProgressStage
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
 import me.rerere.rikkahub.data.sync.MigrationManifestVersionException
 import me.rerere.rikkahub.data.sync.NotMigrationPackageException
+import me.rerere.rikkahub.data.sync.copyToCancellable
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.StickyHeader
@@ -85,6 +89,7 @@ fun ImportExportTab(
     val resources = LocalResources.current
     val selectedBackupItems by vm.localBackupItems.collectAsStateWithLifecycle()
     val lastRollback by vm.lastMigrationRollback.collectAsStateWithLifecycle()
+    val activeProgress by vm.activeProgress.collectAsStateWithLifecycle()
     var isUploading by remember { mutableStateOf(false) }
     var showCloudConfirm by remember { mutableStateOf<WebDavBackupItem?>(null) }
     var showRollbackConfirm by remember { mutableStateOf(false) }
@@ -107,27 +112,45 @@ fun ImportExportTab(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         uri?.let { targetUri ->
-            scope.launch {
-                isExporting = true
+            vm.launchLocalTransfer(
+                onCancelled = {
+                    isExporting = false
+                    scope.launch(Dispatchers.IO) {
+                        deleteExportTargetSafely(context, targetUri)
+                    }
+                    toaster.show(
+                        resources.getString(R.string.backup_page_operation_cancelled),
+                        type = ToastType.Warning,
+                    )
+                },
+            ) { onProgress ->
+                withContext(Dispatchers.Main) { isExporting = true }
                 runCatching {
                     // 导出文件（迁移包与常规包共用「写到用户选定位置」这一步）
+                    onProgress(BackupProgress(BackupProgressStage.PACKAGING))
                     val migrationResult = if (exportType == "migration") vm.exportMigrationPackage() else null
                     val localResult = if (migrationResult == null) vm.exportToFile() else null
                     val exportFile = migrationResult?.file ?: localResult!!.file
 
-                    // 复制到用户选择的位置（大文件流式拷贝必须在 IO 调度器执行并确保临时文件清理）
+                    // Copy to the user-picked location on IO with progress/cancellation; always clean up the temp file.
                     try {
                         withContext(Dispatchers.IO) {
+                            val totalBytes = exportFile.length()
                             val outputStream = context.contentResolver.openOutputStream(targetUri)
                                 ?: error("Unable to open target output stream")
                             outputStream.use { out ->
                                 FileInputStream(exportFile).use { inputStream ->
-                                    inputStream.copyTo(out, bufferSize = 1 shl 16)
+                                    inputStream.copyToCancellable(
+                                        out = out,
+                                        stage = BackupProgressStage.UPLOADING,
+                                        totalBytes = totalBytes,
+                                        onProgress = onProgress,
+                                    )
                                 }
                             }
                         }
                     } finally {
-                        withContext(Dispatchers.IO) {
+                        withContext(NonCancellable + Dispatchers.IO) {
                             if (exportFile.exists()) exportFile.delete()
                         }
                     }
@@ -348,6 +371,13 @@ fun ImportExportTab(
                             Icon(HugeIcons.File01, null)
                         }
                     },
+                    trailingContent = if (isExporting || activeProgress != null) {
+                        {
+                            TextButton(onClick = { vm.cancelActiveBackup() }) {
+                                Text(stringResource(R.string.backup_page_cancel_operation))
+                            }
+                        }
+                    } else null,
                 )
 
                 item(

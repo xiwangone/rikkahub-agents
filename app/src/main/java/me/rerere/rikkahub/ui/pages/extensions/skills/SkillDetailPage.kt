@@ -188,21 +188,33 @@ fun SkillDetailPage(skillName: String) {
     }
 
     editingFile?.let { skillFile ->
-        EditFileDialog(
-            skillFile = skillFile,
-            readOnly = isReadOnly,
-            initialContent = remember(skillFile.relativePath) { vm.readFile(skillFile) },
-            onDismiss = { editingFile = null },
-            onConfirm = { content ->
-                vm.saveFile(skillFile.relativePath, content) { error ->
-                    if (error == null) {
-                        editingFile = null
-                    } else {
-                        toaster.show(error)
-                    }
+        var loadedContent by remember(skillFile.relativePath) { mutableStateOf<String?>(null) }
+        val readFailedMsg = stringResource(R.string.chat_input_file_read_failed, skillFile.relativePath)
+        LaunchedEffect(skillFile.relativePath) {
+            vm.readFile(skillFile)
+                .onSuccess { loadedContent = it }
+                .onFailure { err ->
+                    toaster.show(err.message ?: readFailedMsg)
+                    editingFile = null
                 }
-            },
-        )
+        }
+        loadedContent?.let { initial ->
+            EditFileDialog(
+                skillFile = skillFile,
+                readOnly = isReadOnly,
+                initialContent = initial,
+                onDismiss = { editingFile = null },
+                onConfirm = { content ->
+                    vm.saveFile(skillFile.relativePath, content) { error ->
+                        if (error == null) {
+                            editingFile = null
+                        } else {
+                            toaster.show(error)
+                        }
+                    }
+                },
+            )
+        }
     }
 
     if (showAddDialog) {

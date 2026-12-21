@@ -6,6 +6,7 @@ import android.content.Context
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -19,6 +20,8 @@ import me.rerere.rikkahub.data.sync.BackupJsonBudget
 import me.rerere.rikkahub.data.sync.BoundedBackupZipInputStream
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
+import me.rerere.rikkahub.data.sync.BackupProgress
+import me.rerere.rikkahub.data.sync.BackupProgressStage
 import me.rerere.rikkahub.data.sync.DatabaseBackup
 import me.rerere.rikkahub.data.sync.LogicalBackup
 import me.rerere.rikkahub.data.sync.LogicalDomains
@@ -75,24 +78,34 @@ class WebDavSync(
         AppLog.i(TAG, "testConnection: Connection successful")
     }
 
-    suspend fun backup(config: WebDavConfig): BackupStats = withContext(Dispatchers.IO) {
+    suspend fun backup(
+        config: WebDavConfig,
+        onProgress: ((BackupProgress) -> Unit)? = null,
+    ): BackupStats = withContext(Dispatchers.IO) {
+        ensureActive()
         // 展开交给 prepareBackupFile：它需要先看**原始勾选**做旧配置兼容判断。
         // 网络备份按迁移包逻辑：包里含明文密钥（settings 的 apiKey、逻辑域凭据），
         // 未开启口令加密时明确拒绝，绝不静默上传明文。
         requireBackupEncryption()
+        onProgress?.invoke(BackupProgress(BackupProgressStage.PACKAGING))
         val prepared = prepareBackupFile(config)
+        ensureActive()
         val plainFile = prepared.file
+        onProgress?.invoke(BackupProgress(BackupProgressStage.ENCRYPTING, 0L, plainFile.length()))
         // 加密失败（缺口令）时明文包不能留在 cacheDir
         val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
             .onFailure { if (plainFile.exists()) plainFile.delete() }
             .getOrThrow()
+        ensureActive()
         val client = getClient(config)
 
         try {
             // Ensure the backup directory exists
             AppLog.i(TAG, "backup: ensuring collection exists for ${file.name}")
             client.ensureCollectionExists().getOrThrow()
-            AppLog.i(TAG, "backup: collection ready, uploading ${file.name} (${file.length().fileSizeToString()})")
+            val total = file.length()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, 0L, total))
+            AppLog.i(TAG, "backup: collection ready, uploading ${file.name} (${total.fileSizeToString()})")
 
             // Upload the backup file (加密时为 .zip.enc，明文时为原 .zip)
             client.put(
@@ -100,6 +113,7 @@ class WebDavSync(
                 file = file,
                 contentType = "application/zip"
             ).getOrThrow()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, total, total))
 
             AppLog.i(TAG, "backup: Uploaded ${file.name} (${file.length().fileSizeToString()})")
             // 统计随返回值交给 UI：有解不开的凭证必须让用户知道，不能只报“成功”
@@ -172,7 +186,12 @@ class WebDavSync(
         target
     }
 
-    suspend fun restore(config: WebDavConfig, item: WebDavBackupItem) = withContext(Dispatchers.IO) {
+    suspend fun restore(
+        config: WebDavConfig,
+        item: WebDavBackupItem,
+        onProgress: ((BackupProgress) -> Unit)? = null,
+    ) = withContext(Dispatchers.IO) {
+        ensureActive()
         // 旧配置兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
@@ -187,8 +206,11 @@ class WebDavSync(
 
         try {
             // Download backup file directly to file to avoid OOM
+            onProgress?.invoke(BackupProgress(BackupProgressStage.DOWNLOADING))
             AppLog.i(TAG, "restore: Downloading ${item.displayName}")
             client.downloadToFile(item.displayName, backupFile).getOrThrow()
+            ensureActive()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.DECRYPTING, 0L, backupFile.length()))
 
             AppLog.i(TAG, "restore: Downloaded ${backupFile.length().fileSizeToString()}")
 
@@ -640,6 +662,7 @@ class WebDavSync(
             BoundedBackupZipInputStream(BufferedInputStream(FileInputStream(backupFile), 64 * 1024)).use { zipIn ->
             var entry: ZipEntry?
             while (zipIn.nextEntry.also { entry = it } != null) {
+                ensureActive()
                 entry?.let { zipEntry ->
                     counts.processed++
 

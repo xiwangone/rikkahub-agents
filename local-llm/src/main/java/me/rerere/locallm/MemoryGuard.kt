@@ -47,12 +47,19 @@ object MemoryGuard {
     }
 
     /**
+     * Avail memory above Android's low-memory threshold; memory below the
+     * threshold triggers LMKD kills, so it is not usable headroom.
+     */
+    internal fun usableAvailMem(availMemBytes: Long, thresholdBytes: Long): Long =
+        (availMemBytes - thresholdBytes).coerceAtLeast(0L)
+
+    /**
      * Production entry point. Reads the live availMem from ActivityManager.
      */
     fun canLoad(context: Context, modelFileBytes: Long): Decision {
         val info = ActivityManager.MemoryInfo()
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         am.getMemoryInfo(info)
-        return decide(modelFileBytes, info.availMem)
+        return decide(modelFileBytes, usableAvailMem(info.availMem, info.threshold))
     }
 }
