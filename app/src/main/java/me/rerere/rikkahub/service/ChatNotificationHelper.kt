@@ -15,7 +15,9 @@ import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.utils.cancelNotification
+import me.rerere.rikkahub.utils.showToastOnMainThread
 import me.rerere.rikkahub.utils.sendNotification
 import kotlin.uuid.Uuid
 
@@ -30,6 +32,10 @@ internal class ChatNotificationHelper(
     private val getConversation: (Uuid) -> Conversation,
     private val liveConversations: MutableSet<Uuid>,
 ) {
+    private companion object {
+        const val TAG = "ChatNotificationHelper"
+    }
+
     fun sendGenerationDoneNotification(
         conversationId: Uuid,
         senderName: String,
@@ -107,7 +113,7 @@ internal class ChatNotificationHelper(
             )
         }
         cancelLiveUpdateNotification(conversationId)
-        context.sendNotification(
+        val sent = context.sendNotification(
             channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
             notificationId = notificationId,
         ) {
@@ -123,6 +129,7 @@ internal class ChatNotificationHelper(
             publicTitle = context.getString(R.string.app_name)
             publicContent = context.getString(R.string.notification_locked_hidden)
         }
+        if (!sent) notifySendFailed("approval")
     }
 
     fun sendNeedsAnswerNotification(
@@ -181,7 +188,7 @@ internal class ChatNotificationHelper(
         } else {
             null
         }
-        context.sendNotification(
+        val sent = context.sendNotification(
             channelId = CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID,
             notificationId = notificationId,
         ) {
@@ -195,6 +202,16 @@ internal class ChatNotificationHelper(
             publicTitle = context.getString(R.string.app_name)
             publicContent = context.getString(R.string.notification_locked_hidden)
         }
+        if (!sent) notifySendFailed("completion")
+    }
+
+    // A dropped approval/completion notification must not be silent: the task
+    // may be waiting on the user with no other signal.
+    private fun notifySendFailed(kind: String) {
+        AppLog.w(TAG, "notification send failed ($kind): permission denied or notifications off")
+        context.showToastOnMainThread(
+            context.getString(R.string.notification_permission_denied_warning),
+        )
     }
 
     private fun getLiveUpdateNotificationId(conversationId: Uuid): Int = conversationId.hashCode() + 10000

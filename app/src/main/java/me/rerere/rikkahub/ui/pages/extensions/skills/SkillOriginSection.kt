@@ -71,6 +71,7 @@ fun SkillOriginSection(
     localModified: Boolean,
     hasBackup: Boolean,
     declaredTools: List<String>,
+    enabledToolNames: Set<String> = emptySet(),
     checkingUpdate: Boolean,
     updateCheck: SkillUpdateCheck?,
     onCheckUpdate: () -> Unit,
@@ -170,10 +171,14 @@ fun SkillOriginSection(
                 )
             }
             if (declaredTools.isNotEmpty()) {
+                val enabledLabel = stringResource(R.string.skill_origin_tool_enabled)
+                val disabledLabel = stringResource(R.string.skill_origin_tool_disabled)
                 Text(
                     text = stringResource(
                         R.string.skill_origin_declared_tools,
-                        declaredTools.joinToString(", "),
+                        declaredTools.joinToString(", ") { tool ->
+                            "$tool (${if (tool in enabledToolNames) enabledLabel else disabledLabel})"
+                        },
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary,

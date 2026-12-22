@@ -28,6 +28,7 @@ class SystemPromptBuilder {
         recentChatsPrompt: String = "",
         toolPrompts: List<String> = emptyList(),
         systemAddendum: String? = null,
+        toolNames: List<String> = emptyList(),
     ): Pair<String, String> {
         val stable = buildString {
             if (assistantPrompt.isNotBlank()) append(assistantPrompt)
@@ -42,7 +43,7 @@ class SystemPromptBuilder {
         val volatile = buildString {
             // 可迭代的模型行为指导放在 volatile 段开头（紧跟 stable）：位于缓存断点之后，
             // 未来调整这些指令不会使 stable 缓存前缀失效。
-            if (toolPrompts.isNotEmpty()) {
+            if (toolPrompts.isNotEmpty() || toolNames.isNotEmpty()) {
                 appendLine("Tool cost guidance: prefer low-cost text tools before expensive visual or broad tools. Use read_window_tree/browser_get_text before screenshots when text is enough, and avoid repeating high-cost tools unless the state likely changed.")
                 appendLine("Context economy: for large tool outputs (API responses, logs, file dumps), save the full result to a file and return only a summary or key lines instead of pasting everything into the conversation. Run searches in small focused batches (2-3 queries at a time) with precise keywords rather than one broad multi-query blast, and wait to see results before issuing the next batch.")
                 appendLine("Token usage: on long conversations, call check_token_usage (when available) to self-monitor token consumption and cached-token ratio; proactively suggest or trigger context compression when nearing the context limit.")
@@ -50,7 +51,7 @@ class SystemPromptBuilder {
                 // 搜索引用与图片嵌入：全局回复格式规则，原先放在 search_web 描述里，
                 // 每个工具调用都重复消耗 token。仅在搜索工具存在时注入。
                 // 放在 volatile 段（缓存断点之后），调整这段话不会让 stable 缓存前缀失效。
-                if (toolPrompts.any { it.contains("search_web") || it.contains("scrape_web") }) {
+                if (toolNames.any { it == "search_web" || it == "scrape_web" }) {
                     appendLine(
                         "Citations: after using search results, add `[citation,domain](id)` after the sentence " +
                             "(id is the short id from the result items). Multiple citations are allowed. " +
@@ -66,7 +67,7 @@ class SystemPromptBuilder {
                 }
                 // 凭证使用约定：仅在确实注入了凭证相关工具时才追加，避免无关会话被塞入无用规则。
                 // 放在 volatile 段（缓存断点之后），调整这段话不会让 stable 缓存前缀失效。
-                if (toolPrompts.any { it.contains("vault_") }) {
+                if (toolNames.any { it.startsWith("vault_") }) {
                     appendLine(
                         "Credentials: when something needs a secret (API key, token, password, private key), " +
                             "refer to it BY NAME instead of handling plaintext — never ask the user to paste a secret " +
@@ -102,9 +103,10 @@ class SystemPromptBuilder {
         recentChatsPrompt: String = "",
         toolPrompts: List<String> = emptyList(),
         systemAddendum: String? = null,
+        toolNames: List<String> = emptyList(),
     ): String {
         val (stable, volatile) = buildSections(
-            assistantPrompt, memoryPrompt, recentChatsPrompt, toolPrompts, systemAddendum
+            assistantPrompt, memoryPrompt, recentChatsPrompt, toolPrompts, systemAddendum, toolNames
         )
         return listOf(stable, volatile).filter { it.isNotBlank() }.joinToString("\n")
     }

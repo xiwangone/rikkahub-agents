@@ -862,6 +862,7 @@ internal class GenerationAgentRun(
                 recentChatsPrompt = recentChatsPrompt,
                 toolPrompts = toolPrompts,
                 systemAddendum = systemAddendum,
+                toolNames = stepTools.map { it.name },
             )
             ContextLedger.record(
                 context,

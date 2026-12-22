@@ -128,6 +128,7 @@ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionRefreshSource
 import me.rerere.rikkahub.ui.components.ai.completion.isRefreshStillRelevant
 import me.rerere.rikkahub.ui.components.ai.completion.AtReferenceCompletionProvider
+import me.rerere.rikkahub.ui.components.ai.completion.AtReferenceDetails
 import me.rerere.rikkahub.ui.components.ai.completion.localToolOptionForRegisteredVia
 import me.rerere.rikkahub.ui.components.ai.completion.SlashCommand
 import me.rerere.rikkahub.ui.components.ai.completion.SlashCommandProvider
@@ -724,8 +725,21 @@ private fun TextInputRow(
     val vaultRepository: me.rerere.rikkahub.data.vault.CredentialVaultRepository = koinInject()
     val toolEnabledDetail = stringResource(R.string.chat_at_tool_enabled_detail)
     val toolDisabledDetail = stringResource(R.string.chat_at_tool_disabled_detail)
-    val atReferenceProvider = remember(settings, assistant, vaultRepository, toolEnabledDetail, toolDisabledDetail) {
-        AtReferenceCompletionProvider(settings, assistant, vaultRepository, toolEnabledDetail, toolDisabledDetail)
+    val credentialDetail = stringResource(R.string.chat_at_credential_detail)
+    val credentialNoVaultDetail = stringResource(R.string.chat_at_credential_no_vault_detail)
+    val atReferenceProvider = remember(
+        settings, assistant, vaultRepository, toolEnabledDetail, toolDisabledDetail,
+        credentialDetail, credentialNoVaultDetail,
+    ) {
+        AtReferenceCompletionProvider(
+            settings, assistant, vaultRepository,
+            AtReferenceDetails(
+                toolEnabled = toolEnabledDetail,
+                toolDisabled = toolDisabledDetail,
+                credential = credentialDetail,
+                credentialNoVault = credentialNoVaultDetail,
+            ),
+        )
     }
     val activeCompletionProviders = remember(completionProviders, atReferenceProvider) {
         completionProviders + atReferenceProvider

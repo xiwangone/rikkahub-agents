@@ -275,10 +275,13 @@ class RouteActivity : ComponentActivity() {
             text = intent.sharedTextAsMarkdown(),
             streamUris = listOfNotNull(intent.resolveSharedStreamUri()),
         )
-        Intent.ACTION_SEND_MULTIPLE -> Screen.ShareHandler(
-            text = intent.sharedTextAsMarkdown(),
-            streamUris = intent.resolveSharedStreamUris(),
-        )
+        Intent.ACTION_SEND_MULTIPLE -> intent.resolveSharedStreamUris().let { shared ->
+            Screen.ShareHandler(
+                text = intent.sharedTextAsMarkdown(),
+                streamUris = shared.uris,
+                droppedStreamCount = shared.droppedCount,
+            )
+        }
         Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
             text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
         )
@@ -519,7 +522,8 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.ShareHandler> { key ->
                                 ShareHandlerPage(
                                     text = key.text,
-                                    images = key.streamUris
+                                    images = key.streamUris,
+                                    droppedStreamCount = key.droppedStreamCount,
                                 )
                             }
 
@@ -907,7 +911,11 @@ sealed interface Screen : NavKey {
     data object Home : Screen
 
     @Serializable
-    data class ShareHandler(val text: String, val streamUris: List<String> = emptyList()) : Screen
+    data class ShareHandler(
+        val text: String,
+        val streamUris: List<String> = emptyList(),
+        val droppedStreamCount: Int = 0,
+    ) : Screen
 
     @Serializable
     data object History : Screen

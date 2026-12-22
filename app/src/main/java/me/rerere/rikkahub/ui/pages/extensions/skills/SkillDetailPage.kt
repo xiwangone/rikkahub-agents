@@ -97,6 +97,7 @@ fun SkillDetailPage(skillName: String) {
     val localModified by vm.localModified.collectAsStateWithLifecycle()
     val hasBackup by vm.hasBackup.collectAsStateWithLifecycle()
     val declaredTools by vm.declaredTools.collectAsStateWithLifecycle()
+    val enabledToolNames by vm.enabledToolNames.collectAsStateWithLifecycle()
     val checkingUpdate by vm.checkingUpdate.collectAsStateWithLifecycle()
     val updateCheck by vm.updateCheck.collectAsStateWithLifecycle()
     val derivedSourceHasUpdate by vm.derivedSourceHasUpdate.collectAsStateWithLifecycle()
@@ -187,6 +188,7 @@ fun SkillDetailPage(skillName: String) {
                 localModified = localModified,
                 hasBackup = hasBackup,
                 declaredTools = declaredTools,
+                enabledToolNames = enabledToolNames,
                 checkingUpdate = checkingUpdate,
                 updateCheck = updateCheck,
                 onCheckUpdate = { vm.checkUpdate() },

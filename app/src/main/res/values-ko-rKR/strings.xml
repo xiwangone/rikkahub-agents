@@ -867,7 +867,7 @@
   <string name="setting_display_page_message_jumper_position_desc">메시지 점퍼를 왼쪽으로 이동</string>
   <string name="setting_display_page_message_jumper_position_title">메시지 점퍼 위치</string>
   <string name="setting_display_page_notification_message_generated">메시지 생성 완료 알림 활성화</string>
-  <string name="setting_display_page_notification_message_generated_desc">앱이 전경에 있지 않을 때 메시지가 생성되면 알림 표시</string>
+  <string name="setting_display_page_notification_message_generated_desc">앱이 전경에 있지 않을 때 메시지가 생성되면 승인 버튼과 빠른 답장을 포함해 알림 표시</string>
   <string name="setting_display_page_paste_long_text_as_file_desc">복사한 텍스트가 임계값을 초과하면 자동으로 파일 첨부로 저장</string>
   <string name="setting_display_page_paste_long_text_as_file_title">긴 텍스트를 파일로 붙여넣기</string>
   <string name="setting_display_page_paste_long_text_threshold_title">텍스트 길이 임계값</string>
@@ -5385,6 +5385,13 @@
     <string name="skill_origin_local_modified">로컬 내용이 설치 버전과 다릅니다</string>
     <string name="skill_origin_last_editor">마지막 편집: %1$s</string>
     <string name="skill_origin_declared_tools">이 스킬이 참조하는 도구: %1$s. 어시스턴트에 활성화되지 않은 도구는 도구 설정에서 켜세요.</string>
+    <string name="notification_permission_denied_warning">알림 권한이 꺼져 있습니다: 승인 및 완료 알림이 표시되지 않습니다</string>
+    <string name="notification_permission_denied_warning_desc">탭하여 알림 권한을 허용하거나 시스템 설정에서 켜세요</string>
+    <string name="share_handler_dropped_notice">공유 항목 %1$d개가 한도를 초과해 버려졌습니다. 처음 %2$d개만 유지됩니다</string>
+    <string name="chat_at_credential_detail">$$이름 참조를 삽입합니다. 값은 보관함에 머물고 앱 내부에서 해석됩니다</string>
+    <string name="chat_at_credential_no_vault_detail">$$이름 참조를 삽입하지만 이 어시스턴트에는 보관함 도구가 아직 켜져 있지 않습니다</string>
+    <string name="skill_origin_tool_enabled">현재 어시스턴트에서 켜짐</string>
+    <string name="skill_origin_tool_disabled">현재 어시스턴트에서 꺼짐</string>
     <string name="skill_update_check">업데이트 확인</string>
     <string name="skill_update_checking">확인 중…</string>
     <string name="skill_update_up_to_date">이미 최신 버전입니다</string>

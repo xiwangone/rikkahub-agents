@@ -45,6 +45,7 @@ import org.koin.core.parameter.parametersOf
 fun ShareHandlerPage(
     text: String,
     images: List<String> = emptyList(),
+    droppedStreamCount: Int = 0,
 ) {
     val vm: ShareHandlerVM = koinViewModel(parameters = { parametersOf(text) })
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -96,6 +97,18 @@ fun ShareHandlerPage(
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
                         )
+
+                        if (droppedStreamCount > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.share_handler_dropped_notice,
+                                    droppedStreamCount,
+                                    images.size,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
 
                         // Shared streams may be any file type now, not only
                         // images: preview images, name everything else.

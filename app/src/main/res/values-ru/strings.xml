@@ -862,7 +862,7 @@
   <string name="setting_display_page_message_jumper_position_desc">Переместить переходчик сообщений влево</string>
   <string name="setting_display_page_message_jumper_position_title">Положение перехода к сообщению</string>
   <string name="setting_display_page_notification_message_generated">Включить уведомление после генерации сообщения</string>
-  <string name="setting_display_page_notification_message_generated_desc">Показывать уведомление при генерации сообщения, если приложение не активно</string>
+  <string name="setting_display_page_notification_message_generated_desc">Показывать уведомление при генерации сообщения, если приложение не активно, включая кнопки одобрения и быстрый ответ</string>
   <string name="setting_display_page_paste_long_text_as_file_desc">При вставке текста, превышающего порог, автоматически сохранять его как файл-вложение</string>
   <string name="setting_display_page_paste_long_text_as_file_title">Вставлять длинный текст как файл</string>
   <string name="setting_display_page_paste_long_text_threshold_title">Порог длины текста</string>
@@ -5389,6 +5389,13 @@
     <string name="skill_origin_local_modified">Локальная копия отличается от установленной версии</string>
     <string name="skill_origin_last_editor">Последний редактор: %1$s</string>
     <string name="skill_origin_declared_tools">Инструменты, на которые ссылается навык: %1$s. Если инструмент не включён у ассистента, включите его в настройках инструментов.</string>
+    <string name="notification_permission_denied_warning">Разрешение на уведомления выключено: уведомления об одобрении и завершении не появятся</string>
+    <string name="notification_permission_denied_warning_desc">Нажмите, чтобы выдать разрешение, или включите его в системных настройках</string>
+    <string name="share_handler_dropped_notice">%1$d общих элементов отброшено (превышен лимит); сохранены только первые %2$d</string>
+    <string name="chat_at_credential_detail">Вставляет ссылку $$имя; значение остаётся в хранилище и разрешается внутри приложения</string>
+    <string name="chat_at_credential_no_vault_detail">Вставляет ссылку $$имя, но инструменты хранилища для этого ассистента ещё не включены</string>
+    <string name="skill_origin_tool_enabled">включено у текущего ассистента</string>
+    <string name="skill_origin_tool_disabled">не включено у текущего ассистента</string>
     <string name="skill_update_check">Проверить обновления</string>
     <string name="skill_update_checking">Проверка…</string>
     <string name="skill_update_up_to_date">Уже актуальная версия</string>

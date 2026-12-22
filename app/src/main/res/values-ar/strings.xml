@@ -924,7 +924,7 @@
   <string name="setting_display_page_message_jumper_position_desc">نقل أداة الانتقال بين الرسائل إلى الجانب الأيسر</string>
   <string name="setting_display_page_message_jumper_position_title">موضع أداة الانتقال بين الرسائل</string>
   <string name="setting_display_page_notification_message_generated">تمكين الإشعار بعد توليد الرسالة</string>
-  <string name="setting_display_page_notification_message_generated_desc">عرض إشعار عند توليد رسالة إذا لم يكن التطبيق في المقدمة</string>
+  <string name="setting_display_page_notification_message_generated_desc">عرض إشعار عند توليد رسالة إذا لم يكن التطبيق في المقدمة، بما في ذلك أزرار الموافقة والرد السريع</string>
   <string name="setting_display_page_paste_long_text_as_file_desc">عند تجاوز النص المُلصق للحد، يُحفظ تلقائيًا كمرفق ملف</string>
   <string name="setting_display_page_paste_long_text_as_file_title">لصق النص الطويل كملف</string>
   <string name="setting_display_page_paste_long_text_threshold_title">حد طول النص</string>
@@ -5392,6 +5392,13 @@
     <string name="skill_origin_local_modified">النسخة المحلية تختلف عن النسخة المثبتة</string>
     <string name="skill_origin_last_editor">آخر محرر: %1$s</string>
     <string name="skill_origin_declared_tools">الأدوات التي تشير إليها المهارة: %1$s. إذا لم تكن أداة مفعّلة لدى المساعد، فعّلها في إعدادات الأدوات.</string>
+    <string name="notification_permission_denied_warning">إذن الإشعارات متوقف: لن تظهر إشعارات الموافقة والإكمال</string>
+    <string name="notification_permission_denied_warning_desc">انقر لمنح إذن الإشعارات أو فعّله من إعدادات النظام</string>
+    <string name="share_handler_dropped_notice">تم إسقاط %1$d عنصر مشترك (تم بلوغ الحد)؛ يتم الاحتفاظ بأول %2$d فقط</string>
+    <string name="chat_at_credential_detail">يدرج مرجع $$الاسم؛ تبقى القيمة في الخزنة وتُحل داخل التطبيق</string>
+    <string name="chat_at_credential_no_vault_detail">يدرج مرجع $$الاسم، لكن أدوات الخزنة غير مفعّلة لهذا المساعد بعد</string>
+    <string name="skill_origin_tool_enabled">مفعّلة لدى المساعد الحالي</string>
+    <string name="skill_origin_tool_disabled">غير مفعّلة لدى المساعد الحالي</string>
     <string name="skill_update_check">فحص التحديثات</string>
     <string name="skill_update_checking">جارٍ الفحص…</string>
     <string name="skill_update_up_to_date">النسخة محدثة بالفعل</string>

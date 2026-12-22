@@ -867,7 +867,7 @@
   <string name="setting_display_page_message_jumper_position_desc">メッセージジャンパーを左側に移動</string>
   <string name="setting_display_page_message_jumper_position_title">メッセージジャンパーの位置</string>
   <string name="setting_display_page_notification_message_generated">メッセージ生成後に通知を有効にする</string>
-  <string name="setting_display_page_notification_message_generated_desc">アプリがフォアグラウンドにないときにメッセージが生成されたら通知を表示する</string>
+  <string name="setting_display_page_notification_message_generated_desc">アプリがフォアグラウンドにないときにメッセージが生成されたら、承認ボタンとクイック返信付きで通知を表示する</string>
   <string name="setting_display_page_paste_long_text_as_file_desc">テキストを貼り付けた際にしきい値を超える場合、自動的にファイル添付として保存します</string>
   <string name="setting_display_page_paste_long_text_as_file_title">長いテキストをファイルとして貼り付け</string>
   <string name="setting_display_page_paste_long_text_threshold_title">文字数しきい値</string>
@@ -5385,6 +5385,13 @@
     <string name="skill_origin_local_modified">ローカルの内容がインストール版と異なります</string>
     <string name="skill_origin_last_editor">最終編集: %1$s</string>
     <string name="skill_origin_declared_tools">このスキルが参照するツール: %1$s。アシスタントで有効でない場合はツール設定で有効化してください。</string>
+    <string name="notification_permission_denied_warning">通知権限がオフです：承認と完了の通知は表示されません</string>
+    <string name="notification_permission_denied_warning_desc">タップして通知権限を許可するか、システム設定でオンにしてください</string>
+    <string name="share_handler_dropped_notice">共有項目 %1$d 件が上限を超えて破棄されました。最初の %2$d 件のみ保持します</string>
+    <string name="chat_at_credential_detail">$$名前 参照を挿入します。値は保管庫内に留まり、アプリ内で解決されます</string>
+    <string name="chat_at_credential_no_vault_detail">$$名前 参照を挿入しますが、このアシスタントでは保管庫ツールが未有効です</string>
+    <string name="skill_origin_tool_enabled">現在のアシスタントで有効</string>
+    <string name="skill_origin_tool_disabled">現在のアシスタントで無効</string>
     <string name="skill_update_check">更新を確認</string>
     <string name="skill_update_checking">確認中…</string>
     <string name="skill_update_up_to_date">最新版です</string>

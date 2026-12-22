@@ -83,12 +83,18 @@ private val indexedLocalToolOptions: List<LocalToolOption> = listOf(
 internal fun localToolOptionForRegisteredVia(registeredVia: String): LocalToolOption? =
     indexedLocalToolOptions.firstOrNull { "LocalToolOption.${it::class.simpleName}" == registeredVia }
 
+data class AtReferenceDetails(
+    val toolEnabled: String,
+    val toolDisabled: String,
+    val credential: String = "",
+    val credentialNoVault: String = "",
+)
+
 class AtReferenceCompletionProvider(
     private val settings: Settings,
     private val currentAssistant: Assistant,
     private val vaultRepository: CredentialVaultRepository,
-    private val toolEnabledDetail: String,
-    private val toolDisabledDetail: String,
+    private val details: AtReferenceDetails,
 ) : ChatCompletionProvider {
     override val id: String = "at_reference"
 
@@ -126,7 +132,7 @@ class AtReferenceCompletionProvider(
                 ChatCompletionItem(
                     label = entry.toolName,
                     insertText = "",
-                    detail = if (enabled) toolEnabledDetail else toolDisabledDetail,
+                    detail = if (enabled) details.toolEnabled else details.toolDisabled,
                     actionKey = "tool:${entry.toolName}",
                 )
             }
@@ -134,6 +140,14 @@ class AtReferenceCompletionProvider(
                 ChatCompletionItem(
                     label = name,
                     insertText = credentialReferenceText(name),
+                    // $$NAME is a by-name reference resolved inside the app; the
+                    // value never enters chat. Without vault tools enabled for
+                    // this assistant the reference cannot be used, say so here.
+                    detail = if (LocalToolOption.VaultTools in currentAssistant.localTools) {
+                        details.credential
+                    } else {
+                        details.credentialNoVault
+                    },
                     actionKey = "credential:$name",
                 )
             }

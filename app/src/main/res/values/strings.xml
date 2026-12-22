@@ -1079,7 +1079,7 @@
   <string name="setting_display_page_message_jumper_position_desc">Move  Message Jumper to left side</string>
   <string name="setting_display_page_message_jumper_position_title">Message Jumper Position</string>
   <string name="setting_display_page_notification_message_generated">Enable notification after message generated</string>
-  <string name="setting_display_page_notification_message_generated_desc">Show a notification when a message is generated if the app is not in the foreground</string>
+  <string name="setting_display_page_notification_message_generated_desc">Show a notification when a message is generated if the app is not in the foreground, including approval buttons and quick reply</string>
   <string name="setting_display_page_paste_long_text_as_file_desc">When pasting text exceeds the threshold, automatically save it as a file attachment</string>
   <string name="setting_display_page_paste_long_text_as_file_title">Paste Long Text as File</string>
   <string name="setting_display_page_paste_long_text_threshold_title">Text Length Threshold</string>
@@ -5382,6 +5382,13 @@
     <string name="skill_origin_local_modified">Local copy differs from the installed version</string>
     <string name="skill_origin_last_editor">Last edited by: %1$s</string>
     <string name="skill_origin_declared_tools">Tools this skill references: %1$s. If one is not enabled for the assistant, enable it in the assistant tool settings.</string>
+    <string name="notification_permission_denied_warning">Notification permission is off: approval and completion notifications will not appear</string>
+    <string name="notification_permission_denied_warning_desc">Tap to grant the notification permission, or turn it on in system settings</string>
+    <string name="share_handler_dropped_notice">%1$d shared item(s) were dropped (limit reached); only the first %2$d are kept</string>
+    <string name="chat_at_credential_detail">Inserts a $$name reference; the value stays in the vault and is resolved inside the app</string>
+    <string name="chat_at_credential_no_vault_detail">Inserts a $$name reference, but vault tools are not enabled for this assistant yet</string>
+    <string name="skill_origin_tool_enabled">enabled for current assistant</string>
+    <string name="skill_origin_tool_disabled">not enabled for current assistant</string>
     <string name="skill_update_check">Check for updates</string>
     <string name="skill_update_checking">Checking…</string>
     <string name="skill_update_up_to_date">Already up to date</string>

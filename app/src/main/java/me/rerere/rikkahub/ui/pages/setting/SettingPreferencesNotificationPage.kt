@@ -185,6 +185,22 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             Text(stringResource(R.string.setting_display_page_notification_message_generated_desc))
                         },
                     )
+                    if (displaySetting.enableNotificationOnMessageGeneration &&
+                        !permissionState.allPermissionsGranted
+                    ) {
+                        item(
+                            onClick = { permissionState.requestPermissions() },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.notification_permission_denied_warning),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.notification_permission_denied_warning_desc))
+                            },
+                        )
+                    }
                     if (displaySetting.enableNotificationOnMessageGeneration) {
                         switchItem(
                             checked = displaySetting.enableLiveUpdateNotification,

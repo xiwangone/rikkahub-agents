@@ -71,4 +71,36 @@ class SystemPromptBuilderTest {
             builder.build(assistantPrompt = "A", memoryPrompt = "M"),
         )
     }
+
+    @Test
+    fun `search citation rules inject by tool name not prompt text`() {
+        val withSearch = builder.build(
+            assistantPrompt = "A",
+            toolPrompts = listOf(""),
+            toolNames = listOf("search_web"),
+        )
+        assertTrue(withSearch.contains("Citations:"))
+        val promptTextOnly = builder.build(
+            assistantPrompt = "A",
+            toolPrompts = listOf("mentions search_web in prose"),
+            toolNames = listOf("read_file"),
+        )
+        assertFalse(promptTextOnly.contains("Citations:"))
+    }
+
+    @Test
+    fun `credential convention injects by vault tool name`() {
+        val withVault = builder.build(
+            assistantPrompt = "A",
+            toolPrompts = listOf(""),
+            toolNames = listOf("vault_credential_names"),
+        )
+        assertTrue(withVault.contains("Credentials:"))
+        val without = builder.build(
+            assistantPrompt = "A",
+            toolPrompts = listOf("vault_ mentioned in prose"),
+            toolNames = listOf("read_file"),
+        )
+        assertFalse(without.contains("Credentials:"))
+    }
 }

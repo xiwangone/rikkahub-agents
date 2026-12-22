@@ -11,7 +11,11 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
+import me.rerere.rikkahub.data.ai.tools.registry.ToolIndex
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.readBoundedSkillText
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.ai.completion.localToolOptionForRegisteredVia
 import me.rerere.rikkahub.skills.SkillOriginMeta
 import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillSourceStore
@@ -38,6 +42,7 @@ sealed class SkillFileNode {
 class SkillDetailVM(
     private val context: Context,
     private val skillManager: SkillManager,
+    private val settingsStore: SettingsStore,
 ) : ViewModel() {
     private val _tree = MutableStateFlow<List<SkillFileNode>>(emptyList())
     val tree = _tree.asStateFlow()
@@ -57,6 +62,10 @@ class SkillDetailVM(
 
     private val _declaredTools = MutableStateFlow<List<String>>(emptyList())
     val declaredTools = _declaredTools.asStateFlow()
+
+    /** Tool names enabled for the current assistant, for declared-tool state labels. */
+    private val _enabledToolNames = MutableStateFlow<Set<String>>(emptySet())
+    val enabledToolNames = _enabledToolNames.asStateFlow()
 
     private val _checkingUpdate = MutableStateFlow(false)
     val checkingUpdate = _checkingUpdate.asStateFlow()
@@ -89,6 +98,10 @@ class SkillDetailVM(
             _localModified.value = originStore.isLocallyModified(skillName, meta)
             _hasBackup.value = originStore.hasBackup(skillName)
             _declaredTools.value = originStore.declaredTools(skillName)
+            val settings = settingsStore.settingsFlow.value
+            val assistant = settings.assistants.firstOrNull { it.id == settings.assistantId }
+                ?: settings.assistants.firstOrNull()
+            _enabledToolNames.value = assistant?.let { enabledToolNamesFor(it) } ?: emptySet()
             val derivedSource = originStore.derivedSourceMeta(meta)
             _derivedSourceHasUpdate.value = derivedSource?.hasUpdateBadge == true
             _derivedSourceMissing.value = meta.type == SkillOriginType.DERIVED &&
@@ -241,3 +254,27 @@ class SkillDetailVM(
         }
     }
 }
+
+/**
+ * Tool names the assistant can actually call, mirroring the @-menu enablement
+ * rules: LocalToolOption-backed tools follow the assistant switches, memory
+ * and web search follow their toggles, workspace/skill tools follow the
+ * workspace binding and enabled skills.
+ */
+internal fun enabledToolNamesFor(assistant: Assistant): Set<String> =
+    ToolIndex.entries.asSequence()
+        .filter { entry ->
+            val option = localToolOptionForRegisteredVia(entry.registeredVia)
+            when {
+                option != null -> option in assistant.localTools
+                entry.registeredVia.startsWith("ChatToolFactory.memoryToolsIfEnabled") ->
+                    assistant.enableMemory
+                entry.registeredVia.startsWith("ChatToolFactory.createSearchTools") ->
+                    assistant.enableWebSearch
+                entry.registeredVia.startsWith("ChatToolFactory.workspaceAndSkillTools") ->
+                    assistant.workspaceId != null || assistant.enabledSkills.isNotEmpty()
+                else -> false
+            }
+        }
+        .map { it.toolName }
+        .toSet()

@@ -861,7 +861,7 @@
   <string name="setting_display_page_message_jumper_position_desc">將訊息跳轉按鈕移至左側</string>
   <string name="setting_display_page_message_jumper_position_title">訊息跳轉位置</string>
   <string name="setting_display_page_notification_message_generated">在訊息產生後啟用通知</string>
-  <string name="setting_display_page_notification_message_generated_desc">當應用程式不在前景時，若產生新訊息則顯示通知</string>
+  <string name="setting_display_page_notification_message_generated_desc">當應用程式不在前景時，若產生新訊息則顯示通知，含審批按鈕與快捷回覆</string>
   <string name="setting_display_page_paste_long_text_as_file_desc">貼上文字超過上限時，自動儲存為檔案附件</string>
   <string name="setting_display_page_paste_long_text_as_file_title">貼上長文字為檔案</string>
   <string name="setting_display_page_paste_long_text_threshold_title">文字長度閾值</string>
@@ -5384,6 +5384,13 @@
     <string name="skill_origin_local_modified">本機內容與安裝版本不一致</string>
     <string name="skill_origin_last_editor">最後編輯：%1$s</string>
     <string name="skill_origin_declared_tools">此技能引用的工具：%1$s。若某工具未在助手開啟，請到助手工具設定開啟。</string>
+    <string name="notification_permission_denied_warning">通知權限未開啟：審批與完成通知不會出現</string>
+    <string name="notification_permission_denied_warning_desc">點按授予通知權限，或到系統設定裡開啟</string>
+    <string name="share_handler_dropped_notice">%1$d 個分享項超出上限已被捨棄，只保留前 %2$d 個</string>
+    <string name="chat_at_credential_detail">插入 $$名稱 引用；值留在憑證庫內，由 App 內部解析</string>
+    <string name="chat_at_credential_no_vault_detail">插入 $$名稱 引用，但目前助手尚未開啟憑證工具</string>
+    <string name="skill_origin_tool_enabled">目前助手已開啟</string>
+    <string name="skill_origin_tool_disabled">目前助手未開啟</string>
     <string name="skill_update_check">檢查更新</string>
     <string name="skill_update_checking">檢查中…</string>
     <string name="skill_update_up_to_date">已是最新</string>

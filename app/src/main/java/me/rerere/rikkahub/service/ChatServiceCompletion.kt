@@ -479,10 +479,12 @@ private suspend fun ChatService.runGenerationStream(
                     ?: me.rerere.rikkahub.data.ai.limits.ToolRuntimeLimits.maxToolSteps,
             processingStatus = session.processingStatus,
             onRetryDiagnosed = onRetryDiagnosed,
-            systemAddendum =
-                me.rerere.rikkahub.data.ai.tools
+            systemAddendum = temporaryChatAddendum(
+                isTemporary = conversation.isTemporary,
+                existing = me.rerere.rikkahub.data.ai.tools
                     .ConversationSystemAddendum
                     .get(conversationId),
+            ),
             isToolAutoApproved = { toolName -> isToolAutoApprovedForConversation(conversationId, toolName) },
             // 生成期间用户又发了消息：当前 step 结束就收尾（turn-end 派发新一轮），
             // 不必等整轮 tool-call 循环跑完；只查不取，消费交给 dispatchNextQueuedMessage。
@@ -1011,4 +1013,19 @@ internal suspend fun persistConversationWithRetry(
     }
     lastError?.let(onFinalFailure)
     return false
+}
+
+/**
+ * Temporary (incognito) chats must tell the assistant where it is: the
+ * conversation itself is discarded on exit, but tool side effects (memory,
+ * files, credentials) still persist, so the assistant should not create
+ * lasting side effects unless the user explicitly asks.
+ */
+internal fun temporaryChatAddendum(isTemporary: Boolean, existing: String?): String? {
+    if (!isTemporary) return existing
+    val notice = "Temporary chat: this conversation is not saved and will be discarded when " +
+        "the user leaves it. Tool side effects (memory, files, credentials, scheduled " +
+        "tasks) still persist after exit, so do not create lasting side effects unless " +
+        "the user explicitly asks for them."
+    return listOfNotNull(existing?.takeIf { it.isNotBlank() }, notice).joinToString("\n")
 }
