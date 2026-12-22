@@ -75,6 +75,8 @@ genaiPrompt = "1.0.0-beta5"
 snakeyaml = "2.7"
 
 profileinstaller = "1.4.1"
+benchmarkMacroJunit4 = "1.3.4"
+uiautomator = "2.3.0"
 leakcanary = "2.14"
 [libraries]
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
@@ -195,6 +197,8 @@ guava-listenablefuture = { module = "com.google.guava:listenablefuture", version
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
+androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmarkMacroJunit4" }
+androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 leakcanary-android = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanary" }
 
 [plugins]

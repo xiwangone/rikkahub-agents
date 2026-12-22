@@ -315,6 +315,10 @@ class ConversationRepository(
         return conversationDAO.existsById(uuid.toString())
     }
 
+    /** Persisted, user-facing conversation with the newest update timestamp (not a saved preference). */
+    suspend fun getMostRecentlyUpdatedConversationId(): String? =
+        conversationDAO.getMostRecentlyUpdatedConversationId()
+
     suspend fun countConversations(): Int {
         return conversationDAO.countAll()
     }
@@ -324,6 +328,7 @@ class ConversationRepository(
         }.toMap()
 
     suspend fun insertConversation(conversation: Conversation) = withContext(Dispatchers.IO) {
+        if (conversation.isTemporary) return@withContext
         val convEntity = conversationToConversationEntity(conversation)
         val nodeEntities = buildMessageNodeEntities(conversation.id.toString(), conversation.messageNodes)
         database.withTransaction {
@@ -340,7 +345,7 @@ class ConversationRepository(
      */
     suspend fun insertConversationsAtomically(conversations: List<Conversation>) =
         withContext(Dispatchers.IO) {
-            val prepared = conversations.map { conversation ->
+            val prepared = conversations.filterNot { it.isTemporary }.map { conversation ->
                 Triple(
                     conversation,
                     conversationToConversationEntity(conversation),
@@ -365,6 +370,7 @@ class ConversationRepository(
         conversation: Conversation,
         syncFts: Boolean = true,
     ) = withContext(Dispatchers.IO) {
+        if (conversation.isTemporary) return@withContext
         if (shouldRefuseNodeRewrite(conversation)) {
             // 加载时跳过过消息页（blob 超限）或坏节点，快照不完整：按位置重建 node_index
             // 会写错行，全删重插会删掉被跳过的节点。但也不能什么都不写——这一轮新消息
@@ -411,6 +417,24 @@ class ConversationRepository(
             if (syncFts) {
                 messageFtsManager.indexConversationInTransaction(conversation)
             }
+        }
+    }
+
+    /**
+     * Clear one conversation's visible context without deleting its shell or settings.
+     * The conversation row update, message nodes, compressed archives and search index
+     * share one Room transaction so readers never observe a partially cleared history.
+     */
+    suspend fun clearConversationContext(conversation: Conversation) = withContext(Dispatchers.IO) {
+        val conversationId = conversation.id.toString()
+        val entity = conversationToConversationEntity(conversation)
+        database.withTransaction {
+            if (conversationDAO.existsById(conversationId)) {
+                conversationDAO.update(entity)
+            }
+            messageNodeDAO.deleteByConversation(conversationId)
+            database.compressedArchiveDao().deleteByConversation(conversationId)
+            messageFtsManager.deleteConversationInTransaction(conversationId)
         }
     }
 
@@ -527,6 +551,32 @@ class ConversationRepository(
         conversationDAO.updatePinned(id = conversationId.toString(), isPinned = isPinned)
     }
 
+    /** 单列更新会话归档状态，不触碰消息节点与预览。 */
+    suspend fun updateConversationArchived(conversationId: Uuid, isArchived: Boolean) {
+        conversationDAO.updateArchived(id = conversationId.toString(), isArchived = isArchived)
+    }
+
+    fun getArchivedConversations(sortByCreatedAt: Boolean = false): Flow<List<Conversation>> {
+        return conversationDAO
+            .getArchivedConversations(sortByCreatedAt)
+            .map { list ->
+                list.map { entity -> conversationEntityToConversation(entity, emptyList()) }
+            }
+    }
+
+    fun getArchivedConversationsOfAssistant(
+        assistantId: Uuid,
+        sortByCreatedAt: Boolean = false,
+    ): Flow<List<Conversation>> {
+        return conversationDAO
+            .getArchivedConversationsOfAssistant(assistantId.toString(), sortByCreatedAt)
+            .map { list ->
+                list.map { entity -> conversationEntityToConversation(entity, emptyList()) }
+            }
+    }
+
+    fun countArchivedFlow(): Flow<Int> = conversationDAO.countArchivedFlow()
+
     /** 单列更新会话所属助手并清空文件夹归属（文件夹按助手分组）。 */
     suspend fun updateConversationAssistantId(conversationId: Uuid, assistantId: Uuid) {
         conversationDAO.updateAssistantId(id = conversationId.toString(), assistantId = assistantId.toString())
@@ -538,6 +588,7 @@ class ConversationRepository(
             assistantId = Uuid.parse(entity.assistantId),
             title = entity.title,
             isPinned = entity.isPinned,
+            isArchived = entity.isArchived,
             createAt = Instant.ofEpochMilli(entity.createAt),
             updateAt = Instant.ofEpochMilli(entity.updateAt),
             messageNodes = emptyList(),
@@ -640,6 +691,7 @@ data class LightConversationEntity(
     val assistantId: String,
     val title: String,
     val isPinned: Boolean,
+    val isArchived: Boolean = false,
     val createAt: Long,
     val updateAt: Long,
     val folderId: String = "",
@@ -663,6 +715,7 @@ internal fun conversationToConversationEntityImpl(conversation: Conversation): C
         assistantId = conversation.assistantId.toString(),
         chatSuggestions = JsonInstant.encodeToString(conversation.chatSuggestions).replaceLoneSurrogates(),
         isPinned = conversation.isPinned,
+        isArchived = conversation.isArchived,
         customSystemPrompt = conversation.customSystemPrompt ?: "",
         modeInjectionIds = JsonInstant.encodeToString(conversation.modeInjectionIds),
         lorebookIds = JsonInstant.encodeToString(conversation.lorebookIds),
@@ -700,6 +753,7 @@ internal fun conversationEntityToConversationImpl(
         assistantId = Uuid.parse(conversationEntity.assistantId),
         chatSuggestions = decodeChatSuggestions(conversationEntity.id, conversationEntity.chatSuggestions),
         isPinned = conversationEntity.isPinned,
+        isArchived = conversationEntity.isArchived,
         customSystemPrompt = conversationEntity.customSystemPrompt.ifEmpty { null },
         modeInjectionIds = JsonInstant.decodeFromString(conversationEntity.modeInjectionIds),
         lorebookIds = JsonInstant.decodeFromString(conversationEntity.lorebookIds),

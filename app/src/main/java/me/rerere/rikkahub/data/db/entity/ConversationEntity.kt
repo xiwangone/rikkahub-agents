@@ -60,4 +60,6 @@ data class ConversationEntity(
     // conversation is saved again after this column was added.
     @ColumnInfo("preview", defaultValue = "")
     val preview: String = "",
+    @ColumnInfo("is_archived", defaultValue = "0")
+    val isArchived: Boolean = false,
 )

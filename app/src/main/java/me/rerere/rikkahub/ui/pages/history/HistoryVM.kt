@@ -63,6 +63,18 @@ class HistoryVM(
         }
     }
 
+    fun archiveConversation(conversationId: Uuid) {
+        viewModelScope.launch {
+            chatService.setConversationArchived(conversationId, isArchived = true)
+        }
+    }
+
+    fun unarchiveConversation(conversationId: Uuid) {
+        viewModelScope.launch {
+            chatService.setConversationArchived(conversationId, isArchived = false)
+        }
+    }
+
     fun getPinnedConversations(): Flow<List<Conversation>> = conversationRepo.getPinnedConversations()
 
     fun restoreConversation(conversation: Conversation) {

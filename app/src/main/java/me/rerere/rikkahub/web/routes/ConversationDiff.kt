@@ -13,16 +13,7 @@ internal fun ConversationDto.singleNodeDiffOrNull(current: ConversationDto): Nod
         return null
     }
 
-    if (
-        title != current.title ||
-        chatSuggestions != current.chatSuggestions ||
-        isPinned != current.isPinned ||
-        customSystemPrompt != current.customSystemPrompt ||
-        modeInjectionIds != current.modeInjectionIds ||
-        lorebookIds != current.lorebookIds ||
-        workspaceCwd != current.workspaceCwd ||
-        folderId != current.folderId
-    ) {
+    if (metadataDiffersFrom(current)) {
         return null
     }
 
@@ -49,4 +40,11 @@ internal fun ConversationDto.singleNodeDiffOrNull(current: ConversationDto): Nod
 
     val changedNode = current.messages.getOrNull(changedIndex) ?: return null
     return NodeDiff(nodeIndex = changedIndex, node = changedNode)
+}
+
+private fun ConversationDto.metadataDiffersFrom(other: ConversationDto): Boolean {
+    val textChanged = title != other.title || customSystemPrompt != other.customSystemPrompt || workspaceCwd != other.workspaceCwd
+    val flagsChanged = isPinned != other.isPinned || isArchived != other.isArchived || folderId != other.folderId
+    val listsChanged = chatSuggestions != other.chatSuggestions || modeInjectionIds != other.modeInjectionIds || lorebookIds != other.lorebookIds
+    return textChanged || flagsChanged || listsChanged
 }

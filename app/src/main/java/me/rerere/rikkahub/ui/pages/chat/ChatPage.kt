@@ -47,9 +47,13 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findChatModelFor
@@ -61,6 +65,7 @@ import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.ai.AutoTaskConfig
 import me.rerere.rikkahub.ui.components.ai.AutoTaskDialog
 import me.rerere.rikkahub.ui.components.ai.ChatInput
+import me.rerere.rikkahub.ui.components.ai.CompressContextDialog
 
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.readAutoTaskConfig
@@ -76,6 +81,30 @@ import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import kotlin.uuid.Uuid
 
+internal class ClearContextConfirmation(private val onConfirm: () -> Job) {
+    private val mutableVisible = MutableStateFlow(false)
+    private val mutableRunning = MutableStateFlow(false)
+    val visible: StateFlow<Boolean> = mutableVisible.asStateFlow()
+    val running: StateFlow<Boolean> = mutableRunning.asStateFlow()
+
+    fun request() {
+        if (!mutableRunning.value) mutableVisible.value = true
+    }
+
+    fun cancel() {
+        if (!mutableRunning.value) mutableVisible.value = false
+    }
+
+    fun confirm() {
+        if (!mutableVisible.value || mutableRunning.value) return
+        mutableRunning.value = true
+        onConfirm().invokeOnCompletion {
+            mutableVisible.value = false
+            mutableRunning.value = false
+        }
+    }
+}
+
 @Composable
 fun ChatPage(
     id: Uuid,
@@ -84,12 +113,13 @@ fun ChatPage(
     nodeId: Uuid? = null,
     assistantId: Uuid? = null,
     autoVoice: Boolean = false,
+    temporary: Boolean = false,
 ) {
     val vm: ChatVM =
         koinViewModel(
             key = id.toString(),
             parameters = {
-                parametersOf(chatVmKey(id.toString(), assistantId?.toString()))
+                parametersOf(chatVmKey(id.toString(), assistantId?.toString(), temporary))
             },
         )
     val navController = LocalNavController.current
@@ -121,6 +151,50 @@ fun ChatPage(
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    var pendingTemporaryExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val requestLeaveTemporaryIfNeeded: (() -> Unit) -> Unit = { action ->
+        if (conversation.isTemporary || temporary) {
+            if (conversation.messageNodes.isNotEmpty()) {
+                pendingTemporaryExitAction = action
+            } else {
+                vm.discardTemporaryConversation()
+                action()
+            }
+        } else {
+            action()
+        }
+    }
+
+    BackHandler(enabled = (conversation.isTemporary || temporary) && !drawerState.isOpen) {
+        requestLeaveTemporaryIfNeeded {
+            navController.popBackStack()
+        }
+    }
+
+    pendingTemporaryExitAction?.let { leaveAction ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingTemporaryExitAction = null },
+            title = { Text(stringResource(R.string.temporary_chat_leave_title)) },
+            text = { Text(stringResource(R.string.temporary_chat_leave_message)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        pendingTemporaryExitAction = null
+                        vm.discardTemporaryConversation()
+                        leaveAction()
+                    },
+                ) {
+                    Text(stringResource(R.string.temporary_chat_leave_confirm))
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingTemporaryExitAction = null }) {
+                    Text(stringResource(R.string.chat_page_cancel))
+                }
+            },
+        )
+    }
+
     // Handle back press when drawer is open
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch {
@@ -151,6 +225,15 @@ fun ChatPage(
 
     // 语音模式启动器（放在自适应抽屉分支之上：窗口尺寸变化不重建会话）
     val startVoiceMode = rememberVoiceModeStarter(vm, setting)
+    var dictationRequestToken by remember(id) { mutableStateOf(0L) }
+    val widgetDictationRequest = (hostActivity as? me.rerere.rikkahub.RouteActivity)?.widgetDictationRequest
+    LaunchedEffect(id, widgetDictationRequest?.sequence) {
+        val request = widgetDictationRequest ?: return@LaunchedEffect
+        if (request.conversationId == id.toString()) {
+            dictationRequestToken = request.sequence
+            (hostActivity as? me.rerere.rikkahub.RouteActivity)?.consumeWidgetDictationRequest(request.sequence)
+        }
+    }
     var autoVoiceStarted by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(autoVoice) {
         if (autoVoice && !autoVoiceStarted) {
@@ -197,6 +280,7 @@ fun ChatPage(
                 },
             ) {
                 ChatPageContent(
+                    onRequestLeaveTemporary = requestLeaveTemporaryIfNeeded,
                     onStartVoiceMode = startVoiceMode,
                     inputState = inputState,
                     loadingJob = loadingJob,
@@ -210,6 +294,7 @@ fun ChatPage(
                     chatScrollAnchor = chatScrollAnchor,
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
+                    dictationRequestToken = dictationRequestToken,
                     bigScreen = true,
                     showBack = navController.isImMode,
                     errors = errors,
@@ -233,6 +318,7 @@ fun ChatPage(
                 },
             ) {
                 ChatPageContent(
+                    onRequestLeaveTemporary = requestLeaveTemporaryIfNeeded,
                     onStartVoiceMode = startVoiceMode,
                     inputState = inputState,
                     loadingJob = loadingJob,
@@ -246,6 +332,7 @@ fun ChatPage(
                     chatScrollAnchor = chatScrollAnchor,
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
+                    dictationRequestToken = dictationRequestToken,
                     bigScreen = false,
                     showBack = navController.isImMode,
                     errors = errors,
@@ -312,7 +399,9 @@ fun ChatPage(
 
 @Composable
 private fun ChatPageContent(
+    onRequestLeaveTemporary: (() -> Unit) -> Unit = { it() },
     onStartVoiceMode: () -> Unit,
+    dictationRequestToken: Long,
     inputState: ChatInputState,
     loadingJob: Job?,
     processingStatus: String? = null,
@@ -439,6 +528,11 @@ private fun ChatPageContent(
     // 该会话是否在用独立模型（助手允许 + 会话有覆盖）：决定「恢复为助手模型」提示是否出现
     val hasConversationModelOverride = assistant.allowPerConversationModel && conversation.chatModelId != null
     var showFilesSheet by remember { mutableStateOf(false) }
+    var showSlashExportSheet by remember { mutableStateOf(false) }
+    var showSlashCompactDialog by remember { mutableStateOf(false) }
+    val clearContextConfirmation = remember(vm) { ClearContextConfirmation { vm.clearConversationContext() } }
+    val showClearContextConfirmation by clearContextConfirmation.visible.collectAsStateWithLifecycle()
+    val clearContextRunning by clearContextConfirmation.running.collectAsStateWithLifecycle()
     var showAutoTaskDialog by remember { mutableStateOf(false) }
     var autoTaskConfig by remember { mutableStateOf(readAutoTaskConfig(context)) }
 
@@ -451,6 +545,7 @@ private fun ChatPageContent(
                             workspaceId = workspaceId.toString(),
                             repository = workspaceRepository,
                             currentCwd = conversation.workspaceCwd,
+                            refreshScope = scope,
                         ),
                     )
                 }.orEmpty()
@@ -471,14 +566,17 @@ private fun ChatPageContent(
             topBar = {
                 TopBar(
                     showBack = showBack,
-                    onBackClick = { navController.popBackStack() },
+                    onBackClick = { onRequestLeaveTemporary { navController.popBackStack() } },
                     settings = setting,
                     conversation = conversation,
                     bigScreen = bigScreen,
                     drawerState = drawerState,
                     previewMode = previewMode,
                     onNewChat = {
-                        navigateToChatPage(navController)
+                        onRequestLeaveTemporary { navigateToChatPage(navController) }
+                    },
+                    onNewTemporaryChat = {
+                        onRequestLeaveTemporary { navigateToChatPage(navController, temporary = true) }
                     },
                     onClickMenu = {
                         previewMode = !previewMode
@@ -504,6 +602,7 @@ private fun ChatPageContent(
                         onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
                         onResumeMessageQueue = vm::resumeMessageQueue,
                         onStartVoiceMode = onStartVoiceMode,
+                        dictationRequestToken = dictationRequestToken,
                         voiceState = voiceState,
                         onStopVoiceMode = vm.voiceSession::stop,
                         settings = setting,
@@ -517,6 +616,17 @@ private fun ChatPageContent(
                         },
                         hazeState = hazeState,
                         completionProviders = completionProviders,
+                        onSlashCommand = { commandId ->
+                            when (commandId) {
+                                "new" -> navigateToChatPage(navController)
+                                "clear" -> clearContextConfirmation.request()
+                                "export" -> showSlashExportSheet = true
+                                "compact" -> showSlashCompactDialog = true
+                                "retry" -> vm.retryLastGeneration()
+                                "stop" -> vm.stopGeneration()
+                                "settings" -> navController.navigate(Screen.Setting)
+                            }
+                        },
                         onCancelClick = {
                             vm.stopGeneration()
                         },
@@ -592,6 +702,9 @@ private fun ChatPageContent(
                                         },
                                 )
         }
+                        },
+                        onSelectConversationAssistant = { selectedAssistant ->
+                            vm.moveConversationToAssistant(conversation, selectedAssistant.id)
                         },
                         onUpdateSearchService = { index ->
                             vm.updateSettings { current ->
@@ -700,6 +813,54 @@ private fun ChatPageContent(
             )
         }
 
+        if (showClearContextConfirmation) {
+            AlertDialog(
+                onDismissRequest = clearContextConfirmation::cancel,
+                title = { Text(stringResource(R.string.chat_input_slash_clear_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.chat_input_slash_clear_message))
+                        if (clearContextRunning) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = clearContextConfirmation::confirm,
+                        enabled = !clearContextRunning,
+                    ) {
+                        Text(stringResource(R.string.settings_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = clearContextConfirmation::cancel,
+                        enabled = !clearContextRunning,
+                    ) {
+                        Text(stringResource(R.string.settings_cancel))
+                    }
+                },
+            )
+        }
+
+        if (showSlashCompactDialog) {
+            CompressContextDialog(
+                onDismiss = { showSlashCompactDialog = false },
+                onConfirm = vm::handleCompressContext,
+                totalMessages = conversation.messageNodes.size,
+            )
+        }
+        ChatExportSheet(
+            visible = showSlashExportSheet,
+            onDismissRequest = { showSlashExportSheet = false },
+            conversation = conversation,
+            selectedMessages = conversation.messageNodes.mapNotNull { node ->
+                node.messages.getOrNull(node.selectIndex)
+            },
+        )
         if (showFilesSheet) {
             ChatFilesPickerSheet(
                 inputState = inputState,
@@ -803,4 +964,3 @@ private fun ChatPageContent(
         }
     }
 }
-

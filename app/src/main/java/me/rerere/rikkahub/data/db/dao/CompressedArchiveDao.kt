@@ -12,4 +12,7 @@ interface CompressedArchiveDao {
 
     @Query("SELECT * FROM compressed_archives WHERE conversationId = :conversationId ORDER BY compressedAtMs DESC")
     suspend fun listByConversation(conversationId: String): List<CompressedArchiveEntity>
+
+    @Query("DELETE FROM compressed_archives WHERE conversationId = :conversationId")
+    suspend fun deleteByConversation(conversationId: String): Int
 }

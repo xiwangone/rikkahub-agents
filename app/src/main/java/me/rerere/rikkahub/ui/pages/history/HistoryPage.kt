@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Archive02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.GlobalSearch
 import me.rerere.hugeicons.stroke.Pin
@@ -94,6 +95,16 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     }
                     IconButton(
                         onClick = {
+                            navController.navigate(Screen.ArchivedConversations)
+                        },
+                    ) {
+                        Icon(
+                            HugeIcons.Archive02,
+                            contentDescription = stringResource(R.string.archive_page_title),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
                             showDeleteAllDialog = true
                         },
                     ) {
@@ -116,6 +127,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
             )
         } else {
             val snackMessageDeleted = stringResource(R.string.history_page_conversation_deleted)
+            val snackMessageArchived = stringResource(R.string.archive_conversation_archived)
             val snackMessageUndo = stringResource(R.string.history_page_undo)
             LazyColumn(
                 contentPadding = contentPadding + PaddingValues(16.dp),
@@ -145,6 +157,20 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                             }
                         },
                         onTogglePin = { vm.togglePinStatus(conversation.id) },
+                        onArchive = {
+                            scope.launch {
+                                vm.archiveConversation(conversation.id)
+                                val result =
+                                    snackbarHostState.showSnackbar(
+                                        message = snackMessageArchived,
+                                        actionLabel = snackMessageUndo,
+                                        withDismissAction = true,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    vm.unarchiveConversation(conversation.id)
+                                }
+                            }
+                        },
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -224,6 +250,7 @@ private fun SwipeableConversationItem(
     modifier: Modifier = Modifier,
     onDelete: () -> Unit = {},
     onTogglePin: () -> Unit = {},
+    onArchive: () -> Unit = {},
     onClick: () -> Unit = {},
 ) {
     SwipeToDelete(
@@ -235,6 +262,7 @@ private fun SwipeableConversationItem(
             conversation = conversation,
             shape = shape,
             onTogglePin = onTogglePin,
+            onArchive = onArchive,
             onClick = onClick,
         )
     }
@@ -246,6 +274,7 @@ private fun ConversationItem(
     shape: Shape,
     modifier: Modifier = Modifier,
     onTogglePin: () -> Unit = {},
+    onArchive: () -> Unit = {},
     onClick: () -> Unit = {},
 ) {
     Surface(
@@ -284,9 +313,16 @@ private fun ConversationItem(
                 Text(conversation.createAt.toLocalDateTime())
             },
             trailingContent = {
-                IconButton(
-                    onClick = onTogglePin,
-                ) {
+                Row {
+                    IconButton(onClick = onArchive) {
+                        Icon(
+                            HugeIcons.Archive02,
+                            contentDescription = stringResource(R.string.archive_action_archive),
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePin,
+                    ) {
                     Icon(
                         if (conversation.isPinned) HugeIcons.PinOff else HugeIcons.Pin,
                         contentDescription =
@@ -298,6 +334,7 @@ private fun ConversationItem(
                                 )
                             },
                     )
+                    }
                 }
             },
         )

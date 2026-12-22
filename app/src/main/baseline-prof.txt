@@ -1,0 +1,61 @@
+# Baseline Profile for RikkaHub Agents (static initial profile).
+# Covers cold start -> chat first frame -> conversation list / history.
+# Refresh on API 33+ device/emulator via :baselineprofile:connectedBenchmarkAndroidTest.
+
+# App startup & navigation
+Lme/rerere/rikkahub/RikkaHubApp;
+HSPLme/rerere/rikkahub/RikkaHubApp;->**(**)**
+Lme/rerere/rikkahub/RouteActivity;
+HSPLme/rerere/rikkahub/RouteActivity;->**(**)**
+Lme/rerere/rikkahub/RouteActivity$**;
+HSPLme/rerere/rikkahub/RouteActivity$**;->**(**)**
+Lme/rerere/rikkahub/di/**;
+HSPLme/rerere/rikkahub/di/**;->**(**)**
+
+# DataStore, Room database, and conversation repository
+Lme/rerere/rikkahub/data/datastore/**;
+HSPLme/rerere/rikkahub/data/datastore/**;->**(**)**
+Lme/rerere/rikkahub/data/db/AppDatabase;
+HSPLme/rerere/rikkahub/data/db/AppDatabase;->**(**)**
+Lme/rerere/rikkahub/data/db/AppDatabase_Impl;
+HSPLme/rerere/rikkahub/data/db/AppDatabase_Impl;->**(**)**
+Lme/rerere/rikkahub/data/db/dao/ConversationDAO;
+Lme/rerere/rikkahub/data/db/dao/ConversationDAO_Impl;
+HSPLme/rerere/rikkahub/data/db/dao/ConversationDAO_Impl;->**(**)**
+Lme/rerere/rikkahub/data/db/dao/MessageNodeDAO;
+Lme/rerere/rikkahub/data/db/dao/MessageNodeDAO_Impl;
+HSPLme/rerere/rikkahub/data/db/dao/MessageNodeDAO_Impl;->**(**)**
+Lme/rerere/rikkahub/data/db/entity/ConversationEntity;
+HSPLme/rerere/rikkahub/data/db/entity/ConversationEntity;->**(**)**
+Lme/rerere/rikkahub/data/model/Conversation;
+HSPLme/rerere/rikkahub/data/model/Conversation;->**(**)**
+Lme/rerere/rikkahub/data/repository/ConversationRepository;
+HSPLme/rerere/rikkahub/data/repository/ConversationRepository;->**(**)**
+Lme/rerere/rikkahub/data/security/**;
+HSPLme/rerere/rikkahub/data/security/**;->**(**)**
+
+# Chat service & UI hot paths (chat page, drawer, history, home)
+Lme/rerere/rikkahub/service/ChatService;
+HSPLme/rerere/rikkahub/service/ChatService;->**(**)**
+Lme/rerere/rikkahub/ui/theme/**;
+HSPLme/rerere/rikkahub/ui/theme/**;->**(**)**
+Lme/rerere/rikkahub/ui/pages/chat/**;
+HSPLme/rerere/rikkahub/ui/pages/chat/**;->**(**)**
+Lme/rerere/rikkahub/ui/pages/history/**;
+HSPLme/rerere/rikkahub/ui/pages/history/**;->**(**)**
+Lme/rerere/rikkahub/ui/pages/home/**;
+HSPLme/rerere/rikkahub/ui/pages/home/**;->**(**)**
+
+# Core framework startup paths
+Landroidx/compose/runtime/**;
+HSPLandroidx/compose/runtime/ComposerImpl;->**(**)**
+Landroidx/compose/ui/**;
+HSPLandroidx/compose/ui/platform/AndroidComposeView;->**(**)**
+Landroidx/compose/foundation/lazy/**;
+HSPLandroidx/compose/foundation/lazy/LazyListKt;->**(**)**
+Landroidx/navigation3/**;
+HSPLandroidx/navigation3/**;->**(**)**
+Landroidx/room/**;
+HSPLandroidx/room/RoomDatabase;->**(**)**
+Lorg/koin/**;
+HSPLorg/koin/core/Koin;->**(**)**

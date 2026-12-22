@@ -24,6 +24,7 @@ data class Conversation(
     val messageNodes: List<MessageNode>,
     val chatSuggestions: List<String> = emptyList(),
     val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
     @Serializable(with = InstantSerializer::class)
     val createAt: Instant = Instant.now(),
     @Serializable(with = InstantSerializer::class)
@@ -50,6 +51,8 @@ data class Conversation(
     val folderId: Uuid? = null,
     @Transient
     val newConversation: Boolean = false,
+    @Transient
+    val isTemporary: Boolean = false,
     // Read-only list summary carried from storage; recomputed from the
     // messages on every save, never serialized with the conversation.
     @Transient

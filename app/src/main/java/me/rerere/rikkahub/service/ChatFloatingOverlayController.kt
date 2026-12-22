@@ -639,6 +639,7 @@ internal class ChatFloatingOverlayController(
     }
 
     private fun applyExpanded(value: Boolean) {
+        if (value && redirectIfAppLocked(overlayContext)) return
         expanded = value
         val frame = root ?: return
         bubble?.visibility = if (value) View.GONE else View.VISIBLE
@@ -693,4 +694,18 @@ internal class ChatFloatingOverlayController(
 
     private fun dp(value: Int): Int = (value * density()).toInt()
 
+}
+
+private fun redirectIfAppLocked(context: Context): Boolean {
+    val lockManager = runCatching {
+        org.koin.java.KoinJavaComponent.getKoin().get<me.rerere.rikkahub.data.security.AppLockManager>()
+    }.getOrNull() ?: return false
+    if (!lockManager.isLockedNow()) return false
+    runCatching {
+        context.startActivity(
+            Intent(context, me.rerere.rikkahub.RouteActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
+    }
+    return true
 }

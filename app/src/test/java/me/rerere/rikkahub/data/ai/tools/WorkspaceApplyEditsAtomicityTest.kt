@@ -176,6 +176,7 @@ class WorkspaceApplyEditsAtomicityTest {
             vaultRepository = CredentialVaultRepository(
                 dao = object : VaultCredentialDao {
                     override suspend fun getAll(): List<VaultCredentialEntity> = emptyList()
+                    override suspend fun getCredentialNameProjections(): List<me.rerere.rikkahub.data.db.dao.CredentialNameProjection> = emptyList()
                     override suspend fun getByName(name: String): VaultCredentialEntity? = null
                     override suspend fun upsert(entry: VaultCredentialEntity): Long = 0L
                     override suspend fun insertIfAbsent(entry: VaultCredentialEntity): Long = 0L

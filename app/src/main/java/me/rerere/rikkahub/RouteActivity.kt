@@ -149,8 +149,10 @@ import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
+import me.rerere.rikkahub.widget.WidgetActionActivity
+import me.rerere.rikkahub.widget.WidgetDictationRequestTracker
+import me.rerere.rikkahub.widget.resolveInitialRouteChatIds
 import me.rerere.rikkahub.utils.CrashHandler
-import me.rerere.rikkahub.utils.resolveInitialChatStack
 import okhttp3.OkHttpClient
 import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
@@ -180,8 +182,11 @@ class RouteActivity : ComponentActivity() {
 
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
+    private val appLockManager by inject<me.rerere.rikkahub.data.security.AppLockManager>()
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
+    private val widgetDictationTracker = WidgetDictationRequestTracker()
+    internal val widgetDictationRequest get() = widgetDictationTracker.request
 
     // 界面被系统回收后重建时，用这里带回原来的会话栈；
     // null 表示真正的冷启动（按偏好决定是否新建会话）。
@@ -222,6 +227,7 @@ class RouteActivity : ComponentActivity() {
             restoredChatIds = savedInstanceState.getStringArrayList(KEY_CHAT_STACK)?.toList()
             restoredImHome = savedInstanceState.getBoolean(KEY_IM_HOME, false)
         }
+        widgetDictationTracker.capture(intent, ::validConversationIdOrNull)
         setContent {
             RikkahubTheme {
                 @OptIn(coil3.annotation.ExperimentalCoilApi::class)
@@ -255,34 +261,38 @@ class RouteActivity : ComponentActivity() {
         }
     }
 
+    // Intent action → 目标页面；与 handleIntent 分开，避免单函数分支过多。
+    private fun resolveIntentDestination(intent: Intent): Screen? = when (intent.action) {
+        ACTION_TRANSLATE -> Screen.Translator
+        ACTION_IMAGE_GEN -> Screen.ImageGen
+        ACTION_NEW_CHAT -> Screen.Chat(Uuid.random().toString())
+        ACTION_VOICE_INPUT -> Screen.Chat(Uuid.random().toString(), autoVoice = true)
+        Intent.ACTION_VIEW -> QaDeepLinks.resolve(
+            uri = intent.data,
+            activeAssistantId = settingsStore.settingsFlow.value.assistantId.toString(),
+        ) ?: validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
+        Intent.ACTION_SEND -> Screen.ShareHandler(
+            text = intent.sharedTextAsMarkdown(),
+            streamUris = listOfNotNull(intent.resolveSharedStreamUri()),
+        )
+        Intent.ACTION_SEND_MULTIPLE -> Screen.ShareHandler(
+            text = intent.sharedTextAsMarkdown(),
+            streamUris = intent.resolveSharedStreamUris(),
+        )
+        Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
+            text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
+        )
+        else -> validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
+    }
+
     private fun handleIntent(intent: Intent) {
+        if (appLockManager.isLockedNow()) { pendingIntents.addLast(intent); return }
         val backStack = navStack ?: run {
             // Compose 尚未创建导航栈，待就绪后处理。
             pendingIntents.addLast(intent)
             return
         }
-        val destination = when (intent.action) {
-            ACTION_TRANSLATE -> Screen.Translator
-            ACTION_IMAGE_GEN -> Screen.ImageGen
-            ACTION_NEW_CHAT -> Screen.Chat(Uuid.random().toString())
-            ACTION_VOICE_INPUT -> Screen.Chat(Uuid.random().toString(), autoVoice = true)
-            Intent.ACTION_VIEW -> QaDeepLinks.resolve(
-                uri = intent.data,
-                activeAssistantId = settingsStore.settingsFlow.value.assistantId.toString(),
-            ) ?: validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
-            Intent.ACTION_SEND -> Screen.ShareHandler(
-                text = intent.sharedTextAsMarkdown(),
-                streamUris = listOfNotNull(intent.resolveSharedStreamUri()),
-            )
-            Intent.ACTION_SEND_MULTIPLE -> Screen.ShareHandler(
-                text = intent.sharedTextAsMarkdown(),
-                streamUris = intent.resolveSharedStreamUris(),
-            )
-            Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
-                text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
-            )
-            else -> validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
-        }
+        val destination = resolveIntentDestination(intent)
         if (destination != null && backStack.lastOrNull() != destination) {
             if (destination is Screen.Chat && backStack.firstOrNull() == Screen.Home) {
                 // IM mode: the opened chat sits directly above Home so Back
@@ -303,43 +313,24 @@ class RouteActivity : ComponentActivity() {
     private fun validConversationIdOrNull(raw: String?): String? =
         raw?.takeIf { Uuid.parseOrNull(it) != null }
 
+    internal fun consumeWidgetDictationRequest(sequence: Long) = widgetDictationTracker.consume(sequence)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_CODEX_SETTINGS, false)) {
-            openProviderDetail(DEFAULT_CODEX_PROVIDER_ID.toString())
-            intent.removeExtra(EXTRA_OPEN_CODEX_SETTINGS)
-        }
-        if (intent.getBooleanExtra(EXTRA_OPEN_CHATGPT_SETTINGS, false)) {
-            intent.getStringExtra(EXTRA_CHATGPT_PROVIDER_ID)
-                ?.takeIf { Uuid.parseOrNull(it) != null }
-                ?.let(::openProviderDetail)
-            intent.removeExtra(EXTRA_OPEN_CHATGPT_SETTINGS)
-            intent.removeExtra(EXTRA_CHATGPT_PROVIDER_ID)
-        }
-        if (intent.getBooleanExtra(EXTRA_OPEN_GEMINI_SETTINGS, false)) {
-            openProviderDetail(DEFAULT_GEMINI_OAUTH_PROVIDER_ID.toString())
-            intent.removeExtra(EXTRA_OPEN_GEMINI_SETTINGS)
-        }
-        if (intent.getBooleanExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS, false)) {
-            val destination = Screen.SettingWebServer
-            if (navStack?.lastOrNull() != destination) navStack?.add(destination)
-            intent.removeExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS)
+        widgetDictationTracker.capture(intent, ::validConversationIdOrNull)
+        intent.consumeSettingsRouteDestinations().forEach { destination ->
+            navStack?.let { stack ->
+                if (stack.lastOrNull() != destination) stack.add(destination)
+            }
         }
         handleIntent(intent)
-    }
-
-    private fun openProviderDetail(providerId: String) {
-        val destination = Screen.SettingProviderDetail(providerId)
-        navStack?.let { stack ->
-            if (stack.lastOrNull() != destination) stack.add(destination)
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         // 记录当前栈里的会话，供界面重建时恢复；其它页面（设置/扩展等）无需持久化。
-        val ids = navStack?.filterIsInstance<Screen.Chat>()?.map { it.id }.orEmpty()
+        val ids = navStack?.filterIsInstance<Screen.Chat>()?.filterNot { it.temporary }?.map { it.id }.orEmpty()
         if (ids.isNotEmpty()) {
             outState.putStringArrayList(KEY_CHAT_STACK, ArrayList(ids))
         }
@@ -379,18 +370,21 @@ class RouteActivity : ComponentActivity() {
             restoredImHome || (restored == null && readBooleanPreference(IM_MODE_PREFERENCE, false))
         }
         val initialChatIds = remember {
-            when {
-                restored != null -> restored
-                imModeOnStart -> listOfNotNull(
-                    deepLinkConversationId?.takeIf { Uuid.parseOrNull(it) != null },
-                )
-                else -> resolveInitialChatStack(
-                    deepLinkConversationId = deepLinkConversationId,
-                    createNewOnStart = readBooleanPreference("create_new_conversation_on_start", true),
-                    lastConversationId = readStringPreference("lastConversationId", null),
-                    newId = { Uuid.random().toString() },
-                )
-            }
+            resolveInitialRouteChatIds(
+                restoredChatIds = restored,
+                imModeOnStart = imModeOnStart,
+                deepLinkConversationId = deepLinkConversationId,
+                createNewOnStart = { readBooleanPreference("create_new_conversation_on_start", true) },
+                lastConversationId = { readStringPreference("lastConversationId", null) },
+                widgetConversationId = {
+                    if (intent.getBooleanExtra(WidgetActionActivity.EXTRA_WIDGET_CONVERSATION, false)) {
+                        deepLinkConversationId
+                    } else {
+                        null
+                    }
+                },
+                newId = { Uuid.random().toString() },
+            )
         }
 
         val initialStack: List<NavKey> = remember {
@@ -445,6 +439,7 @@ class RouteActivity : ComponentActivity() {
             if (deepLinkConversationId != null) {
                 intent.removeExtra("conversationId")
             }
+            intent.removeExtra(WidgetActionActivity.EXTRA_WIDGET_CONVERSATION)
         }
 
 
@@ -473,7 +468,7 @@ class RouteActivity : ComponentActivity() {
                         .semantics { testTagsAsResourceId = true }
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    NavDisplay(
+                    me.rerere.rikkahub.ui.pages.security.AppLockGateHost(appLockManager, window, { while (pendingIntents.isNotEmpty()) handleIntent(pendingIntents.removeFirst()) }) { NavDisplay(
                         backStack = backStack,
                         entryDecorators = listOf(
                             rememberSaveableStateHolderNavEntryDecorator(),
@@ -512,7 +507,8 @@ class RouteActivity : ComponentActivity() {
                                     files = key.files.map { it.toUri() },
                                     nodeId = key.nodeId?.let { Uuid.parseOrNull(it) },
                                     assistantId = key.assistantId?.let { Uuid.parseOrNull(it) },
-                                    autoVoice = key.autoVoice
+                                    autoVoice = key.autoVoice,
+                                    temporary = key.temporary,
                                 )
                             }
 
@@ -527,9 +523,7 @@ class RouteActivity : ComponentActivity() {
                                 )
                             }
 
-                            entry<Screen.History> {
-                                HistoryPage()
-                            }
+                            registerHistoryAndSecurityEntries()
 
                             entry<Screen.Favorite> {
                                 FavoritePage()
@@ -882,7 +876,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                         }
-                    )
+                    ) }
                     TTSController(modifier = Modifier.matchParentSize())
                     RouteMigrationAndDebugOverlay(
                         migrationState = migrationState,
@@ -904,7 +898,8 @@ sealed interface Screen : NavKey {
         // Explicit assistant for a brand-new conversation (IM home picker);
         // null keeps the current-assistant behavior.
         val assistantId: String? = null,
-        val autoVoice: Boolean = false
+        val autoVoice: Boolean = false,
+        val temporary: Boolean = false,
     ) : Screen
 
     /** IM mode home: conversation list plus assistant grid, stack bottom. */
@@ -916,6 +911,12 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object History : Screen
+
+    @Serializable
+    data object ArchivedConversations : Screen
+
+    @Serializable
+    data object SettingAppLock : Screen
 
     @Serializable
     data object Favorite : Screen
@@ -1179,3 +1180,9 @@ sealed interface Screen : NavKey {
 
 }
 
+
+private fun androidx.navigation3.runtime.EntryProviderScope<NavKey>.registerHistoryAndSecurityEntries() {
+    entry<Screen.History> { HistoryPage() }
+    entry<Screen.ArchivedConversations> { me.rerere.rikkahub.ui.pages.history.ArchivedConversationsPage() }
+    entry<Screen.SettingAppLock> { me.rerere.rikkahub.ui.pages.setting.SettingAppLockPage() }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:background="@drawable/widget_background">
+
+    <TextView
+        android:id="@+id/widget_new_chat"
+        style="@style/RikkaHubWidgetAction"
+        android:drawableStart="@drawable/ic_widget_chat"
+        android:text="@string/widget_new_chat" />
+    <TextView
+        android:id="@+id/widget_voice"
+        style="@style/RikkaHubWidgetAction"
+        android:drawableStart="@drawable/ic_widget_voice"
+        android:text="@string/widget_voice_input" />
+    <TextView
+        android:id="@+id/widget_recent"
+        style="@style/RikkaHubWidgetAction"
+        android:drawableStart="@drawable/ic_widget_recent"
+        android:text="@string/widget_recent_chat" />
+</LinearLayout>

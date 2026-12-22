@@ -53,6 +53,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Archive02
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Forward02
@@ -95,6 +96,7 @@ fun ColumnScope.ConversationList(
     header: (@Composable () -> Unit)? = null,
     onClick: (Conversation) -> Unit = {},
     onDelete: (Conversation) -> Unit = {},
+    onArchive: (Conversation) -> Unit = {},
     onRename: (Conversation) -> Unit = {},
     onPin: (Conversation) -> Unit = {},
     onMoveToAssistant: (Conversation) -> Unit = {},
@@ -210,6 +212,7 @@ fun ColumnScope.ConversationList(
                         loading = item.conversation.id in conversationJobs,
                         onClick = onClick,
                         onDelete = onDelete,
+                        onArchive = onArchive,
                         onRename = onRename,
                         onPin = onPin,
                         onMoveToAssistant = onMoveToAssistant,
@@ -366,6 +369,7 @@ private fun ConversationItem(
     loading: Boolean,
     modifier: Modifier = Modifier,
     onDelete: (Conversation) -> Unit = {},
+    onArchive: (Conversation) -> Unit = {},
     onRename: (Conversation) -> Unit = {},
     onPin: (Conversation) -> Unit = {},
     onMoveToAssistant: (Conversation) -> Unit = {},
@@ -511,6 +515,19 @@ private fun ConversationItem(
                     },
                     leadingIcon = {
                         Icon(HugeIcons.Folder01, null)
+                    },
+                )
+
+                DropdownMenuItem(
+                    text = {
+                        Text(stringResource(id = R.string.archive_action_archive))
+                    },
+                    onClick = {
+                        onArchive(conversation)
+                        showDropdownMenu = false
+                    },
+                    leadingIcon = {
+                        Icon(HugeIcons.Archive02, null)
                     },
                 )
 

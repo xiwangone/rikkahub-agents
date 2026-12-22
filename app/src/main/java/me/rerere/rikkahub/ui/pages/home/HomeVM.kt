@@ -77,6 +77,12 @@ class HomeVM(
         }
     }
 
+    fun archiveConversation(conversation: Conversation) {
+        viewModelScope.launch {
+            chatService.setConversationArchived(conversation.id, isArchived = true)
+        }
+    }
+
     fun deleteConversation(conversation: Conversation) {
         viewModelScope.launch {
             chatService.deleteConversation(conversation.id)

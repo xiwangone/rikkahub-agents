@@ -2,6 +2,7 @@
 package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.NonCancellable
@@ -67,7 +68,7 @@ fun ChatService.handleToolApproval(
         val priorGenerationJob = session.getJob()
 
         val job =
-            appScope.launch {
+            appScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     runCatching {
                         convMutex.withLock {
@@ -114,7 +115,12 @@ fun ChatService.handleToolApproval(
             }
 
         synchronized(sendLockFor(conversationId)) {
-            session.setJob(job, cancelPrevious = false)
+            if (isClearingConversation(conversationId)) {
+                job.cancel()
+            } else {
+                session.setJob(job, cancelPrevious = false)
+                job.start()
+            }
         }
     }
 
@@ -776,11 +782,13 @@ private suspend fun ChatService.handleMessageCompleteSuccess(
     val finalConversation = getConversationFlow(conversationId).value
     saveConversation(conversationId, finalConversation)
 
-    launchAuxJob(conversationId, AuxJobKind.TITLE) {
-        generateTitle(conversationId, finalConversation)
-    }
-    launchAuxJob(conversationId, AuxJobKind.SUGGESTION) {
-        generateSuggestion(conversationId, finalConversation)
+    if (!finalConversation.isTemporary) {
+        launchAuxJob(conversationId, AuxJobKind.TITLE) {
+            generateTitle(conversationId, finalConversation)
+        }
+        launchAuxJob(conversationId, AuxJobKind.SUGGESTION) {
+            generateSuggestion(conversationId, finalConversation)
+        }
     }
 }
 

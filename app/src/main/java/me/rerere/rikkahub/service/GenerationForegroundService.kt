@@ -144,6 +144,13 @@ class GenerationForegroundService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setVisibility(
+                if (me.rerere.rikkahub.data.security.AppLockPreferences.isEnabledSync(this)) {
+                    NotificationCompat.VISIBILITY_PRIVATE
+                } else {
+                    NotificationCompat.VISIBILITY_PUBLIC
+                },
+            )
         // 会话 id 的跳转参数由界面层各自解释，这里只负责把 App 带回前台。
         packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
             val contentIntent = PendingIntent.getActivity(

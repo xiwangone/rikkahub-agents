@@ -306,6 +306,14 @@ internal class AuxJobRegistry {
             .forEach { key -> trackedJobs[key]?.cancel() }
     }
 
+    suspend fun cancelAllAndJoin(conversationId: Uuid) {
+        val jobs = trackedJobs.entries
+            .filter { it.key.first == conversationId }
+            .map { it.value }
+        jobs.forEach { it.cancel() }
+        jobs.forEach { it.join() }
+    }
+
     /** True while a job is registered for this key. Test-observability hook for the
      *  deregister-on-completion guarantee [launch] documents. */
     internal fun isTracked(conversationId: Uuid, kind: AuxJobKind): Boolean =
@@ -366,13 +374,16 @@ class ChatService(
      * themselves are NOT held under this mutex — only the persist boundaries.
      */
     private val sessionMutexes = ConcurrentHashMap<Uuid, Mutex>()
+    private val conversationWriteMutexes = ConcurrentHashMap<Uuid, Mutex>()
+    internal val clearingConversations = ConcurrentHashMap.newKeySet<Uuid>()
 
     /**
      * 统一锁序（同一会话内，禁止逆序获取）：
      * 1. 发送锁（同步锁）：只护发送准入的判定、入队与 setJob 这一小段非挂起临界区；
      * 2. 初始化门（ConversationSession.initMutex）：护首次水合/初始化的读库与状态发布；
-     * 3. 会话锁（[mutexFor]）：护编辑、删除、建议写回等状态变更的落盘边界。
-     * 发送锁内绝不挂起等待另外两把锁：未水合时先入队，再异步等初始化门后派发。
+     * 3. 会话锁（[mutexFor]）：护编辑、删除、建议写回等状态变更的落盘边界；
+     * 4. 完整快照写入锁：串行化会话快照写入；与会话锁同时持有时必须后者先获取。
+     * 发送锁内绝不挂起等待其他锁：未水合时先入队，再异步等初始化门后派发。
      * 发送锁条目不随会话回收删除：回收与并发发送若换一把新锁，准入原子性即失效；
      * 每会话仅一个空对象，进程级 [cleanup] 时统一清空。
      */
@@ -388,6 +399,12 @@ class ChatService(
     internal fun str(id: Int, vararg args: Any): String = if (args.isEmpty()) context.resources.getString(id) else context.resources.getString(id, *args)
 
     internal fun mutexFor(conversationId: Uuid): Mutex = sessionMutexes.getOrPut(conversationId) { Mutex() }
+
+    internal fun writeMutexFor(conversationId: Uuid): Mutex =
+        conversationWriteMutexes.getOrPut(conversationId) { Mutex() }
+
+    internal fun isClearingConversation(conversationId: Uuid): Boolean =
+        conversationId in clearingConversations
 
     /**
      * Hydrate the in-memory session for [conversationId] from disk if it's currently
@@ -462,6 +479,10 @@ class ChatService(
     fun enqueueVoiceMessage(conversationId: Uuid, text: String): Deferred<String?> {
         val reply = CompletableDeferred<String?>()
         synchronized(sendLockFor(conversationId)) {
+            if (isClearingConversation(conversationId)) {
+                reply.complete(null)
+                return@synchronized
+            }
             val session = getOrCreateSession(conversationId)
             messageQueues.getOrPut(conversationId) { MessageQueue() }
                 .enqueue(listOf(UIMessagePart.Text(text)), answer = true, reply = reply)
@@ -603,6 +624,8 @@ class ChatService(
             sessions.values.forEach { it.cleanup() }
             sessions.clear()
             sessionMutexes.clear()
+            conversationWriteMutexes.clear()
+            clearingConversations.clear()
             sendLocks.clear()
             // Only the in-memory view is dropped here; the persisted unlocked-tool set is kept
             // on purpose so a process restart cannot regress a cold tool back to an empty schema
@@ -666,6 +689,7 @@ class ChatService(
      */
     private fun persistSnapshotBeforeEvict(conversationId: Uuid, session: ConversationSession) {
         val snapshot = session.state.value
+        if (snapshot.isTemporary) return
         // 必须在 removeSession / dropSession 清掉 map 条目之前拿到互斥量（纪律 1）
         val mutex = mutexFor(conversationId)
         appScope.launch {
@@ -770,6 +794,17 @@ class ChatService(
     }
 
     /**
+     * Clear the visible context while retaining the conversation entity and all of its settings.
+     * Lock order: briefly close send admission; cancel/join generation and auxiliary work; hydrate
+     * through initMutex and release it; then acquire sessionMutex followed by the snapshot-write
+     * mutex. Queue/draft/cache state is cleared only after the Room transaction commits.
+     * Local attachment files are intentionally retained: this path cannot prove that every file
+     * referenced by removed branches is not shared by another conversation or concurrent writer.
+     */
+    suspend fun clearConversationContext(conversationId: Uuid) =
+        clearConversationContextImpl(conversationId)
+
+    /**
      * 删除指定助手下的全部会话：逐一走 [deleteConversation] 停生成、清内存与
      * 草稿，最后按助手兜底清理残留行。
      */
@@ -821,12 +856,17 @@ class ChatService(
         conversationId: Uuid,
         kind: AuxJobKind,
         block: suspend () -> Unit,
-    ): Job = auxJobs.launch(appScope, conversationId, kind) {
-        addConversationReference(conversationId)
-        try {
-            block()
-        } finally {
-            removeConversationReference(conversationId)
+    ): Job {
+        return synchronized(sendLockFor(conversationId)) {
+            if (isClearingConversation(conversationId)) return@synchronized Job().apply { complete() }
+            auxJobs.launch(appScope, conversationId, kind) {
+                addConversationReference(conversationId)
+                try {
+                    block()
+                } finally {
+                    removeConversationReference(conversationId)
+                }
+            }
         }
     }
 
@@ -869,7 +909,11 @@ class ChatService(
 
     // ---- 初始化对话 ----
 
-    suspend fun initializeConversation(conversationId: Uuid, assistantId: Uuid? = null) {
+    suspend fun initializeConversation(
+        conversationId: Uuid,
+        assistantId: Uuid? = null,
+        isTemporary: Boolean = false,
+    ) {
         val session = getOrCreateSession(conversationId)
         session.initMutex.withLock {
             if (session.isInitialized || session.isGenerating || session.state.value.messageNodes.isNotEmpty()) {
@@ -877,7 +921,7 @@ class ChatService(
                 settingsStore.updateAssistant(session.state.value.assistantId)
                 return@withLock
             }
-            val conversation = conversationRepo.getConversationById(conversationId)
+            val conversation = if (isTemporary) null else conversationRepo.getConversationById(conversationId)
             if (conversation != null) {
                 val sanitized =
                     if (session.isGenerating) conversation else closeOrphanedReasoningParts(conversation)
@@ -904,7 +948,8 @@ class ChatService(
                             id = conversationId,
                             assistantId = assistant.id,
                             newConversation = true,
-                        ).updateCurrentMessages(assistant.presetMessages)
+                        ).copy(isTemporary = isTemporary)
+                        .updateCurrentMessages(assistant.presetMessages)
                 updateConversation(conversationId, newConversation)
                 session.markInitialized()
             }
@@ -924,6 +969,7 @@ class ChatService(
         // Web、悬浮窗）在空闲态并发发送时，后到者必然看到先到者的生成任务并入队，
         // 不会两个直发互相取消对方未入库的消息。锁内不挂起、不读库。
         synchronized(sendLockFor(conversationId)) {
+            if (isClearingConversation(conversationId)) return@synchronized
             val session = getOrCreateSession(conversationId)
             // 已取消的 job 不再算正在生成：取消后 job 仍会跑一小段收尾（isActive 仍为
             // true），若把它算作忙，用户打断后立刻重发会被送进队列而不是直接发出。
@@ -973,6 +1019,7 @@ class ChatService(
     ) {
         // 出队与直发同样在发送锁内：并发派发不得各取一条再互相取消。
         synchronized(sendLockFor(conversationId)) {
+            if (isClearingConversation(conversationId)) return@synchronized
             dispatchNextQueuedMessageImpl(conversationId, fromJob)
         }
     }
@@ -985,6 +1032,10 @@ class ChatService(
         requeueOnFailure: QueuedMessage? = null,
     ) {
         synchronized(sendLockFor(conversationId)) {
+            if (isClearingConversation(conversationId)) {
+                reply?.complete(null)
+                return@synchronized
+            }
             val session = getOrCreateSession(conversationId)
             if (session.isInitialized) {
                 sendMessageNowImpl(conversationId, content, answer, reply, requeueOnFailure)
@@ -1009,6 +1060,7 @@ class ChatService(
     ) {
         // 重新生成的 setJob 与发送准入共用发送锁，避免并发入口互相取消未入库回合。
         synchronized(sendLockFor(conversationId)) {
+            if (isClearingConversation(conversationId)) return@synchronized
             regenerateAtMessageImpl(conversationId, message, regenerateAssistantMsg)
         }
     }
@@ -1045,7 +1097,7 @@ class ChatService(
         conversationId: Uuid,
         conversation: Conversation,
     ) {
-        if (conversation.id != conversationId) return
+        if (conversation.id != conversationId || isClearingConversation(conversationId)) return
         val session = getOrCreateSession(conversationId)
         checkFilesDelete(conversation, session.state.value)
         session.state.value = conversation
@@ -1058,6 +1110,7 @@ class ChatService(
         conversationId: Uuid,
         update: (Conversation) -> Conversation,
     ) {
+        if (isClearingConversation(conversationId)) return
         // Atomic compare-and-set via StateFlow.update so two concurrent writers can't
         // race on read-modify-write (each reading the SAME pre-state and overwriting
         // each other). Also routes through checkFilesDelete so attached files keep
@@ -1115,6 +1168,33 @@ class ChatService(
         ) { conversationRepo.updateConversationPinned(conversationId, isPinned) }
     }
 
+    /** 设置归档状态：内存同步 + 单列落库。 */
+    suspend fun setConversationArchived(conversationId: Uuid, isArchived: Boolean) {
+        applyConversationMetadata(
+            state = sessions[conversationId]?.state,
+            update = { it.copy(isArchived = isArchived) },
+        ) { conversationRepo.updateConversationArchived(conversationId, isArchived) }
+    }
+
+    /** 丢弃临时会话：停止生成、清内存会话与草稿，并删除该临时会话的隔离附件。 */
+    suspend fun discardTemporaryConversation(conversationId: Uuid) {
+        runCatching { stopGeneration(conversationId) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                AppLog.w(TAG, "discardTemporaryConversation: stopGeneration failed for $conversationId", it)
+            }
+        val snapshot = sessions[conversationId]?.state?.value
+        mutexFor(conversationId).withLock {
+            dropSession(conversationId, persistBeforeDrop = false)
+            draftStore.discard(conversationId)
+            if (snapshot != null && snapshot.files.isNotEmpty()) {
+                runCatching { filesManager.deleteChatFiles(snapshot.files) }
+            }
+            me.rerere.rikkahub.data.repository.TemporaryChatAttachmentStore
+                .deleteConversationFiles(context.cacheDir, conversationId)
+        }
+    }
+
     /** 移动会话到另一助手并清空文件夹归属：内存同步 + 单列落库。 */
     suspend fun moveConversationToAssistant(conversationId: Uuid, assistantId: Uuid) {
         applyConversationMetadata(
@@ -1149,7 +1229,13 @@ class ChatService(
         conversation: Conversation,
         syncMemory: Boolean = true,
         syncFts: Boolean = true,
-    ) = saveConversationImpl(conversationId, conversation, syncMemory, syncFts)
+    ) {
+        if (isClearingConversation(conversationId)) return
+        writeMutexFor(conversationId).withLock {
+            if (isClearingConversation(conversationId)) return@withLock
+            saveConversationImpl(conversationId, conversation, syncMemory, syncFts)
+        }
+    }
 
     suspend fun stopGeneration(conversationId: Uuid) = stopGenerationImpl(conversationId)
 }

@@ -1,0 +1,25 @@
+# Startup Profile for RikkaHub Agents (static initial profile).
+# Refresh on API 33+ device/emulator via :baselineprofile:connectedBenchmarkAndroidTest.
+
+Lme/rerere/rikkahub/RikkaHubApp;
+HSPLme/rerere/rikkahub/RikkaHubApp;->**(**)**
+Lme/rerere/rikkahub/RouteActivity;
+HSPLme/rerere/rikkahub/RouteActivity;->**(**)**
+Lme/rerere/rikkahub/RouteActivity$**;
+HSPLme/rerere/rikkahub/RouteActivity$**;->**(**)**
+Lme/rerere/rikkahub/di/**;
+HSPLme/rerere/rikkahub/di/**;->**(**)**
+Lme/rerere/rikkahub/data/datastore/**;
+HSPLme/rerere/rikkahub/data/datastore/**;->**(**)**
+Lme/rerere/rikkahub/data/db/AppDatabase;
+HSPLme/rerere/rikkahub/data/db/AppDatabase;->**(**)**
+Lme/rerere/rikkahub/data/db/AppDatabase_Impl;
+HSPLme/rerere/rikkahub/data/db/AppDatabase_Impl;->**(**)**
+Lme/rerere/rikkahub/data/db/DatabaseVersionGuard;
+HSPLme/rerere/rikkahub/data/db/DatabaseVersionGuard;->**(**)**
+Lme/rerere/rikkahub/data/security/**;
+HSPLme/rerere/rikkahub/data/security/**;->**(**)**
+Lme/rerere/rikkahub/ui/theme/**;
+HSPLme/rerere/rikkahub/ui/theme/**;->**(**)**
+Lme/rerere/rikkahub/utils/ChatStackResolverKt;
+HSPLme/rerere/rikkahub/utils/ChatStackResolverKt;->**(**)**

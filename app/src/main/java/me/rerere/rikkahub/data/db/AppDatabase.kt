@@ -175,11 +175,13 @@ import me.rerere.rikkahub.workflow.db.WorkflowRunEntity
         // rows), non-null with an empty default; pure column addition, and
         // existing rows are not backfilled -- the next save fills it in.
         AutoMigration(from = 53, to = 54),
+        // v55: conversationentity adds is_archived (non-null with default 0) for conversation archiving.
+        AutoMigration(from = 54, to = 55),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
 abstract class AppDatabase : RoomDatabase() {
-    companion object { const val VERSION = 54 }
+    companion object { const val VERSION = 55 }
     abstract fun conversationDao(): ConversationDAO
 
     abstract fun conversationCompactionDao(): ConversationCompactionDAO

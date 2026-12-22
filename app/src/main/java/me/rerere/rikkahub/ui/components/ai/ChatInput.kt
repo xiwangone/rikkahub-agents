@@ -56,6 +56,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key as ComposeKey
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key as composeKey
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
@@ -63,6 +69,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -75,6 +82,9 @@ import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,23 +113,29 @@ import me.rerere.rikkahub.costguards.TokenBudgetTracker
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findChatModelFor
-import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
 import me.rerere.rikkahub.data.datastore.resolveAssistantFor
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.ai.tools.registry.ToolIndex
 import me.rerere.rikkahub.service.MessageQueueState
 import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionContext
+import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionCategory
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionItem
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionList
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionProvider
+import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionRefreshSource
+import me.rerere.rikkahub.ui.components.ai.completion.isRefreshStillRelevant
+import me.rerere.rikkahub.ui.components.ai.completion.AtReferenceCompletionProvider
+import me.rerere.rikkahub.ui.components.ai.completion.localToolOptionForRegisteredVia
+import me.rerere.rikkahub.ui.components.ai.completion.SlashCommand
+import me.rerere.rikkahub.ui.components.ai.completion.SlashCommandProvider
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionRecordAudio
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.context.LocalASRState
-import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.hooks.ChatInputState
@@ -145,6 +161,7 @@ fun ChatInput(
     onFinishEditQueuedMessage: (Uuid, List<UIMessagePart>?) -> Unit = { _, _ -> },
     onResumeMessageQueue: () -> Unit = {},
     onStartVoiceMode: (() -> Unit)? = null,
+    dictationRequestToken: Long = 0L,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
     settings: Settings,
@@ -160,10 +177,13 @@ fun ChatInput(
     onToggleSearch: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     completionProviders: List<ChatCompletionProvider> = emptyList(),
+    /** Invoked for actionable slash commands other than the model picker, handled locally. */
+    onSlashCommand: (String) -> Unit = {},
     onUpdateChatModel: (Model) -> Unit,
     /** 长按模型按钮 = 复位为助手模型；null = 当前会话没有独立模型（无可复位）。 */
     onResetConversationModel: (() -> Unit)? = null,
     onUpdateAssistant: (Assistant) -> Unit,
+    onSelectConversationAssistant: (Assistant) -> Unit = {},
     onUpdateSearchService: (Int) -> Unit,
     onMoreClick: () -> Unit,
     onVaultAuthorizeClick: () -> Unit = {},
@@ -209,17 +229,62 @@ fun ChatInput(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    val slashCommands = listOf(
+        SlashCommand("/new", stringResource(R.string.chat_input_slash_new_desc)),
+        SlashCommand("/clear", stringResource(R.string.chat_input_slash_clear_desc)),
+        SlashCommand("/model", stringResource(R.string.chat_input_slash_model_desc)),
+        SlashCommand("/export", stringResource(R.string.chat_input_slash_export_desc)),
+        SlashCommand("/compact", stringResource(R.string.chat_input_slash_compact_desc)),
+        SlashCommand("/retry", stringResource(R.string.chat_input_slash_retry_desc)),
+        SlashCommand("/stop", stringResource(R.string.chat_input_slash_stop_desc)),
+        SlashCommand("/settings", stringResource(R.string.chat_input_slash_settings_desc)),
+    )
+    val slashProvider = remember(slashCommands) { SlashCommandProvider(slashCommands) }
+    val allCompletionProviders = remember(completionProviders, slashProvider) {
+        listOf(slashProvider) + completionProviders
+    }
+
+    fun runSlashCommand(commandId: String) {
+        if (commandId == "model") {
+            modelListState.open()
+            if (featureBarCollapsed) {
+                coroutineScope.launch {
+                    settingsStore.update { current ->
+                        current.copy(
+                            displaySetting = current.displaySetting.copy(featureBarCollapsed = false),
+                        )
+                    }
+                }
+            }
+        } else {
+            onSlashCommand(commandId)
+        }
+        state.clearInput()
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
     val containerShape = MaterialTheme.shapes.largeIncreased
 
     // 发送键在生成中不再变成「停止」：此时按下表示把消息排队（由 ChatService 在
     // 本轮结束后按序发出），停止改由左侧按钮承担。这样用户无需等待生成结束。
     fun sendMessage() {
+        val commandId = SlashCommandProvider.exactCommand(state.textContent.text.toString())
+        if (commandId != null) {
+            runSlashCommand(commandId)
+            return
+        }
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         onSendClick()
     }
 
     fun sendMessageWithoutAnswer() {
+        val commandId = SlashCommandProvider.exactCommand(state.textContent.text.toString())
+        if (commandId != null) {
+            runSlashCommand(commandId)
+            return
+        }
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         onLongSendClick()
@@ -254,6 +319,25 @@ fun ChatInput(
         asrState.errorMessage?.takeIf { it.isNotBlank() }?.let { message ->
             toaster.show(message = message, type = ToastType.Error)
         }
+    }
+    val startDictation: () -> Unit = {
+        if (asrState.status == ASRStatus.Idle || asrState.status == ASRStatus.Error) {
+            if (!asrPermission.allRequiredPermissionsGranted) {
+                asrPermission.requestPermissions()
+            } else {
+                asrBaseText = state.textContent.text.toString()
+                asr.start { transcript ->
+                    val spacer = if (asrBaseText.isBlank() || transcript.isBlank()) "" else " "
+                    state.setMessageText(asrBaseText + spacer + transcript)
+                }
+            }
+        }
+    }
+    val startOrStopDictation: () -> Unit = {
+        if (asrState.status == ASRStatus.Listening) asr.stop() else startDictation()
+    }
+    LaunchedEffect(dictationRequestToken) {
+        if (dictationRequestToken > 0L) startDictation()
     }
 
     // 底部渐变遮罩：从输入区顶部一直过渡到屏幕底部（键盘弹出时到键盘上沿），避免消息透到系统导航栏
@@ -389,8 +473,14 @@ fun ChatInput(
                         ) {
                             TextInputRow(
                                 state = state,
-                                completionProviders = completionProviders,
+                                settings = settings,
+                                assistant = assistant,
+                                completionProviders = allCompletionProviders,
+                                onSelectConversationAssistant = onSelectConversationAssistant,
+                                onUpdateChatModel = onUpdateChatModel,
+                                onUpdateAssistant = onUpdateAssistant,
                                 sessionTotals = mergedTotals,
+                                onSlashCommand = ::runSlashCommand,
                                 onSendMessage = { sendMessage() },
                             )
                         }
@@ -510,28 +600,7 @@ fun ChatInput(
                             if (!voiceState.isActive && (asrState.isAvailable || asrState.isRecording)) {
                                 AsrButton(
                                     state = asrState,
-                                    onClick = {
-                                        when (asrState.status) {
-                                            ASRStatus.Listening -> {
-                                                asr.stop()
-                                            }
-
-                                            ASRStatus.Idle, ASRStatus.Error -> {
-                                                if (!asrPermission.allRequiredPermissionsGranted) {
-                                                    asrPermission.requestPermissions()
-                                                } else {
-                                                    asrBaseText = state.textContent.text.toString()
-                                                    asr.start { transcript ->
-                                                        val spacer =
-                                                            if (asrBaseText.isBlank() || transcript.isBlank()) "" else " "
-                                                        state.setMessageText(asrBaseText + spacer + transcript)
-                                                    }
-                                                }
-                                            }
-
-                                            ASRStatus.Connecting, ASRStatus.Stopping -> {}
-                                        }
-                                    },
+                                    onClick = startOrStopDictation,
                                 )
                             }
 
@@ -632,11 +701,16 @@ private const val COMPLETION_DEBOUNCE_MILLIS = 150L
 @Composable
 private fun TextInputRow(
     state: ChatInputState,
+    settings: Settings,
+    assistant: Assistant,
     completionProviders: List<ChatCompletionProvider>,
+    onSelectConversationAssistant: (Assistant) -> Unit,
+    onUpdateChatModel: (Model) -> Unit,
+    onUpdateAssistant: (Assistant) -> Unit,
     sessionTotals: TokenBudgetTracker.Totals? = null,
+    onSlashCommand: (String) -> Unit,
     onSendMessage: () -> Unit,
 ) {
-    val settings = LocalSettings.current
     val toaster = LocalToaster.current
     // 在组合作用域预先取好文案：粘贴回调不是 composable，在回调里取资源会踩
     // LocalContextGetResourceValueCall（只有 CI 的 Android Lint 能抓到）。
@@ -647,7 +721,15 @@ private fun TextInputRow(
 
     val filesManager: FilesManager = koinInject()
     val pasteContext = LocalContext.current
-    val assistant = settings.getCurrentAssistant()
+    val vaultRepository: me.rerere.rikkahub.data.vault.CredentialVaultRepository = koinInject()
+    val toolEnabledDetail = stringResource(R.string.chat_at_tool_enabled_detail)
+    val toolDisabledDetail = stringResource(R.string.chat_at_tool_disabled_detail)
+    val atReferenceProvider = remember(settings, assistant, vaultRepository, toolEnabledDetail, toolDisabledDetail) {
+        AtReferenceCompletionProvider(settings, assistant, vaultRepository, toolEnabledDetail, toolDisabledDetail)
+    }
+    val activeCompletionProviders = remember(completionProviders, atReferenceProvider) {
+        completionProviders + atReferenceProvider
+    }
     val quickMessages =
         remember(settings.quickMessages, assistant.quickMessageIds) {
             settings.getQuickMessagesOfAssistant(assistant)
@@ -683,6 +765,10 @@ private fun TextInputRow(
         var isFocused by remember { mutableStateOf(false) }
         var isFullScreen by remember { mutableStateOf(false) }
         var completionList by remember { mutableStateOf<ChatCompletionList?>(null) }
+        var selectedCategory by remember { mutableStateOf(ChatCompletionCategory.FILES) }
+        var activeMentionKey by remember { mutableStateOf<String?>(null) }
+        var selectedCompletionIndex by remember { mutableStateOf(0) }
+        LaunchedEffect(completionList?.items) { selectedCompletionIndex = 0 }
         val pasteScope = rememberCoroutineScope()
         val receiveContentListener =
             remember(
@@ -765,18 +851,31 @@ private fun TextInputRow(
                 }
             }
 
-        LaunchedEffect(completionProviders, isFocused) {
-            if (!isFocused || completionProviders.isEmpty()) {
+        LaunchedEffect(activeCompletionProviders, isFocused) {
+            if (!isFocused) {
                 completionList = null
                 return@LaunchedEffect
             }
 
-            snapshotFlow {
+            val contextFlow = snapshotFlow {
                 ChatCompletionContext(
                     text = state.textContent.text.toString(),
                     selection = state.textContent.selection,
+                    category = selectedCategory,
                 )
             }
+            val refreshFlows = activeCompletionProviders.filterIsInstance<ChatCompletionRefreshSource>().map { source ->
+                source.refreshedContexts.mapNotNull { requested ->
+                    val current = ChatCompletionContext(
+                        text = state.textContent.text.toString(),
+                        selection = state.textContent.selection,
+                        category = selectedCategory,
+                    )
+                    if (isRefreshStillRelevant(requested, current)) current else null
+                }
+            }
+            (listOf(contextFlow) + refreshFlows).merge()
+                .onEach { completionList = null }
                 // 快速输入时把连续按键合并成一次补全求值：每次按键都在主线程
                 // 跑全量 provider，@ 补全首次求值还会走工作区文件扫描（磁盘 I/O），
                 // 主线程被占满时会拖慢按键事件消费。防抖只推迟弹窗出现，不丢求值。
@@ -787,11 +886,10 @@ private fun TextInputRow(
                     // Default 的线程数等于 CPU 核数，阻塞读文件会拖慢其他并行计算。
                     val lists =
                         withContext(Dispatchers.IO) {
-                            completionProviders.mapNotNull { provider ->
+                            activeCompletionProviders.mapNotNull { provider ->
                                 try {
                                     provider
                                         .complete(context)
-                                        ?.takeIf { it.items.isNotEmpty() }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
@@ -799,31 +897,105 @@ private fun TextInputRow(
                                 }
                             }
                         }
-                val primary = lists.firstOrNull()
-                completionList =
-                    primary?.let { list ->
-                        val mergedItems =
-                            lists
-                                .filter { it.replacementRange == list.replacementRange }
-                                .flatMap { it.items }
-                                .distinctBy { it.label to it.insertText }
-                                .sortedWith(
-                                    compareByDescending<ChatCompletionItem> { it.sortScore }
-                                        .thenBy { it.label.length }
-                                        .thenBy { it.label.lowercase() },
-                                ).take(8)
-                        list.copy(items = mergedItems)
+                if (state.textContent.text.toString() != context.text || state.textContent.selection != context.selection) {
+                    return@collectLatest
+                }
+                val prefix = context.text.substring(0, context.cursor.coerceIn(0, context.text.length))
+                val mentionStart = prefix.lastIndexOf('@')
+                val hasActiveMention = mentionStart >= 0 &&
+                    (mentionStart == 0 || prefix[mentionStart - 1].isWhitespace() || prefix[mentionStart - 1] in "([{<\"'") &&
+                    prefix.substring(mentionStart + 1).none(Char::isWhitespace)
+                if (!hasActiveMention) {
+                    activeMentionKey = null
+                    selectedCategory = ChatCompletionCategory.FILES
+                    val legacy = lists.firstOrNull { !it.showCategories && it.items.isNotEmpty() }
+                    completionList = legacy?.let { list ->
+                        val items = lists
+                            .filter { !it.showCategories && it.replacementRange == list.replacementRange }
+                            .flatMap { it.items }
+                            .distinctBy { it.label to it.insertText }
+                            .sortedWith(compareByDescending<ChatCompletionItem> { it.sortScore }.thenBy { it.label.length })
+                            .take(8)
+                        list.copy(items = items)
                     }
+                    return@collectLatest
+                }
+                val mentionKey = "$mentionStart:${prefix.substring(0, mentionStart)}"
+                if (activeMentionKey != mentionKey) {
+                    activeMentionKey = mentionKey
+                    if (selectedCategory != ChatCompletionCategory.FILES) {
+                        selectedCategory = ChatCompletionCategory.FILES
+                        return@collectLatest
+                    }
+                }
+                val primary = lists.firstOrNull { it.showCategories && it.category == context.category }
+                completionList = primary?.let { list ->
+                    val mergedItems = lists
+                        .filter {
+                            it.showCategories && it.category == list.category &&
+                                it.replacementRange == list.replacementRange
+                        }
+                        .flatMap { it.items }
+                        .distinctBy { it.label to it.insertText }
+                        .sortedWith(
+                            compareByDescending<ChatCompletionItem> { it.sortScore }
+                                .thenBy { it.label.length }
+                                .thenBy { it.label.lowercase() },
+                        ).take(8)
+                    list.copy(items = mergedItems)
+                }
             }
         }
 
-        completionList?.takeIf { it.items.isNotEmpty() }?.let { list ->
+        fun toggleAssistantTool(toolName: String) {
+            val entry = ToolIndex.entries.firstOrNull { it.toolName == toolName } ?: return
+            when {
+                localToolOptionForRegisteredVia(entry.registeredVia) != null -> {
+                    val option = localToolOptionForRegisteredVia(entry.registeredVia) ?: return
+                    onUpdateAssistant(
+                        assistant.copy(
+                            localTools = if (option in assistant.localTools) assistant.localTools - option else assistant.localTools + option,
+                        ),
+                    )
+                }
+                entry.registeredVia.startsWith("ChatToolFactory.memoryToolsIfEnabled") ->
+                    onUpdateAssistant(assistant.copy(enableMemory = !assistant.enableMemory))
+                entry.registeredVia.startsWith("ChatToolFactory.createSearchTools") ->
+                    onUpdateAssistant(assistant.copy(enableWebSearch = !assistant.enableWebSearch))
+            }
+        }
+
+        fun acceptCompletion(item: ChatCompletionItem, replacementRange: TextRange?) {
+            if (item.commandId != null) {
+                onSlashCommand(item.commandId)
+            } else {
+                when {
+                    item.actionKey?.startsWith("tool:") == true -> {
+                        toggleAssistantTool(item.actionKey.removePrefix("tool:"))
+                        state.applyCompletion(replacementRange ?: TextRange(0), item.copy(insertText = ""))
+                    }
+                    item.actionKey?.startsWith("assistant:") == true -> {
+                        settings.assistants.firstOrNull { "assistant:${it.id}" == item.actionKey }
+                            ?.let(onSelectConversationAssistant)
+                        state.applyCompletion(replacementRange ?: TextRange(0), item.copy(insertText = ""))
+                    }
+                    item.actionKey?.startsWith("model:") == true -> {
+                        settings.providers.asSequence().flatMap { it.models.asSequence() }
+                            .firstOrNull { "model:${it.id}" == item.actionKey }
+                            ?.let(onUpdateChatModel)
+                        state.applyCompletion(replacementRange ?: TextRange(0), item.copy(insertText = ""))
+                    }
+                    else -> state.applyCompletion(replacementRange ?: TextRange(0), item)
+                }
+            }
+            completionList = null
+        }
+        completionList?.let { list ->
             CompletionPopup(
                 completionList = list,
-                onItemClick = { item ->
-                    state.applyCompletion(list.replacementRange, item)
-                    completionList = null
-                },
+                onCategorySelected = { selectedCategory = it },
+                selectedIndex = selectedCompletionIndex,
+                onItemClick = { item -> acceptCompletion(item, list.replacementRange) },
             )
         }
 
@@ -860,6 +1032,31 @@ private fun TextInputRow(
                     .fillMaxWidth()
                     .testTag("chat_input")
                     .contentReceiver(receiveContentListener)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (event.composeKey == ComposeKey.Enter && event.isShiftPressed) return@onPreviewKeyEvent false
+                        val visibleItems = completionList?.items.orEmpty()
+                        when (event.composeKey) {
+                            ComposeKey.DirectionDown -> if (visibleItems.isNotEmpty()) {
+                                selectedCompletionIndex = (selectedCompletionIndex + 1).mod(visibleItems.size)
+                                true
+                            } else false
+                            ComposeKey.DirectionUp -> if (visibleItems.isNotEmpty()) {
+                                selectedCompletionIndex = (selectedCompletionIndex - 1).mod(visibleItems.size)
+                                true
+                            } else false
+                            ComposeKey.Enter -> if (visibleItems.isNotEmpty()) {
+                                val item = visibleItems.getOrNull(selectedCompletionIndex) ?: visibleItems.first()
+                                acceptCompletion(item, completionList?.replacementRange)
+                                true
+                            } else false
+                            ComposeKey.Escape -> if (completionList != null) {
+                                completionList = null
+                                true
+                            } else false
+                            else -> false
+                        }
+                    }
                     .onFocusChanged {
                         isFocused = it.isFocused
                     },
@@ -872,9 +1069,13 @@ keyboardOptions =
                 KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default,
-                ),
+            ),
             onKeyboardAction = {
-                if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
+                val list = completionList
+                if (list != null && list.items.isNotEmpty()) {
+                    val item = list.items.getOrNull(selectedCompletionIndex) ?: list.items.first()
+                    acceptCompletion(item, list.replacementRange)
+                } else if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
                     onSendMessage()
                 }
             },

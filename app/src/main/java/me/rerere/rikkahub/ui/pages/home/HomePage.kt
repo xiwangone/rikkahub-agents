@@ -58,7 +58,9 @@ import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Archive02
 import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Search01
@@ -124,7 +126,24 @@ fun HomePage() {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(4.dp))
+                androidx.compose.material3.IconButton(
+                    onClick = { navigateToChatPage(navController, temporary = true) },
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.ViewOff,
+                        contentDescription = stringResource(R.string.temporary_chat_action),
+                    )
+                }
+                androidx.compose.material3.IconButton(
+                    onClick = { navController.navigate(Screen.ArchivedConversations) },
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Archive02,
+                        contentDescription = stringResource(R.string.archive_page_title),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 UIAvatar(
                     name = settings.displaySetting.userNickname,
                     value = settings.displaySetting.userAvatar,
@@ -371,6 +390,13 @@ private fun HomeConversationsTab(vm: HomeVM, settings: Settings) {
                                 onClick = {
                                     menuFor = null
                                     vm.regenerateTitle(conversation)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.archive_action_archive)) },
+                                onClick = {
+                                    menuFor = null
+                                    vm.archiveConversation(conversation)
                                 },
                             )
                             DropdownMenuItem(

@@ -139,6 +139,7 @@ class SshTestConnectionUndecryptableTest {
     // 测连通的严格重读在碰到 vault 之前就返回；这两个 fake 只为凑齐构造参数，不会被调用。
     private class FakeVaultCredentialDao : VaultCredentialDao {
         override suspend fun getAll(): List<VaultCredentialEntity> = emptyList()
+        override suspend fun getCredentialNameProjections(): List<me.rerere.rikkahub.data.db.dao.CredentialNameProjection> = emptyList()
         override suspend fun getByName(name: String): VaultCredentialEntity? = null
         override suspend fun upsert(entry: VaultCredentialEntity): Long = 0L
         override suspend fun insertIfAbsent(entry: VaultCredentialEntity): Long = 0L

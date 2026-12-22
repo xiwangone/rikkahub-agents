@@ -308,6 +308,15 @@ fun ChatDrawerContent(
                 onRename = {
                     conversationToRename = it
                 },
+                onArchive = { conversation ->
+                    scope.launch {
+                        vm.archiveConversation(conversation)
+                        conversations.refresh()
+                        if (conversation.id == current.id) {
+                            navigateToChatPage(navController)
+                        }
+                    }
+                },
                 onDelete = {
                     conversationToDelete = it
                 },

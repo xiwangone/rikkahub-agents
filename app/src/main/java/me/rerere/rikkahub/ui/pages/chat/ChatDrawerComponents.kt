@@ -45,7 +45,9 @@ import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.hugeicons.stroke.Archive02
 import me.rerere.hugeicons.stroke.TransactionHistory
+import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Assistant
@@ -53,6 +55,7 @@ import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.ui.components.ui.Tooltip
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.utils.navigateToChatPage
 import kotlin.uuid.Uuid
 
 @Composable
@@ -67,6 +70,18 @@ internal fun DrawerActions(navController: Navigator) {
             trailingIcon = HugeIcons.Search01,
             trailingDescription = stringResource(R.string.chat_page_search_chats),
             onTrailingClick = { navController.navigate(Screen.MessageSearch) },
+        )
+
+        DrawerEntry(
+            icon = HugeIcons.Archive02,
+            text = stringResource(R.string.archive_page_title),
+            onClick = { navController.navigate(Screen.ArchivedConversations) },
+        )
+
+        DrawerEntry(
+            icon = HugeIcons.ViewOff,
+            text = stringResource(R.string.temporary_chat_action),
+            onClick = { navigateToChatPage(navController, temporary = true) },
         )
 
         DrawerEntry(

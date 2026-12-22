@@ -8,10 +8,23 @@ import androidx.room.Query
 import androidx.room.Update
 import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 
+/** Non-secret columns needed to show a credential reference and hide trashed entries. */
+data class CredentialNameProjection(
+    val name: String,
+    val metaJson: String,
+)
+
+internal const val CREDENTIAL_NAME_PROJECTION_SQL =
+    "SELECT name, metaJson FROM vault_credentials ORDER BY grp ASC, name ASC"
+
 @Dao
 interface VaultCredentialDao {
     @Query("SELECT * FROM vault_credentials ORDER BY grp ASC, name ASC")
     suspend fun getAll(): List<VaultCredentialEntity>
+
+    /** @-completion must never materialize valueEncrypted or any other credential secret column. */
+    @Query(CREDENTIAL_NAME_PROJECTION_SQL)
+    suspend fun getCredentialNameProjections(): List<CredentialNameProjection>
 
     @Query("SELECT * FROM vault_credentials WHERE name = :name LIMIT 1")
     suspend fun getByName(name: String): VaultCredentialEntity?

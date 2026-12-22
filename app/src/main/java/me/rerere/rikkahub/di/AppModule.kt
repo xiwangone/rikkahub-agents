@@ -6,6 +6,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.AILoggingManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.ai.tools.local.BiometricResultBuffer
+import me.rerere.rikkahub.data.security.AppLockManager
 import me.rerere.rikkahub.data.ai.tools.local.CameraResultBuffer
 import me.rerere.rikkahub.data.ai.tools.local.InteractiveToolStreamer
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -48,6 +49,7 @@ val appModule =
 
         single { CameraResultBuffer() }
         single { BiometricResultBuffer() }
+        single { AppLockManager(context = get(), biometricResultBuffer = get()) }
         // Phase 25 — NFC reader-mode + SAF directory-picker Activity bridges, and the SAF
         // tree-grant store backing the ExternalStorage tools.
         single {

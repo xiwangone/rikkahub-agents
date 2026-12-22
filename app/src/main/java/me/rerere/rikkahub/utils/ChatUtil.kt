@@ -17,6 +17,7 @@ fun navigateToChatPage(
     initFiles: List<Uri> = emptyList(),
     nodeId: Uuid? = null,
     assistantId: Uuid? = null,
+    temporary: Boolean = false,
 ) {
     AppLog.i(TAG, "navigateToChatPage: navigate to $chatId")
     navigator.navigateToChat(
@@ -26,6 +27,7 @@ fun navigateToChatPage(
             files = initFiles.map { it.toString() },
             nodeId = nodeId?.toString(),
             assistantId = assistantId?.toString(),
+            temporary = temporary,
         ),
     )
 }

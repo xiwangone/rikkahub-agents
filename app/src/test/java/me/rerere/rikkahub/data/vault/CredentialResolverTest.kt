@@ -84,6 +84,8 @@ class CredentialResolverTest {
         CredentialVaultRepository(
             dao = object : VaultCredentialDao {
                 override suspend fun getAll(): List<VaultCredentialEntity> = entries.values.toList()
+                override suspend fun getCredentialNameProjections(): List<me.rerere.rikkahub.data.db.dao.CredentialNameProjection> =
+                    entries.values.map { me.rerere.rikkahub.data.db.dao.CredentialNameProjection(it.name, it.metaJson) }
                 override suspend fun getByName(name: String): VaultCredentialEntity? =
                     if (getByNameThrows) throw IllegalStateException("vault db unavailable") else entries[name]
                 override suspend fun upsert(entry: VaultCredentialEntity): Long = 0L

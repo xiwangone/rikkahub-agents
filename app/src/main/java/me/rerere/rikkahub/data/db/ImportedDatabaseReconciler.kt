@@ -63,7 +63,7 @@ object ImportedDatabaseReconciler {
     internal const val EXPECTED_VERSION = AppDatabase.VERSION
     // v54 的 identity hash（与 app/schemas/…/54.json 导出值一致，由
     // ImportedDatabaseReconcilerConstantsTest 约束；升版时随 schema 同步更新）。
-    internal const val EXPECTED_IDENTITY_HASH = "4087e7667530c03a4fa9ac465914a072"
+    internal const val EXPECTED_IDENTITY_HASH = "28254915e5d85594901dbbe992323e12"
 
     /**
      * This app's version whose shared tables equal a 2.4.x file's, with its identity hash
@@ -99,6 +99,7 @@ object ImportedDatabaseReconciler {
         listOf(
             "ConversationEntity" to "chat_model_id",
             "ConversationEntity" to "preview",
+            "ConversationEntity" to "is_archived",
             "ConversationEntity" to "is_sub_agent_run",
             "ConversationEntity" to "max_tool_steps_override",
             "ConversationEntity" to "tool_scope_override",

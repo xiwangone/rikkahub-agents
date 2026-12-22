@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.withTimeoutOrNull
@@ -106,8 +108,10 @@ class ChatVM(
 ) : ViewModel() {
     // The DI key packs conversation id and the optional explicitly requested
     // assistant id (see chatVmKey); plain ids keep working unchanged.
-    private val _conversationId: Uuid = Uuid.parse(id.substringBefore('|'))
-    private val requestedAssistantId: String? = id.substringAfter('|', "").ifEmpty { null }
+    private val keyParts = id.split('|')
+    private val _conversationId: Uuid = Uuid.parse(keyParts.first())
+    private val requestedAssistantId: String? = keyParts.getOrNull(1)?.ifEmpty { null }
+    val isTemporarySession: Boolean = keyParts.getOrNull(2) == "temp"
     val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
 
     // 会话级 token 累计（当前分支所有消息 usage 之和），供聊天底部统计条展示
@@ -212,7 +216,9 @@ class ChatVM(
         launchDraftSync()
 
         // 记住对话ID, 方便下次启动恢复
-        context.writeStringPreference("lastConversationId", _conversationId.toString())
+        if (!isTemporarySession) {
+            context.writeStringPreference("lastConversationId", _conversationId.toString())
+        }
 
 
     }
@@ -228,7 +234,7 @@ class ChatVM(
 
     @OptIn(FlowPreview::class)
     private fun launchDraftSync() = viewModelScope.launch {
-        chatService.initializeConversation(_conversationId, requestedAssistantId?.let { Uuid.parseOrNull(it) })
+        chatService.initializeConversation(_conversationId, requestedAssistantId?.let { Uuid.parseOrNull(it) }, isTemporary = isTemporarySession)
         draftRestored.complete(restoreDraft())
         launch {
             chatService.conversationDeletedFlow.collect { id ->
@@ -245,6 +251,7 @@ class ChatVM(
 
     /** 返回是否恢复出了草稿 */
     private suspend fun restoreDraft(): Boolean {
+        if (isTemporarySession) return false
         val draft = draftStore.load(_conversationId) ?: return false
         if (!inputState.isEmpty() || inputState.isEditing()) return false
         val editingId = draft.editingMessageId
@@ -257,6 +264,7 @@ class ChatVM(
     }
 
     private suspend fun saveDraft(draft: ChatDraft) {
+        if (isTemporarySession) return
         if (draft == savedDraft) return
         draftStore.save(_conversationId, draft)
         savedDraft = draft
@@ -296,7 +304,40 @@ class ChatVM(
      * 按原列表下标取会把后一个附件判成前一个的类型。复制失败与类型不支持的
      * 文件名随通知返回，由 ChatPage 向用户提示，不许静默丢掉。
      */
+    private fun createTemporaryIncomingParts(files: List<Uri>): Pair<List<UIMessagePart>, IncomingFilesNotice?> {
+        val savedUris = mutableListOf<Uri>()
+        val failedUris = mutableListOf<Uri>()
+        files.forEach { uri ->
+            val displayName = filesManager.getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
+            val staged = me.rerere.rikkahub.data.repository.TemporaryChatAttachmentStore.copyIntoTemporaryDir(
+                context = context,
+                conversationId = _conversationId,
+                sourceUri = uri,
+                fileName = displayName,
+            )
+            if (staged != null) savedUris.add(android.net.Uri.fromFile(staged)) else failedUris.add(uri)
+        }
+        val failedNames = failedUris.map { filesManager.getFileNameFromUri(it) ?: it.lastPathSegment ?: "file" }
+        val failedSet = failedUris.toSet()
+        val successfulSources = files.filter { it !in failedSet }
+        val attachments = savedUris.mapIndexed { index, local ->
+            val source = successfulSources.getOrNull(index)
+            IncomingAttachment(
+                localUrl = local.toString(),
+                mimeType = source?.let { filesManager.getFileMimeType(it) },
+                displayName = source?.let { filesManager.getFileNameFromUri(it) } ?: local.lastPathSegment ?: "file",
+            )
+        }
+        val mapped = buildIncomingParts(attachments)
+        mapped.unsupportedUrls.forEach { url -> url.toUri().path?.let { java.io.File(it).delete() } }
+        val notice = if (failedNames.isNotEmpty() || mapped.unsupportedNames.isNotEmpty()) {
+            IncomingFilesNotice(failedNames = failedNames, unsupportedNames = mapped.unsupportedNames)
+        } else null
+        return mapped.parts to notice
+    }
+
     private fun createIncomingParts(files: List<Uri>): Pair<List<UIMessagePart>, IncomingFilesNotice?> {
+        if (isTemporarySession) return createTemporaryIncomingParts(files)
         val result = filesManager.createChatFilesByContentsWithResult(files)
         val failedNames = result.failed.map { filesManager.getFileNameFromUri(it) ?: it.lastPathSegment ?: "file" }
         val failedSet = result.failed.toSet()
@@ -737,6 +778,35 @@ class ChatVM(
         }
     }
 
+    fun clearConversationContext(): Job = viewModelScope.launch {
+        try {
+            withContext(NonCancellable) {
+                // Compression also writes a replacement snapshot and archive. Finish/cancel
+                // the manual request before invoking the service's serialized clear operation.
+                compressJob?.cancelAndJoin()
+                pendingAutoCompressConfirm = false
+                chatService.clearConversationContext(_conversationId)
+            }
+            inputState.clearInput()
+            savedDraft = ChatDraft()
+            autoCompressNextTriggerAt = autoCompressTriggerPoint(settings.value)
+            compressCacheResetNotice = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            chatService.addError(
+                e,
+                conversationId = _conversationId,
+                title = context.getString(R.string.error_title_operation),
+            )
+        }
+    }
+
+    fun retryLastGeneration() {
+        chatService.retryLastGeneration(_conversationId)
+    }
+
+
     fun saveConversationAsync() {
         viewModelScope.launch {
             chatService.saveConversation(_conversationId, conversation.value)
@@ -747,6 +817,16 @@ class ChatVM(
         viewModelScope.launch {
             val updatedConversation = conversation.value.copy(title = title)
             chatService.saveConversation(_conversationId, updatedConversation)
+        }
+    }
+
+    suspend fun archiveConversation(conversation: Conversation) {
+        chatService.setConversationArchived(conversation.id, isArchived = true)
+    }
+
+    fun discardTemporaryConversation() {
+        appScope.launch {
+            chatService.discardTemporaryConversation(_conversationId)
         }
     }
 
@@ -1040,5 +1120,12 @@ class ChatVM(
 }
 
 /** Packs a conversation id and optional requested assistant id into one DI key. */
-internal fun chatVmKey(conversationId: String, assistantId: String?): String =
-    if (assistantId == null) conversationId else "$conversationId|$assistantId"
+internal fun chatVmKey(
+    conversationId: String,
+    assistantId: String?,
+    temporary: Boolean = false,
+): String = when {
+    temporary -> "$conversationId|${assistantId.orEmpty()}|temp"
+    assistantId == null -> conversationId
+    else -> "$conversationId|$assistantId"
+}

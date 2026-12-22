@@ -696,6 +696,7 @@ class RikkaHubApp : Application() {
             runCatching {
                 me.rerere.rikkahub.data.sync.cleanupStaleBackupTemps(cacheDir)
                 cleanupStaleCacheArtifacts(cacheDir)
+                me.rerere.rikkahub.data.repository.TemporaryChatAttachmentStore.cleanupAll(cacheDir)
             }.onFailure { failure ->
                 if (failure is CancellationException) throw failure
                 AppLog.w(TAG, "deleteTempFiles: stale cache cleanup failed", failure)

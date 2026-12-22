@@ -557,6 +557,11 @@ internal suspend fun ChatService.saveConversationImpl(
         syncMemory: Boolean = true,
         syncFts: Boolean = true,
     ) {
+        // 临时/无痕会话绝不落库、不进 FTS，仅更新内存状态。
+        if (conversation.isTemporary) {
+            if (syncMemory) updateConversation(conversationId, conversation.copy())
+            return
+        }
         val exists = conversationRepo.existsConversationById(conversation.id)
         // 内存先行：新空会话不落库，但内存态必须更新（如会话级模型切换），否则切换被静默丢弃
         if (syncMemory) updateConversation(conversationId, conversation.copy())

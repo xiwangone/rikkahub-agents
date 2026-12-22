@@ -33,9 +33,8 @@ class ChatStackResolverTest {
 
     @Test
     fun `malformed deep link id is dropped instead of crashing Uuid parse`() {
-        // C8: the id comes from an external intent extra; an arbitrary string
-        // used to reach Uuid.parse when the chat entry composed (and the same
-        // intent is re-delivered on recreation, so the crash repeated).
+        // The id comes from an external intent extra; an arbitrary string must not
+        // reach Uuid.parse when the chat entry composes.
         val result = resolveInitialChatStack(
             deepLinkConversationId = "not-a-uuid",
             createNewOnStart = true,
@@ -76,5 +75,30 @@ class ChatStackResolverTest {
             newId = { "new-id" },
         )
         assertEquals(listOf("new-id"), result)
+    }
+
+    @Test
+    fun `widget target cold start does not add a second default conversation`() {
+        val widgetId = "44444444-4444-4444-8444-444444444444"
+        val result = resolveInitialChatStack(
+            deepLinkConversationId = widgetId,
+            createNewOnStart = true,
+            lastConversationId = null,
+            newId = { defaultId },
+            widgetConversationId = widgetId,
+        )
+        assertEquals(listOf(widgetId), result)
+    }
+
+    @Test
+    fun `malformed widget target is ignored in favor of normal fresh entry`() {
+        val result = resolveInitialChatStack(
+            deepLinkConversationId = "not-a-uuid",
+            createNewOnStart = true,
+            lastConversationId = null,
+            newId = { defaultId },
+            widgetConversationId = "not-a-uuid",
+        )
+        assertEquals(listOf(defaultId), result)
     }
 }

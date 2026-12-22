@@ -88,6 +88,7 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
+import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.NetworkSetting
 import me.rerere.rikkahub.data.datastore.Settings
@@ -453,6 +454,7 @@ internal fun TopBar(
     previewMode: Boolean,
     onClickMenu: () -> Unit,
     onNewChat: () -> Unit,
+    onNewTemporaryChat: () -> Unit = {},
     onUpdateTitle: (String) -> Unit,
     conversationModelOverride: Boolean,
     onResetConversationModel: () -> Unit,
@@ -563,6 +565,17 @@ internal fun TopBar(
                             contentDescription = stringResource(R.string.chat_page_history),
                         )
                     }
+                    IconButton(onClick = { onNewTemporaryChat() }) {
+                        Icon(
+                            imageVector = HugeIcons.ViewOff,
+                            contentDescription = stringResource(R.string.temporary_chat_action),
+                            tint = if (conversation.isTemporary) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                androidx.compose.material3.LocalContentColor.current
+                            },
+                        )
+                    }
                     IconButton(onClick = { onNewChat() }) {
                         Icon(
                             imageVector = HugeIcons.MessageAdd01,
@@ -581,6 +594,30 @@ internal fun TopBar(
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.weight(1f),
                     )
+                    if (conversation.isTemporary) {
+                        androidx.compose.material3.Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HugeIcons.ViewOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.temporary_chat_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     TopBarTunnelStatusBadge(settings = settings, nodeStatus = tunnelStatus)
                 }
 

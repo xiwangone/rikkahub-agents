@@ -99,6 +99,14 @@ object SettingCatalog {
             screen = Screen.SettingPreferences,
         ),
         SettingEntry(
+            id = "app_lock",
+            group = SettingGroup.GENERAL,
+            icon = HugeIcons.LockKey,
+            titleRes = R.string.app_lock_setting_title,
+            descRes = R.string.app_lock_setting_desc,
+            screen = Screen.SettingAppLock,
+        ),
+        SettingEntry(
             id = "assistant",
             group = SettingGroup.GENERAL,
             icon = HugeIcons.LookTop,

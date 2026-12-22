@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -15,11 +16,14 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +55,7 @@ import me.rerere.rikkahub.data.ai.tools.registry.ToolIndex
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionCategory
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionItem
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionList
 import me.rerere.rikkahub.ui.hooks.ChatInputState
@@ -57,68 +63,55 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 @Composable
 internal fun CompletionPopup(
     completionList: ChatCompletionList,
+    onCategorySelected: (ChatCompletionCategory) -> Unit,
+    selectedIndex: Int = 0,
     onItemClick: (ChatCompletionItem) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedIndex, completionList.items.size) {
+        if (completionList.items.isNotEmpty()) listState.animateScrollToItem(selectedIndex.coerceIn(completionList.items.indices))
+    }
     Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 280.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
         shape = RoundedCornerShape(18.dp),
         tonalElevation = 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        LazyColumn(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-        ) {
-            items(
-                items = completionList.items,
-                key = { item -> "${item.label}:${item.insertText}" },
-            ) { item ->
-                Surface(
-                    onClick = { onItemClick(item) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.Transparent,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item.icon?.let { icon ->
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            item.detail?.let { detail ->
-                                Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            if (completionList.showCategories) Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ChatCompletionCategory.entries.forEach { category ->
+                    val label = when (category) {
+                        ChatCompletionCategory.FILES -> stringResource(R.string.chat_at_category_files)
+                        ChatCompletionCategory.ASSISTANTS -> stringResource(R.string.chat_at_category_assistants)
+                        ChatCompletionCategory.MODELS -> stringResource(R.string.chat_at_category_models)
+                        ChatCompletionCategory.TOOLS -> stringResource(R.string.chat_at_category_tools)
+                        ChatCompletionCategory.CREDENTIALS -> stringResource(R.string.chat_at_category_credentials)
+                    }
+                    FilterChip(selected = completionList.category == category, onClick = { onCategorySelected(category) }, label = { Text(label, maxLines = 1) })
+                }
+            }
+            if (completionList.showCategories && completionList.category == ChatCompletionCategory.CREDENTIALS) {
+                Text(text = stringResource(R.string.chat_at_credential_reference_hint), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().heightIn(max = 232.dp)) {
+                itemsIndexed(completionList.items, key = { _, item -> "${item.label}:${item.insertText}:${item.actionKey.orEmpty()}:${item.commandId.orEmpty()}" }) { index, item ->
+                    Surface(onClick = { onItemClick(item) }, modifier = Modifier.fillMaxWidth(), color = if (index == selectedIndex) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent) {
+                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            item.icon?.let { Icon(imageVector = it, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(text = item.label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                item.detail?.let { Text(text = it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }
                 }
+            }
+            if (completionList.showCategories && completionList.items.isEmpty()) {
+                Text(text = stringResource(R.string.chat_at_empty), modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

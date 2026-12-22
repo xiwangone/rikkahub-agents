@@ -15,6 +15,7 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceDetailVM
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorVM
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceVM
 import me.rerere.rikkahub.ui.pages.favorite.FavoriteVM
+import me.rerere.rikkahub.ui.pages.history.ArchivedConversationsVM
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.pages.home.HomeVM
 import me.rerere.rikkahub.ui.pages.imggen.ImgGenVM
@@ -58,6 +59,7 @@ val viewModelModule =
         viewModelOf(::DebugVM)
         viewModelOf(::DeveloperVM)
         viewModelOf(::HistoryVM)
+        viewModelOf(::ArchivedConversationsVM)
         viewModelOf(::AssistantVM)
         viewModel<AssistantDetailVM> {
             AssistantDetailVM(

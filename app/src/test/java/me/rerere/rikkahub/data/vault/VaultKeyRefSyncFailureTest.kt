@@ -85,6 +85,9 @@ class VaultKeyRefSyncFailureTest {
             return store.values.sortedWith(compareBy({ it.grp }, { it.name }))
         }
 
+        override suspend fun getCredentialNameProjections(): List<me.rerere.rikkahub.data.db.dao.CredentialNameProjection> =
+            store.values.map { me.rerere.rikkahub.data.db.dao.CredentialNameProjection(it.name, it.metaJson) }
+
         override suspend fun getByName(name: String): VaultCredentialEntity? {
             getByNameCalls++
             if (failGetByName || getByNameCalls > failGetByNameAfterCalls) {

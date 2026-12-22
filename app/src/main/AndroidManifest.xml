@@ -585,6 +585,44 @@
       </intent-filter>
     </receiver>
 
+    <activity
+      android:name=".widget.WidgetActionActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:noHistory="true"
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    <receiver
+      android:name=".widget.RikkaHubWidgetProvider"
+      android:exported="false"
+      android:label="@string/widget_description">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_rikkahub_info" />
+    </receiver>
+    <service
+      android:name=".widget.NewChatTileService"
+      android:exported="true"
+      android:icon="@drawable/ic_qs_chat"
+      android:label="@string/qs_new_chat"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
+    <service
+      android:name=".widget.VoiceInputTileService"
+      android:exported="true"
+      android:icon="@drawable/ic_qs_voice"
+      android:label="@string/qs_voice_input"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
+
     <service android:name=".service.MediaCreationForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
   <service android:name=".service.GenerationForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
 

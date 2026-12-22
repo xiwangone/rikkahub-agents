@@ -34,6 +34,7 @@ suspend fun ChatService.generateTitle(
         conversation: Conversation,
         force: Boolean = false,
     ) {
+        if (conversation.isTemporary) return
         val shouldGenerate =
             when {
                 force -> true
@@ -401,31 +402,31 @@ private suspend fun ChatService.runCompression(
                     chatSuggestions = emptyList(),
                 )
 
-            // T10: 压缩前归档原始消息（可追溯；UI 回看后续可选）
-            runCatching {
-                val archiveJson =
-                    kotlinx.serialization.json.Json.encodeToString(
-                        kotlinx.serialization.builtins.ListSerializer(UIMessage.serializer()),
-                        messagesToCompress,
-                    )
-                compressedArchiveDao.insert(
-                    me.rerere.rikkahub.data.db.entity.CompressedArchiveEntity(
-                        conversationId = conversationId.toString(),
-                        compressedAtMs = System.currentTimeMillis(),
-                        archiveJson = archiveJson,
-                    )
-                )
-                AppLog.d(TAG, "压缩归档成功: json=${archiveJson.length} chars")
-            }.onFailure { e ->
-                if (e is CancellationException) throw e
-                AppLog.w(TAG, "归档压缩历史失败: ${e.message}")
-            }
-
-            recordAgentTraceMemoryOnCompaction(settings, conversation, messagesToCompress)
-
             // 复核与写回在同一会话锁内，与删除/编辑串行，关闭复核后被删的窗口。
             mutexFor(conversationId).withLock {
                 requireConversationUnchanged(conversationId, allMessages)
+                // Archive creation must share the session lock with /clear: otherwise a
+                // compression started before clear could insert its archive after clear
+                // had committed and leave deleted context discoverable.
+                runCatching {
+                    val archiveJson =
+                        kotlinx.serialization.json.Json.encodeToString(
+                            kotlinx.serialization.builtins.ListSerializer(UIMessage.serializer()),
+                            messagesToCompress,
+                        )
+                    compressedArchiveDao.insert(
+                        me.rerere.rikkahub.data.db.entity.CompressedArchiveEntity(
+                            conversationId = conversationId.toString(),
+                            compressedAtMs = System.currentTimeMillis(),
+                            archiveJson = archiveJson,
+                        )
+                    )
+                    AppLog.d(TAG, "压缩归档成功: json=${archiveJson.length} chars")
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    AppLog.w(TAG, "归档压缩历史失败: ${e.message}")
+                }
+                recordAgentTraceMemoryOnCompaction(settings, conversation, messagesToCompress)
                 saveConversation(conversationId, newConversation)
             }
         }.onFailure {
