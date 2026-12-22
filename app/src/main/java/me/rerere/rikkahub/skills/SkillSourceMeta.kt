@@ -1,0 +1,264 @@
+package me.rerere.rikkahub.skills
+
+import java.security.MessageDigest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.files.SkillFrontmatterParser
+
+/**
+ * Where a skill came from. Local origins have no remote address and therefore no
+ * update check; only [REMOTE_URL] and [REMOTE_GITHUB] can be checked for updates.
+ */
+enum class SkillOriginType {
+    BUILTIN,
+    ASSISTANT_CREATED,
+    LOCAL_CREATED,
+    LOCAL_FILE,
+    WORKSPACE_COPY,
+    BACKUP_RESTORE,
+    DERIVED,
+    REMOTE_URL,
+    REMOTE_GITHUB,
+    UNKNOWN,
+    ;
+
+    val isRemote: Boolean get() = this == REMOTE_URL || this == REMOTE_GITHUB
+}
+
+/**
+ * App-side origin record for one skill, stored in a hidden sidecar file inside the
+ * skill directory (never inside SKILL.md, so updates and hashing stay clean and the
+ * record rides along with the existing recursive skills backup).
+ *
+ * [installedHash] is the content hash at install / last update time; an empty value
+ * means the baseline is unknown (legacy skill, or a source bound after the fact), so
+ * the local copy must be treated as possibly modified.
+ */
+data class SkillOriginMeta(
+    val type: SkillOriginType = SkillOriginType.UNKNOWN,
+    val sourceUrl: String? = null,
+    val githubRepo: String? = null,
+    val githubPath: String? = null,
+    val githubRef: String? = null,
+    val fileName: String? = null,
+    val assistantId: String? = null,
+    val assistantName: String? = null,
+    val derivedFromName: String? = null,
+    val derivedFromId: String? = null,
+    val installedAtMs: Long = 0L,
+    val installedHash: String = "",
+    val lastEditor: String = "",
+    val autoUpdate: Boolean = false,
+) {
+    val isRemote: Boolean get() = type.isRemote
+
+    /** Human-readable origin address for the detail page; null for plain local origins. */
+    val displayAddress: String?
+        get() = when (type) {
+            SkillOriginType.REMOTE_GITHUB ->
+                listOfNotNull(githubRepo, githubPath?.takeIf { it.isNotBlank() })
+                    .joinToString("/")
+                    .ifBlank { sourceUrl }
+            SkillOriginType.REMOTE_URL -> sourceUrl
+            SkillOriginType.LOCAL_FILE, SkillOriginType.WORKSPACE_COPY -> fileName
+            SkillOriginType.DERIVED -> derivedFromName
+            else -> null
+        }
+
+    fun encode(): String = buildJsonObject {
+        put("type", type.name)
+        sourceUrl?.let { put("source_url", it) }
+        githubRepo?.let { put("github_repo", it) }
+        githubPath?.let { put("github_path", it) }
+        githubRef?.let { put("github_ref", it) }
+        fileName?.let { put("file_name", it) }
+        assistantId?.let { put("assistant_id", it) }
+        assistantName?.let { put("assistant_name", it) }
+        derivedFromName?.let { put("derived_from_name", it) }
+        derivedFromId?.let { put("derived_from_id", it) }
+        put("installed_at_ms", installedAtMs)
+        put("installed_hash", installedHash)
+        put("last_editor", lastEditor)
+        put("auto_update", autoUpdate)
+    }.toString()
+
+    companion object {
+        fun decode(raw: String): SkillOriginMeta? {
+            val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+            fun str(key: String): String? =
+                (obj[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            val type = str("type")?.let { name ->
+                SkillOriginType.entries.firstOrNull { it.name == name }
+            } ?: SkillOriginType.UNKNOWN
+            return SkillOriginMeta(
+                type = type,
+                sourceUrl = str("source_url"),
+                githubRepo = str("github_repo"),
+                githubPath = str("github_path"),
+                githubRef = str("github_ref"),
+                fileName = str("file_name"),
+                assistantId = str("assistant_id"),
+                assistantName = str("assistant_name"),
+                derivedFromName = str("derived_from_name"),
+                derivedFromId = str("derived_from_id"),
+                installedAtMs = (obj["installed_at_ms"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                installedHash = str("installed_hash").orEmpty(),
+                lastEditor = str("last_editor").orEmpty(),
+                autoUpdate = (obj["auto_update"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            )
+        }
+    }
+}
+
+/** Parsed GitHub skill location: owner/repo plus the branch or tag and sub-path. */
+data class GitHubSkillSource(
+    val owner: String,
+    val repo: String,
+    val ref: String,
+    val path: String,
+) {
+    val repoSlug: String get() = "$owner/$repo"
+}
+
+private val GitHubTreeRegex =
+    Regex("""https://github\.com/([^/]+)/([^/]+?)(?:\.git)?(?:/tree/([^/]+)(/.*)?)?/?""")
+private val GitHubRawRegex =
+    Regex("""https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)""")
+
+/** Parse a github.com tree URL or a raw.githubusercontent.com file URL; null otherwise. */
+fun parseGitHubSkillSource(url: String): GitHubSkillSource? {
+    val trimmed = url.trim().trimEnd('/')
+    GitHubRawRegex.matchEntire(trimmed)?.let { match ->
+        val filePath = match.groupValues[4]
+        val dir = filePath.substringBeforeLast('/', "")
+        return GitHubSkillSource(match.groupValues[1], match.groupValues[2], match.groupValues[3], dir)
+    }
+    val match = GitHubTreeRegex.matchEntire(trimmed) ?: return null
+    return GitHubSkillSource(
+        owner = match.groupValues[1],
+        repo = match.groupValues[2],
+        ref = match.groupValues[3].ifBlank { "HEAD" },
+        path = match.groupValues[4].trimStart('/'),
+    )
+}
+
+/** Build the origin record for a remote address the user or assistant supplied. */
+fun remoteOriginFor(url: String, lastEditor: String): SkillOriginMeta {
+    val github = parseGitHubSkillSource(url)
+    return if (github != null) {
+        SkillOriginMeta(
+            type = SkillOriginType.REMOTE_GITHUB,
+            sourceUrl = url.trim(),
+            githubRepo = github.repoSlug,
+            githubPath = github.path,
+            githubRef = github.ref,
+            lastEditor = lastEditor,
+        )
+    } else {
+        SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = url.trim(),
+            lastEditor = lastEditor,
+        )
+    }
+}
+
+/** True for a path segment that is an internal marker (sentinel / sidecar), not skill content. */
+fun isInternalSkillPath(relativePath: String): Boolean =
+    relativePath.split('/').any { it.startsWith(".") }
+
+/**
+ * Stable content hash over a whole skill package: every non-internal file, sorted by
+ * relative path, path and bytes both mixed in so renames change the hash.
+ */
+fun hashSkillFiles(files: Map<String, ByteArray>): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    for ((path, bytes) in files.entries.filterNot { isInternalSkillPath(it.key) }.sortedBy { it.key }) {
+        digest.update(path.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(bytes)
+        digest.update(0)
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** File-level difference between the installed package and a candidate package. */
+data class SkillPackageDiff(
+    val added: List<String>,
+    val removed: List<String>,
+    val changed: List<String>,
+) {
+    val isEmpty: Boolean get() = added.isEmpty() && removed.isEmpty() && changed.isEmpty()
+}
+
+fun diffSkillFiles(
+    current: Map<String, ByteArray>,
+    candidate: Map<String, ByteArray>,
+): SkillPackageDiff {
+    val cur = current.filterKeys { !isInternalSkillPath(it) }
+    val cand = candidate.filterKeys { !isInternalSkillPath(it) }
+    return SkillPackageDiff(
+        added = (cand.keys - cur.keys).sorted(),
+        removed = (cur.keys - cand.keys).sorted(),
+        changed = cur.keys.intersect(cand.keys)
+            .filter { !cur.getValue(it).contentEquals(cand.getValue(it)) }
+            .sorted(),
+    )
+}
+
+/**
+ * Added / removed line counts between two texts (LCS based). Very large inputs fall
+ * back to a plain size delta so the preview never becomes quadratic on huge files.
+ */
+fun lineDiffCounts(oldText: String, newText: String): Pair<Int, Int> {
+    val oldLines = oldText.lines()
+    val newLines = newText.lines()
+    if (oldLines.size.toLong() * newLines.size.toLong() > 4_000_000L) {
+        val delta = newLines.size - oldLines.size
+        return maxOf(delta, 0) to maxOf(-delta, 0)
+    }
+    var previous = IntArray(newLines.size + 1)
+    for (i in oldLines.indices) {
+        val current = IntArray(newLines.size + 1)
+        for (j in newLines.indices) {
+            current[j + 1] = if (oldLines[i] == newLines[j]) {
+                previous[j] + 1
+            } else {
+                maxOf(previous[j + 1], current[j])
+            }
+        }
+        previous = current
+    }
+    val common = previous[newLines.size]
+    return (newLines.size - common) to (oldLines.size - common)
+}
+
+private val CodeSpanRegex = Regex("""```[\s\S]*?```|`[^`\n]+`""")
+private val ToolTokenRegex = Regex("""[a-z][a-z0-9]*(?:_[a-z0-9]+)+""")
+
+/**
+ * Tools a skill declares or references: the `allowed-tools:` / `tools:` frontmatter
+ * tokens first, then snake_case tokens inside code spans that match a known tool name.
+ * Prose mentions are ignored, so a skill merely talking about a tool in a sentence is
+ * not reported as requiring it. The result is a reminder surface, not an enforcement
+ * boundary: a token in a code example can still be a false positive.
+ */
+fun extractDeclaredTools(content: String, knownTools: Set<String>): List<String> {
+    val frontmatter = SkillFrontmatterParser.parse(content)
+    val declared = listOfNotNull(frontmatter["allowed-tools"], frontmatter["tools"])
+        .flatMap { it.split(Regex("""[\s,]+""")) }
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+    val body = SkillFrontmatterParser.extractBody(content)
+    val fromCode = CodeSpanRegex.findAll(body)
+        .flatMap { span -> ToolTokenRegex.findAll(span.value).map { it.value } }
+        .filter { it in knownTools }
+        .toList()
+    return (declared + fromCode).distinct()
+}

@@ -5372,4 +5372,45 @@
     <string name="app_lock_confirm_pin_label">Подтвердите PIN</string>
     <string name="app_lock_pin_too_short">PIN должен содержать не менее %1$d цифр.</string>
     <string name="app_lock_pin_mismatch">PIN-коды не совпадают.</string>
+    <string name="skill_origin_title">Источник</string>
+    <string name="skill_origin_builtin">Встроенный · обновляется с приложением</string>
+    <string name="skill_origin_assistant_created">Создано ассистентом «%1$s»</string>
+    <string name="skill_origin_local_created">Создано локально</string>
+    <string name="skill_origin_local_file">Импортировано из локального файла: %1$s</string>
+    <string name="skill_origin_workspace_copy">Скопировано из рабочего пространства: %1$s</string>
+    <string name="skill_origin_backup_restore">Восстановлено из резервной копии</string>
+    <string name="skill_origin_derived">Производный от «%1$s»</string>
+    <string name="skill_origin_remote_url">Удалённый URL</string>
+    <string name="skill_origin_remote_github">Репозиторий GitHub</string>
+    <string name="skill_origin_unknown">Источник неизвестен</string>
+    <string name="skill_origin_no_remote">Нет удалённого источника, проверка обновлений недоступна</string>
+    <string name="skill_origin_local_modified">Локальная копия отличается от установленной версии</string>
+    <string name="skill_origin_last_editor">Последний редактор: %1$s</string>
+    <string name="skill_origin_declared_tools">Инструменты, на которые ссылается навык: %1$s. Если инструмент не включён у ассистента, включите его в настройках инструментов.</string>
+    <string name="skill_update_check">Проверить обновления</string>
+    <string name="skill_update_checking">Проверка…</string>
+    <string name="skill_update_up_to_date">Уже актуальная версия</string>
+    <string name="skill_update_available">Доступно обновление</string>
+    <string name="skill_update_files">Добавлено: %1$s
+Удалено: %2$s
+Изменено: %3$s</string>
+    <string name="skill_update_lines">Строки SKILL.md: +%1$d / -%2$d</string>
+    <string name="skill_update_new_tools">Новые инструменты в этом обновлении: %1$s</string>
+    <string name="skill_update_local_modified_warning">Локальная копия изменена. Обновление перезапишет изменения; текущая версия сначала сохраняется и её можно вернуть.</string>
+    <string name="skill_update_apply">Обновить</string>
+    <string name="skill_update_keep">Оставить текущую</string>
+    <string name="skill_update_applied">Навык обновлён, предыдущая версия сохранена</string>
+    <string name="skill_update_failed">Ошибка обновления: %1$s</string>
+    <string name="skill_update_source_gone">Источник удалён или перемещён: %1$s</string>
+    <string name="skill_update_rollback">Вернуть предыдущую версию</string>
+    <string name="skill_update_rollback_done">Возврат выполнен</string>
+    <string name="skill_update_rollback_failed">Ошибка возврата</string>
+    <string name="skill_origin_bind_source">Добавить адрес источника</string>
+    <string name="skill_origin_bind_hint">Прямой URL SKILL.md или адрес github.com репозиторий/ветка/путь</string>
+    <string name="skill_origin_bind_confirm">Привязать этот источник к навыку «%1$s»? Обновления будут загружаться отсюда:
+%2$s</string>
+    <string name="skill_origin_bind_done">Источник привязан</string>
+    <string name="skill_origin_mark_local">Отметить как созданный локально</string>
+    <string name="skill_update_auto">Автопроверка обновлений</string>
+    <string name="skill_update_auto_desc">Когда включено, при открытии навыка источник проверяется и показывается предпросмотр. Перезапись только после подтверждения.</string>
 </resources>

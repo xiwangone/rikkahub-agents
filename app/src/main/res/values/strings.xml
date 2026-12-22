@@ -5365,4 +5365,45 @@
     <string name="app_lock_confirm_pin_label">Confirm PIN</string>
     <string name="app_lock_pin_too_short">PIN must be at least %1$d digits.</string>
     <string name="app_lock_pin_mismatch">PINs do not match.</string>
+    <string name="skill_origin_title">Origin</string>
+    <string name="skill_origin_builtin">Built-in · updates with the app</string>
+    <string name="skill_origin_assistant_created">Created by assistant "%1$s"</string>
+    <string name="skill_origin_local_created">Created locally</string>
+    <string name="skill_origin_local_file">Imported from local file: %1$s</string>
+    <string name="skill_origin_workspace_copy">Copied from workspace: %1$s</string>
+    <string name="skill_origin_backup_restore">Restored from backup</string>
+    <string name="skill_origin_derived">Derived from "%1$s"</string>
+    <string name="skill_origin_remote_url">Remote URL</string>
+    <string name="skill_origin_remote_github">GitHub repository</string>
+    <string name="skill_origin_unknown">Origin unknown</string>
+    <string name="skill_origin_no_remote">No remote source, so no update check</string>
+    <string name="skill_origin_local_modified">Local copy differs from the installed version</string>
+    <string name="skill_origin_last_editor">Last edited by: %1$s</string>
+    <string name="skill_origin_declared_tools">Tools this skill references: %1$s. If one is not enabled for the assistant, enable it in the assistant tool settings.</string>
+    <string name="skill_update_check">Check for updates</string>
+    <string name="skill_update_checking">Checking…</string>
+    <string name="skill_update_up_to_date">Already up to date</string>
+    <string name="skill_update_available">Update available</string>
+    <string name="skill_update_files">Added: %1$s
+Removed: %2$s
+Changed: %3$s</string>
+    <string name="skill_update_lines">SKILL.md lines: +%1$d / -%2$d</string>
+    <string name="skill_update_new_tools">New tools referenced by this update: %1$s</string>
+    <string name="skill_update_local_modified_warning">Your local copy was modified. Updating will overwrite those changes; the current version is backed up first and can be rolled back.</string>
+    <string name="skill_update_apply">Update now</string>
+    <string name="skill_update_keep">Keep current</string>
+    <string name="skill_update_applied">Skill updated; previous version backed up</string>
+    <string name="skill_update_failed">Update failed: %1$s</string>
+    <string name="skill_update_source_gone">Source is gone or moved: %1$s</string>
+    <string name="skill_update_rollback">Roll back to previous version</string>
+    <string name="skill_update_rollback_done">Rolled back</string>
+    <string name="skill_update_rollback_failed">Rollback failed</string>
+    <string name="skill_origin_bind_source">Add source URL</string>
+    <string name="skill_origin_bind_hint">Raw SKILL.md URL or github.com owner/repo/tree/branch/path</string>
+    <string name="skill_origin_bind_confirm">Bind this source to skill "%1$s"? Future updates will be fetched from:
+%2$s</string>
+    <string name="skill_origin_bind_done">Source bound</string>
+    <string name="skill_origin_mark_local">Mark as created locally</string>
+    <string name="skill_update_auto">Auto-check for updates</string>
+    <string name="skill_update_auto_desc">When on, opening this skill checks the source and shows a preview. Nothing is overwritten without confirmation.</string>
 </resources>

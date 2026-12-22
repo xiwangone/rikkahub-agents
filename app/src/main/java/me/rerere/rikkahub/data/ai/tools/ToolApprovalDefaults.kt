@@ -232,6 +232,7 @@ object ToolApprovalDefaults {
         // so this is privilege-escalation-adjacent. NO_ALWAYS_ALLOW below.
         "skill_install_from_url",
         "skill_install_from_text",
+        "skill_bind_source",
 
         // JS skills (Phase 18) — run a skill's JavaScript inside a hidden WebView.
         // The script can issue arbitrary network requests on behalf of the user, so
@@ -344,6 +345,7 @@ object ToolApprovalDefaults {
         // the user reviews the URL / source-label + skill name.
         "skill_install_from_url",
         "skill_install_from_text",
+        "skill_bind_source",
         // Phase 21 / Pass 2 — browser_eval_js runs arbitrary JavaScript in a real WebView
         // with the user's cookies, localStorage, and authenticated fetch surface. Even
         // after HARDLINE filters out shell-shaped strings + obvious dynamic-eval patterns,

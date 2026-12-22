@@ -218,6 +218,7 @@ Entry("browser_back", "browser/BrowserToolDefaults.kt#ALL_TOOLS", "LocalToolOpti
         Entry("skill_get_content", "SkillGetContentTool.kt#skillGetContentTool", "ChatToolFactory.workspaceAndSkillTools", "—", null, InvocationKind.STANDARD),
         Entry("skill_install_from_text", "skills/SkillInstallTools.kt#skillInstallFromTextTool", "LocalToolOption.SkillImport", "AUTOMATION", null, InvocationKind.STANDARD),
         Entry("skill_install_from_url", "skills/SkillInstallTools.kt#skillInstallFromUrlTool", "LocalToolOption.SkillImport", "AUTOMATION", null, InvocationKind.STANDARD),
+        Entry("skill_bind_source", "skills/SkillInstallTools.kt#skillBindSourceTool", "LocalToolOption.SkillImport", "AUTOMATION", null, InvocationKind.STANDARD),
         Entry("speech_to_text", "local/SpeechToTextTool.kt#speechToTextTool", "LocalToolOption.SpeechToText", "MEDIA", null, InvocationKind.STANDARD),
         Entry("ssh_download", "local/SshSftpTool.kt#sshDownloadTool", "LocalToolOption.Ssh", "REMOTE", "SshDownloadToolUI", InvocationKind.STANDARD),
         Entry("ssh_exec", "local/SshTool.kt#sshExecTool", "LocalToolOption.Ssh", "REMOTE", "SshExecToolUI", InvocationKind.STANDARD),

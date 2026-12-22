@@ -250,6 +250,26 @@ fun skillInstallFromTextTool(
             is SkillUrlImporter.Result.Err -> err(r.code, r.detail)
             is SkillUrlImporter.Result.Ok -> {
                 val existedBefore = r.metadata.name in namesBeforeInstall
+                // Text installs are assistant-authored unless the label is a remote
+                // address (already recorded by the importer). Record which assistant
+                // created it, by name and id, so the origin survives renames.
+                val label = sourceLabel.orEmpty()
+                if (!label.startsWith("http://") && !label.startsWith("https://")) {
+                    val assistant = runCatching {
+                        settingsStore.settingsFlow.first()
+                            .resolveAssistantFor(invocationContext.callerAssistantUuid)
+                    }.getOrNull()
+                    SkillSourceStore(skillManager).recordInstall(
+                        r.metadata.name,
+                        SkillOriginMeta(
+                            type = SkillOriginType.ASSISTANT_CREATED,
+                            fileName = label.takeIf { it.isNotBlank() },
+                            assistantId = assistant?.id?.toString(),
+                            assistantName = assistant?.name,
+                            lastEditor = assistant?.name ?: "assistant",
+                        ),
+                    )
+                }
                 val outcome = applyAutoEnable(settingsStore, r.metadata.name, existedBefore, invocationContext)
                 val payload = buildJsonObject {
                     put("ok", true)
@@ -275,3 +295,69 @@ private fun err(code: String, detail: String): List<UIMessagePart> =
             ).toString()
         )
     )
+
+/**
+ * `skill_bind_source` — attach a remote source address to an installed skill of
+ * unknown or local origin so it can be checked for updates.
+ *
+ * The assistant may propose a candidate address from the skill content, but binding
+ * always requires per-call user approval (the approval card shows the skill name and
+ * the candidate address): a guessed repository must never silently become the update
+ * source that later overwrites the skill.
+ */
+fun skillBindSourceTool(
+    skillManager: SkillManager,
+    invocationContext: ToolInvocationContext = ToolInvocationContext.EMPTY,
+): Tool = Tool(
+    name = "skill_bind_source",
+    description = """
+        Bind a remote source URL (skill markdown URL or github.com repository/tree URL)
+        to an already-installed skill so the user can check it for updates. Use this
+        when a skill has unknown origin and you found its likely source. The user must
+        approve the exact skill name and candidate address on every call — never bind
+        a guessed source without that approval. Binding does not download or overwrite
+        anything; the first update still goes through diff preview and confirmation.
+        Returns { ok, name, source_url, origin_type } on success.
+    """.trimIndent().replace("\n", " "),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("name", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Installed skill name to bind the source to.")
+                })
+                put("source_url", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Candidate http(s) source address: raw SKILL.md URL or github.com owner/repo[/tree/branch/path] URL.")
+                })
+            },
+            required = listOf("name", "source_url"),
+        )
+    },
+    needsApproval = { true },
+    execute = { json ->
+        val name = json.jsonObjectOrNull?.optString("name")?.takeIf { it.isNotBlank() }
+            ?: return@Tool err("missing_name", "name is required")
+        val url = json.jsonObjectOrNull?.optString("source_url")?.takeIf { it.isNotBlank() }
+            ?: return@Tool err("missing_source_url", "source_url is required")
+        val store = SkillSourceStore(skillManager)
+        val installed = skillManager.listSkills().any { it.name.equals(name, ignoreCase = true) }
+        if (!installed) {
+            return@Tool err("skill_not_found", "Skill '$name' is not installed.")
+        }
+        if (store.readMeta(name).type == SkillOriginType.BUILTIN) {
+            return@Tool err("builtin_skill", "Built-in skills update with the app and take no remote source.")
+        }
+        val editor = invocationContext.callerAssistantUuid?.toString() ?: "assistant"
+        if (!store.bindRemoteSource(name, url, editor)) {
+            return@Tool err("bind_failed", "Could not bind source '$url' to skill '$name'.")
+        }
+        val payload = buildJsonObject {
+            put("ok", true)
+            put("name", name)
+            put("source_url", url)
+            put("origin_type", store.readMeta(name).type.name.lowercase())
+        }
+        listOf(UIMessagePart.Text(payload.toString()))
+    },
+)

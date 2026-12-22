@@ -80,6 +80,7 @@ fun SkillsPage() {
     val navController = LocalNavController.current
     val vm = koinViewModel<SkillsVM>()
     val skills by vm.skills.collectAsStateWithLifecycle()
+    val origins by vm.origins.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val toaster = LocalToaster.current
     val resources = LocalResources.current
@@ -216,6 +217,7 @@ fun SkillsPage() {
             items(visibleSkills, key = { it.skillDir.absolutePath }) { skill ->
                 SkillCard(
                     skill = skill,
+                    origin = origins[skill.name],
                     onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
                     onDelete = { deleteTarget = skill },
                 )
@@ -342,6 +344,7 @@ fun SkillsPage() {
 @Composable
 private fun SkillCard(
     skill: SkillMetadata,
+    origin: me.rerere.rikkahub.skills.SkillOriginMeta? = null,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -386,6 +389,13 @@ private fun SkillCard(
                             color = MaterialTheme.colorScheme.tertiary,
                         )
                     me.rerere.rikkahub.data.files.SkillSource.USER -> Unit
+                }
+                origin?.let { meta ->
+                    Text(
+                        text = skillOriginShortLabel(meta),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 Text(
                     text = skill.description,
@@ -579,4 +589,33 @@ private fun mapImportErrorKeyToString(
         else -> {
             key
         }
+    }
+
+
+@Composable
+private fun skillOriginShortLabel(meta: me.rerere.rikkahub.skills.SkillOriginMeta): String =
+    when (meta.type) {
+        me.rerere.rikkahub.skills.SkillOriginType.BUILTIN ->
+            stringResource(R.string.skill_origin_builtin)
+        me.rerere.rikkahub.skills.SkillOriginType.ASSISTANT_CREATED ->
+            stringResource(
+                R.string.skill_origin_assistant_created,
+                meta.assistantName ?: meta.assistantId.orEmpty(),
+            )
+        me.rerere.rikkahub.skills.SkillOriginType.LOCAL_CREATED ->
+            stringResource(R.string.skill_origin_local_created)
+        me.rerere.rikkahub.skills.SkillOriginType.LOCAL_FILE ->
+            stringResource(R.string.skill_origin_local_file, meta.fileName.orEmpty())
+        me.rerere.rikkahub.skills.SkillOriginType.WORKSPACE_COPY ->
+            stringResource(R.string.skill_origin_workspace_copy, meta.fileName.orEmpty())
+        me.rerere.rikkahub.skills.SkillOriginType.BACKUP_RESTORE ->
+            stringResource(R.string.skill_origin_backup_restore)
+        me.rerere.rikkahub.skills.SkillOriginType.DERIVED ->
+            stringResource(R.string.skill_origin_derived, meta.derivedFromName.orEmpty())
+        me.rerere.rikkahub.skills.SkillOriginType.REMOTE_URL ->
+            stringResource(R.string.skill_origin_remote_url)
+        me.rerere.rikkahub.skills.SkillOriginType.REMOTE_GITHUB ->
+            stringResource(R.string.skill_origin_remote_github)
+        me.rerere.rikkahub.skills.SkillOriginType.UNKNOWN ->
+            stringResource(R.string.skill_origin_unknown)
     }

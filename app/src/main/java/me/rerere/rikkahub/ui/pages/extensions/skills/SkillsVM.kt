@@ -22,6 +22,10 @@ import me.rerere.rikkahub.skills.CatalogEntry
 import me.rerere.rikkahub.skills.MergedSkillCatalog
 import me.rerere.rikkahub.skills.RemoteCatalogFetcher
 import me.rerere.rikkahub.skills.SkillCatalog
+import me.rerere.rikkahub.skills.SkillOriginMeta
+import me.rerere.rikkahub.skills.SkillOriginType
+import me.rerere.rikkahub.skills.SkillSourceStore
+import me.rerere.rikkahub.skills.parseGitHubSkillSource
 import me.rerere.rikkahub.skills.SkillStoreRepository
 import me.rerere.rikkahub.skills.SkillStoreSource
 import me.rerere.rikkahub.skills.SkillStoreSourceStore
@@ -57,6 +61,13 @@ class SkillsVM(
     private val _skills = MutableStateFlow<List<SkillMetadata>>(emptyList())
     val skills = _skills.asStateFlow()
 
+    private val _origins = MutableStateFlow<Map<String, SkillOriginMeta>>(emptyMap())
+    val origins = _origins.asStateFlow()
+
+    private fun refreshOrigins() {
+        _origins.value = _skills.value.associate { it.name to originStore.readMeta(it.name) }
+    }
+
     /**
      * Phase 19D — flow-derived snapshot of currently-installed skill names. The catalog
      * sheet observes this so the "Install" / "Installed" button state stays in sync as
@@ -73,6 +84,8 @@ class SkillsVM(
     // ---- Phase 19E: store sources + merged catalog ----
 
     private val repository = SkillStoreRepository(sourceStore, fetcher)
+
+    private val originStore = SkillSourceStore(skillManager)
 
     /** User-configured store sources (insertion order, enabled and disabled alike). */
     val storeSources: StateFlow<List<SkillStoreSource>> =
@@ -92,6 +105,7 @@ class SkillsVM(
     private fun loadSkills() {
         viewModelScope.launch(Dispatchers.IO) {
             _skills.value = skillManager.listSkills()
+            refreshOrigins()
         }
     }
 
@@ -101,8 +115,20 @@ class SkillsVM(
         onResult: (Boolean) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            val existed = skillManager.listSkills().any { it.name == name }
             val result = skillManager.saveSkill(name, content)
+            if (result != null) {
+                if (existed) {
+                    originStore.touchEditor(name, "user")
+                } else {
+                    originStore.recordInstall(
+                        name,
+                        SkillOriginMeta(type = SkillOriginType.LOCAL_CREATED, lastEditor = "user"),
+                    )
+                }
+            }
             _skills.value = skillManager.listSkills()
+            refreshOrigins()
             withContext(Dispatchers.Main) {
                 onResult(result != null)
             }
@@ -113,6 +139,7 @@ class SkillsVM(
         viewModelScope.launch(Dispatchers.IO) {
             skillManager.deleteSkill(name)
             _skills.value = skillManager.listSkills()
+            refreshOrigins()
         }
     }
 
@@ -185,8 +212,21 @@ class SkillsVM(
                     withContext(Dispatchers.Main) { onResult(false, "Failed to save skill files") }
                     return@launch
                 }
+                val github = parseGitHubSkillSource(repoUrl)
+                originStore.recordInstall(
+                    name,
+                    SkillOriginMeta(
+                        type = SkillOriginType.REMOTE_GITHUB,
+                        sourceUrl = repoUrl,
+                        githubRepo = github?.repoSlug ?: "${info.owner}/${info.repo}",
+                        githubPath = info.path,
+                        githubRef = info.branch,
+                        lastEditor = "import",
+                    ),
+                )
 
                 _skills.value = skillManager.listSkills()
+            refreshOrigins()
                 withContext(Dispatchers.Main) { onResult(true, name) }
             } catch (e: CancellationException) {
                 throw e
@@ -225,6 +265,7 @@ class SkillsVM(
                         LocalFileType.Unsupported -> false to "skill_import_unsupported_file_type"
                     }
                 _skills.value = skillManager.listSkills()
+            refreshOrigins()
                 withContext(Dispatchers.Main) { onResult(outcome.first, outcome.second) }
             } catch (t: CancellationException) {
                 throw t
@@ -254,7 +295,14 @@ class SkillsVM(
             if (entry.isBundled && entry.archived) {
                 // Phase 19E — archived bundled skill: install on demand from assets.
                 val ok = skillManager.installArchivedSkill(entry.name)
+                if (ok) {
+                    originStore.recordInstall(
+                        entry.name,
+                        SkillOriginMeta(type = SkillOriginType.BUILTIN, lastEditor = "builtin"),
+                    )
+                }
                 _skills.value = skillManager.listSkills()
+            refreshOrigins()
                 withContext(Dispatchers.Main) {
                     onResult(ok, if (ok) entry.name else "skill_catalog_install_failed")
                 }
@@ -265,7 +313,12 @@ class SkillsVM(
                 // （含用户覆盖安装留下的 .user-overridden 标记）后重新种入，
                 // 即「恢复内置版」。用户此前的本地改动会被替换掉。
                 skillManager.reinstallBundledSkill(entry.name)
+                originStore.recordInstall(
+                    entry.name,
+                    SkillOriginMeta(type = SkillOriginType.BUILTIN, lastEditor = "builtin"),
+                )
                 _skills.value = skillManager.listSkills()
+            refreshOrigins()
                 withContext(Dispatchers.Main) { onResult(true, entry.name) }
                 return@launch
             }
@@ -285,6 +338,7 @@ class SkillsVM(
                     is SkillUrlImporter.Result.Err -> false to result.detail
                 }
             _skills.value = skillManager.listSkills()
+            refreshOrigins()
             withContext(Dispatchers.Main) { onResult(ok, msg) }
         }
     }
@@ -372,6 +426,7 @@ class SkillsVM(
                     true
                 }
             _skills.value = skillManager.listSkills()
+            refreshOrigins()
             withContext(Dispatchers.Main) { onResult(ok) }
         }
     }
@@ -435,6 +490,16 @@ class SkillsVM(
         }
         val sourceLabel = queryDisplayName(uri) ?: "local_file"
         val result = urlImporter.importFromText(text, sourceLabel = sourceLabel)
+        if (result is SkillUrlImporter.Result.Ok) {
+            originStore.recordInstall(
+                result.metadata.name,
+                SkillOriginMeta(
+                    type = SkillOriginType.LOCAL_FILE,
+                    fileName = sourceLabel,
+                    lastEditor = "import",
+                ),
+            )
+        }
         return when (result) {
             is SkillUrlImporter.Result.Ok -> true to result.metadata.name
             is SkillUrlImporter.Result.Err -> false to result.detail
@@ -479,6 +544,16 @@ class SkillsVM(
                 files[rel] = f.readText()
             }
             val saved = skillManager.saveSkillFilesAtomically(skillName, files)
+            if (saved) {
+                originStore.recordInstall(
+                    skillName,
+                    SkillOriginMeta(
+                        type = SkillOriginType.LOCAL_FILE,
+                        fileName = queryDisplayName(uri) ?: "local_file",
+                        lastEditor = "import",
+                    ),
+                )
+            }
             return if (saved) true to skillName else false to "skill_import_unsupported_file_type"
         } finally {
             runCatching { workDir.deleteRecursively() }

@@ -5367,4 +5367,45 @@
     <string name="app_lock_confirm_pin_label">確認 PIN 碼</string>
     <string name="app_lock_pin_too_short">PIN 碼至少需要 %1$d 位數字。</string>
     <string name="app_lock_pin_mismatch">兩次輸入的 PIN 碼不相符。</string>
+    <string name="skill_origin_title">來源</string>
+    <string name="skill_origin_builtin">內置 · 隨 App 更新</string>
+    <string name="skill_origin_assistant_created">由助手「%1$s」建立</string>
+    <string name="skill_origin_local_created">本機建立</string>
+    <string name="skill_origin_local_file">本機檔案匯入：%1$s</string>
+    <string name="skill_origin_workspace_copy">工作區複製：%1$s</string>
+    <string name="skill_origin_backup_restore">備份還原匯入</string>
+    <string name="skill_origin_derived">派生自「%1$s」</string>
+    <string name="skill_origin_remote_url">遠端 URL</string>
+    <string name="skill_origin_remote_github">GitHub 倉庫</string>
+    <string name="skill_origin_unknown">來源未知</string>
+    <string name="skill_origin_no_remote">無遠端來源，不檢查更新</string>
+    <string name="skill_origin_local_modified">本機內容與安裝版本不一致</string>
+    <string name="skill_origin_last_editor">最後編輯：%1$s</string>
+    <string name="skill_origin_declared_tools">此技能引用的工具：%1$s。若某工具未在助手開啟，請到助手工具設定開啟。</string>
+    <string name="skill_update_check">檢查更新</string>
+    <string name="skill_update_checking">檢查中…</string>
+    <string name="skill_update_up_to_date">已是最新</string>
+    <string name="skill_update_available">有可用更新</string>
+    <string name="skill_update_files">新增：%1$s
+刪除：%2$s
+變更：%3$s</string>
+    <string name="skill_update_lines">SKILL.md 行數：+%1$d / -%2$d</string>
+    <string name="skill_update_new_tools">本次更新新增引用的工具：%1$s</string>
+    <string name="skill_update_local_modified_warning">本機內容已修改。更新會覆寫這些改動；目前版本會先備份，可回滾。</string>
+    <string name="skill_update_apply">立即更新</string>
+    <string name="skill_update_keep">保留目前版本</string>
+    <string name="skill_update_applied">技能已更新，舊版已備份</string>
+    <string name="skill_update_failed">更新失敗：%1$s</string>
+    <string name="skill_update_source_gone">來源已失效或已移動：%1$s</string>
+    <string name="skill_update_rollback">回滾到上一版本</string>
+    <string name="skill_update_rollback_done">已回滾</string>
+    <string name="skill_update_rollback_failed">回滾失敗</string>
+    <string name="skill_origin_bind_source">補來源地址</string>
+    <string name="skill_origin_bind_hint">SKILL.md 直連或 github.com 倉庫/分支/路徑地址</string>
+    <string name="skill_origin_bind_confirm">把此來源綁定到技能「%1$s」？以後更新將從這裡取得：
+%2$s</string>
+    <string name="skill_origin_bind_done">來源已綁定</string>
+    <string name="skill_origin_mark_local">標為本機建立</string>
+    <string name="skill_update_auto">自動檢查更新</string>
+    <string name="skill_update_auto_desc">開啟後開啟此技能時自動檢查來源並展示預覽，覆寫前仍需確認。</string>
 </resources>

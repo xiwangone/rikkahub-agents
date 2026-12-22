@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit
  */
 interface SkillSaver {
     fun saveSkill(name: String, content: String): SkillMetadata?
+
+    /** Record where an installed skill came from; test fakes may ignore it. */
+    fun recordOrigin(name: String, meta: SkillOriginMeta) = Unit
 }
 
 /**
@@ -134,6 +137,12 @@ class SkillUrlImporter(
 
         val metadata = skillManager.saveSkill(name, finalBody)
             ?: return Result.Err("save_failed", "could not write skill files")
+        // Remote installs record their origin app-side so update checks have an
+        // address; non-URL labels are classified by the caller (local file,
+        // assistant-created, ...), which knows the real origin.
+        if (sourceForFrontmatter.startsWith("http://") || sourceForFrontmatter.startsWith("https://")) {
+            skillManager.recordOrigin(name, remoteOriginFor(sourceForFrontmatter, lastEditor = "import"))
+        }
         return Result.Ok(metadata, format)
     }
 
@@ -349,6 +358,10 @@ class SkillUrlImporter(
 fun SkillManager.asSaver(): SkillSaver = object : SkillSaver {
     override fun saveSkill(name: String, content: String): SkillMetadata? =
         this@asSaver.saveSkill(name, content)
+
+    override fun recordOrigin(name: String, meta: SkillOriginMeta) {
+        SkillSourceStore(this@asSaver).recordInstall(name, meta)
+    }
 }
 
 /**

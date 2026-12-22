@@ -5368,4 +5368,45 @@
     <string name="app_lock_confirm_pin_label">PIN 확인</string>
     <string name="app_lock_pin_too_short">PIN은 최소 %1$d자리 숫자여야 합니다.</string>
     <string name="app_lock_pin_mismatch">PIN이 일치하지 않습니다.</string>
+    <string name="skill_origin_title">출처</string>
+    <string name="skill_origin_builtin">내장 · 앱과 함께 업데이트</string>
+    <string name="skill_origin_assistant_created">어시스턴트 "%1$s"가 생성</string>
+    <string name="skill_origin_local_created">로컬에서 생성</string>
+    <string name="skill_origin_local_file">로컬 파일에서 가져옴: %1$s</string>
+    <string name="skill_origin_workspace_copy">워크스페이스에서 복사: %1$s</string>
+    <string name="skill_origin_backup_restore">백업에서 복원</string>
+    <string name="skill_origin_derived">"%1$s"에서 파생</string>
+    <string name="skill_origin_remote_url">원격 URL</string>
+    <string name="skill_origin_remote_github">GitHub 저장소</string>
+    <string name="skill_origin_unknown">출처 알 수 없음</string>
+    <string name="skill_origin_no_remote">원격 출처가 없어 업데이트 확인 불가</string>
+    <string name="skill_origin_local_modified">로컬 내용이 설치 버전과 다릅니다</string>
+    <string name="skill_origin_last_editor">마지막 편집: %1$s</string>
+    <string name="skill_origin_declared_tools">이 스킬이 참조하는 도구: %1$s. 어시스턴트에 활성화되지 않은 도구는 도구 설정에서 켜세요.</string>
+    <string name="skill_update_check">업데이트 확인</string>
+    <string name="skill_update_checking">확인 중…</string>
+    <string name="skill_update_up_to_date">이미 최신 버전입니다</string>
+    <string name="skill_update_available">업데이트 가능</string>
+    <string name="skill_update_files">추가: %1$s
+삭제: %2$s
+변경: %3$s</string>
+    <string name="skill_update_lines">SKILL.md 줄: +%1$d / -%2$d</string>
+    <string name="skill_update_new_tools">이번 업데이트에서 새로 참조하는 도구: %1$s</string>
+    <string name="skill_update_local_modified_warning">로컬 내용이 수정되었습니다. 업데이트하면 덮어쓰지만 현재 버전은 백업되어 되돌릴 수 있습니다.</string>
+    <string name="skill_update_apply">지금 업데이트</string>
+    <string name="skill_update_keep">현재 버전 유지</string>
+    <string name="skill_update_applied">스킬이 업데이트되었습니다. 이전 버전은 백업되었습니다</string>
+    <string name="skill_update_failed">업데이트 실패: %1$s</string>
+    <string name="skill_update_source_gone">출처가 사라졌거나 이동했습니다: %1$s</string>
+    <string name="skill_update_rollback">이전 버전으로 되돌리기</string>
+    <string name="skill_update_rollback_done">되돌렸습니다</string>
+    <string name="skill_update_rollback_failed">되돌리기 실패</string>
+    <string name="skill_origin_bind_source">출처 URL 추가</string>
+    <string name="skill_origin_bind_hint">SKILL.md 직접 URL 또는 github.com 저장소/브랜치/경로</string>
+    <string name="skill_origin_bind_confirm">이 출처를 스킬 "%1$s"에 연결할까요? 이후 업데이트는 여기서 가져옵니다:
+%2$s</string>
+    <string name="skill_origin_bind_done">출처가 연결되었습니다</string>
+    <string name="skill_origin_mark_local">로컬 생성으로 표시</string>
+    <string name="skill_update_auto">업데이트 자동 확인</string>
+    <string name="skill_update_auto_desc">켜면 이 스킬을 열 때 출처를 확인하고 미리보기를 표시합니다. 덮어쓰기 전에는 항상 확인합니다.</string>
 </resources>

@@ -531,6 +531,7 @@ class LocalTools(
     ToolEntry(LocalToolOption.SkillImport) { tools, invocationContext ->
         tools.add(me.rerere.rikkahub.skills.skillInstallFromUrlTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
         tools.add(me.rerere.rikkahub.skills.skillInstallFromTextTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
+        tools.add(me.rerere.rikkahub.skills.skillBindSourceTool(skillManager, invocationContext))
     },
     ToolEntry(LocalToolOption.JsSkills) { tools, _ ->
         tools.add(

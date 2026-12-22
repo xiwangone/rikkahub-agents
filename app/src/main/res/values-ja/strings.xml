@@ -5368,4 +5368,45 @@
     <string name="app_lock_confirm_pin_label">PINを確認</string>
     <string name="app_lock_pin_too_short">PINは%1$d桁以上の数字で入力してください。</string>
     <string name="app_lock_pin_mismatch">PINが一致しません。</string>
+    <string name="skill_origin_title">入手元</string>
+    <string name="skill_origin_builtin">内蔵 · アプリと一緒に更新</string>
+    <string name="skill_origin_assistant_created">アシスタント「%1$s」が作成</string>
+    <string name="skill_origin_local_created">ローカルで作成</string>
+    <string name="skill_origin_local_file">ローカルファイルからインポート: %1$s</string>
+    <string name="skill_origin_workspace_copy">ワークスペースからコピー: %1$s</string>
+    <string name="skill_origin_backup_restore">バックアップから復元</string>
+    <string name="skill_origin_derived">「%1$s」から派生</string>
+    <string name="skill_origin_remote_url">リモート URL</string>
+    <string name="skill_origin_remote_github">GitHub リポジトリ</string>
+    <string name="skill_origin_unknown">入手元不明</string>
+    <string name="skill_origin_no_remote">リモート元がないため更新確認なし</string>
+    <string name="skill_origin_local_modified">ローカルの内容がインストール版と異なります</string>
+    <string name="skill_origin_last_editor">最終編集: %1$s</string>
+    <string name="skill_origin_declared_tools">このスキルが参照するツール: %1$s。アシスタントで有効でない場合はツール設定で有効化してください。</string>
+    <string name="skill_update_check">更新を確認</string>
+    <string name="skill_update_checking">確認中…</string>
+    <string name="skill_update_up_to_date">最新版です</string>
+    <string name="skill_update_available">更新があります</string>
+    <string name="skill_update_files">追加: %1$s
+削除: %2$s
+変更: %3$s</string>
+    <string name="skill_update_lines">SKILL.md 行数: +%1$d / -%2$d</string>
+    <string name="skill_update_new_tools">この更新で新たに参照されるツール: %1$s</string>
+    <string name="skill_update_local_modified_warning">ローカルの変更があります。更新で上書きされますが、現在の版はバックアップされ戻せます。</string>
+    <string name="skill_update_apply">今すぐ更新</string>
+    <string name="skill_update_keep">現在の版を保持</string>
+    <string name="skill_update_applied">スキルを更新しました（旧版はバックアップ済み）</string>
+    <string name="skill_update_failed">更新に失敗: %1$s</string>
+    <string name="skill_update_source_gone">入手元が削除または移動されています: %1$s</string>
+    <string name="skill_update_rollback">前の版に戻す</string>
+    <string name="skill_update_rollback_done">戻しました</string>
+    <string name="skill_update_rollback_failed">復元に失敗しました</string>
+    <string name="skill_origin_bind_source">入手元 URL を追加</string>
+    <string name="skill_origin_bind_hint">SKILL.md の直接 URL または github.com のリポジトリ/ブランチ/パス</string>
+    <string name="skill_origin_bind_confirm">この入手元をスキル「%1$s」に紐付けますか？今後の更新はここから取得します:
+%2$s</string>
+    <string name="skill_origin_bind_done">入手元を紐付けました</string>
+    <string name="skill_origin_mark_local">ローカル作成として記録</string>
+    <string name="skill_update_auto">更新を自動確認</string>
+    <string name="skill_update_auto_desc">オンにするとこのスキルを開いた時に確認しプレビューを表示します。上書き前に必ず確認します。</string>
 </resources>

@@ -5375,4 +5375,45 @@
     <string name="app_lock_confirm_pin_label">تأكيد رمز PIN</string>
     <string name="app_lock_pin_too_short">يجب أن يتكون رمز PIN من %1$d أرقام على الأقل.</string>
     <string name="app_lock_pin_mismatch">رمزا PIN غير متطابقين.</string>
+    <string name="skill_origin_title">المصدر</string>
+    <string name="skill_origin_builtin">مدمج · يُحدَّث مع التطبيق</string>
+    <string name="skill_origin_assistant_created">أنشأه المساعد "%1$s"</string>
+    <string name="skill_origin_local_created">أُنشئ محليًا</string>
+    <string name="skill_origin_local_file">استُورد من ملف محلي: %1$s</string>
+    <string name="skill_origin_workspace_copy">نُسخ من مساحة العمل: %1$s</string>
+    <string name="skill_origin_backup_restore">استُعيد من نسخة احتياطية</string>
+    <string name="skill_origin_derived">مشتق من "%1$s"</string>
+    <string name="skill_origin_remote_url">رابط بعيد</string>
+    <string name="skill_origin_remote_github">مستودع GitHub</string>
+    <string name="skill_origin_unknown">المصدر غير معروف</string>
+    <string name="skill_origin_no_remote">لا يوجد مصدر بعيد، فلا فحص للتحديثات</string>
+    <string name="skill_origin_local_modified">النسخة المحلية تختلف عن النسخة المثبتة</string>
+    <string name="skill_origin_last_editor">آخر محرر: %1$s</string>
+    <string name="skill_origin_declared_tools">الأدوات التي تشير إليها المهارة: %1$s. إذا لم تكن أداة مفعّلة لدى المساعد، فعّلها في إعدادات الأدوات.</string>
+    <string name="skill_update_check">فحص التحديثات</string>
+    <string name="skill_update_checking">جارٍ الفحص…</string>
+    <string name="skill_update_up_to_date">النسخة محدثة بالفعل</string>
+    <string name="skill_update_available">يتوفر تحديث</string>
+    <string name="skill_update_files">أُضيف: %1$s
+حُذف: %2$s
+تغيّر: %3$s</string>
+    <string name="skill_update_lines">أسطر SKILL.md: +%1$d / -%2$d</string>
+    <string name="skill_update_new_tools">أدوات جديدة تشير إليها هذه النسخة: %1$s</string>
+    <string name="skill_update_local_modified_warning">تم تعديل النسخة المحلية. سيستبدل التحديث هذه التغييرات؛ تُحفظ النسخة الحالية أولًا ويمكن الرجوع إليها.</string>
+    <string name="skill_update_apply">حدّث الآن</string>
+    <string name="skill_update_keep">الاحتفاظ بالحالية</string>
+    <string name="skill_update_applied">تم تحديث المهارة وحُفظت النسخة السابقة</string>
+    <string name="skill_update_failed">فشل التحديث: %1$s</string>
+    <string name="skill_update_source_gone">المصدر محذوف أو منقول: %1$s</string>
+    <string name="skill_update_rollback">الرجوع إلى النسخة السابقة</string>
+    <string name="skill_update_rollback_done">تم الرجوع</string>
+    <string name="skill_update_rollback_failed">فشل الرجوع</string>
+    <string name="skill_origin_bind_source">إضافة رابط المصدر</string>
+    <string name="skill_origin_bind_hint">رابط SKILL.md المباشر أو عنوان github.com للمستودع/الفرع/المسار</string>
+    <string name="skill_origin_bind_confirm">ربط هذا المصدر بالمهارة "%1$s"؟ ستُجلب التحديثات من هنا:
+%2$s</string>
+    <string name="skill_origin_bind_done">تم ربط المصدر</string>
+    <string name="skill_origin_mark_local">وضع علامة كمنشأ محليًا</string>
+    <string name="skill_update_auto">فحص التحديثات تلقائيًا</string>
+    <string name="skill_update_auto_desc">عند التفعيل، يُفحص المصدر عند فتح المهارة وتظهر معاينة. لا يُستبدل شيء دون تأكيد.</string>
 </resources>

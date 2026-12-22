@@ -12,6 +12,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.files.readBoundedSkillText
+import me.rerere.rikkahub.skills.SkillOriginMeta
+import me.rerere.rikkahub.skills.SkillSourceStore
+import me.rerere.rikkahub.skills.SkillUpdateCheck
 import java.io.File
 
 data class SkillFile(
@@ -40,6 +43,26 @@ class SkillDetailVM(
     private val _readOnly = MutableStateFlow(false)
     val readOnly = _readOnly.asStateFlow()
 
+    private val originStore = SkillSourceStore(skillManager)
+
+    private val _origin = MutableStateFlow(SkillOriginMeta())
+    val origin = _origin.asStateFlow()
+
+    private val _localModified = MutableStateFlow(false)
+    val localModified = _localModified.asStateFlow()
+
+    private val _hasBackup = MutableStateFlow(false)
+    val hasBackup = _hasBackup.asStateFlow()
+
+    private val _declaredTools = MutableStateFlow<List<String>>(emptyList())
+    val declaredTools = _declaredTools.asStateFlow()
+
+    private val _checkingUpdate = MutableStateFlow(false)
+    val checkingUpdate = _checkingUpdate.asStateFlow()
+
+    private val _updateCheck = MutableStateFlow<SkillUpdateCheck?>(null)
+    val updateCheck = _updateCheck.asStateFlow()
+
     private var skillName = ""
 
     fun init(name: String) {
@@ -47,6 +70,79 @@ class SkillDetailVM(
         skillName = name
         _readOnly.value = skillManager.isBuiltinSkillName(name)
         loadFiles()
+        refreshOrigin(autoCheck = true)
+    }
+
+    fun refreshOrigin(autoCheck: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val meta = originStore.readMeta(skillName)
+            _origin.value = meta
+            _localModified.value = originStore.isLocallyModified(skillName, meta)
+            _hasBackup.value = originStore.hasBackup(skillName)
+            _declaredTools.value = originStore.declaredTools(skillName)
+            if (autoCheck && meta.isRemote && meta.autoUpdate) {
+                checkUpdate()
+            }
+        }
+    }
+
+    fun checkUpdate() {
+        if (_checkingUpdate.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _checkingUpdate.value = true
+            try {
+                _updateCheck.value = originStore.checkUpdate(skillName)
+            } finally {
+                _checkingUpdate.value = false
+            }
+        }
+    }
+
+    fun dismissUpdateCheck() {
+        _updateCheck.value = null
+    }
+
+    fun applyUpdate(onResult: (Boolean) -> Unit) {
+        val available = _updateCheck.value as? SkillUpdateCheck.Available ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = originStore.applyUpdate(skillName, available.files)
+            if (ok) _updateCheck.value = null
+            loadFiles()
+            refreshOrigin()
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    fun rollback(onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = originStore.rollback(skillName)
+            loadFiles()
+            refreshOrigin()
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    fun bindSource(url: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = originStore.bindRemoteSource(skillName, url.trim(), "user")
+            refreshOrigin()
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    fun markLocalCreated(onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = originStore.markLocalCreated(skillName, "user")
+            refreshOrigin()
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    fun setAutoUpdate(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            originStore.setAutoUpdate(skillName, enabled)
+            refreshOrigin()
+        }
     }
 
     fun loadFiles() {
@@ -105,7 +201,9 @@ class SkillDetailVM(
                 }
             }
             val success = skillManager.saveSkillFile(skillName, relativePath, content)
+            if (success) originStore.touchEditor(skillName, "user")
             loadFiles()
+            refreshOrigin()
             withContext(Dispatchers.Main) {
                 onResult(if (success) null else context.getString(R.string.skill_detail_save_failed))
             }

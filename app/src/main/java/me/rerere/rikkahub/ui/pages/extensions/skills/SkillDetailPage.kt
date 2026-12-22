@@ -93,6 +93,12 @@ fun SkillDetailPage(skillName: String) {
 
     val tree by vm.tree.collectAsStateWithLifecycle()
     val isReadOnly by vm.readOnly.collectAsStateWithLifecycle()
+    val origin by vm.origin.collectAsStateWithLifecycle()
+    val localModified by vm.localModified.collectAsStateWithLifecycle()
+    val hasBackup by vm.hasBackup.collectAsStateWithLifecycle()
+    val declaredTools by vm.declaredTools.collectAsStateWithLifecycle()
+    val checkingUpdate by vm.checkingUpdate.collectAsStateWithLifecycle()
+    val updateCheck by vm.updateCheck.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val toaster = LocalToaster.current
 
@@ -104,6 +110,11 @@ fun SkillDetailPage(skillName: String) {
     val isBundled = skillsVm.isBundledSkillName(skillName) && !isReadOnly
     val deleteFailedMsg = stringResource(R.string.skill_detail_page_delete_failed)
     val restoredMsg = stringResource(R.string.skill_store_restored)
+    val updateAppliedMsg = stringResource(R.string.skill_update_applied)
+    val updateFailedMsg = stringResource(R.string.skill_update_failed, "")
+    val rollbackDoneMsg = stringResource(R.string.skill_update_rollback_done)
+    val rollbackFailedMsg = stringResource(R.string.skill_update_rollback_failed)
+    val bindDoneMsg = stringResource(R.string.skill_origin_bind_done)
 
     val scrollState = rememberScrollState()
     var previousScrollOffset by remember { mutableIntStateOf(0) }
@@ -166,7 +177,36 @@ fun SkillDetailPage(skillName: String) {
                     .fillMaxSize()
                     .verticalScroll(scrollState)
                     .padding(innerPadding + PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp)),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            SkillOriginSection(
+                skillName = skillName,
+                origin = origin,
+                localModified = localModified,
+                hasBackup = hasBackup,
+                declaredTools = declaredTools,
+                checkingUpdate = checkingUpdate,
+                updateCheck = updateCheck,
+                onCheckUpdate = { vm.checkUpdate() },
+                onDismissUpdateCheck = { vm.dismissUpdateCheck() },
+                onApplyUpdate = {
+                    vm.applyUpdate { ok ->
+                        toaster.show(if (ok) updateAppliedMsg else updateFailedMsg)
+                    }
+                },
+                onRollback = {
+                    vm.rollback { ok ->
+                        toaster.show(if (ok) rollbackDoneMsg else rollbackFailedMsg)
+                    }
+                },
+                onBindSource = { url ->
+                    vm.bindSource(url) { ok ->
+                        if (ok) toaster.show(bindDoneMsg)
+                    }
+                },
+                onMarkLocalCreated = { vm.markLocalCreated { } },
+                onSetAutoUpdate = { vm.setAutoUpdate(it) },
+            )
             if (tree.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

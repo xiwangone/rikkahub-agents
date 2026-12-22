@@ -215,7 +215,22 @@ fun createSkillTools(
                             "skill_body_not_found",
                             "Skill '$name' is enabled but its SKILL.md body could not be read on disk.",
                         )
-                    return@Tool listOf(UIMessagePart.Text(content))
+                    // Tool-surface reminder: name the tools this skill declares or
+                    // references so a missing one is surfaced to the user instead of
+                    // failing silently mid-task. The model can compare against the
+                    // tools actually offered this turn.
+                    val declaredTools = skillManager?.let {
+                        me.rerere.rikkahub.skills.SkillSourceStore(it).declaredTools(name)
+                    }.orEmpty()
+                    val reminder = if (declaredTools.isEmpty()) {
+                        ""
+                    } else {
+                        "\n\n[skill tools] This skill references: " +
+                            declaredTools.joinToString(", ") +
+                            ". If any of these is not among your available tools, tell the user " +
+                            "to enable it in the assistant tool settings instead of silently skipping that step."
+                    }
+                    return@Tool listOf(UIMessagePart.Text(content + reminder))
                 }
                 var target = skillManager?.resolveSkillFile(name, path) ?: metaDir(name)?.resolve(path)?.takeIf {
                     // 带分隔符的包含判定：缺了它，`../<skill>evil/…` 的兄弟目录可绕过。
