@@ -167,7 +167,9 @@ fun ChatPage(
 
     BackHandler(enabled = (conversation.isTemporary || temporary) && !drawerState.isOpen) {
         requestLeaveTemporaryIfNeeded {
-            navController.popBackStack()
+            if (!navController.closeTemporaryChat()) {
+                navigateToChatPage(navController)
+            }
         }
     }
 
@@ -566,7 +568,15 @@ private fun ChatPageContent(
             topBar = {
                 TopBar(
                     showBack = showBack,
-                    onBackClick = { onRequestLeaveTemporary { navController.popBackStack() } },
+                    onBackClick = {
+                        onRequestLeaveTemporary {
+                            if (conversation.isTemporary && !navController.closeTemporaryChat()) {
+                                navigateToChatPage(navController)
+                            } else if (!conversation.isTemporary) {
+                                navController.popBackStack()
+                            }
+                        }
+                    },
                     settings = setting,
                     conversation = conversation,
                     bigScreen = bigScreen,
@@ -576,7 +586,17 @@ private fun ChatPageContent(
                         onRequestLeaveTemporary { navigateToChatPage(navController) }
                     },
                     onNewTemporaryChat = {
-                        onRequestLeaveTemporary { navigateToChatPage(navController, temporary = true) }
+                        if (conversation.isTemporary) {
+                            // Eye toggle while temporary: close it and return
+                            // to the conversation underneath.
+                            onRequestLeaveTemporary {
+                                if (!navController.closeTemporaryChat()) {
+                                    navigateToChatPage(navController)
+                                }
+                            }
+                        } else {
+                            navigateToChatPage(navController, temporary = true)
+                        }
                     },
                     onClickMenu = {
                         previewMode = !previewMode

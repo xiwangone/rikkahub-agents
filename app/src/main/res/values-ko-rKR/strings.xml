@@ -916,6 +916,8 @@
   <string name="setting_files_page_type_text">텍스트</string>
   <string name="setting_files_page_type_other">파일</string>
   <string name="setting_files_page_no_files">파일 없음</string>
+  <string name="setting_files_page_total_size">총 %1$d개 파일, %2$s</string>
+  <string name="setting_files_page_size_warning">첨부 파일 용량이 큽니다. 오래된 파일을 정리해 보세요.</string>
   <string name="setting_files_page_title">파일 관리</string>
   <string name="setting_mcp_page_add_header">헤더 추가</string>
   <string name="setting_mcp_page_add_one_to_get_started">시작하려면 하나를 추가하세요</string>
@@ -5409,4 +5411,14 @@
     <string name="skill_origin_mark_local">로컬 생성으로 표시</string>
     <string name="skill_update_auto">업데이트 자동 확인</string>
     <string name="skill_update_auto_desc">켜면 이 스킬을 열 때 출처를 확인하고 미리보기를 표시합니다. 덮어쓰기 전에는 항상 확인합니다.</string>
+    <string name="skill_update_badge">업데이트 있음</string>
+    <string name="skill_update_check_all">모두 업데이트 확인</string>
+    <string name="skill_update_check_all_none">원격 출처가 있는 스킬이 없어 확인할 항목이 없습니다</string>
+    <string name="skill_update_check_all_progress">%2$d개 중 %1$d번째 확인 중: %3$s</string>
+    <string name="skill_update_check_all_summary">원격 스킬 %1$d개 확인: 업데이트 있음 %2$d개, 최신 %3$d개, 실패 %4$d개</string>
+    <string name="skill_update_check_all_failure">%1$s: %2$s</string>
+    <string name="skill_origin_derived_id">원본 스킬 ID: %1$s</string>
+    <string name="skill_origin_derived_fork_note">원본 스킬의 업데이트는 이 파생 스킬에 자동으로 동기화되지 않으며, 내용이 원본과 달라졌을 수 있습니다. 필요하면 수동으로 병합하세요.</string>
+    <string name="skill_origin_derived_source_update">원본 스킬 \"%1$s\"에 업데이트가 있습니다. 다시 파생하거나 변경 사항을 수동으로 병합하는 것을 고려하세요.</string>
+    <string name="skill_origin_derived_source_missing">원본 스킬 \"%1$s\"이(가) 더 이상 설치되어 있지 않아 여기서 업데이트를 추적할 수 없습니다.</string>
 </resources>

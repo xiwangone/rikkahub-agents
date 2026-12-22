@@ -1143,6 +1143,8 @@
   <string name="setting_files_page_type_other">File</string>
   <string name="setting_files_page_folder_avatars">Avatars</string>
   <string name="setting_files_page_no_files">No Files</string>
+  <string name="setting_files_page_total_size">Total: %1$d files, %2$s</string>
+  <string name="setting_files_page_size_warning">Attachments are taking a lot of space. Consider cleaning older files.</string>
   <string name="setting_files_page_title">File Management</string>
   <string name="setting_mcp_page_add_header">Add Header</string>
   <string name="setting_mcp_page_add_one_to_get_started">Add one to get started</string>
@@ -5406,4 +5408,14 @@ Changed: %3$s</string>
     <string name="skill_origin_mark_local">Mark as created locally</string>
     <string name="skill_update_auto">Auto-check for updates</string>
     <string name="skill_update_auto_desc">When on, opening this skill checks the source and shows a preview. Nothing is overwritten without confirmation.</string>
+    <string name="skill_update_badge">Update</string>
+    <string name="skill_update_check_all">Check all for updates</string>
+    <string name="skill_update_check_all_none">No skills have a remote source, so there is nothing to check</string>
+    <string name="skill_update_check_all_progress">Checking %1$d of %2$d: %3$s</string>
+    <string name="skill_update_check_all_summary">Checked %1$d remote skills: %2$d with updates, %3$d up to date, %4$d failed</string>
+    <string name="skill_update_check_all_failure">%1$s: %2$s</string>
+    <string name="skill_origin_derived_id">Source skill ID: %1$s</string>
+    <string name="skill_origin_derived_fork_note">Updates to the source skill do not sync into this derived copy automatically, and its content may have diverged from the source. Merge changes manually if needed.</string>
+    <string name="skill_origin_derived_source_update">The source skill \"%1$s\" has an update available. Consider re-deriving from it or manually merging its changes.</string>
+    <string name="skill_origin_derived_source_missing">The source skill \"%1$s\" is no longer installed, so its updates cannot be tracked here.</string>
 </resources>

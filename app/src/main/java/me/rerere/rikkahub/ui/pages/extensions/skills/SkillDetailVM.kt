@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.files.readBoundedSkillText
 import me.rerere.rikkahub.skills.SkillOriginMeta
+import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillSourceStore
 import me.rerere.rikkahub.skills.SkillUpdateCheck
 import java.io.File
@@ -63,6 +64,14 @@ class SkillDetailVM(
     private val _updateCheck = MutableStateFlow<SkillUpdateCheck?>(null)
     val updateCheck = _updateCheck.asStateFlow()
 
+    /** For a DERIVED skill: its source skill currently carries an update badge. */
+    private val _derivedSourceHasUpdate = MutableStateFlow(false)
+    val derivedSourceHasUpdate = _derivedSourceHasUpdate.asStateFlow()
+
+    /** For a DERIVED skill: the named source skill is no longer installed. */
+    private val _derivedSourceMissing = MutableStateFlow(false)
+    val derivedSourceMissing = _derivedSourceMissing.asStateFlow()
+
     private var skillName = ""
 
     fun init(name: String) {
@@ -80,6 +89,11 @@ class SkillDetailVM(
             _localModified.value = originStore.isLocallyModified(skillName, meta)
             _hasBackup.value = originStore.hasBackup(skillName)
             _declaredTools.value = originStore.declaredTools(skillName)
+            val derivedSource = originStore.derivedSourceMeta(meta)
+            _derivedSourceHasUpdate.value = derivedSource?.hasUpdateBadge == true
+            _derivedSourceMissing.value = meta.type == SkillOriginType.DERIVED &&
+                (meta.derivedFromName != null || meta.derivedFromId != null) &&
+                derivedSource == null
             if (autoCheck && meta.isRemote && meta.autoUpdate) {
                 checkUpdate()
             }
@@ -94,6 +108,8 @@ class SkillDetailVM(
                 _updateCheck.value = originStore.checkUpdate(skillName)
             } finally {
                 _checkingUpdate.value = false
+                // The check persisted badge fields; re-read so the card reflects them.
+                refreshOrigin()
             }
         }
     }

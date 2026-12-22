@@ -20,7 +20,7 @@ fun navigateToChatPage(
     temporary: Boolean = false,
 ) {
     AppLog.i(TAG, "navigateToChatPage: navigate to $chatId")
-    navigator.navigateToChat(
+    val screen =
         Screen.Chat(
             id = chatId.toString(),
             text = initText,
@@ -28,8 +28,14 @@ fun navigateToChatPage(
             nodeId = nodeId?.toString(),
             assistantId = assistantId?.toString(),
             temporary = temporary,
-        ),
-    )
+        )
+    if (temporary) {
+        // Temporary chats stack on top of the current chat so closing one
+        // returns to the conversation it was opened from.
+        navigator.pushTemporaryChat(screen)
+    } else {
+        navigator.navigateToChat(screen)
+    }
 }
 
 fun Context.copyMessageToClipboard(message: UIMessage) {

@@ -15,8 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +52,12 @@ fun ShareHandlerPage(
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val defaultAssistantName = stringResource(R.string.assistant_page_default_assistant)
+    val context = LocalContext.current
+    val streamMimeTypes = remember(images) {
+        images.associateWith { stream ->
+            runCatching { context.contentResolver.getType(stream.toUri()) }.getOrNull()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -89,12 +97,24 @@ fun ShareHandlerPage(
                             style = MaterialTheme.typography.bodySmall,
                         )
 
-                        images.forEach { image ->
-                            AsyncImage(
-                                model = image,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        // Shared streams may be any file type now, not only
+                        // images: preview images, name everything else.
+                        images.forEach { stream ->
+                            val mimeType = streamMimeTypes[stream]
+                            if (mimeType?.startsWith("image/") == true) {
+                                AsyncImage(
+                                    model = stream,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                Text(
+                                    text = stream.toUri().lastPathSegment ?: stream,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }

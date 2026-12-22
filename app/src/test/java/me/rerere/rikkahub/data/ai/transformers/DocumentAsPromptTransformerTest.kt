@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import me.rerere.ai.ui.UIMessagePart
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -150,5 +151,69 @@ class DocumentAsPromptTransformerTest {
         val scan = scanTextFile(file, probeChars = 8_000)
         assertEquals(500L, scan.totalChars)
         assertEquals("y".repeat(500), scan.fullText)
+    }
+
+    // ---- Binary attachments: reference-only, never inlined as text ----
+
+    @Test
+    fun `archives and unknown binary are binary documents`() {
+        assertTrue(
+            isBinaryDocument(
+                UIMessagePart.Document("file:///y.zip", "y.zip", "application/zip")
+            )
+        )
+        assertTrue(
+            isBinaryDocument(
+                UIMessagePart.Document("file:///f.bin", "f.bin", "application/octet-stream")
+            )
+        )
+    }
+
+    @Test
+    fun `text-like documents stay on the text path`() {
+        assertFalse(
+            isBinaryDocument(
+                UIMessagePart.Document("file:///a.txt", "a.txt", "text/plain")
+            )
+        )
+        assertFalse(
+            isBinaryDocument(
+                UIMessagePart.Document("file:///a.json", "a.json", "application/json")
+            )
+        )
+        assertFalse(
+            isBinaryDocument(
+                UIMessagePart.Document("file:///a.pdf", "a.pdf", "application/pdf")
+            )
+        )
+        // octet-stream with a text extension still reads as text
+        assertFalse(
+            isBinaryDocument(
+                UIMessagePart.Document("file:///a.md", "a.md", "application/octet-stream")
+            )
+        )
+    }
+
+    @Test
+    fun `binary reference prompt carries name mime size path and read instruction`() {
+        val prompt = binaryReferencePromptText(
+            document = UIMessagePart.Document("file:///y.zip", "y.zip", "application/zip"),
+            workspacePath = "/upload/y.zip",
+            sizeBytes = 1234L,
+        )
+        assertTrue(prompt.contains("read_file"))
+        assertTrue(prompt.contains("/upload/y.zip"))
+        assertTrue(prompt.contains("name=\"y.zip\""))
+        assertTrue(prompt.contains("mime=\"application/zip\""))
+        assertTrue(prompt.contains("size_bytes=\"1234\""))
+    }
+
+    @Test
+    fun `attachment usage reminder names the private path and file tools`() {
+        val reminder = attachmentUsageReminder("/upload/a.zip")
+        assertTrue(reminder.contains("/upload/a.zip"))
+        assertTrue(reminder.contains("read_file"))
+        assertTrue(reminder.contains("app-private"))
+        assertTrue(reminder.contains("remote workspace"))
     }
 }

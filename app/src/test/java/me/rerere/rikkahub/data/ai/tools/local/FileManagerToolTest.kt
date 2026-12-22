@@ -336,6 +336,27 @@ class FileManagerToolTest {
         assertFalse(f.exists())
     }
 
+    @Test fun `delete_file batch deletes many and reports per-path failures`() {
+        val a = tmp.newFile("batch-a.txt").apply { writeText("a") }
+        val b = tmp.newFile("batch-b.txt").apply { writeText("b") }
+        val missing = File(tmp.root, "batch-missing.txt")
+        val result = invokeTool(
+            deleteFileTool(),
+            """{"paths":["${jp(a.absolutePath)}","${jp(missing.absolutePath)}","${jp(b.absolutePath)}"]}""",
+        )
+        assertFalse(result["success"]!!.jsonPrimitive.boolean)
+        assertEquals(2, result["deleted"]!!.jsonPrimitive.content.toInt())
+        assertEquals(1, result["failed"]!!.jsonPrimitive.content.toInt())
+        assertFalse(a.exists())
+        assertFalse(b.exists())
+    }
+
+    @Test fun `delete_file batch rejects more than the cap`() {
+        val paths = (1..51).joinToString(",") { "\"/tmp/batch-$it.txt\"" }
+        val result = invokeTool(deleteFileTool(), """{"paths":[$paths]}""")
+        assertEquals("too_many_paths", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+    }
+
     @Test fun `delete_file refuses non-empty dir without recursive`() {
         val dir = tmp.newFolder("nonempty")
         File(dir, "child.txt").writeText("x")

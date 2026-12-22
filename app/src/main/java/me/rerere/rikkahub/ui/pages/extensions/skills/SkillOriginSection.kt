@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
@@ -31,10 +33,36 @@ import me.rerere.rikkahub.skills.SkillUpdateCheck
 import me.rerere.rikkahub.ui.theme.CustomColors
 
 /**
+ * Small "update available" chip shown on the skill list card and the detail origin
+ * card when the persisted check state says the remote package differs. Visual
+ * parameters match the store status badge (CircleShape, hairline border, 8x3dp).
+ */
+@Composable
+fun SkillUpdateBadge(modifier: Modifier = Modifier) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = colorScheme.primaryContainer,
+        contentColor = colorScheme.onPrimaryContainer,
+        border = BorderStroke(1.dp, colorScheme.onPrimaryContainer.copy(alpha = 0.12f)),
+    ) {
+        Text(
+            text = stringResource(R.string.skill_update_badge),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
  * Origin card on the skill detail page: where the skill came from, whether the local
  * copy was modified, which tools it references, and — for remote origins only — the
  * manual update check with diff preview, rollback, and the auto-check switch.
  * Local origins show an explicit no-remote note instead of a dead update button.
+ * A DERIVED skill additionally names its source skill and warns that source updates
+ * never sync into the derived copy automatically.
  */
 @Composable
 fun SkillOriginSection(
@@ -52,6 +80,8 @@ fun SkillOriginSection(
     onBindSource: (String) -> Unit,
     onMarkLocalCreated: () -> Unit,
     onSetAutoUpdate: (Boolean) -> Unit,
+    derivedSourceHasUpdate: Boolean = false,
+    derivedSourceMissing: Boolean = false,
 ) {
     var showBindDialog by remember { mutableStateOf(false) }
 
@@ -64,20 +94,66 @@ fun SkillOriginSection(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = stringResource(R.string.skill_origin_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.skill_origin_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (origin.hasUpdateBadge) {
+                    SkillUpdateBadge()
+                }
+            }
             Text(
                 text = originLabel(origin),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            origin.displayAddress?.let { address ->
+            if (origin.type == SkillOriginType.DERIVED) {
+                val derivedId = origin.derivedFromId
+                if (!derivedId.isNullOrBlank() && derivedId != origin.derivedFromName) {
+                    Text(
+                        text = stringResource(R.string.skill_origin_derived_id, derivedId),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = address,
+                    text = stringResource(R.string.skill_origin_derived_fork_note),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
+                if (derivedSourceHasUpdate) {
+                    Text(
+                        text = stringResource(
+                            R.string.skill_origin_derived_source_update,
+                            origin.derivedFromName ?: origin.derivedFromId.orEmpty(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (derivedSourceMissing) {
+                    Text(
+                        text = stringResource(
+                            R.string.skill_origin_derived_source_missing,
+                            origin.derivedFromName ?: origin.derivedFromId.orEmpty(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            // DERIVED already names its source in the label (and id line) above.
+            if (origin.type != SkillOriginType.DERIVED) {
+                origin.displayAddress?.let { address ->
+                    Text(
+                        text = address,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (localModified && origin.type != SkillOriginType.BUILTIN) {
                 Text(
@@ -241,7 +317,7 @@ private fun originLabel(origin: SkillOriginMeta): String = when (origin.type) {
     SkillOriginType.BACKUP_RESTORE -> stringResource(R.string.skill_origin_backup_restore)
     SkillOriginType.DERIVED -> stringResource(
         R.string.skill_origin_derived,
-        origin.derivedFromName.orEmpty(),
+        origin.derivedFromName ?: origin.derivedFromId.orEmpty(),
     )
     SkillOriginType.REMOTE_URL -> stringResource(R.string.skill_origin_remote_url)
     SkillOriginType.REMOTE_GITHUB -> stringResource(R.string.skill_origin_remote_github)

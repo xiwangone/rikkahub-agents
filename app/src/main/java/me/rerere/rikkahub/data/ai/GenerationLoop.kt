@@ -159,7 +159,7 @@ private val FRESHNESS_TTL_MS_BY_TOOL: Map<String, Long> = mapOf(
  * **确实出现在本轮下发的工具列表**里时才启用：`path` 属性给的是 proot 内的 `/upload/<file>`，
  * 只有工作区工具看得懂；设备侧的 `read_file` 拿的是设备路径，不在此列。
  */
-internal val FILE_READ_TOOL_NAMES = setOf("workspace_read_file", "workspace_shell")
+internal val FILE_READ_TOOL_NAMES = setOf("workspace_read_file", "workspace_shell", "read_file")
 
 /**
  * UI-observation tools that read screen/device state without changing it. Used by the loop

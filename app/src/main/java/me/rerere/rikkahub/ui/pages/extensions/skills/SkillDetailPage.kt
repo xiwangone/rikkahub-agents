@@ -99,6 +99,8 @@ fun SkillDetailPage(skillName: String) {
     val declaredTools by vm.declaredTools.collectAsStateWithLifecycle()
     val checkingUpdate by vm.checkingUpdate.collectAsStateWithLifecycle()
     val updateCheck by vm.updateCheck.collectAsStateWithLifecycle()
+    val derivedSourceHasUpdate by vm.derivedSourceHasUpdate.collectAsStateWithLifecycle()
+    val derivedSourceMissing by vm.derivedSourceMissing.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val toaster = LocalToaster.current
 
@@ -206,6 +208,8 @@ fun SkillDetailPage(skillName: String) {
                 },
                 onMarkLocalCreated = { vm.markLocalCreated { } },
                 onSetAutoUpdate = { vm.setAutoUpdate(it) },
+                derivedSourceHasUpdate = derivedSourceHasUpdate,
+                derivedSourceMissing = derivedSourceMissing,
             )
             if (tree.isNotEmpty()) {
                 Surface(

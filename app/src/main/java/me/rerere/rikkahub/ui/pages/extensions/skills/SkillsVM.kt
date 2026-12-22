@@ -87,6 +87,14 @@ class SkillsVM(
 
     private val originStore = SkillSourceStore(skillManager)
 
+    /** Batch update check for the list page; see [SkillBatchCheckController]. */
+    val batchChecker = SkillBatchCheckController(
+        originStore = originStore,
+        skillNames = { _skills.value.map { it.name } },
+        onSkillChecked = { refreshOrigins() },
+        scope = viewModelScope,
+    )
+
     /** User-configured store sources (insertion order, enabled and disabled alike). */
     val storeSources: StateFlow<List<SkillStoreSource>> =
         sourceStore.sources.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

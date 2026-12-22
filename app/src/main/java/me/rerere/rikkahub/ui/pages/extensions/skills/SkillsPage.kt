@@ -21,6 +21,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +83,9 @@ fun SkillsPage() {
     val vm = koinViewModel<SkillsVM>()
     val skills by vm.skills.collectAsStateWithLifecycle()
     val origins by vm.origins.collectAsStateWithLifecycle()
+    val batchCheck by vm.batchChecker.state.collectAsStateWithLifecycle()
+    // Badge state may have changed on the detail page (check / apply / rollback).
+    LaunchedEffect(Unit) { vm.batchChecker.refreshOriginsAsync() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val toaster = LocalToaster.current
     val resources = LocalResources.current
@@ -202,6 +207,26 @@ fun SkillsPage() {
                 }
             }
 
+            if (skills.isNotEmpty()) {
+                item(key = "check_all_updates") {
+                    OutlinedButton(
+                        onClick = { vm.batchChecker.checkAllUpdates() },
+                        enabled = !batchCheck.running,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (batchCheck.running) {
+                                    R.string.skill_update_checking
+                                } else {
+                                    R.string.skill_update_check_all
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+
             if (skills.isNotEmpty() && visibleSkills.isEmpty()) {
                 item(key = "no_result") {
                     Text(
@@ -223,6 +248,75 @@ fun SkillsPage() {
                 )
             }
         }
+    }
+
+    if (batchCheck.running || batchCheck.summary != null || batchCheck.noRemoteSkills) {
+        AlertDialog(
+            onDismissRequest = { vm.batchChecker.dismiss() },
+            title = { Text(stringResource(R.string.skill_update_check_all)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        batchCheck.running -> {
+                            Text(
+                                stringResource(
+                                    R.string.skill_update_check_all_progress,
+                                    batchCheck.currentIndex,
+                                    batchCheck.total,
+                                    batchCheck.currentName,
+                                ),
+                            )
+                            LinearProgressIndicator(
+                                progress = {
+                                    if (batchCheck.total > 0) {
+                                        batchCheck.currentIndex.toFloat() / batchCheck.total
+                                    } else {
+                                        0f
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        batchCheck.noRemoteSkills -> {
+                            Text(stringResource(R.string.skill_update_check_all_none))
+                        }
+                        else -> {
+                            val summary = batchCheck.summary
+                            if (summary != null) {
+                                Text(
+                                    stringResource(
+                                        R.string.skill_update_check_all_summary,
+                                        summary.total,
+                                        summary.updateAvailable,
+                                        summary.upToDate,
+                                        summary.failed,
+                                    ),
+                                )
+                                summary.failures.forEach { failure ->
+                                    Text(
+                                        text = stringResource(
+                                            R.string.skill_update_check_all_failure,
+                                            failure.skillName,
+                                            failure.failureDetail,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { vm.batchChecker.dismiss() },
+                    enabled = !batchCheck.running,
+                ) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+        )
     }
 
     if (showAddDialog) {
@@ -369,12 +463,21 @@ private fun SkillCard(
                         .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = skill.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = skill.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (origin?.hasUpdateBadge == true) {
+                        SkillUpdateBadge()
+                    }
+                }
                 when (skill.source) {
                     me.rerere.rikkahub.data.files.SkillSource.BUILTIN ->
                         Text(
@@ -611,7 +714,10 @@ private fun skillOriginShortLabel(meta: me.rerere.rikkahub.skills.SkillOriginMet
         me.rerere.rikkahub.skills.SkillOriginType.BACKUP_RESTORE ->
             stringResource(R.string.skill_origin_backup_restore)
         me.rerere.rikkahub.skills.SkillOriginType.DERIVED ->
-            stringResource(R.string.skill_origin_derived, meta.derivedFromName.orEmpty())
+            stringResource(
+                R.string.skill_origin_derived,
+                meta.derivedFromName ?: meta.derivedFromId.orEmpty(),
+            )
         me.rerere.rikkahub.skills.SkillOriginType.REMOTE_URL ->
             stringResource(R.string.skill_origin_remote_url)
         me.rerere.rikkahub.skills.SkillOriginType.REMOTE_GITHUB ->

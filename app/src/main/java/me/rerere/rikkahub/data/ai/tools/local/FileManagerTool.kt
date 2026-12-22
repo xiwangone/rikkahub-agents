@@ -692,74 +692,159 @@ internal fun File.isSymlinkEntry(): Boolean = Files.isSymbolicLink(toPath())
 internal fun File.isNonEmptyRealDirectory(): Boolean =
     !isSymlinkEntry() && isDirectory && !listFiles().isNullOrEmpty()
 
+/** Upper bound for one batch delete call; larger cleanups split into calls. */
+internal const val MAX_BATCH_DELETE_PATHS = 50
+
+/**
+ * Delete one local path (the /upload/<name> alias resolves to the app-private
+ * upload directory, same as read_file/list_files). Returns a per-path result
+ * object; failures are reported per item, never folded into a batch success.
+ */
+internal fun deleteOneLocalPath(rawArg: String, recursive: Boolean): JsonObject {
+    val rawPath = resolveAgentReadPath(rawArg)
+    PathSafetyGuard.check(rawPath)?.let { v ->
+        return buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", v.code)
+            put("detail", v.detail)
+        }
+    }
+    val file = File(rawPath)
+    if (!file.existsNoFollow()) {
+        return buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", "not_found")
+            put("detail", "Path does not exist: $rawPath")
+        }
+    }
+    // 指向目录的软链只删链接本身，不要求 recursive，也不展开目标内容。
+    if (file.isNonEmptyRealDirectory() && !recursive) {
+        return buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", "not_empty")
+            put("detail", "Directory is not empty. Pass recursive=true to delete it and its contents.")
+        }
+    }
+    var count = 0
+    fun deleteRecursive(f: File) {
+        // 软链（顶层或嵌套）只删链接本身，绝不进入目标目录。
+        if (!f.isSymlinkEntry() && f.isDirectory) f.listFiles()?.forEach { deleteRecursive(it) }
+        if (f.delete()) count++
+    }
+    try {
+        deleteRecursive(file)
+    } catch (e: SecurityException) {
+        return buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", "permission_denied")
+            put("detail", e.message ?: "Permission denied")
+        }
+    }
+    // If the top-level path still exists, the delete failed (or only partially removed
+    // a directory's contents) — don't report success. Existence is checked without
+    // following links so a leftover broken link is not reported as deleted.
+    if (file.existsNoFollow()) {
+        return buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", if (count > 0) "partial_delete" else "delete_failed")
+            put("detail", "Path could not be fully deleted: $rawPath")
+            put("deleted_count", count)
+        }
+    }
+    return buildJsonObject {
+        put("success", true)
+        put("path", rawArg)
+        put("deleted_count", count)
+    }
+}
+
 fun deleteFileTool(): Tool = Tool(
     name = "delete_file",
     description = """
-        Delete a file or directory. For non-empty directories, recursive must be true.
-        Returns {success, path, deleted_count}.
+        Delete a file or directory, or a batch of them via paths (max 50 per call).
+        The /upload/<name> alias deletes from the app-private attachment directory.
+        For non-empty directories, recursive must be true.
+        Single path returns {success, path, deleted_count}; batch returns
+        {success, deleted, failed, results:[per-path objects]} where success is
+        true only when every path was deleted.
     """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("path", buildJsonObject { put("type", "string") })
+                put("path", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Single path to delete (or use paths for a batch)")
+                })
+                put("paths", buildJsonObject {
+                    put("type", "array")
+                    put("items", buildJsonObject { put("type", "string") })
+                    put("description", "Batch of paths to delete in one call, max 50")
+                })
                 put("recursive", buildJsonObject {
                     put("type", "boolean")
                     put("description", "Delete directories recursively; required true for non-empty directories")
                 })
             },
-            required = listOf("path"),
+            required = emptyList(),
         )
     },
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val rawArg = obj.optString("path")
-        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
-            return@Tool deleteFileContent(fmContext(), rawArg!!, obj)
-        }
-        val rawPath = rawArg?.let(AgentWorkspace::expand)
-        PathSafetyGuard.check(rawPath)?.let { v ->
-            return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
-        }
-        val file = File(rawPath!!)
-        if (!file.existsNoFollow()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Path does not exist: $rawPath"))
-
         val recursive = obj.optBoolean("recursive") ?: false
-        // 指向目录的软链只删链接本身，不要求 recursive，也不展开目标内容。
-        if (file.isNonEmptyRealDirectory() && !recursive) {
-            return@Tool fmTextPart(fmErrEnvelope("not_empty", "Directory is not empty. Pass recursive=true to delete it and its contents."))
+        val batchPaths = (obj["paths"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+            ?.filter { it.isNotBlank() }
+        if (!batchPaths.isNullOrEmpty()) {
+            if (batchPaths.size > MAX_BATCH_DELETE_PATHS) {
+                return@Tool fmTextPart(
+                    fmErrEnvelope(
+                        "too_many_paths",
+                        "paths has ${batchPaths.size} entries; max $MAX_BATCH_DELETE_PATHS per call. Split the batch.",
+                    )
+                )
+            }
+            val results = batchPaths.map { raw ->
+                if (ContentUriSafetyGuard.isContentUri(raw)) {
+                    buildJsonObject {
+                        put("success", false)
+                        put("path", raw)
+                        put("error", "content_uri_in_batch")
+                        put("detail", "content:// paths are deleted one at a time via path, not in a batch")
+                    }
+                } else {
+                    deleteOneLocalPath(raw, recursive)
+                }
+            }
+            val deleted = results.count {
+                (it["success"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+            }
+            return@Tool fmTextPart(buildJsonObject {
+                put("success", deleted == results.size)
+                put("deleted", deleted)
+                put("failed", results.size - deleted)
+                put("results", buildJsonArray { results.forEach { add(it) } })
+            }.toString())
         }
-
-        var count = 0
-        fun deleteRecursive(f: File) {
-            // 软链（顶层或嵌套）只删链接本身，绝不进入目标目录。
-            if (!f.isSymlinkEntry() && f.isDirectory) f.listFiles()?.forEach { deleteRecursive(it) }
-            if (f.delete()) count++
+        val rawArg = obj.optString("path")
+        if (rawArg.isNullOrBlank()) {
+            return@Tool fmTextPart(fmErrEnvelope("missing_path", "Pass path for one deletion or paths for a batch."))
         }
-        try {
-            deleteRecursive(file)
-        } catch (e: SecurityException) {
-            return@Tool fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
+        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
+            return@Tool deleteFileContent(fmContext(), rawArg, obj)
         }
-        // If the top-level path still exists, the delete failed (or only partially removed
-        // a directory's contents) — don't report success. Existence is checked without
-        // following links so a leftover broken link is not reported as deleted.
-        if (file.existsNoFollow()) {
-            return@Tool fmTextPart(
-                me.rerere.rikkahub.data.ai.tools.ToolErrors.envelopeFor(
-                    error = if (count > 0) "partial_delete" else "delete_failed",
-                    message = "Path could not be fully deleted: $rawPath",
-                    extra = mapOf(
-                        "path" to kotlinx.serialization.json.JsonPrimitive(rawPath),
-                        "deleted_count" to kotlinx.serialization.json.JsonPrimitive(count),
-                    ),
-                ).toString()
-            )
+        val result = deleteOneLocalPath(rawArg, recursive)
+        val ok = (result["success"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+        if (!ok) {
+            val error = (result["error"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "delete_failed"
+            val detail = (result["detail"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: error
+            return@Tool fmTextPart(fmErrEnvelope(error, detail))
         }
-        fmTextPart(buildJsonObject {
-            put("success", true)
-            put("path", rawPath)
-            put("deleted_count", count)
-        }.toString())
+        fmTextPart(result.toString())
     },
 )
 

@@ -198,20 +198,22 @@
           android:host="open"
           android:scheme="rikkahub" />
       </intent-filter>
+      <!-- 分享接收：*/* 覆盖文本/图片/文档/压缩包等任意文件，接收后走
+           ShareHandler 选助手再进输入框附件，不自动发送。只声明 text/plain
+           与 image/* 时，文件管理器分享文档类文件列表里没有本 App。 -->
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
 
         <category android:name="android.intent.category.DEFAULT" />
 
-        <data android:mimeType="text/plain" />
-        <data android:mimeType="image/*" />
+        <data android:mimeType="*/*" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.SEND_MULTIPLE" />
 
         <category android:name="android.intent.category.DEFAULT" />
 
-        <data android:mimeType="image/*" />
+        <data android:mimeType="*/*" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -254,6 +256,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -267,6 +272,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -280,6 +288,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -293,6 +304,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -306,6 +320,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -319,6 +336,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -332,6 +352,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -345,6 +368,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity-alias
@@ -358,6 +384,9 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <meta-data
+        android:name="android.app.shortcuts"
+        android:resource="@xml/shortcuts" />
     </activity-alias>
 
     <activity

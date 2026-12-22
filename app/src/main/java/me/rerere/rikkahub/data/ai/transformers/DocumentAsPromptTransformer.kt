@@ -44,9 +44,8 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                         val images = filterIsInstance<UIMessagePart.Image>()
                         images.forEach { image ->
                             val path = resolveWorkspacePath(image.url) ?: return@forEach
-                            val prompt = """
-                              <UploadFile name="${File(path).name}" path="$path" />
-                              """.trimMargin()
+                            val prompt = attachmentUsageReminder(path) + "\n" +
+                                "<UploadFile name=\"${File(path).name}\" path=\"$path\" />"
                             add(0, UIMessagePart.Text(prompt))
                         }
                     }
@@ -96,6 +95,15 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
         inlineLimitChars: Int,
         hasReadableFileTool: Boolean,
     ): String? {
+        if (isBinaryDocument(document)) {
+            // Binary attachments (archives, packages, unknown types) are never
+            // inlined as text. The copy lives in the app-private upload dir;
+            // the assistant reads it with the app-side read_file tool at the
+            // /upload path, so a remote workspace never needs the upload.
+            val file = runCatching { document.url.toUri().toFile() }.getOrNull()
+            val sizeBytes = file?.takeIf { it.exists() && it.isFile }?.length()
+            return binaryReferencePromptText(document, workspacePath, sizeBytes)
+        }
         if (document.mime in PARSER_MIMES) {
             val content = readDocumentContent(document)
             return buildReferencePrompt(
@@ -115,7 +123,7 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                 if (scan.totalChars > inlineLimitChars.coerceAtLeast(1)) {
                     referencePromptText(document.fileName, workspacePath, scan.excerpt())
                 } else {
-                    inlinePromptText(document.fileName, pathAttr, scan.fullText.orEmpty())
+                    inlinePromptText(document.fileName, pathAttr, scan.fullText.orEmpty(), workspacePath)
                 }
             } else {
                 val bounded = readTextBounded(file, MAX_INLINE_TEXT_CHARS)
@@ -130,7 +138,7 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
         }.getOrNull()
     }
 
-    private val PARSER_MIMES = setOf(
+    internal val PARSER_MIMES = setOf(
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -281,7 +289,12 @@ internal const val EXCERPT_CHARS_PER_SIDE = 1_000
 // 无引用式退路时纯文本内联的硬上限：超限显式截断标记，不整份读入内存。
 internal const val MAX_INLINE_TEXT_CHARS = 1_000_000
 
-private fun inlinePromptText(fileName: String, pathAttr: String, content: String): String = """
+private fun inlinePromptText(
+    fileName: String,
+    pathAttr: String,
+    content: String,
+    workspacePath: String? = null,
+): String = attachmentUsageReminder(workspacePath) + "\n" + """
     <UploadFile name="$fileName"$pathAttr>
     ```
     $content
@@ -289,12 +302,29 @@ private fun inlinePromptText(fileName: String, pathAttr: String, content: String
     </UploadFile>
     """.trimMargin()
 
+/**
+ * Shared usage reminder injected with every uploaded/shared attachment
+ * (document or image, inlined or reference-only): the copy lives in the
+ * app-private upload directory and is read with the app-side file tools at
+ * its /upload path. A remote workspace never needs the file uploaded.
+ * This is the single injection point; do not add per-surface copies.
+ */
+internal fun attachmentUsageReminder(workspacePath: String?): String =
+    "Attachment stored in the app-private upload directory" +
+        (workspacePath?.let { " at path `$it`" } ?: "") +
+        ". When you need the file itself (full content, binary data, or to " +
+        "process it), read it with the app-side file tools (read_file / " +
+        "list_files / delete_file) using that /upload path; do not upload it " +
+        "to a remote workspace."
+
 private fun referencePromptText(fileName: String, workspacePath: String, excerpt: String): String =
     buildString {
         append(
             "This uploaded file is too large to inline, so its content is NOT included below. " +
-                "Read it with the workspace file tools (workspace_read_file / workspace_shell) " +
-                "at path `$workspacePath` whenever you need its contents.\n",
+                "Read it with the app-side read_file tool at path `$workspacePath` " +
+                "(the copy stays in the app-private upload directory; a remote " +
+                "workspace does not need it uploaded), or with workspace_read_file " +
+                "when the bound workspace is local.\n",
         )
         append("<UploadFile name=\"$fileName\" path=\"$workspacePath\">\n")
         append("```\n")
@@ -303,3 +333,56 @@ private fun referencePromptText(fileName: String, workspacePath: String, excerpt
         append("```\n")
         append("</UploadFile>")
     }
+
+/**
+ * Reference-only prompt for a binary attachment: name, mime, size and the
+ * app-private /upload path, with the read instruction. Content is never
+ * inlined; the assistant reads the private copy with read_file on demand.
+ */
+internal fun binaryReferencePromptText(
+    document: UIMessagePart.Document,
+    workspacePath: String?,
+    sizeBytes: Long?,
+): String = buildString {
+    val pathAttr = workspacePath?.let { " path=\"$it\"" } ?: ""
+    val sizeAttr = sizeBytes?.let { " size_bytes=\"$it\"" } ?: ""
+    append(
+        "This binary attachment is stored in the app-private upload directory and its " +
+            "content is NOT included below. Read it with the app-side read_file tool" +
+            (workspacePath?.let { " at path `$it`" } ?: "") +
+            " whenever you need its contents; do not upload it to a remote workspace.\n",
+    )
+    append("<UploadFile name=\"${document.fileName}\" mime=\"${document.mime}\"$pathAttr$sizeAttr />")
+}
+
+/**
+ * Text-like documents keep the inline/reference text path; everything else
+ * (archives, packages, unknown binary) is reference-only.
+ */
+internal fun isBinaryDocument(document: UIMessagePart.Document): Boolean {
+    val mime = document.mime.lowercase()
+    if (mime in DocumentAsPromptTransformer.PARSER_MIMES) return false
+    if (mime.startsWith("text/")) return false
+    if (mime in TEXT_LIKE_MIMES) return false
+    val extension = document.fileName.substringAfterLast('.', "").lowercase()
+    return extension !in TEXT_LIKE_EXTENSIONS
+}
+
+private val TEXT_LIKE_MIMES = setOf(
+    "application/json",
+    "application/javascript",
+    "application/xml",
+    "application/x-yaml",
+    "application/yaml",
+    "application/toml",
+    "application/x-sh",
+)
+
+private val TEXT_LIKE_EXTENSIONS = setOf(
+    "txt", "md", "markdown", "mdx", "csv", "json", "xml", "html", "htm", "css",
+    "js", "jsx", "mjs", "cjs", "ts", "tsx", "py", "rb", "lua", "sql", "java",
+    "kt", "kts", "go", "rs", "c", "h", "cpp", "cc", "hpp", "cs", "php", "swift",
+    "dart", "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1", "toml", "ini",
+    "env", "yaml", "yml", "properties", "gradle", "proto", "graphql", "gql",
+    "patch", "diff", "vue", "svelte", "log",
+)

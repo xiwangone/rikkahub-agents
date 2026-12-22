@@ -39,6 +39,29 @@ sealed class SkillUpdateCheck {
     data class Failed(val code: String, val detail: String) : SkillUpdateCheck()
 }
 
+/** Map one skill's check outcome to its batch-check entry; failures keep their reason. */
+fun skillBatchCheckEntry(skillName: String, check: SkillUpdateCheck): SkillBatchCheckEntry =
+    when (check) {
+        is SkillUpdateCheck.Available -> SkillBatchCheckEntry(
+            skillName,
+            SkillBatchCheckOutcome.UPDATE_AVAILABLE,
+        )
+        SkillUpdateCheck.UpToDate -> SkillBatchCheckEntry(
+            skillName,
+            SkillBatchCheckOutcome.UP_TO_DATE,
+        )
+        is SkillUpdateCheck.Failed -> SkillBatchCheckEntry(
+            skillName,
+            SkillBatchCheckOutcome.FAILED,
+            failureDetail = check.detail,
+        )
+        SkillUpdateCheck.NotRemote -> SkillBatchCheckEntry(
+            skillName,
+            SkillBatchCheckOutcome.FAILED,
+            failureDetail = "no remote source",
+        )
+    }
+
 /**
  * Origin records plus the manual update flow for installed skills.
  *
@@ -110,6 +133,9 @@ class SkillSourceStore(
                 installedAtMs = System.currentTimeMillis(),
                 installedHash = hashSkillFiles(currentFiles(skillName)),
                 autoUpdate = meta.autoUpdate || previous.autoUpdate,
+                lastCheckedAtMs = 0L,
+                updateAvailable = false,
+                remoteHash = "",
             ),
         )
     }
@@ -176,17 +202,28 @@ class SkillSourceStore(
         return extractDeclaredTools(content, knownToolNames())
     }
 
+    /**
+     * Read-only update check: fetches the remote package and compares it with the
+     * installed one, never overwriting skill files. The outcome is persisted into
+     * the sidecar badge fields (last check time, update availability, remote hash)
+     * so manual, auto, and batch checks all refresh the badge the same way. A
+     * failed check only stamps the check time and keeps the last known badge
+     * state, since the remote state is unknown.
+     */
     suspend fun checkUpdate(skillName: String): SkillUpdateCheck = withContext(Dispatchers.IO) {
         val meta = readMeta(skillName)
         if (!meta.isRemote) return@withContext SkillUpdateCheck.NotRemote
         val candidate = try {
             fetchRemotePackage(meta)
         } catch (e: SkillSourceGoneException) {
+            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
             return@withContext SkillUpdateCheck.Failed("source_gone", e.message ?: "source not found")
         } catch (e: IOException) {
+            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
             return@withContext SkillUpdateCheck.Failed("fetch_failed", e.message ?: "network error")
         }
         if (candidate.isEmpty() || "SKILL.md" !in candidate) {
+            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
             return@withContext SkillUpdateCheck.Failed(
                 "source_gone",
                 "remote source no longer contains SKILL.md",
@@ -194,7 +231,19 @@ class SkillSourceStore(
         }
         val current = currentFiles(skillName)
         val diff = diffSkillFiles(current, candidate)
-        if (diff.isEmpty) return@withContext SkillUpdateCheck.UpToDate
+        if (diff.isEmpty) {
+            recordCheckOutcome(
+                skillName,
+                updateAvailable = false,
+                remoteHash = hashSkillFiles(candidate),
+            )
+            return@withContext SkillUpdateCheck.UpToDate
+        }
+        recordCheckOutcome(
+            skillName,
+            updateAvailable = true,
+            remoteHash = hashSkillFiles(candidate),
+        )
         val oldMd = current["SKILL.md"]?.toString(Charsets.UTF_8).orEmpty()
         val newMd = candidate.getValue("SKILL.md").toString(Charsets.UTF_8)
         val (addedLines, removedLines) = lineDiffCounts(oldMd, newMd)
@@ -208,6 +257,49 @@ class SkillSourceStore(
             newTools = newTools,
             localModified = isLocallyModified(skillName, meta),
         )
+    }
+
+    /**
+     * Persist a check outcome into the badge fields, re-reading the record first so
+     * a preference changed while the fetch was in flight is not clobbered. Null
+     * [updateAvailable] / [remoteHash] (failed check) keeps the last known values.
+     * A legacy frontmatter-only origin gains a sidecar here, which is what lets its
+     * badge survive leaving the page.
+     */
+    private fun recordCheckOutcome(
+        skillName: String,
+        updateAvailable: Boolean?,
+        remoteHash: String?,
+    ) {
+        val current = readMeta(skillName)
+        if (!current.isRemote) return
+        writeMeta(
+            skillName,
+            current.copy(
+                lastCheckedAtMs = System.currentTimeMillis(),
+                updateAvailable = updateAvailable ?: current.updateAvailable,
+                remoteHash = remoteHash ?: current.remoteHash,
+            ),
+        )
+    }
+
+    /**
+     * Origin record of the skill a DERIVED skill was derived from, matched by name
+     * first and then by id. Null when this skill is not derived, carries no source
+     * identifier, or the source skill is no longer installed.
+     */
+    fun derivedSourceMeta(meta: SkillOriginMeta): SkillOriginMeta? {
+        if (meta.type != SkillOriginType.DERIVED) return null
+        val installedNames = skillManager.listSkills().map { it.name }
+        val sourceName = listOfNotNull(meta.derivedFromName, meta.derivedFromId)
+            .firstOrNull { candidate ->
+                installedNames.any { it.equals(candidate, ignoreCase = true) }
+            }
+            ?.let { candidate ->
+                installedNames.first { it.equals(candidate, ignoreCase = true) }
+            }
+            ?: return null
+        return readMeta(sourceName)
     }
 
     /**
@@ -226,6 +318,9 @@ class SkillSourceStore(
                 installedAtMs = System.currentTimeMillis(),
                 installedHash = hashSkillFiles(files),
                 lastEditor = "update",
+                lastCheckedAtMs = System.currentTimeMillis(),
+                updateAvailable = false,
+                remoteHash = hashSkillFiles(files),
             ),
         )
     }
@@ -250,6 +345,8 @@ class SkillSourceStore(
             meta.copy(
                 installedHash = hashSkillFiles(backupFiles),
                 lastEditor = "rollback",
+                updateAvailable = false,
+                remoteHash = "",
             ),
         )
         return true

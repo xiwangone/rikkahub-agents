@@ -134,4 +134,101 @@ class SkillSourceMetaTest {
             tools,
         )
     }
+
+    @Test
+    fun `sidecar without check fields decodes with badge defaults`() {
+        val decoded = SkillOriginMeta.decode(
+            """{"type":"REMOTE_URL","source_url":"https://example.com/SKILL.md","installed_hash":"abc"}""",
+        )
+        assertEquals(0L, decoded?.lastCheckedAtMs)
+        assertEquals(false, decoded?.updateAvailable)
+        assertEquals("", decoded?.remoteHash)
+        assertEquals(false, decoded?.hasUpdateBadge)
+    }
+
+    @Test
+    fun `check fields round trip through json`() {
+        val meta = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_GITHUB,
+            githubRepo = "acme/skills",
+            installedHash = "installed",
+            lastCheckedAtMs = 123456L,
+            updateAvailable = true,
+            remoteHash = "remote",
+        )
+        assertEquals(meta, SkillOriginMeta.decode(meta.encode()))
+    }
+
+    @Test
+    fun `update badge needs remote origin and a differing remote hash`() {
+        val base = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/SKILL.md",
+            installedHash = "installed",
+            updateAvailable = true,
+            remoteHash = "remote",
+        )
+        assertTrue(base.hasUpdateBadge)
+        // Re-checked as up to date / applied / rolled back clears the flag.
+        assertFalse(base.copy(updateAvailable = false).hasUpdateBadge)
+        // Stale flag whose remote hash now equals the baseline must not badge.
+        assertFalse(base.copy(remoteHash = "installed").hasUpdateBadge)
+        // Never checked (blank remote hash) must not badge.
+        assertFalse(base.copy(remoteHash = "").hasUpdateBadge)
+        // Local origins never badge, even with stray check fields.
+        assertFalse(base.copy(type = SkillOriginType.DERIVED).hasUpdateBadge)
+        assertFalse(base.copy(type = SkillOriginType.LOCAL_CREATED).hasUpdateBadge)
+        // Unknown baseline (bound after the fact) still badges on a differing remote.
+        assertTrue(base.copy(installedHash = "").hasUpdateBadge)
+    }
+
+    @Test
+    fun `batch summary counts outcomes and keeps failure reasons`() {
+        val summary = summarizeSkillBatchCheck(
+            listOf(
+                SkillBatchCheckEntry("a", SkillBatchCheckOutcome.UPDATE_AVAILABLE),
+                SkillBatchCheckEntry("b", SkillBatchCheckOutcome.UP_TO_DATE),
+                SkillBatchCheckEntry("c", SkillBatchCheckOutcome.UP_TO_DATE),
+                SkillBatchCheckEntry("d", SkillBatchCheckOutcome.FAILED, "HTTP 404"),
+                SkillBatchCheckEntry("e", SkillBatchCheckOutcome.FAILED, "timeout"),
+            ),
+        )
+        assertEquals(5, summary.total)
+        assertEquals(1, summary.updateAvailable)
+        assertEquals(2, summary.upToDate)
+        assertEquals(2, summary.failed)
+        assertEquals(listOf("d", "e"), summary.failures.map { it.skillName })
+        assertEquals("HTTP 404", summary.failures.first().failureDetail)
+
+        val empty = summarizeSkillBatchCheck(emptyList())
+        assertEquals(0, empty.total)
+        assertTrue(empty.failures.isEmpty())
+    }
+
+    @Test
+    fun `batch entry maps every check outcome`() {
+        val available = SkillUpdateCheck.Available(
+            files = mapOf("SKILL.md" to "x".toByteArray()),
+            diff = SkillPackageDiff(added = emptyList(), removed = emptyList(), changed = listOf("SKILL.md")),
+            skillMdAddedLines = 1,
+            skillMdRemovedLines = 0,
+            newTools = emptyList(),
+            localModified = false,
+        )
+        assertEquals(
+            SkillBatchCheckOutcome.UPDATE_AVAILABLE,
+            skillBatchCheckEntry("a", available).outcome,
+        )
+        assertEquals(
+            SkillBatchCheckOutcome.UP_TO_DATE,
+            skillBatchCheckEntry("a", SkillUpdateCheck.UpToDate).outcome,
+        )
+        val failed = skillBatchCheckEntry("a", SkillUpdateCheck.Failed("source_gone", "HTTP 404"))
+        assertEquals(SkillBatchCheckOutcome.FAILED, failed.outcome)
+        assertEquals("HTTP 404", failed.failureDetail)
+        assertEquals(
+            SkillBatchCheckOutcome.FAILED,
+            skillBatchCheckEntry("a", SkillUpdateCheck.NotRemote).outcome,
+        )
+    }
 }

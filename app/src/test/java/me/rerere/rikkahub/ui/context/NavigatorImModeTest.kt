@@ -10,6 +10,8 @@ import org.junit.Test
 class NavigatorImModeTest {
     private val chatA = Screen.Chat("a")
     private val chatB = Screen.Chat("b")
+    private val tempChat = Screen.Chat("t", temporary = true)
+    private val tempChat2 = Screen.Chat("t2", temporary = true)
 
     @Test
     fun classicStackIsNotImMode() {
@@ -77,5 +79,54 @@ class NavigatorImModeTest {
         val stack = mutableListOf<NavKey>(chatA)
         applyImModeToStack(stack, enabled = false, fallbackChat = chatB)
         assertEquals(listOf<NavKey>(chatA), stack)
+    }
+
+    @Test
+    fun temporaryChatStacksOnTopOfOriginChat() {
+        val stack = mutableListOf<NavKey>(chatA)
+        pushTemporaryChatInStack(stack, tempChat)
+        assertEquals(listOf<NavKey>(chatA, tempChat), stack)
+    }
+
+    @Test
+    fun temporaryChatStacksOnTopInImMode() {
+        val stack = mutableListOf<NavKey>(Screen.Home, chatA)
+        pushTemporaryChatInStack(stack, tempChat)
+        assertEquals(listOf<NavKey>(Screen.Home, chatA, tempChat), stack)
+    }
+
+    @Test
+    fun newTemporaryChatReplacesCurrentTemporaryChat() {
+        val stack = mutableListOf<NavKey>(chatA, tempChat)
+        pushTemporaryChatInStack(stack, tempChat2)
+        assertEquals(listOf<NavKey>(chatA, tempChat2), stack)
+    }
+
+    @Test
+    fun closingTemporaryChatReturnsToOriginChat() {
+        val stack = mutableListOf<NavKey>(chatA, tempChat)
+        assertTrue(closeTemporaryChatInStack(stack))
+        assertEquals(listOf<NavKey>(chatA), stack)
+    }
+
+    @Test
+    fun closingTemporaryChatFromHomeReturnsToHome() {
+        val stack = mutableListOf<NavKey>(Screen.Home, tempChat)
+        assertTrue(closeTemporaryChatInStack(stack))
+        assertEquals(listOf<NavKey>(Screen.Home), stack)
+    }
+
+    @Test
+    fun closingSoleTemporaryChatReportsNothingUnderneath() {
+        val stack = mutableListOf<NavKey>(tempChat)
+        assertFalse(closeTemporaryChatInStack(stack))
+        assertEquals(listOf<NavKey>(tempChat), stack)
+    }
+
+    @Test
+    fun closingNonTemporaryTopIsNoOp() {
+        val stack = mutableListOf<NavKey>(chatA, chatB)
+        assertFalse(closeTemporaryChatInStack(stack))
+        assertEquals(listOf<NavKey>(chatA, chatB), stack)
     }
 }

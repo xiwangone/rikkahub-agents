@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * 分享带进来的附件映射回归：复制失败会让成功列表变短，mime/文件名必须按成功顺序
  * 对齐取，不能按原列表下标取——否则后一个附件会被判成前一个的类型；
- * 非媒体附件按文件选择器同口径判定进 Document，不允许的只记名不上报。
+ * 非媒体附件一律进 Document（含压缩包/未知类型，副本在私有目录经工具读取）。
  */
 class IncomingAttachmentsTest {
 
@@ -71,14 +71,22 @@ class IncomingAttachmentsTest {
     }
 
     @Test
-    fun `unknown extension without mime is unsupported, not silently dropped`() {
+    fun `unknown binary becomes a document part kept in the private directory`() {
         val result = buildIncomingParts(
             listOf(attachment("file:///f.bin", "application/octet-stream", "f.bin"))
         )
-        assertTrue(result.parts.isEmpty())
-        assertEquals(listOf("f.bin"), result.unsupportedNames)
-        // 不支持的附件本地副本要交给调用方删除，不能留成孤儿文件
-        assertEquals(listOf("file:///f.bin"), result.unsupportedUrls)
+        assertEquals(
+            listOf(
+                UIMessagePart.Document(
+                    url = "file:///f.bin",
+                    fileName = "f.bin",
+                    mime = "application/octet-stream",
+                )
+            ),
+            result.parts,
+        )
+        assertTrue(result.unsupportedNames.isEmpty())
+        assertTrue(result.unsupportedUrls.isEmpty())
     }
 
     @Test
@@ -99,16 +107,25 @@ class IncomingAttachmentsTest {
     }
 
     @Test
-    fun `null mime with a non-listed extension is unsupported`() {
+    fun `null mime pdf still becomes a document part`() {
         val result = buildIncomingParts(
             listOf(attachment("file:///h.pdf", null, "h.pdf"))
         )
-        assertTrue(result.parts.isEmpty())
-        assertEquals(listOf("h.pdf"), result.unsupportedNames)
+        assertEquals(
+            listOf(
+                UIMessagePart.Document(
+                    url = "file:///h.pdf",
+                    fileName = "h.pdf",
+                    mime = "application/octet-stream",
+                )
+            ),
+            result.parts,
+        )
+        assertTrue(result.unsupportedNames.isEmpty())
     }
 
     @Test
-    fun `mixed types keep order and report only the unsupported ones`() {
+    fun `mixed types keep order including archives as documents`() {
         val result = buildIncomingParts(
             listOf(
                 attachment("file:///a.jpg", "image/jpeg", "a.jpg"),
@@ -120,6 +137,11 @@ class IncomingAttachmentsTest {
             listOf(
                 UIMessagePart.Image(url = "file:///a.jpg"),
                 UIMessagePart.Document(
+                    url = "file:///f.bin",
+                    fileName = "f.bin",
+                    mime = "application/octet-stream",
+                ),
+                UIMessagePart.Document(
                     url = "file:///d.pdf",
                     fileName = "d.pdf",
                     mime = "application/pdf",
@@ -127,13 +149,12 @@ class IncomingAttachmentsTest {
             ),
             result.parts,
         )
-        assertEquals(listOf("f.bin"), result.unsupportedNames)
-        // 只有不支持的那份副本待删，已组装进部件的不能删
-        assertEquals(listOf("file:///f.bin"), result.unsupportedUrls)
+        assertTrue(result.unsupportedNames.isEmpty())
+        assertTrue(result.unsupportedUrls.isEmpty())
     }
 
     @Test
-    fun `unsupported urls align with unsupported names`() {
+    fun `archives and packages become document parts in order`() {
         val result = buildIncomingParts(
             listOf(
                 attachment("file:///x.apk", "application/vnd.android.package-archive", "x.apk"),
@@ -141,9 +162,23 @@ class IncomingAttachmentsTest {
                 attachment("file:///y.zip", "application/zip", "y.zip"),
             )
         )
-        assertEquals(listOf(UIMessagePart.Image(url = "file:///a.jpg")), result.parts)
-        assertEquals(listOf("x.apk", "y.zip"), result.unsupportedNames)
-        assertEquals(listOf("file:///x.apk", "file:///y.zip"), result.unsupportedUrls)
+        assertEquals(
+            listOf(
+                UIMessagePart.Document(
+                    url = "file:///x.apk",
+                    fileName = "x.apk",
+                    mime = "application/vnd.android.package-archive",
+                ),
+                UIMessagePart.Image(url = "file:///a.jpg"),
+                UIMessagePart.Document(
+                    url = "file:///y.zip",
+                    fileName = "y.zip",
+                    mime = "application/zip",
+                ),
+            ),
+            result.parts,
+        )
+        assertTrue(result.unsupportedNames.isEmpty())
     }
 
     @Test

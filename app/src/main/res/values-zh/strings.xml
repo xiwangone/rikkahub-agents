@@ -1127,6 +1127,8 @@
   <string name="setting_files_page_type_other">文件</string>
   <string name="setting_files_page_folder_avatars">头像</string>
   <string name="setting_files_page_no_files">无文件</string>
+  <string name="setting_files_page_total_size">共 %1$d 个文件，占用 %2$s</string>
+  <string name="setting_files_page_size_warning">附件占用较多，建议清理较早的文件。</string>
   <string name="setting_files_page_title">文件管理</string>
   <string name="setting_mcp_page_add_header">添加请求头</string>
   <string name="setting_mcp_page_add_one_to_get_started">添加一个即可开始使用</string>
@@ -5406,4 +5408,14 @@
     <string name="skill_origin_mark_local">标为本地创建</string>
     <string name="skill_update_auto">自动检查更新</string>
     <string name="skill_update_auto_desc">开启后打开此技能时自动检查来源并展示预览，覆盖前仍需确认。</string>
+    <string name="skill_update_badge">有更新</string>
+    <string name="skill_update_check_all">检查全部更新</string>
+    <string name="skill_update_check_all_none">没有带远端来源的技能，无可检查</string>
+    <string name="skill_update_check_all_progress">正在检查第 %1$d/%2$d 个：%3$s</string>
+    <string name="skill_update_check_all_summary">已检查 %1$d 个远端技能：%2$d 个有更新，%3$d 个已最新，%4$d 个失败</string>
+    <string name="skill_update_check_all_failure">%1$s: %2$s</string>
+    <string name="skill_origin_derived_id">源技能 ID：%1$s</string>
+    <string name="skill_origin_derived_fork_note">源技能的更新不会自动同步到这个派生技能，其内容可能已与源技能分叉；如需跟进请手动合并。</string>
+    <string name="skill_origin_derived_source_update">源技能「%1$s」有可用更新，可考虑重新派生或手动合并其改动。</string>
+    <string name="skill_origin_derived_source_missing">源技能「%1$s」已不在已安装列表中，无法在此跟踪其更新。</string>
 </resources>

@@ -973,6 +973,8 @@
   <string name="setting_files_page_type_text">نص</string>
   <string name="setting_files_page_type_other">ملف</string>
   <string name="setting_files_page_no_files">لا توجد ملفات</string>
+  <string name="setting_files_page_total_size">المجموع: %1$d ملف، %2$s</string>
+  <string name="setting_files_page_size_warning">المرفقات تشغل مساحة كبيرة. فكّر في تنظيف الملفات القديمة.</string>
   <string name="setting_files_page_title">إدارة الملفات</string>
   <string name="setting_mcp_page_add_header">إضافة ترويسة</string>
   <string name="setting_mcp_page_add_one_to_get_started">أضف واحدًا للبدء</string>
@@ -5416,4 +5418,14 @@
     <string name="skill_origin_mark_local">وضع علامة كمنشأ محليًا</string>
     <string name="skill_update_auto">فحص التحديثات تلقائيًا</string>
     <string name="skill_update_auto_desc">عند التفعيل، يُفحص المصدر عند فتح المهارة وتظهر معاينة. لا يُستبدل شيء دون تأكيد.</string>
+    <string name="skill_update_badge">يوجد تحديث</string>
+    <string name="skill_update_check_all">التحقق من تحديثات الكل</string>
+    <string name="skill_update_check_all_none">لا توجد مهارات ذات مصدر بعيد، فلا شيء للتحقق منه</string>
+    <string name="skill_update_check_all_progress">جارٍ التحقق من %1$d من %2$d: %3$s</string>
+    <string name="skill_update_check_all_summary">تم التحقق من %1$d مهارة بعيدة: %2$d لديها تحديثات، %3$d محدثة، %4$d فشلت</string>
+    <string name="skill_update_check_all_failure">%1$s: %2$s</string>
+    <string name="skill_origin_derived_id">معرّف المهارة المصدر: %1$s</string>
+    <string name="skill_origin_derived_fork_note">لا تُزامَن تحديثات المهارة المصدر تلقائيًا إلى هذه النسخة المشتقة، وقد يكون محتواها قد تباعد عن المصدر. ادمج التغييرات يدويًا عند الحاجة.</string>
+    <string name="skill_origin_derived_source_update">يتوفر تحديث للمهارة المصدر \"%1$s\". فكّر في إعادة الاشتقاق منها أو دمج تغييراتها يدويًا.</string>
+    <string name="skill_origin_derived_source_missing">المهارة المصدر \"%1$s\" لم تعد مثبّتة، لذا لا يمكن تتبّع تحديثاتها هنا.</string>
 </resources>

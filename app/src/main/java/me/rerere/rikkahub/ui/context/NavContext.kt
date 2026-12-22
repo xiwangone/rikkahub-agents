@@ -59,6 +59,23 @@ class Navigator(
         applyImModeToStack(backStack, enabled, fallbackChat)
     }
 
+    /**
+     * Opens a temporary chat on top of the current stack, keeping the chat
+     * underneath so closing the temporary chat returns to it. Opening a new
+     * temporary chat from a temporary one replaces the top entry instead of
+     * stacking temporary chats.
+     */
+    fun pushTemporaryChat(screen: Screen.Chat) {
+        pushTemporaryChatInStack(backStack, screen)
+    }
+
+    /**
+     * Closes the temporary chat on top of the stack, revealing whatever was
+     * underneath (the origin chat, or Home). Returns false when there is
+     * nothing underneath to return to, so the caller can open a fresh chat.
+     */
+    fun closeTemporaryChat(): Boolean = closeTemporaryChatInStack(backStack)
+
     fun popBackStack() {
         if (backStack.size > 1) backStack.removeLastOrNull()
     }
@@ -140,4 +157,22 @@ internal fun applyImModeToStack(
             backStack.add(0, fallbackChat)
         }
     }
+}
+
+internal fun pushTemporaryChatInStack(backStack: MutableList<NavKey>, screen: Screen.Chat) {
+    val top = backStack.lastOrNull()
+    if (top is Screen.Chat && top.temporary) {
+        backStack[backStack.lastIndex] = screen
+    } else {
+        backStack.add(screen)
+    }
+}
+
+internal fun closeTemporaryChatInStack(backStack: MutableList<NavKey>): Boolean {
+    val top = backStack.lastOrNull()
+    if (backStack.size <= 1 || top !is Screen.Chat || !top.temporary) {
+        return false
+    }
+    backStack.removeLastOrNull()
+    return true
 }

@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.utils.isAllowedFileType
 
 /**
  * 分享/附件入口成功落盘后的一条待组装附件：本地副本地址 + 来源 mime + 显示名。
@@ -34,9 +33,10 @@ data class IncomingFilesNotice(
 /**
  * 把落盘成功的附件映射为消息部件。
  *
- * 图片/视频/音频按 mime 前缀进对应部件；其余走文件选择器同口径
- * [isAllowedFileType] 判定：允许的进 Document，不允许的只记名不组装——
- * 调用方负责向用户提示，不能静默丢掉。
+ * 图片/视频/音频按 mime 前缀进对应部件；其余任意文件（文档/压缩包/未知类型）
+ * 一律进 Document：副本已在 App 私有目录（filesDir/upload），助手经 App 侧
+ * read_file 按 /upload/<名> 读取，不依赖外部 URI 授权，也不必上传远程工作区。
+ * 二进制内容不内联进 prompt，由 DocumentAsPromptTransformer 给引用式提示。
  */
 fun buildIncomingParts(attachments: List<IncomingAttachment>): IncomingPartsResult {
     val parts = mutableListOf<UIMessagePart>()
@@ -54,7 +54,7 @@ fun buildIncomingParts(attachments: List<IncomingAttachment>): IncomingPartsResu
             type?.startsWith("audio/") == true ->
                 parts.add(UIMessagePart.Audio(url = attachment.localUrl))
 
-            isAllowedFileType(attachment.displayName, type ?: "application/octet-stream") ->
+            else ->
                 parts.add(
                     UIMessagePart.Document(
                         url = attachment.localUrl,
@@ -62,11 +62,6 @@ fun buildIncomingParts(attachments: List<IncomingAttachment>): IncomingPartsResu
                         mime = type ?: "application/octet-stream",
                     )
                 )
-
-            else -> {
-                unsupported.add(attachment.displayName)
-                unsupportedUrls.add(attachment.localUrl)
-            }
         }
     }
     return IncomingPartsResult(parts = parts, unsupportedNames = unsupported, unsupportedUrls = unsupportedUrls)

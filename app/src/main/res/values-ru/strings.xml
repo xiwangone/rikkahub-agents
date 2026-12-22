@@ -911,6 +911,8 @@
   <string name="setting_files_page_type_text">Текст</string>
   <string name="setting_files_page_type_other">Файл</string>
   <string name="setting_files_page_no_files">Нет файлов</string>
+  <string name="setting_files_page_total_size">Всего: %1$d файлов, %2$s</string>
+  <string name="setting_files_page_size_warning">Вложения занимают много места. Рассмотрите очистку старых файлов.</string>
   <string name="setting_files_page_title">Управление файлами</string>
   <string name="setting_mcp_page_add_header">Добавить заголовок</string>
   <string name="setting_mcp_page_add_one_to_get_started">Добавьте один, чтобы начать</string>
@@ -5413,4 +5415,14 @@
     <string name="skill_origin_mark_local">Отметить как созданный локально</string>
     <string name="skill_update_auto">Автопроверка обновлений</string>
     <string name="skill_update_auto_desc">Когда включено, при открытии навыка источник проверяется и показывается предпросмотр. Перезапись только после подтверждения.</string>
+    <string name="skill_update_badge">Есть обновление</string>
+    <string name="skill_update_check_all">Проверить обновления для всех</string>
+    <string name="skill_update_check_all_none">Нет навыков с удалённым источником, проверять нечего</string>
+    <string name="skill_update_check_all_progress">Проверка %1$d из %2$d: %3$s</string>
+    <string name="skill_update_check_all_summary">Проверено удалённых навыков: %1$d; с обновлениями: %2$d, актуальных: %3$d, с ошибкой: %4$d</string>
+    <string name="skill_update_check_all_failure">%1$s: %2$s</string>
+    <string name="skill_origin_derived_id">ID исходного навыка: %1$s</string>
+    <string name="skill_origin_derived_fork_note">Обновления исходного навыка не синхронизируются с этой производной копией автоматически, а её содержимое могло разойтись с исходным. При необходимости объедините изменения вручную.</string>
+    <string name="skill_origin_derived_source_update">Для исходного навыка «%1$s» доступно обновление. Рассмотрите повторное создание производной копии или ручное объединение изменений.</string>
+    <string name="skill_origin_derived_source_missing">Исходный навык «%1$s» больше не установлен, поэтому его обновления здесь отследить нельзя.</string>
 </resources>

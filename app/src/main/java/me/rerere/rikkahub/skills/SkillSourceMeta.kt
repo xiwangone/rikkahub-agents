@@ -39,6 +39,12 @@ enum class SkillOriginType {
  * [installedHash] is the content hash at install / last update time; an empty value
  * means the baseline is unknown (legacy skill, or a source bound after the fact), so
  * the local copy must be treated as possibly modified.
+ *
+ * [lastCheckedAtMs] / [updateAvailable] / [remoteHash] persist the outcome of the
+ * most recent read-only update check so list and detail can show an update badge
+ * without re-fetching. A check never overwrites skill files; applying an update,
+ * rolling back, or re-checking as up to date clears [updateAvailable]. Sidecars
+ * written before these fields existed decode with the defaults (never checked).
  */
 data class SkillOriginMeta(
     val type: SkillOriginType = SkillOriginType.UNKNOWN,
@@ -55,8 +61,21 @@ data class SkillOriginMeta(
     val installedHash: String = "",
     val lastEditor: String = "",
     val autoUpdate: Boolean = false,
+    val lastCheckedAtMs: Long = 0L,
+    val updateAvailable: Boolean = false,
+    val remoteHash: String = "",
 ) {
     val isRemote: Boolean get() = type.isRemote
+
+    /**
+     * Whether the update badge shows: a remote origin whose last check found a
+     * remote package different from the recorded baseline. A blank [remoteHash]
+     * (never checked, or cleared by rollback) never badges, and a remote hash
+     * equal to the baseline means the badge is stale and must not show.
+     */
+    val hasUpdateBadge: Boolean
+        get() = isRemote && updateAvailable && remoteHash.isNotBlank() &&
+            remoteHash != installedHash
 
     /** Human-readable origin address for the detail page; null for plain local origins. */
     val displayAddress: String?
@@ -67,7 +86,7 @@ data class SkillOriginMeta(
                     .ifBlank { sourceUrl }
             SkillOriginType.REMOTE_URL -> sourceUrl
             SkillOriginType.LOCAL_FILE, SkillOriginType.WORKSPACE_COPY -> fileName
-            SkillOriginType.DERIVED -> derivedFromName
+            SkillOriginType.DERIVED -> derivedFromName ?: derivedFromId
             else -> null
         }
 
@@ -86,6 +105,9 @@ data class SkillOriginMeta(
         put("installed_hash", installedHash)
         put("last_editor", lastEditor)
         put("auto_update", autoUpdate)
+        put("last_checked_at_ms", lastCheckedAtMs)
+        put("update_available", updateAvailable)
+        put("remote_hash", remoteHash)
     }.toString()
 
     companion object {
@@ -111,6 +133,9 @@ data class SkillOriginMeta(
                 installedHash = str("installed_hash").orEmpty(),
                 lastEditor = str("last_editor").orEmpty(),
                 autoUpdate = (obj["auto_update"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                lastCheckedAtMs = (obj["last_checked_at_ms"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                updateAvailable = (obj["update_available"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                remoteHash = str("remote_hash").orEmpty(),
             )
         }
     }
@@ -262,3 +287,39 @@ fun extractDeclaredTools(content: String, knownTools: Set<String>): List<String>
         .toList()
     return (declared + fromCode).distinct()
 }
+
+/** Per-skill outcome of a batch update check over every remote-origin skill. */
+enum class SkillBatchCheckOutcome {
+    UPDATE_AVAILABLE,
+    UP_TO_DATE,
+    FAILED,
+}
+
+/**
+ * One skill's batch-check result. [failureDetail] carries the failure reason for
+ * [SkillBatchCheckOutcome.FAILED] so the summary can list it instead of silently
+ * dropping the skill; a single failure never stops the rest of the batch.
+ */
+data class SkillBatchCheckEntry(
+    val skillName: String,
+    val outcome: SkillBatchCheckOutcome,
+    val failureDetail: String = "",
+)
+
+/** Aggregated batch-check counts plus the failed entries with their reasons. */
+data class SkillBatchCheckSummary(
+    val total: Int,
+    val updateAvailable: Int,
+    val upToDate: Int,
+    val failed: Int,
+    val failures: List<SkillBatchCheckEntry>,
+)
+
+fun summarizeSkillBatchCheck(entries: List<SkillBatchCheckEntry>): SkillBatchCheckSummary =
+    SkillBatchCheckSummary(
+        total = entries.size,
+        updateAvailable = entries.count { it.outcome == SkillBatchCheckOutcome.UPDATE_AVAILABLE },
+        upToDate = entries.count { it.outcome == SkillBatchCheckOutcome.UP_TO_DATE },
+        failed = entries.count { it.outcome == SkillBatchCheckOutcome.FAILED },
+        failures = entries.filter { it.outcome == SkillBatchCheckOutcome.FAILED },
+    )

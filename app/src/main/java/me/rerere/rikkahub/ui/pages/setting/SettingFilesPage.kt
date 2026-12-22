@@ -415,6 +415,32 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
                 onFolderSelected = { selectedFolder = it },
             )
 
+            if (files.isNotEmpty()) {
+                val totalBytes = files.sumOf { it.sizeBytes }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.setting_files_page_total_size,
+                            files.size,
+                            totalBytes.fileSizeToString(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (totalBytes >= ATTACHMENT_SIZE_WARNING_BYTES) {
+                        Text(
+                            text = stringResource(R.string.setting_files_page_size_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+
             if (files.isEmpty()) {
                 Box(
                     modifier =
@@ -457,6 +483,9 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
         }
     }
 }
+
+/** Private attachment usage above this size shows a cleanup reminder. */
+internal const val ATTACHMENT_SIZE_WARNING_BYTES = 500L * 1024 * 1024
 
 internal enum class CleanRange(val days: Int?) {
     DAYS_7(7),
