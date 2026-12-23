@@ -48,7 +48,7 @@ class BrowserPreferences(private val context: Context) {
      *
      * 此前 6 处 store.data + init 里 3 个 collector 各订阅一次，同一 DataStore 的
      * MutablePreferences 会被多个协程并发读；其内部是普通 HashMap，冷启动期多 collector
-     * 同时启动时会在 MutablePreferences.get 抛 NPE（实测 DefaultDispatcher worker）。
+     * 同时启动时会在 MutablePreferences.get 抛 NPE（DefaultDispatcher worker 线程）。
      * shareIn 收成单上游后，DataStore 只被一个协程消费。
      */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

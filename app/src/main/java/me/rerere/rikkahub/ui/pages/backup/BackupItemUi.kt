@@ -162,7 +162,7 @@ private fun <T> BackupItemsSelectorContent(
         }
         // 勾选项的内容说明：让用户知道“勾了这项到底备了什么”（文案已存在，此处接到 UI）
         SelectedItemDescs(coreItems.filter { it in selectedItems }, desc)
-        // 只勾数据库、没勾任何按域项：换机后包里的 vault/SSH 仍抵旧机 Keystore 密文，需明确提示
+        // 只勾数据库、没勾任何按域项：换机后包里的 vault/SSH 仍抵原设备 Keystore 密文，需明确提示
         if (showDatabaseOnlyWarning) {
             Text(
                 stringResource(R.string.backup_page_database_only_hint),
