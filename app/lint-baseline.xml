@@ -442,36 +442,6 @@
             column="38"/>
     </issue>
     <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="        expandedPath.startsWith(&quot;/sdcard/Documents/RikkaHub Agents/&quot;) ||"
-        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/data/ai/tools/local/WriteFileTool.kt"
-            line="186"
-            column="34"/>
-    </issue>
-    <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="        expandedPath.startsWith(&quot;/sdcard/Download/RikkaHub Agents/&quot;) ||"
-        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/data/ai/tools/local/WriteFileTool.kt"
-            line="187"
-            column="34"/>
-    </issue>
-    <issue
-        id="SdCardPath"
-        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
-        errorLine1="        expandedPath.startsWith(&quot;/sdcard/Pictures/RikkaHub Agents/&quot;) ||"
-        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/data/ai/tools/local/WriteFileTool.kt"
-            line="188"
-            column="34"/>
-    </issue>
-    <issue
         id="UnusedAttribute"
         message="Attribute `canTakeScreenshot` is only used in API level 30 and higher (current min is 26)"
         errorLine1="    android:canTakeScreenshot=&quot;true&quot;"

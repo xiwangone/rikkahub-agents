@@ -301,9 +301,6 @@ private fun atomicWriteText(file: File, bytes: ByteArray): Boolean {
 
 internal fun shouldAutoCreateParent(rawPath: String, expandedPath: String): Boolean =
     rawPath.startsWith("~/") ||
-        expandedPath.startsWith("/sdcard/Documents/RikkaHub Agents/") ||
-        expandedPath.startsWith("/sdcard/Download/RikkaHub Agents/") ||
-        expandedPath.startsWith("/sdcard/Pictures/RikkaHub Agents/") ||
         expandedPath.startsWith("/storage/emulated/0/Documents/Yao/") ||
         expandedPath.startsWith("/storage/emulated/0/Download/Yao/") ||
         expandedPath.startsWith("/storage/emulated/0/Pictures/Yao/")

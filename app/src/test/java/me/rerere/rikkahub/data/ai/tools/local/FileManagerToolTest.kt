@@ -199,12 +199,12 @@ class FileManagerToolTest {
     // ========== write_text_file ==========
 
     @Test fun `write_text_file auto creates Yao shared-storage parents`() {
-        // The managed folder is "Yao" (with the space) — the guard matches that
-        // exact prefix, so the assertions must use it too.
+        // The managed folder is "Yao" — the guard matches that exact prefix,
+        // so the assertions must use it too.
         assertTrue(
             shouldAutoCreateParent(
-                "/sdcard/Documents/RikkaHub Agents/nested/note.txt",
-                "/sdcard/Documents/RikkaHub Agents/nested/note.txt"
+                "/storage/emulated/0/Documents/Yao/nested/note.txt",
+                "/storage/emulated/0/Documents/Yao/nested/note.txt"
             )
         )
         assertTrue(
