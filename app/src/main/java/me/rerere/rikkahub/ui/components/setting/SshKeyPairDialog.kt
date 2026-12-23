@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,6 +68,7 @@ fun SshKeyPairDialog(
     val repository: CredentialVaultRepository = koinInject()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val clipboard = LocalClipboardManager.current
 
     var name by remember { mutableStateOf(CredentialNameNormalizer.foldNameChars(credentialName).ifBlank { "SSH_KEY_${System.currentTimeMillis() % 100000}" }) }
@@ -294,7 +296,7 @@ fun SshKeyPairDialog(
                                         } else {
                                             pair.privateText
                                         },
-                                        description = description.trim().ifBlank { context.getString(R.string.vault_gen_desc_with_type, vaultGenTypeLabel(keyType)) },
+                                        description = description.trim().ifBlank { resources.getString(R.string.vault_gen_desc_with_type, vaultGenTypeLabel(keyType)) },
                                         group = group.trim().ifBlank { "SSH" },
                                         publicKey = if (isX509Certificate) "" else pair.publicText,
                                         type = if (isX509Certificate) CredentialType.MTLS else "",
@@ -307,15 +309,15 @@ fun SshKeyPairDialog(
                                     AppLog.w("SshKeyPairDialog", "key generation refused for existing name", e)
                                     error = String.format(nameTakenTemplate, CredentialVaultRepository.normalizeName(name))
                                 } catch (e: Throwable) {
-                                    error = context.getString(R.string.ssh_key_save_failed, e.message)
+                                    error = resources.getString(R.string.ssh_key_save_failed, e.message)
                                 }
                             }.onFailure { e ->
                                 error = when (e) {
                                     is X509KeyGenerator.InvalidSubjectAlternativeNameException ->
-                                        context.getString(R.string.vault_x509_san_invalid)
+                                        resources.getString(R.string.vault_x509_san_invalid)
                                     is java.security.NoSuchAlgorithmException ->
-                                        context.getString(R.string.ssh_key_unsupported_type, keyType.label)
-                                    else -> context.getString(R.string.ssh_key_generate_failed, e.message)
+                                        resources.getString(R.string.ssh_key_unsupported_type, keyType.label)
+                                    else -> resources.getString(R.string.ssh_key_generate_failed, e.message)
                                 }
                             }
                             generating = false

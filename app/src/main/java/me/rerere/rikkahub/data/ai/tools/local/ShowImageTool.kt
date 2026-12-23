@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.os.Build
 import android.graphics.Rect
 import android.webkit.MimeTypeMap
 import kotlinx.serialization.json.buildJsonObject
@@ -337,7 +338,14 @@ private fun renderCroppedImage(
         // Decode only the requested region at full resolution when possible.
         val region = runCatching {
             file.inputStream().use { input ->
-                BitmapRegionDecoder.newInstance(input)?.decodeRegion(
+                // newInstance(InputStream) 需 API 31；低版本用带 boolean 的重载
+                val decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    BitmapRegionDecoder.newInstance(input)
+                } else {
+                    @Suppress("DEPRECATION")
+                    BitmapRegionDecoder.newInstance(input, false)
+                }
+                decoder?.decodeRegion(
                     Rect(transform.x, transform.y, transform.x + transform.w, transform.y + transform.h),
                     BitmapFactory.Options(),
                 )

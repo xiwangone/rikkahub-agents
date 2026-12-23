@@ -274,6 +274,8 @@ class RiskStatusNotifier(
     }
 
     private fun showOff() {
+        // 同 show()：没有通知权限时提醒无法显示，直接返回（不去 notify）。
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val notification = NotificationCompat.Builder(context, RISK_STATUS_NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(me.rerere.rikkahub.utils.AppIconManager.currentStatIconRes)
             .setContentTitle(context.getString(R.string.risk_status_title))

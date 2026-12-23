@@ -32,6 +32,8 @@ abstract class RikkaHubTileService : TileService() {
         }
     }
 
+    // API 34 以下的回退分支只能用已废弃的 Intent 重载。
+    @Suppress("StartActivityAndCollapseDeprecated")
     private fun launchEntry() {
         val intent = Intent(this, WidgetActionActivity::class.java)
             .putExtra(WidgetActionActivity.EXTRA_OPEN_VOICE, openVoice)
