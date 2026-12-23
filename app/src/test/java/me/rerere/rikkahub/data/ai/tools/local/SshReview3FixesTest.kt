@@ -202,7 +202,7 @@ class SshReview3FixesTest {
                 return -1
             }
         }
-        val timed = TimedProxyInputStream(blocking, 50) { destroyed = true }
+        val timed = TimedProxyInputStream(blocking, 50, onTimeout = { destroyed = true })
         val start = System.currentTimeMillis()
         // The watchdog fires while the read is still blocked; the read itself
         // returns when the producer dies (simulated by the sleep ending is
