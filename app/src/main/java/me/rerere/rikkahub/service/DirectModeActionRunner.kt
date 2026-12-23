@@ -208,7 +208,15 @@ class DirectModeActionRunner(
         }
         return try {
             val out = withTimeoutOrNull(60_000L) { tool.execute(action.args) }
-            if (out == null) StepResult.TimedOut else StepResult.Success(out)
+            when {
+                out == null -> StepResult.TimedOut
+                // An explicit tool error envelope is a failed action, not
+                // a success just because the output is non-empty; keep
+                // the original error code/message in the run record.
+                else -> me.rerere.rikkahub.data.ai.tools.ToolErrors.errorSummaryIn(out)
+                    ?.let { StepResult.Failed(it) }
+                    ?: StepResult.Success(out)
+            }
         } catch (c: CancellationException) {
             // A cancelled tool must unwind the run as a real cancellation, not be reported as
             // a failed step (same contract as WorkflowActionRunner.run).

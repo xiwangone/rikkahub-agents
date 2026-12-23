@@ -385,4 +385,74 @@ class CredentialResolverTest {
             assertEquals("field-secret", (granted as CredentialResolution.Granted).value)
         }
     }
+
+    @Test
+    fun `env injection honors ssh destination binding for main and secret field`() {
+        perform {
+            val stored = VaultMultiValue.encode(
+                "fake-main",
+                listOf(VaultMultiValue.Field(name = "recovery", value = "field-secret")),
+            )
+            val bound = VaultCredentialEntity(
+                name = "BOUND_ENV",
+                type = CredentialType.BASIC_AUTH,
+                metaJson = CredentialMeta.encode(
+                    mapOf("endpoint" to "deploy@host-a", "field_names" to "recovery"),
+                ),
+                valueEncrypted = ProviderCredentialCipher.encrypt(stored),
+            )
+            val unbound = VaultCredentialEntity(
+                name = "UNBOUND_ENV",
+                type = CredentialType.BASIC_AUTH,
+                valueEncrypted = ProviderCredentialCipher.encrypt("fake-unbound"),
+            )
+            val resolver = CredentialResolver(
+                emptyRepository(
+                    entries = mapOf(bound.name to bound, unbound.name to unbound),
+                ),
+                isAuthorized = { true },
+            )
+            val hostB = CredentialDestination.Ssh("host-b", 22, "deploy")
+            val hostA = CredentialDestination.Ssh("host-a", 22, "deploy")
+            // Main value bound to host-a must not resolve for host-b env.
+            assertTrue(
+                resolver.resolveRef(
+                    "BOUND_ENV", CredentialPurpose.ENV_INJECT,
+                    caller = "ssh-env", audit = false, destination = hostB,
+                ) is CredentialResolution.Rejected,
+            )
+            val mainGranted = resolver.resolveRef(
+                "BOUND_ENV", CredentialPurpose.ENV_INJECT,
+                caller = "ssh-env", audit = false, destination = hostA,
+            )
+            assertEquals(
+                "fake-main",
+                (mainGranted as CredentialResolution.Granted).value,
+            )
+            // Named secret field follows the same binding.
+            assertTrue(
+                resolver.resolveRef(
+                    "BOUND_ENV.recovery", CredentialPurpose.ENV_INJECT,
+                    caller = "ssh-env", audit = false, destination = hostB,
+                ) is CredentialResolution.Rejected,
+            )
+            val fieldGranted = resolver.resolveRef(
+                "BOUND_ENV.recovery", CredentialPurpose.ENV_INJECT,
+                caller = "ssh-env", audit = false, destination = hostA,
+            )
+            assertEquals(
+                "field-secret",
+                (fieldGranted as CredentialResolution.Granted).value,
+            )
+            // Unbound credentials keep resolving for any destination.
+            val unboundGranted = resolver.resolveRef(
+                "UNBOUND_ENV", CredentialPurpose.ENV_INJECT,
+                caller = "ssh-env", audit = false, destination = hostB,
+            )
+            assertEquals(
+                "fake-unbound",
+                (unboundGranted as CredentialResolution.Granted).value,
+            )
+        }
+    }
 }

@@ -174,13 +174,36 @@ internal fun checkMediaUrlTarget(url: java.net.URL) {
  * body is capped at [maxBytes]. DNS rebinding between the check and the connect is a
  * known residual; literal and normally-resolving private targets are refused.
  */
+/**
+ * Resolve one media-fetch redirect hop. An https-to-http downgrade is
+ * refused outright instead of relying on the cleartext gate: a host
+ * with a standing plain-http approval would otherwise be fetched in
+ * cleartext after starting on https, with no decision point.
+ */
+internal fun resolveMediaRedirect(current: java.net.URL, location: String): java.net.URL {
+    val next = java.net.URL(current, location)
+    if (current.protocol == "https" && next.protocol == "http" &&
+        !me.rerere.common.http.CleartextGate.allowHttpsDowngrade
+    ) {
+        throw me.rerere.common.http.CleartextDeniedException(
+            next.host,
+            "https to http redirect downgrade is refused",
+        )
+    }
+    return next
+}
+
 internal fun fetchHttpBounded(url: String, maxBytes: Long): ByteArray {
     var current = java.net.URL(url)
     repeat(6) { hop ->
         checkMediaUrlTarget(current)
-        // Every hop, including an https-to-http downgrade redirect, passes
-        // the cleartext gate before dialing.
-        me.rerere.common.http.CleartextGate.requireAllowed(current.protocol, current.host)
+        // Every hop passes the cleartext gate before dialing; an
+        // https-to-http downgrade hop is refused in resolveMediaRedirect.
+        me.rerere.common.http.CleartextGate.requireAllowed(
+            current.protocol,
+            current.host,
+            if (current.port > 0) current.port else current.defaultPort,
+        )
         val conn = current.openConnection() as java.net.HttpURLConnection
         conn.connectTimeout = 8_000
         conn.readTimeout = 15_000
@@ -191,7 +214,7 @@ internal fun fetchHttpBounded(url: String, maxBytes: Long): ByteArray {
                 val location = conn.getHeaderField("Location")
                     ?: throw java.io.IOException("Redirect without Location from $current")
                 check(hop < 5) { "Too many redirects fetching media" }
-                current = java.net.URL(current, location)
+                current = resolveMediaRedirect(current, location)
                 return@repeat
             }
             check(code in 200..299) { "Media download failed with HTTP $code" }

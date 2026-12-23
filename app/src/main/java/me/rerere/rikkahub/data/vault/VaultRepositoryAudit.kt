@@ -101,8 +101,7 @@ suspend fun CredentialVaultRepository.queryAudit(
  * 不与真实凭证混同。
  */
 suspend fun CredentialVaultRepository.clearAudit() {
-    auditDao.clearAll()
-    auditDao.insert(
+    auditDao.clearAllWithReceipt(
         VaultAuditLogEntity(
             credentialName = AUDIT_CLEAR_RECEIPT,
             caller = "manual",

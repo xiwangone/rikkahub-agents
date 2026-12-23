@@ -360,8 +360,11 @@ class BackupVM(
                 settings.value.activeWebDavConfig().copy(items = items),
             )
         val plainFile = prepared.file
-        // 加密失败（缺口令）时明文包不能留在 cacheDir
-        val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
+        // 按打包入口冻结的口令快照加密：打包期间关开关不降级为明文。
+        // 加密失败时明文包不能留在 cacheDir。
+        val file = runCatching {
+            backupEncryptionManager.encryptWithSnapshot(plainFile, prepared.encryptionPassword)
+        }
             .onFailure { if (plainFile.exists()) plainFile.delete() }
             .getOrThrow()
         // 加密时清理明文中间产物（调用方负责删返回的 .enc；明文模式返回原文件由调用方删）

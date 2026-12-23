@@ -17,6 +17,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -359,6 +360,94 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
                                     Text(stringResource(R.string.setting_provider_page_test))
                                 }
                             }
+                        },
+                    )
+                    item(
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_network_allow_proxy_resolved_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_network_allow_proxy_resolved_desc))
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = net.allowProxyResolvedFetchHosts,
+                                onCheckedChange = { value ->
+                                    vm.updateSettings { current ->
+                                        current.copy(
+                                            networkSetting = current.networkSetting.copy(
+                                                allowProxyResolvedFetchHosts = value,
+                                            ),
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    item(
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_network_allow_https_downgrade_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_network_allow_https_downgrade_desc))
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = net.allowHttpsDowngradeRedirects,
+                                onCheckedChange = { value ->
+                                    vm.updateSettings { current ->
+                                        current.copy(
+                                            networkSetting = current.networkSetting.copy(
+                                                allowHttpsDowngradeRedirects = value,
+                                            ),
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    item(
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_network_allow_dedicated_main_value_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_network_allow_dedicated_main_value_desc))
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = net.allowDedicatedMainValueInTemplates,
+                                onCheckedChange = { value ->
+                                    vm.updateSettings { current ->
+                                        current.copy(
+                                            networkSetting = current.networkSetting.copy(
+                                                allowDedicatedMainValueInTemplates = value,
+                                            ),
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    item(
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_network_allow_benchmarking_literal_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_network_allow_benchmarking_literal_desc))
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = net.allowBenchmarkingLiteralTargets,
+                                onCheckedChange = { value ->
+                                    vm.updateSettings { current ->
+                                        current.copy(
+                                            networkSetting = current.networkSetting.copy(
+                                                allowBenchmarkingLiteralTargets = value,
+                                            ),
+                                        )
+                                    }
+                                },
+                            )
                         },
                     )
                 }

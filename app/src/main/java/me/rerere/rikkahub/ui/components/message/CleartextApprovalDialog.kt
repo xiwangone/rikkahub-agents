@@ -11,6 +11,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.network.CleartextApprovalManager
 import me.rerere.rikkahub.data.network.CleartextApprovalScope
+import me.rerere.rikkahub.data.network.cleartextApprovalDisplay
+import me.rerere.rikkahub.data.network.cleartextApprovalKey
 
 /**
  * Root-level cleartext approval card. Rendered once from the activity
@@ -32,7 +34,12 @@ fun CleartextApprovalDialog() {
         },
         text = {
             Text(
-                text = stringResource(R.string.cleartext_approval_body, pending.host),
+                text = stringResource(
+                    R.string.cleartext_approval_body,
+                    cleartextApprovalDisplay(
+                        cleartextApprovalKey(pending.host, pending.port),
+                    ),
+                ),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

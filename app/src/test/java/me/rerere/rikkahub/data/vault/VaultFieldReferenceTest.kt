@@ -200,4 +200,33 @@ class VaultFieldReferenceTest {
         assertNull(cache["EXAMPLE_S3"])
         assertEquals("example-ak-id-0001", cache["EXAMPLE_S3.access_key_id"])
     }
+
+    @Test
+    fun `expiry block field stops resolving in sync cache after expiry`() {
+        val stored = VaultMultiValue.encode(
+            "example-main-0001",
+            listOf(
+                VaultMultiValue.Field("token", "example-field-0001", expiresAtMs = 1_000L),
+                VaultMultiValue.Field("other", "example-field-0002", expiresAtMs = 1_000L),
+            ),
+        )
+        val blocked = entry("EXAMPLE_SVC", mapOf("expiry_block" to "true"))
+        val expiries = VaultProviderKeyRefs.buildCacheExpiries(listOf(blocked)) { stored }
+        assertEquals(1_000L, expiries["EXAMPLE_SVC.token"])
+        // Reminder-only entries do not block.
+        val remindOnly = entry("EXAMPLE_SVC", emptyMap())
+        assertTrue(
+            VaultProviderKeyRefs.buildCacheExpiries(listOf(remindOnly)) { stored }.isEmpty(),
+        )
+        // Lookup enforces the expiry at read time, not only at build time.
+        VaultProviderKeyRefs.replaceCacheForTest(
+            mapOf("EXAMPLE_SVC.token" to "example-field-0001"),
+            mapOf("EXAMPLE_SVC.token" to 1_000L),
+        )
+        try {
+            assertNull(VaultProviderKeyRefs.resolveOrNull("\$\$EXAMPLE_SVC.token"))
+        } finally {
+            VaultProviderKeyRefs.replaceCacheForTest(emptyMap())
+        }
+    }
 }

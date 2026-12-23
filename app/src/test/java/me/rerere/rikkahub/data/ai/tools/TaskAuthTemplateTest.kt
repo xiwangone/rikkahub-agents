@@ -74,6 +74,90 @@ class TaskAuthTemplateTest {
     }
 
     @Test
+    fun `quick_script_run is shell class and capped like ssh`() {
+        assertTrue("quick_script_run" in TaskAuthorization.SHELL_TOOLS)
+        // 240 minutes / no use cap is fine for a plain tool, not for a
+        // wrapper that executes an imported script on a saved host.
+        assertNotNull(
+            TaskAuthTemplates.parse(
+                "cron:x",
+                json("""{"tools":["quick_script_run"],"lifetime_minutes":240}"""),
+            ).second,
+        )
+        assertNotNull(
+            TaskAuthTemplates.parse(
+                "cron:x",
+                json("""{"tools":["quick_script_run"],"lifetime_minutes":30}"""),
+            ).second,
+        )
+        assertNotNull(
+            TaskAuthTemplates.parse(
+                "cron:x",
+                json("""{"tools":["quick_script_run"],"lifetime_minutes":30,"max_uses":21}"""),
+            ).second,
+        )
+        val (template, error) = TaskAuthTemplates.parse(
+            "cron:x",
+            json("""{"tools":["quick_script_run"],"lifetime_minutes":30,"max_uses":20}"""),
+        )
+        assertNull(error)
+        assertTrue(template?.includesShell == true)
+    }
+
+    @Test
+    fun `malformed explicit fields reject instead of widening the grant`() {
+        val malformed = listOf(
+            // max_uses present but not an integer used to become "no cap".
+            """{"tools":["http_request"],"max_uses":"5"}""",
+            """{"tools":["http_request"],"max_uses":1.5}""",
+            """{"tools":["http_request"],"max_uses":true}""",
+            """{"tools":["http_request"],"max_uses":null}""",
+            // destinations present but not an object used to become "no rules".
+            """{"tools":["http_request"],"destinations":"example.com"}""",
+            """{"tools":["http_request"],"destinations":[]}""",
+            """{"tools":["http_request"],"destinations":{"http_request":[]}}""",
+            // lifetime present but malformed used to fall back to the default.
+            """{"tools":["http_request"],"lifetime_minutes":"90"}""",
+            // A typo'd field name must not silently drop the intended cap.
+            """{"tools":["http_request"],"max_use":5}""",
+            // Non-string tool entries used to be dropped silently.
+            """{"tools":["http_request",42]}""",
+            """{"tools":"http_request"}""",
+            // Rule fields: malformed port/path used to widen the rule.
+            """{"tools":["http_request"],"destinations":{"http_request":[
+                {"kind":"http","scheme":"https","host":"example.com","port":"8443"}]}}""",
+            """{"tools":["http_request"],"destinations":{"http_request":[
+                {"kind":"http","scheme":"https","host":"example.com","port":70000}]}}""",
+            """{"tools":["http_request"],"destinations":{"http_request":[
+                {"kind":"http","scheme":"https","host":"example.com","path_prefix":42}]}}""",
+            """{"tools":["http_request"],"destinations":{"http_request":[
+                {"kind":"http","scheme":"https","host":"example.com","path_prefix":"api"}]}}""",
+            """{"tools":["write_text_file"],"destinations":{"write_text_file":[
+                {"kind":"file","path_prefix":""}]}}""",
+            """{"tools":["ssh_exec_saved"],"lifetime_minutes":10,"max_uses":5,
+                "destinations":{"ssh_exec_saved":[{"kind":"ssh_host","host_id":7}]}}""",
+        )
+        malformed.forEach { raw ->
+            val (template, error) = TaskAuthTemplates.parse("cron:x", json(raw))
+            assertNull("template must be rejected: $raw", template)
+            assertNotNull("error expected: $raw", error)
+        }
+        // A present non-object task_auth value rejects; absent means none.
+        val (badTemplate, badError) = TaskAuthTemplates.parse(
+            "cron:x",
+            Json.parseToJsonElement("\"http_request\""),
+        )
+        assertNull(badTemplate)
+        assertNotNull(badError)
+        val (noTemplate, noError) = TaskAuthTemplates.parse(
+            "cron:x",
+            null as kotlinx.serialization.json.JsonElement?,
+        )
+        assertNull(noTemplate)
+        assertNull(noError)
+    }
+
+    @Test
     fun `unconfirmed template materialises pending scope confirmed active`() {
         val (template, _) = TaskAuthTemplates.parse(
             "cron:job-1",

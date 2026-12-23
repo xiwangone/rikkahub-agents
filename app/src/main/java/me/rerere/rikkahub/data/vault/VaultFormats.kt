@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
+import java.io.IOException
+import java.io.OutputStream
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -11,8 +13,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * - CSV：最通用明文格式，迁移到任何管理器
  * - Bitwarden JSON：主流管理器兼容格式
  *
- * 明文格式的值支持环境变量插值：`${VAR}` 或 `$VAR` 形式，
- * 导出时用 [interpolateEnv] 把 ${VAR} 替换为实际环境变量值。
+ * 导出按字面值写出：秘密中形如 `$VAR` 的文本是值本身，不得在导出时
+ * 展开为环境变量，否则往返导入会改写秘密。
  */
 object VaultFormats {
 
@@ -21,11 +23,20 @@ object VaultFormats {
     const val FORMAT_BITWARDEN = "bitwarden" // 明文 Bitwarden JSON
     const val FORMAT_LOADCREDS = "loadcreds" // load-creds.sh（可与凭证库往返导入）
 
+    /**
+     * Write export bytes to a document-provider stream. A null stream means
+     * nothing was written and must surface as a failure, never as success.
+     */
+    fun writeExportBytes(out: OutputStream?, bytes: ByteArray) {
+        val stream = out ?: throw IOException("Document provider returned no output stream")
+        stream.use { it.write(bytes) }
+    }
+
     // ================= 环境变量插值 =================
 
     /**
-     * 将值中的 ${VAR} / $VAR 替换为环境变量值。
-     * 未定义的环境变量保留原样（不报错），以便导入后手动补。
+     * 将值中的 ${VAR} / $VAR 替换为环境变量值，未定义的保留原样。
+     * 仅供显式选择展开的调用方使用；导出路径不调用（字面值写出）。
      */
     fun interpolateEnv(value: String): String {
         // ${VAR} 形式（raw string，避免 Kotlin 模板/转义问题）
@@ -43,16 +54,22 @@ object VaultFormats {
 
     // ================= CSV =================
 
-    /** 导出 CSV：name,value,description,group（值做 CSV 转义）——与 [fromCsv] 对称（导入识别见 [CredentialImporter.detectFormat]）。 */
+    /**
+     * 导出 CSV：name,value,description,group,meta,type,publicKey（值做 CSV 转义，
+     * 按字面值写出）——与 [fromCsv] 对称（导入识别见 [CredentialImporter.detectFormat]）。
+     * type/publicKey 为兼容可选列：旧 CSV 无此二列时导入为空。
+     */
     fun toCsv(entries: List<VaultExporter.Quad>): String {
         val sb = StringBuilder()
-        sb.append("name,value,description,group,meta\n")
+        sb.append("name,value,description,group,meta,type,publicKey\n")
         entries.forEach { e ->
             sb.append(csvEscape(e.name)).append(',')
-                .append(csvEscape(interpolateEnv(e.plaintext))).append(',')
+                .append(csvEscape(e.plaintext)).append(',')
                 .append(csvEscape(e.description)).append(',')
                 .append(csvEscape(e.group)).append(',')
-                .append(csvEscape(e.metaJson)).append('\n')
+                .append(csvEscape(e.metaJson)).append(',')
+                .append(csvEscape(e.type)).append(',')
+                .append(csvEscape(e.publicKey)).append('\n')
         }
         return sb.toString()
     }
@@ -69,11 +86,14 @@ object VaultFormats {
             if (cols.size >= 2) {
                 VaultExporter.Quad(
                     name = cols[0].trim(),
-                    plaintext = cols.getOrElse(1) { "" }.trim(),
+                    // Value is literal: surrounding spaces can be part of it.
+                    plaintext = cols.getOrElse(1) { "" },
                     description = cols.getOrElse(2) { "" }.trim(),
                     group = cols.getOrElse(3) { "" }.trim(),
-                    // 第 5 列（旧 CSV 无此列 → 空，容错）
+                    // 第 5 列起为兼容可选列（旧 CSV 无此列 → 空，容错）
                     metaJson = cols.getOrElse(4) { "" }.trim(),
+                    type = cols.getOrElse(5) { "" }.trim(),
+                    publicKey = cols.getOrElse(6) { "" }.trim(),
                 )
             } else null
         }
@@ -102,7 +122,10 @@ object VaultFormats {
     }
 
     private fun csvEscape(s: String): String {
-        if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+        val hasSpecial = s.contains(',') || s.contains('"') || s.contains('\n')
+        val hasEdgeSpace = s.firstOrNull()?.isWhitespace() == true ||
+            s.lastOrNull()?.isWhitespace() == true
+        if (hasSpecial || hasEdgeSpace) {
             return "\"" + s.replace("\"", "\"\"") + "\""
         }
         return s
@@ -182,11 +205,19 @@ object VaultFormats {
             BitwardenItem(
                 name = e.name,
                 notes = e.description.ifBlank { null },
-                fields = e.metaJson.takeIf { it.isNotBlank() }
-                    ?.let { listOf(BitwardenField(name = "meta", value = it)) },
+                // Named custom fields carry meta/type/publicKey so a round
+                // trip through this format loses none of them.
+                fields = listOfNotNull(
+                    e.metaJson.takeIf { it.isNotBlank() }
+                        ?.let { BitwardenField(name = "meta", value = it) },
+                    e.type.takeIf { it.isNotBlank() }
+                        ?.let { BitwardenField(name = "type", value = it) },
+                    e.publicKey.takeIf { it.isNotBlank() }
+                        ?.let { BitwardenField(name = "publicKey", value = it) },
+                ).takeIf { it.isNotEmpty() },
                 login = BitwardenLogin(
                     username = e.name,
-                    password = interpolateEnv(e.plaintext),
+                    password = e.plaintext,
                 ),
                 folderId = folderIdByName[e.group],
             )
@@ -210,11 +241,21 @@ object VaultFormats {
             val notes = obj["notes"]?.jsonPrimitive?.content ?: ""
             val folderId = obj["folderId"]?.jsonPrimitive?.content
             val group = folderId?.let { folderIdToName[it] } ?: ""
-            val meta = (obj["fields"] as? kotlinx.serialization.json.JsonArray)
-                ?.firstOrNull { it.jsonObject["name"]?.jsonPrimitive?.content == "meta" }
-                ?.jsonObject?.get("value")?.jsonPrimitive?.content
-                ?: ""
-            VaultExporter.Quad(name, password, notes, group, metaJson = meta)
+            val customFields = (obj["fields"] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { field ->
+                    val fieldName = field.jsonObject["name"]?.jsonPrimitive?.content
+                    val fieldValue = field.jsonObject["value"]?.jsonPrimitive?.content
+                    if (fieldName != null && fieldValue != null) fieldName to fieldValue else null
+                }?.toMap() ?: emptyMap()
+            VaultExporter.Quad(
+                name = name,
+                plaintext = password,
+                description = notes,
+                group = group,
+                publicKey = customFields["publicKey"] ?: "",
+                type = customFields["type"] ?: "",
+                metaJson = customFields["meta"] ?: "",
+            )
         }
     }
 }

@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.sync.replaceFilePreservingTarget
 
+import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.rikkahub.data.vault.message
 import android.content.Context
 import com.jcraft.jsch.ChannelExec
@@ -254,8 +255,9 @@ fun sshExecTool(context: Context, settingsStore: SettingsStore? = null): Tool = 
         envParamRejection(background, envParam)?.let { msg ->
             return@Tool listOf(UIMessagePart.Text(msg))
         }
-        // 统一注入服务：解析 + 旧写法护栏 + 凭证解析；injected 同时用于下方输出脱敏（方案 C）
-        val injected = readInjectedEnv(p)
+        // 统一注入服务：解析 + 旧写法护栏 + 凭证解析；injected 同时用于下方输出脱敏（方案 C）。
+        // env 引用按本次实际目标校验 endpoint 绑定（主值与具名秘密字段同口径）。
+        val injected = readInjectedEnv(p, CredentialDestination.Ssh(host, port, user))
         val env = injected.env
         // 按 host 登记注入值：ssh_job_poll 是独立调用拿不到本次记录，靠这份登记脱敏
         if (injected.secrets.isNotEmpty()) {

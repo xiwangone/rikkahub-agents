@@ -1,21 +1,14 @@
 package me.rerere.rikkahub.service
 
-import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.MessageRole
-import me.rerere.ai.core.ReasoningLevel
-import me.rerere.ai.provider.BuiltInTools
-import me.rerere.ai.provider.CustomBody
-import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.AutoCompactionThresholdMode
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -23,24 +16,6 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ChatServiceTest {
-    @Test
-    fun `background generation params include model custom request configuration`() {
-        val headers = listOf(CustomHeader(name = "X-Gateway-Token", value = "test-token"))
-        val bodies = listOf(CustomBody(key = "gateway_mode", value = JsonPrimitive("strict")))
-        val model = Model(
-            modelId = "custom-chat-model",
-            customHeaders = headers,
-            customBodies = bodies,
-        )
-
-        val params = backgroundTextGenerationParams(model)
-
-        assertEquals(model, params.model)
-        assertEquals(ReasoningLevel.OFF, params.reasoningLevel)
-        assertEquals(headers, params.customHeaders)
-        assertEquals(bodies, params.customBody)
-    }
-
     @Test
     fun `token threshold is used as explicit compression context ceiling`() {
         val model = Model(modelId = "codex-model", contextLength = null)
@@ -196,45 +171,5 @@ class ChatServiceTest {
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("   ")))
 
         assertTrue(isStalledTurn(succeeded = true, lastMessage = message))
-    }
-
-    @Test
-    fun `external web search is disabled when assistant preference is disabled`() {
-        val assistant = Assistant(enableWebSearch = false)
-        val model = Model()
-
-        assertFalse(shouldUseExternalWebSearch(assistant, model))
-    }
-
-    @Test
-    fun `external web search is enabled when assistant preference is enabled`() {
-        val assistant = Assistant(enableWebSearch = true)
-        val model = Model()
-
-        assertTrue(shouldUseExternalWebSearch(assistant, model))
-    }
-
-    @Test
-    fun `built-in search suppresses enabled external web search`() {
-        val assistant = Assistant(enableWebSearch = true)
-        val model = Model(tools = setOf(BuiltInTools.Search))
-
-        assertFalse(shouldUseExternalWebSearch(assistant, model))
-    }
-
-    @Test
-    fun `built-in search remains exclusive when external web search is disabled`() {
-        val assistant = Assistant(enableWebSearch = false)
-        val model = Model(tools = setOf(BuiltInTools.Search))
-
-        assertFalse(shouldUseExternalWebSearch(assistant, model))
-    }
-
-    @Test
-    fun `unrelated built-in tools do not suppress external web search`() {
-        val assistant = Assistant(enableWebSearch = true)
-        val model = Model(tools = setOf(BuiltInTools.UrlContext))
-
-        assertTrue(shouldUseExternalWebSearch(assistant, model))
     }
 }

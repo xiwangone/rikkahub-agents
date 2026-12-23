@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import android.widget.Toast
 import android.content.Context
 import android.graphics.Typeface
 import androidx.compose.foundation.horizontalScroll
@@ -113,7 +114,16 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.ShellTerminalTransport
 import me.rerere.rikkahub.ui.pages.extensions.workspace.SshTerminalExitRow
 import me.rerere.rikkahub.ui.pages.extensions.workspace.TerminalExtraKeysBar
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalViewClient
+import me.rerere.rikkahub.data.ai.tools.local.RemotePlatformStore
+import me.rerere.rikkahub.data.ai.tools.local.SshHostProbeStore
+import me.rerere.rikkahub.data.datastore.SshHostProbeMode
 import me.rerere.rikkahub.ui.pages.extensions.workspace.defaultTerminalQuickCommands
+import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckAssetForPlatform
+import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckCommandForPlatform
+import me.rerere.workspace.WorkspaceCommandResult
+import me.rerere.workspace.ssh.SshHostProbe
+import me.rerere.rikkahub.ui.pages.extensions.workspace.quickScriptId
+import me.rerere.rikkahub.ui.pages.extensions.workspace.resolveQuickCommandText
 import me.rerere.rikkahub.ui.pages.extensions.workspace.findTerminalMatches
 import me.rerere.rikkahub.ui.pages.extensions.workspace.jumpToTerminalMatch
 import me.rerere.rikkahub.ui.pages.extensions.workspace.stepSearchIndex
@@ -524,6 +534,25 @@ fun SshTerminalPage(hostName: String) {
                         lastError = null
                         // 成功即代表该地址连通，记绿（列表状态点用）。
                         runCatching { hostRepo.recordConnectionResult(hostName, ok = true, address = dialAddress) }
+                        // 平台自动探测：主机平台为 AUTO 时连接后跑一次只读探针
+                        // （uname / 系统标识，缓存优先），结论回写主机平台字段，
+                        // 之后快捷命令与 NodeCheck 按平台选套；手动选过的平台不探、
+                        // 不覆盖。探针模式 OFF 时跳过，只用 banner 判定。
+                        if (SshPlatform.fromPreference(host.platform) == SshPlatform.AUTO &&
+                            settingsStore.settingsFlow.value.sshHostProbe != SshHostProbeMode.OFF
+                        ) {
+                            val probeSession = session
+                            val probeHost = host
+                            scope.launch(Dispatchers.IO) {
+                                val probe = probeHostPlatform(appContext, probeSession, probeHost)
+                                if (probe != null) {
+                                    hostRepo.recordDetectedPlatform(hostName, probe)
+                                    withContext(Dispatchers.Main) {
+                                        if (platformOverride == null) isWindowsRemote = probe
+                                    }
+                                }
+                            }
+                        }
                         break@dialLoop
                     } catch (e: JSchException) {
                         lastError = e
@@ -989,31 +1018,35 @@ fun SshTerminalPage(hostName: String) {
 
             val terminalLive = terminalSession != null && !terminalFinished
             if (terminalLive) {
-                // 平台未判定时默认给 Linux 命令，连 Windows 主机点了也没用，
-                // 页内又没地方改：给一个小的 Linux/Windows 切换。
-                if (isWindowsRemote == null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.ssh_terminal_platform_unknown),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        FilterChip(
-                            selected = platformOverride == false,
-                            onClick = { platformOverride = false },
-                            label = { Text(stringResource(R.string.setting_ssh_platform_linux)) },
-                        )
-                        FilterChip(
-                            selected = platformOverride == true,
-                            onClick = { platformOverride = true },
-                            label = { Text(stringResource(R.string.setting_ssh_platform_windows)) },
-                        )
-                    }
+                // 平台行常驻：自动探测/banner 判定后仍可手动覆盖（覆盖只影响本页
+                // 快捷命令与 NodeCheck 选套，不改主机设置）；未判定时文案明说。
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(UiSpacing.tight),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isWindowsEffective == null) {
+                                R.string.ssh_terminal_platform_unknown
+                            } else {
+                                R.string.ssh_terminal_platform_label
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = isWindowsEffective == false,
+                        onClick = { platformOverride = false },
+                        label = { Text(stringResource(R.string.setting_ssh_platform_linux)) },
+                    )
+                    FilterChip(
+                        selected = isWindowsEffective == true,
+                        onClick = { platformOverride = true },
+                        label = { Text(stringResource(R.string.setting_ssh_platform_windows)) },
+                    )
                 }
                 // 快捷命令现在是往终端里发文本（带回车），不再按条执行：交互问答
                 // 与全屏程序都能继续用。预设与工作区终端共用同一份。
@@ -1025,9 +1058,71 @@ fun SshTerminalPage(hostName: String) {
                             .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                 ) {
+                    // NodeCheck 按平台选内嵌脚本：Windows 跑 ps1，Linux/未判定跑 sh，
+                    // 两边都显示 chip，不再对 Windows 主机隐藏。
+                    AssistChip(
+                        onClick = {
+                            val command = runCatching {
+                                appContext.assets.open(nodeCheckAssetForPlatform(isWindowsEffective))
+                                    .use { nodeCheckCommandForPlatform(it.readBytes(), isWindowsEffective) }
+                            }.getOrNull()
+                            me.rerere.rikkahub.data.files.QuickCommandHistoryStore(
+                                java.io.File(appContext.filesDir, "quick-scripts"),
+                            ).append(
+                                me.rerere.rikkahub.data.files.QuickCommandHistoryEntry(
+                                    host = hostName,
+                                    label = me.rerere.rikkahub.ui.pages.extensions.workspace.NODECHECK_LABEL,
+                                    scriptId = "builtin-nodecheck",
+                                    time = System.currentTimeMillis(),
+                                    result = if (command != null) "sent" else "load_failed",
+                                ),
+                            )
+                            if (command != null) {
+                                terminalSession?.writeText(command + "\n")
+                            } else {
+                                Toast.makeText(
+                                    appContext,
+                                    R.string.terminal_quick_command_nodecheck_failed,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.terminal_quick_command_nodecheck),
+                                fontFamily = JetbrainsMono,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                    )
                     quickCommands.forEach { preset ->
                         AssistChip(
-                            onClick = { terminalSession?.writeText(preset.command + "\n") },
+                            onClick = {
+                                val resolved = resolveQuickCommandText(
+                                    preset.command,
+                                    java.io.File(appContext.filesDir, "quick-scripts"),
+                                )
+                                me.rerere.rikkahub.data.files.QuickCommandHistoryStore(
+                                    java.io.File(appContext.filesDir, "quick-scripts"),
+                                ).append(
+                                    me.rerere.rikkahub.data.files.QuickCommandHistoryEntry(
+                                        host = hostName,
+                                        label = preset.label,
+                                        scriptId = quickScriptId(preset.command),
+                                        time = System.currentTimeMillis(),
+                                        result = if (resolved != null) "sent" else "load_failed",
+                                    ),
+                                )
+                                if (resolved != null) {
+                                    terminalSession?.writeText(resolved + "\n")
+                                } else {
+                                    Toast.makeText(
+                                        appContext,
+                                        R.string.terminal_quick_command_nodecheck_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
                             label = {
                                 Text(
                                     text = preset.label,
@@ -1137,6 +1232,68 @@ private fun trustHostKey(context: Context, host: String, key: SshHostKey) {
         replaceFilePreservingTarget(temp, knownHosts)
     } finally {
         if (temp.exists()) runCatching { temp.delete() }
+    }
+}
+
+/**
+ * 连接后平台探针：先读探针缓存，未命中再在已连接会话上跑只读探针脚本
+ * （POSIX 先 uname，拿不到信号再试 Windows 系统标识），结论写回探针缓存与
+ * 平台缓存。失败写否定缓存（24h 内不再自动重探）并返回 null，调用方保留
+ * banner 判定，不静默改平台。
+ */
+private suspend fun probeHostPlatform(
+    context: Context,
+    session: Session,
+    host: SshHostEntity,
+): Boolean? {
+    val store = SshHostProbeStore(context)
+    runCatching { store.get(host.host, host.port, host.user) }.getOrNull()?.let {
+        return it.isWindows
+    }
+    if (runCatching { store.isNegativeCached(host.host, host.port, host.user) }.getOrDefault(false)) {
+        return null
+    }
+    val probe = SshHostProbe.runProbe(
+        exec = { command, timeoutMs -> runSshProbeExec(session, command, timeoutMs) },
+        platform = "AUTO",
+        execWrapsWindows = false,
+    )
+    if (probe == null) {
+        runCatching { store.putFailure(host.host, host.port, host.user) }
+        AppLog.w("SshTerm", "platform probe failed for ${host.host}, keeping banner result")
+        return null
+    }
+    runCatching {
+        store.put(host.host, host.port, probe, host.user)
+        RemotePlatformStore(context).put(host.host, host.port, probe.isWindows)
+    }
+    AppLog.i("SshTerm", "platform probe ${host.host}: ${probe.platform}")
+    return probe.isWindows
+}
+
+/** 探针专用 exec：有界输出 + 超时断通道，退出码原样返回供探针解析判定。 */
+private fun runSshProbeExec(session: Session, command: String, timeoutMs: Long): WorkspaceCommandResult {
+    val channel = session.openChannel("exec") as ChannelExec
+    channel.setCommand(command)
+    val stdout = BoundedOutputStream(32 * 1024)
+    val stderr = BoundedOutputStream(16 * 1024)
+    channel.outputStream = stdout
+    channel.setErrStream(stderr)
+    channel.connect(10_000)
+    try {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!channel.isClosed && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50L)
+        }
+        val timedOut = !channel.isClosed
+        return WorkspaceCommandResult(
+            exitCode = if (timedOut) -1 else channel.exitStatus,
+            stdout = stdout.snapshot(),
+            stderr = stderr.snapshot(),
+            timedOut = timedOut,
+        )
+    } finally {
+        runCatching { channel.disconnect() }
     }
 }
 

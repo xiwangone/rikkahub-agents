@@ -135,7 +135,8 @@ object PendingLogicalApply {
         // re-applied the successful sections too: providers were reset to the
         // backup snapshot and deleted SSH hosts / scheduled jobs came back.
         // Only the failed sections are kept now; the applied ones stay applied.
-        val failedKeys = result.getOrNull()
+        val failedKeys = result.getOrNull()?.first
+        val replacements = result.getOrNull()?.second ?: emptyMap()
         return if (result.isSuccess && failedKeys != null) {
             if (failedKeys.isEmpty()) {
                 // 只有全部写回成功才删暂存；失败时保留，下次启动再试（各段都是幂等 upsert）
@@ -143,7 +144,7 @@ object PendingLogicalApply {
                 AppLog.i(TAG, "applyPending: applied ${payload.entries.size} section(s)")
                 Outcome.APPLIED
             } else {
-                val narrowed = rewriteFailedOnly(dir, file, payload, failedKeys)
+                val narrowed = rewriteFailedOnly(dir, file, payload, failedKeys, replacements)
                 // Partial failure is a normal path (sections report failure by
                 // returning their keys, not by throwing), so no throwable is logged.
                 AppLog.w(
@@ -194,8 +195,12 @@ object PendingLogicalApply {
         file: File,
         payload: PendingLogicalPayload,
         failedKeys: Set<String>,
+        replacements: Map<String, String> = emptyMap(),
     ): Boolean {
+        // A partially applied section keeps only its unapplied remainder
+        // (replacement body), not the whole original section.
         val remaining = payload.entries.filterKeys { it in failedKeys }
+            .mapValues { (key, raw) -> replacements[key] ?: raw }
         if (remaining.isEmpty()) return false
         return runCatching {
             val encrypted =
@@ -212,8 +217,10 @@ object PendingLogicalApply {
     }
 
     /**
-     * 逐段写回；返回写回失败的段 key（空集 = 全部成功）。单段失败只记日志，
-     * 不让一条坏数据把其余三段的有效数据一起丢掉。
+     * 逐段写回；返回（写回失败的段 key, 段的剩余内容）。空失败集 = 全部成功。
+     * 单段失败只记日志，不让一条坏数据把其余段的有效数据一起丢掉；段内部分
+     * 跳过（如不合规的凭证名）同样算未完成，剩余内容只含跳过条目，暂存保留
+     * 供改名/重试，已成功条目不重放。
      */
     private suspend fun apply(
         payload: PendingLogicalPayload,
@@ -223,8 +230,9 @@ object PendingLogicalApply {
         scheduledJobRepository: ScheduledJobRepository,
         approvalBackupStores: ApprovalBackupStores,
         appConfigBackupStores: AppConfigBackupStores,
-    ): Set<String> {
+    ): Pair<Set<String>, Map<String, String>> {
         val failedKeys = mutableSetOf<String>()
+        val replacements = mutableMapOf<String, String>()
 
         // best-effort：单段失败不应中断整包恢复（其余段照常应用），所以这里**有意**宽 catch。
         // CancellationException 已由上一个 catch 重抛，不会把取消吞掉。
@@ -251,6 +259,17 @@ object PendingLogicalApply {
                 preserveTrashState = true,
             )
             AppLog.i(TAG, "credentials: imported=${outcome.imported} skipped=${outcome.skipped}")
+            if (outcome.skippedNames.isNotEmpty()) {
+                val key = "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}"
+                failedKeys += key
+                replacements[key] = MigrationPackage.encodeCredentials(
+                    credentials.filter { it.name in outcome.skippedNames.toSet() },
+                )
+                AppLog.w(
+                    TAG,
+                    "credentials: skipped ${outcome.skippedNames} kept staged for rename/retry",
+                )
+            }
         }
 
         section(MigrationPackage.PROVIDERS_NAME) { raw ->
@@ -286,6 +305,6 @@ object PendingLogicalApply {
             AppLog.i(TAG, "scheduled jobs: restored ${jobs.size}")
         }
 
-        return failedKeys
+        return failedKeys to replacements
     }
 }

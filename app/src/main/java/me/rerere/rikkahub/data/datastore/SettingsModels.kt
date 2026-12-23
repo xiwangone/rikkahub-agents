@@ -480,6 +480,28 @@ data class NetworkSetting(
     // ── 网络路由（默认路由 + 按范围/按提供商 + 一键恢复直连；见 NetworkRouting.kt）──
     /** 路由设置；默认 defaultRoute=PROXY 以保留旧版全局代理行为（见 NetworkRoutingSettings）。 */
     val routing: NetworkRoutingSettings = NetworkRoutingSettings(),
+    /**
+     * 允许 web_fetch 经代理代解析主机名。默认关：代理侧解析结果无法做
+     * 私网地址校验，开启后主机名可能被代理解析到内网地址。
+     */
+    val allowProxyResolvedFetchHosts: Boolean = false,
+    /**
+     * 允许 https 重定向降级到 http。默认关：开启后降级跳按明文审批
+     * 策略处理，请求内容可能以明文发送。
+     */
+    val allowHttpsDowngradeRedirects: Boolean = false,
+    /**
+     * 允许把 198.18.0.0/15 字面量作为抓取目标。默认关：该网段通常是
+     * TUN fake-ip 映射，字面量目标可能指向代理映射的内网服务。
+     */
+    val allowBenchmarkingLiteralTargets: Boolean = false,
+    /**
+     * 允许 mTLS / OAuth2 / 签名 cloud-ak / 多值凭证把主值以 {{value}} 写进 HTTP 请求正文或
+     * extra_headers 模板。默认关：这些凭证的主值只按其专用注入姿势使用（客户端证书、令牌、
+     * 签名、字段包），不进通用模板渲染；开启后仍需调用方显式写 {{value}} 才生效，
+     * 命名字段（{{access_key_id}} 等）不受影响。
+     */
+    val allowDedicatedMainValueInTemplates: Boolean = false,
 ) {
     companion object {
         const val DNS_MODE_SYSTEM = "system"

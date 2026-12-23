@@ -120,6 +120,7 @@ class VaultDataPreservationTest {
 
     private class FakeAuditDao : VaultAuditLogDao {
         val rows = mutableListOf<VaultAuditLogEntity>()
+        var failInsert = false
 
         override suspend fun getRecent(limit: Int): List<VaultAuditLogEntity> = rows.take(limit)
         override suspend fun queryAudit(
@@ -130,6 +131,7 @@ class VaultDataPreservationTest {
         ): List<VaultAuditLogEntity> = rows
 
         override suspend fun insert(entry: VaultAuditLogEntity) {
+            check(!failInsert) { "audit insert failed" }
             rows += entry
         }
 
@@ -460,11 +462,96 @@ class VaultDataPreservationTest {
     }
 
     @Test
+    fun `clearAll keeps vault intact when receipt cannot be written`() {
+        val dao = FakeVaultDao()
+        val audit = FakeAuditDao()
+        val repo = repository(dao, audit)
+        seedEntry(dao, repo)
+        audit.failInsert = true
+        try {
+            perform { repo.clearAll() }
+            fail("clearAll must fail when the audit receipt cannot be written")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message!!.contains("audit insert failed"))
+        }
+        assertTrue(dao.store.isNotEmpty())
+    }
+
+    @Test
+    fun `clearAudit leaves exactly the receipt`() {
+        val dao = FakeVaultDao()
+        val audit = FakeAuditDao()
+        val repo = repository(dao, audit)
+        audit.rows += VaultAuditLogEntity(
+            credentialName = "EXAMPLE_KEY",
+            caller = "manual",
+            action = "view",
+        )
+        perform { repo.clearAudit() }
+        assertEquals(1, audit.rows.size)
+        assertEquals("audit_cleared", audit.rows.single().action)
+    }
+
+    @Test
     fun `normalizePublicKey keeps blank and unparsable values unchanged`() {
         assertEquals("", normalizePublicKey(""))
         assertEquals("   ", normalizePublicKey("   "))
         // 解析不了的原样保留（不静默丢用户数据，由使用侧报具体原因）
         assertEquals("example-not-a-key", normalizePublicKey("example-not-a-key"))
+    }
+
+    // ── .vault 恢复 ───────────────────────────────────────────
+
+    @Test
+    fun `vault restore keeps names that differ only by a trailing underscore`() {
+        val dao = FakeVaultDao()
+        val repo = repository(dao)
+        val result = perform {
+            repo.restoreVaultBackup(
+                listOf(
+                    VaultExporter.Quad("TOKEN", "example-value-a", "", "Other"),
+                    VaultExporter.Quad("TOKEN_", "example-value-b", "", "Other"),
+                ),
+            )
+        }
+        assertEquals(2, result.succeeded)
+        assertTrue(result.failedNames.isEmpty())
+        assertEquals("example-value-a", repo.decryptValue(dao.store.getValue("TOKEN")))
+        assertEquals("example-value-b", repo.decryptValue(dao.store.getValue("TOKEN_")))
+    }
+
+    @Test
+    fun `vault restore reports normalized name collisions without overwriting`() {
+        val dao = FakeVaultDao()
+        val repo = repository(dao)
+        val result = perform {
+            repo.restoreVaultBackup(
+                listOf(
+                    VaultExporter.Quad("api-key", "example-value-a", "", "Other"),
+                    VaultExporter.Quad("API_KEY", "example-value-b", "", "Other"),
+                    VaultExporter.Quad("GOOD_TOKEN", "example-value-c", "", "Other"),
+                ),
+            )
+        }
+        // 多对一映射的两条都不写，冲突如实回报；无关条目照常恢复。
+        assertEquals(1, result.succeeded)
+        assertEquals(listOf("api-key", "API_KEY"), result.failedNames)
+        assertFalse(dao.store.containsKey("API_KEY"))
+        assertEquals("example-value-c", repo.decryptValue(dao.store.getValue("GOOD_TOKEN")))
+    }
+
+    @Test
+    fun `vault restore normalizes a single non-conforming name`() {
+        val dao = FakeVaultDao()
+        val repo = repository(dao)
+        val result = perform {
+            repo.restoreVaultBackup(
+                listOf(VaultExporter.Quad("my token", "example-value-a", "", "Other")),
+            )
+        }
+        assertEquals(1, result.succeeded)
+        assertTrue(result.failedNames.isEmpty())
+        assertEquals("example-value-a", repo.decryptValue(dao.store.getValue("MY_TOKEN")))
     }
 
     @Test

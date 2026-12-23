@@ -110,7 +110,7 @@ fun workflowCreateTool(
                     // unknown-tool errors win over the authorisation error.
                     val taskAuth = when (
                         val checked = checkWorkflowTaskAuth(
-                            json.jsonObjectOrNull?.get("task_auth") as? JsonObject,
+                            json.jsonObjectOrNull?.get("task_auth"),
                             parsed.definition.actions.map { it.tool },
                             approvalSnapshot(),
                         )
@@ -333,7 +333,7 @@ fun workflowUpdateTool(
                     val (taskAuth, taskAuthError) =
                         me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
                             "workflow:${parsed.definition.id}",
-                            json.jsonObjectOrNull?.get("task_auth") as? JsonObject,
+                            json.jsonObjectOrNull?.get("task_auth"),
                         )
                     if (taskAuthError != null) {
                         return@Tool errorResponse("bad_task_auth", taskAuthError)
@@ -584,7 +584,7 @@ private sealed interface TaskAuthCheck {
  * over the action tools it does not cover.
  */
 private fun checkWorkflowTaskAuth(
-    raw: JsonObject?,
+    raw: kotlinx.serialization.json.JsonElement?,
     actionTools: List<String>,
     snapshot: me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.HeadlessApprovalSnapshot,
 ): TaskAuthCheck {

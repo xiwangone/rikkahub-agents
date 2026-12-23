@@ -82,28 +82,12 @@ class LocalWorkspaceBackend(
             "Content is too large to write: ${bytes.size} bytes (limit ${manager.maxWriteBytes} bytes). " +
                 "Split it into smaller writes, or write it via shell in chunks."
         }
-        val pathArg = targetPath.shellQuote()
-        // 先写同目录临时文件、chmod 后再改名到位：目标文件从不以默认权限或半成品形态落地
+        // 先写同目录临时文件再改名到位：目标文件从不以半成品形态落地；
+        // 临时文件以 0600 独占创建后才写入内容，见 localWriteFileCommand。
         val tmpPath = "$targetPath.tmp-${java.util.UUID.randomUUID()}"
-        val tmpArg = tmpPath.shellQuote()
         val result = runCommand(
             action = "Write file",
-            command = """
-                if [ -e $pathArg ] && [ ${if (overwrite) 0 else 1} = 1 ]; then
-                  printf '%s\n' ${"File already exists: $path".shellQuote()} >&2
-                  exit 1
-                fi
-                if [ -e $pathArg ] && [ ! -f $pathArg ]; then
-                  printf '%s\n' ${"Path is not a file: $path".shellQuote()} >&2
-                  exit 1
-                fi
-                parent=${'$'}(dirname -- $pathArg) || exit 1
-                mkdir -p -- "${'$'}parent" || exit 1
-                cat > $tmpArg || exit 1
-                ${mode?.let { "chmod $it -- $tmpArg || { rm -f -- $tmpArg; exit 1; }" }.orEmpty()}
-                mv -f -- $tmpArg $pathArg || { rm -f -- $tmpArg; exit 1; }
-                ${statEntryCommand(path)}
-            """.trimIndent(),
+            command = localWriteFileCommand(path, targetPath, tmpPath, overwrite, mode),
             stdin = bytes,
         )
         return parseSingleEntry(result.stdout, "Write file")
@@ -248,6 +232,46 @@ class LocalWorkspaceBackend(
         /** 权限串会拼进 shell 命令, 先限定成 3-4 位八进制 */
         val OCTAL_MODE = Regex("^[0-7]{3,4}$")
     }
+}
+
+/**
+ * 本地后端写文件 shell 命令：同目录临时文件先以 0600 独占创建
+ * （umask 077 + noclobber，已存在或为软链时创建失败、不跟随写入），
+ * 内容写入期间权限始终 0600，写完再 chmod 到请求模式并原子改名。
+ * EXIT trap 统一清理临时文件：cat 写失败（如空间耗尽）不留部分明文，
+ * chmod/mv 失败同样清理；改名成功后解除 trap 再输出条目信息。
+ * 未指定 mode 时按默认 umask 独占创建（保持通用写入语义），trap 清理
+ * 仍覆盖写失败路径。
+ */
+internal fun localWriteFileCommand(
+    displayPath: String,
+    targetPath: String,
+    tmpPath: String,
+    overwrite: Boolean,
+    mode: String?,
+): String {
+    val pathArg = targetPath.shellQuote()
+    val tmpArg = tmpPath.shellQuote()
+    return """
+        if [ -e $pathArg ] && [ ${if (overwrite) 0 else 1} = 1 ]; then
+          printf '%s\n' ${"File already exists: $displayPath".shellQuote()} >&2
+          exit 1
+        fi
+        if [ -e $pathArg ] && [ ! -f $pathArg ]; then
+          printf '%s\n' ${"Path is not a file: $displayPath".shellQuote()} >&2
+          exit 1
+        fi
+        parent=${'$'}(dirname -- $pathArg) || exit 1
+        mkdir -p -- "${'$'}parent" || exit 1
+        tmp_file=$tmpArg
+        trap 'rm -f -- "${'$'}tmp_file"' EXIT
+        ${if (mode != null) "( umask 077; set -C; : > $tmpArg ) || exit 1" else "( set -C; : > $tmpArg ) || exit 1"}
+        cat > $tmpArg || exit 1
+        ${mode?.let { "chmod $it -- $tmpArg || exit 1" }.orEmpty()}
+        mv -f -- $tmpArg $pathArg || exit 1
+        trap - EXIT
+        ${statEntryCommand(displayPath)}
+    """.trimIndent()
 }
 
 /**

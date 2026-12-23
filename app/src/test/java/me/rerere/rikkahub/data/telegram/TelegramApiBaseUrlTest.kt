@@ -108,6 +108,32 @@ class TelegramApiBaseUrlTest {
     }
 
     @Test
+    fun `log form of the api base drops the path prefix`() {
+        assertEquals(
+            "https://tg.example.com:443",
+            telegramApiBaseForLog("https://tg.example.com/secret-mount-key"),
+        )
+        assertEquals(
+            "http://192.168.1.10:8081",
+            telegramApiBaseForLog("http://192.168.1.10:8081/mount"),
+        )
+        assertEquals(
+            "https://api.telegram.org:443",
+            telegramApiBaseForLog(TELEGRAM_OFFICIAL_API_BASE),
+        )
+    }
+
+    @Test
+    fun `invalid stored value is not echoed into the error`() {
+        val e = assertThrows(TelegramApiException::class.java) {
+            telegramEffectiveApiBase("https://user:secretpass@tg.example.com/?key=secretquery")
+        }
+        assertFalse(e.description.contains("secretpass"))
+        assertFalse(e.description.contains("secretquery"))
+        assertFalse(e.description.contains("tg.example.com"))
+    }
+
+    @Test
     fun `token redaction removes every occurrence`() {
         val url = telegramBotApiUrl("https://tg.example.com", "123:secret")
         val redacted = redactTelegramToken("failed $url and again 123:secret", "123:secret")

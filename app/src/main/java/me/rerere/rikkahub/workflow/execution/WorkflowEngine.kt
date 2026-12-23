@@ -556,13 +556,23 @@ class WorkflowActionRunner(
                     skipped.toList(),
                 )
             }
-            executed++
             // Surface the first ~200 chars of the tool's text output for the run history.
             val text =
                 out
                     .filterIsInstance<me.rerere.ai.ui.UIMessagePart.Text>()
                     .joinToString("\n") { it.text }
             outputs += "[$idx] ${action.tool}: ${text.take(200)}"
+            // An explicit tool error envelope fails the fire with the
+            // original reason, instead of counting as executed success.
+            me.rerere.rikkahub.data.ai.tools.ToolErrors.errorSummaryIn(out)?.let { error ->
+                return RunResult(
+                    false,
+                    "action $idx: $error",
+                    summarize().take(2000),
+                    skipped.toList(),
+                )
+            }
+            executed++
         }
         // All actions skipped for lack of authorisation: not a success — the
         // fire must not count toward the daily cap as a success. A

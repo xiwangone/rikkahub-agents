@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -26,6 +27,7 @@ class VaultHttpRedirectGuardTest {
     private var originPort = 0
     private var otherPort = 0
     private val otherHits = AtomicInteger(0)
+    private val tenantBHits = AtomicInteger(0)
     private val leakedHeader = AtomicReference<String?>(null)
     private val executor = Executors.newCachedThreadPool()
 
@@ -60,6 +62,30 @@ class VaultHttpRedirectGuardTest {
             val body = "header=$got".toByteArray()
             ex.sendResponseHeaders(200, body.size.toLong())
             ex.responseBody.use { it.write(body) }
+        }
+        // /tenant-a/start → 同源 /tenant-b/receive（越出绑定路径）；
+        // /tenant-a/ok → /tenant-a/b（绑定路径内）
+        origin.createContext("/tenant-a/start") { ex ->
+            ex.responseHeaders.add("Location", "/tenant-b/receive")
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
+        origin.createContext("/tenant-a/ok") { ex ->
+            ex.responseHeaders.add("Location", "/tenant-a/b")
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
+        origin.createContext("/tenant-a/b") { ex ->
+            val got = ex.requestHeaders.getFirst("X-Api-Key")
+            val body = "header=$got".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        origin.createContext("/tenant-b/receive") { ex ->
+            tenantBHits.incrementAndGet()
+            leakedHeader.set(ex.requestHeaders.getFirst("X-Api-Key"))
+            ex.sendResponseHeaders(200, -1)
+            ex.close()
         }
         origin.executor = executor
         origin.start()
@@ -110,6 +136,57 @@ class VaultHttpRedirectGuardTest {
             assertEquals("header=top-secret", resp.body.string())
         }
         assertEquals(0, otherHits.get())
+    }
+
+    private fun getBound(path: String) =
+        OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .addInterceptor(
+                SameOriginRedirectGuard("http://127.0.0.1:$originPort$path".toHttpUrl()) { target ->
+                    vaultRedirectTargetAllowed(
+                        "http://127.0.0.1:$originPort/tenant-a", null, target,
+                    )
+                },
+            )
+            .build()
+            .newCall(
+                Request.Builder()
+                    .url("http://127.0.0.1:$originPort$path")
+                    .header("X-Api-Key", "top-secret")
+                    .build(),
+            ).execute()
+
+    @Test
+    fun sameOriginRedirectOutsideBoundPathIsBlocked() {
+        getBound("/tenant-a/start").use { resp ->
+            assertEquals(403, resp.code)
+            val body = resp.body.string()
+            assertTrue(body, body.contains("outside the credential bound path"))
+            assertTrue(body, body.contains("/tenant-b/receive"))
+        }
+        assertEquals("bound-outside path must never be contacted", 0, tenantBHits.get())
+        assertNull(leakedHeader.get())
+    }
+
+    @Test
+    fun sameOriginRedirectInsideBoundPathIsFollowed() {
+        getBound("/tenant-a/ok").use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("header=top-secret", resp.body.string())
+        }
+        assertEquals(0, tenantBHits.get())
+    }
+
+    @Test
+    fun redirectTargetAllowedChecksEndpointAndApiBase() {
+        val inside = "https://api.example.com/tenant-a/x".toHttpUrl()
+        val outside = "https://api.example.com/tenant-b/x".toHttpUrl()
+        assertTrue(vaultRedirectTargetAllowed("https://api.example.com/tenant-a", null, inside))
+        assertFalse(vaultRedirectTargetAllowed("https://api.example.com/tenant-a", null, outside))
+        // api_base_url 约束同样逐跳生效；两者都未绑定时不额外限制。
+        assertFalse(vaultRedirectTargetAllowed(null, "https://api.example.com/tenant-a", outside))
+        assertTrue(vaultRedirectTargetAllowed(null, null, outside))
+        assertTrue(vaultRedirectTargetAllowed("", " ", outside))
     }
 
     @Test

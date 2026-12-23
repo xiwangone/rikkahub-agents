@@ -95,7 +95,7 @@ LLM 提供商由你自行配置（OpenAI 兼容 / 本地模型），**对话与�
 <details>
 <summary><b>🛠️ 从源码构建（可选）</b></summary>
 
-前置：**JDK 17+**、Android SDK（**API 37**）、Android NDK（**28.2.13676358**，`llama-cpp` 模块含 C++ 代码，经 CMake 编译；仓内未锁定 `ndkVersion`，使用 AGP 9.3 默认版本即可）。
+前置：**JDK 17+**、Android SDK（**API 37**）、Android NDK（**28.2.13676358**，`llama-cpp` 模块含 C++ 代码，经 CMake 编译；仓内未锁定 `ndkVersion`，使用 AGP 9.4 默认版本即可）。
 
 ```bash
 git clone https://github.com/xiwangone/rikkahub-agents.git
@@ -151,12 +151,12 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 | 层面 | 技术 / 版本 |
 |---|---|
-| 语言 | Kotlin 2.4.21 |
-| UI | Jetpack Compose（Material 3，BOM 2026.08.00） |
+| 语言 | Kotlin 2.5.0 |
+| UI | Jetpack Compose（Material 3，BOM 2026.12.00） |
 | 架构 | MVVM（ViewModel + Repository + Room / DataStore） |
-| 网络 | OkHttp 5.5.1 · Ktor 3.6.1 |
-| 图片 / 依赖注入 / 协程 | Coil 3.6.3 · Koin 4.2.2 · kotlinx.coroutines 1.11.0 |
-| 构建 | Gradle 9.5.0 + AGP 9.3.1 + Version Catalog |
+| 网络 | OkHttp 5.5.1 · Ktor 3.6.3 |
+| 图片 / 依赖注入 / 协程 | Coil 3.7.0 · Koin 4.2.2 · kotlinx.coroutines 1.11.0 |
+| 构建 | Gradle 9.6.0 + AGP 9.4.1 + Version Catalog |
 | 系统要求 | Android 8.0+（API 26），编译 / 目标 SDK 37；`arm64-v8a` / `x86_64` / `universal`；约 80 MB |
 | 语言支持 | English、简体中文、繁體中文、日本語、한국어、Русский、العربية（共 7 种语言） |
 

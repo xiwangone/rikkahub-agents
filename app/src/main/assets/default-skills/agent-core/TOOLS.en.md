@@ -283,7 +283,6 @@ Termux:API, Termux:Boot, etc. are real installed packages but have **no launcher
 ## Web & search
 
 - **`web_fetch`** — fetch a URL over HTTP(S), optionally extracting readable article text; `links` / `metadata` modes for structure. Refuses private, loopback and link-local addresses. A truncated result carries `next_start_index` — page through with `start_index` instead of re-fetching.
-- **`web_extract`** — read a known URL as prose (main content only). Use it when a search snippet was too short to answer the question.
 - **`search_web`** — general web search; returns titles, snippets and URLs.
 - **`scrape_web`** — pull the text of a page you already picked out of search results.
 

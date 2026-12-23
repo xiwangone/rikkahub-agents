@@ -9,11 +9,69 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.OutputStream
+import java.net.URL
 import java.util.zip.GZIPOutputStream
 
 class RootfsInstallerTest {
     @get:Rule
     val tmp = TemporaryFolder()
+
+    @Test
+    fun `https mirror redirect to http is refused even for a private target`() {
+        // The cleartext gate direct-allows private hosts, so the
+        // downgrade itself must be refused at redirect resolution.
+        assertThrows(
+            me.rerere.common.http.CleartextDeniedException::class.java,
+        ) {
+            resolveRootfsRedirect(
+                URL("https://mirror.example.com/rootfs.tar.gz"),
+                "http://192.168.1.10/rootfs.tar.gz",
+            )
+        }
+        assertThrows(
+            me.rerere.common.http.CleartextDeniedException::class.java,
+        ) {
+            resolveRootfsRedirect(
+                URL("https://mirror.example.com/rootfs.tar.gz"),
+                "http://mirror.example.com/rootfs.tar.gz",
+            )
+        }
+    }
+
+    @Test
+    fun `same scheme and upgrade rootfs redirects resolve`() {
+        assertEquals(
+            "https://cdn.example.com/rootfs.tar.gz",
+            resolveRootfsRedirect(
+                URL("https://mirror.example.com/rootfs.tar.gz"),
+                "https://cdn.example.com/rootfs.tar.gz",
+            ).toString(),
+        )
+        assertEquals(
+            "https://mirror.example.com/rootfs.tar.gz",
+            resolveRootfsRedirect(
+                URL("http://mirror.example.com/rootfs.tar.gz"),
+                "https://mirror.example.com/rootfs.tar.gz",
+            ).toString(),
+        )
+        assertEquals(
+            "http://192.168.1.10/rootfs.tar.gz",
+            resolveRootfsRedirect(
+                URL("http://192.168.1.10/rootfs.tar.gz"),
+                "/rootfs.tar.gz",
+            ).toString(),
+        )
+    }
+
+    @Test
+    fun `rootfs redirect to a non http protocol is refused`() {
+        assertThrows(java.io.IOException::class.java) {
+            resolveRootfsRedirect(
+                URL("https://mirror.example.com/rootfs.tar.gz"),
+                "ftp://mirror.example.com/rootfs.tar.gz",
+            )
+        }
+    }
 
     @Test
     fun `extract skips OTHER entry data exactly once`() {

@@ -647,7 +647,7 @@ fun writeBinaryFileTool(): Tool = Tool(
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool writeBinaryFileContent(fmContext(), rawArg!!, obj)
         }
-        val rawPath = rawArg?.let(AgentWorkspace::expand)
+        val rawPath = rawArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
@@ -700,7 +700,11 @@ internal const val MAX_BATCH_DELETE_PATHS = 50
  * upload directory, same as read_file/list_files). Returns a per-path result
  * object; failures are reported per item, never folded into a batch success.
  */
-internal fun deleteOneLocalPath(rawArg: String, recursive: Boolean): JsonObject {
+internal fun deleteOneLocalPath(
+    rawArg: String,
+    recursive: Boolean,
+    dryRun: Boolean = false,
+): JsonObject {
     val rawPath = resolveAgentReadPath(rawArg)
     PathSafetyGuard.check(rawPath)?.let { v ->
         return buildJsonObject {
@@ -726,6 +730,20 @@ internal fun deleteOneLocalPath(rawArg: String, recursive: Boolean): JsonObject 
             put("path", rawArg)
             put("error", "not_empty")
             put("detail", "Directory is not empty. Pass recursive=true to delete it and its contents.")
+        }
+    }
+    val preview = previewDelete(file, recursive)
+    val bytesFreed = (preview["bytes"] as? kotlinx.serialization.json.JsonPrimitive)
+        ?.content?.toLongOrNull() ?: 0L
+    if (dryRun) {
+        return buildJsonObject {
+            put("success", true)
+            put("dry_run", true)
+            put("path", rawArg)
+            put("resolved_path", rawPath)
+            put("would_delete", true)
+            put("file_count", (preview["file_count"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0)
+            put("bytes_freed", bytesFreed)
         }
     }
     var count = 0
@@ -759,7 +777,9 @@ internal fun deleteOneLocalPath(rawArg: String, recursive: Boolean): JsonObject 
     return buildJsonObject {
         put("success", true)
         put("path", rawArg)
+        put("resolved_path", rawPath)
         put("deleted_count", count)
+        put("bytes_freed", bytesFreed)
     }
 }
 
@@ -768,10 +788,12 @@ fun deleteFileTool(): Tool = Tool(
     description = """
         Delete a file or directory, or a batch of them via paths (max 50 per call).
         The /upload/<name> alias deletes from the app-private attachment directory.
-        For non-empty directories, recursive must be true.
-        Single path returns {success, path, deleted_count}; batch returns
-        {success, deleted, failed, results:[per-path objects]} where success is
-        true only when every path was deleted.
+        For non-empty directories, recursive must be true. Deletion is permanent
+        (no recycle bin); pass dry_run=true first to preview file_count and
+        bytes_freed without deleting. Managed attachment records are removed with
+        the files. Single path returns {success, path, deleted_count, bytes_freed};
+        batch returns {success, deleted, failed, bytes_freed, results:[per-path
+        objects]} where success is true only when every path was deleted.
     """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
     parameters = {
         InputSchema.Obj(
@@ -789,6 +811,10 @@ fun deleteFileTool(): Tool = Tool(
                     put("type", "boolean")
                     put("description", "Delete directories recursively; required true for non-empty directories")
                 })
+                put("dry_run", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Preview only: report file_count and bytes_freed, delete nothing")
+                })
             },
             required = emptyList(),
         )
@@ -796,6 +822,7 @@ fun deleteFileTool(): Tool = Tool(
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val recursive = obj.optBoolean("recursive") ?: false
+        val dryRun = obj.optBoolean("dry_run") ?: false
         val batchPaths = (obj["paths"] as? kotlinx.serialization.json.JsonArray)
             ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
             ?.filter { it.isNotBlank() }
@@ -817,18 +844,10 @@ fun deleteFileTool(): Tool = Tool(
                         put("detail", "content:// paths are deleted one at a time via path, not in a batch")
                     }
                 } else {
-                    deleteOneLocalPath(raw, recursive)
+                    deleteOneLocalPath(raw, recursive, dryRun)
                 }
             }
-            val deleted = results.count {
-                (it["success"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
-            }
-            return@Tool fmTextPart(buildJsonObject {
-                put("success", deleted == results.size)
-                put("deleted", deleted)
-                put("failed", results.size - deleted)
-                put("results", buildJsonArray { results.forEach { add(it) } })
-            }.toString())
+            return@Tool fmTextPart(deleteBatchSummary(results, dryRun).toString())
         }
         val rawArg = obj.optString("path")
         if (rawArg.isNullOrBlank()) {
@@ -837,14 +856,21 @@ fun deleteFileTool(): Tool = Tool(
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool deleteFileContent(fmContext(), rawArg, obj)
         }
-        val result = deleteOneLocalPath(rawArg, recursive)
+        val result = deleteOneLocalPath(rawArg, recursive, dryRun)
         val ok = (result["success"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
         if (!ok) {
             val error = (result["error"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "delete_failed"
             val detail = (result["detail"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: error
             return@Tool fmTextPart(fmErrEnvelope(error, detail))
         }
-        fmTextPart(result.toString())
+        if (dryRun) return@Tool fmTextPart(result.toString())
+        val resolved = (result["resolved_path"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        val (managedRemoved, syncError) = syncManagedAfterDelete(listOfNotNull(resolved))
+        fmTextPart(buildJsonObject {
+            result.forEach { (k, v) -> put(k, v) }
+            put("managed_records_removed", managedRemoved)
+            syncError?.let { put("managed_sync_error", it) }
+        }.toString())
     },
 )
 
@@ -918,8 +944,8 @@ fun moveFileTool(): Tool = Tool(
         if (ContentUriSafetyGuard.isContentUri(rawSrcArg) || ContentUriSafetyGuard.isContentUri(rawDstArg)) {
             return@Tool moveOrCopyContent(fmContext(), rawSrcArg, rawDstArg, obj, deleteSrc = true)
         }
-        val rawSrc = rawSrcArg?.let(AgentWorkspace::expand)
-        val rawDst = rawDstArg?.let(AgentWorkspace::expand)
+        val rawSrc = rawSrcArg?.let(::resolveAgentReadPath)
+        val rawDst = rawDstArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawSrc)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
         PathSafetyGuard.check(rawDst)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
         val src = File(rawSrc!!)
@@ -1048,8 +1074,8 @@ fun copyFileTool(): Tool = Tool(
         if (ContentUriSafetyGuard.isContentUri(rawSrcArg) || ContentUriSafetyGuard.isContentUri(rawDstArg)) {
             return@Tool moveOrCopyContent(fmContext(), rawSrcArg, rawDstArg, obj, deleteSrc = false)
         }
-        val rawSrc = rawSrcArg?.let(AgentWorkspace::expand)
-        val rawDst = rawDstArg?.let(AgentWorkspace::expand)
+        val rawSrc = rawSrcArg?.let(::resolveAgentReadPath)
+        val rawDst = rawDstArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawSrc)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
         PathSafetyGuard.check(rawDst)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
         val src = File(rawSrc!!)
@@ -1117,7 +1143,7 @@ fun createDirectoryTool(): Tool = Tool(
         if (rawArg != null && ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool createDirectoryContent(fmContext(), rawArg, (input.jsonObjectOrNull ?: JsonObject(emptyMap())))
         }
-        val rawPath = rawArg?.let(AgentWorkspace::expand)
+        val rawPath = rawArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }

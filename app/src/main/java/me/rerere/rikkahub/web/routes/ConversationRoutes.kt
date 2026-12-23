@@ -26,7 +26,7 @@ import me.rerere.rikkahub.service.externalApprovalNeedsAppConfirmation
 import me.rerere.rikkahub.service.forkConversationAtMessage
 import me.rerere.rikkahub.service.generateTitle
 import me.rerere.rikkahub.service.handleToolApproval
-import me.rerere.rikkahub.service.pendingToolName
+import me.rerere.rikkahub.service.pendingToolSnapshot
 import me.rerere.rikkahub.service.selectMessageNode
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
@@ -390,8 +390,9 @@ fun Route.conversationRoutes(
                 "chat" -> me.rerere.rikkahub.service.ChatService.ApprovalScope.ChatScope
                 else -> me.rerere.rikkahub.service.ChatService.ApprovalScope.Once
             }
-            val pendingToolName = chatService.pendingToolName(uuid, request.toolCallId)
+            val pendingTool = chatService.pendingToolSnapshot(uuid, request.toolCallId)
                 ?: throw NotFoundException("No pending tool call with this id")
+            val pendingToolName = pendingTool.toolName
             if (request.toolName != null && request.toolName != pendingToolName) {
                 throw BadRequestException("toolName does not match the pending tool call")
             }
@@ -404,6 +405,7 @@ fun Route.conversationRoutes(
                     reason = request.reason,
                     answer = request.answer,
                     source = ExternalToolApprovals.SOURCE_WEB_API,
+                    toolInput = pendingTool.input,
                 )
                 call.respond(
                     HttpStatusCode.Accepted,

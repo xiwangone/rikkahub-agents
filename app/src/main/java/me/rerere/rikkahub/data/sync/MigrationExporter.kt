@@ -32,8 +32,9 @@ class MigrationExporter(
 
     suspend fun export(config: WebDavConfig): MigrationExportResult = withContext(Dispatchers.IO) {
         // 迁移包内含**明文密钥**（凭证值与 provider 配置）→ 必须整包加密；
-        // 未开启加密就拒绝导出，绝不能像常规备份那样“未启用则明文放行”。
-        backupEncryptionManager.requireUsablePassphrase(
+        // 未开启加密就拒绝导出。口令在任务开始时冻结，打包期间关开关
+        // 也不降级为明文产物。
+        val backupPassword = backupEncryptionManager.requireUsablePassphrase(
             "The migration contains plaintext secrets. Please enable encryption and set a passphrase in \"Backup & Restore → Encryption Settings\" first.",
         )
         val scope =
@@ -57,7 +58,7 @@ class MigrationExporter(
         val prepared = webDavSync.prepareBackupFile(scope)
         var returned: File? = null
         try {
-            val encrypted = backupEncryptionManager.maybeEncrypt(prepared.file)
+            val encrypted = backupEncryptionManager.encryptRequired(prepared.file, backupPassword)
             val migrationFile =
                 if (encrypted.name.startsWith("backup_")) {
                     val target = File(encrypted.parentFile, "migration_" + encrypted.name.removePrefix("backup_"))
@@ -80,8 +81,11 @@ class MigrationExporter(
                 providersIncluded = prepared.providersIncluded,
             )
         } finally {
-            // 明文中间产物含密钥：无论加密成功与否都必须清理
+            // 明文中间产物含密钥：无论加密成功与否都必须清理；加密取消/失败
+            // 留下的半成品 .enc 同样删除（成功产物经 returned 保留）。
             if (prepared.file.exists() && prepared.file !== returned) prepared.file.delete()
+            val partialEnc = File(prepared.file.parentFile, prepared.file.name + ".enc")
+            if (partialEnc.exists() && partialEnc !== returned) partialEnc.delete()
         }
     }
 }

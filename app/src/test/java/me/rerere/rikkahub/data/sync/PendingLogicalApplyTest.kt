@@ -208,6 +208,23 @@ class PendingLogicalApplyTest {
     }
 
     @Test
+    fun `skipped credential names stay staged and outcome is not applied`() {
+        val credentials = MigrationPackage.encodeCredentials(
+            listOf(
+                MigrationCredential(name = "EXAMPLE_OK", value = "example-value-0001"),
+                MigrationCredential(name = "old-key", value = "example-value-0002"),
+            ),
+        )
+        PendingLogicalApply.stage(context, mapOf("migration/credentials.json" to credentials))
+
+        assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
+        // The valid entry was imported; only the skipped one remains staged.
+        val remaining = stagedPayloadText()
+        assertTrue(remaining.contains("old-key"))
+        assertFalse(remaining.contains("EXAMPLE_OK"))
+    }
+
+    @Test
     fun `all sections applied clears the staging`() {
         PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
         val outcome = perform {

@@ -5,6 +5,7 @@ import me.rerere.rikkahub.data.ai.tools.inject.INJECT_CALLER_SSH
 import me.rerere.rikkahub.data.ai.tools.inject.InjectedEnv
 import me.rerere.rikkahub.data.ai.tools.inject.InjectionResult
 import me.rerere.rikkahub.data.ai.tools.inject.vaultSecretInjector
+import me.rerere.rikkahub.data.vault.CredentialDestination
 
 import java.io.ByteArrayOutputStream
 
@@ -253,9 +254,16 @@ internal fun resolveEnvWindows(envStyle: String?, candidateWindows: Boolean?): B
  *
  * 失败**直接抛异常**（经工具失败信封回给模型），不回退字面值。行为变化：非字符串值（null/对象/数组）
  * 此前被静默丢弃，现与 workspace 侧一致显式报错。
+ *
+ * [destination] 是本次命令实际要去的 SSH 目标（逻辑 host/port/user）：env 里
+ * 引用的主值与具名秘密字段都按它校验 endpoint 绑定，绑定别台主机的值不会
+ * 随 env 发到当前主机。两个 SSH 执行入口都必须传；为空只保留给单测旧入口。
  */
-internal suspend fun readInjectedEnv(p: kotlinx.serialization.json.JsonObject): InjectedEnv =
-    when (val r = vaultSecretInjector(INJECT_CALLER_SSH).prepare(p["env"])) {
+internal suspend fun readInjectedEnv(
+    p: kotlinx.serialization.json.JsonObject,
+    destination: CredentialDestination? = null,
+): InjectedEnv =
+    when (val r = vaultSecretInjector(INJECT_CALLER_SSH, destination).prepare(p["env"])) {
         is InjectionResult.Ok -> r.injected
         is InjectionResult.Failed -> error(r.message)
     }

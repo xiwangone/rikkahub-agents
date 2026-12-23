@@ -171,6 +171,61 @@ class VaultConditionalWriteTest {
     }
 
     @Test
+    fun `refresh rotation preserves extra fields and their summary`() {
+        perform {
+            val expiry = 1_900_000_000_000L
+            val stored = VaultMultiValue.encode(
+                "old-refresh",
+                listOf(
+                    VaultMultiValue.Field(
+                        "recovery", "fake-recovery",
+                        expiresAtMs = expiry, biometric = true,
+                    ),
+                ),
+            )
+            seed(
+                "OAUTH_FIELDS", stored,
+                mapOf(
+                    "field_names" to "recovery",
+                    "field_biometric" to "recovery",
+                ),
+            )
+            val repository = repository()
+            val snapshot = store.getValue("OAUTH_FIELDS")
+            assertTrue(
+                repository.updateRefreshTokenIfUnchanged(snapshot, "old-refresh", "new-refresh"),
+            )
+            val updated = store.getValue("OAUTH_FIELDS")
+            val parsed = VaultMultiValue.parse(
+                repository.decryptStoredValue(updated) ?: error("stored value unreadable"),
+            )
+            assertEquals("new-refresh", parsed.main)
+            assertEquals(1, parsed.fields.size)
+            assertEquals("recovery", parsed.fields[0].name)
+            assertEquals("fake-recovery", parsed.fields[0].value)
+            assertEquals(expiry, parsed.fields[0].expiresAtMs)
+            assertTrue(parsed.fields[0].biometric)
+            val meta = CredentialMeta.decode(updated.metaJson)
+            assertEquals("recovery", meta["field_names"])
+            assertEquals("recovery", meta["field_biometric"])
+            assertTrue(meta["field_expiries"].orEmpty().contains("recovery="))
+        }
+    }
+
+    @Test
+    fun `refresh rotation leaves a corrupt envelope untouched`() {
+        perform {
+            seed("OAUTH_CORRUPT", VaultMultiValue.VALUE_PREFIX + "{not-json")
+            val repository = repository()
+            val snapshot = store.getValue("OAUTH_CORRUPT")
+            assertFalse(
+                repository.updateRefreshTokenIfUnchanged(snapshot, "old-refresh", "new-refresh"),
+            )
+            assertEquals(snapshot, store.getValue("OAUTH_CORRUPT"))
+        }
+    }
+
+    @Test
     fun `refresh rotation never resurrects or overwrites a changed row`() {
         perform {
             val repository = repository()
@@ -327,6 +382,81 @@ class VaultConditionalWriteTest {
             )
             assertTrue(trashed.isFailure)
             assertTrue(isVaultEntryTrashed(store.getValue("OAUTH_TRASHED").metaJson))
+        }
+    }
+
+    @Test
+    fun `refresh rechecks endpoint binding of the reread record`() {
+        perform {
+            val repository = repository()
+            // 授权时绑定 example.com；等待刷新锁期间同名记录被换成绑定
+            // other.example.com 且未配 api_base_url（validateApiTarget 放行）。
+            val grantedEntry = VaultCredentialEntity(
+                name = "OAUTH_SWAPPED",
+                type = CredentialType.OAUTH2_REFRESH,
+                metaJson = CredentialMeta.encode(
+                    mapOf(
+                        "client_id" to "fake-client",
+                        "token_url" to "https://example.com/token",
+                        "endpoint" to "https://example.com",
+                    ),
+                ),
+                valueEncrypted = ProviderCredentialCipher.encrypt("old-refresh"),
+                updatedAt = 1000L,
+            )
+            store["OAUTH_SWAPPED"] = grantedEntry.copy(
+                metaJson = CredentialMeta.encode(
+                    mapOf(
+                        "client_id" to "fake-client",
+                        "token_url" to "https://example.com/token",
+                        "endpoint" to "https://other.example.com",
+                    ),
+                ),
+                updatedAt = 2000L,
+            )
+            var fetched = false
+            val result = resolveRefreshAccessTokenLocked(
+                repository = repository,
+                granted = CredentialResolution.Granted("old-refresh", grantedEntry),
+                credName = "OAUTH_SWAPPED",
+                url = "https://example.com/api",
+                fetchRefreshToken = { _, _, now ->
+                    fetched = true
+                    OAuth2RefreshResult(
+                        cached = OAuth2CachedToken("fake-access", now + 3_600_000L),
+                        rotatedRefreshToken = null,
+                    )
+                },
+            )
+            assertTrue(result.isFailure)
+            assertFalse(fetched)
+
+            // endpoint 不变但 token_url 被换：身份配置变更同样终止。
+            store["OAUTH_SWAPPED"] = grantedEntry.copy(
+                metaJson = CredentialMeta.encode(
+                    mapOf(
+                        "client_id" to "fake-client",
+                        "token_url" to "https://other.example.com/token",
+                        "endpoint" to "https://example.com",
+                    ),
+                ),
+                updatedAt = 3000L,
+            )
+            val swappedTokenUrl = resolveRefreshAccessTokenLocked(
+                repository = repository,
+                granted = CredentialResolution.Granted("old-refresh", grantedEntry),
+                credName = "OAUTH_SWAPPED",
+                url = "https://example.com/api",
+                fetchRefreshToken = { _, _, now ->
+                    fetched = true
+                    OAuth2RefreshResult(
+                        cached = OAuth2CachedToken("fake-access", now + 3_600_000L),
+                        rotatedRefreshToken = null,
+                    )
+                },
+            )
+            assertTrue(swappedTokenUrl.isFailure)
+            assertFalse(fetched)
         }
     }
 }

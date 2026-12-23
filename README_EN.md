@@ -95,7 +95,7 @@ Bring your own LLM provider (OpenAI-compatible or on-device): **conversations an
 <details>
 <summary><b>🛠️ Build from Source (Optional)</b></summary>
 
-Prerequisites: **JDK 17+**, Android SDK (**API 37**), and Android NDK (**28.2.13676358**; `llama-cpp` builds C++ via CMake; the repo does not pin `ndkVersion`, so AGP 9.3's default NDK is used).
+Prerequisites: **JDK 17+**, Android SDK (**API 37**), and Android NDK (**28.2.13676358**; `llama-cpp` builds C++ via CMake; the repo does not pin `ndkVersion`, so AGP 9.4's default NDK is used).
 
 ```bash
 git clone https://github.com/xiwangone/rikkahub-agents.git
@@ -151,12 +151,12 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 | Layer | Technology / Version |
 |---|---|
-| Language | Kotlin 2.4.21 |
-| UI | Jetpack Compose (Material 3, BOM 2026.08.00) |
+| Language | Kotlin 2.5.0 |
+| UI | Jetpack Compose (Material 3, BOM 2026.12.00) |
 | Architecture | MVVM (ViewModel + Repository + Room / DataStore) |
-| Networking | OkHttp 5.5.1 · Ktor 3.6.1 |
-| Images / DI / Coroutines | Coil 3.6.3 · Koin 4.2.2 · kotlinx.coroutines 1.11.0 |
-| Build | Gradle 9.5.0 + AGP 9.3.1 + Version Catalog |
+| Networking | OkHttp 5.5.1 · Ktor 3.6.3 |
+| Images / DI / Coroutines | Coil 3.7.0 · Koin 4.2.2 · kotlinx.coroutines 1.11.0 |
+| Build | Gradle 9.6.0 + AGP 9.4.1 + Version Catalog |
 | Requirements | Android 8.0+ (API 26), Compile/Target SDK 37; `arm64-v8a` / `x86_64` / `universal`; ~80 MB |
 | Languages | English, 简体中文, 繁體中文, 日本語, 한국어, Русский, العربية (7 languages) |
 

@@ -242,9 +242,40 @@ class SshWorkspaceBackend(
                 // 父目录软链可把 /workspace 下的路径指向另一个免审批根（如 /tmp）；
                 // 按 SFTP realpath 结果选实际目的根，仍拒绝落入审批区或根外。
                 val boundaryRoot = sftp.resolveBoundaryRoot(file, requestedBoundaryRoot, layout, path)
-                sftp.writeSftpBytes(file, bytes, overwrite, path, mode, root = boundaryRoot)
+                sftp.writeSftpBytes(
+                    file, bytes, overwrite, path, mode, root = boundaryRoot,
+                    windowsAcl = if (isWindows && mode != null) {
+                        { tempPath, requestedMode -> applyWindowsAcl(connection, tempPath, requestedMode, path) }
+                    } else {
+                        null
+                    },
+                )
                     .toWorkspaceEntry(file, file.fileName())
             }
+        }
+    }
+
+    /**
+     * Windows 上落实 mode 的等价保护：对空临时文件跑 icacls 去继承、
+     * 只授当前用户/SYSTEM/Administrators（组/其他读位映射 Users:R，
+     * 写位映射 Users:M），成功后才写入内容，改名后 ACL 随文件保留。
+     * icacls 失败明确抛错，不虚报保护已落实。
+     */
+    private fun applyWindowsAcl(
+        connection: SshConnection,
+        tempPath: String,
+        mode: String,
+        displayPath: String,
+    ) {
+        val result = connection.exec(
+            buildWindowsAclCommand(toWindowsDir(tempPath), mode),
+            WINDOWS_ACL_TIMEOUT_MS,
+        )
+        if (result.timedOut || result.exitCode != 0) {
+            throw IllegalStateException(
+                "Failed to restrict Windows ACL for $displayPath " +
+                    "(icacls exit=${result.exitCode}): ${result.stderr.trim().take(300)}",
+            )
         }
     }
 
@@ -699,7 +730,11 @@ class SshWorkspaceBackend(
         mode: String? = null,
         area: WorkspaceStorageArea? = null,
         root: String? = null,
+        windowsAcl: ((String, String) -> Unit)? = null,
     ): SftpATTRS {
+        // Windows 上 POSIX mode 以 icacls ACL 落实（windowsAcl 回调）；
+        // 没有回调时仍在任何远端变更之前拒绝，不虚报保护。
+        if (windowsAcl == null) requireSftpModeSupported(mode, isWindows, displayPath)
         // 用 lstat：目标是软链时拒绝写穿，只写链接本身指向的远端文件是越权
         val existing = lstatOrNull(path)
         require(existing == null || overwrite) { "File already exists: $displayPath" }
@@ -711,17 +746,7 @@ class SshWorkspaceBackend(
         val safePath = boundaryRoot?.let { requireWithinRoot(it, path, displayPath) } ?: path
         mkdirs(safePath.parentPath())
         if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath.parentPath(), displayPath)
-        // Windows 远端没有 POSIX 权限位：SFTP 回报的是合成位，chmod 多半
-        // 无效或报错，按位校验会让带 mode 的写一律失败。访问控制由 NTFS
-        // ACL 继承决定，这里跳过设位与校验并留日志，不静默假装已收紧。
-        val effectiveMode = effectiveSftpMode(mode, isWindows)
-        if (mode != null && isWindows) {
-            AppLogger.w(
-                TAG,
-                "writeSftpBytes: POSIX mode $mode not applicable on Windows remote, " +
-                    "relying on NTFS ACL inheritance: $displayPath",
-            )
-        }
+        val effectiveMode = mode
         // 同目录临时文件先按请求设置并验证权限，再写敏感内容，最后原子改名到位。
         val temp = safePath.parentPath().joinChild(".${safePath.fileName()}.tmp-${java.util.UUID.randomUUID()}")
         try {
@@ -733,9 +758,15 @@ class SshWorkspaceBackend(
                 // before any sensitive bytes are sent. JSch reopens the path for APPEND with CREAT;
                 // concurrent replacement between checks is not atomic in path-based SFTP.
                 put(ByteArrayInputStream(byteArrayOf()), temp.sftpQuote(), ChannelSftp.OVERWRITE)
-                setTemporaryFileMode(temp, effectiveMode, boundaryRoot, displayPath)
-                put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.APPEND)
-                requireTemporaryFileMode(temp, effectiveMode, boundaryRoot, displayPath)
+                if (isWindows && windowsAcl != null) {
+                    // 先收紧空临时文件 ACL 再写内容；改名后 ACL 保留。
+                    windowsAcl(temp, effectiveMode)
+                    put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.APPEND)
+                } else {
+                    setTemporaryFileMode(temp, effectiveMode, boundaryRoot, displayPath)
+                    put(ByteArrayInputStream(bytes), temp.sftpQuote(), ChannelSftp.APPEND)
+                    requireTemporaryFileMode(temp, effectiveMode, boundaryRoot, displayPath)
+                }
             }
             if (boundaryRoot != null) requireWithinRoot(boundaryRoot, safePath, displayPath)
             rename(temp.sftpQuote(), safePath.sftpQuote())
@@ -745,7 +776,10 @@ class SshWorkspaceBackend(
             throw e
         }
         val attributes = requireStat(safePath, displayPath)
-        if (effectiveMode != null) requireSftpFileMode(attributes.permissions, effectiveMode)
+        // Windows 的 SFTP 权限位是合成值，保护由 icacls 结果保证，不核 mode。
+        if (effectiveMode != null && !isWindows) {
+            requireSftpFileMode(attributes.permissions, effectiveMode)
+        }
         return attributes
     }
 
@@ -1085,13 +1119,44 @@ internal fun buildRemotePosixCommand(
 
 
 /**
- * POSIX mode to enforce for a write, or null when none applies. A Windows
- * remote has no POSIX permission bits (SFTP reports synthetic values and
- * chmod is ineffective), so the requested mode is dropped there and NTFS
- * ACL inheritance governs access instead.
+ * A Windows remote has no POSIX permission bits (SFTP reports synthetic
+ * values, chmod is ineffective, and inherited NTFS ACLs cannot be verified
+ * over SFTP), so a write that requests a mode is refused before any bytes
+ * are sent instead of reporting protection that was never applied. Writes
+ * without a mode are unaffected.
  */
-internal fun effectiveSftpMode(mode: String?, isWindows: Boolean): String? =
-    if (isWindows) null else mode
+internal const val WINDOWS_ACL_TIMEOUT_MS = 30_000L
+
+/**
+ * icacls 命令：去继承，只授当前用户与 SYSTEM/Administrators 完全控制；
+ * mode 的组/其他读位映射为 Users:R、写位映射为 Users:M（600 即仅属主）。
+ * 路径单引号包裹，内嵌单引号按 PowerShell 规则双写。
+ */
+internal fun buildWindowsAclCommand(windowsPath: String, mode: String): String {
+    val bits = mode.toInt(8)
+    val grants = mutableListOf(
+        "\"\$env:USERNAME`:F\"",
+        "\"SYSTEM:F\"",
+        "\"Administrators:F\"",
+    )
+    if (bits and 0b000_010_010 != 0) grants += "\"Users:M\""
+    else if (bits and 0b000_100_100 != 0) grants += "\"Users:R\""
+    val quoted = windowsPath.replace("'", "''")
+    return "icacls '$quoted' /inheritance:r " +
+        grants.joinToString(" ") { "/grant:r $it" } +
+        "; exit \$LASTEXITCODE"
+}
+
+internal fun requireSftpModeSupported(mode: String?, isWindows: Boolean, displayPath: String) {
+    if (mode != null && isWindows) {
+        throw IllegalStateException(
+            "Cannot enforce file mode $mode on a Windows SSH remote " +
+                "(NTFS ACL inheritance cannot be verified over SFTP); " +
+                "refusing to write $displayPath. Use a POSIX workspace for " +
+                "mode-protected files, or check the target directory ACL manually.",
+        )
+    }
+}
 
 /** Verifies the SFTP-reported permission bits, excluding the file-type bits. */
 internal fun requireSftpFileMode(actualPermissions: Int, expectedMode: String) {

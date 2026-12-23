@@ -127,7 +127,8 @@ internal class VaultRenamer(
             } else {
                 ProviderCredentialCipher.encrypt(finalValue)
             },
-            valueLength = finalValue.length,
+            // 长度字段记主值长度（与新建/更新路径一致），多值封装不计入。
+            valueLength = (VaultMultiValue.mainOf(finalValue) ?: finalValue).length,
             createdAt = occupied?.createdAt ?: source.createdAt,
             updatedAt = System.currentTimeMillis(),
         )

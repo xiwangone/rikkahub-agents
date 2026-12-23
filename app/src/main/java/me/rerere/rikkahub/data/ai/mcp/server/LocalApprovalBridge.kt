@@ -179,12 +179,20 @@ class LocalApprovalBridge(
         val summary = summarizeInput(tool, input, remoteHost)
         val approveIntent = Intent(ACTION_APPROVE).apply {
             setPackage(context.packageName)
+            // Request id in the data (PendingIntent identity), not only
+            // in extras, so another request cannot retarget it.
+            data = android.net.Uri.Builder().scheme("rikkahub")
+                .authority("mcp-approval").appendPath(requestId)
+                .appendPath("approve").build()
             putExtra(EXTRA_REQUEST_ID, requestId)
             putExtra(EXTRA_APPROVED, true)
             putExtra(EXTRA_TOOL_NAME, tool.name)
         }
         val denyIntent = Intent(ACTION_DENY).apply {
             setPackage(context.packageName)
+            data = android.net.Uri.Builder().scheme("rikkahub")
+                .authority("mcp-approval").appendPath(requestId)
+                .appendPath("deny").build()
             putExtra(EXTRA_REQUEST_ID, requestId)
             putExtra(EXTRA_APPROVED, false)
             putExtra(EXTRA_TOOL_NAME, tool.name)

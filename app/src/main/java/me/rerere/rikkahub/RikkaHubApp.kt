@@ -859,6 +859,14 @@ private fun RikkaHubApp.initCleartextApproval() {
         approvalStore = get(),
         appScope = get<AppScope>(),
     )
+    // https 降级放行开关（默认关）同步到明文门：设置变更即时生效，
+    // 不需要重启。开关文案写明降级流量可能明文发送的风险。
+    get<AppScope>().launch {
+        get<SettingsStore>().settingsFlow.collect { settings ->
+            me.rerere.common.http.CleartextGate.allowHttpsDowngrade =
+                settings.networkSetting.allowHttpsDowngradeRedirects
+        }
+    }
     startWebPasswordMigrationNotifier()
     initSearchAndDnsBridge()
 }

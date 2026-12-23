@@ -629,6 +629,7 @@ private suspend fun TelegramBotService.handleToolApprovalCallback(
                 reason = "",
                 answer = null,
                 source = ExternalToolApprovals.SOURCE_TELEGRAM,
+                toolInput = tool.input,
             )
             client.answerCallbackQuery(cq.callbackQueryId, "Awaiting confirmation in the app")
             AppLog.i(

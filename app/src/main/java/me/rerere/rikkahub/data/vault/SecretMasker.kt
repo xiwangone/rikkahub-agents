@@ -99,7 +99,21 @@ object SecretMasker {
             // also register each secret part, so an echoed single field is
             // masked even when the whole stored value never appears.
             val parts = typedSecretParts(e.type, v)
-            (listOf(v) + parts).mapNotNull { classify(e.name, it) }
+            val rules = (listOf(v) + parts).mapNotNull { classify(e.name, it) }
+            // Basic 组合值是可直接复用的认证头：单独口令的派生形态推不出
+            // Base64(username:password)（用户名长度改变三字节对齐），须按
+            // 实际发送的组合形态另行登记，覆盖全部工具输出而非仅 HTTP 响应。
+            val meta = CredentialMeta.decode(e.metaJson)
+            val username = meta["username"]?.trim()?.takeIf { it.isNotBlank() }
+                ?: meta["account"]?.trim()?.takeIf { it.isNotBlank() }
+            val basicRules = if (
+                CredentialType.normalize(e.type) == CredentialType.BASIC_AUTH && username != null
+            ) {
+                basicAuthMaskRules(username, VaultMultiValue.mainOf(v) ?: v)
+            } else {
+                emptyList()
+            }
+            rules + basicRules
         }
         cachedRules = newRules
         cachedVersion = version
@@ -191,6 +205,20 @@ object SecretMasker {
         return listOf(std, std.trimEnd('='), url, url.trimEnd('='), value.reversed())
             .filter { it.length >= 2 }
             .distinct()
+    }
+
+    /**
+     * Basic 认证组合形态的掩码规则：完整头值与裸 Base64 载荷各一条，
+     * 无条件精确替换（组合值本身即完整凭证，不受短值下限影响）。
+     */
+    internal fun basicAuthMaskRules(username: String, password: String): List<SecretRule> {
+        if (username.isBlank() || password.isEmpty()) return emptyList()
+        val payload = Base64.getEncoder()
+            .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+        return listOf(
+            SecretRule("Basic $payload", exact = true),
+            SecretRule(payload, exact = true),
+        )
     }
 
     /** 逐字符分隔容忍正则：秘密的字符按序出现，字符间允许空白或 - _ . , : ; 分隔符。 */

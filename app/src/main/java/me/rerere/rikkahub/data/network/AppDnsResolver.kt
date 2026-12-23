@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.tunnel.TsnetBridge
 import me.rerere.rikkahub.data.tunnel.isTailnetMagicDnsHost
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.common.http.CleartextDeniedException
 import me.rerere.common.http.addCleartextGate
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,12 +25,13 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.random.Random
 
 private const val QCLASS_IN = 1
-private const val MIN_TTL_MS = 30_000L
+private const val QTYPE_CNAME = 5
 private const val MAX_TTL_MS = 600_000L
 private val DNS_MESSAGE_MEDIA_TYPE = "application/dns-message".toMediaType()
 
@@ -128,7 +130,8 @@ object AppDnsResolver {
 
     private data class CacheEntry(
         val addresses: List<InetAddress>,
-        val expiresAtMs: Long,
+        /** Monotonic expiry (System.nanoTime), immune to wall-clock changes. */
+        val expiresAtNanos: Long,
     )
 
     data class DnsParsedPacket(
@@ -180,11 +183,14 @@ object AppDnsResolver {
         // （100.100.100.100，经隧道 proxy 路由），否则直接跳过，调用方按原主机名走隧道拨号。
         // 与 OkHttp 侧 HostOverrideDns 的守卫同口径。
         if (shouldSkipPublicDnsForTailnetHost(cleanHost, setting)) return null
+        // A cleartext refusal propagates: returning null here would
+        // send the caller to the system resolver, overriding the
+        // decision the user just made.
         return runCatching {
             resolve(cleanHost, setting, fallbackDns = Dns { emptyList() })
                 .firstOrNull { it is java.net.Inet4Address }
                 ?.hostAddress
-        }.getOrNull()
+        }.onFailure { if (it is CleartextDeniedException) throw it }.getOrNull()
     }
 
     fun invalidateCache() {
@@ -215,9 +221,8 @@ object AppDnsResolver {
         }
 
         val cacheKey = "$cfgKey|${cleanHost.lowercase()}"
-        val now = System.currentTimeMillis()
         cache[cacheKey]?.let { entry ->
-            if (now < entry.expiresAtMs && entry.addresses.isNotEmpty()) {
+            if (System.nanoTime() < entry.expiresAtNanos && entry.addresses.isNotEmpty()) {
                 return entry.addresses
             }
             cache.remove(cacheKey, entry)
@@ -227,13 +232,25 @@ object AppDnsResolver {
             .ifEmpty { listOf("223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8") }
         val qtypes = if (setting.dnsEnableIpv6) listOf(QTYPE_A, QTYPE_AAAA) else listOf(QTYPE_A)
 
+        // A cleartext refusal is the user's policy decision, not a
+        // transient resolution failure: it propagates instead of
+        // being folded into the empty result that triggers the
+        // system-DNS fallback below.
         val resolved = runCatching {
             resolveByMode(setting, bootstrapServers, cleanHost, qtypes)
-        }.getOrNull()
+        }.onFailure { if (it is CleartextDeniedException) throw it }.getOrNull()
 
         if (resolved != null && resolved.first.isNotEmpty()) {
-            val ttlMs = (resolved.second * 1_000L).coerceIn(MIN_TTL_MS, MAX_TTL_MS)
-            cache[cacheKey] = CacheEntry(resolved.first, now + ttlMs)
+            // No TTL floor: a zero-TTL answer is used for this lookup
+            // only and never cached, and a short positive TTL expires
+            // on schedule instead of serving a stale address.
+            val ttlMs = (resolved.second * 1_000L).coerceAtMost(MAX_TTL_MS)
+            if (ttlMs > 0) {
+                cache[cacheKey] = CacheEntry(
+                    resolved.first,
+                    System.nanoTime() + ttlMs * 1_000_000L,
+                )
+            }
             return resolved.first
         }
 
@@ -406,13 +423,38 @@ private fun resolveViaCustomServers(
     return allAddresses.distinct() to minTtl
 }
 
+/**
+ * TLS parameters for a DoT connection to [dotHost]. Endpoint identification is
+ * always on: a hostname endpoint is matched against the certificate DNS names
+ * and an IP endpoint against its IP SANs, so a trusted chain for some other
+ * identity is not enough. SNI is only sent for hostname endpoints; an IP
+ * literal is not a valid SNI name.
+ */
+internal fun dotSslParameters(
+    dotHost: String,
+    params: SSLParameters = SSLParameters(),
+): SSLParameters {
+    val host = dotHost.trim().removeSurrounding("[", "]").trimEnd('.')
+    params.endpointIdentificationAlgorithm = "HTTPS"
+    params.serverNames = if (parseFixedAddress(host) == null) {
+        listOf(SNIHostName(host))
+    } else {
+        emptyList()
+    }
+    return params
+}
+
 private fun resolveViaDot(
     dotHostSpec: String,
     bootstrapServers: List<String>,
     hostname: String,
     qtypes: List<Int>,
 ): Pair<List<InetAddress>, Long> {
-    val (dotHost, dotPort) = parseDnsHostPort(dotHostSpec, defaultPort = 853)
+    val (rawDotHost, dotPort) = parseDnsHostPort(dotHostSpec, defaultPort = 853)
+    // The peer host handed to the socket factory is what endpoint
+    // identification checks, so it carries the same normalized form the TLS
+    // parameters are built from (no brackets, no trailing root dot).
+    val dotHost = rawDotHost.trim().removeSurrounding("[", "]").trimEnd('.')
     val dotAddresses = resolveDnsBootstrapAddresses(dotHost, bootstrapServers)
     if (dotAddresses.isEmpty()) {
         throw UnknownHostException("Cannot bootstrap DoT host: $dotHost")
@@ -427,12 +469,7 @@ private fun resolveViaDot(
                 val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
                 (sslFactory.createSocket(rawSocket, dotHost, dotPort, true) as SSLSocket).use { sslSocket ->
                     sslSocket.soTimeout = 4_000
-                    if (parseFixedAddress(dotHost) == null) {
-                        val params = sslSocket.sslParameters
-                        params.serverNames = listOf(SNIHostName(dotHost))
-                        params.endpointIdentificationAlgorithm = "HTTPS"
-                        sslSocket.sslParameters = params
-                    }
+                    sslSocket.sslParameters = dotSslParameters(dotHost, sslSocket.sslParameters)
                     sslSocket.startHandshake()
                     val out = DataOutputStream(sslSocket.outputStream)
                     val input = DataInputStream(sslSocket.inputStream)
@@ -477,6 +514,8 @@ private fun resolveViaDoh(
             .header("Accept", "application/dns-message")
             .post(wireQuery.toRequestBody(DNS_MESSAGE_MEDIA_TYPE))
             .build()
+        // A cleartext refusal aborts the whole lookup: asking again
+        // for the next qtype would prompt twice for one decision.
         val parsed = runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -485,7 +524,7 @@ private fun resolveViaDoh(
                 val bytes = response.body?.bytes() ?: return@use null
                 parseDnsWireResponse(expectedId = null, buf = bytes, length = bytes.size, requestedHost = hostname)
             }
-        }.getOrNull()
+        }.onFailure { if (it is CleartextDeniedException) throw it }.getOrNull()
         if (parsed != null && parsed.addresses.isNotEmpty()) {
             allAddresses.addAll(parsed.addresses)
             minTtl = minOf(minTtl, parsed.minTtlSeconds)
@@ -704,7 +743,9 @@ private fun parseDnsWireResponse(
         rcode = flags and 0x000F,
         truncated = (flags and 0x0200) != 0,
         addresses = addresses,
-        minTtlSeconds = if (minTtl == Long.MAX_VALUE) 120L else minTtl.coerceIn(30L, 600L),
+        // No floor: TTL 0 stays 0 so the caller does not cache the
+        // answer. Only the upper bound is enforced here.
+        minTtlSeconds = if (minTtl == Long.MAX_VALUE) 120L else minTtl.coerceAtMost(600L),
     )
 }
 
@@ -736,6 +777,12 @@ private inline fun decodeAnswerRecord(
     if (rdataOffset + rdLength > length) return -1
     val isIpRecord = (rrType == AppDnsResolver.QTYPE_A && rdLength == 4) ||
         (rrType == AppDnsResolver.QTYPE_AAAA && rdLength == 16)
+    // A CNAME hop bounds how long the chain's addresses may be
+    // cached: a short-lived alias must not keep serving the target
+    // it pointed at after the alias itself has expired.
+    if (rrClass == QCLASS_IN && rrType == QTYPE_CNAME) {
+        onTtl(ttl)
+    }
     if (rrClass == QCLASS_IN && isIpRecord) {
         val rawBytes = buf.copyOfRange(rdataOffset, rdataOffset + rdLength)
         runCatching {

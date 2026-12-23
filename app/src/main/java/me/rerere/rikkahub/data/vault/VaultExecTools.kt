@@ -149,6 +149,53 @@ private suspend fun runVaultExportEnv(
         isAuthorized = { name -> sessionManager.hasActiveAuthorization(name) },
         biometricGate = vaultBiometricGate(context),
     )
+    collectVaultEnvExports(selected, resolver, lines, exported, failures)
+    if (exported.isEmpty()) return fail("No credentials exported:\n" + failures.joinToString("\n") { "· $it" })
+
+    val wsRepository =
+        runCatching { getKoin().get<me.rerere.rikkahub.data.repository.WorkspaceRepository>() }.getOrNull()
+            ?: return fail("Workspace unavailable")
+    val destination =
+        resolveVaultExportDestination(wsRepository, o, "tmp/vault-env.sh")
+            .getOrElse { return fail(it.message ?: "Cannot resolve target workspace") }
+    val target = destination.target
+    val path = destination.path
+    lines[2] = "# delete after use: rm -f $path"
+    val writeResult = runCatching {
+        writeVaultExportFile(target.id, path, lines.joinToString("\n")) { id, absolutePath, content, overwrite, mode ->
+            wsRepository.writeAbsoluteText(id, absolutePath, content, overwrite, mode)
+        }
+    }.onFailure {
+        if (it is CancellationException) throw it
+        AppLog.w("VaultTools", "Failed to write vault-env.sh", it)
+    }
+    if (writeResult.isFailure) {
+        val reason = writeResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+        return fail("Failed to write the sandbox env file" + (reason?.let { ": $it" } ?: ""))
+    }
+
+    return listOf(
+        UIMessagePart.Text(
+            buildJsonObject {
+                put("exported", JsonArray(exported.map { JsonPrimitive(it) }))
+                put("workspace", target.name)
+                put("workspaceId", target.id)
+                put("path", path)
+                put("target", vaultTargetNote(target, path))
+                put("expiresAt", expiresLabel)
+                put("hint", "⚠ This file is **fully plaintext** (${exported.size} entries in total) and lives in workspace '${target.name}'. Source it there (source $path) and **delete it immediately** with rm -f $path when done. When reporting, the AI must **explicitly tell the user** which workspace holds the plaintext file and that it must be deleted.")
+            }.toString(),
+        ),
+    )
+}
+
+private suspend fun collectVaultEnvExports(
+    selected: List<me.rerere.rikkahub.data.db.entity.VaultCredentialEntity>,
+    resolver: CredentialResolver,
+    lines: MutableList<String>,
+    exported: MutableList<String>,
+    failures: MutableList<String>,
+) {
     for (entry in selected) {
         // 文件型凭证不能进 env 文件（值是标记 + Base64）；显式跳过并说明，不静默导出坏值。
         val skipReason = vaultExportSkipReason(entry.name, entry.type)
@@ -164,42 +211,6 @@ private suspend fun runVaultExportEnv(
             else -> failures += r.message
         }
     }
-    if (exported.isEmpty()) return fail("No credentials exported:\n" + failures.joinToString("\n") { "· $it" })
-
-    val wsRepository =
-        runCatching { getKoin().get<me.rerere.rikkahub.data.repository.WorkspaceRepository>() }.getOrNull()
-            ?: return fail("Workspace unavailable")
-    val destination =
-        resolveVaultExportDestination(wsRepository, o, "tmp/vault-env.sh")
-            .getOrElse { return fail(it.message ?: "Cannot resolve target workspace") }
-    val target = destination.target
-    val path = destination.path
-    lines[2] = "# delete after use: rm -f $path"
-    runCatching {
-        writeVaultExportFile(target.id, path, lines.joinToString("\n")) { id, absolutePath, content, overwrite, mode ->
-            wsRepository.writeAbsoluteText(id, absolutePath, content, overwrite, mode)
-        }
-    }
-        .onFailure {
-            if (it is CancellationException) throw it
-            AppLog.w("VaultTools", "Failed to write vault-env.sh", it)
-        }
-        .getOrNull()
-        ?: return fail("Failed to write the sandbox env file")
-
-    return listOf(
-        UIMessagePart.Text(
-            buildJsonObject {
-                put("exported", JsonArray(exported.map { JsonPrimitive(it) }))
-                put("workspace", target.name)
-                put("workspaceId", target.id)
-                put("path", path)
-                put("target", vaultTargetNote(target, path))
-                put("expiresAt", expiresLabel)
-                put("hint", "⚠ This file is **fully plaintext** (${exported.size} entries in total) and lives in workspace '${target.name}'. Source it there (source $path) and **delete it immediately** with rm -f $path when done. When reporting, the AI must **explicitly tell the user** which workspace holds the plaintext file and that it must be deleted.")
-            }.toString(),
-        ),
-    )
 }
 
 /** Entries whose value is not a plain env string, with the channel to use instead. */

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import me.rerere.rikkahub.data.db.entity.VaultAuditDefaults
 import me.rerere.rikkahub.data.db.entity.VaultAuditLogEntity
 
@@ -30,12 +31,31 @@ interface VaultAuditLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: VaultAuditLogEntity)
 
-    /** 删除早于 cutoff 的记录（时间维度清理）；关键动作（[VaultAuditDefaults.PROTECTED_ACTIONS]）豁免。 */
-    @Query("DELETE FROM vault_audit_log WHERE tsMs < :cutoffMs AND action NOT IN (:protectedActions)")
+    /**
+     * 删除早于 cutoff 的记录（时间维度清理）；关键动作豁免。
+     * 分类口径与 [VaultAuditDefaults.isProtectedAction] 一致：剥离 `#` 结果后缀后
+     * 命中保护名单，或属带格式/用途后缀的导出动作（`export-…` / `export_…`）。
+     */
+    @Query(
+        """
+        DELETE FROM vault_audit_log WHERE tsMs < :cutoffMs
+          AND substr(action, 1, instr(action || '#', '#') - 1) NOT IN (:protectedActions)
+          AND substr(action, 1, instr(action || '#', '#') - 1) NOT LIKE 'export-%'
+          AND substr(action, 1, instr(action || '#', '#') - 1) NOT LIKE 'export\_%' ESCAPE '\'
+        """
+    )
     suspend fun deleteOlderThan(cutoffMs: Long, protectedActions: List<String>)
 
-    /** 只保留最新 keep 条，删除其余更旧的；关键动作豁免（长留存）。 */
-    @Query("DELETE FROM vault_audit_log WHERE id NOT IN (SELECT id FROM vault_audit_log ORDER BY tsMs DESC LIMIT :keep) AND action NOT IN (:protectedActions)")
+    /** 只保留最新 keep 条，删除其余更旧的；关键动作豁免（长留存，分类口径同上）。 */
+    @Query(
+        """
+        DELETE FROM vault_audit_log
+        WHERE id NOT IN (SELECT id FROM vault_audit_log ORDER BY tsMs DESC LIMIT :keep)
+          AND substr(action, 1, instr(action || '#', '#') - 1) NOT IN (:protectedActions)
+          AND substr(action, 1, instr(action || '#', '#') - 1) NOT LIKE 'export-%'
+          AND substr(action, 1, instr(action || '#', '#') - 1) NOT LIKE 'export\_%' ESCAPE '\'
+        """
+    )
     suspend fun trimTo(keep: Int, protectedActions: List<String>)
 
     @Query("SELECT COUNT(*) FROM vault_audit_log")
@@ -69,4 +89,15 @@ interface VaultAuditLogDao {
 
     @Query("DELETE FROM vault_audit_log")
     suspend fun clearAll()
+
+    /**
+     * Clear the audit log and insert the receipt as one transaction: a
+     * failure or process exit between the two must not leave neither the
+     * old records nor the receipt. In-memory fakes inherit the default body.
+     */
+    @Transaction
+    suspend fun clearAllWithReceipt(receipt: VaultAuditLogEntity) {
+        clearAll()
+        insert(receipt)
+    }
 }

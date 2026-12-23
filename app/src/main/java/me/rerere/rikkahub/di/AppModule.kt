@@ -85,7 +85,10 @@ val appModule =
                 )
         }
         single { CronJobScheduler(get(), get()) }
-        single { SshHostRepository(get<me.rerere.rikkahub.data.db.AppDatabase>().sshHostDao()) }
+        single {
+            val db = get<me.rerere.rikkahub.data.db.AppDatabase>()
+            SshHostRepository(db.sshHostDao(), platformDao = db.sshHostPlatformDao())
+        }
         single { TelegramChatRepository(get<me.rerere.rikkahub.data.db.AppDatabase>().telegramChatDao()) }
         single { TelegramBotPreferences(get()) }
         single {

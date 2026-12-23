@@ -55,6 +55,15 @@ class CredentialImportRoundTripTest {
             type = CredentialType.CUSTOM,
         ),
         VaultExporter.Quad(
+            name = "EXAMPLE_LITERAL_DOLLAR",
+            // Literal $VAR text is the secret itself; export must not expand it.
+            plaintext = "prefix-\$PATH-suffix",
+            description = "字面美元符",
+            group = "Other",
+            publicKey = "ssh-ed25519 example-public-key-placeholder",
+            type = CredentialType.SSH_KEY,
+        ),
+        VaultExporter.Quad(
             name = "EXAMPLE_TRAILING_BACKSLASH",
             // 值的最后一个字符是反斜杠：load-creds 导出后行尾是 `\\"`，易被误判成「引号未闭合」
             plaintext = "example-trailing\\",
@@ -108,11 +117,8 @@ class CredentialImportRoundTripTest {
 
     @Test
     fun `csv round trips`() {
-        // CSV 只有 name/value/description/group 四列，故不比对类型与公钥
         assertSameEntries(
             actual = VaultFormats.fromCsv(VaultFormats.toCsv(samples)).map { it.toParsedEntry() },
-            carriesType = false,
-            carriesPublicKey = false,
         )
     }
 
@@ -120,8 +126,6 @@ class CredentialImportRoundTripTest {
     fun `bitwarden json round trips`() {
         assertSameEntries(
             actual = VaultFormats.fromBitwarden(VaultFormats.toBitwarden(samples)).map { it.toParsedEntry() },
-            carriesType = false,
-            carriesPublicKey = false,
         )
     }
 
@@ -175,6 +179,37 @@ class CredentialImportRoundTripTest {
         assertEquals(1, entries.size)
         assertEquals("EXAMPLE_PEM_KEY", entries[0].name)
         assertEquals(pem, entries[0].value)
+    }
+
+    @Test
+    fun `load creds multiline continuation keeps indentation`() {
+        val content = "export EXAMPLE_INDENTED=\"line-one\n    indented line-two  \nline-three\"\n"
+        val entries = CredentialImporter.parse(content)
+        assertEquals(1, entries.size)
+        assertEquals("line-one\n    indented line-two  \nline-three", entries[0].value)
+    }
+
+    @Test
+    fun `load creds unterminated quote fails instead of swallowing later entries`() {
+        val content = listOf(
+            "export EXAMPLE_BROKEN='never-closed",
+            "export EXAMPLE_OK=\"example-value-0001\"",
+        ).joinToString("\n")
+        val e = assertThrows(IllegalArgumentException::class.java) {
+            CredentialImporter.parse(content)
+        }
+        assertTrue(e.message!!.contains("EXAMPLE_BROKEN"))
+        assertTrue(e.message!!.contains("line 1"))
+    }
+
+    @Test
+    fun `null export stream is a failure not a success`() {
+        assertThrows(java.io.IOException::class.java) {
+            VaultFormats.writeExportBytes(null, "example".encodeToByteArray())
+        }
+        val out = java.io.ByteArrayOutputStream()
+        VaultFormats.writeExportBytes(out, "example".encodeToByteArray())
+        assertEquals("example", out.toString())
     }
 
     private fun assertSameEntries(

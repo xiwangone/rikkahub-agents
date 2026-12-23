@@ -640,8 +640,11 @@ private fun createShellTool(
         val effectiveTimeoutSeconds = timeoutSeconds?.coerceIn(1L, SHELL_TIMEOUT_MAX_SECONDS)
             ?: (WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS / 1_000L)
         val timeoutMillis = effectiveTimeoutSeconds * 1_000L
-        // env: { 环境变量名: 值 } —— 值以 `$$` 开头时按凭证名解析，其余按字面值；进程内注入，不落盘、AI 不见明文
-        val resolvedEnv = resolveInjectedEnvDetailed(params)
+        // env: { 环境变量名: 值 } —— 值以 `$$` 开头时按凭证名解析，其余按字面值；进程内注入，不落盘、AI 不见明文。
+        // SSH 远程工作区按目标主机校验 endpoint 绑定（本地工作区不校验）。
+        val resolvedEnv = resolveInjectedEnvDetailed(
+            params, workspaceEnvDestination(workspaceRepository, targetWorkspaceId),
+        )
         resolvedEnv.error?.let { return@Tool listOf(UIMessagePart.Text(it)) }
         val injectedEnv = envWithSecretKeyNames(resolvedEnv.env, resolvedEnv.secrets)
 
@@ -803,8 +806,11 @@ private fun createRunBackgroundTool(
         }
         val cwd = targetLayout.relativeToWorkspace(rawCwd)
 
-        // env: { 环境变量名: 值 } —— 同 workspace_shell：`$$` 前缀走凭证库，其余字面值；不落盘、AI 不见明文
-        val resolvedEnv = resolveInjectedEnvDetailed(params)
+        // env: { 环境变量名: 值 } —— 同 workspace_shell：`$$` 前缀走凭证库，其余字面值；不落盘、AI 不见明文。
+        // SSH 远程工作区按目标主机校验 endpoint 绑定（本地工作区不校验）。
+        val resolvedEnv = resolveInjectedEnvDetailed(
+            params, workspaceEnvDestination(workspaceRepository, wsId),
+        )
         resolvedEnv.error?.let { return@Tool listOf(UIMessagePart.Text(it)) }
 
         val status = workspaceRepository.startBackground(

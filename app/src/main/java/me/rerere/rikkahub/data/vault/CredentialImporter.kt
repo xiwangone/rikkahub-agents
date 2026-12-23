@@ -136,8 +136,10 @@ object CredentialImporter {
         var pendingType: String? = null
         var pendingMeta: String? = null
         val lines = content.lineSequence().iterator()
+        var lineNo = 0
         while (lines.hasNext()) {
             val rawLine = lines.next()
+            lineNo++
             val line = rawLine.trim()
             when {
                 line.isEmpty() -> Unit
@@ -188,10 +190,27 @@ object CredentialImporter {
                     var rawValue = export.substring(eq + 1).trim()
                     val quote = rawValue.firstOrNull()?.takeIf { it == '"' || it == '\'' }
                     if (quote != null && !isQuotedClosed(rawValue, quote)) {
+                        val startLine = lineNo
                         val sb = StringBuilder(rawValue)
+                        var closed = false
                         while (lines.hasNext()) {
-                            sb.append('\n').append(lines.next().trim())
-                            if (isQuotedClosed(sb.toString(), quote)) break
+                            // Continuation lines are value content: keep them
+                            // verbatim (indentation included), only the closing
+                            // quote detection ignores trailing whitespace.
+                            val continuation = lines.next()
+                            lineNo++
+                            sb.append('\n').append(continuation)
+                            if (isQuotedClosed(sb.toString(), quote)) {
+                                closed = true
+                                break
+                            }
+                        }
+                        if (!closed) {
+                            // An unterminated quote would otherwise swallow
+                            // every following entry into this value.
+                            throw IllegalArgumentException(
+                                "Unterminated quoted value for $name starting at line $startLine",
+                            )
                         }
                         rawValue = sb.toString()
                     }
@@ -262,11 +281,13 @@ object CredentialImporter {
      * 就不对称——用户会看到值里平白多出反斜杠。单引号是 shell 里唯一的无转义引号，原样返回。
      */
     private fun unquote(s: String): String {
-        if (s.length >= 2 && s.first() == '"' && s.last() == '"') {
-            return unescapeShellDoubleQuoted(s.substring(1, s.length - 1))
+        // Trailing whitespace after the closing quote is syntax, not value.
+        val trimmed = s.trimEnd()
+        if (trimmed.length >= 2 && trimmed.first() == '"' && trimmed.last() == '"') {
+            return unescapeShellDoubleQuoted(trimmed.substring(1, trimmed.length - 1))
         }
-        if (s.length >= 2 && s.first() == '\'' && s.last() == '\'') {
-            return s.substring(1, s.length - 1)
+        if (trimmed.length >= 2 && trimmed.first() == '\'' && trimmed.last() == '\'') {
+            return trimmed.substring(1, trimmed.length - 1)
         }
         return s
     }

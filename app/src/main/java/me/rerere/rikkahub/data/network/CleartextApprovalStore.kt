@@ -33,7 +33,28 @@ enum class CleartextApprovalScope {
 }
 
 /**
- * Approved plain-http hosts, in the two scopes that outlive one request.
+ * Canonical approval key for one cleartext host and effective port.
+ * The separator is not a host character, so IPv6 literals stay
+ * unambiguous. Records written before approvals were port-scoped are
+ * bare host names: they never match a key built here, so the first
+ * request to each port asks again instead of silently widening the
+ * old grant to every port on the host.
+ */
+internal fun cleartextApprovalKey(host: String, port: Int): String =
+    "${CleartextGate.normalizeHost(host)}|$port"
+
+/** Display form of an approval key: `host:port`, `[ipv6]:port`, or a legacy bare host. */
+internal fun cleartextApprovalDisplay(key: String): String {
+    val separator = key.lastIndexOf('|')
+    if (separator <= 0) return key
+    val host = key.substring(0, separator)
+    val port = key.substring(separator + 1)
+    return if (host.contains(':')) "[$host]:$port" else "$host:$port"
+}
+
+/**
+ * Approved plain-http host/port pairs, in the two scopes that outlive
+ * one request.
  *
  * Session grants live in memory only: the HTTP layer has no conversation
  * context to scope them to (requests come from providers, tools, sync and
@@ -55,7 +76,10 @@ class CleartextApprovalStore(private val context: Context) {
     val sessionApproved: StateFlow<Set<String>> = _sessionApproved.asStateFlow()
 
     val alwaysApprovedFlow: Flow<Set<String>> = store.data.map { prefs ->
-        prefs[keyAlwaysHosts].orEmpty().map(CleartextGate::normalizeHost).toSet()
+        prefs[keyAlwaysHosts].orEmpty()
+            .map { it.trim().lowercase(java.util.Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
     }
 
     @Volatile
@@ -74,35 +98,43 @@ class CleartextApprovalStore(private val context: Context) {
         if (alwaysSnapshot == null) alwaysSnapshot = loaded
     }
 
-    fun isApproved(host: String): Boolean {
-        val normalized = CleartextGate.normalizeHost(host)
-        if (sessionHosts.contains(normalized)) return true
+    fun isApproved(host: String, port: Int): Boolean {
+        val key = cleartextApprovalKey(host, port)
+        if (sessionHosts.contains(key)) return true
         ensureLoaded()
-        return alwaysSnapshot?.contains(normalized) == true
+        return alwaysSnapshot?.contains(key) == true
     }
 
-    fun grantSession(host: String) {
-        val normalized = CleartextGate.normalizeHost(host)
-        if (sessionHosts.add(normalized)) {
+    fun grantSession(host: String, port: Int) {
+        val key = cleartextApprovalKey(host, port)
+        if (sessionHosts.add(key)) {
             _sessionApproved.value = sessionHosts.toSet()
-            AppLog.i(TAG, "cleartext host approved for this app session: $normalized")
+            AppLog.i(
+                TAG,
+                "cleartext host approved for this app session: ${cleartextApprovalDisplay(key)}",
+            )
         }
     }
 
-    suspend fun grantAlways(host: String) {
-        val normalized = CleartextGate.normalizeHost(host)
+    suspend fun grantAlways(host: String, port: Int) {
+        val key = cleartextApprovalKey(host, port)
+        // Drop the legacy host-only record for this host: it no longer
+        // grants anything, and leaving it listed would imply coverage
+        // the port-scoped key does not have.
+        val legacy = CleartextGate.normalizeHost(host)
         store.edit { prefs ->
-            prefs[keyAlwaysHosts] = prefs[keyAlwaysHosts].orEmpty() + normalized
+            prefs[keyAlwaysHosts] = prefs[keyAlwaysHosts].orEmpty() - legacy + key
         }
-        AppLog.i(TAG, "cleartext host approved permanently: $normalized")
+        AppLog.i(TAG, "cleartext host approved permanently: ${cleartextApprovalDisplay(key)}")
     }
 
-    suspend fun revokeAlways(host: String) {
-        val normalized = CleartextGate.normalizeHost(host)
+    /** Revoke one stored approval [key] exactly as listed (legacy bare hosts included). */
+    suspend fun revokeAlways(key: String) {
+        val normalized = key.trim().lowercase(java.util.Locale.ROOT)
         store.edit { prefs ->
             prefs[keyAlwaysHosts] = prefs[keyAlwaysHosts].orEmpty() - normalized
         }
-        AppLog.i(TAG, "cleartext host approval revoked: $normalized")
+        AppLog.i(TAG, "cleartext host approval revoked: ${cleartextApprovalDisplay(normalized)}")
     }
 
     fun revokeAllSession() {
@@ -121,9 +153,16 @@ class CleartextApprovalStore(private val context: Context) {
     /** 备份导出用快照：永久放行主机集（会话级放行不进备份）。 */
     suspend fun currentAlways(): Set<String> = alwaysApprovedFlow.first()
 
-    /** 备份恢复用整份替换；主机名按与 grantAlways 相同的口径归一化。 */
+    /**
+     * 备份恢复用整份替换。条目原样保留（只做大小写归一）：旧备份里的
+     * host-only 条目不匹配任何 host|port 键，恢复后首次访问对应端口
+     * 会重新询问，不会把旧授权扩大到全部端口。
+     */
     suspend fun restoreAlways(hosts: Set<String>) {
-        val normalized = hosts.map(CleartextGate::normalizeHost).filter { it.isNotEmpty() }.toSet()
+        val normalized = hosts
+            .map { it.trim().lowercase(java.util.Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
         store.edit { prefs ->
             if (normalized.isEmpty()) prefs.remove(keyAlwaysHosts) else prefs[keyAlwaysHosts] = normalized
         }

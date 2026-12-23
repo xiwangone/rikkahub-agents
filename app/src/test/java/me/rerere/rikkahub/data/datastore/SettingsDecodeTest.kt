@@ -1,8 +1,14 @@
 package me.rerere.rikkahub.data.datastore
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.search.SearchServiceOptions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -94,5 +100,33 @@ class SettingsDecodeTest {
 
         assertEquals(6, buttons.size)
         assertEquals(InputButtonType.MODEL_SELECTOR, buttons.first().type)
+    }
+
+    /** 旧安装写出的 Settings JSON 没有 subAgents 键，必须仍能解码并默认空列表。 */
+    @Test
+    fun `settings decodes when the subAgents key is absent`() {
+        val fullJson = JsonInstant.encodeToString(Settings())
+        val withoutSubAgents = JsonObject(
+            JsonInstant.parseToJsonElement(fullJson).jsonObject.filterKeys { it != "subAgents" }
+        )
+
+        val decoded = JsonInstant.decodeFromString<Settings>(withoutSubAgents.toString())
+
+        assertTrue(decoded.subAgents.isEmpty())
+    }
+
+    /** reasoningLevel 的 max 字面量必须解码为 ReasoningLevel.MAX，而不是未知枚举报错。 */
+    @Test
+    fun `assistant decodes a reasoningLevel of max`() {
+        val fullJson = JsonInstant.encodeToString(Assistant())
+        val withMaxReasoning = JsonObject(
+            JsonInstant.parseToJsonElement(fullJson).jsonObject.toMutableMap().apply {
+                put("reasoningLevel", JsonPrimitive("max"))
+            }
+        )
+
+        val decoded = JsonInstant.decodeFromString<Assistant>(withMaxReasoning.toString())
+
+        assertEquals(ReasoningLevel.MAX, decoded.reasoningLevel)
     }
 }

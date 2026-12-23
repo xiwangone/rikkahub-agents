@@ -40,6 +40,7 @@ class UndecryptableCredentialException(
 
 class SshHostRepository(
     private val dao: SshHostDao,
+    private val platformDao: me.rerere.rikkahub.data.db.dao.SshHostPlatformDao? = null,
     // 主机改名后同步远程工作区跳板引用的回调；null 时运行时经 Koin 取
     // WorkspaceRepository（避免构造期循环依赖），单测可注入假实现。
     private val workspaceJumpHostRenamer: (suspend (oldName: String, newName: String) -> Unit)? = null,
@@ -184,6 +185,18 @@ class SshHostRepository(
             dao.recordConnectionResult(name, System.currentTimeMillis(), address, ok) > 0
         }.onFailure { e ->
             AppLog.w("SshHostRepo", "record connection result failed for $name", e)
+        }.getOrDefault(false)
+
+    /**
+     * 记录自动探测到的平台：只写 AUTO 行（手动选过的平台不覆盖，见 DAO）。
+     * 失败永不抛错：平台写不回去不能反过来把一次成功的连接报成失败。
+     * 返回是否写成功（供单测断言；调用方不关心时忽略）。
+     */
+    suspend fun recordDetectedPlatform(name: String, isWindows: Boolean): Boolean =
+        runCatching {
+            (platformDao?.recordDetectedPlatform(name, if (isWindows) "WINDOWS" else "LINUX") ?: 0) > 0
+        }.onFailure { e ->
+            AppLog.w("SshHostRepo", "record detected platform failed for $name", e)
         }.getOrDefault(false)
 
     /**

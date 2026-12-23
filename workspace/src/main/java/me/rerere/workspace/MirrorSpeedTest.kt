@@ -114,7 +114,12 @@ private fun probeUrlLatency(url: String): Long? {
     // fails and the denial is logged instead of silently succeeding.
     val parsed = URL(url)
     try {
-        me.rerere.common.http.CleartextGate.requireAllowed(parsed.protocol, parsed.host, prompt = false)
+        me.rerere.common.http.CleartextGate.requireAllowed(
+            parsed.protocol,
+            parsed.host,
+            if (parsed.port > 0) parsed.port else parsed.defaultPort,
+            prompt = false,
+        )
     } catch (e: me.rerere.common.http.CleartextDeniedException) {
         AppLogger.w("MirrorSpeedTest", "probe skipped, cleartext not approved: ${e.message}")
         return null

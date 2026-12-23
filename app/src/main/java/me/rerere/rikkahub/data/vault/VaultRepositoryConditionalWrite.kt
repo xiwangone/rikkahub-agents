@@ -84,6 +84,12 @@ suspend fun CredentialVaultRepository.deleteTrashedIfUnchanged(expected: VaultCr
  * credential deleted, trashed, or edited during the request is never
  * resurrected or overwritten by the delayed response; returns false so
  * the caller can fail explicitly instead of using the rotated token.
+ *
+ * Rotation replaces only the main value: extra multi-value fields (with
+ * their expiry/biometric flags) are merged from the full stored form
+ * under the same lock, and the metadata summary is regenerated from the
+ * merged form. A stored form that cannot be decrypted or parsed leaves
+ * the row untouched (false) instead of dropping its fields.
  */
 suspend fun CredentialVaultRepository.updateRefreshTokenIfUnchanged(
     expected: VaultCredentialEntity,
@@ -92,9 +98,22 @@ suspend fun CredentialVaultRepository.updateRefreshTokenIfUnchanged(
 ): Boolean = writeMutex.withLock {
     if (isVaultEntryTrashed(expected.metaJson)) return@withLock false
     val current = dao.getByName(expected.name)
-    if (current != expected || decryptValue(current) != expectedSecret) return@withLock false
-    val cleanValue = CredentialValueSanitizer.sanitize(rotatedValue)
-    if (cleanValue.isBlank()) return@withLock false
+    if (current != expected) return@withLock false
+    val oldStored = decryptStoredValue(current) ?: return@withLock false
+    val oldParsed = VaultMultiValue.parseOrNull(oldStored) ?: return@withLock false
+    if (oldParsed.main != expectedSecret) return@withLock false
+    val cleanMain = CredentialValueSanitizer.sanitize(rotatedValue)
+    if (cleanMain.isBlank()) return@withLock false
+    // The rotated token is a literal main value, never an envelope: encode
+    // it with the old fields so they survive even if the token text happens
+    // to start with the envelope prefix.
+    val cleanValue = if (oldParsed.fields.isEmpty() &&
+        !oldStored.trimStart().startsWith(VaultMultiValue.VALUE_PREFIX)
+    ) {
+        cleanMain
+    } else {
+        VaultMultiValue.encode(cleanMain, oldParsed.fields, forceEnvelope = true)
+    }
     val finalType = resolveType(current.type, current.type, current.name, cleanValue, current.publicKey)
     val valueFp = fingerprint(cleanValue)
     dao.update(

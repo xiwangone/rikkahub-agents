@@ -12,4 +12,6 @@ import kotlinx.serialization.Serializable
 data class TerminalQuickCommand(
     val label: String,
     val command: String,
+    /** 分组名，空 = 未分组；旧数据无此字段时按空读。 */
+    val group: String = "",
 )

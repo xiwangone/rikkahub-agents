@@ -26,14 +26,18 @@ API, and keep `:app:compileDebugUnitTestKotlin` green.
 | PreferenceStoreMigrationHelpersTest | 只缺 JsonNull 导入 |
 | WorkspaceDetailVMTest 的导出计划用例 | 拆到 WorkspaceFolderExportPlanTest（planWorkspaceFolderExport 本地已有） |
 
-## 仍留在这里的
+## 仍留在这里的（2026-12-23 复核）
 
 | 测试 | 原因 |
 |---|---|
-| browser/BrowserAiActionTest.kt | 依赖 ExTV 的浏览器 AI 操作条重设计（BrowserAiActionKind / BrowserAiActionOutcome 等新模型），外加 16 个新字符串 × 7 种语言；属于 UI 功能移植，不是测试修补。 |
-| data/datastore/PreferencesStoreTest.kt | 依赖 AutoCompactionThresholdMode / getContextCompactionTargetTokens 等 ExTV 的自动压缩阈值体系。本地已有 autoCompressMode，照搬会造成两套并存的自动压缩配置，需要先做设计取舍。 |
-| service/ChatServiceTest.kt | 18 例：2 例依赖 AutoCompactionThresholdMode（同上，会形成第二套自动压缩）；另有 findToolCallPart / replaceToolCallPart / isStalledTurn 本地不存在。外部搜索策略（shouldUseExternalWebSearch）与 backgroundTextGenerationParams 的 6 例理论上可拆出单独回收。 |
-| ui/pages/extensions/workspace/WorkspaceDetailVMTest.kt | 只剩 flattenWorkspaceTree 用例；本地文件页没有可展开的树形视图，等该 UI 移植后再回收。 |
+| data/datastore/PreferencesStoreTest.kt（剩 4 例） | 依赖 AutoCompactionThresholdMode / getContextCompactionTargetTokens 等自动压缩阈值体系，本地仍无此符号。本地已有 autoCompressMode，照搬会造成两套并存的自动压缩配置，需要先做设计取舍。其余 2 例（subAgents 缺键解码、reasoningLevel max 解码）已回收到 SettingsDecodeTest。 |
+| service/ChatServiceTest.kt（剩 12 例） | 2 例依赖 AutoCompactionThresholdMode（同上）；findToolCallPart / replaceToolCallPart / isStalledTurn 本地仍不存在。其余 6 例已回收：backgroundTextGenerationParams 适配现签名（多 conversationId）进 BackgroundGenerationParamsTest，外部搜索策略 5 例适配现签名（Boolean 入参）进 SearchToolPolicyTest。 |
+| ui/pages/extensions/workspace/WorkspaceDetailVMTest.kt（4 例） | 只剩 flattenWorkspaceTree 用例；本地文件页仍没有可展开的树形视图、本地无此符号，等该 UI 落地后再回收。 |
+
+browser/BrowserAiActionTest.kt 已于 2026-12-23 回收：本地 trail 是字符串列表
+（appendAction / recentActionsFlow，上限 20），与隔离版的 begin/complete 结构化
+模型不同形，按现 API 改写为 BrowserAiActionTrailTest（最新在前、空白忽略、上限
+淘汰），隔离文件已删除。
 
 ## 备注
 

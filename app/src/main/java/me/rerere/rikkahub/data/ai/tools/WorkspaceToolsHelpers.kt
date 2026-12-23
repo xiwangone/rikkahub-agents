@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.ai.tools.inject.unmaskableNote
 import me.rerere.rikkahub.data.ai.tools.inject.vaultSecretInjector
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.vault.CredentialDestination
 import me.rerere.workspace.BackgroundStatus
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceLayout
@@ -190,9 +191,26 @@ internal class ResolvedInjectedEnv(val injected: InjectedEnv, val error: String?
     override fun toString(): String = "ResolvedInjectedEnv($injected, error=$error)"
 }
 
+/**
+ * env 注入的目的地：SSH 远程工作区按其逻辑 host/port/username 校验
+ * endpoint 绑定（与 ssh 工具 env 同口径）；本地工作区返回 null（不校验）。
+ * SSH 配置读不出来时显式失败，不按本地注入放行。
+ */
+internal suspend fun workspaceEnvDestination(
+    workspaceRepository: WorkspaceRepository,
+    workspaceId: String,
+): CredentialDestination? {
+    val entity = workspaceRepository.getById(workspaceId) ?: return null
+    if (!entity.isSsh()) return null
+    val settings = entity.sshSettings()
+        ?: error("SSH workspace config is unreadable; env injection refused")
+    return CredentialDestination.Ssh(settings.host, settings.port, settings.username)
+}
+
 internal suspend fun resolveInjectedEnvDetailed(
     params: JsonObject,
-    injector: SecretInjector = vaultSecretInjector(INJECT_CALLER_WORKSPACE),
+    destination: CredentialDestination? = null,
+    injector: SecretInjector = vaultSecretInjector(INJECT_CALLER_WORKSPACE, destination),
 ): ResolvedInjectedEnv =
     when (val r = injector.prepare(params["env"])) {
         is InjectionResult.Ok -> ResolvedInjectedEnv(r.injected, null)

@@ -20,6 +20,7 @@ class CleartextGateTest {
     @After
     fun tearDown() {
         CleartextGate.handler = null
+        CleartextGate.allowHttpsDowngrade = false
     }
 
     @Test
@@ -52,7 +53,7 @@ class CleartextGateTest {
     @Test
     fun `https and direct http never reach the handler`() {
         var calls = 0
-        CleartextGate.handler = { _, _ -> calls++; false }
+        CleartextGate.handler = { _, _, _ -> calls++; false }
         CleartextGate.requireAllowed("https", "example.com")
         CleartextGate.requireAllowed("http", "192.168.1.10")
         CleartextGate.requireAllowed("http", "nas.local")
@@ -73,8 +74,8 @@ class CleartextGateTest {
 
     @Test
     fun `handler decision and prompt flag are honored`() {
-        val seen = mutableListOf<Pair<String, Boolean>>()
-        CleartextGate.handler = { host, prompt -> seen += host to prompt; prompt }
+        val seen = mutableListOf<Triple<String, Int, Boolean>>()
+        CleartextGate.handler = { host, port, prompt -> seen += Triple(host, port, prompt); prompt }
         CleartextGate.requireAllowed("http", "Example.COM.")
         try {
             CleartextGate.requireAllowed("http", "example.com", prompt = false)
@@ -82,7 +83,10 @@ class CleartextGateTest {
         } catch (e: CleartextDeniedException) {
             assertEquals("example.com", e.host)
         }
-        assertEquals(listOf("example.com" to true, "example.com" to false), seen)
+        assertEquals(
+            listOf(Triple("example.com", 80, true), Triple("example.com", 80, false)),
+            seen,
+        )
     }
 
     private class FakeChain(private val request: Request) : Interceptor.Chain {
@@ -160,7 +164,7 @@ class CleartextGateTest {
     @Test
     fun `application interceptor tags approved target and network hop reuses it`() {
         var prompts = 0
-        CleartextGate.handler = { _, _ -> prompts++; true }
+        CleartextGate.handler = { _, _, _ -> prompts++; true }
         val request = Request.Builder().url("http://example.com/v1").build()
         val appChain = FakeChain(request)
         CleartextApplicationInterceptor().intercept(appChain)
@@ -196,7 +200,7 @@ class CleartextGateTest {
     @Test
     fun `redirect to a different port on the same host needs its own one-call approval`() {
         var prompts = 0
-        CleartextGate.handler = { _, _ -> prompts++; true }
+        CleartextGate.handler = { _, _, _ -> prompts++; true }
         val appChain = FakeChain(Request.Builder().url("http://example.com/start").build())
         CleartextApplicationInterceptor().intercept(appChain)
         assertEquals(1, prompts)
@@ -218,7 +222,7 @@ class CleartextGateTest {
     @Test
     fun `network interceptor gates https to http downgrade hop`() {
         var prompts = 0
-        CleartextGate.handler = { _, _ -> prompts++; false }
+        CleartextGate.handler = { _, _, _ -> prompts++; false }
         val downgrade = Request.Builder().url("http://example.com/landing").build()
         try {
             CleartextNetworkInterceptor().intercept(FakeChain(downgrade))
@@ -238,7 +242,7 @@ class CleartextGateTest {
     @Test
     fun `https to http downgrade is refused for private approved and public targets`() {
         var prompts = 0
-        CleartextGate.handler = { _, _ -> prompts++; true }
+        CleartextGate.handler = { _, _, _ -> prompts++; true }
         val origin = taggedOrigin(
             Request.Builder().url("https://api.example.com/v1")
                 .header("Authorization", "Bearer secret")
@@ -265,8 +269,27 @@ class CleartextGateTest {
     }
 
     @Test
+    fun `https downgrade passes only with explicit opt-in and still prompts for public target`() {
+        var prompts = 0
+        CleartextGate.handler = { _, _, _ -> prompts++; true }
+        CleartextGate.allowHttpsDowngrade = true
+        val origin = taggedOrigin(
+            Request.Builder().url("https://api.example.com/v1")
+                .header("X-Api-Key", "secret")
+                .build(),
+        )
+        val chain = FakeChain(origin.newBuilder().url("http://other.example.net/v1").build())
+        CleartextNetworkInterceptor().intercept(chain)
+        val proceeded = checkNotNull(chain.proceeded)
+        // Public downgrade target still went through cleartext approval,
+        // and credential headers did not follow the origin change.
+        assertEquals(1, prompts)
+        assertEquals(null, proceeded.header("X-Api-Key"))
+    }
+
+    @Test
     fun `http to https upgrade and same scheme hops still pass`() {
-        CleartextGate.handler = { _, _ -> true }
+        CleartextGate.handler = { _, _, _ -> true }
         val origin = taggedOrigin(Request.Builder().url("http://192.168.1.10/v1").build())
         val upgraded = FakeChain(origin.newBuilder().url("https://api.example.com/v1").build())
         CleartextNetworkInterceptor().intercept(upgraded)
@@ -274,8 +297,50 @@ class CleartextGateTest {
     }
 
     @Test
+    fun `mid call https downgrade back to the approved http target is refused`() {
+        var prompts = 0
+        CleartextGate.handler = { _, _, _ -> prompts++; true }
+        // First hop: approved plain http.
+        val origin = taggedOrigin(Request.Builder().url("http://example.com/start").build())
+        assertEquals(1, prompts)
+        val firstHop = FakeChain(origin)
+        CleartextNetworkInterceptor().intercept(firstHop)
+        // Second hop upgrades to https.
+        val upgraded = checkNotNull(firstHop.proceeded).newBuilder()
+            .url("https://example.com/start")
+            .build()
+        val secondHop = FakeChain(upgraded)
+        CleartextNetworkInterceptor().intercept(secondHop)
+        assertTrue(secondHop.proceeded != null)
+        // Third hop drops back to the originally approved http target:
+        // adjacent-hop downgrade, refused without a new prompt even
+        // though the one-call approval tag matches this exact target.
+        val downgraded = checkNotNull(secondHop.proceeded).newBuilder()
+            .url("http://example.com/start")
+            .build()
+        val thirdHop = FakeChain(downgraded)
+        try {
+            CleartextNetworkInterceptor().intercept(thirdHop)
+            fail("expected CleartextDeniedException")
+        } catch (e: CleartextDeniedException) {
+            assertTrue(e.message!!.contains("downgrade"))
+        }
+        assertEquals(null, thirdHop.proceeded)
+        assertEquals(1, prompts)
+    }
+
+    @Test
+    fun `approval handler receives the effective port`() {
+        val seenPorts = mutableListOf<Int>()
+        CleartextGate.handler = { _, port, _ -> seenPorts += port; true }
+        CleartextGate.requireAllowed("http", "example.com", 8080)
+        CleartextGate.requireAllowed("http", "example.com")
+        assertEquals(listOf(8080, 80), seenPorts)
+    }
+
+    @Test
     fun `cross host redirect strips credential headers but same host keeps them`() {
-        CleartextGate.handler = { _, _ -> true }
+        CleartextGate.handler = { _, _, _ -> true }
         val origin = taggedOrigin(
             Request.Builder().url("https://api.example.com/v1")
                 .header("X-Auth-Token", "secret")

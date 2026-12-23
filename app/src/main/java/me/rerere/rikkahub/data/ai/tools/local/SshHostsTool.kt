@@ -652,6 +652,26 @@ fun forgetSshHostKeyTool(context: Context): Tool = Tool(
 )
 
 /**
+ * Identity fields frozen by approval preparation (`host_id`) or bound by a
+ * task-scope decision (`bound_host_id`) must all name the host entry the
+ * display name resolves to. Returns the offending id, or null when every
+ * field present agrees with [resolvedId].
+ */
+internal fun sshHostIdentityMismatch(args: JsonObject, resolvedId: String): String? =
+    listOf("host_id", "saved_host_id", "hostId", "bound_host_id")
+        .mapNotNull { args.optString(it)?.takeIf { id -> id.isNotBlank() } }
+        .firstOrNull { it != resolvedId }
+
+/** Candidate chain for one call: a bound call stays on the bound entry. */
+internal fun <T> sshCandidatesWithinBound(
+    candidates: List<T>,
+    boundHostId: String?,
+    idOf: (T) -> String,
+): List<T> =
+    if (boundHostId.isNullOrBlank()) candidates
+    else candidates.filter { idOf(it) == boundHostId }
+
+/**
  * Run a command on a saved host without re-passing credentials.
  *
  * @param settingsStore 全局默认平台来源；为 null 时全局默认一级不参与解析（工具参数、
@@ -698,9 +718,50 @@ fun sshExecSavedTool(
                     put("description", "Remote platform for this call: 'auto' (default; falls back to the saved host's stored platform, then the cached banner result, then the global default, then command-shape heuristics), 'linux' or 'windows'. Overrides the stored platform for this call only.")
                 })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout, default 30, max 300") })
+                put("host_id", buildJsonObject { put("type", "string"); put("description", "Stable saved-host id, normally filled by approval preparation from name; when present it must match the entry name resolves to.") })
+                put("bound_host_id", buildJsonObject { put("type", "string"); put("description", "Task-scope bound saved-host id; when present only that entry is tried (no fallback entries). Normally set by the runner, not the caller.") })
             },
             required = listOf("name")
         )
+    },
+    prepareForApproval = { input ->
+        val p = input.jsonObjectOrNull
+        val name = p?.optString("name")?.takeIf { it.isNotBlank() }
+        when {
+            p == null || name == null ->
+                me.rerere.ai.core.ToolApprovalPreparation.Prepared(input)
+            // Already frozen: keep the identity the approval card shows,
+            // even if the entry changed since; execute re-verifies it.
+            !p.optString("host_id").isNullOrBlank() ->
+                me.rerere.ai.core.ToolApprovalPreparation.Prepared(input)
+            else -> {
+                val entity = runCatching { repo.getByName(name) }.getOrNull()
+                if (entity == null) {
+                    me.rerere.ai.core.ToolApprovalPreparation.Failed(
+                        listOf(
+                            UIMessagePart.Text(
+                                ToolErrors.envelopeFor(
+                                    error = "invalid_argument",
+                                    message = "no saved host: $name",
+                                    hint = "Check the parameter values and retry with corrected arguments.",
+                                ).toString(),
+                            ),
+                        ),
+                    )
+                } else {
+                    me.rerere.ai.core.ToolApprovalPreparation.Prepared(
+                        JsonObject(
+                            p + mapOf(
+                                "host_id" to JsonPrimitive(entity.id),
+                                "host_endpoint" to JsonPrimitive(
+                                    "${entity.user}@${entity.host}:${entity.port}",
+                                ),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
     },
     execute = { input ->
         val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
@@ -751,13 +812,27 @@ fun sshExecSavedTool(
                 ToolErrors.envelopeFor(error = "invalid_argument", message = "env key(s) not matching [A-Za-z_][A-Za-z0-9_]*: ${badEnvKeys.joinToString(", ")}", hint = "Rename or drop the offending keys and retry; nothing was executed on the remote host.").toString()
             ))
         }
-        // 统一注入服务：解析 + 旧写法护栏 + 凭证解析；injected 同时用于下方输出脱敏（方案 C）
-        val injected = readInjectedEnv(p)
-        val env = injected.env
         val h = repo.getByName(name)
             ?: return@Tool listOf(UIMessagePart.Text(
                 ToolErrors.envelopeFor(error = "invalid_argument", message = "no saved host: $name", hint = "Check the parameter values and retry with corrected arguments.").toString()
             ))
+        // Frozen/bound identity must be the entry the name resolves to now;
+        // a recreated entry under the same name is a different destination.
+        sshHostIdentityMismatch(p, h.id)?.let { mismatch ->
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(
+                    error = "host_identity_changed",
+                    message = "saved host '$name' no longer resolves to the approved host id $mismatch; nothing was executed",
+                    hint = "Re-approve the call against the current saved host entry.",
+                ).toString()
+            ))
+        }
+        // 统一注入服务：解析 + 旧写法护栏 + 凭证解析；injected 同时用于下方输出脱敏（方案 C）。
+        // env 引用先按主 host 的逻辑目的地校验 endpoint 绑定；切到备用候选时
+        // 在循环内按该候选的目的地重新解析（见 candidateLoop），绑定主 host
+        // 的值不会随 env 发到备用 host。备用拨号地址是同一台机器，仍按逻辑
+        // host/port/user 校验，不按拨号地址。
+        val injected = readInjectedEnv(p, CredentialDestination.Ssh(h.host, h.port, h.user))
         // 按 host 登记注入值：ssh_job_poll 是独立调用拿不到本次记录，靠这份登记脱敏。
         // 键用 h.host（poll 侧按同一字段取），与 ssh_exec 的裸 host 参数口径对齐。
         if (injected.secrets.isNotEmpty()) {
@@ -777,7 +852,7 @@ fun sshExecSavedTool(
 
         // 候选链：主 host → fallbackHostsJson 里的备用 host（按序）。连接类失败才沿链
         // 尝试（认证失败/主机密钥变化不换 host——换了也没用）。全部失败报聚合错误。
-        val candidates = buildList {
+        val allCandidates = buildList {
             add(h)
             // 损坏的 JSON 解析为 null、按无备用 host 处理（与仓储层同一口径）；
             // 只吞 Exception，Error 类问题不静默降级成「没有备用通道」。
@@ -786,6 +861,12 @@ fun sshExecSavedTool(
                 if (fname != name) repo.getByName(fname)?.let { add(it) }
             }
         }
+        // A task-scope-bound call was authorised for one entry only: its
+        // fallback entries are different destinations and stay untried.
+        val candidates = sshCandidatesWithinBound(
+            allCandidates,
+            p.optString("bound_host_id"),
+        ) { it.id }
 
         // 跳板解析：主 host 的 jumpHost 名 → 跳板实体 + 凭证（顶层共享函数，SFTP 共用）。
 
@@ -815,6 +896,34 @@ fun sshExecSavedTool(
                     continue@candidateLoop
                 }
             }
+            // env 按候选目的地复核：主 host 沿用循环外已解析的注入；备用候选
+            // 重新解析，使 endpoint 绑定按实际要去的主机校验（主值与具名秘密
+            // 字段同口径）。复核不过就跳过该候选并记录原因，不把绑定别台
+            // 主机的值发过去，也不静默丢掉 env 继续执行。
+            val candInjected = if (cand === h || injected.secrets.isEmpty()) {
+                injected
+            } else {
+                try {
+                    readInjectedEnv(
+                        p, CredentialDestination.Ssh(cand.host, cand.port, cand.user),
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    lastError = e.message ?: "env injection refused for fallback host ${cand.name}"
+                    tried.add(cand.name to "env_destination_rejected")
+                    continue@candidateLoop
+                } catch (e: IllegalArgumentException) {
+                    lastError = e.message ?: "env injection refused for fallback host ${cand.name}"
+                    tried.add(cand.name to "env_destination_rejected")
+                    continue@candidateLoop
+                }
+            }
+            val candEnv = candInjected.env
+            if (cand !== h && candInjected.secrets.isNotEmpty()) {
+                me.rerere.rikkahub.data.ai.tools.inject.SshInjectedSecrets
+                    .register(cand.host, candInjected.secrets)
+            }
             // 命令包装按候选各自取值：主 host 的平台/缓存不能套到 fallback host 身上
             // （旧实现在循环外用主 host 缓存一次性算好 effectiveCommand）。
             val candExplicit = RemotePlatform.explicitOrStored(explicitPlatform, RemotePlatform.platformFromStored(cand.platform))
@@ -828,8 +937,8 @@ fun sshExecSavedTool(
                 val candWindows = RemotePlatform.resolveWindows(candExplicit, candCached, globalDefault)
                 // env 前置按本次拨号目标的平台拼（与上方命令包装同口径）；background 时
                 // env 已在前置校验里拒绝，commandWithEnv 与 finalCommand 相同。
-                val commandWithEnv = if (env.isNotEmpty() && !background) {
-                    joinCommandBatch(envPrelude(env, resolveEnvWindows(envStyle, candWindows)) + listOf(finalCommand))
+                val commandWithEnv = if (candEnv.isNotEmpty() && !background) {
+                    joinCommandBatch(envPrelude(candEnv, resolveEnvWindows(envStyle, candWindows)) + listOf(finalCommand))
                 } else {
                     finalCommand
                 }
@@ -844,7 +953,7 @@ fun sshExecSavedTool(
                     execOneShot(context, dialHost, dialPort, cand.user, candAuth, effectiveCommand, timeoutSec * 1000, sessionRef, stdin, jump = jumpSpec, extraOptions = cand.sshOptions, allowHostKeyRotation = cand.allowHostKeyRotation, useSessionCache = true)
                 }
                 // 注入值脱敏（方案 C）：在拿去分类 / 取 error / 返回之前统一替换，后续所有引用都是脱敏后的
-                val payload = injected.maskJsonObjectWithNote(rawPayload, noteKey = "mask_note")
+                val payload = candInjected.maskJsonObjectWithNote(rawPayload, noteKey = "mask_note")
                 tried.add(label to classifySshPayload(payload))
                 val err = payload.optString("error")
                 if (err == null) {

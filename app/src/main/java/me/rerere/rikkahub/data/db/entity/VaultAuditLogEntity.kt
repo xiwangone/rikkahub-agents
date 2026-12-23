@@ -71,4 +71,15 @@ object VaultAuditDefaults {
     const val RETENTION_DAYS = 30L
     /** 关键动作（导出 / 写回 / 清空回执）：不受滚动上限限制，长期留存 */
     val PROTECTED_ACTIONS: List<String> = listOf("export", "export_env", "fill_back", "audit_cleared", "vault_cleared")
+
+    /**
+     * 关键动作分类：先剥离 `#ok` / `#fail:code` 结果后缀，再按类别判定。
+     * 导出动作带格式或用途后缀（`export-vault`、`export-csv`、`export_loadcreds`），
+     * 与裸 `export` 同属关键导出，历史行同样受长期留存保护。
+     * DAO 的清理 SQL 与本函数保持同一口径。
+     */
+    fun isProtectedAction(action: String): Boolean {
+        val base = action.substringBefore('#')
+        return base in PROTECTED_ACTIONS || base.startsWith("export-") || base.startsWith("export_")
+    }
 }

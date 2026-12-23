@@ -1,9 +1,13 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import me.rerere.ai.ui.UIMessagePart
 
 /**
@@ -387,4 +391,47 @@ object ToolErrors {
         hint: String? = null,
         extra: Map<String, JsonElement> = emptyMap(),
     ): String = envelopeFor(error, message, recovery, hint, extra).toString()
+
+    /**
+     * One-line summary when [text] is a tool error result, else null.
+     * Recognises the current envelope shape
+     * (`{"code","message","data":{"error",...}}`), the legacy flat shape
+     * (`{"error": "..."}`) and explicit `ok`/`success` false payloads.
+     * Plain text and ordinary JSON results return null, so callers that
+     * record run outcomes can tell an explicit tool failure apart from a
+     * successful result instead of counting any non-empty output as success.
+     */
+    fun errorSummary(text: String): String? {
+        val trimmed = text.trim()
+        if (!trimmed.startsWith("{")) return null
+        val obj = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }
+            .getOrNull() ?: return null
+        fun str(key: String): String? =
+            (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+        val data = obj["data"] as? JsonObject
+        val dataError = (data?.get("error") as? JsonPrimitive)
+            ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+        val code = (obj["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+        if (dataError != null && code != null) {
+            return listOfNotNull(dataError, str("message")).joinToString(": ").take(500)
+        }
+        str("error")?.let { error ->
+            val detail = str("message") ?: str("detail") ?: str("reason")
+            return listOfNotNull(error, detail).joinToString(": ").take(500)
+        }
+        val okFalse = listOf("ok", "success").any { key ->
+            (obj[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == false
+        }
+        if (okFalse) {
+            return (str("message") ?: str("detail") ?: str("reason") ?: "tool reported ok=false")
+                .take(500)
+        }
+        return null
+    }
+
+    /** First [errorSummary] among the text parts of a tool result, else null. */
+    fun errorSummaryIn(parts: List<UIMessagePart>): String? =
+        parts.filterIsInstance<UIMessagePart.Text>()
+            .firstNotNullOfOrNull { errorSummary(it.text) }
 }

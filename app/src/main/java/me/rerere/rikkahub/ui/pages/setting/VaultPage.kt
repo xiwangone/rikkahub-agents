@@ -246,9 +246,10 @@ fun VaultPage() {
                             }
                         withContext(Dispatchers.IO) {
                             val vaultJson = VaultExporter.exportWithGroups(backupPassword, plaintexts)
-                            context.contentResolver.openOutputStream(uri)?.use { out ->
-                                out.write(vaultJson.encodeToByteArray())
-                            }
+                            VaultFormats.writeExportBytes(
+                                context.contentResolver.openOutputStream(uri),
+                                vaultJson.encodeToByteArray(),
+                            )
                         }
                         plaintexts.forEach { q ->
                             repository.logAccess(q.name, "backup", "backup")
@@ -284,28 +285,12 @@ fun VaultPage() {
                                     } ?: ""
                                 VaultExporter.import(content, backupPassword)
                             }
-                        var succeeded = 0
-                        val failedNames = mutableListOf<String>()
-                        restored.forEach { q ->
-                            runCatching {
-                                repository.save(
-                                    CredentialVaultRepository.normalizeName(q.name),
-                                    q.plaintext,
-                                    q.description,
-                                    q.group.ifEmpty { "Other" },
-                                    q.publicKey,
-                                    type = q.type,
-                                    metaJson = q.metaJson,
-                                )
-                            }.onSuccess { succeeded++ }
-                                .onFailure {
-                                    if (it is CancellationException) throw it
-                                    failedNames += q.name
-                                }
-                        }
+                        // 整批预检后恢复：合规名原样写入，目标名碰撞的条目
+                        // 不写入并计入失败，成功数按实际恢复的独立条目计。
+                        val restoreResult = repository.restoreVaultBackup(restored)
                         backupResult =
                             formatVaultRestoreResult(
-                                VaultRestoreOutcome(succeeded, failedNames),
+                                VaultRestoreOutcome(restoreResult.succeeded, restoreResult.failedNames),
                                 restoreSuccessStr,
                                 restorePartialStr,
                             )
@@ -354,9 +339,10 @@ fun VaultPage() {
                                     VaultFormats.FORMAT_LOADCREDS -> VaultExporter.toLoadCreds(plaintexts)
                                     else -> VaultExporter.exportWithGroups(exportPassword, plaintexts)
                                 }
-                            context.contentResolver.openOutputStream(uri)?.use { out ->
-                                out.write(output.encodeToByteArray())
-                            }
+                            VaultFormats.writeExportBytes(
+                                context.contentResolver.openOutputStream(uri),
+                                output.encodeToByteArray(),
+                            )
                         }
                         plaintexts.forEach { q ->
                             repository.logAccess(q.name, "export", "export-$exportFormat")

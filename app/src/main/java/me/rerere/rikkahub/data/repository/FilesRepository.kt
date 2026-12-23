@@ -27,4 +27,6 @@ class FilesRepository(
     suspend fun deleteByPath(relativePath: String): Int = dao.deleteByPath(relativePath)
 
     suspend fun deleteByFolder(folder: String): Int = dao.deleteByFolder(folder)
+
+    suspend fun deleteByPathPrefix(prefix: String): Int = dao.deleteByPathPrefix(prefix)
 }

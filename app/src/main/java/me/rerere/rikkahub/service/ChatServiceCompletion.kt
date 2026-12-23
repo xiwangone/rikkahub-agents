@@ -228,15 +228,42 @@ suspend fun ChatService.pendingToolName(conversationId: Uuid, toolCallId: String
     return pendingToolNameIn(getConversationFlow(conversationId).value, toolCallId)
 }
 
-/** Pending tool name for [toolCallId] in [conversation]; null when absent or decided. */
-internal fun pendingToolNameIn(conversation: Conversation, toolCallId: String): String? =
+/** Snapshot of one pending tool call: its recorded name and raw arguments. */
+internal data class PendingToolSnapshot(
+    val toolName: String,
+    val input: String,
+)
+
+/**
+ * Current pending call [toolCallId] in [conversationId], or null when it
+ * is absent or already decided. External channels capture this when a
+ * decision is queued and the confirmation dialog re-checks it on confirm,
+ * so the approval applies to the call the user actually saw.
+ */
+internal suspend fun ChatService.pendingToolSnapshot(
+    conversationId: Uuid,
+    toolCallId: String,
+): PendingToolSnapshot? {
+    ensureHydrated(conversationId)
+    return pendingToolSnapshotIn(getConversationFlow(conversationId).value, toolCallId)
+}
+
+/** Pending call snapshot for [toolCallId] in [conversation]; null when absent or decided. */
+internal fun pendingToolSnapshotIn(
+    conversation: Conversation,
+    toolCallId: String,
+): PendingToolSnapshot? =
     conversation.messageNodes
         .asSequence()
         .flatMap { it.messages.asSequence() }
         .flatMap { it.parts.asSequence() }
         .filterIsInstance<UIMessagePart.Tool>()
         .firstOrNull { it.toolCallId == toolCallId && it.isPending }
-        ?.toolName
+        ?.let { PendingToolSnapshot(it.toolName, it.input) }
+
+/** Pending tool name for [toolCallId] in [conversation]; null when absent or decided. */
+internal fun pendingToolNameIn(conversation: Conversation, toolCallId: String): String? =
+    pendingToolSnapshotIn(conversation, toolCallId)?.toolName
 
 private fun hasAnyPendingTools(conversation: Conversation): Boolean =
     conversation.messageNodes.any { node ->

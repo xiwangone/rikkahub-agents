@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.network.CleartextApprovalStore
+import me.rerere.rikkahub.data.network.cleartextApprovalDisplay
 import me.rerere.rikkahub.data.preferences.ToolApprovalPreferences
 import me.rerere.rikkahub.data.tunnel.TsnetBridge
 import me.rerere.rikkahub.service.debug.DebugApiManager
@@ -210,7 +211,7 @@ class RiskStatusNotifier(
                 add(
                     context.getString(
                         R.string.risk_status_cleartext,
-                        status.cleartextHosts.joinToString(", "),
+                        status.cleartextHosts.joinToString(", ") { cleartextApprovalDisplay(it) },
                     ),
                 )
             }

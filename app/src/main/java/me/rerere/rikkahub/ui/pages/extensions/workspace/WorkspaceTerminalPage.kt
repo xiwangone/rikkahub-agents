@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import android.widget.Toast
 import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -918,31 +919,35 @@ private fun WorkspaceTerminalTabContent(
             }
         }
         if (!tab.finished) {
-            // 平台未判定时默认给 Linux 命令，连 Windows 主机点了也没用，
-            // 页内又没地方改：给一个小的 Linux/Windows 切换（与 SSH 主机终端同口径）。
-            if (isWindowsRemote == null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.ssh_terminal_platform_unknown),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilterChip(
-                        selected = platformOverride == false,
-                        onClick = { onPlatformOverride(false) },
-                        label = { Text(stringResource(R.string.setting_ssh_platform_linux)) },
-                    )
-                    FilterChip(
-                        selected = platformOverride == true,
-                        onClick = { onPlatformOverride(true) },
-                        label = { Text(stringResource(R.string.setting_ssh_platform_windows)) },
-                    )
-                }
+            // 平台行常驻：自动探测判定后仍可手动覆盖（只影响本页快捷命令与
+            // NodeCheck 选套，不改工作区设置）；未判定时文案明说。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        if ((platformOverride ?: isWindowsRemote) == null) {
+                            R.string.ssh_terminal_platform_unknown
+                        } else {
+                            R.string.ssh_terminal_platform_label
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = (platformOverride ?: isWindowsRemote) == false,
+                    onClick = { onPlatformOverride(false) },
+                    label = { Text(stringResource(R.string.setting_ssh_platform_linux)) },
+                )
+                FilterChip(
+                    selected = (platformOverride ?: isWindowsRemote) == true,
+                    onClick = { onPlatformOverride(true) },
+                    label = { Text(stringResource(R.string.setting_ssh_platform_windows)) },
+                )
             }
             // 快捷命令是往当前页签的会话里发文本（带回车），不再按条执行：交互问答
             // 与全屏程序都能继续用。命令原样发送，不转义、不拆分。
@@ -955,10 +960,65 @@ private fun WorkspaceTerminalTabContent(
                         .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                // NodeCheck 按平台选内嵌脚本：Windows 跑 ps1，Linux/未判定跑 sh。
+                AssistChip(
+                    onClick = {
+                        if (!tab.finished) {
+                            val isWindows = platformOverride ?: isWindowsRemote
+                            val command = runCatching {
+                                context.assets.open(nodeCheckAssetForPlatform(isWindows))
+                                    .use { nodeCheckCommandForPlatform(it.readBytes(), isWindows) }
+                            }.getOrNull()
+                            if (command != null) {
+                                tab.session.writeText(command + "\n")
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    R.string.terminal_quick_command_nodecheck_failed,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.terminal_quick_command_nodecheck),
+                            fontFamily = JetbrainsMono,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
                 quickCommands.forEach { preset ->
                     AssistChip(
                         onClick = {
-                            if (!tab.finished) tab.session.writeText(preset.command + "\n")
+                            if (!tab.finished) {
+                                val resolved = resolveQuickCommandText(
+                                    preset.command,
+                                    java.io.File(context.filesDir, "quick-scripts"),
+                                )
+                                me.rerere.rikkahub.data.files.QuickCommandHistoryStore(
+                                    java.io.File(context.filesDir, "quick-scripts"),
+                                ).append(
+                                    me.rerere.rikkahub.data.files.QuickCommandHistoryEntry(
+                                        host = "workspace",
+                                        label = preset.label,
+                                        scriptId = quickScriptId(preset.command),
+                                        time = System.currentTimeMillis(),
+                                        result = if (resolved != null) "sent" else "load_failed",
+                                    ),
+                                )
+                                if (resolved != null) {
+                                    tab.session.writeText(resolved + "\n")
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.terminal_quick_command_nodecheck_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
                         },
                         label = {
                             Text(

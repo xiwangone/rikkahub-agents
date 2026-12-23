@@ -255,6 +255,50 @@ class QuickImportTest {
     }
 
     @Test
+    fun `renaming a degenerate entry keeps its extra fields`() {
+        val dao = FakeVaultDao()
+        val repo = repository(dao)
+        val expiry = 1_893_456_000_000L
+        val stored = VaultMultiValue.encode(
+            "example-main-value",
+            listOf(
+                VaultMultiValue.Field(
+                    name = "recovery",
+                    value = "example-recovery-value",
+                    expiresAtMs = expiry,
+                    biometric = true,
+                ),
+            ),
+        )
+        perform {
+            repo.save(
+                name = "CRED",
+                value = stored,
+                description = "example description",
+                group = "AI",
+                type = "api-key",
+            )
+        }
+        val renamed = perform {
+            repo.quickImport("example-main-value", preferredName = "SERVICE_TOKEN")
+        }
+        assertEquals("CRED", renamed.renamedFrom)
+        assertEquals("SERVICE_TOKEN", renamed.name)
+        assertNull(entry(dao, "CRED"))
+        val moved = entry(dao, "SERVICE_TOKEN")!!
+        val parsed = VaultMultiValue.parse(repo.decryptStoredValue(moved)!!)
+        assertEquals("example-main-value", parsed.main)
+        assertEquals(1, parsed.fields.size)
+        assertEquals("recovery", parsed.fields[0].name)
+        assertEquals("example-recovery-value", parsed.fields[0].value)
+        assertEquals(expiry, parsed.fields[0].expiresAtMs)
+        assertTrue(parsed.fields[0].biometric)
+        assertTrue(
+            CredentialMeta.decode(moved.metaJson)["field_names"].orEmpty().contains("recovery"),
+        )
+    }
+
+    @Test
     fun `endpoint is stored on create and merged on reimport`() {
         val dao = FakeVaultDao()
         val repo = repository(dao)

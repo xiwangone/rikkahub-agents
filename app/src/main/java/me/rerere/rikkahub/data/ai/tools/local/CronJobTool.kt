@@ -97,7 +97,7 @@ object ScheduleJobValidator {
         // in Settings (and only when the unattended mode opts task scopes in).
         val (taskAuth, taskAuthError) =
             me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
-                "cron:pending", input["task_auth"] as? JsonObject,
+                "cron:pending", input["task_auth"],
             )
         if (taskAuthError != null) {
             return ValidationError("bad_task_auth", taskAuthError)
@@ -261,7 +261,7 @@ private suspend fun createScheduledJob(
     // until the user confirms it in Settings). Absent task_auth, any stale
     // template for a reused id is dropped.
     val (taskAuth, _) = me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
-        "cron:${job.id}", obj["task_auth"] as? JsonObject,
+        "cron:${job.id}", obj["task_auth"],
     )
     if (taskAuth != null && mode == "direct") {
         me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.put(taskAuth)

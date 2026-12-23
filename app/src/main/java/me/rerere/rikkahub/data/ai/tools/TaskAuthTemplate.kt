@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -105,40 +106,53 @@ object TaskAuthTemplates {
     }
 
     /**
+     * Element-typed entry for callers holding the raw `task_auth` value:
+     * absent (null element reference) means no template, while a present
+     * non-object value is malformed and rejects instead of reading as absent.
+     */
+    fun parse(
+        ownerKey: String,
+        raw: kotlinx.serialization.json.JsonElement?,
+    ): Pair<TaskAuthTemplate?, String?> = when (raw) {
+        null -> null to null
+        is JsonObject -> parse(ownerKey, raw)
+        else -> null to "task_auth must be an object"
+    }
+
+    /**
      * Parse the optional `task_auth` creation parameter:
      * `{tools:[...], lifetime_minutes?:int, max_uses?:int,
      *   destinations?:{tool:[{kind:"http",scheme,host,port?,path_prefix?}|
      *                        {kind:"file",path_prefix}|{kind:"ssh_host",host_id}]}}`.
-     * Returns the template (unconfirmed) or an error string.
+     * Returns the template (unconfirmed) or an error string. A present but
+     * malformed field rejects the whole template rather than defaulting.
      */
     fun parse(ownerKey: String, raw: JsonObject?): Pair<TaskAuthTemplate?, String?> {
         if (raw == null) return null to null
-        val tools = (raw["tools"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?.filter { it.isNotBlank() }
-            ?.toSet()
-            .orEmpty()
-        if (tools.isEmpty()) return null to "task_auth.tools must be a non-empty array of tool names"
-        tools.forEach { tool ->
-            if (tool.contains('*') || tool.contains('?')) {
-                return null to "task_auth tool name must be exact, no wildcards: $tool"
-            }
-            if (TaskAuthorization.isForbidden(tool)) {
-                return null to "tool $tool can never enter a task scope (per-call confirmation required)"
-            }
+        // A field that is present but malformed rejects the whole
+        // template: silently treating it as absent would widen the
+        // grant (no use cap, no destination rules) beyond what was
+        // written. Only a genuinely absent optional field defaults.
+        val unknownKeys = raw.keys - TASK_AUTH_KEYS
+        if (unknownKeys.isNotEmpty()) {
+            return null to "task_auth has unknown field(s): ${unknownKeys.sorted().joinToString()}"
         }
-        val lifetime = (raw["lifetime_minutes"] as? JsonPrimitive)?.intOrNull ?: 60
-        if (lifetime !in 1..240) return null to "task_auth.lifetime_minutes must be within 1..240"
-        val maxUses = (raw["max_uses"] as? JsonPrimitive)?.intOrNull
-        if (maxUses != null && maxUses <= 0) return null to "task_auth.max_uses must be positive"
-        val shell = tools.any { it in TaskAuthorization.SHELL_TOOLS }
-        if (shell && lifetime > 30) {
-            return null to "task_auth with shell-class tools is capped at 30 minutes"
+        val confirmedEl = raw["confirmed"]
+        if (confirmedEl != null &&
+            ((confirmedEl as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == null)
+        ) {
+            return null to "task_auth.confirmed must be a boolean"
         }
-        if (shell && (maxUses == null || maxUses > TaskAuthorization.SHELL_MAX_USES)) {
-            return null to "task_auth with shell-class tools needs max_uses <= ${TaskAuthorization.SHELL_MAX_USES}"
+        val (tools, toolsError) = taskAuthParseTools(raw)
+        if (tools == null) return null to toolsError
+        val (limits, limitsError) = taskAuthParseLimits(raw, tools)
+        if (limits == null) return null to limitsError
+        val (lifetime, maxUses) = limits
+        val destinationsEl = raw["destinations"]
+        if (destinationsEl != null && destinationsEl !is JsonObject) {
+            return null to "task_auth.destinations must be an object keyed by tool name"
         }
-        val rules = taskAuthParseRules(raw["destinations"] as? JsonObject, tools)
+        val rules = taskAuthParseRules(destinationsEl, tools)
             ?: return null to "task_auth.destinations is malformed"
         return TaskAuthTemplate(
             ownerKey = ownerKey,
@@ -152,6 +166,64 @@ object TaskAuthTemplates {
 
 }
 
+private fun taskAuthParseTools(raw: JsonObject): Pair<Set<String>?, String?> {
+    val toolsArray = raw["tools"] as? JsonArray
+        ?: return null to "task_auth.tools must be a non-empty array of tool names"
+    val toolNames = toolsArray.map { element ->
+        (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: return null to "task_auth.tools must be a non-empty array of tool names"
+    }
+    val tools = toolNames.toSet()
+    if (tools.isEmpty()) return null to "task_auth.tools must be a non-empty array of tool names"
+    tools.forEach { tool ->
+        if (tool.contains('*') || tool.contains('?')) {
+            return null to "task_auth tool name must be exact, no wildcards: $tool"
+        }
+        if (TaskAuthorization.isForbidden(tool)) {
+            return null to "tool $tool can never enter a task scope (per-call confirmation required)"
+        }
+    }
+    return tools to null
+}
+
+private fun taskAuthParseLimits(
+    raw: JsonObject,
+    tools: Set<String>,
+): Pair<Pair<Int, Int?>?, String?> {
+    val lifetimeEl = raw["lifetime_minutes"]
+    val lifetime = if (lifetimeEl == null) {
+        60
+    } else {
+        taskAuthStrictInt(lifetimeEl)
+            ?: return null to "task_auth.lifetime_minutes must be an integer within 1..240"
+    }
+    if (lifetime !in 1..240) return null to "task_auth.lifetime_minutes must be within 1..240"
+    val maxUsesEl = raw["max_uses"]
+    val maxUses = if (maxUsesEl == null) {
+        null
+    } else {
+        taskAuthStrictInt(maxUsesEl)
+            ?: return null to "task_auth.max_uses must be a positive integer"
+    }
+    if (maxUses != null && maxUses <= 0) return null to "task_auth.max_uses must be positive"
+    val shell = tools.any { it in TaskAuthorization.SHELL_TOOLS }
+    if (shell && lifetime > 30) {
+        return null to "task_auth with shell-class tools is capped at 30 minutes"
+    }
+    if (shell && (maxUses == null || maxUses > TaskAuthorization.SHELL_MAX_USES)) {
+        return null to "task_auth with shell-class tools needs max_uses <= ${TaskAuthorization.SHELL_MAX_USES}"
+    }
+    return (lifetime to maxUses) to null
+}
+
+/** Fields a `task_auth` object may carry; anything else is a typo that must not default silently. */
+private val TASK_AUTH_KEYS = setOf("tools", "lifetime_minutes", "max_uses", "destinations", "confirmed")
+
+/** Integer value of a JSON number element; strings, booleans and fractions are malformed here. */
+private fun taskAuthStrictInt(element: kotlinx.serialization.json.JsonElement): Int? =
+    (element as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
 private fun taskAuthParseRules(
     raw: JsonObject?,
     tools: Set<String>,
@@ -161,6 +233,9 @@ private fun taskAuthParseRules(
     for ((tool, value) in raw) {
         if (tool !in tools) return null
         val array = value as? JsonArray ?: return null
+        // An explicitly empty rule list would read as "no restriction"
+        // at decision time; reject it instead of widening the grant.
+        if (array.isEmpty()) return null
         val rules = mutableListOf<TaskAuthorization.DestinationRule>()
         for (el in array) {
             val obj = el as? JsonObject ?: return null
@@ -172,24 +247,51 @@ private fun taskAuthParseRules(
     return out
 }
 
+private fun taskAuthRuleStr(obj: JsonObject, key: String): String? =
+    (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        ?.takeIf { it.isNotBlank() }
+
+private fun taskAuthParseHttpRule(obj: JsonObject): TaskAuthorization.DestinationRule? {
+    if (!obj.keys.all { it in setOf("kind", "scheme", "host", "port", "path_prefix") }) return null
+    val scheme = taskAuthRuleStr(obj, "scheme") ?: return null
+    val host = taskAuthRuleStr(obj, "host") ?: return null
+    if (host.any { it.isWhitespace() || it == '/' }) return null
+    val portEl = obj["port"]
+    val port = if (portEl == null) {
+        null
+    } else {
+        taskAuthStrictInt(portEl)?.takeIf { it in 1..65535 } ?: return null
+    }
+    val pathEl = obj["path_prefix"]
+    val pathPrefix = if (pathEl == null) {
+        "/"
+    } else {
+        taskAuthRuleStr(obj, "path_prefix")?.takeIf { it.startsWith("/") } ?: return null
+    }
+    return TaskAuthorization.DestinationRule.Http(
+        scheme = scheme,
+        host = host,
+        port = port,
+        pathPrefix = pathPrefix,
+    )
+}
+
 private fun taskAuthParseRule(obj: JsonObject): TaskAuthorization.DestinationRule? {
-    fun str(key: String) = (obj[key] as? JsonPrimitive)?.contentOrNull
+    fun str(key: String): String? = taskAuthRuleStr(obj, key)
+    fun keysExactly(vararg allowed: String): Boolean = obj.keys.all { it in allowed }
     return when (str("kind")) {
-        "http" -> {
-            val scheme = str("scheme") ?: return null
-            val host = str("host") ?: return null
-            TaskAuthorization.DestinationRule.Http(
-                scheme = scheme,
-                host = host,
-                port = (obj["port"] as? JsonPrimitive)?.intOrNull,
-                pathPrefix = str("path_prefix") ?: "/",
-            )
+        "http" -> taskAuthParseHttpRule(obj)
+        "file" -> {
+            if (!keysExactly("kind", "path_prefix")) return null
+            str("path_prefix")?.let { TaskAuthorization.DestinationRule.FilePath(it) }
         }
-        "file" -> str("path_prefix")?.let {
-            TaskAuthorization.DestinationRule.FilePath(it)
+        "ssh_host" -> {
+            if (!keysExactly("kind", "host_id")) return null
+            str("host_id")?.let { TaskAuthorization.DestinationRule.SshHost(it) }
         }
-        "ssh_host" -> str("host_id")?.let {
-            TaskAuthorization.DestinationRule.SshHost(it)
+        "unrestricted" -> {
+            if (!keysExactly("kind")) return null
+            TaskAuthorization.DestinationRule.Unrestricted
         }
         else -> null
     }
@@ -236,7 +338,8 @@ private fun taskAuthDecode(ownerKey: String, raw: String): TaskAuthTemplate {
     val obj = Json.parseToJsonElement(raw) as JsonObject
     val (template, error) = TaskAuthTemplates.parse(ownerKey, obj)
     val parsed = template ?: error(error ?: "unreadable template")
-    val confirmed = (obj["confirmed"] as? JsonPrimitive)?.contentOrNull == "true"
+    val confirmed = (obj["confirmed"] as? JsonPrimitive)
+        ?.takeIf { !it.isString }?.booleanOrNull == true
     return parsed.copy(confirmed = confirmed)
 }
 

@@ -309,9 +309,15 @@ internal object CloudAkCrypto {
         }
     }
 
+    /**
+     * Canonical query：先逐项 percent-encode，再按编码后的键、值排序。
+     * 按解码原文排序对非 ASCII 键是错的（如 `é` 编码为 `%C3%A9`，
+     * `%` 小于字母，应排在 `a` 之前）；重复键按编码后的值再排。
+     */
     internal fun canonicalQuery(query: List<Pair<String, String>>): String =
-        query.sortedWith(compareBy({ it.first }, { it.second }))
-            .joinToString("&") { "${CloudAkCrypto.percentEncode(it.first)}=${CloudAkCrypto.percentEncode(it.second)}" }
+        query.map { percentEncode(it.first) to percentEncode(it.second) }
+            .sortedWith(compareBy({ it.first }, { it.second }))
+            .joinToString("&") { "${it.first}=${it.second}" }
 
     /** RFC 3986 percent-encode：空格 %20、* %2A、~ 不编码（阿里云口径与其余 profile 共用）。 */
     internal fun percentEncode(value: String): String =

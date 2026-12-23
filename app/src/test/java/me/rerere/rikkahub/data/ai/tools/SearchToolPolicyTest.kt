@@ -12,4 +12,12 @@ class SearchToolPolicyTest {
         assertFalse(shouldUseExternalWebSearch(false, Model()))
         assertFalse(shouldUseExternalWebSearch(true, Model(tools = setOf(BuiltInTools.Search))))
     }
+
+    @Test fun nativeSearchStaysExclusiveWhenExternalSearchDisabled() {
+        assertFalse(shouldUseExternalWebSearch(false, Model(tools = setOf(BuiltInTools.Search))))
+    }
+
+    @Test fun unrelatedBuiltInToolsDoNotSuppressExternalSearch() {
+        assertTrue(shouldUseExternalWebSearch(true, Model(tools = setOf(BuiltInTools.UrlContext))))
+    }
 }

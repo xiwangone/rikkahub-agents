@@ -73,25 +73,34 @@ internal class ChatNotificationHelper(
             return
         }
         val notificationId = getDoneNotificationId(conversationId)
-        fun actionIntent(action: String, requestCode: Int): PendingIntent {
+        fun actionIntent(action: String): PendingIntent {
+            // Conversation + tool call + action go in the Intent data,
+            // which is part of PendingIntent identity; extras alone are
+            // not, and a later call in this conversation must not be able
+            // to retarget this action via FLAG_UPDATE_CURRENT.
+            val data = notificationApprovalData(
+                conversationId.toString(),
+                pendingTool.toolCallId,
+                action,
+            )
             val intent = Intent(context, ChatNotificationActionReceiver::class.java).apply {
                 this.action = action
+                this.data = android.net.Uri.parse(data)
                 putExtra(ChatNotificationActionReceiver.EXTRA_CONVERSATION_ID, conversationId.toString())
                 putExtra(ChatNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
                 putExtra(ChatNotificationActionReceiver.EXTRA_TOOL_CALL_ID, pendingTool.toolCallId)
                 putExtra(ChatNotificationActionReceiver.EXTRA_TOOL_NAME, pendingTool.toolName)
             }
             return PendingIntent.getBroadcast(
-                context, requestCode, intent,
+                context, data.hashCode(), intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
-        val base = conversationId.hashCode()
         val actions = buildList {
             add(
                 NotificationCompat.Action.Builder(
                     0, context.getString(R.string.chat_message_tool_approve_once),
-                    actionIntent(ChatNotificationActionReceiver.ACTION_APPROVE_ONCE, base + 1),
+                    actionIntent(ChatNotificationActionReceiver.ACTION_APPROVE_ONCE),
                 ).build()
             )
             // 逐次确认类工具不在通知里给会话级选项，只留单次与拒绝。
@@ -101,14 +110,14 @@ internal class ChatNotificationHelper(
                 add(
                     NotificationCompat.Action.Builder(
                         0, context.getString(R.string.chat_message_tool_approve_chat),
-                        actionIntent(ChatNotificationActionReceiver.ACTION_APPROVE_CHAT, base + 2),
+                        actionIntent(ChatNotificationActionReceiver.ACTION_APPROVE_CHAT),
                     ).build()
                 )
             }
             add(
                 NotificationCompat.Action.Builder(
                     0, context.getString(R.string.chat_message_tool_deny),
-                    actionIntent(ChatNotificationActionReceiver.ACTION_DENY, base + 3),
+                    actionIntent(ChatNotificationActionReceiver.ACTION_DENY),
                 ).build()
             )
         }

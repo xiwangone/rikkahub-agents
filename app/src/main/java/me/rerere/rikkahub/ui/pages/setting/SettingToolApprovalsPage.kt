@@ -51,6 +51,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.network.CleartextApprovalStore
+import me.rerere.rikkahub.data.network.cleartextApprovalDisplay
 import me.rerere.rikkahub.data.preferences.ToolApprovalPreferences
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.service.LocalMcpServerService
@@ -233,7 +234,7 @@ fun SettingToolApprovalsPage() {
         Text(
             stringResource(
                 R.string.setting_page_tool_approvals_revoke_confirm_message,
-                pendingCleartextRevoke.pending.orEmpty(),
+                cleartextApprovalDisplay(pendingCleartextRevoke.pending.orEmpty()),
             ),
         )
     }
@@ -730,7 +731,7 @@ fun SettingToolApprovalsPage() {
                     ) {
                         cleartextAlways.sorted().forEach { host ->
                             item(
-                                headlineContent = { Text(host) },
+                                headlineContent = { Text(cleartextApprovalDisplay(host)) },
                                 supportingContent = {
                                     Text(stringResource(R.string.setting_cleartext_approved_always))
                                 },
@@ -749,7 +750,7 @@ fun SettingToolApprovalsPage() {
                         }
                         cleartextSession.sorted().forEach { host ->
                             item(
-                                headlineContent = { Text(host) },
+                                headlineContent = { Text(cleartextApprovalDisplay(host)) },
                                 supportingContent = {
                                     Text(stringResource(R.string.setting_cleartext_approved_session))
                                 },

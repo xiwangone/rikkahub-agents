@@ -40,6 +40,14 @@ object VaultProviderKeyRefs {
     @Volatile
     private var cache: Map<String, String> = emptyMap()
 
+    /**
+     * Blocking expiry (epoch ms) per cache key, for secret fields whose entry
+     * enables `expiry_block`. Checked on every lookup so a field that expires
+     * while the process runs stops resolving, matching the async resolver.
+     */
+    @Volatile
+    private var cacheExpiries: Map<String, Long> = emptyMap()
+
     private val _revision = MutableStateFlow(0L)
     /** Changes whenever the in-memory credential cache is refreshed, updated, or pruned. */
     val revision: StateFlow<Long> = _revision.asStateFlow()
@@ -70,6 +78,7 @@ object VaultProviderKeyRefs {
         val entries = repository.getAll()
         val map = buildCache(entries) { repository.decryptStoredValue(it) }
         cache = map
+        cacheExpiries = buildCacheExpiries(entries) { repository.decryptStoredValue(it) }
         signalCacheChanged()
         // 每次刷新都重新注入：避免进程早期（缓存为空）时留下"解析不到"的印象
         installHooks()
@@ -107,7 +116,13 @@ object VaultProviderKeyRefs {
     /** 缓存查找：规范键优先，历史原样键兜底（带点/小写旧名）。 */
     private fun lookup(rawRef: String): String? {
         val key = normalizeVaultRefKey(rawRef) ?: return null
-        return cache[key] ?: cache[rawRef.trim().removePrefix(PREFIX).trim()]
+        val now = System.currentTimeMillis()
+        fun live(candidate: String): String? {
+            val expiresAt = cacheExpiries[candidate]
+            if (expiresAt != null && now >= expiresAt) return null
+            return cache[candidate]
+        }
+        return live(key) ?: live(rawRef.trim().removePrefix(PREFIX).trim())
     }
 
     /**
@@ -208,6 +223,14 @@ object VaultProviderKeyRefs {
     @VisibleForTesting
     internal fun replaceCacheForTest(map: Map<String, String>) {
         cache = map
+        cacheExpiries = emptyMap()
+    }
+
+    /** Test injection including blocking expiries per key. */
+    @VisibleForTesting
+    internal fun replaceCacheForTest(map: Map<String, String>, expiries: Map<String, Long>) {
+        cache = map
+        cacheExpiries = expiries
     }
 
     /**
@@ -234,13 +257,17 @@ object VaultProviderKeyRefs {
         val entry = repository.getByName(name)
         if (entry == null) {
             cache = withoutEntry(cache, name)
+            cacheExpiries = withoutEntry(cacheExpiries, name)
             signalCacheChanged()
             return
         }
         val fresh = buildCache(listOf(entry)) { repository.decryptStoredValue(it) }
+        val freshExpiries = buildCacheExpiries(listOf(entry)) { repository.decryptStoredValue(it) }
         val others = withoutEntry(cache, name)
         // 整名优先：本条目自己的键之外，不覆盖别的名占用的键（历史带点名字场景）
         cache = others + fresh.filterKeys { it !in others }
+        cacheExpiries = withoutEntry(cacheExpiries, name) +
+            freshExpiries.filterKeys { it !in others }
         signalCacheChanged()
         installHooks()
     }
@@ -248,6 +275,7 @@ object VaultProviderKeyRefs {
     /** 增量删除单条（删除后调用）。 */
     fun removeOne(name: String) {
         cache = withoutEntry(cache, name)
+        cacheExpiries = withoutEntry(cacheExpiries, name)
         signalCacheChanged()
     }
 
@@ -260,6 +288,7 @@ object VaultProviderKeyRefs {
      */
     fun clear() {
         cache = emptyMap()
+        cacheExpiries = emptyMap()
         signalCacheChanged()
     }
 
@@ -310,6 +339,47 @@ object VaultProviderKeyRefs {
         return map
     }
 
+    /**
+     * Blocking expiries for secret-field keys: only fields with an expiry on
+     * an entry that enables `expiry_block` (reminder-only entries stay live,
+     * matching [CredentialResolver.secretFieldResolution]).
+     */
+    internal fun buildCacheExpiries(
+        entries: List<VaultCredentialEntity>,
+        decrypt: (VaultCredentialEntity) -> String?,
+    ): Map<String, Long> {
+        val map = LinkedHashMap<String, Long>()
+        entries
+            .filter {
+                !isVaultEntryTrashed(it.metaJson) && !isVaultEntryBiometricLocked(it.metaJson) &&
+                    CredentialMeta.decode(it.metaJson)["expiry_block"] == "true"
+            }
+            .forEach { entry ->
+                val base = normalizeVaultRefKey(entry.name) ?: entry.name
+                decrypt(entry)?.let { stored ->
+                    putExpiryKeys(map, base, entry, stored)
+                }
+            }
+        return map
+    }
+
+    private fun putExpiryKeys(
+        map: MutableMap<String, Long>,
+        base: String,
+        entry: VaultCredentialEntity,
+        stored: String,
+    ) {
+        CredentialResolver.secretFieldsOf(entry, stored)
+            .filter { !it.biometric }
+            .forEach { field ->
+                val expiresAtMs = field.expiresAtMs ?: return@forEach
+                map.putIfAbsent("$base.${field.name}", expiresAtMs)
+                if (base != entry.name) {
+                    map.putIfAbsent("${entry.name}.${field.name}", expiresAtMs)
+                }
+            }
+    }
+
     private fun putSecretFieldKeys(
         map: MutableMap<String, String>,
         base: String,
@@ -328,7 +398,7 @@ object VaultProviderKeyRefs {
     }
 
     /** 摘掉某条目的全部键（主值 + 它的所有字段；规范名与历史原样名都摘）。 */
-    private fun withoutEntry(map: Map<String, String>, name: String): Map<String, String> {
+    private fun <V> withoutEntry(map: Map<String, V>, name: String): Map<String, V> {
         val normalized = normalizeVaultRefKey(name)
         return map.filterKeys { key ->
             key != name && !key.startsWith("$name.") &&

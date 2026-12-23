@@ -191,4 +191,63 @@ class TerminalQuickCommandsTest {
 
         assertTrue(failure.isFailure)
     }
+
+    @Test
+    fun `ip check command round trips script bytes`() {
+        val script = "#!/usr/bin/env bash\necho hi\n".toByteArray()
+        val command = nodeCheckShellCommand(script)
+        val encoded = command.substringAfter("printf %s '").substringBefore("'")
+        assertEquals(script.toList(), java.util.Base64.getDecoder().decode(encoded).toList())
+        assertTrue(command.contains("base64 -d > /tmp/rikkahub-nodecheck.sh"))
+        assertTrue(command.contains("bash /tmp/rikkahub-nodecheck.sh --color"))
+        assertTrue(command.endsWith("rm -f /tmp/rikkahub-nodecheck.sh"))
+    }
+
+    @Test
+    fun `nodecheck asset follows platform`() {
+        assertEquals(NODECHECK_PS1_ASSET, nodeCheckAssetForPlatform(true))
+        assertEquals(NODECHECK_ASSET, nodeCheckAssetForPlatform(false))
+        assertEquals(NODECHECK_ASSET, nodeCheckAssetForPlatform(null))
+    }
+
+    @Test
+    fun `powershell nodecheck command round trips script bytes`() {
+        val script = "Write-Output hi\r\n".toByteArray()
+        val command = nodeCheckPowerShellCommand(script)
+        // cmd 一行式回退链：where pwsh → where powershell → 降级提示，
+        // 并设 NODECHECK_LAUNCHER=cmd 标注档位。
+        assertTrue(command.startsWith("cmd /c \"set NODECHECK_LAUNCHER=cmd&& where pwsh >nul 2>nul && (pwsh "))
+        assertTrue(command.contains("|| (where powershell >nul 2>nul && (powershell "))
+        assertTrue(command.contains("echo NodeCheck: no PowerShell found"))
+        val outer = command.substringAfter("-EncodedCommand ").substringBefore(")")
+        val inner = java.util.Base64.getDecoder().decode(outer).toString(Charsets.UTF_16LE)
+        val encoded = inner.substringAfter("FromBase64String('").substringBefore("'")
+        assertEquals(script.toList(), java.util.Base64.getDecoder().decode(encoded).toList())
+        assertTrue(inner.contains("rikkahub-nodecheck.ps1"))
+        assertTrue(inner.contains("-All -NoInstall"))
+        assertTrue(inner.contains("Remove-Item"))
+    }
+
+    @Test
+    fun `nodecheck command dispatch follows platform`() {
+        val script = "echo hi".toByteArray()
+        assertTrue(nodeCheckCommandForPlatform(script, true).contains("-EncodedCommand"))
+        assertTrue(nodeCheckCommandForPlatform(script, false).contains("bash /tmp/rikkahub-nodecheck.sh"))
+        assertTrue(nodeCheckCommandForPlatform(script, null).contains("bash /tmp/rikkahub-nodecheck.sh"))
+    }
+
+    @Test
+    fun `deleting script removes only its references`() {
+        val commands = listOf(
+            TerminalQuickCommand("a", "@script:one-123"),
+            TerminalQuickCommand("b", "ls -la"),
+            TerminalQuickCommand("c", "@script:two-456"),
+            TerminalQuickCommand("d", "@script:one-123"),
+        )
+        assertEquals(
+            listOf(commands[1], commands[2]),
+            withoutScriptReferences(commands, "one-123"),
+        )
+        assertEquals(commands, withoutScriptReferences(commands, "missing"))
+    }
 }

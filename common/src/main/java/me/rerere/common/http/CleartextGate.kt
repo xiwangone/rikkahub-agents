@@ -33,15 +33,27 @@ import java.util.Locale
 object CleartextGate {
 
     /**
-     * Approval decision for one public cleartext [host], installed by the
-     * app layer at startup. Returns true when the request may proceed.
-     * Implementations may block the calling thread while the user decides,
-     * so this is only ever invoked from network threads. A null handler
-     * (app layer not installed yet, e.g. a unit test) denies public
-     * cleartext.
+     * Approval decision for one public cleartext host and effective
+     * [port], installed by the app layer at startup. Returns true when
+     * the request may proceed. Implementations may block the calling
+     * thread while the user decides, so this is only ever invoked from
+     * network threads. A null handler (app layer not installed yet,
+     * e.g. a unit test) denies public cleartext.
      */
     @Volatile
-    var handler: ((host: String, prompt: Boolean) -> Boolean)? = null
+    var handler: ((host: String, port: Int, prompt: Boolean) -> Boolean)? = null
+
+    /**
+     * Explicit user opt-in (settings switch, default off) to follow
+     * https-to-http redirect downgrades. When on, the downgrade hop
+     * still passes the normal cleartext policy for its target (private
+     * hosts direct, public hosts by approval) and credential headers
+     * are still stripped on origin change; same-origin downgrade
+     * traffic itself goes out in plain text, which is the risk the
+     * switch text states.
+     */
+    @Volatile
+    var allowHttpsDowngrade: Boolean = false
 
     /** True when [host] may use plain http without an approval decision. */
     fun isDirectCleartextHost(host: String): Boolean {
@@ -61,9 +73,11 @@ object CleartextGate {
     /**
      * Gate one request target. Returns normally when the request may be
      * sent; throws [CleartextDeniedException] with an explicit reason
-     * otherwise. [scheme] other than http always passes.
+     * otherwise. [scheme] other than http always passes. [port] is the
+     * effective port (the scheme default when the URL omits it): an
+     * approval covers one host and port, not every service on the host.
      */
-    fun requireAllowed(scheme: String, host: String, prompt: Boolean = true) {
+    fun requireAllowed(scheme: String, host: String, port: Int = 80, prompt: Boolean = true) {
         if (!scheme.equals("http", ignoreCase = true)) return
         val normalized = normalizeHost(host)
         if (isDirectCleartextHost(normalized)) return
@@ -72,7 +86,7 @@ object CleartextGate {
                 normalized,
                 "cleartext approval is not available yet",
             )
-        if (!decide(normalized, prompt)) {
+        if (!decide(normalized, port, prompt)) {
             throw CleartextDeniedException(
                 normalized,
                 "plain http to this host was not approved",
@@ -183,6 +197,9 @@ private fun cleartextApprovedTarget(url: okhttp3.HttpUrl) =
 /** Origin (scheme + host + port) of the first hop, kept across redirect hops. */
 private class CleartextOriginTag(val scheme: String, val host: String, val port: Int)
 
+/** Scheme of the previous hop in this call, updated by the network interceptor. */
+private class CleartextPreviousHopTag(val scheme: String)
+
 /**
  * Header names that carry a credential or session value. Matched by
  * hyphen/underscore/camelCase segment so custom names (`X-Api-Key`,
@@ -216,9 +233,17 @@ internal fun isCredentialHeaderName(name: String): Boolean {
  * an unauthenticated or plain-text request.
  */
 internal fun requireNoHttpsDowngrade(request: Request) {
-    val origin = request.tag(CleartextOriginTag::class.java) ?: return
+    // Compare adjacent hops, not just the first hop: an approved http
+    // request that upgrades to https mid-call must not come back to
+    // plain http on a later hop. The previous-hop tag is refreshed by
+    // the network interceptor on every hop it lets through; before the
+    // first network hop the origin tag is the previous scheme.
+    if (CleartextGate.allowHttpsDowngrade) return
+    val previousScheme = request.tag(CleartextPreviousHopTag::class.java)?.scheme
+        ?: request.tag(CleartextOriginTag::class.java)?.scheme
+        ?: return
     val url = request.url
-    if (origin.scheme == "https" && url.scheme == "http") {
+    if (previousScheme == "https" && url.scheme == "http") {
         throw CleartextDeniedException(
             CleartextGate.normalizeHost(url.host),
             "https to http redirect downgrade is refused; " +
@@ -273,7 +298,7 @@ internal fun stripCredentialHeadersOnRedirect(request: Request): Request {
  * (scheme, host, or port; including an https-to-http downgrade) needs its
  * own approval. A hop to the same target already approved for this call
  * passes without asking again, which is what "allow once" means for one request. An
- * https-to-http downgrade hop is always refused (see
+ * https-to-http downgrade hop is refused unless the user opted in (see
  * [requireNoHttpsDowngrade]) and credential headers never follow a
  * redirect to another host or port (see
  * [stripCredentialHeadersOnRedirect]); the approval policy for a
@@ -309,7 +334,7 @@ internal class CleartextApplicationInterceptor : Interceptor {
         if (request.tag(CleartextApprovedTag::class.java)?.target == cleartextApprovedTarget(url)) {
             return chain.proceed(request)
         }
-        CleartextGate.requireAllowed(url.scheme, url.host)
+        CleartextGate.requireAllowed(url.scheme, url.host, url.port)
         val tagged = request.newBuilder()
             .tag(CleartextApprovedTag::class.java, CleartextApprovedTag(cleartextApprovedTarget(url)))
             .build()
@@ -326,15 +351,20 @@ internal class CleartextNetworkInterceptor : Interceptor {
         requireNoHttpsDowngrade(chain.request())
         var request: Request = stripCredentialHeadersOnRedirect(chain.request())
         val url = request.url
-        if (url.scheme != "http" || CleartextGate.isDirectCleartextHost(url.host)) {
-            return chain.proceed(request)
-        }
-        if (request.tag(CleartextApprovedTag::class.java)?.target != cleartextApprovedTarget(url)) {
-            CleartextGate.requireAllowed(url.scheme, url.host)
+        if (url.scheme == "http" && !CleartextGate.isDirectCleartextHost(url.host) &&
+            request.tag(CleartextApprovedTag::class.java)?.target != cleartextApprovedTarget(url)
+        ) {
+            CleartextGate.requireAllowed(url.scheme, url.host, url.port)
             request = request.newBuilder()
                 .tag(CleartextApprovedTag::class.java, CleartextApprovedTag(cleartextApprovedTarget(url)))
                 .build()
         }
-        return chain.proceed(request)
+        // Record this hop's scheme so the next hop is compared against
+        // it (adjacent-hop downgrade check). The follow-up request is
+        // built from this request, so the tag carries across hops.
+        val tagged = request.newBuilder()
+            .tag(CleartextPreviousHopTag::class.java, CleartextPreviousHopTag(url.scheme))
+            .build()
+        return chain.proceed(tagged)
     }
 }

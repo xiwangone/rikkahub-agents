@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.dao.ScheduledJobDao
 import me.rerere.rikkahub.data.db.dao.ScheduledJobRunDao
 import me.rerere.rikkahub.data.db.dao.SshHostDao
+import me.rerere.rikkahub.data.db.dao.SshHostPlatformDao
 import me.rerere.rikkahub.data.db.dao.TelegramChatDao
 import me.rerere.rikkahub.data.db.dao.TranslationHistoryDao
 import me.rerere.rikkahub.data.db.dao.VaultAuditLogDao
@@ -201,6 +202,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun scheduledJobRunDao(): ScheduledJobRunDao
 
     abstract fun sshHostDao(): SshHostDao
+
+    abstract fun sshHostPlatformDao(): SshHostPlatformDao
 
     abstract fun telegramChatDao(): TelegramChatDao
 

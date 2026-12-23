@@ -74,6 +74,28 @@ class BackupGapsTest {
     }
 
     @Test
+    fun `providers-only selection restores the vault credentials section it backed up`() {
+        // Backup expands PROVIDERS to include VAULT_CREDENTIALS; restore must
+        // accept that section under the same selection.
+        assertTrue(
+            LogicalDomains.VAULT_CREDENTIALS in
+                LogicalDomains.expandImpliedForEncryptedBackup(listOf(LogicalDomains.PROVIDERS)),
+        )
+        assertTrue(
+            LogicalDomains.shouldRestoreEntry(
+                "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}",
+                setOf(LogicalDomains.PROVIDERS),
+            ),
+        )
+        assertFalse(
+            LogicalDomains.shouldRestoreEntry(
+                "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}",
+                setOf("AVATARS"),
+            ),
+        )
+    }
+
+    @Test
     fun `snapshot is needed only when restore overwrites settings database or logical domains`() {
         assertTrue(restoreNeedsSnapshot(listOf("settings.json"), setOf("SETTINGS"), includeSettings = true))
         assertTrue(

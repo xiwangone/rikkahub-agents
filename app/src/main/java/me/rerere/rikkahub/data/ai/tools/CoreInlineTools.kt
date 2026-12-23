@@ -101,7 +101,6 @@ private suspend fun executeAppBackup(
                 val items = requested.ifEmpty { DEFAULT_APP_BACKUP_ITEMS }
                 val target = params.optString("target")?.lowercase()?.takeIf { s -> s.isNotBlank() } ?: "local"
                 val settings = settingsStore.settingsFlow.value
-                val encryptedBySettings = settings.backupEncryptionEnabled
 
                 return when (target) {
                     "s3" -> {
@@ -124,7 +123,7 @@ private suspend fun executeAppBackup(
                                         put("ok", true)
                                         put("target", "s3")
                                         put("uploaded", true)
-                                        put("encrypted", encryptedBySettings)
+                                        put("encrypted", true)
                                         put("items", buildJsonArray { items.forEach { add(it.name) } })
                                     }.toString(),
                                 ),
@@ -156,7 +155,7 @@ private suspend fun executeAppBackup(
                                         put("ok", true)
                                         put("target", "webdav")
                                         put("uploaded", true)
-                                        put("encrypted", encryptedBySettings)
+                                        put("encrypted", true)
                                         put("items", buildJsonArray { items.forEach { add(it.name) } })
                                     }.toString(),
                                 ),
@@ -165,10 +164,14 @@ private suspend fun executeAppBackup(
                     }
 
                     else -> {
-                        val plain = getKoin().get<S3Sync>().prepareBackupFile(S3Config(items = items)).file
+                        val prepared = getKoin().get<S3Sync>().prepareBackupFile(S3Config(items = items))
+                        val plain = prepared.file
                         val encryptionManager = getKoin().get<BackupEncryptionManager>()
+                        // 按打包入口冻结的口令快照加密：打包期间关开关不降级为明文。
                         val file =
-                            runCatching { encryptionManager.maybeEncrypt(plain) }.getOrElse { e ->
+                            runCatching {
+                                encryptionManager.encryptWithSnapshot(plain, prepared.encryptionPassword)
+                            }.getOrElse { e ->
                                 return listOf(
                                     UIMessagePart.Text(
                                         ToolErrors.envelopeFor(error = "backup_password_missing", message = "Backup password is missing", hint = "Backup encryption is on but this device has no remembered password. Enter it once in Settings -> Backup (no need to share it in chat).", extra = ToolErrors.extraOf("detail" to JsonPrimitive(e.message.orEmpty()))).toString(),

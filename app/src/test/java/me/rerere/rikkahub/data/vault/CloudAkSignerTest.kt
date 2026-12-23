@@ -121,6 +121,27 @@ class CloudAkSignerTest {
     }
 
     @Test
+    fun canonicalQuerySortsByEncodedKeyAndValue() {
+        // 编码后排序：%C3%A9 的首字符 % 小于 a，应排在 a 之前；
+        // 按解码原文排序会把 é 排到 a 之后，与 SigV4 规范不一致。
+        assertEquals(
+            "%C3%A9=1&a=2",
+            CloudAkCrypto.canonicalQuery(listOf("a" to "2", "é" to "1")),
+        )
+        // 重复键按编码后的值排序。
+        assertEquals(
+            "a=%C3%A9&a=b",
+            CloudAkCrypto.canonicalQuery(listOf("a" to "b", "a" to "é")),
+        )
+        assertEquals(
+            "Action=ListUsers&Version=2010-05-08",
+            CloudAkCrypto.canonicalQuery(
+                listOf("Version" to "2010-05-08", "Action" to "ListUsers"),
+            ),
+        )
+    }
+
+    @Test
     fun configMissingFieldsReported() {
         assertNull(CloudAkConfig.fromMeta(mapOf("sign_profile" to "volc")))
         val missing = CloudAkConfig.missingFields(mapOf("sign_profile" to "volc"))

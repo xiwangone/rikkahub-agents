@@ -41,7 +41,7 @@ import org.robolectric.annotation.Config
 
 /**
  * 备份加密"缺口令"路径：加密开关已开、但没有可用记住口令时，
- * maybeEncrypt 必须抛 [BackupMissingPassphraseException]（调用方可据此
+ * 口令快照必须抛 [BackupMissingPassphraseException]（调用方可据此
  * 弹框让用户设口令后重试），而不是裸 IllegalStateException 淹没在
  * toast 里——WebDAV Backup Now 4/4"加密后静默丢弃"正是这个状态。
  */
@@ -137,7 +137,8 @@ class BackupEncryptionManagerTest {
         seedEncryption(enabled = false, passwordEnc = null)
         val plain = tempZip()
         try {
-            assertEquals(plain, manager().maybeEncrypt(plain))
+            val mgr = manager()
+            assertEquals(plain, mgr.encryptWithSnapshot(plain, mgr.snapshotOptionalPassword()))
         } finally {
             plain.delete()
         }
@@ -149,7 +150,7 @@ class BackupEncryptionManagerTest {
         val plain = tempZip()
         try {
             assertThrows(BackupMissingPassphraseException::class.java) {
-                manager().maybeEncrypt(plain)
+                manager().snapshotOptionalPassword()
             }
         } finally {
             plain.delete()
@@ -164,7 +165,7 @@ class BackupEncryptionManagerTest {
         val plain = tempZip()
         try {
             assertThrows(BackupMissingPassphraseException::class.java) {
-                manager().maybeEncrypt(plain)
+                manager().snapshotOptionalPassword()
             }
         } finally {
             plain.delete()
@@ -177,7 +178,8 @@ class BackupEncryptionManagerTest {
         seedEncryption(enabled = true, passwordEnc = enc)
         val plain = tempZip()
         try {
-            val result = manager().maybeEncrypt(plain)
+            val mgr = manager()
+            val result = mgr.encryptWithSnapshot(plain, mgr.snapshotOptionalPassword())
             assertNotEquals(plain, result)
             assertTrue(result.name.endsWith(".enc"))
             assertTrue(result.exists())
@@ -232,6 +234,49 @@ class BackupEncryptionManagerTest {
         seedEncryption(enabled = true, passwordEnc = null)
         assertEquals(null, manager().rememberedPassword)
     }
+
+    @Test
+    fun `captured passphrase still encrypts after the switch is turned off`() {
+        // 任务开始时冻结口令：打包期间关开关，本次产物仍必须加密。
+        val enc = BackupPasswordCipher.encrypt("test-passphrase-123")
+        seedEncryption(enabled = true, passwordEnc = enc)
+        val mgr = manager()
+        val captured: String = mgr.requireUsablePassphrase("encryption required")
+        seedEncryption(enabled = false, passwordEnc = enc)
+        perform {
+            val deadline = System.currentTimeMillis() + 10_000
+            while (mgr.isEnabled && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        }
+        assertTrue(!mgr.isEnabled)
+        val plain = tempZip()
+        try {
+            val result = mgr.encryptRequired(plain, captured)
+            assertNotEquals(plain, result)
+            assertTrue(result.name.endsWith(".enc"))
+            val roundTrip = mgr.maybeDecrypt(result, captured)
+            assertTrue(plain.readBytes().contentEquals(roundTrip.readBytes()))
+            roundTrip.delete()
+            result.delete()
+        } finally {
+            plain.delete()
+        }
+    }
+
+    @Test
+    fun `encrypt required ignores a disabled switch`() {
+        seedEncryption(enabled = false, passwordEnc = null)
+        val plain = tempZip()
+        try {
+            val result = manager().encryptRequired(plain, "test-passphrase-123")
+            assertNotEquals(plain, result)
+            assertTrue(result.name.endsWith(".enc"))
+            result.delete()
+        } finally {
+            plain.delete()
+        }
+    }
+
+
 
     @Test
     fun `settings flow sees seeded encryption flag`() {

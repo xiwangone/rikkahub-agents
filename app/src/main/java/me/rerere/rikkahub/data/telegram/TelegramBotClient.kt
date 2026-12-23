@@ -183,12 +183,34 @@ internal fun telegramApiBaseUrlError(raw: String): TelegramApiBaseUrlError? {
  * a misconfiguration is visible rather than quietly routing the token elsewhere.
  */
 internal fun telegramEffectiveApiBase(raw: String): String {
+    // The stored value is not echoed into the error: an invalid legacy
+    // value can carry userinfo or a query string, and exception text
+    // reaches logs and error surfaces.
     val normalized = normalizeTelegramApiBaseUrl(raw)
         ?: throw TelegramApiException(
             -1,
-            "custom Telegram Bot API base URL is invalid: " + raw.trim(),
+            "custom Telegram Bot API base URL is invalid; " +
+                "check the Telegram settings (https, no credentials or query)",
         )
     return normalized.ifEmpty { TELEGRAM_OFFICIAL_API_BASE }
+}
+
+/**
+ * Log-safe form of an effective API base: scheme, host and effective
+ * port only. A reverse-proxy mount can carry an access key in its
+ * path prefix, so the path never reaches the app log.
+ */
+internal fun telegramApiBaseForLog(base: String): String {
+    val uri = runCatching { URI(base) }.getOrNull() ?: return "unparseable"
+    val scheme = uri.scheme?.lowercase() ?: return "unparseable"
+    val host = uri.host ?: return "unparseable"
+    val port = when {
+        uri.port != -1 -> uri.port
+        scheme == "https" -> 443
+        else -> 80
+    }
+    val displayHost = if (host.contains(':')) "[$host]" else host
+    return "$scheme://$displayHost:$port"
 }
 
 internal fun telegramBotApiUrl(rawBase: String, token: String): String =
@@ -229,7 +251,7 @@ class TelegramBotClient(
         val base = telegramEffectiveApiBase(cfg.apiBaseUrl)
         if (base != lastLoggedApiBase) {
             lastLoggedApiBase = base
-            AppLog.i(tag, "Telegram Bot API base: " + base)
+            AppLog.i(tag, "Telegram Bot API base: " + telegramApiBaseForLog(base))
         }
         return base
     }

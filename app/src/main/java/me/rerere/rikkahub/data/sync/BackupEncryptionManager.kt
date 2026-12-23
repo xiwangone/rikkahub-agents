@@ -7,18 +7,19 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import java.io.File
 
 /**
- * 备份加密执行管理器：统一 WebDAV / S3 / 本地备份的"按需加密/解密"入口。
+ * 备份加密执行管理器：统一 WebDAV / S3 / 本地备份的加密/解密入口。
  *
  * 数据流：
- * - 备份：prepareBackupFile 产出明文 zip → [maybeEncrypt] → enabled 时加密为
- *   `.zip.enc` 上传（保留原始 zip 名 + .enc 后缀，list/过滤按后缀识别）；
- *   未启用时原样返回明文 zip，与旧版完全兼容。
+ * - 备份：任务开始时先冻结本次口令（强制加密走 [requireUsablePassphrase]，
+ *   可选加密走 [snapshotOptionalPassword]），prepareBackupFile 产出明文 zip 后
+ *   用冻结的口令加密为 `.zip.enc`（保留原始 zip 名 + .enc 后缀，list/过滤按
+ *   后缀识别）。打包期间开关或记住口令变化不改变本次任务的加密行为。
  * - 恢复：下载/选定文件 → [maybeDecrypt] → 若为 .enc（magic 识别）则用口令解密回
  *   临时 zip 再交给 restoreFromBackupFile；明文 zip 原样放行。
  *
  * 口令来源：[Settings.backupEncryptionPasswordEnc]（AndroidKeyStore 包裹的"记住口令"）。
  * 启用加密但无可用口令（新设备恢复/用户清除了记住）→ 抛 [BackupMissingPassphraseException]，
- * 由 UI 捕获并弹框要求输入口令后重试（[decryptWithPassword] 走显式口令路径）。
+ * 由 UI 捕获并弹框要求输入口令后重试。
  */
 /**
  * 备份加密已开启，但没有可用的记住口令（从未设置 / 对话框只开了开关未存口令 /
@@ -58,26 +59,43 @@ class BackupEncryptionManager(
      *   [notEnabledMessage]（提示先开启加密）；
      * - 已开启但无可用口令：抛 [BackupMissingPassphraseException]，
      *   调用方据此弹框让用户设置口令后重试；
-     * - 已开启且口令可用：放行。
+     * - 已开启且口令可用：返回本次任务冻结使用的口令，调用方打包后必须用
+     *   [encryptRequired] 以该口令加密，不得再读当前开关决定是否加密。
      */
-    fun requireUsablePassphrase(notEnabledMessage: String) {
+    fun requireUsablePassphrase(notEnabledMessage: String): String {
         if (!isEnabled) throw IllegalStateException(notEnabledMessage)
-        if (rememberedPassword == null) throw BackupMissingPassphraseException()
+        return rememberedPassword ?: throw BackupMissingPassphraseException()
     }
 
     /**
-     * 备份侧：按全局开关加密 [plainZip]。
-     * @return 待上传文件（加密时为新 .enc 文件，临时目录；否则原 [plainZip]）。
+     * 可选加密入口的口令快照：开关开启时返回记住口令（无可用口令抛
+     * [BackupMissingPassphraseException]），关闭时返回 null 表示本次不加密。
+     * 打包前调用并把结果交给 [encryptWithSnapshot]，打包期间的开关变化
+     * 不改变本次产物是否加密。
      */
-    fun maybeEncrypt(plainZip: File): File {
-        AppLog.i("BackupEnc", "maybeEncrypt: ${plainZip.name} enabled=${isEnabled}")
-        if (!isEnabled) return plainZip
-        val password = rememberedPassword
-            ?: throw BackupMissingPassphraseException()
+    fun snapshotOptionalPassword(): String? {
+        if (!isEnabled) return null
+        return rememberedPassword ?: throw BackupMissingPassphraseException()
+    }
+
+    /**
+     * 强制加密：无条件用 [password] 加密 [plainZip]，不读当前开关。
+     * @return 新 .enc 文件（与 [plainZip] 同目录）。
+     */
+    fun encryptRequired(plainZip: File, password: String): File {
+        require(password.isNotBlank()) { "Backup passphrase must not be blank" }
+        AppLog.i("BackupEnc", "encryptRequired: ${plainZip.name}")
         val encFile = File(plainZip.parentFile, plainZip.name + ".enc")
         BackupCrypto.encryptFile(plainZip, encFile, password)
         return encFile
     }
+
+    /**
+     * 按打包前冻结的快照加密：[password] 非空强制加密，为空原样返回明文。
+     * @return 待上传/落盘文件（加密时为新 .enc 文件；否则原 [plainZip]）。
+     */
+    fun encryptWithSnapshot(plainZip: File, password: String?): File =
+        if (password == null) plainZip else encryptRequired(plainZip, password)
 
     /**
      * 恢复侧：判断文件是否加密容器，是则用 [password]（或记住的口令）解密。

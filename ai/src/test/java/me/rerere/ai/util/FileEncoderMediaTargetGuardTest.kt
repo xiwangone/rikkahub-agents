@@ -66,6 +66,18 @@ class FileEncoderMediaTargetGuardTest {
     }
 
     @Test
+    fun `https media redirect downgrading to http is refused`() {
+        assertThrows(me.rerere.common.http.CleartextDeniedException::class.java) {
+            resolveMediaRedirect(URL("https://cdn.example.com/x.png"), "http://cdn.example.com/x.png")
+        }
+        assertEquals(
+            "https://cdn2.example.com/x.png",
+            resolveMediaRedirect(URL("https://cdn.example.com/x.png"), "https://cdn2.example.com/x.png")
+                .toString(),
+        )
+    }
+
+    @Test
     fun `non http schemes are refused`() {
         assertThrows(IllegalArgumentException::class.java) {
             checkMediaUrlTarget(URL("file:///etc/passwd"))

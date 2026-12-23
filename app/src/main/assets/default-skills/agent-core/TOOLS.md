@@ -253,7 +253,6 @@ Termux:API、Termux:Boot 等是真实的已安装包，但**没有启动器图�
 ## 网页与搜索
 
 - **`web_fetch`** — 通过 HTTP(S) 抓取 URL，可选提取可读文章正文；`links` / `metadata` 模式用于结构。拒绝私有、回环和链路本地地址。被截断的结果带 `next_start_index`——用 `start_index` 翻页，而不是重新抓取。
-- **`web_extract`** — 把已知 URL 当正文读（只取主要内容）。搜索摘要太短答不上问题时用它。
 - **`search_web`** — 通用网页搜索；返回标题、摘要和 URL。
 - **`scrape_web`** — 抓取你已从搜索结果中挑出的页面的文本。
 

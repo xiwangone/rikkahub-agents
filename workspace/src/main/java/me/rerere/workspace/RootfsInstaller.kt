@@ -64,6 +64,33 @@ class RootfsShellNotFoundException : IllegalStateException(
         "reinstall the rootfs or try a different rootfs image",
 )
 
+/**
+ * Resolve one rootfs download redirect hop. Only http/https targets
+ * are followed, and an https-to-http downgrade is refused outright:
+ * the cleartext gate direct-allows private hosts, so gating the next
+ * hop alone would silently fetch the archive over plain http from a
+ * LAN target the https mirror pointed at, with no approval and (for
+ * a custom image without a digest) no checksum to catch it. A plain
+ * http mirror stays possible by configuring it directly, where the
+ * normal gate policy applies to the first hop.
+ */
+internal fun resolveRootfsRedirect(current: URL, location: String): URL {
+    val next = URL(current, location)
+    if (next.protocol != "http" && next.protocol != "https") {
+        throw IOException("Rootfs download failed: unsupported redirect protocol ${next.protocol}")
+    }
+    if (current.protocol == "https" && next.protocol == "http" &&
+        !me.rerere.common.http.CleartextGate.allowHttpsDowngrade
+    ) {
+        throw me.rerere.common.http.CleartextDeniedException(
+            next.host,
+            "https to http redirect downgrade is refused; " +
+                "configure the http mirror directly if plain http is intended",
+        )
+    }
+    return next
+}
+
 // tar 解包（约 14 个）与安装编排（约 10 个）共享中断检查、路径归一化、权限写入等私有 helper，
 // 抽出独立类需把一批 private 提升为 internal；当前阶段保持单类，拆分留待专项重构。
 @Suppress("TooManyFunctions")
@@ -466,7 +493,12 @@ class RootfsInstaller(
 
     /** Opens a connection after the cleartext gate approves this hop. */
     private fun openGatedConnection(current: URL, resumeFrom: Long): HttpURLConnection {
-        me.rerere.common.http.CleartextGate.requireAllowed(current.protocol, current.host)
+        val effectivePort = if (current.port > 0) current.port else current.defaultPort
+        me.rerere.common.http.CleartextGate.requireAllowed(
+            current.protocol,
+            current.host,
+            effectivePort,
+        )
         val connection = current.openConnection() as HttpURLConnection
         connection.connectTimeout = CONNECT_TIMEOUT_MS
         connection.readTimeout = READ_TIMEOUT_MS
@@ -488,7 +520,7 @@ class RootfsInstaller(
         if (location.isNullOrBlank() || redirectHops >= MAX_REDIRECT_HOPS) {
             throw IOException("Rootfs download failed: HTTP $code redirect")
         }
-        return URL(current, location)
+        return resolveRootfsRedirect(current, location)
     }
 
     private fun downloadOnce(
@@ -498,9 +530,10 @@ class RootfsInstaller(
         onProgress: (RootfsInstallProgress) -> Unit,
     ): DownloadResult {
         // Redirects are followed manually so every hop passes the
-        // cleartext gate: a redirect to a different http host, or an
-        // https-to-http downgrade, needs its own approval instead of
-        // being followed silently by the platform.
+        // cleartext gate: a redirect to a different http host needs
+        // its own approval, and an https-to-http downgrade is refused
+        // (see resolveRootfsRedirect), instead of either being
+        // followed silently by the platform.
         var current = URL(url)
         var redirectHops = 0
         while (true) {

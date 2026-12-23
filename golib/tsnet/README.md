@@ -3,16 +3,16 @@
 这里是 `app/src/main/jniLibs/arm64-v8a/libgojni.so` 与 `app/libs/tsnetlib.jar` 的**唯一源码**。
 `.so` 已入仓（当前约 30.4MB，**带完整调试符号**），**平时不需要重编译**；只有在改动本目录的 Go 代码、或升级 Tailscale 版本时才需要重新生成。
 
-## 构建环境（容器持久盘）
+## 构建环境
 
-重编不需要每次装工具链，以下均落在持久盘（实例重启不丢）：
+重编前在本机准备好以下工具链（路径按本机实际安装位置调整，下表为占位示例）：
 
 | 组件 | 位置 |
 |---|---|
-| Go 1.27.3 | `/mnt/workspace/go`（软链 `/usr/local/bin/go`） |
-| GOPATH / 模块缓存 | `/mnt/workspace/gopath`（`gomobile` 在 `gopath/bin`） |
-| Android NDK | `/mnt/workspace/android-sdk/ndk/28.2.13676358` |
-| JDK | `/mnt/workspace/jdk17`（`javac` 必须在 PATH） |
+| Go 1.27.3 | `<go 安装目录>`（`go` 在 PATH） |
+| GOPATH / 模块缓存 | `<GOPATH>`（`gomobile` 在 `$GOPATH/bin`） |
+| Android NDK | `<Android SDK>/ndk/28.2.13676358` |
+| JDK | `<JDK 17 安装目录>`（`javac` 必须在 PATH） |
 
 绑定前必做 `gomobile init`（否则报 `gobind was not found`）；模块内需要 `tool golang.org/x/mobile/cmd/gobind` 指令（`go get -tool` 写入 go.mod）。
 

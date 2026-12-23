@@ -155,6 +155,19 @@ class SecretMaskerTest {
     }
 
     @Test
+    fun `Basic 组合编码回显被掩`() {
+        // 用户名长度使组合串与口令单独编码不对齐：只登记口令派生形态时
+        // Base64(username:password) 推不出来，必须按组合形态登记。
+        val password = "fixture-password-123"
+        val payload = java.util.Base64.getEncoder()
+            .encodeToString("abx:$password".toByteArray(Charsets.UTF_8))
+        val rules = listOf(SecretRule(password, exact = true)) +
+            SecretMasker.basicAuthMaskRules("abx", password)
+        assertEquals("auth=***", SecretMasker.mask("auth=Basic $payload", rules))
+        assertEquals("auth=***", SecretMasker.mask("auth=$payload", rules))
+    }
+
+    @Test
     fun `分隔形态要求完整字符序列`() {
         // 只出秘密的前半段（带分隔符）不应被掩——分隔容忍要求完整字符序列按序出现
         val partial = derivedSecret.take(6).map { it.toString() }.joinToString(" ")

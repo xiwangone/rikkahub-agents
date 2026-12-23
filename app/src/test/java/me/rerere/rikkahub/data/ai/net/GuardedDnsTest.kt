@@ -2,8 +2,10 @@ package me.rerere.rikkahub.data.ai.net
 
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,7 +14,12 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.ServerSocket
+import java.net.SocketAddress
+import java.net.URI
 import java.net.UnknownHostException
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -401,6 +408,283 @@ class GuardedDnsTest {
         assertTrue(isExplicitPrivateHost("localhost"))
         assertFalse(isExplicitPrivateHost("api.example.com"))
         assertFalse(isExplicitPrivateHost("93.184.216.34"))
+    }
+
+    @Test
+    fun `benchmarking literal is not an explicit private host`() {
+        // Only a domain resolving into 198.18.0.0/15 (fake-ip) is
+        // allowed; a provider base written as the literal itself must
+        // not earn the same-origin private exception, in any numeric
+        // spelling.
+        for (host in listOf("198.18.0.5", "198.19.255.1", "198.18.0.5.", "0xc6120005")) {
+            assertFalse("$host must not be explicit-private", isExplicitPrivateHost(host))
+            assertTrue("$host literal should be blocked", hostIsBlockedLiteral(host))
+        }
+        // Media download from a same-origin benchmarking-literal base
+        // is refused before any connection is built.
+        val base = "http://198.18.0.5:8080/v1".toHttpUrl()
+        try {
+            OkHttpClient().withMediaResultEgressGuard(base, base)
+            fail("expected UnknownHostException for benchmarking literal base")
+        } catch (e: UnknownHostException) {
+            assertTrue(e.message!!.contains("blocked_private_address"))
+        }
+    }
+
+    /** A loopback HTTP proxy stand-in: records request lines, replies in order. */
+    private class FakeProxy(private val responses: List<String>) {
+        val server = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val requestLines = mutableListOf<String>()
+        val requestBodies = mutableListOf<String>()
+        val accepted = AtomicBoolean(false)
+        val thread = Thread {
+            server.soTimeout = 3_000
+            try {
+                for (response in responses) {
+                    server.accept().use { socket ->
+                        accepted.set(true)
+                        val reader = socket.getInputStream().bufferedReader()
+                        val firstLine = reader.readLine().orEmpty()
+                        synchronized(requestLines) { requestLines.add(firstLine) }
+                        var contentLength = 0
+                        while (true) {
+                            val line = reader.readLine().orEmpty()
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                            }
+                        }
+                        val body = CharArray(contentLength)
+                        var read = 0
+                        while (read < contentLength) {
+                            val n = reader.read(body, read, contentLength - read)
+                            if (n < 0) break
+                            read += n
+                        }
+                        synchronized(requestBodies) { requestBodies.add(String(body, 0, read)) }
+                        socket.getOutputStream().apply {
+                            write(response.toByteArray(Charsets.US_ASCII))
+                            flush()
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // Timeout or close: the client never connected, which some
+                // tests assert as the expected outcome.
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val proxy: Proxy
+            get() = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", server.localPort))
+
+        fun close() {
+            server.close()
+            thread.join(3_000)
+        }
+    }
+
+    private fun assertBlockedWith(marker: String, block: () -> Unit) {
+        try {
+            block()
+            fail("expected $marker")
+        } catch (e: IOException) {
+            val messages = generateSequence(e as Throwable?) { it.cause }
+                .mapNotNull { it.message }
+                .toList()
+            assertTrue(
+                "expected $marker, got $messages",
+                messages.any { it.contains(marker) },
+            )
+        }
+    }
+
+    @Test
+    fun `hostname target on an explicit http proxy route is refused before connecting`() {
+        // The proxy would resolve the name itself, where GuardedDns cannot
+        // check whether the answer is private.
+        val fake = FakeProxy(listOf("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+        try {
+            val client = OkHttpClient.Builder().proxy(fake.proxy).build().withEgressGuard()
+            assertBlockedWith("blocked_proxy_resolution") {
+                client.newCall(Request.Builder().url("http://example.com/").build())
+                    .execute().use { }
+            }
+        } finally {
+            fake.close()
+        }
+        assertFalse("proxy must not receive a connection", fake.accepted.get())
+    }
+
+    @Test
+    fun `benchmarking literal passes only with explicit opt-in`() {
+        assertTrue(hostIsBlockedLiteral("198.18.0.5"))
+        assertFalse(hostIsBlockedLiteral("198.18.0.5", allowBenchmarkingLiteral = true))
+        // Other blocked ranges stay refused even with the opt-in.
+        assertTrue(hostIsBlockedLiteral("192.168.1.10", allowBenchmarkingLiteral = true))
+        assertTrue(hostIsBlockedLiteral("127.0.0.1", allowBenchmarkingLiteral = true))
+    }
+
+    @Test
+    fun `hostname target on proxy route passes with explicit opt-in`() {
+        val fake = FakeProxy(listOf("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+        try {
+            val client = OkHttpClient.Builder().proxy(fake.proxy).build()
+                .withEgressGuard(allowProxyResolution = true)
+            client.newCall(Request.Builder().url("http://example.com/").build())
+                .execute().use { response -> assertEquals(200, response.code) }
+        } finally {
+            fake.close()
+        }
+        assertTrue("proxy should receive the connection", fake.accepted.get())
+    }
+
+    @Test
+    fun `hostname target on a socks proxy selector route is refused`() {
+        val selector = object : ProxySelector() {
+            override fun select(uri: URI): List<Proxy> = listOf(
+                Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 1080)),
+            )
+
+            override fun connectFailed(
+                uri: URI,
+                socketAddress: SocketAddress,
+                exception: IOException,
+            ) = Unit
+        }
+        val client = OkHttpClient.Builder().proxySelector(selector).build().withEgressGuard()
+        assertBlockedWith("blocked_proxy_resolution") {
+            client.newCall(Request.Builder().url("https://example.com/").build())
+                .execute().use { }
+        }
+    }
+
+    @Test
+    fun `redirect hop to a hostname on a proxy route is refused`() {
+        val fake = FakeProxy(
+            listOf(
+                "HTTP/1.1 302 Found\r\nLocation: http://example.com/target\r\n" +
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ),
+        )
+        try {
+            val client = OkHttpClient.Builder().proxy(fake.proxy).build().withEgressGuard()
+            assertBlockedWith("blocked_proxy_resolution") {
+                client.newCall(Request.Builder().url("http://93.184.216.34/start").build())
+                    .execute().use { }
+            }
+            assertEquals(1, synchronized(fake.requestLines) { fake.requestLines.size })
+        } finally {
+            fake.close()
+        }
+    }
+
+    @Test
+    fun `public ip literal target still works through a proxy`() {
+        // No name resolution is involved, so the literal is dialed as written.
+        val fake = FakeProxy(
+            listOf("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"),
+        )
+        try {
+            val client = OkHttpClient.Builder().proxy(fake.proxy).build().withEgressGuard()
+            client.newCall(Request.Builder().url("http://93.184.216.34/hello").build())
+                .execute().use { response ->
+                    assertEquals(200, response.code)
+                    assertEquals("ok", response.body.string())
+                }
+            val line = synchronized(fake.requestLines) { fake.requestLines.single() }
+            assertTrue(line.contains("93.184.216.34"))
+        } finally {
+            fake.close()
+        }
+    }
+
+    @Test
+    fun `private ip literal target on a proxy route is refused before connecting`() {
+        val fake = FakeProxy(listOf("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+        try {
+            val client = OkHttpClient.Builder().proxy(fake.proxy).build().withEgressGuard()
+            assertBlockedWith("blocked_private_address") {
+                client.newCall(Request.Builder().url("http://192.168.1.10/admin").build())
+                    .execute().use { }
+            }
+        } finally {
+            fake.close()
+        }
+        assertFalse("proxy must not receive a connection", fake.accepted.get())
+    }
+
+    @Test
+    fun `explicitly allowed private host still works through a proxy`() {
+        val fake = FakeProxy(
+            listOf("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"),
+        )
+        try {
+            val client = OkHttpClient.Builder().proxy(fake.proxy).build()
+                .withEgressGuard(allowedPrivateHosts = setOf("nas.local"))
+            client.newCall(Request.Builder().url("http://nas.local/result").build())
+                .execute().use { response -> assertEquals(200, response.code) }
+        } finally {
+            fake.close()
+        }
+    }
+
+    @Test
+    fun `direct redirect is followed and 302 turns POST into GET`() {
+        val fake = FakeProxy(
+            listOf(
+                "HTTP/1.1 302 Found\r\nLocation: /target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            ),
+        )
+        try {
+            val client = OkHttpClient().withEgressGuard(allowedPrivateHosts = setOf("127.0.0.1"))
+            val request = Request.Builder()
+                .url("http://127.0.0.1:${fake.server.localPort}/start")
+                .post("payload".toRequestBody("text/plain".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+                assertEquals(200, response.code)
+                assertEquals("ok", response.body.string())
+            }
+            val lines = synchronized(fake.requestLines) { fake.requestLines.toList() }
+            assertEquals(2, lines.size)
+            assertTrue(lines[0].startsWith("POST /start"))
+            assertTrue(lines[1].startsWith("GET /target"))
+            val bodies = synchronized(fake.requestBodies) { fake.requestBodies.toList() }
+            assertEquals(listOf("payload", ""), bodies)
+        } finally {
+            fake.close()
+        }
+    }
+
+    @Test
+    fun `direct 307 redirect keeps method and body`() {
+        val fake = FakeProxy(
+            listOf(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: /target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            ),
+        )
+        try {
+            val client = OkHttpClient().withEgressGuard(allowedPrivateHosts = setOf("127.0.0.1"))
+            val request = Request.Builder()
+                .url("http://127.0.0.1:${fake.server.localPort}/start")
+                .post("payload".toRequestBody("text/plain".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+                assertEquals(200, response.code)
+            }
+            val lines = synchronized(fake.requestLines) { fake.requestLines.toList() }
+            assertTrue(lines[1].startsWith("POST /target"))
+            val bodies = synchronized(fake.requestBodies) { fake.requestBodies.toList() }
+            assertEquals(listOf("payload", "payload"), bodies)
+        } finally {
+            fake.close()
+        }
     }
 
     @Test

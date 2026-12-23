@@ -35,9 +35,9 @@ object VaultFinalHelpers {
         val ms = raw.toLongOrNull() ?: runCatching {
             java.time.LocalDate.parse(raw).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrNull() ?: return "expiry_unparseable"
+        if (nowMs >= ms) return "expired"
         val days = (ms - nowMs) / 86_400_000L
         return when {
-            days < 0 -> "expired"
             days <= 30 -> "expires_in_${days}d"
             else -> "expires_ok"
         }

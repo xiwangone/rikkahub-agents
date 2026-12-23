@@ -186,10 +186,32 @@ class SshWorkspaceBackendTest {
     }
 
     @Test
-    fun `windows remote drops posix mode while posix keeps it`() {
-        assertNull(effectiveSftpMode("600", isWindows = true))
-        assertEquals("600", effectiveSftpMode("600", isWindows = false))
-        assertNull(effectiveSftpMode(null, isWindows = false))
+    fun `windows remote refuses mode writes instead of reporting unverified protection`() {
+        // 带 mode 的写在 Windows 上明确拒绝（写入前），不虚报 600 已落实。
+        try {
+            requireSftpModeSupported("600", isWindows = true, displayPath = "/tmp/cred.pem")
+            throw AssertionError("expected IllegalStateException for Windows mode write")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message.orEmpty().contains("Cannot enforce file mode 600"))
+            assertTrue(expected.message.orEmpty().contains("/tmp/cred.pem"))
+        }
+        // POSIX 远端与不带 mode 的写不受影响。
+        requireSftpModeSupported("600", isWindows = false, displayPath = "/tmp/cred.pem")
+        requireSftpModeSupported(null, isWindows = true, displayPath = "/tmp/cred.pem")
+    }
+
+    @Test
+    fun `windows acl command restricts inheritance and maps mode bits`() {
+        val ownerOnly = buildWindowsAclCommand("C:\\Users\\x\\cred.pem", "600")
+        assertTrue(ownerOnly.contains("icacls 'C:\\Users\\x\\cred.pem' /inheritance:r"))
+        assertTrue(ownerOnly.contains("\$env:USERNAME`:F"))
+        assertTrue(ownerOnly.contains("SYSTEM:F"))
+        assertFalse(ownerOnly.contains("Users:"))
+        val readable = buildWindowsAclCommand("C:\\a'b.pem", "644")
+        assertTrue(readable.contains("Users:R"))
+        // 单引号按 PowerShell 规则双写。
+        assertTrue(readable.contains("'C:\\a''b.pem'"))
+        assertTrue(buildWindowsAclCommand("C:\\x.pem", "666").contains("Users:M"))
     }
 
 }

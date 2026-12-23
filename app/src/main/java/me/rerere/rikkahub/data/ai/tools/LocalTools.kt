@@ -78,6 +78,15 @@ import me.rerere.rikkahub.data.ai.tools.local.acpConfigComplete
 import me.rerere.rikkahub.data.ai.tools.local.acpSubagentTool
 import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostDeleted
 import me.rerere.rikkahub.data.ai.tools.local.sshExecSavedTool
+import me.rerere.rikkahub.data.ai.tools.local.quickScriptListTool
+import me.rerere.rikkahub.data.ai.tools.local.quickScriptGetTool
+import me.rerere.rikkahub.data.ai.tools.local.quickScriptSaveTool
+import me.rerere.rikkahub.data.ai.tools.local.quickScriptDeleteTool
+import me.rerere.rikkahub.data.ai.tools.local.quickCommandListTool
+import me.rerere.rikkahub.data.ai.tools.local.quickCommandSaveTool
+import me.rerere.rikkahub.data.ai.tools.local.quickCommandDeleteTool
+import me.rerere.rikkahub.data.ai.tools.local.quickCommandHistoryTool
+import me.rerere.rikkahub.data.ai.tools.local.quickScriptRunTool
 import me.rerere.rikkahub.data.ai.tools.local.vaultDeployKeyTool
 import me.rerere.rikkahub.data.ai.tools.local.sshExecTool
 import me.rerere.rikkahub.data.ai.tools.local.sshUploadTool
@@ -104,6 +113,9 @@ import me.rerere.rikkahub.data.ai.tools.local.notificationStatusTool
 import me.rerere.rikkahub.data.ai.tools.local.batchCopyTool
 import me.rerere.rikkahub.data.ai.tools.local.batchMoveTool
 import me.rerere.rikkahub.data.ai.tools.local.batchDeleteTool
+import me.rerere.rikkahub.data.ai.tools.local.batchReadTool
+import me.rerere.rikkahub.data.ai.tools.local.grepFilesTool
+import me.rerere.rikkahub.data.ai.tools.local.storageAuditTool
 import me.rerere.rikkahub.data.ai.tools.local.webFetchTool
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
@@ -328,6 +340,15 @@ class LocalTools(
         tools.add(sshDownloadTool(context, sshHostRepository, vaultRepository))
         tools.add(forgetSshHostKeyTool(context))
         tools.add(vaultDeployKeyTool(context, sshHostRepository, vaultRepository))
+        tools.add(quickScriptListTool(context))
+        tools.add(quickScriptGetTool(context))
+        tools.add(quickScriptSaveTool(context, settingsStore))
+        tools.add(quickScriptDeleteTool(context, settingsStore))
+        tools.add(quickCommandListTool(settingsStore))
+        tools.add(quickCommandSaveTool(settingsStore))
+        tools.add(quickCommandDeleteTool(settingsStore))
+        tools.add(quickCommandHistoryTool(context))
+        tools.add(quickScriptRunTool(context, sshHostRepository, vaultRepository, settingsStore))
     }
 
     private fun connectivityToolEntries(cronExtraKnownToolNames: MutableSet<String> = mutableSetOf()): List<ToolEntry> = listOf(
@@ -469,6 +490,9 @@ class LocalTools(
         tools.add(batchCopyTool())
         tools.add(batchMoveTool())
         tools.add(batchDeleteTool())
+        tools.add(batchReadTool())
+        tools.add(grepFilesTool())
+        tools.add(storageAuditTool())
     },
     ToolEntry(LocalToolOption.McpControl) { tools, invocationContext ->
         tools.add(me.rerere.rikkahub.data.ai.mcp.control.mcpListTool(settingsStore, mcpManager, invocationContext))
@@ -590,7 +614,11 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpEncryptTool(vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpDecryptTool(vaultRepository, context))
         tools.add(me.rerere.rikkahub.data.vault.vaultSshExecTool(context, vaultRepository))
-        tools.add(me.rerere.rikkahub.data.vault.vaultHttpExecTool(context, vaultRepository))
+        tools.add(
+            me.rerere.rikkahub.data.vault.vaultHttpExecTool(context, vaultRepository) {
+                settingsStore.settingsFlow.value.networkSetting.allowDedicatedMainValueInTemplates
+            },
+        )
         tools.add(me.rerere.rikkahub.data.vault.vaultTotpCodeTool(context, vaultRepository))
     },
     ToolEntry(LocalToolOption.VaultExportEnv) { tools, _ ->
@@ -669,7 +697,17 @@ class LocalTools(
     },
     ToolEntry(LocalToolOption.WebFetch) { tools, _ ->
         // Lightweight HTTP GET/POST (item 1.2) — backed by the shared OkHttp singleton.
-        tools.add(webFetchTool(okHttpClient))
+        tools.add(
+            webFetchTool(
+                okHttpClient,
+                allowProxyResolution = {
+                    settingsStore.settingsFlow.value.networkSetting.allowProxyResolvedFetchHosts
+                },
+                allowBenchmarkingLiteral = {
+                    settingsStore.settingsFlow.value.networkSetting.allowBenchmarkingLiteralTargets
+                },
+            ),
+        )
     },
     ToolEntry(LocalToolOption.ChartDisplay) { tools, _ ->
         // Renders line/bar/scatter charts inside the chat; validation happens in the tool,

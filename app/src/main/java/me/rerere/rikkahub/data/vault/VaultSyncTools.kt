@@ -119,6 +119,56 @@ internal fun biometricSkippedNote(skippedNames: List<String>): String =
             skippedNames.joinToString(", ")
     }
 
+/**
+ * Note naming authorized entries whose stored value could not be decrypted;
+ * empty when none. Such entries must not vanish from the export report.
+ */
+internal fun undecryptableSkippedNote(skippedNames: List<String>): String =
+    if (skippedNames.isEmpty()) {
+        ""
+    } else {
+        "\nSkipped undecryptable credentials (stored value could not be decrypted): " +
+            skippedNames.joinToString(", ")
+    }
+
+/**
+ * Why a merge must not proceed, or null when both entries are usable.
+ * A recycle-bin entry cannot be used by references, so repointing references
+ * to it (or deleting a usable source in its favour) would strand them.
+ */
+internal fun mergeBlockReason(
+    sourceName: String,
+    sourceMetaJson: String?,
+    targetName: String,
+    targetMetaJson: String?,
+): String? = when {
+    sourceMetaJson == null -> "Source credential does not exist: $sourceName"
+    targetMetaJson == null -> "Target credential does not exist: $targetName"
+    isVaultEntryTrashed(sourceMetaJson) ->
+        "Source credential $sourceName is in the recycle bin; restore it before merging"
+    isVaultEntryTrashed(targetMetaJson) ->
+        "Target credential $targetName is in the recycle bin; restore it before merging"
+    else -> null
+}
+
+private suspend fun collectExportableQuads(
+    entries: List<me.rerere.rikkahub.data.db.entity.VaultCredentialEntity>,
+    repository: CredentialVaultRepository,
+    sessionManager: VaultSessionManager,
+): Pair<List<VaultExporter.Quad>, List<String>> {
+    val undecryptableNames = mutableListOf<String>()
+    val quads = entries.mapNotNull { e ->
+        if (!sessionManager.hasActiveAuthorization(e.name)) {
+            null
+        } else {
+            val stored = repository.decryptStoredValue(e)
+            if (stored == null) undecryptableNames += e.name
+            stored?.let { e.toQuad(it) }
+        }
+    }
+    return quads to undecryptableNames
+}
+
 private fun emptyExportMessage(vaultEmpty: Boolean, skippedNote: String): String = when {
     vaultEmpty -> "❌ The vault is empty, nothing to export"
     skippedNote.isNotEmpty() -> "❌ No credentials exported.$skippedNote"
@@ -160,14 +210,9 @@ fun vaultExportLoadCredsTool(
             val exportParams0 = params.jsonObjectOrNull
             val entries = exportableEntries(repository, exportParams0?.optString("names"))
             // 名字级收敛：整库导出只导出白名单内的条目——受限会话不能把整个库倒出去。
-            val quads =
-                entries.mapNotNull { e ->
-                    if (!sessionManager.hasActiveAuthorization(e.name)) {
-                        null
-                    } else {
-                        repository.decryptStoredValue(e)?.let { e.toQuad(it) }
-                    }
-                }
+            val (quads, undecryptableNames) =
+                collectExportableQuads(entries, repository, sessionManager)
+            val undecryptableNote = undecryptableSkippedNote(undecryptableNames)
             val fieldSelected = try {
                 applyExportFieldSelection(
                     quads,
@@ -186,7 +231,7 @@ fun vaultExportLoadCredsTool(
             // envelope re-imported later would overwrite the locked fields).
             val lockFilter = dropBiometricLockedForExport(fieldSelected)
             val selectedQuads = lockFilter.exportable
-            val skippedNote = biometricSkippedNote(lockFilter.skippedNames)
+            val skippedNote = biometricSkippedNote(lockFilter.skippedNames) + undecryptableNote
             if (selectedQuads.isEmpty()) {
                 listOf(UIMessagePart.Text(emptyExportMessage(entries.isEmpty(), skippedNote)))
             } else {
@@ -217,19 +262,25 @@ fun vaultExportLoadCredsTool(
                         .getOrElse { e -> return@Tool listOf(UIMessagePart.Text("❌ ${e.message ?: "Cannot resolve workspace"}")) }
                 val target = destination.target
                 val path = destination.path
-                runCatching {
+                val writeResult = runCatching {
                     writeVaultExportFile(target.id, path, script) { id, absolutePath, content, overwrite, mode ->
                         wsRepository.writeAbsoluteText(id, absolutePath, content, overwrite, mode)
                     }
+                }.onFailure { AppLog.w("VaultTools", "Failed to write load-creds-export.sh", it) }
+                if (writeResult.isFailure) {
+                    val reason = writeResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    return@Tool listOf(
+                        UIMessagePart.Text(
+                            "❌ Failed to write the workspace file" + (reason?.let { ": $it" } ?: ""),
+                        ),
+                    )
                 }
-                    .onFailure { AppLog.w("VaultTools", "Failed to write load-creds-export.sh", it) }
-                    .getOrNull()
-                    ?: return@Tool listOf(UIMessagePart.Text("❌ Failed to write the workspace file"))
                 selectedQuads.forEach { q -> repository.logAccess(q.name, "ai-tool", "export_loadcreds") }
                 val footer = vaultExportFooter(exportFormat)
                 listOf(
                     UIMessagePart.Text(
-                        "✅ Exported ${selectedQuads.size} credentials to $path\n" +
+                        (if (undecryptableNames.isEmpty()) "✅ Exported " else "⚠️ Partially exported ") +
+                            "${selectedQuads.size} credentials to $path\n" +
                             "Target: ${vaultTargetNote(target, path)}\n" +
                             "expires_at: $expiresLabel" + skippedNote + "\n" + footer,
                     ),
@@ -309,13 +360,17 @@ fun vaultCredentialMergeTool(
             }
         }
         val sourceEntry = repository.getByName(source)
-            ?: return@Tool listOf(UIMessagePart.Text("❌ Source credential does not exist: $source"))
         val targetEntry = repository.getByName(target)
-            ?: return@Tool listOf(UIMessagePart.Text("❌ Target credential does not exist: $target"))
+        mergeBlockReason(source, sourceEntry?.metaJson, target, targetEntry?.metaJson)?.let { reason ->
+            return@Tool listOf(UIMessagePart.Text("❌ $reason"))
+        }
+        // Non-null past the guard above.
+        val sourceRow = requireNotNull(sourceEntry) { "source credential vanished during merge" }
+        val targetRow = requireNotNull(targetEntry) { "target credential vanished during merge" }
 
         // 值指纹比对（不见值）：仅用于提示，是否合并由调用方决定
-        val sourceValue = repository.decryptStoredValue(sourceEntry)
-        val targetValue = repository.decryptStoredValue(targetEntry)
+        val sourceValue = repository.decryptStoredValue(sourceRow)
+        val targetValue = repository.decryptStoredValue(targetRow)
         val sameValue = sameValueByFingerprint(repository, sourceValue, targetValue)
 
         val synced =
@@ -336,7 +391,35 @@ fun vaultCredentialMergeTool(
                     ),
                 )
             }
-        repository.delete(sourceEntry)
+        // Reference sync is not atomic with the vault: either entry may have
+        // been trashed or removed meanwhile. Re-check before deleting the
+        // source; on failure keep the source and try to point references back.
+        val freshSource = repository.getByName(source)
+        val freshTarget = repository.getByName(target)
+        val lateBlock = mergeBlockReason(source, freshSource?.metaJson, target, freshTarget?.metaJson)
+        if (lateBlock != null) {
+            val rolledBack = runCatching {
+                VaultReferenceSync.renameEverywhere(
+                    settingsStore = settingsStore,
+                    sshHostRepository = sshHostRepository,
+                    telegramBotPreferences = telegramBotPreferences,
+                    oldName = target,
+                    newName = source,
+                )
+            }.getOrNull()
+            return@Tool listOf(
+                UIMessagePart.Text(
+                    "⚠️ Merge aborted before deleting the source: $lateBlock. " +
+                        if (rolledBack != null) {
+                            "References were pointed back to $source ($rolledBack updated); verify and retry."
+                        } else {
+                            "Reference rollback also failed; references may partially point to $target. " +
+                                "Source $source is kept; verify references manually."
+                        },
+                ),
+            )
+        }
+        repository.delete(requireNotNull(freshSource) { "source credential vanished during merge" })
         repository.logAccess(source, "ai-tool", "merge_from")
         repository.logAccess(target, "ai-tool", "merge_into")
 

@@ -33,4 +33,10 @@ interface ManagedFileDAO {
 
     @Query("DELETE FROM managed_files WHERE folder = :folder")
     suspend fun deleteByFolder(folder: String): Int
+
+    @Query(
+        "DELETE FROM managed_files WHERE relative_path = :prefix " +
+            "OR substr(relative_path, 1, length(:prefix) + 1) = :prefix || '/'"
+    )
+    suspend fun deleteByPathPrefix(prefix: String): Int
 }

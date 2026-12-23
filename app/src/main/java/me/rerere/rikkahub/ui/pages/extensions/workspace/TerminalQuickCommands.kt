@@ -81,3 +81,90 @@ internal fun terminalPlatformFlag(resolvedPlatform: String?): Boolean? =
         "LINUX" -> false
         else -> null
     }
+
+/** 内置 NodeCheck 节点体检脚本的 assets 路径：随 App 打包，主机侧无需预装。 */
+internal const val NODECHECK_ASSET = "nodecheck.sh"
+internal const val NODECHECK_PS1_ASSET = "nodecheck.ps1"
+internal const val NODECHECK_LABEL = "nodecheck"
+
+/** 按平台取内置体检脚本的 assets 路径：Windows 取 ps1，其余（Linux、未判定）取 sh。 */
+internal fun nodeCheckAssetForPlatform(isWindows: Boolean?): String =
+    if (isWindows == true) NODECHECK_PS1_ASSET else NODECHECK_ASSET
+
+/**
+ * 把内置体检脚本拼成一条可写进终端的命令：base64 解码落到主机 /tmp 后执行，
+ * 跑完删除。脚本只在本机与目标主机之间传输，不经第三方；报告默认打码 IP。
+ * base64 字母表不含引号，单引号包裹安全。主机需有 bash、python3、base64，
+ * 缺失时终端会直接报错，不静默。
+ */
+internal fun nodeCheckShellCommand(scriptBytes: ByteArray): String =
+    remoteScriptShellCommand(scriptBytes, "rikkahub-nodecheck.sh", "--color")
+
+/**
+ * Windows 版内置体检命令：cmd 一行式回退链 where pwsh → where powershell →
+ * 降级提示，并设 NODECHECK_LAUNCHER=cmd 让脚本报告标注启动档位。
+ * 脚本 base64 内嵌，解码落到 %TEMP% 后以 Bypass 跑 ps1，跑完删除；
+ * 内层用 -EncodedCommand（UTF-16LE base64）包装，远端默认 shell 是 cmd
+ * 还是 PowerShell 都能直接执行；Bypass 只作用于本次进程，不改系统执行策略。
+ * 默认跑 IP 面（-All）且不自动装依赖（-NoInstall），与 sh 版 chip 同口径。
+ */
+internal fun nodeCheckPowerShellCommand(scriptBytes: ByteArray, args: String = "-All -NoInstall"): String {
+    val encoded = java.util.Base64.getEncoder().encodeToString(scriptBytes)
+    val suffix = if (args.isBlank()) "" else " $args"
+    val inner = "\$p = Join-Path \$env:TEMP 'rikkahub-nodecheck.ps1'; " +
+        "[IO.File]::WriteAllBytes(\$p, [Convert]::FromBase64String('$encoded')); " +
+        "try { \$exe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }; " +
+        "& \$exe -NoProfile -ExecutionPolicy Bypass -File \$p$suffix; exit \$LASTEXITCODE } " +
+        "finally { Remove-Item \$p -ErrorAction SilentlyContinue }"
+    val outer = java.util.Base64.getEncoder()
+        .encodeToString(inner.toByteArray(Charsets.UTF_16LE))
+    return "cmd /c \"set NODECHECK_LAUNCHER=cmd&& " +
+        "where pwsh >nul 2>nul && (pwsh -NoProfile -ExecutionPolicy Bypass -EncodedCommand $outer) || " +
+        "(where powershell >nul 2>nul && " +
+        "(powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $outer) || " +
+        "echo NodeCheck: no PowerShell found - install PowerShell 7 or enable Windows PowerShell 5.1)\""
+}
+
+/** 按平台拼内置体检命令：Windows 走 ps1，其余走 sh；[scriptBytes] 须与平台资产对应。 */
+internal fun nodeCheckCommandForPlatform(scriptBytes: ByteArray, isWindows: Boolean?): String =
+    if (isWindows == true) nodeCheckPowerShellCommand(scriptBytes) else nodeCheckShellCommand(scriptBytes)
+
+/**
+ * 删除脚本后清掉引用它的快捷命令：只删 command 恰为 `@script:<id>` 的条目，
+ * 其余原样保留。管理页与助手工具删除共用同一口径，避免删了脚本留悬空 chip。
+ */
+internal fun withoutScriptReferences(
+    commands: List<TerminalQuickCommand>,
+    scriptId: String,
+): List<TerminalQuickCommand> =
+    commands.filterNot { quickScriptId(it.command) == scriptId }
+
+/** 导入脚本在快捷命令 command 字段里的哨兵前缀：`@script:<id>`，内容存 App 私有目录。 */
+internal const val QUICK_SCRIPT_PREFIX = "@script:"
+
+internal fun quickScriptId(command: String): String? =
+    command.removePrefix(QUICK_SCRIPT_PREFIX).takeIf { command.startsWith(QUICK_SCRIPT_PREFIX) && it.isNotBlank() }
+
+/**
+ * 把脚本拼成一条可写进终端的命令：base64 解码落到主机 /tmp 后用 bash 执行，
+ * 跑完删除。脚本只在本机与目标主机之间传输，不经第三方。
+ * base64 字母表不含引号，单引号包裹安全。主机缺 bash/base64 时终端直接报错，不静默。
+ */
+internal fun remoteScriptShellCommand(scriptBytes: ByteArray, fileName: String, args: String = ""): String {
+    val encoded = java.util.Base64.getEncoder().encodeToString(scriptBytes)
+    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "-")
+    val suffix = if (args.isBlank()) "" else " $args"
+    return "printf %s '$encoded' | base64 -d > /tmp/$safeName && " +
+        "bash /tmp/$safeName$suffix; rm -f /tmp/$safeName"
+}
+
+/**
+ * 把快捷命令解析成实际写进终端的文本：普通命令原样；`@script:<id>` 读私有目录
+ * 脚本内容拼成远程执行命令，读不到返回 null（调用方提示，不静默）。
+ */
+internal fun resolveQuickCommandText(command: String, scriptRoot: java.io.File): String? {
+    val id = quickScriptId(command) ?: return command
+    val file = java.io.File(scriptRoot, "$id.sh")
+    if (!file.isFile) return null
+    return remoteScriptShellCommand(file.readBytes(), "rikkahub-$id.sh")
+}

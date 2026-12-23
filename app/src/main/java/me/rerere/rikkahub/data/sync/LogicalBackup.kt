@@ -65,7 +65,8 @@ object LogicalDomains {
         return when (normalized) {
             "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}" -> true
             "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}" ->
-                VAULT_CREDENTIALS in selectedNames || "SETTINGS" in selectedNames || "DATABASE" in selectedNames
+                VAULT_CREDENTIALS in selectedNames || PROVIDERS in selectedNames ||
+                    "SETTINGS" in selectedNames || "DATABASE" in selectedNames
             "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}" ->
                 PROVIDERS in selectedNames || "SETTINGS" in selectedNames
             "${MigrationPackage.DIR}/${MigrationPackage.SSH_HOSTS_NAME}" ->
@@ -91,13 +92,26 @@ data class LogicalExport(
     val isEmpty: Boolean get() = entries.isEmpty()
 }
 
-/** 常规备份打包结果（附逻辑域统计，供 UI 如实报告）。 */
+/**
+ * 常规备份打包结果（附逻辑域统计，供 UI 如实报告）。
+ *
+ * [encryptionPassword] 是打包入口校验时冻结的本次口令：非空表示产物必须用
+ * 它加密，为空表示本次不加密。调用方加密时只认这个快照，不再读当前开关；
+ * 该字段不得写入日志（[toString] 已脱敏）。
+ */
 data class PreparedBackup(
     val file: File,
     val credentialCount: Int = 0,
     val undecryptableCredentials: Int = 0,
     val providersIncluded: Boolean = false,
-)
+    val encryptionPassword: String? = null,
+) {
+    override fun toString(): String =
+        "PreparedBackup(file=$file, credentialCount=$credentialCount, " +
+            "undecryptableCredentials=$undecryptableCredentials, " +
+            "providersIncluded=$providersIncluded, " +
+            "encryptionPassword=${if (encryptionPassword == null) "null" else "***"})"
+}
 
 /** 打包统计（不含临时文件，上传/落盘后仍可回报给 UI）。 */
 data class BackupStats(

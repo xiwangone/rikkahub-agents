@@ -546,6 +546,29 @@ data class ChatFilesCopyResult(
         SyncResult(inserted = inserted, removed = removed)
     }
 
+    /**
+     * Drop managed records for paths a file tool already deleted from disk, so the
+     * files page and storage counts stay accurate without waiting for the next
+     * startup sync. Directory paths remove every record under them.
+     */
+    suspend fun removeManagedRecordsForDeletedPaths(absolutePaths: Collection<String>): Int =
+        withContext(Dispatchers.IO) {
+            var removed = 0
+            absolutePaths.forEach { path ->
+                val relative = getRelativePathInFilesDir(File(path)) ?: return@forEach
+                removed += repository.deleteByPathPrefix(relative)
+            }
+            removed
+        }
+
+    /** Relative paths of every managed record in [folders] (storage audit orphan check). */
+    suspend fun managedRelativePaths(folders: List<String>): Set<String> =
+        withContext(Dispatchers.IO) {
+            folders.flatMap { folder -> repository.listByFolder(folder).first() }
+                .map { it.relativePath }
+                .toSet()
+        }
+
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val entity = repository.getById(id) ?: return@withContext false
         if (deleteFromDisk) {

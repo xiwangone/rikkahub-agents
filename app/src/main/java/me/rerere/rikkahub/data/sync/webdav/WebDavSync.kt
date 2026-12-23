@@ -85,43 +85,57 @@ class WebDavSync(
         ensureActive()
         // 展开交给 prepareBackupFile：它需要先看**原始勾选**做旧配置兼容判断。
         // 网络备份按迁移包逻辑：包里含明文密钥（settings 的 apiKey、逻辑域凭据），
-        // 未开启口令加密时明确拒绝，绝不静默上传明文。
-        requireBackupEncryption()
+        // 未开启口令加密时明确拒绝，绝不静默上传明文。口令在任务开始时冻结，
+        // 打包期间关开关也不降级为明文上传。
+        val backupPassword = requireBackupEncryption()
         onProgress?.invoke(BackupProgress(BackupProgressStage.PACKAGING))
         val prepared = prepareBackupFile(config)
-        ensureActive()
         val plainFile = prepared.file
-        onProgress?.invoke(BackupProgress(BackupProgressStage.ENCRYPTING, 0L, plainFile.length()))
-        // 加密失败（缺口令）时明文包不能留在 cacheDir
-        val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
-            .onFailure { if (plainFile.exists()) plainFile.delete() }
-            .getOrThrow()
-        ensureActive()
-        val client = getClient(config)
-
+        // The plaintext zip exists from here on: cancellation or failure at
+        // any later step must still remove it (and the encrypted artifact).
+        var uploadFile: File? = null
         try {
-            // Ensure the backup directory exists
-            AppLog.i(TAG, "backup: ensuring collection exists for ${file.name}")
-            client.ensureCollectionExists().getOrThrow()
-            val total = file.length()
-            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, 0L, total))
-            AppLog.i(TAG, "backup: collection ready, uploading ${file.name} (${total.fileSizeToString()})")
+            ensureActive()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.ENCRYPTING, 0L, plainFile.length()))
+            // 加密失败时明文包不能留在 cacheDir
+            val file = runCatching { backupEncryptionManager.encryptRequired(plainFile, backupPassword) }
+                .onFailure { if (plainFile.exists()) plainFile.delete() }
+                .getOrThrow()
+            uploadFile = file
+            ensureActive()
+            val client = getClient(config)
 
-            // Upload the backup file (加密时为 .zip.enc，明文时为原 .zip)
-            client.put(
-                path = file.name,
-                file = file,
-                contentType = "application/zip"
-            ).getOrThrow()
-            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, total, total))
+            try {
+                // Ensure the backup directory exists
+                AppLog.i(TAG, "backup: ensuring collection exists for ${file.name}")
+                client.ensureCollectionExists().getOrThrow()
+                val total = file.length()
+                onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, 0L, total))
+                AppLog.i(TAG, "backup: collection ready, uploading ${file.name} (${total.fileSizeToString()})")
 
-            AppLog.i(TAG, "backup: Uploaded ${file.name} (${file.length().fileSizeToString()})")
-            // 统计随返回值交给 UI：有解不开的凭证必须让用户知道，不能只报“成功”
-            prepared.toStats()
+                // Upload the backup file (加密时为 .zip.enc，明文时为原 .zip)
+                client.put(
+                    path = file.name,
+                    file = file,
+                    contentType = "application/zip"
+                ).getOrThrow()
+                onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, total, total))
+
+                AppLog.i(TAG, "backup: Uploaded ${file.name} (${file.length().fileSizeToString()})")
+                // 统计随返回值交给 UI：有解不开的凭证必须让用户知道，不能只报“成功”
+                prepared.toStats()
+            } finally {
+                // Clean up temp files（明文 zip 与加密产物都清）
+                if (plainFile.exists()) plainFile.delete()
+                if (file != plainFile && file.exists()) file.delete()
+            }
         } finally {
-            // Clean up temp files（明文 zip 与加密产物都清）
             if (plainFile.exists()) plainFile.delete()
-            if (file != plainFile && file.exists()) file.delete()
+            uploadFile?.let { if (it != plainFile && it.exists()) it.delete() }
+            // A partially written encrypted artifact from a cancelled encrypt
+            // step is not returned, so remove it by its deterministic name.
+            val partialEnc = java.io.File(plainFile.parentFile, plainFile.name + ".enc")
+            if (partialEnc.exists()) partialEnc.delete()
         }
     }
 
@@ -394,7 +408,7 @@ class WebDavSync(
 
     /**
      * @param requireEncryption 含明文密钥的包是否要求记住口令加密。回滚点传 false：
-     * 回滚包最终一定加密（记住口令走 maybeEncrypt，否则一次性随机口令），明文中间产物
+     * 回滚包最终一定加密（记住口令或一次性随机口令），明文中间产物
      * 加密后立即删除；要求记住口令会让加密关闭的默认态下迁移导入在覆盖前就失败。
      */
     suspend fun prepareBackupFile(
@@ -415,10 +429,14 @@ class WebDavSync(
 
         // 逻辑域（提供商/凭证库/SSH/定时任务）与 settings.json（含 provider apiKey）在包里都是明文：
         // 选中任一即必须整包加密，否则明文密钥会落进本地文件或云端。
-        // 旧配置（只含 DATABASE/FILES）默认带 settings.json，同样必须加密。
+        // 旧配置（只含 DATABASE/FILES）默认带 settings.json，同样必须加密。校验时冻结
+        // 本次口令并随产物返回，加密步骤只认快照；不含敏感段时按开关状态决定是否加密。
+        // requireEncryption=false 的回滚路径自带加密逻辑，这里不冻结口令。
         val itemNames = config.items.map { it.name }
-        if (requireEncryption && (LogicalDomains.anySelected(itemNames) || wantSettings)) {
-            requireBackupEncryption()
+        val encryptionPassword = when {
+            !requireEncryption -> null
+            LogicalDomains.anySelected(itemNames) || wantSettings -> requireBackupEncryption()
+            else -> backupEncryptionManager.snapshotOptionalPassword()
         }
 
         var logical = LogicalExport()
@@ -453,43 +471,7 @@ class WebDavSync(
                     }
                 }
 
-                // 头像（独立小目录，与聊天图分离）——勾选 AVATARS 或旧 FILES 时都带（体积小）
-                if (WebDavConfig.BackupItem.AVATARS in config.items) {
-                    addFolderFilesToZip(zipOut, FileFolders.AVATARS, flat = true)
-                }
-
-                // 聊天图片/附件 upload/（大头，仅显式勾 CHAT_FILES；FILES 兼容旧聚合也带）
-                if (WebDavConfig.BackupItem.CHAT_FILES in config.items) {
-                    addFolderFilesToZip(zipOut, FileFolders.UPLOAD, flat = true)
-                }
-
-                // 技能（递归）
-                if (WebDavConfig.BackupItem.SKILLS in config.items) {
-                    addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
-                }
-
-                // 字体/贴图（顶层）
-                if (WebDavConfig.BackupItem.FONTS_IMAGES in config.items) {
-                    addFolderFilesToZip(zipOut, FileFolders.FONTS, flat = true)
-                    addFolderFilesToZip(zipOut, FileFolders.IMAGES, flat = true)
-                }
-
-                // 工具输出缓存
-                if (config.items.contains(WebDavConfig.BackupItem.TOOL_OUTPUTS)) {
-                    addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
-                }
-
-                // Media sessions retain their authoritative relativePath files under 06's directory.
-                // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
-                if (WebDavConfig.BackupItem.MEDIA_CREATION in config.items) {
-                    addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
-                }
-
-                // 工作区文档层：files/workspaces/<root>/files/ 下排除 linux/tmp/.git/大件，递归打包
-                if (config.items.contains(WebDavConfig.BackupItem.WORKSPACE_DOCS)) {
-                    backupWorkspaceDocs(zipOut)
-                    addSingleRootFileToZip(zipOut, "AGENTS.md")
-                }
+                addSelectedFoldersToZip(zipOut, config)
 
                 // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）。
                 // 放在最后：MANIFEST 会记录本次勾选项，便于恢复侧核对。
@@ -516,14 +498,58 @@ class WebDavSync(
             credentialCount = logical.credentialCount,
             undecryptableCredentials = logical.undecryptableCredentials,
             providersIncluded = logical.providersIncluded,
+            encryptionPassword = encryptionPassword,
         )
     }
 
-    /** 含明文密钥的包必须整包口令加密；未开启时给出可操作的提示，而不是静默降级。 */
-    private fun requireBackupEncryption() {
+    /**
+     * 含明文密钥的包必须整包口令加密；未开启时给出可操作的提示，而不是静默降级。
+     * @return 本次任务冻结使用的口令。
+     */
+    private fun requireBackupEncryption(): String =
         backupEncryptionManager.requireUsablePassphrase(
             context.getString(R.string.backup_encryption_required),
         )
+
+    /** 按勾选项把各文件目录写入备份包。 */
+    private suspend fun addSelectedFoldersToZip(zipOut: ZipOutputStream, config: WebDavConfig) {
+        // 头像（独立小目录，与聊天图分离）——勾选 AVATARS 或旧 FILES 时都带（体积小）
+        if (WebDavConfig.BackupItem.AVATARS in config.items) {
+            addFolderFilesToZip(zipOut, FileFolders.AVATARS, flat = true)
+        }
+
+        // 聊天图片/附件 upload/（大头，仅显式勾 CHAT_FILES；FILES 兼容旧聚合也带）
+        if (WebDavConfig.BackupItem.CHAT_FILES in config.items) {
+            addFolderFilesToZip(zipOut, FileFolders.UPLOAD, flat = true)
+        }
+
+        // 技能（递归）
+        if (WebDavConfig.BackupItem.SKILLS in config.items) {
+            addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
+        }
+
+        // 字体/贴图（顶层）
+        if (WebDavConfig.BackupItem.FONTS_IMAGES in config.items) {
+            addFolderFilesToZip(zipOut, FileFolders.FONTS, flat = true)
+            addFolderFilesToZip(zipOut, FileFolders.IMAGES, flat = true)
+        }
+
+        // 工具输出缓存
+        if (config.items.contains(WebDavConfig.BackupItem.TOOL_OUTPUTS)) {
+            addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
+        }
+
+        // Media sessions retain their authoritative relativePath files under 06's directory.
+        // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
+        if (WebDavConfig.BackupItem.MEDIA_CREATION in config.items) {
+            addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
+        }
+
+        // 工作区文档层：files/workspaces/<root>/files/ 下排除 linux/tmp/.git/大件，递归打包
+        if (config.items.contains(WebDavConfig.BackupItem.WORKSPACE_DOCS)) {
+            backupWorkspaceDocs(zipOut)
+            addSingleRootFileToZip(zipOut, "AGENTS.md")
+        }
     }
 
     private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String) {

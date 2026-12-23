@@ -163,12 +163,20 @@ class BackendInteractionNotifier(
         val approveIntent =
             Intent(ACTION_APPROVE).apply {
                 setPackage(context.packageName)
+                // Request id in the data (PendingIntent identity), not
+                // only in extras, so another request cannot retarget it.
+                data = android.net.Uri.Builder().scheme("rikkahub")
+                    .authority("backend-approval").appendPath(id)
+                    .appendPath("approve").build()
                 putExtra(EXTRA_REQUEST_ID, id)
                 putExtra(EXTRA_APPROVED, true)
             }
         val denyIntent =
             Intent(ACTION_DENY).apply {
                 setPackage(context.packageName)
+                data = android.net.Uri.Builder().scheme("rikkahub")
+                    .authority("backend-approval").appendPath(id)
+                    .appendPath("deny").build()
                 putExtra(EXTRA_REQUEST_ID, id)
                 putExtra(EXTRA_APPROVED, false)
             }
@@ -300,6 +308,8 @@ class BackendInteractionNotifier(
             Intent().apply {
                 action = "me.rerere.rikkahub.action.BACKEND_ASK_REPLY"
                 setPackage(context.packageName)
+                data = android.net.Uri.Builder().scheme("rikkahub")
+                    .authority("backend-ask").appendPath(id).build()
                 putExtra(EXTRA_REQUEST_ID, id)
             }
         val replyPi =

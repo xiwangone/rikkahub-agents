@@ -156,6 +156,9 @@ object ToolApprovalDefaults {
         "batch_copy",
         "batch_move",
         "batch_delete",
+        "batch_read",
+        "grep_files",
+        "storage_audit",
 
         // Telegram outbound — the bot can DM other chats / change its own config
         "telegram_send_message",
@@ -233,6 +236,12 @@ object ToolApprovalDefaults {
         "skill_install_from_url",
         "skill_install_from_text",
         "skill_bind_source",
+        // Quick-script / quick-command writes plant code that later runs on SSH hosts
+        // from a chip tap; per-call approval, no standing grant.
+        "quick_script_save",
+        "quick_script_delete",
+        "quick_command_save",
+        "quick_command_delete",
 
         // JS skills (Phase 18) — run a skill's JavaScript inside a hidden WebView.
         // The script can issue arbitrary network requests on behalf of the user, so
@@ -346,6 +355,12 @@ object ToolApprovalDefaults {
         "skill_install_from_url",
         "skill_install_from_text",
         "skill_bind_source",
+        // Quick-script / quick-command writes plant code that later runs on SSH hosts
+        // from a chip tap; per-call approval, no standing grant.
+        "quick_script_save",
+        "quick_script_delete",
+        "quick_command_save",
+        "quick_command_delete",
         // Phase 21 / Pass 2 — browser_eval_js runs arbitrary JavaScript in a real WebView
         // with the user's cookies, localStorage, and authenticated fetch surface. Even
         // after HARDLINE filters out shell-shaped strings + obvious dynamic-eval patterns,

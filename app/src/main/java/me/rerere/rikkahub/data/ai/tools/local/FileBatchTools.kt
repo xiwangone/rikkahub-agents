@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -46,10 +47,10 @@ private fun resolveBatchSources(obj: JsonObject): Result<List<String>> {
                 IllegalArgumentException("too many paths (${explicit.size}); cap is $BATCH_PATH_CAP")
             )
         }
-        return Result.success(explicit.map(AgentWorkspace::expand))
+        return Result.success(explicit.map(::resolveAgentReadPath))
     }
     val root = obj.optString("root")?.takeIf { it.isNotBlank() }
-        ?.let(AgentWorkspace::expand)
+        ?.let(::resolveAgentReadPath)
     val pattern = obj.optString("pattern")?.takeIf { it.isNotBlank() }
     if (root == null || pattern == null) {
         return Result.failure(
@@ -123,7 +124,7 @@ fun batchCopyTool(): Tool = Tool(
     execute = { input ->
         val obj = input.jsonObjectOrEmpty
         val dstDir = obj.optString("dst_dir")?.takeIf { it.isNotBlank() }
-            ?.let(AgentWorkspace::expand)
+            ?.let(::resolveAgentReadPath)
             ?: return@Tool batchErr("dst_dir is required")
         PathSafetyGuard.check(dstDir)?.let { v -> return@Tool batchErr(v.detail) }
         val overwrite = obj.optBoolean("overwrite") ?: false
@@ -183,7 +184,7 @@ fun batchMoveTool(): Tool = Tool(
     execute = { input ->
         val obj = input.jsonObjectOrEmpty
         val dstDir = obj.optString("dst_dir")?.takeIf { it.isNotBlank() }
-            ?.let(AgentWorkspace::expand)
+            ?.let(::resolveAgentReadPath)
             ?: return@Tool batchErr("dst_dir is required")
         PathSafetyGuard.check(dstDir)?.let { v -> return@Tool batchErr(v.detail) }
         val overwrite = obj.optBoolean("overwrite") ?: false
@@ -286,46 +287,104 @@ fun batchMoveTool(): Tool = Tool(
 fun batchDeleteTool(): Tool = Tool(
     name = "batch_delete",
     description = """
-        Delete many files or directories in one call. Provide either paths (an explicit list)
-        or root + pattern (a glob). recursive defaults false (a non-empty directory fails
-        unless recursive=true). Every path is checked by the path-safety guard. Returns
-        {success: N, failed: [{path, error}]}.
+        Delete many files or directories in one call. Provide either paths (an explicit list,
+        /upload/<name> alias supported) or root + pattern (a glob). recursive defaults false
+        (a non-empty directory fails unless recursive=true). Deletion is permanent (no
+        recycle bin); pass dry_run=true first to preview the resolved list, file_count and
+        bytes_freed without deleting. Managed attachment records are removed with the
+        files. Every path is checked by the path-safety guard. Returns {success: N,
+        bytes_freed, failed: [{path, error}]}.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 batchSourcesSchema().forEach { (k, v) -> put(k, v) }
                 put("recursive", buildJsonObject { put("type", "boolean") })
+                put("dry_run", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Preview only: report resolved paths, file_count and bytes_freed, delete nothing")
+                })
             },
         )
     },
     execute = { input ->
         val obj = input.jsonObjectOrEmpty
         val recursive = obj.optBoolean("recursive") ?: false
+        val dryRun = obj.optBoolean("dry_run") ?: false
         val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
-
-        var success = 0
-        val failed = mutableListOf<Pair<String, String>>()
-        for (path in sources) {
-            val v = PathSafetyGuard.check(path)
-            if (v != null) { failed += path to v.detail; continue }
-            val file = File(path)
-            // 存在性与目录判定不跟随软链：断链可删，指向目录的链接只删链接
-            // 本身（不要求 recursive、不展开目标内容）。
-            if (!file.existsNoFollow()) { failed += path to "not_found"; continue }
-            if (file.isNonEmptyRealDirectory() && !recursive) {
-                failed += path to "not_empty"; continue
-            }
-            try {
-                val ok = deleteRecursivelyNoFollow(file)
-                if (ok) success++ else failed += path to "delete_failed"
-            } catch (e: SecurityException) {
-                failed += path to (e.message ?: "permission_denied")
-            }
-        }
-        fmTextPart(batchSummary(success, failed))
+        fmTextPart(runBatchDelete(sources, recursive, dryRun).toString())
     },
 )
+
+private class BatchDeleteRun(private val recursive: Boolean, private val dryRun: Boolean) {
+    var success = 0
+    var bytesFreed = 0L
+    val deletedPaths = mutableListOf<String>()
+    val previewed = mutableListOf<JsonObject>()
+    val failed = mutableListOf<Pair<String, String>>()
+
+    fun runOne(path: String) {
+        val violation = PathSafetyGuard.check(path)
+        if (violation != null) { failed += path to violation.detail; return }
+        val file = File(path)
+        // 存在性与目录判定不跟随软链：断链可删，指向目录的链接只删链接
+        // 本身（不要求 recursive、不展开目标内容）。
+        if (!file.existsNoFollow()) { failed += path to "not_found"; return }
+        if (file.isNonEmptyRealDirectory() && !recursive) {
+            failed += path to "not_empty"; return
+        }
+        val preview = previewDelete(file, recursive)
+        val bytes = (preview["bytes"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+        if (dryRun) {
+            success++
+            bytesFreed += bytes
+            previewed += buildJsonObject {
+                put("path", path)
+                put("file_count", (preview["file_count"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0)
+                put("bytes", bytes)
+            }
+            return
+        }
+        deleteOne(path, file, bytes)
+    }
+
+    private fun deleteOne(path: String, file: File, bytes: Long) {
+        try {
+            if (deleteRecursivelyNoFollow(file)) {
+                success++
+                bytesFreed += bytes
+                deletedPaths += path
+            } else {
+                failed += path to "delete_failed"
+            }
+        } catch (e: SecurityException) {
+            failed += path to (e.message ?: "permission_denied")
+        }
+    }
+}
+
+private suspend fun runBatchDelete(sources: List<String>, recursive: Boolean, dryRun: Boolean): JsonObject {
+    val run = BatchDeleteRun(recursive, dryRun)
+    sources.forEach { run.runOne(it) }
+    val (managedRemoved, syncError) =
+        if (dryRun) 0 to null else syncManagedAfterDelete(run.deletedPaths)
+    return buildJsonObject {
+        put("success", run.success)
+        if (dryRun) put("dry_run", true)
+        put("bytes_freed", run.bytesFreed)
+        put("managed_records_removed", managedRemoved)
+        syncError?.let { put("managed_sync_error", it) }
+        if (dryRun) put("preview", buildJsonArray { run.previewed.forEach { add(it) } })
+        put("failed", buildJsonArray {
+            run.failed.forEach { (path, error) ->
+                addJsonObject {
+                    put("path", path)
+                    put("error", error)
+                }
+            }
+        })
+    }
+}
 
 private fun batchSummary(success: Int, failed: List<Pair<String, String>>): String =
     buildJsonObject {

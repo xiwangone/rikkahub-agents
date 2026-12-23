@@ -139,6 +139,58 @@ class DirectModeActionRunnerRunTest {
         assertTrue(requireNotNull(seq.errorMessage).contains("ssh_exec"))
     }
 
+    @Test
+    fun `tool error envelope yields failed outcome keeping the reason`() = runBlocking {
+        val errorTool = Tool(
+            name = "quick_script_run",
+            description = "fake",
+            execute = {
+                listOf(
+                    UIMessagePart.Text(
+                        me.rerere.rikkahub.data.ai.tools.ToolErrors.envelopeFor(
+                            error = "invalid_argument",
+                            message = "no saved host: gone",
+                        ).toString(),
+                    ),
+                )
+            },
+        )
+        val runner = runnerWith(ToolApprovalDefaults.HeadlessApprovalSnapshot.NONE)
+        val seq = runner.run(
+            actions = listOf(action("quick_script_run")),
+            availableTools = listOf(errorTool),
+        )
+        assertEquals("failed", seq.finalOutcome)
+        val err = requireNotNull(seq.errorMessage)
+        assertTrue(err, err.contains("invalid_argument"))
+        assertTrue(err, err.contains("no saved host: gone"))
+    }
+
+    @Test
+    fun `script anomaly envelope yields failed outcome`() = runBlocking {
+        val errorTool = Tool(
+            name = "quick_script_run",
+            description = "fake",
+            execute = {
+                listOf(
+                    UIMessagePart.Text(
+                        me.rerere.rikkahub.data.ai.tools.ToolErrors.envelopeFor(
+                            error = "script_anomaly",
+                            message = "reported an anomaly (exit_code=1)",
+                        ).toString(),
+                    ),
+                )
+            },
+        )
+        val runner = runnerWith(ToolApprovalDefaults.HeadlessApprovalSnapshot.NONE)
+        val seq = runner.run(
+            actions = listOf(action("quick_script_run")),
+            availableTools = listOf(errorTool),
+        )
+        assertEquals("failed", seq.finalOutcome)
+        assertTrue(requireNotNull(seq.errorMessage).contains("script_anomaly"))
+    }
+
     /**
      * A cancelled tool must unwind the run as a real cancellation, not get turned into a
      * `failed` SequenceResult. WorkflowActionRunner already re-throws CancellationException

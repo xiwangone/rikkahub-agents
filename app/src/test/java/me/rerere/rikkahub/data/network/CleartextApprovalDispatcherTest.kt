@@ -25,7 +25,7 @@ class CleartextApprovalDispatcherTest {
         // Synthetic callers use no Android services, network, or persisted data.
         val callers = List(2) {
             async(Dispatchers.Default) {
-                val request = dispatcher.enqueue("example.com")
+                val request = dispatcher.enqueue("example.com", 8080)
                 bothQueued.countDown()
                 val decision = request.deferred.await()
                 dispatcher.remove(request)
@@ -41,6 +41,7 @@ class CleartextApprovalDispatcherTest {
             dispatcher.pending.first { it != null && it.nonce != first.nonce }
         } ?: error("the second request was not promoted")
         assertEquals("example.com", first.host)
+        assertEquals(8080, first.port)
         assertEquals("example.com", second.host)
         assertNotEquals("each call must carry its own nonce", first.nonce, second.nonce)
         assertNotSame("each call must own a separate completion", first.deferred, second.deferred)

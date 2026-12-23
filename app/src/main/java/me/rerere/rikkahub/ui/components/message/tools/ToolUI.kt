@@ -32,6 +32,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.message.stripApprovalProvenance
 import me.rerere.rikkahub.ui.components.message.tools.generic.BatchCopyToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.BatchDeleteToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.BatchReadToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.GrepFilesToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.StorageAuditToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.BatchMoveToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.ClickAndReadToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.ClickNodeToolUI
@@ -359,6 +362,9 @@ object ToolUIRegistry {
             BatchCopyToolUI,
             BatchMoveToolUI,
             BatchDeleteToolUI,
+            BatchReadToolUI,
+            GrepFilesToolUI,
+            StorageAuditToolUI,
             ZipFilesToolUI,
             UnzipFileToolUI,
             DownloadFileToolUI,

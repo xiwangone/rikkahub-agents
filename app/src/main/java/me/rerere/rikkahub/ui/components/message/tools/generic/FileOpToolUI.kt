@@ -47,6 +47,9 @@ object FileOpToolUI : ToolUIRenderer {
             "batch_copy" -> HugeIcons.Copy02
             "batch_move" -> HugeIcons.FolderTransfer
             "batch_delete" -> HugeIcons.Delete02
+            "batch_read" -> HugeIcons.Copy02
+            "grep_files" -> HugeIcons.FolderOpen
+            "storage_audit" -> HugeIcons.FolderOpen
             "zip_files" -> HugeIcons.Zip01
             "unzip_file" -> HugeIcons.Zip02
             "download_file" -> HugeIcons.Download01
@@ -89,6 +92,12 @@ object FileOpToolUI : ToolUIRenderer {
                 val success = context.content?.getStringContent("success") ?: "?"
                 stringResource(R.string.tool_ui_fileop_batch, success)
             }
+            "batch_read" -> stringResource(R.string.tool_ui_fileop_batch_read)
+            "grep_files" -> stringResource(
+                R.string.tool_ui_fileop_grep,
+                args.getStringContent("query") ?: "?",
+            )
+            "storage_audit" -> stringResource(R.string.tool_ui_fileop_storage_audit)
             "zip_files" -> {
                 val count = context.content?.getStringContent("entry_count") ?: "?"
                 stringResource(R.string.tool_ui_fileop_zip, count)
@@ -145,6 +154,9 @@ val CreateDirectoryToolUI: ToolUIRenderer = fileOpAlias("create_directory")
 val BatchCopyToolUI: ToolUIRenderer = fileOpAlias("batch_copy")
 val BatchMoveToolUI: ToolUIRenderer = fileOpAlias("batch_move")
 val BatchDeleteToolUI: ToolUIRenderer = fileOpAlias("batch_delete")
+val BatchReadToolUI: ToolUIRenderer = fileOpAlias("batch_read")
+val GrepFilesToolUI: ToolUIRenderer = fileOpAlias("grep_files")
+val StorageAuditToolUI: ToolUIRenderer = fileOpAlias("storage_audit")
 val ZipFilesToolUI: ToolUIRenderer = fileOpAlias("zip_files")
 val UnzipFileToolUI: ToolUIRenderer = fileOpAlias("unzip_file")
 val DownloadFileToolUI: ToolUIRenderer = fileOpAlias("download_file")

@@ -31,19 +31,26 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.concurrent.TimeUnit
 
 /**
- * 重定向逐跳守门：只允许跟随到**同源**（scheme / host / port 全同）。
+ * 重定向逐跳守门：只允许跟随到**同源**（scheme / host / port 全同），且每跳
+ * 目标仍须满足首跳的目的地绑定（[targetAllowed]，见
+ * [vaultRedirectTargetAllowed]）。
  *
  * 为什么需要：OkHttp 跨源重定向只剥 `Authorization` 一个头，而本工具的凭证头名由
  * `header_name` 决定（`X-Api-Key` 等）。不守门时，首跳 `https://公网/` 放行后对端
  * `302 → http://任意主机/`，凭证头原样跟过去——`insecure_http` 确认与「公网必须 https」
- * 只守了首跳。同源重定向凭证不出源站，照常跟随。
+ * 只守了首跳。同源也不够：绑定路径 `/tenant-a` 的凭证被同源 `302 → /tenant-b`
+ * 带走时，直接请求 `/tenant-b` 本会被绑定检查拒绝，所以每跳都要复用首跳的
+ * endpoint / api_base_url 路径校验，校验在发出后续请求之前完成。
  *
  * 实现约束：OkHttp 要求 network interceptor 恰好调用一次 `proceed()`，不能在跳与跳之间
  * 短路；所以配 `followRedirects(false)` 关掉自动跟随，由本拦截器（application 级，
  * 允许多次 `proceed`）逐跳手动跟随。方法/请求体的改写规则与 OkHttp 自带实现一致
  * （301/302/303 改 GET 并去体，307/308 原样重发）。
  */
-internal class SameOriginRedirectGuard(private val origin: HttpUrl) : Interceptor {
+internal class SameOriginRedirectGuard(
+    private val origin: HttpUrl,
+    private val targetAllowed: (HttpUrl) -> Boolean = { true },
+) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         var request = chain.request()
         var attempt = 0
@@ -60,6 +67,10 @@ internal class SameOriginRedirectGuard(private val origin: HttpUrl) : Intercepto
             if (!sameOrigin(target)) {
                 response.close()
                 return blocked(request, target.toString(), null)
+            }
+            if (!targetAllowed(target)) {
+                response.close()
+                return blocked(request, target.toString(), "outside the credential bound path")
             }
             if (++attempt > MAX_HOPS) {
                 response.close()
@@ -118,6 +129,33 @@ internal class SameOriginRedirectGuard(private val origin: HttpUrl) : Intercepto
 }
 
 /**
+ * 每跳重定向目标的目的地绑定复核：与首跳同一口径——元数据 `endpoint`
+ * 与 OAuth2 `api_base_url`（非空时）都按 [CredentialBinding.httpEndpointMatches]
+ * 做 scheme/host/端口/路径段校验。两者都未绑定时不额外限制（同源守门仍在）；
+ * cloud-ak 的 api_base_url 首跳只校验 host，已被同源守门覆盖。
+ */
+internal fun vaultRedirectTargetAllowed(
+    endpoint: String?,
+    apiBaseUrl: String?,
+    target: HttpUrl,
+): Boolean {
+    val url = target.toString()
+    val boundEndpoint = endpoint?.trim().orEmpty()
+    if (boundEndpoint.isNotEmpty() &&
+        !CredentialBinding.httpEndpointMatches(boundEndpoint, url)
+    ) {
+        return false
+    }
+    val boundBase = apiBaseUrl?.trim().orEmpty()
+    if (boundBase.isNotEmpty() &&
+        !CredentialBinding.httpEndpointMatches(boundBase, url)
+    ) {
+        return false
+    }
+    return true
+}
+
+/**
  * vault_http_exec — 带 Vault 凭证调用 HTTP(S) API（P1）。
  *
  * 安全模型（与 vault_ssh_exec 一致）：
@@ -131,6 +169,8 @@ internal class SameOriginRedirectGuard(private val origin: HttpUrl) : Intercepto
 fun vaultHttpExecTool(
     context: Context,
     repository: CredentialVaultRepository,
+    // 逃生口（默认关）：给 mTLS / OAuth2 / 签名 cloud-ak / 多值凭证的 {{value}} 模板占位符放行。
+    allowDedicatedMainValue: () -> Boolean = { false },
 ): Tool = Tool(
     name = "vault_http_exec",
     description = buildString {
@@ -157,7 +197,7 @@ fun vaultHttpExecTool(
         append("Omit auth_scheme/header_name to use the credential metadata posture (header/prefix); url may be a relative path when metadata has endpoint. ")
         append("A multi-fields credential carries several secret fields (check names for fields=...): the app renders its metadata body_template/header_template with {{field}} placeholders in-process; pass body as a JSON object of non-secret parameters only (for example {\"action\":\"infoDomain\"}), never paste field values yourself. Missing fields are listed by name in the error envelope. ")
         append("An mtls-client-cert credential presents its client certificate during the TLS handshake (https only, no credential header is sent); a cookie-session credential injects its Cookie header and fails explicitly once expires_at passes (refresh is manual re-login by the user, never automatic capture); a saml-assertion credential posts its assertion as the SAMLResponse form field (omit body, or place {{saml_response}} in body). ")
-        append("Any credential may carry extra named fields (check names for fields=...): put {{field}} placeholders in body or extra_headers, or pass inject_fields as a comma list (single/batch) or * for all fields; selected fields render in-process from metadata body_template/header_template when set. \$\$NAME.field references one field elsewhere. ")
+        append("Any credential may carry extra named fields (check names for fields=...): put {{field}} placeholders in body or extra_headers, or pass inject_fields as a comma list (single/batch) or * for all fields; selected fields render in-process from metadata body_template/header_template when set. \$\$NAME.field references one field elsewhere. {{value}} names the main value only for classic header/basic/query, cookie and SAML credentials; mTLS, OAuth2, signing cloud-ak and multi-fields credentials expose named fields only, never the raw main value. ")
         append("Errors return a JSON envelope {\"error\":{\"code\",\"stage\",\"hint\"}}. Approval required before making the request.")
     },
     parameters = {
@@ -242,7 +282,10 @@ fun vaultHttpExecTool(
             )
         }
     },
-    execute = { params -> runVaultHttpExec(context, repository, (params.jsonObjectOrNull ?: JsonObject(emptyMap()))) },
+    execute = { params ->
+        VaultTemplatePolicy.allowDedicatedMainValue = allowDedicatedMainValue()
+        runVaultHttpExec(context, repository, (params.jsonObjectOrNull ?: JsonObject(emptyMap())))
+    },
 )
 
 private const val MAX_RESPONSE_BODY = 8192
@@ -356,18 +399,23 @@ private suspend fun runVaultHttpExec(
             // 每跳都过同源守门：首跳 URL 已经过上面的明文/公网检查，但 OkHttp 跟随重定向时
             // 不会替 header_name ≠ Authorization 的凭证头做任何保护（见 SameOriginRedirectGuard）
             val httpUrl = parsedUrl
-            val client = buildVaultHttpClient(timeout, httpUrl, posture.mtls)
+            val boundEndpoint = CredentialMeta.decode(granted.entry.metaJson)["endpoint"]
+            val client = buildVaultHttpClient(timeout, httpUrl, posture.mtls) { target ->
+                vaultRedirectTargetAllowed(boundEndpoint, oauth2Config?.apiBaseUrl, target)
+            }
             val prepared = prepareVaultRequest(
                 VaultRequestInput(
                     httpUrl, cloudAkConfig, oauth2Config, credName, secret,
-                    method, url, body, scheme, headerName, renderedExtraHeaders,
+                    // 签名与发送共用同一份最终正文：模板渲染后的 effectiveBody，
+                    // 不是调用方原文；内容类型同理，签名头与线上头保持一致。
+                    method, url, effectiveBody, scheme, headerName, renderedExtraHeaders,
                     basicHeader, queryParam, refreshToken,
                     typedHeaders = posture.typedHeaders,
                     skipCredentialHeader = posture.skipCredentialHeader,
+                    contentType = contentType,
                 ),
             )
             val signed = prepared.signed
-            val oauth2Token = prepared.oauth2Token
             val reqBuilder = prepared.builder
             if (effectiveBody.isNotBlank()) {
                 reqBuilder.method(
@@ -381,7 +429,11 @@ private suspend fun runVaultHttpExec(
                 reqBuilder.method(method, null)
             }
             client.newCall(reqBuilder.build()).execute().use { resp ->
-                listOf(UIMessagePart.Text(formatVaultHttpResponse(resp, oauth2Token, repository)))
+                listOf(
+                    UIMessagePart.Text(
+                        formatVaultHttpResponse(resp, prepared.exactSecretsToMask, repository),
+                    ),
+                )
             }
         }
     } catch (e: CancellationException) {
@@ -405,6 +457,7 @@ private fun buildVaultHttpClient(
     timeout: Long,
     origin: HttpUrl,
     mtls: VaultMtls.Material?,
+    targetAllowed: (HttpUrl) -> Boolean,
 ): OkHttpClient {
     val builder = vaultHttpBaseClient.newBuilder()
     mtls?.let { material ->
@@ -417,34 +470,49 @@ private fun buildVaultHttpClient(
         // 关掉自动跟随，由 SameOriginRedirectGuard 逐跳守门后再手动跟随
         .followRedirects(false)
         .followSslRedirects(false)
-        .addInterceptor(SameOriginRedirectGuard(origin))
+        .addInterceptor(SameOriginRedirectGuard(origin, targetAllowed))
         .build()
 }
 
 /**
+ * Exact replacement of values actually sent on this call (exchanged access
+ * token, composed Basic header and its payload). These are not derivable
+ * from the stored secret alone, so the vault rule set cannot cover them;
+ * longest first so a full header value is replaced before its payload.
+ */
+internal fun maskExactSecrets(text: String, secrets: Collection<String>): String {
+    var out = text
+    secrets.filter { it.isNotBlank() }
+        .distinct()
+        .sortedByDescending { it.length }
+        .forEach { out = out.replace(it, "***") }
+    return out
+}
+
+/**
  * Bounded-read, mask, then truncate: masking before truncation keeps a
- * secret split by the display limit from leaking in halves. The exchanged
- * access token is not in the vault, so it is replaced explicitly first.
+ * secret split by the display limit from leaking in halves. Values sent on
+ * this call are replaced explicitly first, and again over the formatted
+ * output so an echoed value in a response header is covered too.
  */
 private suspend fun formatVaultHttpResponse(
     resp: Response,
-    oauth2Token: String?,
+    exactSecretsToMask: Collection<String>,
     repository: CredentialVaultRepository,
 ): String {
     val (rawBody, streamTruncated) = readBoundedBody(resp)
-    val tokenMasked = oauth2Token?.takeIf { it.isNotBlank() }
-        ?.let { rawBody.replace(it, "***") } ?: rawBody
     val maskedBody = truncateMaskedBody(
-        SecretMasker.mask(tokenMasked, allVaultSecrets(repository)),
+        SecretMasker.mask(maskExactSecrets(rawBody, exactSecretsToMask), allVaultSecrets(repository)),
         streamTruncated,
     )
     val contentType = resp.header("Content-Type") ?: ""
-    return buildString {
+    val formatted = buildString {
         append("status=${resp.code}")
         if (contentType.isNotBlank()) append("\ncontent-type=$contentType")
         if (maskedBody.isNotBlank()) append("\n--- body ---\n$maskedBody")
         append("\n(Credentials were injected into the request headers and do not appear in this output)")
     }
+    return maskExactSecrets(formatted, exactSecretsToMask)
 }
 
 /**
@@ -587,17 +655,18 @@ private fun resolveCloudAkConfig(
 }
 
 /** 已注入凭证的请求草稿：builder 已带凭证/签名头与 extra_headers。 */
-private data class PreparedVaultRequest(
+internal data class PreparedVaultRequest(
     val builder: Request.Builder,
     val signed: CloudAkSigned?,
-    val oauth2Token: String?,
+    /** 本次实际发出的、须在响应中精确掩码的值（换取的 token / Basic 组合值）。 */
+    val exactSecretsToMask: List<String>,
 )
 
 /**
  * 构造带凭证的请求：cloud-ak 签名头（或 aliyun-rpc query 参数）、OAuth2 Bearer、
  * 静态头三选一；extra_headers 不能覆盖任何凭证/签名相关头。
  */
-private data class VaultRequestInput(
+internal data class VaultRequestInput(
     val httpUrl: HttpUrl,
     val cloudAkConfig: CloudAkConfig?,
     val oauth2Config: OAuth2ClientConfig?,
@@ -605,6 +674,7 @@ private data class VaultRequestInput(
     val secret: String,
     val method: String,
     val url: String,
+    /** 最终线上正文（模板渲染后）；签名与发送共用这一份。 */
     val body: String,
     val scheme: String,
     val headerName: String,
@@ -614,9 +684,11 @@ private data class VaultRequestInput(
     val refreshAccessToken: String? = null,
     val typedHeaders: Map<String, String> = emptyMap(),
     val skipCredentialHeader: Boolean = false,
+    /** 最终线上内容类型；签名时与发送时保持一致，缺省用签名器默认值。 */
+    val contentType: String? = null,
 )
 
-private fun prepareVaultRequest(input: VaultRequestInput): PreparedVaultRequest {
+internal fun prepareVaultRequest(input: VaultRequestInput): PreparedVaultRequest {
     val (httpUrl, cloudAkConfig, oauth2Config, credName, secret) = input
     val method = input.method
     val url = input.url
@@ -624,7 +696,12 @@ private fun prepareVaultRequest(input: VaultRequestInput): PreparedVaultRequest 
     val scheme = input.scheme
     val headerName = input.headerName
     val extraHeaders = input.extraHeaders
-    val signed = cloudAkConfig?.let { CloudAkSigner.sign(it, secret, method, url, body) }
+    val signed = cloudAkConfig?.let {
+        CloudAkSigner.sign(
+            it, secret, method, url, body,
+            contentType = input.contentType ?: "application/json; charset=utf-8",
+        )
+    }
     val effectiveUrl = effectiveVaultUrl(httpUrl, input.queryParam, secret, signed)
     val builder = Request.Builder().url(effectiveUrl)
     // OAuth2/签名形态固定 Authorization，忽略 auth_scheme/header_name，
@@ -634,34 +711,35 @@ private fun prepareVaultRequest(input: VaultRequestInput): PreparedVaultRequest 
     } else {
         headerName
     }
-    val oauth2Token: String?
+    // 本次实际发出且无法从库内秘密派生的值，响应格式化时精确掩码：
+    // 换取的 access token，以及 Basic 组合头（完整值与裸载荷）。
+    val exactSecretsToMask = mutableListOf<String>()
     when {
         input.skipCredentialHeader -> {
             input.typedHeaders.forEach { (k, v) -> builder.header(k, v) }
-            oauth2Token = null
         }
         signed != null -> {
             signed.headers.forEach { (k, v) -> builder.header(k, v) }
-            oauth2Token = null
         }
-        input.queryParam != null -> oauth2Token = null
+        input.queryParam != null -> Unit
         input.basicHeader != null -> {
             builder.header("Authorization", input.basicHeader)
-            oauth2Token = null
+            exactSecretsToMask += input.basicHeader
+            exactSecretsToMask += input.basicHeader.removePrefix("Basic ")
         }
         else -> {
             val (headerValue, token) = buildCredentialHeader(
                 oauth2Config, credName, secret, scheme, input.refreshAccessToken,
             )
             builder.header(effectiveHeader, headerValue)
-            oauth2Token = token
+            token?.let { exactSecretsToMask += it }
         }
     }
     val protectedHeaders = protectedVaultHeaders(input, signed, effectiveHeader)
     extraHeaders.forEach { (k, v) ->
         if (k.lowercase() !in protectedHeaders) builder.header(k, v)
     }
-    return PreparedVaultRequest(builder, signed, oauth2Token)
+    return PreparedVaultRequest(builder, signed, exactSecretsToMask)
 }
 
 /** Query injection / signed query parameters replace same-name parameters instead of duplicating them. */
@@ -802,7 +880,25 @@ internal suspend fun resolveRefreshAccessTokenLocked(
     if (freshEntry.type != CredentialType.OAUTH2_REFRESH) {
         return Result.failure(OAuth2TokenException("Credential $credName changed type during refresh"))
     }
-    val config = OAuth2ClientConfig.fromMeta(CredentialMeta.decode(freshEntry.metaJson))
+    // 锁内重读的记录须重新过目的地绑定：等待期间同名凭证可能已被换成绑定
+    // 另一 endpoint 的记录，而 validateApiTarget 只查 api_base_url（为空放行），
+    // 不复核 meta endpoint 就会把新记录的 token 发往旧 URL。身份相关配置
+    // （endpoint/api_base_url/token_url/client_id/scope）与授权时不一致同样
+    // 终止本次操作，要求重新解析；轮换回写只改值与摘要字段，不触发此检查。
+    val grantedMeta = CredentialMeta.decode(granted.entry.metaJson)
+    val freshMeta = CredentialMeta.decode(freshEntry.metaJson)
+    if (refreshIdentityChanged(grantedMeta, freshMeta)) {
+        return Result.failure(
+            OAuth2TokenException(
+                "Credential $credName changed its endpoint or OAuth2 configuration while waiting " +
+                    "for the refresh lock; retry the call so the new binding is checked",
+            ),
+        )
+    }
+    CredentialBinding.checkEndpoint(freshEntry, CredentialDestination.Http(url))?.let {
+        return Result.failure(OAuth2TokenException(it))
+    }
+    val config = OAuth2ClientConfig.fromMeta(freshMeta)
         ?: return Result.failure(
             OAuth2TokenException(
                 "OAuth2 refresh credential $credName is missing client_id/token_url metadata; " +
@@ -830,31 +926,23 @@ internal suspend fun resolveRefreshAccessTokenLocked(
     } catch (e: Exception) {
         return Result.failure(e)
     }
-    val rotated = result.rotatedRefreshToken
+    val effectiveSecret = persistRotatedRefreshSecret(
+        repository, freshEntry, credName, currentSecret, refreshSecret, result.rotatedRefreshToken,
+    ).getOrElse { return Result.failure(it) }
+    VaultOAuth2Tokens.cache.put(credName, config, result.cached, effectiveSecret)
+    return Result.success(result.cached.accessToken)
+}
+
+private suspend fun persistRotatedRefreshSecret(
+    repository: CredentialVaultRepository,
+    freshEntry: me.rerere.rikkahub.data.db.entity.VaultCredentialEntity,
+    credName: String,
+    currentSecret: String,
+    refreshSecret: OAuth2RefreshSecret,
+    rotated: String?,
+): Result<String> {
     // The rotated refresh token is the new slot secret: cache under its digest.
-    val effectiveSecret = if (rotated != null && rotated != refreshSecret.refreshToken) {
-        val rotatedEncoded = OAuth2RefreshSecret.encode(refreshSecret.copy(refreshToken = rotated))
-        val persisted = try {
-            repository.updateRefreshTokenIfUnchanged(freshEntry, currentSecret, rotatedEncoded)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return Result.failure(
-                OAuth2TokenException(
-                    "Refresh token rotated but write-back failed (${e.message}); re-save the credential before retrying",
-                ),
-            )
-        }
-        if (!persisted) {
-            return Result.failure(
-                OAuth2TokenException(
-                    "Refresh token rotated but credential $credName was deleted or changed during refresh; " +
-                        "the rotated token was not written back and must not be used",
-                ),
-            )
-        }
-        rotatedEncoded
-    } else {
+    if (rotated == null || rotated == refreshSecret.refreshToken) {
         // No rotation: still refuse if the row changed during the request,
         // so a deleted/trashed credential cannot mint a usable access token.
         if (repository.getByName(freshEntry.name) != freshEntry) {
@@ -862,10 +950,37 @@ internal suspend fun resolveRefreshAccessTokenLocked(
                 OAuth2TokenException("Credential $credName was deleted or changed during refresh"),
             )
         }
-        currentSecret
+        return Result.success(currentSecret)
     }
-    VaultOAuth2Tokens.cache.put(credName, config, result.cached, effectiveSecret)
-    return Result.success(result.cached.accessToken)
+    val rotatedEncoded = OAuth2RefreshSecret.encode(refreshSecret.copy(refreshToken = rotated))
+    val persisted = try {
+        repository.updateRefreshTokenIfUnchanged(freshEntry, currentSecret, rotatedEncoded)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return Result.failure(
+            OAuth2TokenException(
+                "Refresh token rotated but write-back failed (${e.message}); re-save the credential before retrying",
+            ),
+        )
+    }
+    if (!persisted) {
+        return Result.failure(
+            OAuth2TokenException(
+                "Refresh token rotated but credential $credName was deleted or changed during refresh; " +
+                    "the rotated token was not written back and must not be used",
+            ),
+        )
+    }
+    return Result.success(rotatedEncoded)
+}
+
+private fun refreshIdentityChanged(
+    grantedMeta: Map<String, String>,
+    freshMeta: Map<String, String>,
+): Boolean {
+    val identityKeys = listOf("endpoint", "api_base_url", "token_url", "client_id", "scope")
+    return identityKeys.any { grantedMeta[it]?.trim() != freshMeta[it]?.trim() }
 }
 
 private data class InjectPosture(
@@ -906,6 +1021,24 @@ private fun resolveInjectPosture(
     if (contentType != null && runCatching { contentType.toMediaType() }.isFailure) {
         return Result.failure(IllegalArgumentException("content_type is not a valid media type"))
     }
+    // Dedicated-posture main values never enter the generic template
+    // renderer, in caller body or metadata templates alike; referencing
+    // {{value}} fails here, before any request is built or sent. A named
+    // field literally called "value" stays usable as that field.
+    val templatePlaceholders = VaultMultiField.placeholderNames(callerBody) +
+        VaultMultiField.placeholderNames(meta["body_template"].orEmpty()) +
+        VaultMultiField.placeholderNames(meta["header_template"].orEmpty())
+    if ("value" in templatePlaceholders &&
+        templateValueField(granted, type) == null &&
+        !templateMainValueVisible(type, meta)
+    ) {
+        return Result.failure(
+            VaultTypedException(
+                "{{value}} is not available for $type credentials: the main value is used " +
+                    "only by its dedicated injection posture; reference a named extra field instead",
+            ),
+        )
+    }
     val typed = runCatching {
         resolveTypedPosture(type, credName, meta, secret, callerBody, url, method, contentType)
     }.getOrElse { e ->
@@ -916,7 +1049,7 @@ private fun resolveInjectPosture(
         // Typed forms keep their own injection; extra fields still render
         // into body placeholders when the caller selected them.
         val withFields = runCatching {
-            applyFieldInjection(typed, granted, meta, o, callerBody)
+            applyFieldInjection(typed, granted, meta, o, callerBody, type)
         }.getOrElse { e ->
             if (e is CancellationException) throw e
             return Result.failure(e)
@@ -938,7 +1071,7 @@ private fun resolveInjectPosture(
     }
     val classic = InjectPosture(basicHeader, queryParam, contentType)
     val withFields = runCatching {
-        applyFieldInjection(classic, granted, meta, o, callerBody)
+        applyFieldInjection(classic, granted, meta, o, callerBody, type)
     }.getOrElse { e ->
         if (e is CancellationException) throw e
         return Result.failure(e)
@@ -973,6 +1106,50 @@ internal fun selectedFieldMap(
     ).associate { it.name to it.value }
 }
 
+/**
+ * 逃生口（进程级，默认关）：由网络设置 allowDedicatedMainValueInTemplates 在每次
+ * vault_http_exec 执行前写入。开启后 mTLS / OAuth2 / 签名 cloud-ak / 多值凭证的
+ * 主值可被 {{value}} 模板引用（仍需调用方显式写 {{value}}）；关闭时维持专用注入姿势。
+ */
+internal object VaultTemplatePolicy {
+    @Volatile
+    var allowDedicatedMainValue: Boolean = false
+}
+
+/**
+ * Whether the main value may be referenced as {{value}} in generic
+ * templates (caller body, metadata body/header templates, extra headers).
+ * Dedicated postures keep the main value in-process only: mTLS material
+ * is presented in the handshake, OAuth2 secrets are exchanged for a
+ * token, a signing cloud-ak secret key only signs, and a multi-fields
+ * main value is the whole field bundle (its named fields stay usable).
+ * Classic header/basic/query forms and cookie/SAML values are already
+ * sent to the bound destination as-is, so {{value}} stays available.
+ */
+internal fun templateMainValueVisible(type: String, meta: Map<String, String>): Boolean =
+    VaultTemplatePolicy.allowDedicatedMainValue || when (CredentialType.normalize(type)) {
+        CredentialType.MTLS,
+        CredentialType.OAUTH2_CC,
+        CredentialType.OAUTH2_REFRESH,
+        CredentialType.MULTI,
+        -> false
+        CredentialType.CLOUD_AK -> meta["sign_profile"].isNullOrBlank()
+        else -> true
+    }
+
+/** A named field literally called "value", if the credential carries one. */
+internal fun templateValueField(
+    granted: CredentialResolution.Granted,
+    type: String,
+): String? {
+    granted.fields.firstOrNull { it.name == "value" }?.let { return it.value }
+    if (CredentialType.normalize(type) == CredentialType.MULTI) {
+        return runCatching { VaultMultiField.parseFields(granted.value)["value"] }
+            .getOrNull()
+    }
+    return null
+}
+
 /** Render {{field}} placeholders in extra header values. */
 internal fun renderExtraHeaderFields(
     headers: Map<String, String>,
@@ -981,7 +1158,25 @@ internal fun renderExtraHeaderFields(
 ): Map<String, String> {
     val placeholders = headers.values.flatMap { VaultMultiField.placeholderNames(it) }
     if (placeholders.isEmpty() && spec.isNullOrBlank()) return headers
-    val fields = selectedFieldMap(granted, spec, placeholders)
+    val meta = CredentialMeta.decode(granted.entry.metaJson)
+    val type = CredentialBinding.effectiveType(granted.entry, granted.value)
+    val valueField = templateValueField(granted, type)
+    if ("value" in placeholders && valueField == null &&
+        !templateMainValueVisible(type, meta)
+    ) {
+        throw VaultTypedException(
+            "{{value}} is not available for $type credentials: the main value is used " +
+                "only by its dedicated injection posture; reference a named extra field instead",
+        )
+    }
+    val selected = selectedFieldMap(
+        granted, spec, placeholders.filter { it != "value" },
+    )
+    val fields = when {
+        valueField != null -> selected + ("value" to valueField)
+        "value" in placeholders -> selected + ("value" to granted.value)
+        else -> selected
+    }
     return headers.mapValues { (_, value) ->
         if (VaultMultiField.placeholderNames(value).isEmpty()) {
             value
@@ -992,9 +1187,10 @@ internal fun renderExtraHeaderFields(
 }
 
 /**
- * Extra-field injection for non-multi types: metadata body/header
- * templates, or {{field}} placeholders in the caller body. The main value
- * is available as {{value}} inside templates only.
+ * Extra-field injection: metadata body/header templates, or {{field}}
+ * placeholders in the caller body. The main value is available as
+ * {{value}} only where [templateMainValueVisible] allows it; a named
+ * field called "value" takes that placeholder instead.
  */
 private fun applyFieldInjection(
     posture: InjectPosture,
@@ -1002,6 +1198,7 @@ private fun applyFieldInjection(
     meta: Map<String, String>,
     o: JsonObject,
     callerBody: String,
+    type: String,
 ): InjectPosture {
     val spec = o.optString("inject_fields")
     val bodyTemplate = meta["body_template"]?.trim()?.takeIf { it.isNotBlank() }
@@ -1015,9 +1212,19 @@ private fun applyFieldInjection(
     val placeholderNames = bodyPlaceholders +
         VaultMultiField.placeholderNames(bodyTemplate.orEmpty()) +
         VaultMultiField.placeholderNames(headerTemplate.orEmpty())
-    val fields = selectedFieldMap(
+    val selected = selectedFieldMap(
         granted, spec, placeholderNames.filter { it != "value" },
-    ) + ("value" to granted.value)
+    )
+    val valueField = templateValueField(granted, type)
+    val fields = when {
+        valueField != null -> selected + ("value" to valueField)
+        "value" in placeholderNames && templateMainValueVisible(type, meta) ->
+            selected + ("value" to granted.value)
+        // Dedicated-posture {{value}} was rejected before posture
+        // resolution; without the placeholder the main value is not
+        // registered with the renderer at all.
+        else -> selected
+    }
     var result = posture
     if (headerTemplate != null) {
         val headerName = meta["header"]?.trim()?.takeIf { it.isNotBlank() }

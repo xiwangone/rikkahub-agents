@@ -201,10 +201,54 @@ class VaultFileCredentialTest {
 
     @Test
     fun `delete path guard only allows injection dir files`() {
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        // 新形态：导出 ID 目录 + 原文件名；旧形态存量导出仍可删。
+        assertTrue(isVaultFileExportRelativePath("tmp/vault-files/$id/cert.pem"))
         assertTrue(isVaultFileExportRelativePath("tmp/vault-files/cert.pem"))
         assertTrue(!isVaultFileExportRelativePath("tmp/vault-files/../secret"))
+        assertTrue(!isVaultFileExportRelativePath("tmp/vault-files/sub/cert.pem"))
+        assertTrue(!isVaultFileExportRelativePath("tmp/vault-files/$id/../secret"))
         assertTrue(!isVaultFileExportRelativePath("tmp/other.txt"))
         assertTrue(!isVaultFileExportRelativePath("/etc/passwd"))
-        assertEquals("tmp/vault-files/cert.pem", vaultFileExportRelativePath("../cert.pem"))
+        assertEquals(
+            "tmp/vault-files/$id/cert.pem",
+            vaultFileExportRelativePath("../cert.pem", id),
+        )
+    }
+
+    @Test
+    fun `same basename exports get independent directories`() {
+        val first = vaultFileExportRelativePath("config")
+        val second = vaultFileExportRelativePath("config")
+        assertTrue(first != second)
+        assertTrue(first.endsWith("/config"))
+        assertTrue(second.endsWith("/config"))
+        assertTrue(isVaultFileExportRelativePath(first))
+        assertTrue(isVaultFileExportRelativePath(second))
+    }
+
+    @Test
+    fun `approved path recovers the export relative path`() {
+        val id = "123e4567-e89b-12d3-a456-426614174000"
+        assertEquals(
+            "tmp/vault-files/$id/config",
+            vaultFileExportRelativePathFromApprovedPath(
+                "/workspace/tmp/vault-files/$id/config",
+                "config",
+            ),
+        )
+        // basename 与当前建议名不一致（审批后元数据被改）或形态不符：不回收。
+        assertEquals(
+            null,
+            vaultFileExportRelativePathFromApprovedPath(
+                "/workspace/tmp/vault-files/$id/config",
+                "other.pem",
+            ),
+        )
+        assertEquals(
+            null,
+            vaultFileExportRelativePathFromApprovedPath("/workspace/tmp/other/config", "config"),
+        )
+        assertEquals(null, vaultFileExportRelativePathFromApprovedPath(null, "config"))
     }
 }

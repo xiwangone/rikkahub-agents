@@ -53,6 +53,8 @@ data class ImportResult(
     val imported: Int,
     val overwrittenDifferentValue: List<String> = emptyList(),
     val skipped: Int = 0,
+    /** Names of skipped entries, so callers can retain/report them instead of dropping silently. */
+    val skippedNames: List<String> = emptyList(),
     val parsed: Int = 0,
 )
 
@@ -105,6 +107,15 @@ sealed interface VaultRenameOutcome {
     /** 新条目已建但引用同步失败：新旧两条都保留，避免已改的引用悬空。 */
     data class PartialSync(val message: String?) : VaultRenameOutcome
 }
+
+/**
+ * .vault 备份恢复结果：实际恢复的独立条目数与失败条目名（包内原名）。
+ * 目标名碰撞的条目计入失败，不计入成功数。
+ */
+data class VaultRestoreBatchResult(
+    val succeeded: Int,
+    val failedNames: List<String>,
+)
 
 /** 清空审计的回执占位名（不是真实凭证）。 */
 internal const val AUDIT_CLEAR_RECEIPT = "—"
@@ -314,17 +325,24 @@ class CredentialVaultRepository(
                     CredentialMeta.decode(existing.metaJson) +
                         listOfNotNull(endpointMeta?.let { "endpoint" to it }),
                 )
-                saveLocked(
-                    name = newName,
-                    value = sanitized,
+                // 走统一改名流程：保留原行完整密文（含多值附加字段），只覆盖
+                // 本次导入显式给出的描述/分组/类型/元数据。不能用粘贴的主值
+                // 建新行再删旧行——附加字段会随旧行一起丢失。
+                val outcome = VaultRenamer(dao, this).rename(
+                    oldName = sameName,
+                    newName = newName,
+                    valueOverride = null,
                     description = description.ifBlank { existing.description },
                     group = group.ifBlank { existing.grp },
-                    publicKey = existing.publicKey,
+                    publicKey = null,
                     type = type.ifBlank { existing.type },
                     metaJson = carriedMeta,
+                    syncRefs = { 0 },
                 )
+                check(outcome is VaultRenameOutcome.Renamed) {
+                    "Quick import rename failed for $sameName -> $newName: $outcome"
+                }
                 // 引用同步由调用方在 renamedFrom != null 时做（只改库内会让配置里的旧引用失效）
-                deleteLocked(existing)
                 logAccess(sameName, "repository", "rename_from")
                 logAccess(newName, "repository", "rename_to")
                 return QuickImportResult(
@@ -373,25 +391,6 @@ class CredentialVaultRepository(
      */
     suspend fun setTrashed(name: String, trashed: Boolean): Boolean =
         writeMutex.withLock { setTrashedLocked(name, trashed) }
-
-    private suspend fun setTrashedLocked(name: String, trashed: Boolean): Boolean {
-        val entry = dao.getByName(name) ?: return false
-        val meta = CredentialMeta.decode(entry.metaJson).toMutableMap()
-        if (trashed == meta.containsKey("trashed_at")) return false
-        if (trashed) {
-            meta["trashed_at"] = System.currentTimeMillis().toString()
-        } else {
-            meta.remove("trashed_at")
-        }
-        dao.update(
-            entry.copy(
-                metaJson = CredentialMeta.encode(meta),
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
-        syncKeyRefCache(name, "trash change")
-        return true
-    }
 
     /** 保存（新增/更新）：加密后落库。value 传空且已有同名条目时保留原值（编辑留空=不改）。 */
     suspend fun save(
@@ -586,10 +585,11 @@ class CredentialVaultRepository(
     ): ImportResult {
         var imported = 0
         var skipped = 0
+        val skippedNames = mutableListOf<String>()
         val overwritten = mutableListOf<String>()
         entries.forEach { e ->
             val existing = dao.getByName(e.name)
-            if (shouldSkipOnImport(existing, e.name, e.value)) { skipped++; return@forEach }
+            if (shouldSkipOnImport(existing, e.name, e.value)) { skipped++; skippedNames += e.name; return@forEach }
             // 导入留空 = 保留原值（与 save 语义一致：避免重导清空已存密钥）
             val keepValue = existing != null && e.value.isBlank()
             // 导入公钥留空 = 保留原公钥（防重导清空已存公钥）
@@ -656,6 +656,7 @@ class CredentialVaultRepository(
             imported = imported,
             overwrittenDifferentValue = overwritten,
             skipped = skipped,
+            skippedNames = skippedNames,
             parsed = entries.size,
         )
     }
@@ -683,6 +684,64 @@ class CredentialVaultRepository(
         }
         return VaultImportOutcome.Success(importEntries(parsed))
     }
+
+    /**
+     * 恢复 .vault 备份包内的条目（整批预检后逐条写入）。
+     *
+     * 目标名规则：包内名称本身合规时原样恢复（`TOKEN_` 与 `TOKEN` 是两条
+     * 不同记录，不得二次规范化成同名）；不合规时才规范化。写入前预检整批
+     * 目标名，任何多对一映射（规范化碰撞或包内重名）的条目都不写入并计入
+     * 失败名单，避免后写覆盖先写却按两条成功计数。其余条目逐条保存，
+     * 单条失败只影响该条；取消照常上抛。
+     */
+    suspend fun restoreVaultBackup(entries: List<VaultExporter.Quad>): VaultRestoreBatchResult =
+        writeMutex.withLock {
+            val targets = entries.map { entry ->
+                if (validateCredentialName(entry.name)) {
+                    entry.name
+                } else {
+                    CredentialNameNormalizer.normalizeName(entry.name)
+                }
+            }
+            val collidingTargets = targets.groupingBy { it }.eachCount()
+                .filterValues { it > 1 }.keys
+            var succeeded = 0
+            val failedNames = mutableListOf<String>()
+            entries.forEachIndexed { index, entry ->
+                val target = targets[index]
+                if (target in collidingTargets) {
+                    failedNames += entry.name
+                    return@forEachIndexed
+                }
+                try {
+                    saveLocked(
+                        name = target,
+                        value = entry.plaintext,
+                        description = entry.description,
+                        group = entry.group.ifEmpty { "Other" },
+                        publicKey = entry.publicKey,
+                        type = entry.type,
+                        metaJson = entry.metaJson,
+                    )
+                    succeeded++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    AppLog.w("CredentialVaultRepository", "vault restore failed for ${entry.name}", e)
+                    failedNames += entry.name
+                } catch (e: IllegalStateException) {
+                    AppLog.w("CredentialVaultRepository", "vault restore failed for ${entry.name}", e)
+                    failedNames += entry.name
+                } catch (e: java.security.GeneralSecurityException) {
+                    AppLog.w("CredentialVaultRepository", "vault restore failed for ${entry.name}", e)
+                    failedNames += entry.name
+                } catch (e: android.database.SQLException) {
+                    AppLog.w("CredentialVaultRepository", "vault restore failed for ${entry.name}", e)
+                    failedNames += entry.name
+                }
+            }
+            VaultRestoreBatchResult(succeeded = succeeded, failedNames = failedNames)
+        }
 
     /** 新增/覆盖写入：加密后 upsert（同名单覆盖，描述/分组用传入值）。 */
     private suspend fun upsertEntry(
@@ -800,10 +859,20 @@ class CredentialVaultRepository(
      */
     suspend fun clearAll(): Int = writeMutex.withLock {
         val removed = dao.count()
+        // Receipt first, via a direct insert that throws on failure (the
+        // best-effort logAccess path swallows insert errors): if the receipt
+        // cannot be persisted the vault stays intact and the caller sees the
+        // failure, so a successful clear always has its audit receipt.
+        auditDao.insert(
+            me.rerere.rikkahub.data.db.entity.VaultAuditLogEntity(
+                credentialName = AUDIT_CLEAR_RECEIPT,
+                caller = "manual",
+                action = "vault_cleared",
+            ),
+        )
         dao.clearAll()
         VaultProviderKeyRefs.clear()
         SecretMasker.clearCache()
-        logAccess(AUDIT_CLEAR_RECEIPT, "manual", "vault_cleared")
         return removed
     }
 
@@ -841,12 +910,8 @@ class CredentialVaultRepository(
         fun fingerprint(value: String, key: ByteArray): String {
             val mac = javax.crypto.Mac.getInstance("HmacSHA256")
             mac.init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"))
-            return mac.doFinal(value.toByteArray()).toFingerprintHex()
+            return mac.doFinal(value.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
         }
-
-        /** 摘要转指纹：16 位小写十六进制。 */
-        private fun ByteArray.toFingerprintHex(): String =
-            joinToString("") { "%02x".format(it) }.take(16)
 
         /**
          * 把任意输入规范化成合规凭证名（`^[A-Z][A-Z0-9_]*$`）。
@@ -859,17 +924,37 @@ class CredentialVaultRepository(
         /** 校验凭证名是否合规。空名/小写/连字符/空格/中文均不合规。 */
         fun validateCredentialName(name: String): Boolean =
             name.isNotBlank() && NAME_REGEX.matches(name)
-
-        /**
-         * 导入时该条是否跳过：新名称不合规（存量脏名放行，不阻断旧数据回导），
-         * 或值只剩不可见字符（与命名不合规同策略，不中断整批导入）。
-         */
-        private fun shouldSkipOnImport(existing: VaultCredentialEntity?, name: String, value: String): Boolean {
-            if (existing == null && !validateCredentialName(name)) return true
-            return value.isNotBlank() && CredentialValueSanitizer.sanitize(value).isEmpty()
-        }
     }
 }
+
+/**
+ * 导入时该条是否跳过：新名称不合规（存量脏名放行，不阻断旧数据回导），
+ * 或值只剩不可见字符（与命名不合规同策略，不中断整批导入）。
+ */
+private fun shouldSkipOnImport(existing: VaultCredentialEntity?, name: String, value: String): Boolean {
+    if (existing == null && !CredentialVaultRepository.validateCredentialName(name)) return true
+    return value.isNotBlank() && CredentialValueSanitizer.sanitize(value).isEmpty()
+}
+
+internal suspend fun CredentialVaultRepository.setTrashedLocked(name: String, trashed: Boolean): Boolean {
+    val entry = dao.getByName(name) ?: return false
+    val meta = CredentialMeta.decode(entry.metaJson).toMutableMap()
+    if (trashed == meta.containsKey("trashed_at")) return false
+    if (trashed) {
+        meta["trashed_at"] = System.currentTimeMillis().toString()
+    } else {
+        meta.remove("trashed_at")
+    }
+    dao.update(
+        entry.copy(
+            metaJson = CredentialMeta.encode(meta),
+            updatedAt = System.currentTimeMillis(),
+        ),
+    )
+    syncKeyRefCache(name, "trash change")
+    return true
+}
+
 
 /**
  * 值留空导入时的 meta 合并：导入 meta 归一化后为空（没带 / 非法 / 全在白名单外）

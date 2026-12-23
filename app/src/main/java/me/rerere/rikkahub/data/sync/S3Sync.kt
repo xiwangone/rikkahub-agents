@@ -65,38 +65,52 @@ class S3Sync(
     ): BackupStats = withContext(Dispatchers.IO) {
         ensureActive()
         // 展开交给 prepareBackupFile：它需要先看**原始勾选**做旧配置兼容判断。
-        // 网络备份按迁移包逻辑：含明文密钥（settings apiKey / 逻辑域凭据）→ 必须整包口令加密
-        requireBackupEncryption()
+        // 网络备份按迁移包逻辑：含明文密钥（settings apiKey / 逻辑域凭据）→ 必须整包口令加密。
+        // 口令在任务开始时冻结，打包期间关开关也不降级为明文上传。
+        val backupPassword = requireBackupEncryption()
         onProgress?.invoke(BackupProgress(BackupProgressStage.PACKAGING))
         val prepared = prepareBackupFile(config)
-        ensureActive()
         val plainFile = prepared.file
-        onProgress?.invoke(BackupProgress(BackupProgressStage.ENCRYPTING, 0L, plainFile.length()))
-        // 加密失败（缺口令）时明文包不能留在 cacheDir
-        val file = runCatching { backupEncryptionManager.maybeEncrypt(plainFile) }
-            .onFailure { if (plainFile.exists()) plainFile.delete() }
-            .getOrThrow()
-        ensureActive()
-        val client = getS3Client(config)
-        val key = "rikkahub_backups/${file.name}"
-
+        // The plaintext zip exists from here on: cancellation or failure at
+        // any later step must still remove it (and the encrypted artifact).
+        var uploadFile: File? = null
         try {
-            val total = file.length()
-            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, 0L, total))
-            AppLog.i(TAG, "backupToS3: uploading ${file.name} (${total.fileSizeToString()})")
-            client.putObject(
-                key = key,
-                file = file,
-                contentType = "application/zip"
-            ).getOrThrow()
-            onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, total, total))
+            ensureActive()
+            onProgress?.invoke(BackupProgress(BackupProgressStage.ENCRYPTING, 0L, plainFile.length()))
+            // 加密失败时明文包不能留在 cacheDir
+            val file = runCatching { backupEncryptionManager.encryptRequired(plainFile, backupPassword) }
+                .onFailure { if (plainFile.exists()) plainFile.delete() }
+                .getOrThrow()
+            uploadFile = file
+            ensureActive()
+            val client = getS3Client(config)
+            val key = "rikkahub_backups/${file.name}"
 
-            AppLog.i(TAG, "backupToS3: Uploaded ${file.name} (${file.length().fileSizeToString()})")
-            // 统计随返回值交给 UI：有解不开的凭证必须让用户知道
-            prepared.toStats()
+            try {
+                val total = file.length()
+                onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, 0L, total))
+                AppLog.i(TAG, "backupToS3: uploading ${file.name} (${total.fileSizeToString()})")
+                client.putObject(
+                    key = key,
+                    file = file,
+                    contentType = "application/zip"
+                ).getOrThrow()
+                onProgress?.invoke(BackupProgress(BackupProgressStage.UPLOADING, total, total))
+
+                AppLog.i(TAG, "backupToS3: Uploaded ${file.name} (${file.length().fileSizeToString()})")
+                // 统计随返回值交给 UI：有解不开的凭证必须让用户知道
+                prepared.toStats()
+            } finally {
+                if (plainFile.exists()) plainFile.delete()
+                if (file != plainFile && file.exists()) file.delete()
+            }
         } finally {
             if (plainFile.exists()) plainFile.delete()
-            if (file != plainFile && file.exists()) file.delete()
+            uploadFile?.let { if (it != plainFile && it.exists()) it.delete() }
+            // A partially written encrypted artifact from a cancelled encrypt
+            // step is not returned, so remove it by its deterministic name.
+            val partialEnc = java.io.File(plainFile.parentFile, plainFile.name + ".enc")
+            if (partialEnc.exists()) partialEnc.delete()
         }
     }
 
@@ -277,9 +291,13 @@ class S3Sync(
 
         val itemNames = config.items.map { it.name }
         // settings.json 含 provider apiKey；逻辑域是明文 JSON —— 任一被选中都必须整包加密。
-        // 旧配置默认带 settings.json（wantSettings），同样必须加密。
-        if (requireEncryption && (LogicalDomains.anySelected(itemNames) || wantSettings)) {
-            requireBackupEncryption()
+        // 旧配置默认带 settings.json（wantSettings），同样必须加密。校验时冻结本次口令
+        // 并随产物返回，加密步骤只认快照；不含敏感段时按开关状态决定是否加密。
+        // requireEncryption=false 的快照路径自带加密逻辑，这里不冻结口令。
+        val encryptionPassword = when {
+            !requireEncryption -> null
+            LogicalDomains.anySelected(itemNames) || wantSettings -> requireBackupEncryption()
+            else -> backupEncryptionManager.snapshotOptionalPassword()
         }
 
         var logical = LogicalExport()
@@ -315,39 +333,7 @@ class S3Sync(
                     }
                 }
 
-                // 文件类逐项打包：勾一个只打一个目录，避免"勾头像却打包 130MB 聊天附件"。
-                // 旧聚合项 FILES 已由 withLegacyExpanded 展开成 SKILLS+CHAT_FILES+FONTS_IMAGES，
-                // wants() 里的 FILES 分支因此只是语义冗余（与 WebDavSync 保持同一套判断）。
-                if (config.wants(S3Config.BackupItem.AVATARS)) {
-                    addFolderFilesToZip(zipOut, FileFolders.AVATARS)
-                }
-
-                if (config.wants(S3Config.BackupItem.CHAT_FILES)) {
-                    addFolderFilesToZip(zipOut, FileFolders.UPLOAD)
-                }
-
-                if (config.wants(S3Config.BackupItem.SKILLS)) {
-                    addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
-                }
-
-                if (config.wants(S3Config.BackupItem.FONTS_IMAGES)) {
-                    addFolderFilesToZip(zipOut, FileFolders.FONTS)
-                    addFolderFilesToZip(zipOut, FileFolders.IMAGES)
-                }
-                if (config.items.contains(S3Config.BackupItem.TOOL_OUTPUTS)) {
-                    addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
-                }
-
-                // Media sessions retain their authoritative relativePath files under 06's directory.
-                // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
-                if (config.wants(S3Config.BackupItem.MEDIA_CREATION)) {
-                    addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
-                }
-
-                if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
-                    backupWorkspaceDocs(zipOut)
-                    addSingleRootFileToZip(zipOut, "AGENTS.md")
-                }
+                addSelectedFoldersToZip(zipOut, config)
 
                 // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）
                 val effectiveLogicalItems =
@@ -373,9 +359,47 @@ class S3Sync(
             credentialCount = logical.credentialCount,
             undecryptableCredentials = logical.undecryptableCredentials,
             providersIncluded = logical.providersIncluded,
+            encryptionPassword = encryptionPassword,
         )
     }
 
+
+    /** 按勾选项把各文件目录写入备份包。 */
+    private suspend fun addSelectedFoldersToZip(zipOut: ZipOutputStream, config: S3Config) {
+        // 文件类逐项打包：勾一个只打一个目录，避免"勾头像却打包 130MB 聊天附件"。
+        // 旧聚合项 FILES 已由 withLegacyExpanded 展开成 SKILLS+CHAT_FILES+FONTS_IMAGES，
+        // wants() 里的 FILES 分支因此只是语义冗余（与 WebDavSync 保持同一套判断）。
+        if (config.wants(S3Config.BackupItem.AVATARS)) {
+            addFolderFilesToZip(zipOut, FileFolders.AVATARS)
+        }
+
+        if (config.wants(S3Config.BackupItem.CHAT_FILES)) {
+            addFolderFilesToZip(zipOut, FileFolders.UPLOAD)
+        }
+
+        if (config.wants(S3Config.BackupItem.SKILLS)) {
+            addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
+        }
+
+        if (config.wants(S3Config.BackupItem.FONTS_IMAGES)) {
+            addFolderFilesToZip(zipOut, FileFolders.FONTS)
+            addFolderFilesToZip(zipOut, FileFolders.IMAGES)
+        }
+        if (config.items.contains(S3Config.BackupItem.TOOL_OUTPUTS)) {
+            addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
+        }
+
+        // Media sessions retain their authoritative relativePath files under 06's directory.
+        // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
+        if (config.wants(S3Config.BackupItem.MEDIA_CREATION)) {
+            addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
+        }
+
+        if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
+            backupWorkspaceDocs(zipOut)
+            addSingleRootFileToZip(zipOut, "AGENTS.md")
+        }
+    }
 
     private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String) {
         val file = File(context.filesDir, relativePath)
@@ -405,11 +429,11 @@ class S3Sync(
         }
     }
 
-    private fun requireBackupEncryption() {
+    /** 校验并返回本次任务冻结使用的口令。 */
+    private fun requireBackupEncryption(): String =
         backupEncryptionManager.requireUsablePassphrase(
             context.getString(R.string.backup_encryption_required),
         )
-    }
 
     // 参数化后分支增多触发 detekt 阈值（与仓内既有先例同口径）
     @Suppress("LongMethod", "CyclomaticComplexMethod")

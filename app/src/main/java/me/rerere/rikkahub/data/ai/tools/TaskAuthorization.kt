@@ -46,6 +46,9 @@ object TaskAuthorization {
         "termux_run_command",
         "ssh_exec",
         "ssh_exec_saved",
+        // Wrapper that sends an imported script to a saved SSH host for
+        // execution; it inherits the underlying shell-class limits.
+        "quick_script_run",
         "workspace_shell",
         "workspace_exec",
         "eval_javascript",

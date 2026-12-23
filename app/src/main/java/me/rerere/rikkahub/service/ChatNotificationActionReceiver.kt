@@ -10,6 +10,34 @@ import me.rerere.rikkahub.data.log.AppLog
 import org.koin.java.KoinJavaComponent
 import kotlin.uuid.Uuid
 
+private fun encodeApprovalSegment(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+/**
+ * Unique Intent data for one notification approval action. PendingIntent
+ * identity ignores extras, so conversation + tool call + action must live
+ * in the data (part of Intent filter equality); otherwise a later call in
+ * the same conversation reusing the token with FLAG_UPDATE_CURRENT could
+ * retarget an earlier notification action to the new call.
+ */
+internal fun notificationApprovalData(
+    conversationId: String,
+    toolCallId: String,
+    action: String,
+): String = "rikkahub://tool-approval/" +
+    "${encodeApprovalSegment(conversationId)}/" +
+    "${encodeApprovalSegment(toolCallId)}/" +
+    encodeApprovalSegment(action)
+
+/** True when [data] is exactly the approval data for this conversation, call and action. */
+internal fun notificationApprovalDataMatches(
+    data: String?,
+    conversationId: String,
+    toolCallId: String,
+    action: String?,
+): Boolean = action != null &&
+    data == notificationApprovalData(conversationId, toolCallId, action)
+
 /**
  * 通知栏动作入口：审批按钮与完成通知的快捷回复。
  * 接收器不导出，动作只能由本应用发出的通知触发。
@@ -29,6 +57,18 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
             ACTION_APPROVE_ONCE, ACTION_APPROVE_CHAT, ACTION_DENY -> {
                 val toolCallId = intent.getStringExtra(EXTRA_TOOL_CALL_ID)
                     ?.takeIf { it.isNotBlank() } ?: return
+                // The data URI is the action's identity; extras that do
+                // not match it mean the token was retargeted, so refuse.
+                if (!notificationApprovalDataMatches(
+                        intent.data?.toString(),
+                        conversationId.toString(),
+                        toolCallId,
+                        intent.action,
+                    )
+                ) {
+                    AppLog.w(TAG, "notification approval data mismatch; ignoring action")
+                    return
+                }
                 chatService.handleToolApproval(
                     conversationId = conversationId,
                     toolCallId = toolCallId,

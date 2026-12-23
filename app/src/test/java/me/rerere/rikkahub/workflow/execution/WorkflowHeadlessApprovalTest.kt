@@ -93,6 +93,35 @@ class WorkflowHeadlessApprovalTest {
     }
 
     @Test
+    fun `tool error envelope fails the fire keeping the reason`() = runBlocking {
+        val errorTool = Tool(
+            name = "quick_script_run",
+            description = "fake",
+            parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
+            execute = {
+                listOf(
+                    UIMessagePart.Text(
+                        me.rerere.rikkahub.data.ai.tools.ToolErrors.envelopeFor(
+                            error = "invalid_argument",
+                            message = "no saved host: gone",
+                        ).toString(),
+                    ),
+                )
+            },
+        )
+        val runner = runnerWith(ToolApprovalDefaults.HeadlessApprovalSnapshot.NONE)
+        val result = runner.run(
+            listOf(action("quick_script_run")),
+            listOf(errorTool),
+        )
+        assertFalse(result.success)
+        val error = requireNotNull(result.error)
+        assertTrue(error, error.contains("invalid_argument"))
+        assertTrue(error, error.contains("no saved host: gone"))
+        assertTrue(result.summary.contains("no saved host"))
+    }
+
+    @Test
     fun `partial skip still succeeds but names the skipped tool in the summary`() = runBlocking {
         val runner = runnerWith(ToolApprovalDefaults.HeadlessApprovalSnapshot.NONE)
         val result = runner.run(

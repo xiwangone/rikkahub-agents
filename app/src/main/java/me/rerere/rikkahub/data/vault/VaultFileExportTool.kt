@@ -2,7 +2,9 @@ package me.rerere.rikkahub.data.vault
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -24,20 +26,64 @@ import org.koin.java.KoinJavaComponent.getKoin
  * 删除失败显式回报，不静默。
  */
 
-/** 注入落点相对路径（文件区内）：tmp/vault-files/<原文件名>。 */
-internal fun vaultFileExportRelativePath(fileName: String): String {
-    val safe = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+/** 导出文件名净化：只取 basename，空白回退占位名。 */
+internal fun vaultFileExportSafeName(fileName: String): String =
+    fileName.substringAfterLast('/').substringAfterLast('\\').trim()
         .ifBlank { "credential-file" }
-    return "tmp/vault-files/$safe"
-}
 
-/** 删除目标校验：只允许删注入目录下的单个文件（防误删工作区其它文件）。 */
+/**
+ * 注入落点相对路径（文件区内）：tmp/vault-files/<导出ID>/<原文件名>。
+ * 每次导出分配独立 ID 目录、目录内保留原 basename：同名文件（如两份
+ * kubeconfig 都叫 config）先后导出互不覆盖，按各自返回路径清理也互不影响。
+ */
+internal fun vaultFileExportRelativePath(
+    fileName: String,
+    exportId: String = java.util.UUID.randomUUID().toString(),
+): String = "tmp/vault-files/$exportId/${vaultFileExportSafeName(fileName)}"
+
+private val VAULT_EXPORT_ID = Regex(
+    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+)
+
+/**
+ * 删除目标校验：只允许删注入目录下的单个导出文件——新形态
+ * tmp/vault-files/<导出ID>/<文件>，或旧形态 tmp/vault-files/<文件>
+ * （存量导出仍须可删）。任意子目录名不放行。
+ */
 internal fun isVaultFileExportRelativePath(path: String): Boolean {
     val normalized = path.trim().trimStart('/')
     if (!normalized.startsWith("tmp/vault-files/")) return false
-    val rest = normalized.removePrefix("tmp/vault-files/")
-    return rest.isNotBlank() && !rest.contains('/') && !rest.contains('\\') &&
-        rest != "." && rest != ".."
+    val segments = normalized.removePrefix("tmp/vault-files/").split('/')
+    fun isFileSegment(segment: String): Boolean =
+        segment.isNotBlank() && !segment.contains('\\') && segment != "." && segment != ".."
+    return when (segments.size) {
+        1 -> isFileSegment(segments[0])
+        2 -> VAULT_EXPORT_ID.matches(segments[0]) && isFileSegment(segments[1])
+        else -> false
+    }
+}
+
+/**
+ * 从审批钉死的绝对路径回收相对路径：导出 ID 在审批准备阶段生成并随
+ * 批准路径持久化，执行与重复准备都复用同一 ID，不重新生成。路径形态
+ * 不符或 basename 与当前凭证建议名不一致（元数据在审批后被改）返回
+ * null，调用方明确要求重新审批。
+ */
+internal fun vaultFileExportRelativePathFromApprovedPath(
+    approvedPath: String?,
+    fileName: String,
+): String? {
+    val path = approvedPath?.trim()?.replace('\\', '/') ?: return null
+    val marker = "/tmp/vault-files/"
+    val index = path.lastIndexOf(marker)
+    val relative = when {
+        index >= 0 -> "tmp/vault-files/" + path.substring(index + marker.length)
+        path.startsWith("tmp/vault-files/") -> path
+        else -> return null
+    }
+    if (!isVaultFileExportRelativePath(relative)) return null
+    if (relative.substringAfterLast('/') != vaultFileExportSafeName(fileName)) return null
+    return relative
 }
 
 /**
@@ -130,7 +176,13 @@ fun vaultExportFileTool(
             val fileName = entry?.let {
                 VaultFileExportFormat.suggestedFileName(it.name, CredentialMeta.decode(it.metaJson))
             } ?: "credential-file"
-            prepareVaultExportApprovalInput(wsRepository, input, vaultFileExportRelativePath(fileName))
+            // 重复准备（审批恢复）时复用已钉死路径里的导出 ID，
+            // 否则新 ID 会让落点与已批准路径不一致而误报目标已变更。
+            val approvedPath = params[VAULT_EXPORT_TARGET_PATH_ARG]
+                ?.let { (it as? JsonPrimitive)?.contentOrNull }
+            val relativePath = vaultFileExportRelativePathFromApprovedPath(approvedPath, fileName)
+                ?: vaultFileExportRelativePath(fileName)
+            prepareVaultExportApprovalInput(wsRepository, input, relativePath)
         }
     },
     execute = { params ->
@@ -175,7 +227,12 @@ private suspend fun runVaultExportFile(
         ?: return fail("File credential $name content is corrupted (cannot decode); re-import the file")
     val meta = CredentialMeta.decode(entry.metaJson)
     val fileName = VaultFileExportFormat.suggestedFileName(entry.name, meta)
-    val relativePath = vaultFileExportRelativePath(fileName)
+    // 导出 ID 已在审批准备阶段生成并钉死在批准路径里；执行阶段只回收，
+    // 不新生成，保证落点与审批展示一致且每次导出目录独立。
+    val approvedPath = o[VAULT_EXPORT_TARGET_PATH_ARG]
+        ?.let { (it as? JsonPrimitive)?.contentOrNull }
+    val relativePath = vaultFileExportRelativePathFromApprovedPath(approvedPath, fileName)
+        ?: return fail("Missing approved export path; request approval again")
     val envName = VaultFileExportFormat.envVarName(
         VaultFileExportFormat.kindOf(meta),
         o.optString("env_name"),
@@ -186,7 +243,7 @@ private suspend fun runVaultExportFile(
             ?: return fail("Workspace unavailable")
     val destination = resolveVaultExportDestination(wsRepository, o, relativePath)
         .getOrElse { return fail(it.message ?: "Cannot resolve target workspace") }
-    runCatching {
+    val writeResult = runCatching {
         wsRepository.writeAbsoluteBytes(
             destination.target.id,
             destination.path,
@@ -197,7 +254,16 @@ private suspend fun runVaultExportFile(
     }.onFailure {
         if (it is CancellationException) throw it
         AppLog.w("VaultTools", "Failed to write vault file export", it)
-    }.getOrNull() ?: return fail("Failed to write the temporary credential file")
+    }
+    if (writeResult.isFailure) {
+        // 失败原因透传给调用方（如目标后端无法落实 600 权限而拒绝写入），
+        // 不只报笼统失败；后端错误文案不含文件内容。
+        val reason = writeResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+        return fail(
+            "Failed to write the temporary credential file" +
+                (reason?.let { ": $it" } ?: ""),
+        )
+    }
 
     // 环境变量指向临时文件 + 伴随说明：.env 可 source，.md 带名称/描述/类型/过期上下文。
     val sidecarFailures = mutableListOf<String>()
@@ -273,7 +339,7 @@ fun vaultDeleteFileExportTool(
                 })
                 put("relativePath", buildJsonObject {
                     put("type", "string")
-                    put("description", "relativePath returned by vault_export_file (tmp/vault-files/<file>)")
+                    put("description", "relativePath returned by vault_export_file (tmp/vault-files/<export-id>/<file>)")
                 })
             },
             required = listOf("workspaceId", "relativePath"),
@@ -329,6 +395,22 @@ fun vaultDeleteFileExportTool(
                     }
                     val failedDeletes = results.filter { it.second != true }.map { it.first }
                     if (failedDeletes.isEmpty()) {
+                        // 尽力移除本次导出的空 ID 目录；目录非空或删除失败不影响
+                        // 文件已删的结论，只留日志（目录本身不含秘密）。
+                        val exportDir = basePath.substringBeforeLast('/', "")
+                        if (exportDir.startsWith("tmp/vault-files/")) {
+                            runCatching {
+                                wsRepository.deleteFile(
+                                    workspaceId,
+                                    WorkspaceStorageArea.FILES,
+                                    exportDir,
+                                    recursive = false,
+                                )
+                            }.onFailure {
+                                if (it is CancellationException) throw it
+                                AppLog.w("VaultTools", "Failed to remove empty vault export dir $exportDir", it)
+                            }
+                        }
                         repository.logAccess(relativePath, "ai-tool", "export_file_deleted")
                         listOf(UIMessagePart.Text("✅ Deleted temporary credential file: $relativePath"))
                     } else {

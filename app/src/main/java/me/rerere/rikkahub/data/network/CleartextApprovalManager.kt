@@ -28,16 +28,17 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "CleartextApproval"
 
-/** 探测被拒的日志行：必须带主机名，否则排查时无法定位是哪台主机。 */
-internal fun cleartextProbeRefusalLog(host: String): String =
-    "cleartext probe refused without approval: host=$host"
+/** 探测被拒的日志行：必须带主机名与端口，否则排查时无法定位是哪台主机。 */
+internal fun cleartextProbeRefusalLog(host: String, port: Int): String =
+    "cleartext probe refused without approval: host=${cleartextApprovalDisplay(cleartextApprovalKey(host, port))}"
 private const val CHANNEL_ID = "cleartext_approval"
 private const val DENIED_NOTIFICATION_ID = 2003
 private const val APPROVAL_TIMEOUT_MS = 120_000L
 
-/** One cleartext host waiting for the user's decision in the app UI. */
+/** One cleartext host/port waiting for the user's decision in the app UI. */
 class CleartextApprovalRequest(
     val host: String,
+    val port: Int,
     internal val nonce: Long,
     internal val deferred: CompletableDeferred<CleartextApprovalScope?>,
 )
@@ -54,9 +55,10 @@ internal class CleartextApprovalDispatcher {
     private val _pending = MutableStateFlow<CleartextApprovalRequest?>(null)
     val pending: StateFlow<CleartextApprovalRequest?> = _pending.asStateFlow()
 
-    fun enqueue(host: String): CleartextApprovalRequest = synchronized(lock) {
+    fun enqueue(host: String, port: Int): CleartextApprovalRequest = synchronized(lock) {
         CleartextApprovalRequest(
             host = host,
+            port = port,
             nonce = nextNonce.incrementAndGet(),
             deferred = CompletableDeferred(),
         ).also { request ->
@@ -132,52 +134,54 @@ object CleartextApprovalManager {
         store = approvalStore
         approvalStore.start(appScope)
         createChannel(context.applicationContext)
-        CleartextGate.handler = { host, prompt -> decide(host, prompt) }
+        CleartextGate.handler = { host, port, prompt -> decide(host, port, prompt) }
     }
 
     /** The store, for Settings and the risk-status entry. Null before [init]. */
     fun approvalStore(): CleartextApprovalStore? = store
 
     /**
-     * Blocking decision for one public cleartext [host], called from
-     * network threads through [CleartextGate.handler].
+     * Blocking decision for one public cleartext [host] and effective
+     * [port], called from network threads through [CleartextGate.handler].
+     * Session and permanent grants cover this host/port pair only.
      */
-    fun decide(host: String, prompt: Boolean = true): Boolean {
+    fun decide(host: String, port: Int, prompt: Boolean = true): Boolean {
         val normalized = CleartextGate.normalizeHost(host)
+        val display = cleartextApprovalDisplay(cleartextApprovalKey(normalized, port))
         val approvalStore = store
         if (approvalStore == null) {
-            recordDenial(normalized, "approval store not initialized")
+            recordDenial(display, "approval store not initialized")
             return false
         }
-        if (approvalStore.isApproved(normalized)) return true
+        if (approvalStore.isApproved(normalized, port)) return true
         if (!prompt) {
             // Short-lived probes cannot wait for a decision; an unapproved
             // host simply fails this probe and the log says why.
-            AppLog.w(TAG, cleartextProbeRefusalLog(normalized))
+            AppLog.w(TAG, cleartextProbeRefusalLog(normalized, port))
             return false
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // Blocking the UI thread would freeze the very card the user
             // is supposed to answer.
-            recordDenial(normalized, "request originated on the main thread")
+            recordDenial(display, "request originated on the main thread")
             return false
         }
         if (!isApprovalHostStarted()) {
             recordDenial(
-                normalized,
+                display,
                 "approval card not visible (no host activity started); unattended cleartext is refused",
             )
             return false
         }
         // Every call gets its own nonce/deferred, even when another request
         // for the same host is already waiting for the user's decision.
-        val request = approvalDispatcher.enqueue(normalized)
+        val request = approvalDispatcher.enqueue(normalized, port)
         val decision = try {
             runBlocking { withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { request.deferred.await() } }
         } finally {
             approvalDispatcher.remove(request)
         }
-        return applyDecision(normalized, decision, approvalStore)
+        return applyDecision(normalized, port, decision, approvalStore)
     }
 
     /** Answer the pending card. [scope] null means the user denied. */
@@ -187,25 +191,33 @@ object CleartextApprovalManager {
 
     private fun applyDecision(
         host: String,
+        port: Int,
         decision: CleartextApprovalScope?,
         approvalStore: CleartextApprovalStore,
     ): Boolean = when (decision) {
         null -> {
-            recordDenial(host, "denied by user or approval timed out")
+            recordDenial(
+                cleartextApprovalDisplay(cleartextApprovalKey(host, port)),
+                "denied by user or approval timed out",
+            )
             false
         }
         CleartextApprovalScope.ONCE -> {
-            AppLog.i(TAG, "cleartext host approved once: $host")
+            AppLog.i(
+                TAG,
+                "cleartext host approved once: " +
+                    cleartextApprovalDisplay(cleartextApprovalKey(host, port)),
+            )
             true
         }
         CleartextApprovalScope.SESSION -> {
-            approvalStore.grantSession(host)
+            approvalStore.grantSession(host, port)
             true
         }
         CleartextApprovalScope.ALWAYS -> {
             // Persist before letting the request through, so an approval
             // the user granted is never lost to a process death mid-call.
-            runBlocking { approvalStore.grantAlways(host) }
+            runBlocking { approvalStore.grantAlways(host, port) }
             true
         }
     }
