@@ -18,14 +18,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDownDouble
 import me.rerere.hugeicons.stroke.ArrowUpDouble
@@ -57,26 +61,55 @@ fun Mermaid(
     val colorScheme = MaterialTheme.colorScheme
     val darkMode = LocalDarkMode.current
     val context = LocalContext.current
+    val resources = LocalResources.current
     val activity = LocalActivity.current ?: context.getActivity()
     val toaster = LocalToaster.current
     val navController = LocalNavController.current
     var expanded by remember { mutableStateOf(false) }
 
+    val scope = rememberCoroutineScope()
+    // The export bridge is visible to every frame in this WebView, so an
+    // export is only honoured for the one request the native button just
+    // issued. Unsolicited calls are dropped without touching the gallery.
+    val exportPending = remember { AtomicBoolean(false) }
     val jsInterface =
         remember {
             MermaidInterface(
                 onExportImage = { base64Image ->
+                    if (!exportPending.compareAndSet(true, false)) {
+                        AppLog.w(TAG, "Mermaid: unsolicited exportImage call dropped")
+                        return@MermaidInterface
+                    }
                     runCatching {
+                        require(base64Image.isNotEmpty()) { "Empty mermaid image" }
+                        require(base64Image.length <= MAX_MERMAID_BASE64_CHARS) {
+                            "Mermaid image exceeds the export size budget"
+                        }
                         val imageBytes = Base64.decode(base64Image, Base64.DEFAULT)
+                        // Read only the dimensions first and enforce the
+                        // pixel budget before allocating the full bitmap.
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+                        require(
+                            mermaidExportWithinBudget(
+                                base64Length = base64Image.length,
+                                width = bounds.outWidth,
+                                height = bounds.outHeight,
+                            ),
+                        ) { "Mermaid image exceeds the export pixel budget" }
                         val bitmap =
                             requireNotNull(BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)) {
                                 "Failed to decode mermaid image"
                             }
-                        context.exportImage(
-                            activity,
-                            bitmap,
-                            "mermaid_${System.currentTimeMillis()}.png",
-                        )
+                        try {
+                            context.exportImage(
+                                activity,
+                                bitmap,
+                                "mermaid_${System.currentTimeMillis()}.png",
+                            )
+                        } finally {
+                            bitmap.recycle()
+                        }
                         toaster.show(
                             context.getString(R.string.mermaid_export_success),
                             type = ToastType.Success,
@@ -149,8 +182,17 @@ fun Mermaid(
                 }
                 IconButton(
                     onClick = {
-                        val contentId = WebViewContentCache.store(context.cacheDir, html)
-                        navController.navigate(Screen.WebView(contentId = contentId))
+                        scope.launch {
+                            val contentId = WebViewContentCache.storeAsync(context.cacheDir, html)
+                            if (contentId == null) {
+                                toaster.show(
+                                    resources.getString(R.string.webview_preview_failed),
+                                    type = ToastType.Error,
+                                )
+                            } else {
+                                navController.navigate(Screen.WebView(contentId = contentId))
+                            }
+                        }
                     },
                 ) {
                     Icon(
@@ -160,6 +202,7 @@ fun Mermaid(
                 }
                 IconButton(
                     onClick = {
+                        exportPending.set(true)
                         webViewState.webView?.evaluateJavascript(
                             "exportSvgToPng();",
                             null,
@@ -289,10 +332,24 @@ private fun buildMermaidHtml(
                     const svgRect = svgElement.getBoundingClientRect();
                     const width = svgRect.width;
                     const height = svgRect.height;
+                    if (!(width > 0) || !(height > 0)) {
+                        AndroidInterface.exportImage('');
+                        return;
+                    }
 
-                    const scaleFactor = window.devicePixelRatio * 2;
-                    canvas.width = width * scaleFactor;
-                    canvas.height = height * scaleFactor;
+                    var scaleFactor = window.devicePixelRatio * 2;
+                    // Keep the canvas inside the native pixel budget:
+                    // shrink the scale instead of allocating an unbounded
+                    // bitmap for a very large diagram.
+                    var maxPixels = $MAX_MERMAID_PIXELS;
+                    var maxSide = $MAX_MERMAID_SIDE_PX;
+                    if (width * scaleFactor > maxSide) scaleFactor = maxSide / width;
+                    if (height * scaleFactor > maxSide) scaleFactor = Math.min(scaleFactor, maxSide / height);
+                    if (width * height * scaleFactor * scaleFactor > maxPixels) {
+                        scaleFactor = Math.sqrt(maxPixels / (width * height));
+                    }
+                    canvas.width = Math.max(1, Math.floor(width * scaleFactor));
+                    canvas.height = Math.max(1, Math.floor(height * scaleFactor));
 
                     const svgXml = new XMLSerializer().serializeToString(svgElement);
                     const svgBase64 = btoa(unescape(encodeURIComponent(svgXml)));
@@ -321,4 +378,17 @@ private fun buildMermaidHtml(
         </body>
         </html>
         """.trimIndent()
+}
+
+/** Export budgets: encoded length, per-side pixels, and total pixels. */
+internal const val MAX_MERMAID_BASE64_CHARS = 24 * 1024 * 1024
+internal const val MAX_MERMAID_SIDE_PX = 8192
+internal const val MAX_MERMAID_PIXELS = 16 * 1024 * 1024
+
+/** True when an exported image fits the length and pixel budgets. */
+internal fun mermaidExportWithinBudget(base64Length: Int, width: Int, height: Int): Boolean {
+    if (base64Length <= 0 || base64Length > MAX_MERMAID_BASE64_CHARS) return false
+    if (width <= 0 || height <= 0) return false
+    if (width > MAX_MERMAID_SIDE_PX || height > MAX_MERMAID_SIDE_PX) return false
+    return width.toLong() * height.toLong() <= MAX_MERMAID_PIXELS.toLong()
 }

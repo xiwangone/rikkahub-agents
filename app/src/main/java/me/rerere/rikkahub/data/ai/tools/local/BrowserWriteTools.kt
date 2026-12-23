@@ -64,11 +64,16 @@ fun browserClickTool(): Tool = Tool(
                         val raw = webView.evaluateJavascriptAsync(js)
                         val res = parseJsResult(raw)
                         if (res.containsKey("error")) return@withDiff res
-                        webView.awaitReadyState(8_000L)
+                        val ready = webView.awaitReadyState(8_000L)
                         BrowserController.appendAction("Click: $selector")
                         BrowserAudit.action(BrowserToolDefaults.CLICK, webView.url, "selector=$selector")
                         buildJsonObject {
+                            // The click landed even when the page is still
+                            // loading; say so instead of inviting a re-click.
                             put("success", true)
+                            put("clicked", true)
+                            put("ready_state_complete", ready)
+                            if (!ready) put("warning", "page_still_loading")
                             put("post_click_url", webView.url.orEmpty())
                         }
                     }
@@ -259,11 +264,14 @@ fun browserSubmitTool(): Tool = Tool(
                         })()"""
                         val res = parseJsResult(webView.evaluateJavascriptAsync(js))
                         if (res.containsKey("error")) return@withDiff res
-                        webView.awaitReadyState(8_000L)
+                        val ready = webView.awaitReadyState(8_000L)
                         BrowserController.appendAction("Submit: $selector")
                         BrowserAudit.action(BrowserToolDefaults.SUBMIT, webView.url, "selector=$selector")
                         buildJsonObject {
                             put("success", true)
+                            put("submitted", true)
+                            put("ready_state_complete", ready)
+                            if (!ready) put("warning", "page_still_loading")
                             put("post_submit_url", webView.url.orEmpty())
                         }
                     }
@@ -394,18 +402,58 @@ fun browserEvalJsTool(): Tool = Tool(
         } else {
             withTimeoutOrNull(toolTimeoutMs) {
                 BrowserControllerHandle.withController {
-                    val raw = webView.evaluateJavascriptAsync(code, toolTimeoutMs - 1_000L)
+                    // Serialize with a budget inside the page so a huge
+                    // result never crosses the bridge whole. The wrapper
+                    // also separates a legitimate JS null/undefined from a
+                    // thrown error and from no callback at all.
+                    val raw = webView.evaluateJavascriptAsync(
+                        buildEvalJsWrapper(code, EVAL_JS_MAX_RESULT_CHARS),
+                        toolTimeoutMs - 1_000L,
+                    )
                     BrowserController.appendAction("Run JS")
                     // Script length only — the source can embed tokens or page data.
                     BrowserAudit.action(BrowserToolDefaults.EVAL_JS, webView.url, "code_len=${code.orEmpty().length}")
-                    // Clamp the raw result before it enters the envelope. evaluateJavascript
-                    // returns whatever the page's last expression serialised to — a model that
-                    // evals e.g. `document.body.outerHTML` can dump megabytes into the turn.
-                    // Reuse the 64 KB cap the read tools (runGetText / runReadHelper) apply.
-                    val (clipped, truncated) = clipText(raw ?: "null", EVAL_JS_MAX_RESULT_CHARS)
-                    buildJsonObject {
-                        put("result", clipped)
-                        if (truncated) put("truncated", true)
+                    if (raw == null) {
+                        return@withController ToolErrors.envelopeFor(
+                            error = "js_no_callback",
+                            message = "JavaScript evaluation produced no callback before the timeout",
+                            hint = "The script may still be running or the page may have navigated. Check the page state before retrying.",
+                        )
+                    }
+                    val parsed = parseJsResult(raw)
+                    when {
+                        parsed.optString("error") == "eval_blocked" -> {
+                            // The page policy forbids eval; run the script
+                            // directly and clip on this side, marking that
+                            // the bounded serializer could not be used.
+                            val direct = webView.evaluateJavascriptAsync(code, toolTimeoutMs - 1_000L)
+                            if (direct == null) {
+                                ToolErrors.envelopeFor(
+                                    error = "js_no_callback",
+                                    message = "JavaScript evaluation produced no callback before the timeout",
+                                )
+                            } else {
+                                val (clipped, truncated) = clipText(direct, EVAL_JS_MAX_RESULT_CHARS)
+                                buildJsonObject {
+                                    put("result", clipped)
+                                    put("truncated", truncated)
+                                    put("bounded_serialization", false)
+                                }
+                            }
+                        }
+                        parsed.containsKey("error") -> ToolErrors.envelopeFor(
+                            error = "js_failed",
+                            message = "JavaScript evaluation failed",
+                            extra = ToolErrors.extraOf(
+                                "detail" to (parsed.optString("detail") ?: "unknown error").take(500),
+                            ),
+                        )
+                        else -> buildJsonObject {
+                            put("result", parsed.optString("value") ?: "null")
+                            put("value_type", parsed.optString("value_type") ?: "null")
+                            put("truncated", parsed.optBoolean("truncated") == true)
+                            put("bounded_serialization", true)
+                        }
                     }
                 }
             } ?: timeoutEnvelope(BrowserToolDefaults.EVAL_JS)
@@ -439,23 +487,7 @@ fun browserEvalJsTool(): Tool = Tool(
 fun browserClickAndReadTool(): Tool = Tool(
     name = BrowserToolDefaults.CLICK_AND_READ,
     description = "One-shot click + read in a single round trip. Click an element, await readyState, then return either the diff (default extract_mode:'diff') or the extracted text (auto/readability/raw — same semantics as browser_get_text). Use this instead of browser_click + browser_get_text when you want to minimise tokens. {success, post_click_url, page_title, [diff], [text]}.$TELEGRAM_HEADLESS_CUE",
-    parameters = {
-        InputSchema.Obj(properties = buildJsonObject {
-            put("selector", buildJsonObject {
-                put("type","string")
-                put("description","CSS selector to click")
-            })
-            put("extract_mode", buildJsonObject {
-                put("type","string")
-                put("enum", buildJsonArray { add("diff"); add("auto"); add("readability"); add("raw") })
-                put("description","diff (default) returns a before/after diff; auto/readability/raw return the extracted page text")
-            })
-            put("max_chars", buildJsonObject {
-                put("type","integer")
-                put("description","Caps the returned text length (default 4000)")
-            })
-        }, required = listOf("selector"))
-    },
+    parameters = { clickAndReadParameters() },
     execute = { input ->
         val selector = (input as? JsonObject)?.optString("selector")?.takeIf { it.isNotBlank() }
         val mode = (input as? JsonObject)?.optString("extract_mode")?.lowercase()
@@ -467,20 +499,12 @@ fun browserClickAndReadTool(): Tool = Tool(
         } else {
             withTimeoutOrNull(toolTimeoutMs) {
                 BrowserControllerHandle.withController {
-                    val before = if (mode == "diff") captureBodyText() else ""
+                    val before = if (mode == "diff") captureBodyText() else BodySnapshot(text = "")
                     val titleBefore = withContext(Dispatchers.Main) { webView.title.orEmpty() }
-                    val clickJs = """(function(){
-                        try {
-                            var el = document.querySelector(${jsString(selector)});
-                            if (!el) return JSON.stringify({error:'selector_not_found', selector:${jsString(selector)}});
-                            el.scrollIntoView({block:'center', inline:'center'});
-                            el.click();
-                            return JSON.stringify({clicked:true});
-                        } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e)}); }
-                    })()"""
+                    val clickJs = clickElementJs(selector)
                     val clickRes = parseJsResult(webView.evaluateJavascriptAsync(clickJs))
                     if (clickRes.containsKey("error")) return@withController clickRes
-                    webView.awaitReadyState(8_000L)
+                    val ready = webView.awaitReadyState(8_000L)
                     BrowserController.appendAction("Click+read: $selector")
                     BrowserAudit.action(BrowserToolDefaults.CLICK_AND_READ, webView.url, "selector=$selector")
                     val postUrl = withContext(Dispatchers.Main) { webView.url.orEmpty() }
@@ -488,48 +512,8 @@ fun browserClickAndReadTool(): Tool = Tool(
                     @Suppress("UNUSED_VARIABLE")
                     val unused = titleBefore // documents that we considered showing diff of titles
                     when (mode) {
-                        "diff" -> {
-                            val after = captureBodyText()
-                            buildJsonObject {
-                                put("success", true)
-                                put("post_click_url", postUrl)
-                                put("page_title", postTitle)
-                                put("diff", BrowserDiffHelper.computeDiff(before, after))
-                            }
-                        }
-                        else -> {
-                            val text = when (mode) {
-                                "readability" -> webView.runReadability()
-                                "auto" -> webView.runReadability()?.takeIf { it.length >= READABILITY_MIN_CHARS }
-                                else -> null
-                            }
-                            val (resolved, extractMode) = if (!text.isNullOrEmpty()) {
-                                text to "readability"
-                            } else if (mode == "readability") {
-                                // Forced mode + null result → surface the error envelope.
-                                return@withController ToolErrors.envelopeFor(error = "readability_failed", message = "readability_failed", extra = ToolErrors.extraOf("success" to false, "post_click_url" to postUrl, "page_title" to postTitle))
-                            } else {
-                                // Fall back to selector-based body innerText.
-                                val rawJs = """(function(){
-                                    try {
-                                        var t = (document.body.innerText || document.body.textContent || '').replace(/\s+/g,' ').trim();
-                                        return JSON.stringify({text:t});
-                                    } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e)}); }
-                                })()"""
-                                val rawRes = parseJsResult(webView.evaluateJavascriptAsync(rawJs))
-                                val rawText = rawRes.optString("text").orEmpty()
-                                rawText to (if (mode == "auto") "raw_fallback" else "raw")
-                            }
-                            val (clipped, truncated) = clipText(resolved, maxChars)
-                            buildJsonObject {
-                                put("success", true)
-                                put("post_click_url", postUrl)
-                                put("page_title", postTitle)
-                                put("text", clipped)
-                                put("truncated", truncated)
-                                put("extract_mode", extractMode)
-                            }
-                        }
+                        "diff" -> clickDiffResult(before, captureBodyText(), ready, postUrl, postTitle)
+                        else -> clickTextResult(mode, maxChars, ready, postUrl, postTitle)
                     }
                 }
             } ?: timeoutEnvelope(BrowserToolDefaults.CLICK_AND_READ)
@@ -543,3 +527,180 @@ fun browserClickAndReadTool(): Tool = Tool(
     },
 )
 
+
+/**
+ * Wrap model-supplied code in a bounded serializer. The code runs through
+ * indirect eval (global scope, completion value returned), and the result
+ * is stringified with per-string, per-array and total budgets inside the
+ * page, so an oversized value never crosses the WebView bridge whole.
+ * The returned JSON distinguishes a legitimate null/undefined result from
+ * a thrown error; a page policy that forbids eval is reported separately
+ * so the caller can fall back to direct evaluation.
+ */
+internal fun buildEvalJsWrapper(code: String, maxChars: Int): String {
+    val budget = maxChars.coerceAtLeast(256)
+    return "(function(){" +
+        "var budget=" + budget + ";" +
+        "var truncated=false;" +
+        "function clipString(s,cap){if(s.length>cap){truncated=true;return s.substring(0,cap);}return s;}" +
+        "try{" +
+        "var value=(0,eval)(" + jsString(code) + ");" +
+        "var type=value===null?'null':typeof value;" +
+        "var serialized;" +
+        "if(type==='undefined'){serialized='undefined';}" +
+        "else if(type==='string'){serialized=JSON.stringify(clipString(value,budget));}" +
+        "else if(type==='number'||type==='boolean'||type==='null'){serialized=JSON.stringify(value);}" +
+        "else if(type==='function'||type==='symbol'||type==='bigint'){serialized=String(value);}" +
+        "else{" +
+        "var seen=0;" +
+        "serialized=JSON.stringify(value,function(key,item){" +
+        "seen++;" +
+        "if(seen>2000){truncated=true;return undefined;}" +
+        "if(typeof item==='string')return clipString(item,4096);" +
+        "if(Array.isArray(item)&&item.length>100){truncated=true;return item.slice(0,100);}" +
+        "return item;" +
+        "});" +
+        "if(serialized===undefined)serialized='undefined';" +
+        "}" +
+        "if(serialized.length>budget){serialized=serialized.substring(0,budget);truncated=true;}" +
+        "return JSON.stringify({value:serialized,value_type:type,truncated:truncated});" +
+        "}catch(e){" +
+        "var detail=String(e&&e.message?e.message:e);" +
+        "if((e&&e.name==='EvalError')||detail.indexOf('Content Security Policy')!==-1||" +
+        "detail.indexOf('unsafe-eval')!==-1){" +
+        "return JSON.stringify({error:'eval_blocked',detail:detail.substring(0,500)});" +
+        "}" +
+        "return JSON.stringify({error:'js_failed',detail:detail.substring(0,500)});" +
+        "}" +
+        "})()"
+}
+
+private fun clickAndReadParameters(): InputSchema.Obj =
+    InputSchema.Obj(properties = buildJsonObject {
+        put("selector", buildJsonObject {
+            put("type","string")
+            put("description","CSS selector to click")
+        })
+        put("extract_mode", buildJsonObject {
+            put("type","string")
+            put("enum", buildJsonArray { add("diff"); add("auto"); add("readability"); add("raw") })
+            put("description","diff (default) returns a before/after diff; auto/readability/raw return the extracted page text")
+        })
+        put("max_chars", buildJsonObject {
+            put("type","integer")
+            put("description","Caps the returned text length (default 4000)")
+        })
+    }, required = listOf("selector"))
+
+private fun clickElementJs(selector: String): String = """(function(){
+    try {
+        var el = document.querySelector(${jsString(selector)});
+        if (!el) return JSON.stringify({error:'selector_not_found', selector:${jsString(selector)}});
+        el.scrollIntoView({block:'center', inline:'center'});
+        el.click();
+        return JSON.stringify({clicked:true});
+    } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e)}); }
+})()"""
+
+private fun clickDiffResult(
+    before: BodySnapshot,
+    after: BodySnapshot,
+    ready: Boolean,
+    postUrl: String,
+    postTitle: String,
+): JsonObject = buildJsonObject {
+    put("success", true)
+    put("clicked", true)
+    put("ready_state_complete", ready)
+    if (!ready) put("warning", "page_still_loading")
+    put("post_click_url", postUrl)
+    put("page_title", postTitle)
+    put(
+        "diff",
+        BrowserDiffHelper.computeDiff(
+            before.text,
+            after.text,
+            snapshotTruncated = before.truncated || after.truncated,
+            snapshotFailed = before.failed || after.failed,
+        ),
+    )
+}
+
+/** Extracted-text result after a click (auto/readability/raw modes). */
+private suspend fun BrowserControllerHandle.WithControllerScope.clickTextResult(
+    mode: String,
+    maxChars: Int,
+    ready: Boolean,
+    postUrl: String,
+    postTitle: String,
+): JsonObject {
+    val article = when (mode) {
+        "readability" -> webView.runReadability(maxChars)
+        "auto" -> webView.runReadability(maxOf(maxChars, READABILITY_MIN_CHARS))
+            ?.takeIf { it.text.length >= READABILITY_MIN_CHARS }
+        else -> null
+    }
+    var resolvedTruncated = false
+    val (resolved, extractMode) = if (article != null && article.text.isNotEmpty()) {
+        resolvedTruncated = article.truncated
+        article.text to "readability"
+    } else if (mode == "readability") {
+        // Forced mode + no article: the click already
+        // happened, so say so alongside the read error.
+        return ToolErrors.envelopeFor(
+            error = "readability_failed",
+            message = "readability_failed",
+            hint = "The click was performed; only the read failed. Do not click again.",
+            extra = ToolErrors.extraOf(
+                "success" to false,
+                "clicked" to true,
+                "ready_state_complete" to ready,
+                "post_click_url" to postUrl,
+                "page_title" to postTitle,
+            ),
+        )
+    } else {
+        // Fall back to body innerText, sliced in-page.
+        val rawBudget = maxChars * 4 + 1024
+        val rawJs = """(function(){
+            try {
+                var raw = document.body.innerText || document.body.textContent || '';
+                var truncated = raw.length > $rawBudget;
+                var t = raw.substring(0, $rawBudget).replace(/\s+/g,' ').trim();
+                if (t.length > $maxChars) { t = t.substring(0, $maxChars); truncated = true; }
+                return JSON.stringify({text:t, truncated:truncated});
+            } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e).substring(0,500)}); }
+        })()"""
+        val rawRes = parseJsResult(webView.evaluateJavascriptAsync(rawJs))
+        if (rawRes.containsKey("error")) {
+            return ToolErrors.envelopeFor(
+                error = "read_failed",
+                message = "Clicked, but reading the page afterwards failed",
+                hint = "The click was performed; only the read failed. Do not click again.",
+                extra = ToolErrors.extraOf(
+                    "success" to false,
+                    "clicked" to true,
+                    "ready_state_complete" to ready,
+                    "post_click_url" to postUrl,
+                    "page_title" to postTitle,
+                    "detail" to (rawRes.optString("detail") ?: rawRes.optString("error") ?: "unknown").take(500),
+                ),
+            )
+        }
+        resolvedTruncated = rawRes.optBoolean("truncated") == true
+        rawRes.optString("text").orEmpty() to
+            (if (mode == "auto") "raw_fallback" else "raw")
+    }
+    val (clipped, clippedTruncated) = clipText(resolved, maxChars)
+    return buildJsonObject {
+        put("success", true)
+        put("clicked", true)
+        put("ready_state_complete", ready)
+        if (!ready) put("warning", "page_still_loading")
+        put("post_click_url", postUrl)
+        put("page_title", postTitle)
+        put("text", clipped)
+        put("truncated", resolvedTruncated || clippedTruncated)
+        put("extract_mode", extractMode)
+    }
+}

@@ -4,10 +4,30 @@ import java.io.File
 import me.rerere.workspace.resolveDeleteTarget
 
 internal object SkillPaths {
+    /** App-reserved marker file names inside a skill directory; never package content. */
+    val RESERVED_FILE_NAMES: Set<String> = setOf(
+        ".skill-origin.json",
+        ".seeded",
+        ".core-bundled-hash",
+        ".user-overridden",
+        ".asset-hash",
+    )
+
+    fun isReservedFilePath(relativePath: String): Boolean =
+        relativePath.split('/').any { it in RESERVED_FILE_NAMES }
+
+    /**
+     * Names that can never be a user skill directory: hidden (dot-prefixed) names are
+     * reserved for app-internal state under the skills root (version backups, staging
+     * and backup temp dirs), so an imported package declaring such a name must not be
+     * able to replace that state.
+     */
+    fun isReservedSkillName(skillName: String): Boolean =
+        skillName.isBlank() || skillName.startsWith(".") ||
+            skillName.contains('/') || skillName.contains('\\')
+
     fun resolveSkillDir(skillsRoot: File, skillName: String): File? {
-        if (skillName.isBlank()) return null
-        if (skillName == "." || skillName == "..") return null
-        if (skillName.contains('/') || skillName.contains('\\')) return null
+        if (isReservedSkillName(skillName)) return null
 
         val canonicalRoot = skillsRoot.canonicalFile
         val canonicalDir = canonicalRoot.resolve(skillName).canonicalFile

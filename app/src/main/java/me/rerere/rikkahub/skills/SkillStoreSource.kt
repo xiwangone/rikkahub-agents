@@ -142,13 +142,17 @@ class SkillStoreSourceStore(
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
             val scheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*)://").find(trimmed)?.groupValues?.get(1)
-            return when {
+            val normalized = when {
                 // Bare host — assume https.
                 scheme == null -> "https://$trimmed"
                 scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true) -> trimmed
                 // Any other scheme (ftp:, file:, javascript: …) is rejected outright.
-                else -> null
+                else -> return null
             }
+            // Must parse as a URL with a real host; a scheme-only string would
+            // otherwise be stored and fail obscurely at fetch time.
+            val host = runCatching { java.net.URI(normalized).host }.getOrNull()
+            return normalized.takeIf { !host.isNullOrBlank() }
         }
 
         /** Derive a display name from the URL host (scheme / userinfo / port / path stripped). */

@@ -15,6 +15,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -121,5 +122,58 @@ class CustomJsSearchServiceTest {
         assertTrue(CustomJsSearchService.search(params, SearchCommonOptions(), options).isFailure)
         val valid = options.copy(searchScript = "async function search() { return {items: []}; }")
         assertTrue(CustomJsSearchService.search(params, SearchCommonOptions(), valid).getOrThrow().items.isEmpty())
+    }
+
+    @Test
+    fun `scrape urls must be a bounded array of http urls`() {
+        assertEquals(
+            listOf("https://example.com/a"),
+            validateScrapeUrls(buildJsonArray { add("https://example.com/a") }),
+        )
+        assertThrows(IllegalStateException::class.java) {
+            validateScrapeUrls(buildJsonObject { put("url", "https://example.com") })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateScrapeUrls(buildJsonArray { add(42) })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateScrapeUrls(buildJsonArray { add("file:///etc/passwd") })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateScrapeUrls(buildJsonArray {
+                repeat(MAX_SCRAPE_URLS + 1) { add("https://example.com/$it") }
+            })
+        }
+    }
+
+    @Test
+    fun `scraped result content is bounded with a truncation marker`() {
+        val result = ScrapedResult(
+            urls = listOf(
+                ScrapedResultUrl(
+                    url = "https://example.com",
+                    content = "x".repeat(MAX_SCRAPED_CONTENT_CHARS + 100),
+                ),
+            ),
+        )
+        val bounded = boundScrapedResult(result)
+        assertTrue(bounded.urls.single().content.contains("[truncated 100 chars]"))
+        assertTrue(bounded.urls.single().content.length < MAX_SCRAPED_CONTENT_CHARS + 100)
+    }
+
+    @Test
+    fun `search result items are bounded to the requested size`() {
+        val result = SearchResult(
+            items = (1..20).map { index ->
+                SearchResult.SearchResultItem(
+                    title = "t$index",
+                    url = "https://example.com/$index",
+                    text = "x".repeat(MAX_SEARCH_TEXT_CHARS + 10),
+                )
+            },
+        )
+        val bounded = boundSearchResult(result, resultSize = 3)
+        assertEquals(3, bounded.items.size)
+        assertTrue(bounded.items.first().text.contains("[truncated 10 chars]"))
     }
 }

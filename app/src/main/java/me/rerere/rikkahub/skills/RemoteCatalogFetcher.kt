@@ -5,6 +5,8 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
+import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.data.log.AppLog
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -67,20 +69,27 @@ class RemoteCatalogFetcher(
                     null
                 }
             if (body != null) {
-                val catalog = parseSkillCatalogJson(body)
-                if (catalog.skills.isNotEmpty()) {
+                val catalog = parseSkillCatalogJsonOrNull(body)
+                if (catalog != null && catalog.skills.isNotEmpty()) {
                     writeCache(source.id, body)
                     return@withContext RemoteCatalogResult(source, catalog, SkillStoreSourceStatus.OK)
                 }
-                // A well-formed but empty catalog is a legitimate (if useless) source;
-                // do not poison the cache with it, and do not treat it as a failure.
-                AppLog.i(TAG, "catalog at $normalized parsed but contains no skills")
-                return@withContext RemoteCatalogResult(source, catalog, SkillStoreSourceStatus.OK)
+                if (catalog != null) {
+                    // A well-formed but empty catalog is a legitimate (if useless)
+                    // source; do not poison the cache with it, and do not treat it
+                    // as a failure.
+                    AppLog.i(TAG, "catalog at $normalized parsed but contains no skills")
+                    return@withContext RemoteCatalogResult(source, catalog, SkillStoreSourceStatus.OK)
+                }
+                // Malformed JSON is a source failure, not an empty catalog: fall
+                // through to the last good cache and keep the failure visible in
+                // the status when there is none.
+                AppLog.e(TAG, "catalog at $normalized is malformed JSON")
             }
             val cached = readCache(source.id)
             if (cached != null) {
-                val catalog = parseSkillCatalogJson(cached)
-                if (catalog.skills.isNotEmpty()) {
+                val catalog = parseSkillCatalogJsonOrNull(cached)
+                if (catalog != null && catalog.skills.isNotEmpty()) {
                     return@withContext RemoteCatalogResult(source, catalog, SkillStoreSourceStatus.OK_CACHED)
                 }
             }
@@ -94,7 +103,14 @@ class RemoteCatalogFetcher(
 
     private fun download(url: String): String? {
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
-        httpClient.newCall(request).execute().use { response ->
+        // The source URL is user-typed, so its exact host may be a LAN address;
+        // the egress guard still blocks redirects or DNS answers that land on any
+        // other private target.
+        val host = runCatching { URI(url).host }.getOrNull()
+        val client = httpClient.withEgressGuard(
+            allowedPrivateHosts = host?.let { setOf(it) }.orEmpty(),
+        )
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 AppLog.e(TAG, "non-200 for $url: ${response.code}")
                 return null

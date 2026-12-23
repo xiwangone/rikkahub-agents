@@ -2,6 +2,10 @@ package me.rerere.search.net
 
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.Response
+import okhttp3.Request
+import okhttp3.Protocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -144,5 +148,67 @@ class SearchEgressGuardTest {
         assertFalse(hostIsBlockedLiteral(null))
         assertFalse(hostIsBlockedLiteral(""))
         assertFalse(hostIsBlockedLiteral("  "))
+    }
+
+    @Test
+    fun `redirect to a private literal is refused before the hop is sent`() {
+        val sentUrls = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .dns(fixedDns("93.184.216.34"))
+            .build()
+            .withEgressGuard()
+            .newBuilder()
+            .addInterceptor { chain ->
+                sentUrls.add(chain.request().url.toString())
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(302)
+                    .message("Found")
+                    .header("Location", "http://127.0.0.1:8080/admin")
+                    .body("".toResponseBody())
+                    .build()
+            }
+            .build()
+        try {
+            client.newCall(Request.Builder().url("https://example.com/start").build())
+                .execute().close()
+            fail("expected UnknownHostException")
+        } catch (e: UnknownHostException) {
+            assertTrue(e.message!!.contains("blocked_private_address"))
+        }
+        // Only the first hop was ever sent; the private target was not dialed.
+        assertEquals(listOf("https://example.com/start"), sentUrls)
+    }
+
+    @Test
+    fun `public redirect is followed`() {
+        var calls = 0
+        val client = OkHttpClient.Builder()
+            .dns(fixedDns("93.184.216.34"))
+            .build()
+            .withEgressGuard()
+            .newBuilder()
+            .addInterceptor { chain ->
+                calls++
+                val builder = Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                if (calls == 1) {
+                    builder.code(302).message("Found")
+                        .header("Location", "https://example.com/final")
+                        .body("".toResponseBody())
+                } else {
+                    builder.code(200).message("OK").body("done".toResponseBody())
+                }
+                builder.build()
+            }
+            .build()
+        client.newCall(Request.Builder().url("https://example.com/start").build())
+            .execute().use { response ->
+                assertEquals(200, response.code)
+                assertEquals("https://example.com/final", response.request.url.toString())
+            }
+        assertEquals(2, calls)
     }
 }

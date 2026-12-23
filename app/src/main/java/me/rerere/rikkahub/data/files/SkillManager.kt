@@ -27,6 +27,10 @@ class SkillManager(
          */
         const val MAX_SKILL_FILE_BYTES: Long = 512L * 1024L
 
+        /** Whole-package caps for an atomic skill save (import / update / rollback). */
+        const val MAX_SKILL_PACKAGE_FILES: Int = 200
+        const val MAX_SKILL_PACKAGE_BYTES: Long = 20L * 1024L * 1024L
+
         /**
          * Sentinel marking a bundled skill whose on-disk copy was explicitly replaced
          * by the user (overwrite-install, import, or hand-authoring over a bundled
@@ -52,10 +56,13 @@ class SkillManager(
     fun listSkills(localeTag: String? = null): List<SkillMetadata> {
         val tag = localeTag ?: SkillLocale.currentLocaleTag()
         val userSkills = getSkillsDir().listFiles()
-            ?.filter { it.isDirectory }
+            // Hidden entries are app-internal state (version backups, staging dirs),
+            // never user skills; a symlinked directory is not followed either, so a
+            // link planted in the skills root cannot surface outside content as a skill.
+            ?.filter { it.isDirectory && !it.name.startsWith(".") && !Files.isSymbolicLink(it.toPath()) }
             ?.mapNotNull { dir ->
-                val defaultFile = dir.resolve("SKILL.md")
-                if (!defaultFile.exists()) return@mapNotNull null
+                val defaultFile = SkillPaths.resolveSkillFile(dir, "SKILL.md") ?: return@mapNotNull null
+                if (!defaultFile.isFile) return@mapNotNull null
                 val localized = SkillPaths.resolveLocalizedSkillFile(dir, "SKILL.md", tag) ?: defaultFile
                 parseSkillFile(localized, dir, SkillSource.USER) ?: parseSkillFile(defaultFile, dir, SkillSource.USER)
             }.orEmpty()
@@ -77,7 +84,12 @@ class SkillManager(
             skillDir, "SKILL.md", localeTag ?: SkillLocale.currentLocaleTag()
         ) ?: return null
         if (!skillFile.exists()) return null
-        return SkillFrontmatterParser.extractBody(readCached(skillFile))
+        return try {
+            SkillFrontmatterParser.extractBody(readCached(skillFile))
+        } catch (e: SkillFileTooLargeException) {
+            AppLog.w(TAG, "readSkillBody: $skillName exceeds the size cap", e)
+            null
+        }
     }
 
     fun readSkillContent(skillName: String, localeTag: String? = null): String? {
@@ -86,7 +98,12 @@ class SkillManager(
             skillDir, "SKILL.md", localeTag ?: SkillLocale.currentLocaleTag()
         ) ?: return null
         if (!skillFile.exists()) return null
-        return readCached(skillFile)
+        return try {
+            readCached(skillFile)
+        } catch (e: SkillFileTooLargeException) {
+            AppLog.w(TAG, "readSkillContent: $skillName exceeds the size cap", e)
+            null
+        }
     }
 
     /**
@@ -103,34 +120,59 @@ class SkillManager(
      * object string (the frontmatter parser is line-oriented, so a skill author declares it
      * on a single line); malformed or non-object values are dropped rather than surfaced.
      */
-    fun getContent(skillName: String, localeTag: String? = null): SkillContent? {
-        val skillDir = resolveSkillDir(skillName) ?: return null
-        val defaultFile = skillDir.resolve("SKILL.md")
-        if (!defaultFile.exists()) return null
+    fun getContent(skillName: String, localeTag: String? = null): SkillContent? =
+        (getContentResult(skillName, localeTag) as? SkillContentResult.Ok)?.content
+
+    /**
+     * [getContent] with the failure reason kept distinct, so callers never have to
+     * guess whether a null meant missing, oversized, malformed, or path-rejected —
+     * and never fall back to an unbounded direct read to find out.
+     */
+    fun getContentResult(skillName: String, localeTag: String? = null): SkillContentResult {
+        val skillDir = resolveSkillDir(skillName) ?: return SkillContentResult.NotFound
+        val defaultFile = SkillPaths.resolveSkillFile(skillDir, "SKILL.md")
+            ?: return SkillContentResult.PathRejected
+        if (!defaultFile.isFile) return SkillContentResult.NotFound
         val localized = SkillPaths.resolveLocalizedSkillFile(
             skillDir, "SKILL.md", localeTag ?: SkillLocale.currentLocaleTag()
-        ) ?: return parseContentOrNull(defaultFile)
-        return parseContentOrNull(localized) ?: parseContentOrNull(defaultFile)
+        ) ?: return SkillContentResult.PathRejected
+        val primary = parseContentResult(localized)
+        if (primary is SkillContentResult.Ok || localized == defaultFile) return primary
+        // A localized variant that is oversized or malformed falls back to the
+        // default file, but a path rejection never does.
+        if (primary is SkillContentResult.PathRejected) return primary
+        return parseContentResult(defaultFile)
     }
 
-    private fun parseContentOrNull(skillFile: File): SkillContent? {
-        if (!skillFile.exists()) return null
-        val raw = runCatching { readCached(skillFile) }.getOrNull() ?: return null
+    private fun parseContentResult(skillFile: File): SkillContentResult {
+        if (!skillFile.isFile) return SkillContentResult.NotFound
+        val raw = try {
+            readCached(skillFile)
+        } catch (e: SkillFileTooLargeException) {
+            return SkillContentResult.TooLarge(e.lengthBytes)
+        } catch (e: IOException) {
+            AppLog.w(TAG, "getContent: cannot read ${skillFile.absolutePath}", e)
+            return SkillContentResult.NotFound
+        }
         val frontmatter = SkillFrontmatterParser.parse(raw)
-        val name = frontmatter["name"]?.takeIf { it.isNotBlank() } ?: return null
-        val description = frontmatter["description"]?.takeIf { it.isNotBlank() } ?: return null
+        val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
+            ?: return SkillContentResult.InvalidMetadata("missing name")
+        val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
+            ?: return SkillContentResult.InvalidMetadata("missing description")
         val argsSchema = frontmatter["args_schema"]?.takeIf { it.isNotBlank() }?.let { rawSchema ->
             runCatching {
                 kotlinx.serialization.json.Json.parseToJsonElement(rawSchema)
             }.getOrNull() as? kotlinx.serialization.json.JsonObject
         }
-        return SkillContent(
-            name = name,
-            description = description,
-            format = frontmatter["format"]?.takeIf { it.isNotBlank() },
-            sourceLabel = frontmatter["source-url"]?.takeIf { it.isNotBlank() },
-            contentMd = SkillFrontmatterParser.extractBody(raw),
-            argsSchema = argsSchema,
+        return SkillContentResult.Ok(
+            SkillContent(
+                name = name,
+                description = description,
+                format = frontmatter["format"]?.takeIf { it.isNotBlank() },
+                sourceLabel = frontmatter["source-url"]?.takeIf { it.isNotBlank() },
+                contentMd = SkillFrontmatterParser.extractBody(raw),
+                argsSchema = argsSchema,
+            )
         )
     }
 
@@ -329,6 +371,7 @@ class SkillManager(
     }
 
     fun saveSkillFile(skillName: String, relativePath: String, content: String): Boolean {
+        if (SkillPaths.isReservedFilePath(relativePath)) return false
         val skillDir = resolveUserSkillDir(skillName)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile } ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
         return try {
@@ -352,13 +395,12 @@ class SkillManager(
         // Reject an oversized SKILL.md before writing: the body read path
         // refuses it later anyway, so storing it would only create a skill
         // that lists but cannot be used.
-        val skillMdBytes = files["SKILL.md"]?.size?.toLong()
-        if (skillMdBytes != null && skillMdBytes > MAX_SKILL_FILE_BYTES) {
-            AppLog.w(
-                TAG,
-                "saveSkillFileBytesAtomically: SKILL.md for $skillName is $skillMdBytes bytes, " +
-                    "over the $MAX_SKILL_FILE_BYTES-byte cap; save refused",
-            )
+        // Validate the whole package before anything is staged: a reserved app
+        // marker, an oversized package, or SKILL.md metadata that does not match
+        // the target name must refuse the save with the old directory untouched,
+        // never replace it and only then discover the skill cannot be listed.
+        skillPackageSaveProblem(skillName, files)?.let { problem ->
+            AppLog.w(TAG, problem)
             return false
         }
         val skillsDir = getSkillsDir()
@@ -398,6 +440,43 @@ class SkillManager(
         }
     }
 
+    /**
+     * Whole-package validation before anything is staged; returns the refusal
+     * reason to log, or null when the package may be saved. A reserved app
+     * marker, an oversized package, or SKILL.md metadata that does not match
+     * the target name refuses the save with the old directory untouched.
+     */
+    private fun skillPackageSaveProblem(
+        skillName: String,
+        files: Map<String, ByteArray>,
+    ): String? {
+        if (files.size > MAX_SKILL_PACKAGE_FILES) {
+            return "saveSkillFileBytesAtomically: $skillName has ${files.size} files, over the cap"
+        }
+        if (files.values.sumOf { it.size.toLong() } > MAX_SKILL_PACKAGE_BYTES) {
+            return "saveSkillFileBytesAtomically: $skillName package exceeds the size cap"
+        }
+        files.keys.firstOrNull { SkillPaths.isReservedFilePath(it) }?.let { reserved ->
+            return "saveSkillFileBytesAtomically: $skillName package contains reserved file $reserved"
+        }
+        val skillMd = files["SKILL.md"]
+            ?: return "saveSkillFileBytesAtomically: $skillName package has no SKILL.md"
+        val frontmatter = SkillFrontmatterParser.parse(skillMd.toString(Charsets.UTF_8))
+        val declaredName = frontmatter["name"]?.trim().orEmpty()
+        if (!declaredName.equals(skillName, ignoreCase = true) ||
+            frontmatter["description"].isNullOrBlank()
+        ) {
+            return "saveSkillFileBytesAtomically: $skillName SKILL.md metadata invalid " +
+                "(declared name '$declaredName')"
+        }
+        val skillMdBytes = skillMd.size.toLong()
+        if (skillMdBytes > MAX_SKILL_FILE_BYTES) {
+            return "saveSkillFileBytesAtomically: SKILL.md for $skillName is $skillMdBytes bytes, " +
+                "over the $MAX_SKILL_FILE_BYTES-byte cap; save refused"
+        }
+        return null
+    }
+
     /** 原子保存失败时把备份目录改回原位；目标已存在（含断链）时不覆盖。 */
     private fun restoreSkillBackup(backupDir: File?, targetDir: File) {
         if (backupDir == null) return
@@ -422,6 +501,7 @@ class SkillManager(
     }
 
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
+        if (SkillPaths.isReservedFilePath(relativePath)) return false
         val skillDir = resolveUserSkillDir(skillName)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile } ?: return false
         // 删除按末级字面分量定位：末级是软链时只删链接本身，不删目标文件。
         val target = SkillPaths.resolveSkillFileForDelete(skillDir, relativePath) ?: return false
@@ -766,6 +846,15 @@ data class SkillMetadata(
  * @property argsSchema optional structured arg description from the `args_schema:`
  * frontmatter key; null when the skill doesn't declare one.
  */
+/** Outcome of reading one skill's SKILL.md, with failure reasons kept distinct. */
+sealed class SkillContentResult {
+    data class Ok(val content: SkillContent) : SkillContentResult()
+    data object NotFound : SkillContentResult()
+    data class TooLarge(val lengthBytes: Long) : SkillContentResult()
+    data class InvalidMetadata(val detail: String) : SkillContentResult()
+    data object PathRejected : SkillContentResult()
+}
+
 data class SkillContent(
     val name: String,
     val description: String,

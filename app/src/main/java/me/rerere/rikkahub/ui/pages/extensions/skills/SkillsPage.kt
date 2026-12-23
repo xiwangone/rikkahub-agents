@@ -94,6 +94,10 @@ fun SkillsPage() {
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
     var showCatalog by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
+
+    // An import that would replace an installed skill waits here for explicit
+    // confirmation; confirming re-runs the same import with overwrite allowed.
+    var pendingOverwrite by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val visibleSkills = remember(skills, searchQuery) { filterSkills(skills, searchQuery) }
 
@@ -338,15 +342,25 @@ fun SkillsPage() {
             contract = ActivityResultContracts.OpenDocument(),
         ) { uri ->
             if (uri != null) {
-                vm.importFromLocalFile(uri) { success, message ->
-                    showImportDialog = false
-                    if (success) {
-                        toaster.show(resources.getString(R.string.skills_page_import_success, message))
-                    } else {
-                        val key = mapImportErrorKeyToString(context, message)
-                        toaster.show(resources.getString(R.string.skills_page_import_failed, key))
+                fun attemptLocalImport(allowOverwrite: Boolean) {
+                    vm.importFromLocalFile(uri, allowOverwrite) { success, message ->
+                        showImportDialog = false
+                        when {
+                            success -> toaster.show(
+                                resources.getString(R.string.skills_page_import_success, message),
+                            )
+                            message.startsWith("skill_exists:") -> pendingOverwrite =
+                                message.removePrefix("skill_exists:") to { attemptLocalImport(true) }
+                            else -> {
+                                val key = mapImportErrorKeyToString(context, message)
+                                toaster.show(
+                                    resources.getString(R.string.skills_page_import_failed, key),
+                                )
+                            }
+                        }
                     }
                 }
+                attemptLocalImport(false)
             }
         }
 
@@ -354,14 +368,22 @@ fun SkillsPage() {
         ImportSkillDialog(
             onDismiss = { showImportDialog = false },
             onConfirm = { repoUrl ->
-                vm.importSkillFromGitHub(repoUrl) { success, message ->
-                    showImportDialog = false
-                    if (success) {
-                        toaster.show(resources.getString(R.string.skills_page_import_success, message))
-                    } else {
-                        toaster.show(resources.getString(R.string.skills_page_import_failed, message))
+                fun attemptGitHubImport(allowOverwrite: Boolean) {
+                    vm.importSkillFromGitHub(repoUrl, allowOverwrite) { success, message ->
+                        showImportDialog = false
+                        when {
+                            success -> toaster.show(
+                                resources.getString(R.string.skills_page_import_success, message),
+                            )
+                            message.startsWith("skill_exists:") -> pendingOverwrite =
+                                message.removePrefix("skill_exists:") to { attemptGitHubImport(true) }
+                            else -> toaster.show(
+                                resources.getString(R.string.skills_page_import_failed, message),
+                            )
+                        }
                     }
                 }
+                attemptGitHubImport(false)
             },
             onPickFile = {
                 openDocumentLauncher.launch(
@@ -373,6 +395,26 @@ fun SkillsPage() {
                     ),
                 )
             },
+        )
+    }
+
+    RikkaConfirmDialog(
+        show = pendingOverwrite != null,
+        title = stringResource(R.string.skill_overwrite_confirm_title),
+        confirmText = stringResource(R.string.confirm),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            val retry = pendingOverwrite?.second
+            pendingOverwrite = null
+            retry?.invoke()
+        },
+        onDismiss = { pendingOverwrite = null },
+    ) {
+        Text(
+            stringResource(
+                R.string.skill_overwrite_confirm_message,
+                pendingOverwrite?.first ?: "",
+            ),
         )
     }
 
@@ -404,15 +446,25 @@ fun SkillsPage() {
             installedNames = installedNames,
             onRefresh = { vm.refreshCatalog() },
             onInstall = { entry, onDone ->
-                vm.installFromCatalog(entry) { success, message ->
-                    if (success) {
-                        toaster.show(resources.getString(R.string.skills_page_import_success, message))
-                    } else {
-                        val key = mapImportErrorKeyToString(context, message)
-                        toaster.show(resources.getString(R.string.skill_catalog_install_failed, key))
+                fun attemptCatalogInstall(allowOverwrite: Boolean) {
+                    vm.installFromCatalog(entry, allowOverwrite) { success, message ->
+                        when {
+                            success -> toaster.show(
+                                resources.getString(R.string.skills_page_import_success, message),
+                            )
+                            message.startsWith("skill_exists:") -> pendingOverwrite =
+                                message.removePrefix("skill_exists:") to { attemptCatalogInstall(true) }
+                            else -> {
+                                val key = mapImportErrorKeyToString(context, message)
+                                toaster.show(
+                                    resources.getString(R.string.skill_catalog_install_failed, key),
+                                )
+                            }
+                        }
+                        onDone()
                     }
-                    onDone()
                 }
+                attemptCatalogInstall(false)
             },
             onManageSources = { showSources = true },
             onDismiss = { showCatalog = false },
@@ -687,6 +739,11 @@ private fun mapImportErrorKeyToString(
 
         "skill_import_empty_file" -> {
             context.getString(R.string.skill_import_empty_file)
+        }
+
+        "skill_import_invalid_name", "skill_import_invalid_package",
+        "skill_import_backup_failed" -> {
+            context.getString(R.string.skill_import_invalid_package)
         }
 
         else -> {

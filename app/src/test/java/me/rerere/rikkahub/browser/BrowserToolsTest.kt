@@ -13,6 +13,8 @@ import me.rerere.rikkahub.data.ai.tools.local.browserEvalJsTool
 import me.rerere.rikkahub.data.ai.tools.local.browserForwardTool
 import me.rerere.rikkahub.data.ai.tools.local.browserGetTextTool
 import me.rerere.rikkahub.data.ai.tools.local.browserOpenTool
+import me.rerere.rikkahub.data.ai.tools.local.buildEvalJsWrapper
+import me.rerere.rikkahub.data.ai.tools.local.navigationResult
 import me.rerere.rikkahub.data.ai.tools.local.browserPressKeyTool
 import me.rerere.rikkahub.data.ai.tools.local.browserScrollTool
 import me.rerere.rikkahub.data.ai.tools.local.browserSelectTool
@@ -300,5 +302,34 @@ class BrowserToolsTest {
         assertTrue(BrowserController.isWithinTaskWindow())
         BrowserController.clearTaskWindow()
         assertTrue(BrowserController.isWithinTaskWindow())
+    }
+
+    @Test fun `browser_open rejects private target by default`() {
+        val out = execText(
+            browserOpenTool(NULL_CONTEXT),
+            "{\"url\":\"http://192.168.1.1/admin\"}",
+        )
+        assertTrue(out, out.contains("blocked_private_address"))
+        assertTrue(out, out.contains("network settings"))
+    }
+
+    @Test fun `browser_open rejects scheme-less url`() {
+        val out = execText(browserOpenTool(NULL_CONTEXT), "{\"url\":\"example.com\"}")
+        assertTrue(out, out.contains("invalid_url"))
+    }
+
+    @Test fun `navigation result never reports success when not ready`() {
+        val ready = navigationResult(true, "https://example.com", "Example").toString()
+        assertTrue(ready, ready.contains("\"success\":true"))
+        val notReady = navigationResult(false, "https://example.com", "").toString()
+        assertTrue(notReady, notReady.contains("navigation_not_ready"))
+        assertTrue(notReady, notReady.contains("\"success\":false"))
+    }
+
+    @Test fun `eval wrapper carries the result budget`() {
+        val wrapper = buildEvalJsWrapper("document.body.outerHTML", 4096)
+        assertTrue(wrapper.contains("var budget=4096"))
+        assertTrue(wrapper.contains("eval_blocked"))
+        assertTrue(wrapper.contains("value_type"))
     }
 }

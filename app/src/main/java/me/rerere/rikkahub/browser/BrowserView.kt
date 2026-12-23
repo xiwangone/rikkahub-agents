@@ -250,7 +250,13 @@ private fun WebViewHost(
                     // a browsed page (or eval'd JS) could steer the WebView into
                     // app-private files and exfiltrate them via browser_get_text.
                     val toFile = request?.url?.scheme.equals("file", ignoreCase = true)
-                    return toFile && view?.url?.startsWith("file:", ignoreCase = true) != true
+                    if (toFile && view?.url?.startsWith("file:", ignoreCase = true) != true) {
+                        return true
+                    }
+                    // Redirect hops and page-initiated navigation to a private
+                    // literal are refused while a model task is driving; the
+                    // intercept hook below covers sub-resources the same way.
+                    return isPrivateTargetRequestBlocked(request?.url)
                 }
 
                 /**
@@ -269,6 +275,9 @@ private fun WebViewHost(
                     // 资源层白名单：只放行技能目录内的 file://（详见 isLocalFileRequestAllowed 注释）
                     if (!isLocalFileRequestAllowed(request?.url, File(ctx.filesDir, FileFolders.SKILLS))) {
                         return localFileForbiddenResponse(request?.url)
+                    }
+                    if (isPrivateTargetRequestBlocked(request?.url)) {
+                        return privateTargetForbiddenResponse(request?.url)
                     }
                     return super.shouldInterceptRequest(view, request)
                 }

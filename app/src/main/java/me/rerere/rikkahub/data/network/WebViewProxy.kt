@@ -8,6 +8,8 @@ import androidx.webkit.WebViewFeature
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.Executor
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * Built-in browser (WebView) proxy, following the Minis approach: the browser
@@ -46,17 +48,33 @@ object WebViewProxy {
         proxyUrl: String,
         proxyUsername: String,
         proxyPassword: String?,
+    ): Boolean = apply(route, proxyUrl, proxyUsername, proxyPassword) {}
+
+    /**
+     * Apply [route] and invoke [onComplete] once the platform confirms the
+     * override is in effect. Returns false synchronously when proxy
+     * override is unsupported or the proxy address is unusable; in that
+     * case [onComplete] is not called. Callers that load a page must wait
+     * for [onComplete] first, or the first request can leave through the
+     * previous route.
+     */
+    fun apply(
+        route: NetworkRoute,
+        proxyUrl: String,
+        proxyUsername: String,
+        proxyPassword: String?,
+        onComplete: () -> Unit,
     ): Boolean {
         if (!isSupported()) return false
         val controller = ProxyController.getInstance()
         if (route != NetworkRoute.PROXY) {
-            controller.clearProxyOverride(mainExecutor) {}
+            controller.clearProxyOverride(mainExecutor) { onComplete() }
             return true
         }
         val proxy = proxyUrl.toProxyOrNull() ?: run {
             // PROXY route but no proxy configured (missing-proxy rule):
             // clear any override so the browser goes direct.
-            controller.clearProxyOverride(mainExecutor) {}
+            controller.clearProxyOverride(mainExecutor) { onComplete() }
             return true
         }
         val address = proxy.address() as? InetSocketAddress ?: return false
@@ -68,8 +86,24 @@ object WebViewProxy {
         val scheme = if (proxy.type() == Proxy.Type.SOCKS) "socks5" else "http"
         val rule = "$scheme://$credentials${address.hostString}:${address.port}"
         val config = buildWebViewProxyConfig(rule)
-        controller.setProxyOverride(config, mainExecutor) {}
+        controller.setProxyOverride(config, mainExecutor) { onComplete() }
         return true
+    }
+
+    /**
+     * Suspending form of [apply]: returns true only after the override is
+     * confirmed in effect, false when the platform cannot apply it.
+     */
+    suspend fun applyAndAwait(
+        route: NetworkRoute,
+        proxyUrl: String,
+        proxyUsername: String,
+        proxyPassword: String?,
+    ): Boolean = suspendCancellableCoroutine { continuation ->
+        val started = apply(route, proxyUrl, proxyUsername, proxyPassword) {
+            if (continuation.isActive) continuation.resume(true)
+        }
+        if (!started && continuation.isActive) continuation.resume(false)
     }
 }
 

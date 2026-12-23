@@ -10,7 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -18,13 +21,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.browser.BrowserActivity
+import me.rerere.rikkahub.data.log.AppLog
 
 /**
  * Pass 3 (Phase 18B-card): chat-side renderer for `UIMessagePart.Text` parts whose
@@ -62,6 +65,7 @@ internal fun SkillWebviewCardOrNull(
 ): Boolean {
     val webview = remember(part.metadata) { extractWebviewMeta(part.metadata) } ?: return false
     val context = LocalContext.current
+    var launchFailed by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -118,6 +122,7 @@ internal fun SkillWebviewCardOrNull(
                     // wrapper page that embeds it instead. It is handed over as a `data:` URL
                     // rather than a cache file: the browser's file:// whitelist only admits
                     // filesDir/skills, and a data: page needs no disk write at all.
+                    launchFailed = false
                     runCatching {
                         val launchUrl =
                             if (shouldWrapInIframe(webview.url, webview.iframe)) {
@@ -126,10 +131,21 @@ internal fun SkillWebviewCardOrNull(
                                 webview.url
                             }
                         context.startActivity(BrowserActivity.intent(context, launchUrl))
+                    }.onFailure { error ->
+                        AppLog.w("SkillWebviewCard", "failed to open viewer", error)
+                        launchFailed = true
                     }
                 }) {
                     Text(stringResource(R.string.skill_webview_card_open))
                 }
+            }
+            if (launchFailed) {
+                Text(
+                    text = stringResource(R.string.skill_webview_card_open_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }
@@ -149,10 +165,15 @@ private data class WebviewMeta(
  * any unexpected shape falls back to null and the standard markdown renderer takes over.
  */
 private fun extractWebviewMeta(metadata: JsonObject?): WebviewMeta? {
-    val webview = metadata?.get("rikkahub.webview")?.jsonObject ?: return null
-    val url = webview["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
-    val iframe = webview["iframe"]?.jsonPrimitive?.booleanOrNull ?: true
-    val source = webview["source"]?.jsonPrimitive?.contentOrNull
+    // Safe casts throughout: a field present with the wrong JSON type is
+    // malformed metadata, not a reason to throw during message rendering.
+    val webview = metadata?.get("rikkahub.webview") as? JsonObject ?: return null
+    val urlPrimitive = webview["url"] as? JsonPrimitive ?: return null
+    if (!urlPrimitive.isString) return null
+    val url = urlPrimitive.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+    val iframe = (webview["iframe"] as? JsonPrimitive)?.booleanOrNull ?: true
+    val sourcePrimitive = webview["source"] as? JsonPrimitive
+    val source = sourcePrimitive?.takeIf { it.isString }?.contentOrNull
     return WebviewMeta(url = url, iframe = iframe, source = source)
 }
 

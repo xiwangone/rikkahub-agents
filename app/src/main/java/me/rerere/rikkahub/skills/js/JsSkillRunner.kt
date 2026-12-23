@@ -97,7 +97,10 @@ class JsSkillRunner(private val context: Context) {
         if (!scriptFile.exists() || !scriptFile.isFile) {
             return Result.Err("script_not_found", "no JS skill script at ${scriptFile.absolutePath}")
         }
-        return withContext(Dispatchers.Main) {
+        if (data.length > MAX_DATA_LENGTH) {
+            return Result.Err("data_too_large", "data exceeds ${MAX_DATA_LENGTH / 1024}KB cap")
+        }
+        val bridgeOutcome = withContext(Dispatchers.Main) {
             val deferred = CompletableDeferred<String>()
             var webView: WebView? = null
             try {
@@ -106,7 +109,9 @@ class JsSkillRunner(private val context: Context) {
                 // resources elsewhere in the skill (../assets/x, ../lib/y) — matching the skill
                 // format. Falls back to the script's parent when the caller didn't supply a root.
                 val rootDir = (skillRootDir ?: scriptFile.parentFile)
-                    ?: return@withContext Result.Err("script_not_found", "skill script has no parent directory")
+                    ?: return@withContext BridgeOutcome.Failed(
+                        Result.Err("script_not_found", "skill script has no parent directory"),
+                    )
                 // Path of the script relative to the skill root → the rest of the served URL, so
                 // the WebView loads the same file regardless of how deep the script sits. Guard
                 // against a script that doesn't resolve under the root (falls back to its name).
@@ -177,7 +182,12 @@ class JsSkillRunner(private val context: Context) {
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     layoutParams = ViewGroup.LayoutParams(1, 1)
                 }
-                wv.addJavascriptInterface(BridgeImpl(deferred), JS_INTERFACE_NAME)
+                // Per-run nonce: the bridge object is visible to every frame in the
+                // WebView, so a result is accepted only with the token that was
+                // embedded in the trigger script evaluated in the main frame. A
+                // subframe (including a remote one) never sees the token.
+                val bridgeToken = UUID.randomUUID().toString()
+                wv.addJavascriptInterface(BridgeImpl(deferred, bridgeToken), JS_INTERFACE_NAME)
                 wv.webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                         consoleMessage?.let {
@@ -210,7 +220,9 @@ class JsSkillRunner(private val context: Context) {
                         // Only inject the trigger script (which carries the user's secret) on
                         // our own skill page — a redirect or JS navigation to any other origin
                         // would otherwise receive the secret via evaluateJavascript.
-                        if (url?.startsWith(skillUrl) != true) {
+                        if (url != skillUrl && url?.startsWith("$skillUrl?") != true &&
+                            url?.startsWith("$skillUrl#") != true
+                        ) {
                             AppLog.w(TAG, "skip trigger injection, page finished at foreign url: $url")
                             return
                         }
@@ -221,22 +233,30 @@ class JsSkillRunner(private val context: Context) {
                         // the data + secret strings safely.
                         val safeData = JSONObject.quote(data)
                         val safeSecret = JSONObject.quote(secret)
+                        val safeToken = JSONObject.quote(bridgeToken)
                         val script = """
                             (async function() {
+                                var report = function(payload) {
+                                    var text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+                                    if (text.length > $MAX_RESULT_CHARS) {
+                                        text = JSON.stringify({error: "result_too_large: JS skill result exceeds the size cap"});
+                                    }
+                                    $JS_INTERFACE_NAME.onResultReady(text, $safeToken);
+                                };
                                 var startTs = Date.now();
                                 while (true) {
                                     if (typeof ai_edge_gallery_get_result === 'function') break;
                                     await new Promise(r => setTimeout(r, 100));
                                     if (Date.now() - startTs > 10000) {
-                                        $JS_INTERFACE_NAME.onResultReady(JSON.stringify({error: "ai_edge_gallery_get_result not defined within 10s"}));
+                                        report({error: "ai_edge_gallery_get_result not defined within 10s"});
                                         return;
                                     }
                                 }
                                 try {
                                     var result = await ai_edge_gallery_get_result($safeData, $safeSecret);
-                                    $JS_INTERFACE_NAME.onResultReady(typeof result === 'string' ? result : JSON.stringify(result));
+                                    report(result);
                                 } catch (e) {
-                                    $JS_INTERFACE_NAME.onResultReady(JSON.stringify({error: "JS threw: " + (e && e.message ? e.message : String(e))}));
+                                    report({error: "JS threw: " + (e && e.message ? e.message : String(e))});
                                 }
                             })();
                         """.trimIndent()
@@ -244,33 +264,66 @@ class JsSkillRunner(private val context: Context) {
                     }
                 }
                 webView = wv
-                AppLog.d(TAG, "loading: $skillUrl (data=${data.take(80)}, secret=${if (secret.isNotEmpty()) "<set>" else "<empty>"})")
+                AppLog.d(
+                    TAG,
+                    "loading: $skillUrl (dataChars=${data.length}, " +
+                        "secret=${if (secret.isNotEmpty()) "<set>" else "<empty>"})",
+                )
                 wv.loadUrl(skillUrl)
 
                 // Suspend the calling coroutine until the bridge fires or timeout. We let the
                 // 10s within-script wait above handle "page loaded but JS missing"; the outer
                 // timeout is a hard wall on infinite loops or unresponsive scripts.
                 val resultJson = withTimeout(timeoutMs) { deferred.await() }
-                Result.Ok(parseResultJson(resultJson))
+                BridgeOutcome.Json(resultJson)
             } catch (_: TimeoutCancellationException) {
                 AppLog.w(TAG, "JS skill execution timed out after ${timeoutMs}ms")
-                Result.Err("script_timeout",
-                    "JS skill execution exceeded ${timeoutMs}ms — check for infinite loops or unresponsive network calls")
+                BridgeOutcome.Failed(
+                    Result.Err(
+                        "script_timeout",
+                        "JS skill execution exceeded ${timeoutMs}ms - check for infinite " +
+                            "loops or unresponsive network calls",
+                    ),
+                )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 AppLog.w(TAG, "JS skill execution failed", t)
-                Result.Err("script_failed", "${t::class.simpleName}: ${t.message.orEmpty()}")
+                BridgeOutcome.Failed(
+                    Result.Err("script_failed", "${t::class.simpleName}: ${t.message.orEmpty()}"),
+                )
             } finally {
+                // Drop the bridge before destroying so no late frame callback can
+                // complete a later run or outlive this invocation.
+                runCatching { webView?.removeJavascriptInterface(JS_INTERFACE_NAME) }
                 runCatching { webView?.destroy() }
                     .onFailure { AppLog.w(TAG, "WebView.destroy failed", it) }
             }
         }
+        // Parsing (and the size checks inside it) runs off the main thread: the
+        // bridge payload can be megabytes and must not stall the UI.
+        return when (bridgeOutcome) {
+            is BridgeOutcome.Failed -> bridgeOutcome.error
+            is BridgeOutcome.Json -> withContext(Dispatchers.Default) {
+                Result.Ok(parseResultJson(bridgeOutcome.json))
+            }
+        }
+    }
+
+    private sealed class BridgeOutcome {
+        data class Json(val json: String) : BridgeOutcome()
+        data class Failed(val error: Result.Err) : BridgeOutcome()
     }
 
     private fun parseResultJson(json: String): ParsedResult {
+        if (json.length > MAX_RESULT_CHARS) {
+            return ParsedResult(error = "result_too_large: JS skill result exceeds the size cap")
+        }
         val obj = runCatching { Json.parseToJsonElement(json).jsonObjectOrNull }.getOrNull()
-            ?: return ParsedResult(error = "JS skill returned non-JSON: $json")
+            ?: return ParsedResult(
+                error = "JS skill returned non-JSON (${json.length} chars): " +
+                    json.take(MAX_ERROR_CHARS),
+            )
         val errorRaw = obj.optString("error")
         val text = obj.optString("result")
         val imageBase64 = (obj["image"] as? JsonObject)?.optString("base64")
@@ -280,13 +333,19 @@ class JsSkillRunner(private val context: Context) {
         val aspectRatio = webview?.get("aspectRatio")?.let {
             runCatching { it.toString().toFloat() }.getOrNull()
         } ?: (4f / 3f)
+        if (text != null && text.length > MAX_TEXT_CHARS) {
+            return ParsedResult(error = "result_too_large: JS skill text exceeds the size cap")
+        }
+        if (imageBase64 != null && imageBase64.length > MAX_IMAGE_BASE64_CHARS) {
+            return ParsedResult(error = "result_too_large: JS skill image exceeds the size cap")
+        }
         return ParsedResult(
             text = text,
             imageBase64 = imageBase64,
-            webviewUrl = webviewUrl,
+            webviewUrl = webviewUrl?.take(MAX_WEBVIEW_URL_CHARS),
             webviewIframe = webviewIframe,
             webviewAspectRatio = aspectRatio,
-            error = errorRaw,
+            error = errorRaw?.take(MAX_ERROR_CHARS),
         )
     }
 
@@ -295,10 +354,23 @@ class JsSkillRunner(private val context: Context) {
      * skill result. We complete the deferred from the Android-bound thread (NOT main) since
      * @JavascriptInterface methods run on a binder thread; CompletableDeferred is safe.
      */
-    private class BridgeImpl(private val target: CompletableDeferred<String>) {
+    private class BridgeImpl(
+        private val target: CompletableDeferred<String>,
+        private val token: String,
+    ) {
         @JavascriptInterface
-        fun onResultReady(json: String) {
-            AppLog.d(TAG, "JS bridge fired: ${json.take(120)}")
+        fun onResultReady(json: String, presentedToken: String) {
+            if (presentedToken != token) {
+                AppLog.w(TAG, "JS bridge callback with wrong token ignored (${json.length} chars)")
+                return
+            }
+            AppLog.d(TAG, "JS bridge fired: ${json.length} chars")
+            if (json.length > MAX_RESULT_CHARS) {
+                target.complete(
+                    "{\"error\":\"result_too_large: JS skill result exceeds the size cap\"}",
+                )
+                return
+            }
             target.complete(json)
         }
     }
@@ -311,6 +383,16 @@ class JsSkillRunner(private val context: Context) {
         const val DEFAULT_TIMEOUT_MS = 60_000L
         const val MAX_TIMEOUT_MS = 5 * 60_000L
         const val MAX_DATA_LENGTH = 64 * 1024  // 64KB cap on the data payload
+
+        // Output caps, symmetric with the input cap: the whole bridge payload, the
+        // text field, and the Base64 image (10 MiB decoded) are each bounded, and
+        // error detail is truncated instead of echoing unbounded page content.
+        const val MAX_RESULT_CHARS = 16 * 1024 * 1024
+        const val MAX_TEXT_CHARS = 256 * 1024
+        const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+        const val MAX_IMAGE_BASE64_CHARS = 14 * 1024 * 1024
+        const val MAX_ERROR_CHARS = 2000
+        const val MAX_WEBVIEW_URL_CHARS = 8192
 
         /**
          * Per-skill virtual origin host: `<slug>-<8 hex>.appassets.androidplatform.net`.
@@ -342,15 +424,58 @@ class JsSkillRunner(private val context: Context) {
     }
 }
 
+/** Outcome of decoding a JS skill image into the result cache. */
+sealed class SkillImageResult {
+    data class Ok(val file: File) : SkillImageResult()
+    data class Failed(val detail: String) : SkillImageResult()
+}
+
+private const val MAX_CACHED_RESULT_FILES = 50
+private const val MAX_CACHED_RESULT_BYTES = 50L * 1024 * 1024
+
 /**
- * Persist the decoded image to app cache, return file:// URL the chat renderer can show.
- * Matches the existing UIMessagePart.Image(url) shape so the chat surface needs no changes.
+ * Persist the decoded image to app cache, returning the file the chat renderer can
+ * show. Decoded size is capped before and after Base64 decoding, failures are
+ * explicit, and the cache directory is pruned to a bounded file count and total
+ * size so repeated runs cannot grow it without limit.
  */
-fun decodeBase64ImageToCacheFile(context: Context, base64: String): File? = runCatching {
+fun decodeBase64ImageToCacheFile(context: Context, base64: String): SkillImageResult {
     val cleanBase64 = base64.substringAfter(",")  // strip data:image/...;base64, prefix if any
-    val bytes = android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
-    val outDir = File(context.cacheDir, "skill_results").also { it.mkdirs() }
-    val out = File(outDir, "${UUID.randomUUID()}.png")
-    out.writeBytes(bytes)
-    out
-}.getOrNull()
+    if (cleanBase64.length > JsSkillRunner.MAX_IMAGE_BASE64_CHARS) {
+        return SkillImageResult.Failed("image exceeds the size cap")
+    }
+    val bytes = try {
+        android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
+    } catch (e: IllegalArgumentException) {
+        return SkillImageResult.Failed("image is not valid Base64: ${e.message}")
+    }
+    if (bytes.size > JsSkillRunner.MAX_IMAGE_BYTES) {
+        return SkillImageResult.Failed("decoded image exceeds the size cap")
+    }
+    return try {
+        val outDir = File(context.cacheDir, "skill_results").also { it.mkdirs() }
+        val out = File(outDir, "${UUID.randomUUID()}.png")
+        out.writeBytes(bytes)
+        pruneSkillResultCache(outDir, keep = out)
+        SkillImageResult.Ok(out)
+    } catch (e: java.io.IOException) {
+        SkillImageResult.Failed("could not write image to cache: ${e.message}")
+    }
+}
+
+/** Delete oldest cached result images beyond the count / total-size bounds. */
+internal fun pruneSkillResultCache(dir: File, keep: File? = null) {
+    val files = dir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }
+        ?: return
+    var totalBytes = files.sumOf { it.length() }
+    var remaining = files.size
+    for (file in files) {
+        if (remaining <= MAX_CACHED_RESULT_FILES && totalBytes <= MAX_CACHED_RESULT_BYTES) break
+        if (keep != null && file.absolutePath == keep.absolutePath) continue
+        val length = file.length()
+        if (file.delete()) {
+            totalBytes -= length
+            remaining--
+        }
+    }
+}

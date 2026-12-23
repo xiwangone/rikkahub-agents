@@ -194,9 +194,54 @@ fun remoteOriginFor(url: String, lastEditor: String): SkillOriginMeta {
     }
 }
 
-/** True for a path segment that is an internal marker (sentinel / sidecar), not skill content. */
+/**
+ * App-reserved file names inside a skill directory (origin sidecar and seeding /
+ * override sentinels). Only these are internal: any other hidden file a package ships
+ * (for example `.gitignore`) is ordinary content and must show up in update previews,
+ * package hashes, and backups exactly like a visible file, so the previewed file set
+ * and the installed file set cannot diverge.
+ */
+val RESERVED_SKILL_FILE_NAMES: Set<String> =
+    me.rerere.rikkahub.data.files.SkillPaths.RESERVED_FILE_NAMES
+
+/** True when [relativePath] names an app-reserved marker, not installable skill content. */
 fun isInternalSkillPath(relativePath: String): Boolean =
-    relativePath.split('/').any { it.startsWith(".") }
+    relativePath.split('/').any { it in RESERVED_SKILL_FILE_NAMES }
+
+/** First app-reserved path in [files], or null when the package carries none. */
+fun reservedPathIn(files: Map<String, ByteArray>): String? =
+    files.keys.firstOrNull { isInternalSkillPath(it) }
+
+/**
+ * Stable identity of the remote source a record points at, used to bind an update
+ * preview to the source it was checked against. Null for non-remote records.
+ */
+fun SkillOriginMeta.sourceKey(): String? = when (type) {
+    SkillOriginType.REMOTE_GITHUB ->
+        "github:${githubRepo.orEmpty()}|${githubPath.orEmpty()}|${githubRef.orEmpty()}"
+    SkillOriginType.REMOTE_URL -> "url:${sourceUrl.orEmpty()}"
+    else -> null
+}
+
+/**
+ * Validate a candidate package before it is previewed or installed: SKILL.md must be
+ * present, carry a non-blank description, and declare [expectedName] as its name.
+ * Returns a human-readable problem, or null when the package is installable.
+ */
+fun skillPackageProblem(files: Map<String, ByteArray>, expectedName: String): String? {
+    reservedPathIn(files)?.let { return "package contains reserved app file: $it" }
+    val skillMd = files["SKILL.md"] ?: return "package does not contain SKILL.md"
+    val frontmatter = SkillFrontmatterParser.parse(skillMd.toString(Charsets.UTF_8))
+    val declared = frontmatter["name"]?.trim().orEmpty()
+    if (declared.isBlank()) return "SKILL.md is missing the required 'name' field"
+    if (!declared.equals(expectedName, ignoreCase = true)) {
+        return "SKILL.md declares name '$declared', expected '$expectedName'"
+    }
+    if (frontmatter["description"].isNullOrBlank()) {
+        return "SKILL.md is missing the required 'description' field"
+    }
+    return null
+}
 
 /**
  * Stable content hash over a whole skill package: every non-internal file, sorted by

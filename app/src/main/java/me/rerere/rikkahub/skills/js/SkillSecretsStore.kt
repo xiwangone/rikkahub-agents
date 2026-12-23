@@ -39,54 +39,108 @@ class SkillSecretsStore(context: Context) {
         prefs.edit {
             putString(prefKey(skillName, secretName), encrypted)
             putString(ivKey(skillName, secretName), iv)
+            // A fresh binding supersedes this pair's legacy record, but only when
+            // that record is unambiguously this pair's: an ambiguous legacy key may
+            // belong to a different (skill, secret) pair and must not be deleted.
+            if (!legacyKeyAmbiguous(skillName, secretName)) {
+                remove(legacyPrefKey(skillName, secretName))
+                remove(legacyIvKey(skillName, secretName))
+                remove(legacyCurrentIvKey(skillName, secretName))
+            }
         }
     }
 
     fun get(skillName: String, secretName: String): String? {
+        migrateLegacyIfUnambiguous(skillName, secretName)
         val encrypted = prefs.getString(prefKey(skillName, secretName), null) ?: return null
-        // Read the IV from the current namespace, falling back to the legacy
-        // `skill_secret_iv_` key written before the namespace split so secrets
-        // stored by older builds still decrypt.
-        val iv = prefs.getString(ivKey(skillName, secretName), null)
-            ?: prefs.getString(legacyIvKey(skillName, secretName), null)
-            ?: return null
+        val iv = prefs.getString(ivKey(skillName, secretName), null) ?: return null
         return decrypt(encrypted, iv)
     }
+
+    /**
+     * Move a pre-v2 record for exactly this pair onto the v2 keys. The legacy key
+     * joined the two names with `__` and no encoding, so a record whose joined form
+     * contains more than one `__` could belong to a different pair; such a record is
+     * left untouched and reads as absent until the user re-binds the secret, rather
+     * than handing one skill another skill's value.
+     */
+    private fun migrateLegacyIfUnambiguous(skillName: String, secretName: String) {
+        if (prefs.contains(prefKey(skillName, secretName))) return
+        val legacySecret = prefs.getString(legacyPrefKey(skillName, secretName), null) ?: return
+        if (legacyKeyAmbiguous(skillName, secretName)) {
+            AppLog.w(
+                TAG,
+                "Legacy secret record for skill $skillName is ambiguous between " +
+                    "name pairs; re-binding required, value not handed out",
+            )
+            return
+        }
+        val legacyIv = prefs.getString(legacyCurrentIvKey(skillName, secretName), null)
+            ?: prefs.getString(legacyIvKey(skillName, secretName), null)
+            ?: return
+        prefs.edit {
+            putString(prefKey(skillName, secretName), legacySecret)
+            putString(ivKey(skillName, secretName), legacyIv)
+            remove(legacyPrefKey(skillName, secretName))
+            remove(legacyIvKey(skillName, secretName))
+            remove(legacyCurrentIvKey(skillName, secretName))
+        }
+    }
+
+    /**
+     * Joined legacy key bodies that cannot be attributed to one (skill, secret)
+     * pair. Surfaced so the ambiguity is explicit (re-bind required) instead of the
+     * record silently vanishing from listings and exports.
+     */
+    fun ambiguousLegacyEntries(): List<String> =
+        prefs.all.keys.mapNotNull { key ->
+            if (!key.startsWith(LEGACY_SECRET_PREFIX) || key.startsWith(LEGACY_IV_PREFIX)) {
+                return@mapNotNull null
+            }
+            val rest = key.removePrefix(LEGACY_SECRET_PREFIX)
+            rest.takeIf { countDoubleUnderscore(it) > 1 }
+        }.sorted()
 
     fun remove(skillName: String, secretName: String) {
         prefs.edit {
             remove(prefKey(skillName, secretName))
             remove(ivKey(skillName, secretName))
-            remove(legacyIvKey(skillName, secretName))
+            if (!legacyKeyAmbiguous(skillName, secretName)) {
+                remove(legacyPrefKey(skillName, secretName))
+                remove(legacyIvKey(skillName, secretName))
+                remove(legacyCurrentIvKey(skillName, secretName))
+            }
         }
     }
 
     /** All (skillName, secretName) pairs the user currently has stored. */
     fun list(): List<Pair<String, String>> {
-        // New writes put IVs under their own `skill_iv_` namespace (disjoint from
-        // `skill_secret_`), so a secret never shares a prefix with an IV.
-        //
-        // The one hard case is legacy data: legacy IVs were written under
-        // `skill_secret_iv_<skill>__<name>`, which is byte-for-byte identical to the
-        // *secret* key of a skill literally named `iv_<skill>`. They are told apart by
-        // the fact that a legacy IV always has a sibling secret key
-        // `skill_secret_<skill>__<name>` present; a real `iv_`-named secret does not.
-        // So a `skill_secret_iv_*` key is treated as a legacy IV (and skipped) only
-        // when that sibling exists, which both keeps `iv_`-named skills' secrets and
-        // avoids surfacing legacy IVs as phantom secret entries.
-        val allKeys = prefs.all.keys
-        return allKeys.mapNotNull { k ->
-            if (!k.startsWith(SECRET_PREFIX)) return@mapNotNull null
-            val rest = k.removePrefix(SECRET_PREFIX)
+        // Unambiguous legacy records migrate onto v2 keys on sight so listings and
+        // exports only ever decode the length-prefixed form. Ambiguous legacy
+        // records stay out (see ambiguousLegacyEntries) rather than being guessed.
+        val legacyPairs = prefs.all.keys.mapNotNull { key ->
+            if (!key.startsWith(LEGACY_SECRET_PREFIX)) return@mapNotNull null
+            val rest = key.removePrefix(LEGACY_SECRET_PREFIX)
+            if (countDoubleUnderscore(rest) != 1) return@mapNotNull null
+            if (key.startsWith(LEGACY_IV_PREFIX)) {
+                // A legacy IV key is shaped like the secret key of an `iv_`-named
+                // skill; it is an IV only when the secret it belongs to exists.
+                val ivRest = key.removePrefix(LEGACY_IV_PREFIX)
+                if (prefs.contains(LEGACY_SECRET_PREFIX + ivRest)) return@mapNotNull null
+            }
             val sep = rest.indexOf("__")
             if (sep <= 0) return@mapNotNull null
-            if (k.startsWith(LEGACY_IV_PREFIX)) {
-                // Candidate legacy IV: skip it iff the secret it would belong to exists.
-                val ivRest = k.removePrefix(LEGACY_IV_PREFIX)
-                if (allKeys.contains(SECRET_PREFIX + ivRest)) return@mapNotNull null
-            }
             rest.substring(0, sep) to rest.substring(sep + 2)
         }
+        legacyPairs.forEach { (skill, name) -> migrateLegacyIfUnambiguous(skill, name) }
+        val ambiguous = ambiguousLegacyEntries()
+        if (ambiguous.isNotEmpty()) {
+            AppLog.w(TAG, "list: ${ambiguous.size} ambiguous legacy secret record(s) need re-binding")
+        }
+        return prefs.all.keys.mapNotNull { key ->
+            if (!key.startsWith(SECRET_PREFIX)) return@mapNotNull null
+            decodeSecretKeyBody(key.removePrefix(SECRET_PREFIX))
+        }.distinct()
     }
 
     /** 全部密钥的明文形态（备份导出）：解不开的条目跳过并记日志，不静默当空。 */
@@ -115,15 +169,26 @@ class SkillSecretsStore(context: Context) {
 
     /** Remove every secret stored for a skill, used when the user uninstalls it. */
     fun removeAllForSkill(skillName: String) {
-        // Match the secret key, the current IV key, and the legacy IV key so an
-        // uninstall written by an older build leaves nothing behind.
-        val toRemove = prefs.all.keys.filter {
-            it.startsWith("$SECRET_PREFIX$skillName" + "__") ||
-                it.startsWith("$IV_PREFIX$skillName" + "__") ||
-                it.startsWith("$LEGACY_IV_PREFIX$skillName" + "__")
+        val v2SecretPrefix = SECRET_PREFIX + encodeKeyBodyPrefix(skillName)
+        val v2IvPrefix = IV_PREFIX + encodeKeyBodyPrefix(skillName)
+        val toRemove = prefs.all.keys.filter { key ->
+            key.startsWith(v2SecretPrefix) || key.startsWith(v2IvPrefix) ||
+                isUnambiguousLegacyKeyFor(key, skillName)
         }
         if (toRemove.isEmpty()) return
         prefs.edit { toRemove.forEach { remove(it) } }
+    }
+
+    private fun isUnambiguousLegacyKeyFor(key: String, skillName: String): Boolean {
+        val rest = when {
+            key.startsWith(LEGACY_IV_PREFIX) -> key.removePrefix(LEGACY_IV_PREFIX)
+            key.startsWith(LEGACY_SECRET_PREFIX) -> key.removePrefix(LEGACY_SECRET_PREFIX)
+            key.startsWith(LEGACY_CURRENT_IV_PREFIX) -> key.removePrefix(LEGACY_CURRENT_IV_PREFIX)
+            else -> return false
+        }
+        if (countDoubleUnderscore(rest) != 1) return false
+        val sep = rest.indexOf("__")
+        return sep > 0 && rest.substring(0, sep) == skillName
     }
 
     // -- crypto -------------------------------------------------------------
@@ -172,12 +237,17 @@ class SkillSecretsStore(context: Context) {
     private fun decode(s: String): ByteArray =
         android.util.Base64.decode(s, android.util.Base64.NO_WRAP)
 
-    private fun prefKey(skill: String, name: String): String = "$SECRET_PREFIX${skill}__${name}"
-    private fun ivKey(skill: String, name: String): String = "$IV_PREFIX${skill}__${name}"
+    private fun prefKey(skill: String, name: String): String =
+        SECRET_PREFIX + encodeSecretKeyBody(skill, name)
+    private fun ivKey(skill: String, name: String): String =
+        IV_PREFIX + encodeSecretKeyBody(skill, name)
 
-    // Legacy IV key shape (`skill_secret_iv_<skill>__<name>`) written before the IV
-    // namespace was split out. Kept for backward-read so secrets stored by older
-    // builds still decrypt; new writes use [ivKey].
+    // Pre-v2 key shapes, kept only for migration reads: the secret and the split-out
+    // IV joined the names with `__`, and the oldest IV lived under the secret prefix.
+    private fun legacyPrefKey(skill: String, name: String): String =
+        "$LEGACY_SECRET_PREFIX${skill}__${name}"
+    private fun legacyCurrentIvKey(skill: String, name: String): String =
+        "$LEGACY_CURRENT_IV_PREFIX${skill}__${name}"
     private fun legacyIvKey(skill: String, name: String): String =
         "$LEGACY_IV_PREFIX${skill}__${name}"
 
@@ -189,12 +259,55 @@ class SkillSecretsStore(context: Context) {
         private const val FALLBACK_IV_MARKER = "__no_keystore__"
         private const val PREF_KEY_SECURITY_DEGRADED = "security_degraded"
 
-        // Secrets and IVs live under disjoint top-level prefixes. The old scheme put
-        // IVs under `skill_secret_iv_`, a superset of the secret prefix, which forced
-        // list() into an exclusion filter that wrongly dropped any skill whose name
-        // started with `iv_`. The disjoint prefixes make list() a plain prefix match.
-        private const val SECRET_PREFIX = "skill_secret_"
-        private const val IV_PREFIX = "skill_iv_"
+        // v2 keys length-prefix the skill name (see encodeSecretKeyBody) so two
+        // different (skill, secret) pairs can never produce the same key, whatever
+        // underscores either name contains. Secrets and IVs stay under disjoint
+        // prefixes, and neither v2 prefix is a prefix of a legacy key or vice versa.
+        private const val SECRET_PREFIX = "skill_secret_v2_"
+        private const val IV_PREFIX = "skill_iv_v2_"
+        private const val LEGACY_SECRET_PREFIX = "skill_secret_"
+        private const val LEGACY_CURRENT_IV_PREFIX = "skill_iv_"
         private const val LEGACY_IV_PREFIX = "skill_secret_iv_"
     }
 }
+
+/**
+ * Length-prefixed (skill, secret) key body: `<skill length>:<skill>:<secret>`.
+ * The length makes the split point unambiguous for any names, including names
+ * containing underscores, colons, or digits.
+ */
+internal fun encodeSecretKeyBody(skillName: String, secretName: String): String =
+    "${skillName.length}:$skillName:$secretName"
+
+/** Key-body prefix matching every secret of one skill, and no other skill. */
+internal fun encodeKeyBodyPrefix(skillName: String): String =
+    "${skillName.length}:$skillName:"
+
+/** Inverse of [encodeSecretKeyBody]; null for a malformed body. */
+internal fun decodeSecretKeyBody(body: String): Pair<String, String>? {
+    val colon = body.indexOf(':')
+    if (colon <= 0) return null
+    val length = body.substring(0, colon).toIntOrNull() ?: return null
+    val skillStart = colon + 1
+    val skillEnd = skillStart + length
+    if (length < 0 || skillEnd >= body.length || body[skillEnd] != ':') return null
+    return body.substring(skillStart, skillEnd) to body.substring(skillEnd + 1)
+}
+
+/** Occurrences of `__`, counting overlaps (`___` contains two). */
+internal fun countDoubleUnderscore(text: String): Int {
+    var count = 0
+    var index = text.indexOf("__")
+    while (index >= 0) {
+        count++
+        index = text.indexOf("__", index + 1)
+    }
+    return count
+}
+
+/**
+ * True when the legacy joined key for this pair could equally be another pair's
+ * key, so the record cannot be safely read, migrated, or deleted as this pair's.
+ */
+internal fun legacyKeyAmbiguous(skillName: String, secretName: String): Boolean =
+    countDoubleUnderscore(skillName + "__" + secretName) > 1

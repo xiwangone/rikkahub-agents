@@ -17,6 +17,7 @@ import me.rerere.rikkahub.data.repository.TelegramChatRepository
 import me.rerere.rikkahub.data.telegram.TelegramBotClient
 import me.rerere.rikkahub.data.telegram.TelegramBotPreferences
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.skills.asSaver
 import me.rerere.rikkahub.service.MediaCreationService
 import me.rerere.rikkahub.service.CronJobScheduler
 import me.rerere.rikkahub.service.debug.DebugApiManager
@@ -212,8 +213,15 @@ val appModule =
 
         // Phase 16: Skill URL-import
         single {
+            val settingsStore = get<me.rerere.rikkahub.data.datastore.SettingsStore>()
             me.rerere.rikkahub.skills.SkillUrlImporter(
-                skillManager = get<me.rerere.rikkahub.data.files.SkillManager>(),
+                skillManager = get<me.rerere.rikkahub.data.files.SkillManager>().asSaver(),
+                allowProxyResolution = {
+                    settingsStore.settingsFlow.value.networkSetting.allowProxyResolvedFetchHosts
+                },
+                allowBenchmarkingLiteral = {
+                    settingsStore.settingsFlow.value.networkSetting.allowBenchmarkingLiteralTargets
+                },
             )
         }
 

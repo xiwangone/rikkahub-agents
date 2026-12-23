@@ -1,7 +1,12 @@
 package me.rerere.search.net
 
 import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.net.ProtocolException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -183,10 +188,10 @@ internal fun hostIsBlockedLiteral(host: String?): Boolean {
 
 /**
  * Wrap [this] client so tool-driven requests cannot reach a private target by either name or
- * literal. The [GuardedDns] wrapper covers hostname resolution on every hop; the network
- * interceptor covers literal-IP hosts, which OkHttp routes without consulting [Dns]. A
- * caller-side [hostIsBlockedLiteral] pre-check on the initial URL makes that case
- * deterministic, while this interceptor still guards literal-IP redirect hops.
+ * literal. The [GuardedDns] wrapper covers hostname resolution on every hop. Literal-IP
+ * hosts, which OkHttp routes without consulting [Dns], are checked by an application
+ * interceptor before each hop is sent (redirects are followed there), with a network
+ * interceptor kept as a backstop.
  *
  * Also sets a 30 s [OkHttpClient.Builder.callTimeout] bounding the entire call, including
  * trickling reads: a coroutine `withTimeoutOrNull` around a blocking `execute()` has no
@@ -196,6 +201,19 @@ internal fun OkHttpClient.withEgressGuard(allowPrivate: Boolean = false): OkHttp
     newBuilder()
         .dns(GuardedDns(this.dns, allowPrivate))
         .callTimeout(30, TimeUnit.SECONDS)
+        // Redirects are followed by the application interceptor below so
+        // every hop is checked before it is sent. A network interceptor
+        // alone runs after the connection to a redirect target exists, so
+        // it cannot keep a refused literal from being dialed at all.
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor(
+            SearchEgressRedirectInterceptor(
+                allowPrivate = allowPrivate,
+                followRedirects = this.followRedirects,
+                followSslRedirects = this.followSslRedirects,
+            ),
+        )
         .addNetworkInterceptor { chain ->
             val host = chain.request().url.host
             if (!allowPrivate && hostIsBlockedLiteral(host)) {
@@ -204,3 +222,67 @@ internal fun OkHttpClient.withEgressGuard(allowPrivate: Boolean = false): OkHttp
             chain.proceed(chain.request())
         }
         .build()
+
+/**
+ * Per-hop literal check plus redirect following for guarded search clients.
+ * Hostname hops stay covered by [GuardedDns] at connect time; literal hops
+ * are refused here, before any connection to them is opened.
+ */
+internal class SearchEgressRedirectInterceptor(
+    private val allowPrivate: Boolean,
+    private val followRedirects: Boolean,
+    private val followSslRedirects: Boolean,
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        var request = chain.request()
+        var redirects = 0
+        while (true) {
+            if (!allowPrivate && hostIsBlockedLiteral(request.url.host)) {
+                throw UnknownHostException("blocked_private_address: ${request.url.host}")
+            }
+            val response = chain.proceed(request)
+            if (!followRedirects) return response
+            val location = response.header("Location")
+            if (response.code !in REDIRECT_CODES || location == null) return response
+            val target = request.url.resolve(location) ?: return response
+            if (target.scheme != request.url.scheme && !followSslRedirects) return response
+            if (response.code in listOf(307, 308) && request.body?.isOneShot() == true) {
+                return response
+            }
+            if (++redirects > MAX_REDIRECTS) {
+                response.close()
+                throw ProtocolException("Too many follow-up requests: $redirects")
+            }
+            request = followUp(request, response.code, target)
+            response.close()
+        }
+    }
+
+    private fun followUp(request: Request, code: Int, target: HttpUrl): Request {
+        val builder = request.newBuilder().url(target)
+        if (originKey(target) != originKey(request.url)) {
+            builder.removeHeader("Authorization")
+        }
+        val toGet = when (code) {
+            303 -> request.method != "PROPFIND"
+            307, 308 -> false
+            else -> request.method != "PROPFIND" && request.method != "QUERY"
+        }
+        if (toGet) {
+            builder.method("GET", null)
+            builder.removeHeader("Transfer-Encoding")
+            builder.removeHeader("Content-Length")
+            builder.removeHeader("Content-Type")
+        } else {
+            builder.method(request.method, request.body)
+        }
+        return builder.build()
+    }
+
+    private fun originKey(url: HttpUrl): String = "${url.scheme}://${url.host}:${url.port}"
+
+    private companion object {
+        const val MAX_REDIRECTS = 20
+        val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+    }
+}

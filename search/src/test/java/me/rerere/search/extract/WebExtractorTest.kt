@@ -116,4 +116,40 @@ class WebExtractorTest {
         val page = WebExtractor.extract("", "https://example.com/p", ExtractMode.ARTICLE, 10_000, 0)
         assertEquals("", page.text)
     }
+
+    @Test
+    fun `links mode respects the character budget and reports truncation`() {
+        val links = (1..50).joinToString("") { index ->
+            "<a href=\"/page-$index\">Link number $index with some anchor text</a>"
+        }
+        val html = "<html><head><title>T</title></head><body>$links</body></html>"
+        val page = WebExtractor.extract(html, "https://example.com/", ExtractMode.LINKS, 500, 0)
+        val total = page.links.sumOf { it.href.length + it.text.length }
+        assertTrue("links total $total exceeds budget", total <= 500)
+        assertTrue(page.truncated)
+        assertTrue(page.nextStartIndex != null)
+    }
+
+    @Test
+    fun `links mode pages by start index`() {
+        val links = (1..5).joinToString("") { index ->
+            "<a href=\"/p$index\">L$index</a>"
+        }
+        val html = "<html><body>$links</body></html>"
+        val page = WebExtractor.extract(html, "https://example.com/", ExtractMode.LINKS, 10_000, 3)
+        assertEquals(2, page.links.size)
+        assertTrue(page.links.first().href.endsWith("/p4"))
+    }
+
+    @Test
+    fun `metadata fields are capped`() {
+        val longTitle = "t".repeat(2_000)
+        val longDescription = "d".repeat(5_000)
+        val html = "<html><head><title>$longTitle</title>" +
+            "<meta name=\"description\" content=\"$longDescription\"></head><body>x</body></html>"
+        val page = WebExtractor.extract(html, "https://example.com/", ExtractMode.METADATA, 10_000, 0)
+        assertEquals(WebExtractor.MAX_TITLE_CHARS, page.title?.length)
+        assertEquals(WebExtractor.MAX_DESCRIPTION_CHARS, page.description?.length)
+        assertTrue(page.truncated)
+    }
 }

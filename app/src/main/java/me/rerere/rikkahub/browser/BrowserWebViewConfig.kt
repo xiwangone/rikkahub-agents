@@ -105,6 +105,41 @@ internal fun isLocalFileRequestAllowed(url: Uri?, skillsDir: File): Boolean {
  * ② 返回可见的 HTML 说明页 —— 此前是 403 空体，表现是技能卡片白屏且毫无原因。
  * URL 进 HTML 前做转义，避免把页面可控内容当标记渲染。
  */
+/**
+ * True when this request must be refused as a private target: the host is a
+ * private literal or local name, the user has not enabled private browser
+ * targets, and a model-driven task is driving the WebView. Manual
+ * address-bar browsing is never refused by this check.
+ */
+internal fun isPrivateTargetRequestBlocked(url: Uri?): Boolean {
+    if (url == null) return false
+    if (BrowserController.allowPrivateTargets) return false
+    if (!BrowserController.isModelDrivenSessionActive()) return false
+    return isPrivateBrowserTargetUrl(url.toString())
+}
+
+/** Visible 403 page for a refused private-target request; never a silent blank. */
+internal fun privateTargetForbiddenResponse(url: Uri? = null): WebResourceResponse {
+    val target = url?.toString().orEmpty()
+    AppLog.w("Browser", "private-target request blocked for model-driven browsing: " + target)
+    val safe = target.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    val html =
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>403 private target blocked</title></head>" +
+            "<body style=\"font:14px/1.5 sans-serif;padding:16px\">" +
+            "<h3>Private network target blocked</h3>" +
+            "<p>Assistant-driven browsing cannot open private, loopback or link-local " +
+            "addresses unless that is enabled in network settings.</p>" +
+            "<p>Blocked URL: <code>" + safe + "</code></p></body></html>"
+    return WebResourceResponse(
+        "text/html",
+        "utf-8",
+        403,
+        "Forbidden",
+        emptyMap(),
+        ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)),
+    )
+}
+
 internal fun localFileForbiddenResponse(url: Uri? = null): WebResourceResponse {
     val target = url?.toString().orEmpty()
     AppLog.w("Browser", "file:// request blocked by local-file whitelist: " + target)

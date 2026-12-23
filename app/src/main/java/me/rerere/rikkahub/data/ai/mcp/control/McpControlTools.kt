@@ -19,8 +19,11 @@ import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.mcp.McpBudgets
 import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.mcp.jsonElementBytes
+import me.rerere.rikkahub.data.ai.mcp.truncateUtf8
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.data.ai.mcp.McpTool
@@ -794,11 +797,28 @@ fun mcpListToolsTool(
         // servers stay in the listing (kept above, unchanged) — this only adds the flag so
         // the gap is diagnosable rather than filtering it away.
         val assistantServerIds = settings.resolveAssistantFor(invocationContext.callerAssistantUuid).mcpServers
+        // Output budget: stored tools are bounded at sync time, but legacy
+        // entries can still be oversized, and aggregating every server can
+        // exceed a sane model-context size. Entries are added until the
+        // byte budget is spent; the remainder is reported, not dropped
+        // silently. Per entry, an oversized description is truncated with
+        // a marker and an oversized schema is omitted with its size noted.
+        val totalTools = targets.sumOf { it.commonOptions.tools.size }
+        var shownTools = 0
+        var usedBytes = 0L
+        var budgetExhausted = false
         val arr = buildJsonArray {
             for (server in targets) {
+                if (budgetExhausted) break
                 val enabledForAssistant = isEnabledForAssistant(server.id, assistantServerIds)
                 for (tool in server.commonOptions.tools) {
-                    addJsonObject {
+                    val description = truncateUtf8(
+                        tool.description ?: "",
+                        McpBudgets.MAX_TOOL_DESCRIPTION_BYTES,
+                    ).withTruncationMarker(McpBudgets.MAX_TOOL_DESCRIPTION_BYTES)
+                    val schemaJson = inputSchemaJson(tool.inputSchema)
+                    val schemaBytes = schemaJson?.let { jsonElementBytes(it) } ?: 0L
+                    val entry = buildJsonObject {
                         put("server_id", server.id.toString())
                         put("server_name", server.commonOptions.name)
                         put("tool_name", tool.name)
@@ -807,18 +827,44 @@ fun mcpListToolsTool(
                         // with a name that was never offered (#88).
                         put("dispatchable_name", buildMcpToolName(server.id, server.commonOptions.name, tool.name))
                         put("enabled_for_assistant", enabledForAssistant)
-                        put("description", tool.description ?: "")
+                        put("description", description)
                         put("enabled", tool.enable)
                         put("needs_approval", tool.needsApproval)
                         // Pass the MCP server's per-tool inputSchema through so the LLM
                         // can see each tool's argument shape. Omitted when the server
-                        // didn't supply one.
-                        inputSchemaJson(tool.inputSchema)?.let { put("input_schema", it) }
+                        // didn't supply one, or when it exceeds the schema budget.
+                        if (schemaJson != null && schemaBytes <= McpBudgets.MAX_TOOL_SCHEMA_BYTES) {
+                            put("input_schema", schemaJson)
+                        } else if (schemaJson != null) {
+                            put("input_schema_omitted_bytes", schemaBytes)
+                        }
                     }
+                    val entryBytes = entry.toString().length.toLong()
+                    if (shownTools > 0 &&
+                        usedBytes + entryBytes > McpBudgets.MAX_LIST_TOOLS_OUTPUT_BYTES
+                    ) {
+                        budgetExhausted = true
+                        break
+                    }
+                    add(entry)
+                    shownTools++
+                    usedBytes += entryBytes
                 }
             }
         }
-        listOf(UIMessagePart.Text(buildJsonObject { put("tools", arr) }.toString()))
+        listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("tools", arr)
+                    put("total_tools", totalTools)
+                    put("shown_tools", shownTools)
+                    if (shownTools < totalTools) {
+                        put("truncated", true)
+                        put("limit_bytes", McpBudgets.MAX_LIST_TOOLS_OUTPUT_BYTES)
+                    }
+                }.toString()
+            )
+        )
     },
 )
 

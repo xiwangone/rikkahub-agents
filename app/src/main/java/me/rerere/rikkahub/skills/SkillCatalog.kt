@@ -77,11 +77,19 @@ private val skillCatalogJson = Json { ignoreUnknownKeys = true }
  * Pure-string parser. Public for JVM-test coverage that doesn't need an Android Context.
  * Returns an empty catalog on any malformed-JSON / unknown-shape input.
  */
-fun parseSkillCatalogJson(raw: String): SkillCatalog {
+fun parseSkillCatalogJson(raw: String): SkillCatalog =
+    parseSkillCatalogJsonOrNull(raw) ?: SkillCatalog()
+
+/**
+ * Strict variant: null when the body is not a well-formed catalog, so a corrupt
+ * remote catalog is reported as a failure instead of an empty-but-successful one.
+ * A well-formed catalog with zero skills still parses to an empty [SkillCatalog].
+ */
+fun parseSkillCatalogJsonOrNull(raw: String): SkillCatalog? {
     return runCatching {
         skillCatalogJson.decodeFromString(SkillCatalog.serializer(), raw)
     }.getOrElse { t ->
         runCatching { AppLog.w("SkillCatalog", "skill-catalog.json failed to parse", t) }
-        SkillCatalog()
+        null
     }
 }

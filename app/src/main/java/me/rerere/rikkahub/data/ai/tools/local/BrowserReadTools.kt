@@ -20,7 +20,9 @@ import me.rerere.rikkahub.browser.BrowserAudit
 import me.rerere.rikkahub.browser.BrowserController
 import me.rerere.rikkahub.browser.BrowserControllerHandle
 import me.rerere.rikkahub.browser.BrowserToolDefaults
+import me.rerere.rikkahub.browser.BrowserTargetVerdict
 import me.rerere.rikkahub.browser.HeadlessBrowserSessionPool
+import me.rerere.rikkahub.browser.browserTargetVerdict
 import me.rerere.rikkahub.browser.awaitReadyState
 import me.rerere.rikkahub.browser.evaluateJavascriptAsync
 import me.rerere.common.http.optBoolean
@@ -47,7 +49,11 @@ import java.io.FileOutputStream
 
 // ---- Read tools ---------------------------------------------------------------------------
 
-fun browserOpenTool(context: Context, invocationContext: ToolInvocationContext? = null): Tool = Tool(
+fun browserOpenTool(
+    context: Context,
+    invocationContext: ToolInvocationContext? = null,
+    allowPrivateTargets: () -> Boolean = { false },
+): Tool = Tool(
     name = BrowserToolDefaults.OPEN,
     description = "Navigate the in-app browser to a URL. Launches the browser if it isn't open. Returns {success, current_url, title}. Resets the per-task 5-minute timer.$TELEGRAM_HEADLESS_CUE",
     parameters = {
@@ -68,19 +74,27 @@ fun browserOpenTool(context: Context, invocationContext: ToolInvocationContext? 
         // API key, or credit-card-shaped digit run, attach a warning so the LLM treats
         // the destination with care. Best-effort, not a security boundary.
         val exfilHits = SensitiveContentDetector.scanUrlQuery(url)
-        // Scheme allow-list IS a security boundary: the browser WebViews run with
-        // allowFileAccess on (skill webview cards open file:// pages there), so a
-        // model-driven file:// navigation followed by browser_get_text would read
-        // app-private files (datastore, DB, known_hosts) into the conversation —
-        // including via prompt injection from a browsed page. file://, content://,
-        // javascript:, intent: etc. are therefore rejected at the tool boundary.
-        // Scheme-less input is passed through unchanged (pre-existing behaviour).
-        val scheme = url?.let { android.net.Uri.parse(it.trim()).scheme?.lowercase() }
-        val rawOut = if (url == null) {
-            missingArgEnvelope("url", "url is required and must be a non-empty string")
-        } else if (scheme != null && scheme !in setOf("http", "https", "about")) {
-            ToolErrors.envelopeFor(error = "scheme_not_allowed", message = "browser_open only accepts http(s) and about: URLs; got scheme '$scheme'")
+        // Target validation is a security boundary: the browser WebViews run
+        // with allowFileAccess on (skill webview cards open file:// pages
+        // there), so model-driven file:// navigation followed by
+        // browser_get_text would read app-private files into the
+        // conversation. Only absolute http(s) URLs with a host pass, plus
+        // about:blank. Private, loopback and link-local literals and local
+        // names are refused unless the user enabled private browser
+        // targets in network settings; redirect hops and sub-resources are
+        // checked again in the WebView clients while the task is active.
+        // A public-looking hostname is resolved inside the WebView, so a
+        // name that resolves to a private address cannot be constrained
+        // here. Manual address-bar navigation does not use this path.
+        val allowPrivate = allowPrivateTargets()
+        BrowserController.allowPrivateTargets = allowPrivate
+        val verdict = url?.let { browserTargetVerdict(it, allowPrivate) }
+        val verdictEnvelope = browserOpenVerdictEnvelope(url, verdict)
+        val rawOut = if (verdictEnvelope != null) {
+            verdictEnvelope
         } else {
+            // No refusal envelope means the URL is present and allowed.
+            val url = requireNotNull(url) { "allowed verdict implies a URL" }
             withTimeoutOrNull(toolTimeoutMs) {
                 // Pass 3 mode picker. If the caller is a Telegram / cron / sub-agent
                 // conversation, run in headless mode — no on-screen Activity, screenshots
@@ -118,12 +132,8 @@ fun browserOpenTool(context: Context, invocationContext: ToolInvocationContext? 
                     BrowserAudit.action(BrowserToolDefaults.OPEN, url, "mode=headless")
                     val result = BrowserControllerHandle.withController {
                         withContext(Dispatchers.Main) { webView.loadUrl(url) }
-                        webView.awaitReadyState(8_000L)
-                        buildJsonObject {
-                            put("success", true)
-                            put("current_url", webView.url ?: url)
-                            put("title", webView.title.orEmpty())
-                        }
+                        val ready = webView.awaitReadyState(8_000L)
+                        navigationResult(ready, webView.url ?: url, webView.title.orEmpty())
                     }
                     // Stream the landing-page screenshot so the user sees we arrived.
                     BrowserController.streamScreenshotIfHeadless("Opened $url")
@@ -133,6 +143,10 @@ fun browserOpenTool(context: Context, invocationContext: ToolInvocationContext? 
                     // allowed to launch the Activity. Any other tool returning
                     // browser_not_open is the LLM's signal to call this first.
                     val wasAlreadyBound = BrowserController.isBound()
+                    // Arm the task window before launching so the WebView
+                    // request checks treat the first load (and its redirect
+                    // hops) as model-driven, not manual browsing.
+                    BrowserController.startTaskWindow()
                     if (!wasAlreadyBound) {
                         context.startActivity(
                             me.rerere.rikkahub.browser.BrowserActivity.intent(
@@ -157,12 +171,8 @@ fun browserOpenTool(context: Context, invocationContext: ToolInvocationContext? 
                         if (wasAlreadyBound) {
                             withContext(Dispatchers.Main) { webView.loadUrl(url) }
                         }
-                        webView.awaitReadyState(8_000L)
-                        buildJsonObject {
-                            put("success", true)
-                            put("current_url", webView.url ?: url)
-                            put("title", webView.title.orEmpty())
-                        }
+                        val ready = webView.awaitReadyState(8_000L)
+                        navigationResult(ready, webView.url ?: url, webView.title.orEmpty())
                     }
                 }
             } ?: timeoutEnvelope(BrowserToolDefaults.OPEN)
@@ -219,7 +229,7 @@ fun browserScreenshotTool(context: Context): Tool = Tool(
         val parts = mutableListOf<UIMessagePart>()
         val out = withTimeoutOrNull(toolTimeoutMs) {
             BrowserControllerHandle.withController {
-                val (path, w, h) = withContext(Dispatchers.Main) {
+                val capture = withContext(Dispatchers.Main) {
                     val width = webView.width.coerceAtLeast(1)
                     val height = webView.height.coerceAtLeast(1).coerceAtMost(MAX_SCREENSHOT_HEIGHT_PX)
                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -232,15 +242,28 @@ fun browserScreenshotTool(context: Context): Tool = Tool(
                     // exactly once regardless of whether compress() succeeds or throws.
                     // The prior pattern called recycle() in onFailure AND then again
                     // unconditionally — a double-recycle causes IllegalStateException.
-                    try {
+                    val encoded = try {
                         FileOutputStream(out).use { os ->
                             bitmap.compress(Bitmap.CompressFormat.PNG, 100, os)
                         }
                     } finally {
                         bitmap.recycle()
                     }
-                    Triple(out.absolutePath, width, height)
+                    if (!encoded || !out.isFile || out.length() == 0L) {
+                        out.delete()
+                        null
+                    } else {
+                        Triple(out.absolutePath, width, height)
+                    }
                 }
+                if (capture == null) {
+                    return@withController ToolErrors.envelopeFor(
+                        error = "screenshot_failed",
+                        message = "Screenshot could not be encoded",
+                        hint = "Retry browser_screenshot; the page itself was not changed.",
+                    )
+                }
+                val (path, w, h) = capture
                 BrowserController.appendAction("Screenshot")
                 buildJsonObject {
                     put("success", true)
@@ -275,12 +298,56 @@ fun browserGetDomTool(): Tool = Tool(
             try {
                 var el = document.querySelector(${jsString(selector)});
                 if (!el) return JSON.stringify({error:'selector_not_found', selector:${jsString(selector)}});
-                var clone = el.cloneNode(true);
-                clone.querySelectorAll('script,style,noscript').forEach(function(n){n.remove();});
-                var html = clone.outerHTML || '';
+                // Bounded serializer: walks the live tree and stops at the
+                // budget instead of materialising the whole outerHTML (and
+                // a full clone) before truncating.
+                var budget = $maxChars;
+                var parts = [];
+                var used = 0;
                 var truncated = false;
-                if (html.length > $maxChars) { html = html.substring(0, $maxChars); truncated = true; }
-                return JSON.stringify({html:html, truncated:truncated});
+                function push(s) {
+                    if (used >= budget) { truncated = true; return false; }
+                    if (used + s.length > budget) {
+                        parts.push(s.substring(0, budget - used));
+                        used = budget;
+                        truncated = true;
+                        return false;
+                    }
+                    parts.push(s);
+                    used += s.length;
+                    return true;
+                }
+                function esc(s) {
+                    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                }
+                function walk(node, depth) {
+                    if (used >= budget) { truncated = true; return; }
+                    if (node.nodeType === 3) { push(esc(node.nodeValue || '')); return; }
+                    if (node.nodeType !== 1) return;
+                    var tag = node.tagName.toLowerCase();
+                    if (tag === 'script' || tag === 'style' || tag === 'noscript') return;
+                    var open = '<' + tag;
+                    for (var i = 0; i < node.attributes.length; i++) {
+                        var attr = node.attributes[i];
+                        var value = attr.value || '';
+                        if (value.length > 512) { value = value.substring(0, 512); truncated = true; }
+                        open += ' ' + attr.name + '="' + esc(value).replace(/"/g, '&quot;') + '"';
+                        if (open.length > budget) break;
+                    }
+                    open += '>';
+                    if (!push(open)) return;
+                    if (depth < 64) {
+                        for (var c = 0; c < node.childNodes.length; c++) {
+                            walk(node.childNodes[c], depth + 1);
+                            if (used >= budget) break;
+                        }
+                    } else if (node.childNodes.length > 0) {
+                        truncated = true;
+                    }
+                    push('</' + tag + '>');
+                }
+                walk(el, 0);
+                return JSON.stringify({html:parts.join(''), truncated:truncated});
             } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e)}); }
         })()"""
     }) },
@@ -308,14 +375,21 @@ fun browserGetLinksTool(): Tool = Tool(
                         if (!root) return JSON.stringify({error:'selector_not_found', selector:${jsString(selector)}});
                         var anchors = root.querySelectorAll('a[href]');
                         var out = [];
+                        var budget = 32768;
+                        var used = 0;
+                        var truncated = false;
                         for (var i=0; i<anchors.length && out.length<100; i++) {
                             var a = anchors[i];
                             var href = a.href || '';
                             var text = (a.innerText || a.textContent || '').replace(/\s+/g,' ').trim();
-                            if (text.length>200) text = text.substring(0,200);
+                            if (text.length>200) { text = text.substring(0,200); truncated = true; }
+                            if (href.length>2048) { truncated = true; continue; }
+                            if (used + href.length + text.length > budget) { truncated = true; break; }
+                            used += href.length + text.length;
                             out.push({href:href, text:text});
                         }
-                        return JSON.stringify({links:out, count:out.length});
+                        if (anchors.length > out.length && out.length >= 100) truncated = true;
+                        return JSON.stringify({links:out, count:out.length, total_anchors:anchors.length, truncated:truncated});
                     } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e)}); }
                 })()"""
                 parseJsResult(webView.evaluateJavascriptAsync(js))
@@ -461,3 +535,50 @@ fun browserWaitForTool(): Tool = Tool(
     },
 )
 
+
+/**
+ * Envelope for a finished browser_open wait. A page that never reached
+ * readyState=complete is reported as not ready, never as success, so the
+ * caller does not read or click a half-loaded page believing it arrived.
+ */
+internal fun navigationResult(ready: Boolean, currentUrl: String, title: String): JsonObject =
+    if (ready) {
+        buildJsonObject {
+            put("success", true)
+            put("ready_state_complete", true)
+            put("current_url", currentUrl)
+            put("title", title)
+        }
+    } else {
+        ToolErrors.envelopeFor(
+            error = "navigation_not_ready",
+            message = "Page did not finish loading within the wait budget",
+            hint = "The navigation was issued and the page may still be loading. Check browser_current_url, wait, or read the page before retrying browser_open.",
+            extra = ToolErrors.extraOf(
+                "success" to false,
+                "ready_state_complete" to false,
+                "current_url" to currentUrl,
+                "title" to title,
+            ),
+        )
+    }
+
+/** Error envelope for a refused browser_open target, or null when navigation may proceed. */
+private fun browserOpenVerdictEnvelope(
+    url: String?,
+    verdict: BrowserTargetVerdict?,
+): JsonObject? = when {
+    url == null ->
+        missingArgEnvelope("url", "url is required and must be a non-empty string")
+    verdict == BrowserTargetVerdict.SCHEME_NOT_ALLOWED ->
+        ToolErrors.envelopeFor(error = "scheme_not_allowed", message = "browser_open only accepts absolute http(s) URLs and about:blank", hint = "Pass a full https:// URL.")
+    verdict == BrowserTargetVerdict.INVALID_URL ->
+        ToolErrors.envelopeFor(error = "invalid_url", message = "browser_open requires an absolute http(s) URL with a host", hint = "Pass a full URL such as https://example.com/page.")
+    verdict == BrowserTargetVerdict.PRIVATE_TARGET ->
+        ToolErrors.envelopeFor(
+            error = "blocked_private_address",
+            message = "browser_open refuses private, loopback and link-local targets",
+            hint = "Use a public URL, or ask the user to enable assistant browser access to local network targets in network settings.",
+        )
+    else -> null
+}

@@ -36,6 +36,12 @@ fun runJsTool(
     skillManager: SkillManager,
     runner: JsSkillRunner,
     secretsStore: SkillSecretsStore,
+    /**
+     * Skills enabled for the calling assistant, read at execute time. The default
+     * denies everything: a caller that cannot name the enabled set must not be
+     * able to run arbitrary installed skills.
+     */
+    enabledSkills: suspend () -> Set<String> = { emptySet() },
 ): Tool = Tool(
     name = "run_js",
     description = """
@@ -46,29 +52,7 @@ fun runJsTool(
         query-wikipedia), render rich UI (interactive-map, qr-code), or use a third-party
         API (with secret_key).
     """.trimIndent().replace("\n", " "),
-    parameters = {
-        InputSchema.Obj(
-            properties = buildJsonObject {
-                put("skill_name", buildJsonObject {
-                    put("type", "string")
-                    put("description", "The name of the installed JS skill (matches the skill's frontmatter `name`).")
-                })
-                put("script", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Optional script file path within the skill directory. Defaults to `index.html` if omitted. Only paths the SKILL.md explicitly references should be passed.")
-                })
-                put("data", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Optional JSON string passed as the first argument to the JS skill's `ai_edge_gallery_get_result` function. Cap 64KB.")
-                })
-                put("secret_key", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Optional name of a stored secret to pass as the JS function's second argument. Use for skills that need an API key. The user manages secrets via Settings.")
-                })
-            },
-            required = listOf("skill_name"),
-        )
-    },
+    parameters = { runJsParameters() },
     needsApproval = { true },
     execute = { args ->
         val params = (args.jsonObjectOrNull ?: JsonObject(emptyMap()))
@@ -80,15 +64,45 @@ fun runJsTool(
         if (data.length > JsSkillRunner.MAX_DATA_LENGTH) {
             return@Tool err("data_too_large", "data exceeds 64KB cap")
         }
-        val secretKey = params.optString("secret_key")?.takeIf { it.isNotBlank() }
-        val secret = secretKey?.let { secretsStore.get(skillName, it) }.orEmpty()
-
+        // Same enablement gate as use_skill: an installed-but-not-enabled skill
+        // must not run (or receive its stored secret) for this assistant.
+        if (skillName !in enabledSkills()) {
+            return@Tool err(
+                "skill_not_enabled",
+                "Skill '$skillName' is not enabled for this assistant. " +
+                    "Enable it in Settings > Assistants > Skills first.",
+            )
+        }
         val skillDir = skillManager.getSkillDir(skillName)
             ?: return@Tool err("skill_not_found", "no installed skill named '$skillName'")
         val scriptFile = skillManager.resolveSkillFile(skillName, scriptName)
             ?: return@Tool err("invalid_script_path", "script path '$scriptName' is outside the skill directory")
         if (!scriptFile.exists()) {
             return@Tool err("script_not_found", "no file at '${scriptName}' inside skill '$skillName'")
+        }
+        // A non-default script must be the entry the skill itself declares in
+        // SKILL.md; the conventional index.html is allowed as the default entry.
+        if (scriptName != "index.html") {
+            val skillMd = skillManager.readSkillContent(skillName).orEmpty()
+            if (!skillMd.contains(scriptName)) {
+                return@Tool err(
+                    "script_not_declared",
+                    "script '$scriptName' is not referenced by '$skillName' SKILL.md",
+                )
+            }
+        }
+        val secretKey = params.optString("secret_key")?.takeIf { it.isNotBlank() }
+        val secret = if (secretKey == null) {
+            ""
+        } else {
+            // An explicitly named secret that is missing or unreadable is an
+            // error, never an empty string the script then fails on obscurely.
+            secretsStore.get(skillName, secretKey)
+                ?: return@Tool err(
+                    "secret_not_found",
+                    "no stored secret '$secretKey' for skill '$skillName'; " +
+                        "bind it in Settings or omit secret_key",
+                )
         }
 
         val outcome = runner.runScript(scriptFile = scriptFile, skillRootDir = skillDir, data = data, secret = secret)
@@ -99,45 +113,7 @@ fun runJsTool(
                 if (parsed.error != null) {
                     return@Tool err("js_error", parsed.error)
                 }
-                val parts = mutableListOf<UIMessagePart>()
-                // Image first — chat surface renders these prominently.
-                parsed.imageBase64?.let { b64 ->
-                    decodeBase64ImageToCacheFile(context, b64)?.let { f ->
-                        parts.add(UIMessagePart.Image(url = f.toUri().toString()))
-                    }
-                }
-                // Webview as a Text part with metadata; chat renderer (Phase 18B) detects
-                // and shows an embed. Relative URLs from the JS skill are resolved against
-                // the script file's parent directory and rewritten to `file://` so the
-                // embed Composable can load them without knowing the skill layout.
-                // Absolute http(s)/file/data URIs pass through unchanged.
-                parsed.webviewUrl?.let { url ->
-                    val resolvedUrl = resolveSkillWebviewUrl(url, scriptFile, skillDir)
-                    if (resolvedUrl != null) {
-                        parts.add(UIMessagePart.Text(
-                            text = parsed.text ?: "Open in a viewer",
-                            metadata = buildJsonObject {
-                                put("rikkahub.webview", buildJsonObject {
-                                    put("url", resolvedUrl)
-                                    put("iframe", parsed.webviewIframe)
-                                    put("aspect_ratio", parsed.webviewAspectRatio.toDouble())
-                                    put("source", "js_skill:$skillName")
-                                })
-                            }
-                        ))
-                    } else {
-                        val fallback = parsed.text
-                        if (!fallback.isNullOrBlank()) {
-                            parts.add(UIMessagePart.Text(fallback))
-                        }
-                    }
-                } ?: parsed.text?.takeIf { it.isNotBlank() }?.let { t ->
-                    parts.add(UIMessagePart.Text(t))
-                }
-                if (parts.isEmpty()) {
-                    parts.add(UIMessagePart.Text("(skill returned no result)"))
-                }
-                parts
+                jsResultParts(context, parsed, scriptFile, skillDir, skillName)
             }
         }
     },
@@ -200,4 +176,95 @@ internal fun resolveSkillWebviewUrl(
         return null
     }
     return "file://$targetCanonical$query"
+}
+
+private fun runJsParameters(): InputSchema.Obj = InputSchema.Obj(
+    properties = buildJsonObject {
+        put("skill_name", buildJsonObject {
+            put("type", "string")
+            put("description", "The name of the installed JS skill (matches the skill's frontmatter `name`).")
+        })
+        put("script", buildJsonObject {
+            put("type", "string")
+            put("description", "Optional script file path within the skill directory. Defaults to `index.html` if omitted. Only paths the SKILL.md explicitly references should be passed.")
+        })
+        put("data", buildJsonObject {
+            put("type", "string")
+            put("description", "Optional JSON string passed as the first argument to the JS skill's `ai_edge_gallery_get_result` function. Cap 64KB.")
+        })
+        put("secret_key", buildJsonObject {
+            put("type", "string")
+            put("description", "Optional name of a stored secret to pass as the JS function's second argument. Use for skills that need an API key. The user manages secrets via Settings.")
+        })
+    },
+    required = listOf("skill_name"),
+)
+
+/** Message parts for a successful JS skill result; declared-output failures are explicit. */
+private suspend fun jsResultParts(
+    context: Context,
+    parsed: JsSkillRunner.ParsedResult,
+    scriptFile: java.io.File,
+    skillDir: java.io.File,
+    skillName: String,
+): List<UIMessagePart> {
+        val parts = mutableListOf<UIMessagePart>()
+        val failures = mutableListOf<String>()
+        // Image first — chat surface renders these prominently. Decoding
+        // and cache writes run off the calling thread.
+        parsed.imageBase64?.let { b64 ->
+            when (
+                val image = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.IO,
+                ) { decodeBase64ImageToCacheFile(context, b64) }
+            ) {
+                is SkillImageResult.Ok ->
+                    parts.add(UIMessagePart.Image(url = image.file.toUri().toString()))
+                is SkillImageResult.Failed ->
+                    failures.add("image output could not be produced: ${image.detail}")
+            }
+        }
+        // Webview as a Text part with metadata; chat renderer (Phase 18B) detects
+        // and shows an embed. Relative URLs from the JS skill are resolved against
+        // the script file's parent directory and rewritten to `file://` so the
+        // embed Composable can load them without knowing the skill layout.
+        // Absolute http(s)/file/data URIs pass through unchanged.
+        parsed.webviewUrl?.let { url ->
+            val resolvedUrl = resolveSkillWebviewUrl(url, scriptFile, skillDir)
+            if (resolvedUrl != null) {
+                parts.add(UIMessagePart.Text(
+                    text = parsed.text ?: "Open in a viewer",
+                    metadata = buildJsonObject {
+                        put("rikkahub.webview", buildJsonObject {
+                            put("url", resolvedUrl)
+                            put("iframe", parsed.webviewIframe)
+                            put("aspect_ratio", parsed.webviewAspectRatio.toDouble())
+                            put("source", "js_skill:$skillName")
+                        })
+                    }
+                ))
+            } else {
+                failures.add(
+                    "webview output was rejected: url is outside the skill directory",
+                )
+                val fallback = parsed.text
+                if (!fallback.isNullOrBlank()) {
+                    parts.add(UIMessagePart.Text(fallback))
+                }
+            }
+        } ?: parsed.text?.takeIf { it.isNotBlank() }?.let { t ->
+            parts.add(UIMessagePart.Text(t))
+        }
+        if (failures.isNotEmpty()) {
+            // Declared outputs that could not be produced are reported as
+            // their own error part instead of being silently dropped.
+            if (parts.isEmpty()) {
+                return err("output_failed", failures.joinToString("; "))
+            }
+            parts.add(UIMessagePart.Text("[output error] " + failures.joinToString("; ")))
+        }
+        if (parts.isEmpty()) {
+            parts.add(UIMessagePart.Text("(skill returned no result)"))
+        }
+    return parts
 }

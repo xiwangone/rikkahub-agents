@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.webview
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,14 +36,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import me.rerere.rikkahub.R
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Bug01
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.network.NetworkRoute
 import me.rerere.rikkahub.data.network.NetworkScope
 import me.rerere.rikkahub.data.network.WebViewProxy
 import me.rerere.rikkahub.data.network.resolveProxyPasswordForAuth
@@ -49,9 +52,10 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.webview.WEB_VIEW_BASE_URL
 import me.rerere.rikkahub.ui.components.webview.WebView
 import me.rerere.rikkahub.ui.components.webview.WebViewContentCache
+import me.rerere.rikkahub.ui.components.webview.WebViewContentLoad
 import me.rerere.rikkahub.ui.components.webview.rememberWebViewState
-import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,21 +68,34 @@ fun WebViewPage(
     // WebView proxy override when the page opens. A route change while the page
     // is open only takes effect on the next open (the override is app-wide).
     val settingsStore = koinInject<SettingsStore>()
+    // The page loads only after the proxy override is confirmed in effect,
+    // so the first request cannot leave through the previous route. When a
+    // proxy route is selected but the platform cannot apply it, the page
+    // shows that instead of silently going direct.
+    var proxyState by remember { mutableStateOf<ProxyGateState>(ProxyGateState.Applying) }
     LaunchedEffect(Unit) {
         val net = settingsStore.settingsFlow.value.networkSetting
-        WebViewProxy.apply(
-            route = net.routing.resolveRoute(scope = NetworkScope.BROWSER),
+        val route = net.routing.resolveRoute(scope = NetworkScope.BROWSER)
+        val applied = WebViewProxy.applyAndAwait(
+            route = route,
             proxyUrl = net.proxyUrl,
             proxyUsername = net.proxyUsername,
             proxyPassword = resolveProxyPasswordForAuth(net.proxyPassword),
         )
-    }
-    // 缓存 HTML 在 IO 线程读盘，组合期不再主线程读文件。
-    val content by produceState(initialValue = "", contentId) {
-        value = withContext(Dispatchers.IO) {
-            WebViewContentCache.load(context.cacheDir, contentId).orEmpty()
+        proxyState = if (!applied && route == NetworkRoute.PROXY) {
+            ProxyGateState.Unsupported
+        } else {
+            ProxyGateState.Ready
         }
     }
+    // Cached HTML is read on the IO dispatcher; missing, oversized and
+    // unreadable entries stay distinct so the page can explain itself.
+    val contentLoad by produceState<WebViewContentLoad?>(initialValue = null, contentId) {
+        value = withContext(Dispatchers.IO) {
+            WebViewContentCache.loadResult(context.cacheDir, contentId)
+        }
+    }
+    val content = (contentLoad as? WebViewContentLoad.Found)?.content.orEmpty()
     val state =
         if (url.isNotEmpty()) {
             rememberWebViewState(
@@ -174,14 +191,58 @@ fun WebViewPage(
                 },
             )
         },
-    ) {
-        WebView(
-            state = state,
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(it),
-        )
+    ) { padding ->
+        val contentErrorRes = when {
+            url.isNotEmpty() -> null
+            contentLoad == WebViewContentLoad.Missing -> R.string.webview_preview_missing
+            contentLoad == WebViewContentLoad.TooLarge ||
+                contentLoad == WebViewContentLoad.Failed -> R.string.webview_preview_failed
+            else -> null
+        }
+        when {
+            proxyState == ProxyGateState.Applying ||
+                (url.isEmpty() && contentLoad == null) -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            proxyState == ProxyGateState.Unsupported -> {
+                Text(
+                    text = stringResource(
+                        R.string.setting_page_network_routing_webview_unsupported,
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(16.dp),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            contentErrorRes != null -> {
+                Text(
+                    text = stringResource(contentErrorRes),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(16.dp),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            else -> {
+                WebView(
+                    state = state,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                )
+            }
+        }
     }
 
     if (showConsoleSheet) {
@@ -237,3 +298,6 @@ fun WebViewPage(
         }
     }
 }
+
+/** Whether the browser proxy override is confirmed before the page loads. */
+private enum class ProxyGateState { Applying, Ready, Unsupported }

@@ -38,6 +38,11 @@ object SkillZipImporter {
     private const val TAG = "SkillZipImporter"
     private const val MAX_ENTRIES = 200
     private const val MAX_UNCOMPRESSED_BYTES = 20L * 1024 * 1024
+
+    // Compressed-input cap: a legitimate archive of a 20 MiB package compresses to
+    // at most roughly its uncompressed size, so a small overhead allowance is
+    // enough; anything larger is refused while spooling, before it fills cache.
+    private const val MAX_COMPRESSED_BYTES = 24L * 1024 * 1024
     private const val COPY_BUF = 8 * 1024
 
     /** What zip tools on Chinese Windows write raw entry-name bytes as, without setting the
@@ -66,12 +71,29 @@ object SkillZipImporter {
         // below), and the caller's InputStream is single-use / not resettable. Placed next to
         // destDir rather than inside it so it never shows up in the locateSkillRoot search
         // below, and is always removed in the finally regardless of outcome.
+        // The temp file is created first and removed on every path, including a
+        // spool failure part-way through the copy.
         val spooledZip = try {
-            File.createTempFile("skill-import-", ".zip", destDir.parentFile ?: destDir).also { f ->
-                f.outputStream().use { out -> input.copyTo(out) }
+            File.createTempFile("skill-import-", ".zip", destDir.parentFile ?: destDir)
+        } catch (e: IOException) {
+            return Result.failure(SkillZipError.IoError(e.message ?: "failed to read zip"))
+        }
+        var spoolOk = false
+        try {
+            spoolOk = spoolBounded(input, spooledZip)
+            if (!spoolOk) {
+                return Result.failure(
+                    SkillZipError.TooLarge(
+                        "compressed size exceeds ${MAX_COMPRESSED_BYTES / 1024 / 1024} MB",
+                    ),
+                )
             }
         } catch (e: IOException) {
             return Result.failure(SkillZipError.IoError(e.message ?: "failed to read zip"))
+        } finally {
+            // Removed on every spool failure; the success path deletes it after
+            // extraction below.
+            if (!spoolOk) spooledZip.delete()
         }
         val entryNameCharset = runCatching { detectZipEntryNameCharset(spooledZip) }
             .getOrDefault(Charsets.UTF_8)
@@ -118,6 +140,15 @@ object SkillZipImporter {
                         return Result.failure(SkillZipError.PathTraversal(name))
                     }
                     if (entry.isDirectory) {
+                        // A directory entry carrying a body is malformed for this
+                        // importer; counting it would bypass the byte accounting,
+                        // so it is refused instead of silently skipped.
+                        if (zis.read() >= 0) {
+                            cleanup(destDir)
+                            return Result.failure(
+                                SkillZipError.IoError("directory entry carries data: $name"),
+                            )
+                        }
                         target.mkdirs()
                         zis.closeEntry()
                         continue
@@ -195,10 +226,29 @@ object SkillZipImporter {
      * GBK for a truly corrupt archive just means the real pass below hits the same exception
      * again and reports the same [SkillZipError.IoError] as it did before this change.
      */
+    /** Copy [input] to [target] counting bytes; false when over the cap. */
+    private fun spoolBounded(input: InputStream, target: File): Boolean {
+        var total = 0L
+        target.outputStream().use { out ->
+            val buffer = ByteArray(COPY_BUF)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_COMPRESSED_BYTES) return false
+                out.write(buffer, 0, read)
+            }
+        }
+        return true
+    }
+
     private fun detectZipEntryNameCharset(file: File): Charset {
         val malformed = try {
             java.util.zip.ZipFile(file, Charsets.UTF_8).use { zf ->
-                zf.entries().asSequence().any { it.name.contains('\uFFFD') }
+                // Bounded pre-scan: the entry cap is enforced again in the real
+                // pass, so probing more names than that is wasted work.
+                zf.entries().asSequence().take(MAX_ENTRIES + 1)
+                    .any { it.name.contains('\uFFFD') }
             }
         } catch (_: IllegalArgumentException) {
             true

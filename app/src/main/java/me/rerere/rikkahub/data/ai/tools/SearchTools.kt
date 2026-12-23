@@ -116,11 +116,13 @@ fun createSearchTools(settings: Settings): Set<Tool> {
                             defaultValue = { SearchServiceOptions.DEFAULT })
                         val options = configuredOptions.withResolvedVaultCredentials()
                         val service = SearchService.getService(options)
-                        val result = service.scrape(
-                            params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
-                            commonOptions = settings.searchCommonOptions,
-                            serviceOptions = options,
-                        ).getOrThrow().copy(retrievedAt = Clock.System.now().toString())
+                        val result = boundScrapeToolResult(
+                            service.scrape(
+                                params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
+                                commonOptions = settings.searchCommonOptions,
+                                serviceOptions = options,
+                            ).getOrThrow(),
+                        ).copy(retrievedAt = Clock.System.now().toString())
                         val payload = JsonInstantPretty.encodeToJsonElement(result).jsonObject
                         listOf(UIMessagePart.Text(payload.toString()))
                     }
@@ -128,3 +130,33 @@ fun createSearchTools(settings: Settings): Set<Tool> {
         }
     }
 }
+
+private const val SCRAPE_TOOL_MAX_PAGES = 20
+private const val SCRAPE_TOOL_MAX_CONTENT_CHARS = 32 * 1024
+
+/**
+ * Bound a scrape result before it enters the tool message, whichever
+ * service produced it. Truncation is marked in the text itself.
+ */
+internal fun boundScrapeToolResult(
+    result: me.rerere.search.ScrapedResult,
+): me.rerere.search.ScrapedResult = result.copy(
+    urls = result.urls.take(SCRAPE_TOOL_MAX_PAGES).map { page ->
+        page.copy(
+            url = page.url.take(2_048),
+            content = if (page.content.length > SCRAPE_TOOL_MAX_CONTENT_CHARS) {
+                page.content.take(SCRAPE_TOOL_MAX_CONTENT_CHARS) +
+                    "\n[truncated ${page.content.length - SCRAPE_TOOL_MAX_CONTENT_CHARS} chars]"
+            } else {
+                page.content
+            },
+            metadata = page.metadata?.let { metadata ->
+                metadata.copy(
+                    title = metadata.title?.take(500),
+                    description = metadata.description?.take(2_000),
+                    language = metadata.language?.take(35),
+                )
+            },
+        )
+    },
+)

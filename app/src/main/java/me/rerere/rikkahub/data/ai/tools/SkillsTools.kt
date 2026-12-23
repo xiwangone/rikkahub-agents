@@ -51,10 +51,46 @@ fun createSkillTools(
     fun fallbackReadBody(name: String): String? =
         metaDir(name)?.let { dir ->
             SkillPaths.resolveLocalizedSkillFile(dir, "SKILL.md", SkillLocale.currentLocaleTag())
-                ?.takeIf { it.exists() }
-                ?.readText()
+                ?.takeIf { it.isFile }
+                ?.let {
+                    me.rerere.rikkahub.data.files.readBoundedSkillText(
+                        it,
+                        SkillManager.MAX_SKILL_FILE_BYTES,
+                    )
+                }
                 ?.let { SkillFrontmatterParser.extractBody(it) }
         }
+
+    // Fallback content read with the same containment and size rules as the
+    // SkillManager path; failure reasons stay distinct instead of collapsing to
+    // a null that a caller might retry with an unbounded read.
+    fun fallbackContentResult(name: String): me.rerere.rikkahub.data.files.SkillContentResult {
+        val dir = metaDir(name)
+            ?: return me.rerere.rikkahub.data.files.SkillContentResult.NotFound
+        val file = SkillPaths.resolveSkillFile(dir, "SKILL.md")
+            ?: return me.rerere.rikkahub.data.files.SkillContentResult.PathRejected
+        if (!file.isFile) return me.rerere.rikkahub.data.files.SkillContentResult.NotFound
+        val raw = me.rerere.rikkahub.data.files.readBoundedSkillText(
+            file,
+            SkillManager.MAX_SKILL_FILE_BYTES,
+        ) ?: return me.rerere.rikkahub.data.files.SkillContentResult.TooLarge(file.length())
+        val frontmatter = SkillFrontmatterParser.parse(raw)
+        val declaredName = frontmatter["name"]?.takeIf { it.isNotBlank() }
+            ?: return me.rerere.rikkahub.data.files.SkillContentResult.InvalidMetadata("missing name")
+        val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
+            ?: return me.rerere.rikkahub.data.files.SkillContentResult.InvalidMetadata(
+                "missing description",
+            )
+        return me.rerere.rikkahub.data.files.SkillContentResult.Ok(
+            me.rerere.rikkahub.data.files.SkillContent(
+                name = declaredName,
+                description = description,
+                format = frontmatter["format"]?.takeIf { it.isNotBlank() },
+                sourceLabel = frontmatter["source-url"]?.takeIf { it.isNotBlank() },
+                contentMd = SkillFrontmatterParser.extractBody(raw),
+            ),
+        )
+    }
 
     // Local accessors; null skillManager routes through the fallback above.
     fun readBody(skillName: String): String? =
@@ -66,16 +102,9 @@ fun createSkillTools(
         skillGetContentTool(
             enabledSkills = enabledSkills,
             allSkills = allSkills,
-            contentReader = { name -> skillManager?.getContent(name) ?: metaDir(name)?.let { dir ->
-                val file = dir.resolve("SKILL.md")
-                if (!file.exists()) null else me.rerere.rikkahub.data.files.SkillContent(
-                    name = name,
-                    description = "",
-                    format = null,
-                    sourceLabel = null,
-                    contentMd = SkillFrontmatterParser.extractBody(file.readText()),
-                )
-            } },
+            contentReader = { name ->
+                skillManager?.getContentResult(name) ?: fallbackContentResult(name)
+            },
         ),
         Tool(
             name = "use_skill",
@@ -106,8 +135,13 @@ fun createSkillTools(
                                 skillManager?.readSkillFileCached(skill.name, path)
                                     ?: metaDir(skill.name)?.let { dir ->
                                         SkillPaths.resolveLocalizedSkillFile(dir, path, SkillLocale.currentLocaleTag())
-                                            ?.takeIf { it.exists() }
-                                            ?.readText()
+                                            ?.takeIf { it.isFile }
+                                            ?.let {
+                                                me.rerere.rikkahub.data.files.readBoundedSkillText(
+                                                    it,
+                                                    SkillManager.MAX_SKILL_FILE_BYTES,
+                                                )
+                                            }
                                     }
                             }
                         }.getOrNull()
@@ -263,7 +297,11 @@ fun createSkillTools(
                 if (target.length() > SkillManager.MAX_SKILL_FILE_BYTES) {
                     return@Tool tooLargeErr(target)
                 }
-                listOf(UIMessagePart.Text(target.readText()))
+                val text = me.rerere.rikkahub.data.files.readBoundedSkillText(
+                    target,
+                    SkillManager.MAX_SKILL_FILE_BYTES,
+                ) ?: return@Tool tooLargeErr(target)
+                listOf(UIMessagePart.Text(text))
             }
         )
     )

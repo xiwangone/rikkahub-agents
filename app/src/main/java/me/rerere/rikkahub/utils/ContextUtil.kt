@@ -216,7 +216,9 @@ fun Context.exportImage(
                     1,
                 )
             }
-            return
+            // Report the failure instead of returning as if the image was
+            // saved; callers show a failure message on exception.
+            throw IOException("Storage permission not granted")
         }
     }
 
@@ -236,13 +238,17 @@ fun Context.exportImage(
                     ?: error("MediaStore returned no URI for $fileName")
             outputStream = contentResolver.openOutputStream(uri)
                 ?: error("Could not open output stream for $fileName")
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)) {
+                "Failed to encode image as PNG"
+            }
         } else {
             // Android 9及以下直接写入文件
             val imagesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
             val image = File(imagesDir, fileName)
             outputStream = FileOutputStream(image)
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)) {
+                "Failed to encode image as PNG"
+            }
 
             // 通知图库更新
             @Suppress("DEPRECATION") // MediaStore is the modern path; this still works for gallery refresh

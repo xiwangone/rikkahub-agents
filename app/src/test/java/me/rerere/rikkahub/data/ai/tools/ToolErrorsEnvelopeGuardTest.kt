@@ -25,8 +25,12 @@ class ToolErrorsEnvelopeGuardTest {
         "ToolErrors.kt" to Int.MAX_VALUE,
         // appendHumanErrorToToolResult 对旧扁平形状的兼容分支（输入侧，非新错误）
         "LocalToolOption.kt" to 1,
-        // 嵌套数据：batch 汇总每项的 error
-        "FileBatchTools.kt" to 1,
+        // 嵌套数据：batch 汇总每项的 error（删除汇总与批量汇总两处）
+        "FileBatchTools.kt" to 2,
+        // 嵌套数据：逐路径删除结果每项的 error
+        "FileManagerTool.kt" to 6,
+        // 嵌套数据：batch_read 每项与删除预览对象的 error
+        "FileAuditTools.kt" to 7,
         // 嵌套数据：tried_hosts 数组元素的 error
         "SshHostsTool.kt" to 1,
         // 诊断对象：MCP server 状态视图的 error 字段

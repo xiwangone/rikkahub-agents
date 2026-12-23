@@ -112,14 +112,16 @@ internal fun buildExtractEnvelope(
                     })
                 }
             })
+            put("links_count", page.links.size)
         } else {
             put("text", page.text)
         }
-        put("truncated", page.truncated || bodyTruncated)
+        val boundedHeaders = headers?.let { boundHeaders(it) }
+        put("truncated", page.truncated || bodyTruncated || boundedHeaders?.second == true)
         put("body_truncated", bodyTruncated)
         page.nextStartIndex?.let { put("next_start_index", it) }
-        headers?.let { h ->
-            put("headers", buildJsonObject { h.forEach { (k, v) -> put(k, v) } })
+        boundedHeaders?.let { (bounded, _) ->
+            put("headers", buildJsonObject { bounded.forEach { (k, v) -> put(k, v) } })
         }
     }.toString()
 }
@@ -310,7 +312,9 @@ private suspend fun performWebFetch(
                         put("body", decoded)
                         put("body_truncated", bodyTruncated)
                         headerMap?.let { h ->
-                            put("headers", buildJsonObject { h.forEach { (k, v) -> put(k, v) } })
+                            val (bounded, headersTruncated) = boundHeaders(h)
+                            put("headers", buildJsonObject { bounded.forEach { (k, v) -> put(k, v) } })
+                            if (headersTruncated) put("headers_truncated", true)
                         }
                     }.toString()
                 } else {
@@ -396,4 +400,14 @@ internal fun decodeBody(raw: ByteArray, len: Int, contentType: String?): String 
         ?.let { name -> runCatching { Charset.forName(name.trim()) }.getOrNull() }
         ?: Charsets.UTF_8
     return String(raw, 0, minOf(len, raw.size), charset)
+}
+
+/** Cap response headers copied into a tool result; returns the map and a truncation flag. */
+internal fun boundHeaders(headers: Map<String, String>): Pair<Map<String, String>, Boolean> {
+    var truncated = headers.size > 50
+    val bounded = headers.entries.take(50).associate { (name, value) ->
+        if (value.length > 1024) truncated = true
+        name.take(256) to value.take(1024)
+    }
+    return bounded to truncated
 }

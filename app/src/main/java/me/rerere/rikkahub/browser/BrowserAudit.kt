@@ -7,6 +7,7 @@ import me.rerere.rikkahub.data.log.FileLogSink
 import me.rerere.rikkahub.utils.LogRedactor
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -41,11 +42,13 @@ object BrowserAudit {
     /** Same key within this window is recorded once (polls would otherwise flood the log). */
     private const val DEDUP_WINDOW_MS = 2_000L
 
-    /** Upper bound on the dedup table; expired keys are dropped first. */
-    private const val MAX_DEDUP_KEYS = 512
+    /** Hard upper bound on the dedup table; oldest keys are evicted first. */
+    internal const val MAX_DEDUP_KEYS = 512
 
     private val lock = Any()
-    private val lastEmitAt = HashMap<String, Long>()
+    // Insertion-ordered so the eldest entry can be evicted at the cap.
+    // Keys are fixed-length digests, never the full URL.
+    private val lastEmitAt = LinkedHashMap<String, Long>()
 
     /**
      * Records a page mutation the model asked for. [detail] must be non-secret metadata
@@ -112,6 +115,9 @@ object BrowserAudit {
         writeLine("net|$upper|$url|$mainFrame|$origin", line)
     }
 
+    /** Current dedup table size; exposed for tests of the hard cap. */
+    internal fun dedupTableSize(): Int = synchronized(lock) { lastEmitAt.size }
+
     private fun maskedUrl(url: String?): String = if (url.isNullOrBlank()) "-" else LogRedactor.maskUrl(url)
 
     private val stampFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS", Locale.US)
@@ -124,17 +130,27 @@ object BrowserAudit {
         line: String,
     ) {
         val now = SystemClock.elapsedRealtime()
+        val key = auditDedupKey(dedupKey)
         synchronized(lock) {
-            val last = lastEmitAt[dedupKey]
+            val last = lastEmitAt[key]
             if (last != null && now - last < DEDUP_WINDOW_MS) return
-            if (lastEmitAt.size >= MAX_DEDUP_KEYS) {
-                val cutoff = now - DEDUP_WINDOW_MS
-                lastEmitAt.entries.removeAll { it.value < cutoff }
+            // Refresh insertion order, then evict eldest entries until
+            // the hard cap holds even under a burst of distinct keys.
+            lastEmitAt.remove(key)
+            lastEmitAt[key] = now
+            while (lastEmitAt.size > MAX_DEDUP_KEYS) {
+                val eldest = lastEmitAt.keys.firstOrNull() ?: break
+                lastEmitAt.remove(eldest)
             }
-            lastEmitAt[dedupKey] = now
         }
         // AppLog.i writes logcat unconditionally and the in-app buffer when enabled.
         AppLog.i(TAG, line)
         FileLogSink.append(FileLogSink.KIND_BROWSER, line)
     }
+}
+
+/** Fixed-length digest used as the audit dedup key, so URLs are not retained. */
+internal fun auditDedupKey(raw: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
 }

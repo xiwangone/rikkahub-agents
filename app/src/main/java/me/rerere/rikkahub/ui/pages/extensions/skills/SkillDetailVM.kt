@@ -119,6 +119,20 @@ class SkillDetailVM(
             _checkingUpdate.value = true
             try {
                 _updateCheck.value = originStore.checkUpdate(skillName)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: java.io.IOException) {
+                // A failed check must surface as a failure state, not vanish into
+                // the finally block leaving the previous preview on screen.
+                _updateCheck.value = SkillUpdateCheck.Failed(
+                    "check_failed",
+                    e.message ?: "update check failed",
+                )
+            } catch (e: IllegalStateException) {
+                _updateCheck.value = SkillUpdateCheck.Failed(
+                    "check_failed",
+                    e.message ?: "update check failed",
+                )
             } finally {
                 _checkingUpdate.value = false
                 // The check persisted badge fields; re-read so the card reflects them.
@@ -134,7 +148,7 @@ class SkillDetailVM(
     fun applyUpdate(onResult: (Boolean) -> Unit) {
         val available = _updateCheck.value as? SkillUpdateCheck.Available ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            val ok = originStore.applyUpdate(skillName, available.files)
+            val ok = originStore.applyUpdate(skillName, available)
             if (ok) _updateCheck.value = null
             loadFiles()
             refreshOrigin()
@@ -152,6 +166,8 @@ class SkillDetailVM(
     }
 
     fun bindSource(url: String, onResult: (Boolean) -> Unit) {
+        // Re-binding invalidates any preview fetched from the previous source.
+        _updateCheck.value = null
         viewModelScope.launch(Dispatchers.IO) {
             val ok = originStore.bindRemoteSource(skillName, url.trim(), "user")
             refreshOrigin()

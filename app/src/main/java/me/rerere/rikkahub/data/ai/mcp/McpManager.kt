@@ -87,8 +87,25 @@ class McpManager(
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(120, TimeUnit.SECONDS)
-        .followSslRedirects(true)
-        .followRedirects(true)
+        // Redirects are followed by McpRedirectGuardInterceptor instead of
+        // OkHttp so every hop is re-checked before it is sent: same-origin
+        // passes, cross-host is re-validated (headless loopback refused,
+        // self-hosted LAN stays reachable), https downgrades follow the
+        // network-settings switch, and credential headers do not follow
+        // a redirect to another origin. The cleartext gate installed by
+        // LoggedOkHttpClients still applies per hop on top of this.
+        .followSslRedirects(false)
+        .followRedirects(false)
+        .addInterceptor(
+            McpRedirectGuardInterceptor(
+                headlessProvider = {
+                    me.rerere.rikkahub.data.ai.mcp.control.McpUrlGuard.currentlyHeadless()
+                },
+                allowHttpsDowngradeProvider = {
+                    me.rerere.common.http.CleartextGate.allowHttpsDowngrade
+                },
+            )
+        )
         .build()
         .also { me.rerere.rikkahub.utils.NetworkChangeMonitor.register(it) }
 
@@ -135,6 +152,9 @@ class McpManager(
     private val reconnectJobs: ConcurrentHashMap<Uuid, Job> = ConcurrentHashMap()
     private val reconnectAttempts: ConcurrentHashMap<Uuid, Int> = ConcurrentHashMap()
     private val lifecycleLocks = ConcurrentHashMap<Uuid, Mutex>()
+
+    /** Per-server tool-call concurrency gates; see [McpCallGate]. */
+    private val callGates = ConcurrentHashMap<Uuid, McpCallGate>()
     val syncingStatus = MutableStateFlow<Map<Uuid, McpStatus>>(mapOf())
 
     private fun lockFor(id: Uuid): Mutex = lifecycleLocks.getOrPut(id) { Mutex() }
@@ -215,7 +235,9 @@ class McpManager(
             .flatMap { server ->
                 server.commonOptions.tools
                     .filter { tool -> tool.enable }
-                    .map { tool -> Triple(server.id, server.commonOptions.name, tool) }
+                    // Bound legacy stored definitions before they reach the
+                    // model tool list; sync bounds new discoveries already.
+                    .map { tool -> Triple(server.id, server.commonOptions.name, tool.withinModelBudget()) }
             }
     }
 
@@ -246,26 +268,97 @@ class McpManager(
                 if (client.transport == null) client.connect(getTransport(config))
             }
         }
-        val result = client.callTool(
-            request = CallToolRequest(
-                params = CallToolRequestParams(
-                    name = toolName,
-                    arguments = args,
+        val gate = callGates.getOrPut(serverId) { McpCallGate() }
+        return gate.withPermit(
+            onBusy = {
+                AppLog.w(TAG, "callTool: server ${config.commonOptions.name} busy, rejecting $toolName")
+                me.rerere.rikkahub.data.ai.tools.ToolErrors.partsFor(
+                    error = "mcp_server_busy",
+                    message = "MCP server '${config.commonOptions.name}' is busy: too many " +
+                        "concurrent tool calls (limit ${gate.maxConcurrent} running, " +
+                        "${gate.maxQueued} queued). The call was not executed; retry shortly.",
+                    extra = me.rerere.rikkahub.data.ai.tools.ToolErrors.extraOf(
+                        "server" to config.commonOptions.name,
+                        "tool" to toolName,
+                        "executed" to false,
+                    ),
+                )
+            },
+        ) {
+            val rawResult = client.callTool(
+                request = CallToolRequest(
+                    params = CallToolRequestParams(
+                        name = toolName,
+                        arguments = args,
+                    ),
                 ),
-            ),
-            options = RequestOptions(timeout = 120.seconds),
-        )
-        return result.content.map {
-            when(it) {
-                is TextContent -> UIMessagePart.Text(it.text)
-                is ImageContent -> convertImageContentToFilePart(it)
-                else -> UIMessagePart.Text(JsonInstant.encodeToString(it))
+                options = RequestOptions(timeout = 120.seconds),
+            )
+            // Bound the result at the client boundary (text truncation with
+            // markers, image size checked before decoding, excess blocks
+            // dropped with a marker) before anything reaches disk or the
+            // model context.
+            val result = sanitizeCallToolResult(rawResult)
+            val parts = mutableListOf<UIMessagePart>()
+            if (result.isError == true) {
+                // MCP tool-level failure: surface it as an explicit error
+                // envelope ahead of the server's own content instead of
+                // letting the content read as a successful result.
+                parts += me.rerere.rikkahub.data.ai.tools.ToolErrors.partsFor(
+                    error = "mcp_tool_error",
+                    message = "MCP tool '$toolName' on server '${config.commonOptions.name}' " +
+                        "reported an error (isError=true)" +
+                        if (result.content.isEmpty()) " with no content." else "; details follow.",
+                    extra = me.rerere.rikkahub.data.ai.tools.ToolErrors.extraOf(
+                        "server" to config.commonOptions.name,
+                        "tool" to toolName,
+                    ),
+                )
             }
+            result.content.forEach { block ->
+                parts += when (block) {
+                    is TextContent -> UIMessagePart.Text(block.text)
+                    is ImageContent -> convertImageContentToFilePart(block)
+                    else -> UIMessagePart.Text(JsonInstant.encodeToString(block))
+                }
+            }
+            // Structured content with no text block to carry it: render it
+            // (already size-bounded) instead of returning an empty result.
+            val structured = result.structuredContent
+            if (structured != null && result.content.none { it is TextContent }) {
+                val bounded = truncateUtf8(structured.toString(), McpBudgets.MAX_BLOCK_TEXT_BYTES)
+                parts += UIMessagePart.Text(
+                    bounded.withTruncationMarker(McpBudgets.MAX_BLOCK_TEXT_BYTES)
+                )
+            }
+            parts
         }
     }
 
-    private suspend fun convertImageContentToFilePart(image: ImageContent): UIMessagePart.Image {
-        val bytes = Base64.decode(image.data)
+    private suspend fun convertImageContentToFilePart(image: ImageContent): UIMessagePart {
+        // Length is checked on the encoded form before decoding, and again
+        // on the decoded bytes; an oversized or undecodable image becomes
+        // an explicit error part instead of failing the whole result.
+        if (image.data.length.toLong() > maxBase64Chars(McpBudgets.MAX_IMAGE_BYTES)) {
+            return UIMessagePart.Text(
+                "[image content omitted: base64_chars=${image.data.length} exceeds " +
+                    "limit_bytes=${McpBudgets.MAX_IMAGE_BYTES}; ask the server for a smaller image]"
+            )
+        }
+        val bytes = try {
+            Base64.decode(image.data)
+        } catch (e: IllegalArgumentException) {
+            AppLog.w(TAG, "convertImageContentToFilePart: invalid base64 image data", e)
+            return UIMessagePart.Text(
+                "[image content omitted: invalid base64 data, base64_chars=${image.data.length}]"
+            )
+        }
+        if (bytes.size > McpBudgets.MAX_IMAGE_BYTES) {
+            return UIMessagePart.Text(
+                "[image content omitted: decoded_bytes=${bytes.size} exceeds " +
+                    "limit_bytes=${McpBudgets.MAX_IMAGE_BYTES}; ask the server for a smaller image]"
+            )
+        }
         val ext = android.webkit.MimeTypeMap.getSingleton()
             .getExtensionFromMimeType(image.mimeType) ?: "bin"
         val entity = filesManager.saveUploadFromBytes(
@@ -399,44 +492,22 @@ class McpManager(
             client.connect(getTransport(config))
         }
         val serverTools = client.listTools().tools
-        // 只记工具名：完整工具定义（含长描述与参数表）体积巨大且属详单，不该占重要日志。
-        AppLog.d(TAG, "sync: tools: ${serverTools.joinToString { it.name }}")
+        // 只记工具名（截断到前 20 个）：完整工具定义体积巨大，且服务端返回的
+        // 工具数量本身不受信任，不能整表拼进日志。
+        AppLog.d(
+            TAG,
+            "sync: ${serverTools.size} tools: " +
+                serverTools.take(20).joinToString { it.name.take(64) }
+        )
         settingsStore.update { old ->
             old.copy(
                 mcpServers = old.mcpServers.map { serverConfig ->
                     if (serverConfig.id != config.id) return@map serverConfig
                     val common = serverConfig.commonOptions
-                    val tools = common.tools.toMutableList()
-
-                    if (serverTools.isEmpty() && tools.isNotEmpty()) {
-                        // 服务端返回空列表且存量非空：视为瞬时故障或权限骤降，不做合并，
-                        // 否则会把已存工具（含用户手动开关）一次性抹掉并持久化。
-                        AppLog.w(TAG, "sync: ignoring empty tool list from ${common.name}, keeping ${tools.size} stored tools")
-                    } else {
-                        // 基于server对比
-                        serverTools.forEach { serverTool ->
-                            val tool = tools.find { it.name == serverTool.name }
-                            if (tool == null) {
-                                tools.add(
-                                    McpTool(
-                                        name = serverTool.name,
-                                        description = serverTool.description,
-                                        enable = true,
-                                        inputSchema = serverTool.inputSchema.toSchema()
-                                    )
-                                )
-                            } else {
-                                val index = tools.indexOf(tool)
-                                tools[index] = tool.copy(
-                                    description = serverTool.description,
-                                    inputSchema = serverTool.inputSchema.toSchema()
-                                )
-                            }
-                        }
-
-                        // 删除不在server内的
-                        tools.removeIf { tool -> serverTools.none { it.name == tool.name } }
-                    }
+                    // Shared merge point: preserves user switches, ignores an
+                    // empty server list when stored tools exist, and applies
+                    // the tool-list budget before anything is persisted.
+                    val tools = mergeTools(common.tools, serverTools)
 
                     // 更新clients: rekey the live Client under the freshened config (same id,
                     // updated tools). Drop ALL keys for this id first — not just the `config`

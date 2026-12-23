@@ -204,6 +204,65 @@ class SkillUrlImporterTest {
         assertTrue(r is SkillUrlImporter.Result.Err)
         assertEquals("invalid_name", (r as SkillUrlImporter.Result.Err).code)
     }
+    @Test fun `private literal hosts rejected unless explicitly allowed`() {
+        for (bad in listOf(
+            "http://192.168.1.10/skill.md",
+            "http://10.0.0.5/skill.md",
+            "http://172.16.0.9/skill.md",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[fd00::1]/skill.md",
+        )) {
+            val r = importer.checkUrl(bad)
+            assertNotNull("expected private reject for $bad", r)
+            assertEquals("private_host_rejected", r!!.first)
+            assertNull(
+                "explicit confirmation allows the exact host: $bad",
+                importer.checkUrl(bad, allowPrivateHost = true),
+            )
+        }
+    }
+
+    @Test fun `missing description refused before save`() {
+        val saver = TempDirSkillSaver()
+        val localImporter = SkillUrlImporter(skillManager = saver)
+        val md = "---\nname: no-desc\n---\nbody"
+        val r = localImporter.importFromText(md, sourceLabel = null)
+        assertTrue(r is SkillUrlImporter.Result.Err)
+        assertEquals("missing_description", (r as SkillUrlImporter.Result.Err).code)
+        assertFalse(saver.skillExists("no-desc"))
+    }
+
+    @Test fun `expected name mismatch refused before save`() {
+        val saver = TempDirSkillSaver()
+        val localImporter = SkillUrlImporter(skillManager = saver)
+        val md = "---\nname: other-skill\ndescription: x\n---\nbody"
+        val r = localImporter.importFromText(md, sourceLabel = null, expectedName = "wanted")
+        assertTrue(r is SkillUrlImporter.Result.Err)
+        assertEquals("name_mismatch", (r as SkillUrlImporter.Result.Err).code)
+        assertFalse(saver.skillExists("other-skill"))
+    }
+
+    @Test fun `overwrite needs explicit confirmation and snapshots first`() {
+        val saver = TempDirSkillSaver()
+        val localImporter = SkillUrlImporter(skillManager = saver)
+        val md = "---\nname: dup\ndescription: x\n---\nbody"
+        assertTrue(localImporter.importFromText(md, sourceLabel = null) is SkillUrlImporter.Result.Ok)
+        val refused = localImporter.importFromText(md, sourceLabel = null)
+        assertTrue(refused is SkillUrlImporter.Result.Err)
+        assertEquals("skill_exists", (refused as SkillUrlImporter.Result.Err).code)
+        val allowed = localImporter.importFromText(md, sourceLabel = null, allowOverwrite = true)
+        assertTrue(allowed is SkillUrlImporter.Result.Ok)
+        assertEquals(listOf("dup"), saver.backedUpNames)
+    }
+
+    @Test fun `origin record failure surfaces as warning not silent success`() {
+        val saver = TempDirSkillSaver().apply { recordOriginResult = false }
+        val localImporter = SkillUrlImporter(skillManager = saver)
+        val md = "---\nname: warned\ndescription: x\n---\nbody"
+        val r = localImporter.importFromText(md, sourceLabel = "https://example.com/SKILL.md")
+        assertTrue(r is SkillUrlImporter.Result.Ok)
+        assertNotNull((r as SkillUrlImporter.Result.Ok).warning)
+    }
 }
 
 class ToolNameTranscoderTest {

@@ -1971,6 +1971,9 @@
   <string name="skill_import_zip_too_large">Zip is too large (cap 20 MB / 200 files).</string>
   <string name="skill_import_md_too_large">File is too large (cap 1 MB for .md files).</string>
   <string name="skill_import_empty_file">The file is empty — nothing to import.</string>
+  <string name="skill_overwrite_confirm_title">Overwrite installed skill?</string>
+  <string name="skill_overwrite_confirm_message">Skill %1$s is already installed. Installing will replace its files; the current copy is snapshotted so you can roll back from the skill detail page.</string>
+  <string name="skill_import_invalid_package">The skill package is invalid (missing or mismatched name/description, or reserved files). Nothing was installed.</string>
   <string name="skill_tester_prompt_placeholder">Type a prompt to test this skill…</string>
   <string name="skill_tester_run">Run</string>
   <string name="skill_tester_running">Running skill…</string>
@@ -5467,6 +5470,11 @@ Changed: %3$s</string>
     <string name="setting_network_allow_https_downgrade_desc">Off by default. When on, an https redirect to http is followed under the plain-http approval policy; downgraded traffic may be sent in cleartext.</string>
     <string name="setting_network_allow_benchmarking_literal_title">Allow 198.18.0.0/15 literal targets</string>
     <string name="setting_network_allow_benchmarking_literal_desc">Off by default. When on, web_fetch accepts 198.18.0.0/15 IP literals, which usually map through a TUN fake-ip proxy and may reach internal services.</string>
+    <string name="setting_network_allow_browser_private_title">Allow assistant browser to open local network targets</string>
+    <string name="setting_network_allow_browser_private_desc">Off by default. When on, the assistant can open private, loopback and link-local addresses (for example a router or a self-hosted service) in the browser. Manual address-bar navigation is not affected.</string>
+    <string name="webview_preview_missing">This preview is no longer available. Open it again from the original message.</string>
+    <string name="webview_preview_failed">This preview could not be loaded. It may be too large or damaged.</string>
+    <string name="skill_webview_card_open_failed">Could not open the viewer. Please try again.</string>
     <string name="setting_network_allow_dedicated_main_value_title">Allow dedicated main value in templates</string>
     <string name="setting_network_allow_dedicated_main_value_desc">Off by default. When on, mTLS, OAuth2, signing cloud-ak and multi-field credentials can write their main value into body or header templates as {{value}}. Naming {{value}} explicitly is still required; named fields are unaffected.</string>
     <string name="setting_page_security_exceptions">Security exceptions</string>

@@ -104,6 +104,23 @@ object BrowserController {
      */
     @Volatile
     var searchEngine: BrowserSearchEngine = BrowserSearchEngine.DEFAULT
+
+    /**
+     * Whether model-driven navigation may reach private, loopback and
+     * link-local targets (network settings switch, default off). Kept as a
+     * synchronous value because WebView request callbacks cannot suspend to
+     * read settings; the browser tools and the settings page refresh it.
+     */
+    @Volatile
+    var allowPrivateTargets: Boolean = false
+
+    /**
+     * True while a model-driven browser task is driving the WebView: a
+     * headless session, or a foreground task window armed by browser_open.
+     * Manual address-bar browsing has no task window and stays unrestricted.
+     */
+    fun isModelDrivenSessionActive(): Boolean =
+        mode is Mode.Headless || (currentTaskStartedAt != null && isWithinTaskWindow())
     /** Cache subdir for streamed (headless) screenshots — separate from the `browser-shots`
      *  subdir the explicit browser_screenshot tool writes into so the streamer pipe can be
      *  swept independently if it ever grows unbounded. */
@@ -556,12 +573,15 @@ object BrowserController {
                 // the ~8 MB native backing. Without this, any IO error mid-capture leaves
                 // the bitmap alive until the next GC (the outer runCatching swallows
                 // the exception before the bitmap variable goes out of scope).
-                try {
+                val encoded = try {
                     FileOutputStream(out).use { os ->
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, os)
                     }
                 } finally {
                     bitmap.recycle()
+                }
+                check(encoded && out.isFile && out.length() > 0L) {
+                    "screenshot encoding failed"
                 }
                 Capture(out.absolutePath, currentUrl)
             }
@@ -570,19 +590,26 @@ object BrowserController {
             AppLog.w(TAG, "streamScreenshotIfHeadless: capture failed", it)
         }
             .getOrNull() ?: return
-        // Record what we just streamed AFTER the bitmap path succeeds so a transient
-        // capture failure doesn't lock out a subsequent attempt for the dedupe window.
-        synchronized(bindLock) { streamDedupe[m.callerConvId] = StreamMark(capture.url, now) }
-
         val streamer: BrowserScreenshotStreamer? = runCatching {
             org.koin.java.KoinJavaComponent.getKoin().getOrNull<BrowserScreenshotStreamer>()
         }.getOrNull()
-        runCatching {
-            (streamer ?: BrowserScreenshotStreamer.NoOp)
-                .send(m.callerConvId, capture.path, actionLabel, capture.url)
+        if (streamer == null || streamer === BrowserScreenshotStreamer.NoOp) {
+            // No delivery channel: say so in the log and leave the dedupe
+            // table untouched so a later attempt is not suppressed.
+            AppLog.w(TAG, "streamScreenshotIfHeadless: no screenshot streamer registered")
+            return
+        }
+        val sent = runCatching {
+            streamer.send(m.callerConvId, capture.path, actionLabel, capture.url)
+            true
         }.onFailure {
             if (it is CancellationException) throw it
             AppLog.w(TAG, "streamScreenshotIfHeadless: streamer.send failed", it)
+        }.getOrDefault(false)
+        if (sent) {
+            // Record the dedupe mark only after a successful send, so a
+            // failed delivery can be retried instead of being suppressed.
+            synchronized(bindLock) { streamDedupe[m.callerConvId] = StreamMark(capture.url, now) }
         }
     }
 }

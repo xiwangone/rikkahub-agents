@@ -220,16 +220,30 @@ internal fun getTextSchema(defaultMax: Int): InputSchema = InputSchema.Obj(
  * treat an empty before-snapshot as "everything is new", which is the conservative
  * call when we can't tell what was there.
  */
-internal suspend fun BrowserControllerHandle.WithControllerScope.captureBodyText(): String {
-    val raw = webView.evaluateJavascriptAsync(
-        "(function(){try{return JSON.stringify(document.body.innerText||'');}catch(e){return JSON.stringify('');}})()",
-        4_000L,
-    ) ?: return ""
-    return runCatching {
-        val outer = Json.parseToJsonElement(raw)
-        val inner = if (outer is JsonPrimitive && outer.isString) outer.contentOrNull.orEmpty() else outer.toString()
-        (Json.parseToJsonElement(inner) as? JsonPrimitive)?.contentOrNull.orEmpty()
-    }.getOrElse { "" }
+internal const val BODY_SNAPSHOT_MAX_CHARS = 32 * 1024
+
+/** Bounded body-text snapshot; [failed] means the read itself did not happen. */
+internal data class BodySnapshot(
+    val text: String,
+    val truncated: Boolean = false,
+    val failed: Boolean = false,
+)
+
+internal suspend fun BrowserControllerHandle.WithControllerScope.captureBodyText(): BodySnapshot {
+    // Slice inside the page so the whole body text never crosses the bridge.
+    val js = "(function(){try{" +
+        "var t=document.body.innerText||'';" +
+        "return JSON.stringify({text:t.substring(0," + BODY_SNAPSHOT_MAX_CHARS + ")," +
+        "truncated:t.length>" + BODY_SNAPSHOT_MAX_CHARS + "});" +
+        "}catch(e){return JSON.stringify({error:String(e).substring(0,200)});}})()"
+    val raw = webView.evaluateJavascriptAsync(js, 4_000L)
+        ?: return BodySnapshot(text = "", failed = true)
+    val parsed = parseJsResult(raw)
+    if (parsed.containsKey("error")) return BodySnapshot(text = "", failed = true)
+    return BodySnapshot(
+        text = parsed.optString("text").orEmpty(),
+        truncated = parsed.optBoolean("truncated") == true,
+    )
 }
 
 /**
@@ -255,7 +269,15 @@ internal suspend fun BrowserControllerHandle.WithControllerScope.withDiff(
     val after = captureBodyText()
     return buildJsonObject {
         result.forEach { (k, v) -> put(k, v) }
-        put("diff", BrowserDiffHelper.computeDiff(before, after))
+        put(
+            "diff",
+            BrowserDiffHelper.computeDiff(
+                before.text,
+                after.text,
+                snapshotTruncated = before.truncated || after.truncated,
+                snapshotFailed = before.failed || after.failed,
+            ),
+        )
     }
 }
 
@@ -284,7 +306,13 @@ internal fun parseJsResult(raw: String?): JsonObject {
         val outer = Json.parseToJsonElement(raw)
         val inner = if (outer is JsonPrimitive && outer.isString) outer.contentOrNull.orEmpty() else outer.toString()
         Json.parseToJsonElement(inner).jsonObject
-    }.getOrElse { ToolErrors.envelopeFor(error = "js_parse_failed", message = "js_parse_failed", extra = ToolErrors.extraOf("raw" to raw)) }
+    }.getOrElse {
+        ToolErrors.envelopeFor(
+            error = "js_parse_failed",
+            message = "js_parse_failed",
+            extra = ToolErrors.extraOf("raw" to raw.take(500), "raw_truncated" to (raw.length > 500)),
+        )
+    }
 }
 
 /**
@@ -343,26 +371,27 @@ internal suspend fun runGetText(input: kotlinx.serialization.json.JsonElement): 
             when (mode) {
                 "raw" -> runRawText("body", maxChars, mode = "raw")
                 "readability" -> {
-                    val text = webView.runReadability()
-                    if (text.isNullOrEmpty()) {
+                    val article = webView.runReadability(maxChars)
+                    if (article == null || article.text.isEmpty()) {
                         ToolErrors.envelopeFor(error = "readability_failed", message = "readability_failed", hint = "Try extract_mode:'auto' or pass a specific selector")
                     } else {
                         buildJsonObject {
-                            val (clipped, truncated) = clipText(text, maxChars)
-                            put("text", clipped)
-                            put("truncated", truncated)
+                            put("text", article.text)
+                            put("truncated", article.truncated)
                             put("extract_mode", "readability")
                         }
                     }
                 }
                 else -> {
-                    // auto: Readability first, then selector fallback
-                    val text = webView.runReadability()
-                    if (!text.isNullOrEmpty() && text.length >= READABILITY_MIN_CHARS) {
-                        val (clipped, truncated) = clipText(text, maxChars)
+                    // auto: Readability first, then selector fallback. The
+                    // minimum-length probe needs a little headroom over the
+                    // caller's budget when the budget itself is small.
+                    val article = webView.runReadability(maxOf(maxChars, READABILITY_MIN_CHARS))
+                    if (article != null && article.text.length >= READABILITY_MIN_CHARS) {
+                        val (clipped, clippedTruncated) = clipText(article.text, maxChars)
                         buildJsonObject {
                             put("text", clipped)
-                            put("truncated", truncated)
+                            put("truncated", article.truncated || clippedTruncated)
                             put("extract_mode", "readability")
                         }
                     } else {
@@ -379,12 +408,17 @@ internal suspend fun BrowserControllerHandle.WithControllerScope.runRawText(
     maxChars: Int,
     mode: String,
 ): JsonObject {
+    // Take a bounded raw slice before collapsing whitespace so neither the
+    // collapse nor the bridge transfer scales with the whole page. The
+    // slice keeps headroom because collapsing can only shrink the text.
+    val rawBudget = maxChars * 4 + 1024
     val js = """(function(){
         try {
             var el = document.querySelector(${jsString(selector)});
             if (!el) return JSON.stringify({error:'selector_not_found', selector:${jsString(selector)}});
-            var t = (el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
-            var truncated = false;
+            var raw = el.innerText || el.textContent || '';
+            var truncated = raw.length > $rawBudget;
+            var t = raw.substring(0, $rawBudget).replace(/\s+/g,' ').trim();
             if (t.length > $maxChars) { t = t.substring(0, $maxChars); truncated = true; }
             return JSON.stringify({text:t, truncated:truncated});
         } catch(e) { return JSON.stringify({error:'js_failed', detail:String(e)}); }
@@ -455,12 +489,34 @@ internal suspend fun runHistoryNav(toolName: String, forward: Boolean): JsonObje
                     HistoryNavMethod.NONE -> false to false
                 }
             }
-            if (ok) webView.awaitReadyState(8_000L)
+            val ready = if (ok) webView.awaitReadyState(8_000L) else false
             BrowserController.appendAction(if (forward) "Forward" else "Back")
-            buildJsonObject {
-                put("success", ok)
-                put("current_url", webView.url.orEmpty())
-                if (ok && usedFallback) put("method", "history_load_fallback")
+            when {
+                !ok -> ToolErrors.envelopeFor(
+                    error = "no_history_entry",
+                    message = if (forward) "No forward history entry" else "No back history entry",
+                    extra = ToolErrors.extraOf(
+                        "success" to false,
+                        "current_url" to webView.url.orEmpty(),
+                    ),
+                )
+                !ready -> ToolErrors.envelopeFor(
+                    error = "navigation_not_ready",
+                    message = "History navigation did not finish loading within the wait budget",
+                    hint = "The navigation was issued and the page may still be loading; check browser_current_url before retrying.",
+                    extra = ToolErrors.extraOf(
+                        "success" to false,
+                        "navigated" to true,
+                        "ready_state_complete" to false,
+                        "current_url" to webView.url.orEmpty(),
+                    ),
+                )
+                else -> buildJsonObject {
+                    put("success", true)
+                    put("ready_state_complete", true)
+                    put("current_url", webView.url.orEmpty())
+                    if (usedFallback) put("method", "history_load_fallback")
+                }
             }
         }
     } ?: timeoutEnvelope(toolName)
@@ -491,8 +547,18 @@ fun createBrowserTool(
     toolName: String,
     context: Context,
     invocationContext: ToolInvocationContext? = null,
+    allowPrivateTargets: () -> Boolean = { false },
+): Tool? =
+    createBrowserReadTool(toolName, context, invocationContext, allowPrivateTargets)
+        ?: createBrowserWriteTool(toolName, invocationContext)
+
+private fun createBrowserReadTool(
+    toolName: String,
+    context: Context,
+    invocationContext: ToolInvocationContext?,
+    allowPrivateTargets: () -> Boolean,
 ): Tool? = when (toolName) {
-    BrowserToolDefaults.OPEN -> browserOpenTool(context, invocationContext)
+    BrowserToolDefaults.OPEN -> browserOpenTool(context, invocationContext, allowPrivateTargets)
     BrowserToolDefaults.CURRENT_URL -> browserCurrentUrlTool()
     BrowserToolDefaults.SCREENSHOT -> browserScreenshotTool(context)
     BrowserToolDefaults.GET_TEXT -> browserGetTextTool()
@@ -501,6 +567,13 @@ fun createBrowserTool(
     BrowserToolDefaults.BACK -> browserBackTool()
     BrowserToolDefaults.FORWARD -> browserForwardTool()
     BrowserToolDefaults.WAIT_FOR -> browserWaitForTool()
+    else -> null
+}
+
+private fun createBrowserWriteTool(
+    toolName: String,
+    invocationContext: ToolInvocationContext?,
+): Tool? = when (toolName) {
     BrowserToolDefaults.CLICK -> browserClickTool()
     BrowserToolDefaults.TYPE -> browserTypeTool()
     BrowserToolDefaults.SCROLL -> browserScrollTool()

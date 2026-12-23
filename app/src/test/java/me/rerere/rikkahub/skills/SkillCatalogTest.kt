@@ -109,6 +109,15 @@ class SkillCatalogTest {
         assertTrue(catalog.skills.isEmpty())
     }
 
+    @Test fun `strict parse distinguishes malformed from legitimately empty`() {
+        assertNull(parseSkillCatalogJsonOrNull("{ not json"))
+        val empty = parseSkillCatalogJsonOrNull(
+            """{ "version": 1, "skills": [] }""",
+        )
+        assertNotNull(empty)
+        assertTrue(empty!!.skills.isEmpty())
+    }
+
     @Test fun `entry with non-bundled source url parses`() {
         val withRemote = """
             {

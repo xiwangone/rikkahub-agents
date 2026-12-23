@@ -205,7 +205,7 @@ class WorkspaceReminderTransformerTest {
         )
         val remotePrompt = buildWorkspaceReminder(workspace = sshWs, hasAnyWorkspace = true)!!
         assertTrue(remotePrompt.contains("ssh_upload"))
-        assertTrue(remotePrompt.contains("get_skill_content"))
+        assertTrue(remotePrompt.contains("skill_get_content"))
         assertTrue(remotePrompt.contains("/upload/"))
     }
 }

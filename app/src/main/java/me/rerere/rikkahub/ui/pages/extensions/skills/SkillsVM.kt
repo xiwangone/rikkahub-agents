@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import me.rerere.rikkahub.data.files.SkillFrontmatter
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.files.SkillMetadata
@@ -35,9 +36,11 @@ import me.rerere.rikkahub.skills.SkillZipImporter
 import me.rerere.rikkahub.skills.loadCatalogFromAssets
 import org.json.JSONArray
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.file.Files
+import me.rerere.rikkahub.data.ai.net.withEgressGuard
+import me.rerere.rikkahub.skills.skillPackageProblem
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.LinkedHashMap
 import kotlin.collections.iterator
 import me.rerere.rikkahub.R
@@ -56,6 +59,7 @@ class SkillsVM(
         private const val MAX_IMPORT_FILE_BYTES = 20L * 1024 * 1024
         private const val MAX_IMPORT_TOTAL_BYTES = 20L * 1024 * 1024
         private const val MAX_IMPORT_FILES = 200
+        private const val MAX_IMPORT_DEPTH = 10
     }
 
     private val _skills = MutableStateFlow<List<SkillMetadata>>(emptyList())
@@ -155,6 +159,7 @@ class SkillsVM(
 
     fun importSkillFromGitHub(
         repoUrl: String,
+        allowOverwrite: Boolean = false,
         onResult: (Boolean, String) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -193,45 +198,26 @@ class SkillsVM(
 
                 val skillMdContent = skillMdBytes.toString(Charsets.UTF_8)
                 val frontmatter = SkillFrontmatterParser.parse(skillMdContent)
-                val name = frontmatter["name"]
-                if (name.isNullOrBlank()) {
-                    withContext(Dispatchers.Main) { onResult(false, "SKILL.md is missing the required 'name' field") }
+                val name = frontmatter["name"]?.trim().orEmpty()
+                githubSkillMdError(frontmatter)?.let { error ->
+                    withContext(Dispatchers.Main) { onResult(false, error) }
+                    return@launch
+                }
+                if (skillManager.skillInstalled(name) && !allowOverwrite) {
+                    withContext(Dispatchers.Main) { onResult(false, overwritePrompt(name)) }
                     return@launch
                 }
 
-                val fileContents = LinkedHashMap<String, ByteArray>()
-                var totalBytes = 0L
-                for ((relativePath, downloadUrl) in files) {
-                    val content = downloadBytes(downloadUrl)
-                    if (content == null) {
-                        withContext(Dispatchers.Main) { onResult(false, "Failed to download file: $relativePath") }
-                        return@launch
-                    }
-                    totalBytes += content.size
-                    if (totalBytes > MAX_IMPORT_TOTAL_BYTES) {
-                        withContext(Dispatchers.Main) { onResult(false, "Skill exceeds the 20 MB import limit") }
-                        return@launch
-                    }
-                    fileContents[relativePath] = content
-                }
-
-                val saved = skillManager.saveSkillFileBytesAtomically(name, fileContents)
-                if (!saved) {
-                    withContext(Dispatchers.Main) { onResult(false, "Failed to save skill files") }
+                val (fileContents, downloadError) = downloadSkillFiles(files, MAX_IMPORT_TOTAL_BYTES) { downloadBytes(it) }
+                if (downloadError != null) {
+                    withContext(Dispatchers.Main) { onResult(false, downloadError) }
                     return@launch
                 }
-                val github = parseGitHubSkillSource(repoUrl)
-                originStore.recordInstall(
-                    name,
-                    SkillOriginMeta(
-                        type = SkillOriginType.REMOTE_GITHUB,
-                        sourceUrl = repoUrl,
-                        githubRepo = github?.repoSlug ?: "${info.owner}/${info.repo}",
-                        githubPath = info.path,
-                        githubRef = info.branch,
-                        lastEditor = "import",
-                    ),
-                )
+
+                saveGitHubSkill(skillManager, originStore, name, fileContents, repoUrl, info.owner, info.repo, info.path, info.branch)?.let { error ->
+                    withContext(Dispatchers.Main) { onResult(false, error) }
+                    return@launch
+                }
 
                 _skills.value = skillManager.listSkills()
             refreshOrigins()
@@ -261,6 +247,7 @@ class SkillsVM(
      */
     fun importFromLocalFile(
         uri: Uri,
+        allowOverwrite: Boolean = false,
         onResult: (success: Boolean, message: String) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -268,8 +255,8 @@ class SkillsVM(
             try {
                 val outcome: Pair<Boolean, String> =
                     when (type) {
-                        LocalFileType.Markdown -> importLocalMarkdown(uri)
-                        LocalFileType.Zip -> importLocalZip(uri)
+                        LocalFileType.Markdown -> importLocalMarkdown(uri, allowOverwrite)
+                        LocalFileType.Zip -> importLocalZip(uri, allowOverwrite)
                         LocalFileType.Unsupported -> false to "skill_import_unsupported_file_type"
                     }
                 _skills.value = skillManager.listSkills()
@@ -297,18 +284,17 @@ class SkillsVM(
      */
     fun installFromCatalog(
         entry: CatalogEntry,
+        allowOverwrite: Boolean = false,
         onResult: (success: Boolean, message: String) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             if (entry.isBundled && entry.archived) {
                 // Phase 19E — archived bundled skill: install on demand from assets.
-                val ok = skillManager.installArchivedSkill(entry.name)
-                if (ok) {
-                    originStore.recordInstall(
-                        entry.name,
-                        SkillOriginMeta(type = SkillOriginType.BUILTIN, lastEditor = "builtin"),
-                    )
-                }
+                val installed = skillManager.installArchivedSkill(entry.name)
+                val ok = installed && originStore.recordInstall(
+                    entry.name,
+                    SkillOriginMeta(type = SkillOriginType.BUILTIN, lastEditor = "builtin"),
+                )
                 _skills.value = skillManager.listSkills()
             refreshOrigins()
                 withContext(Dispatchers.Main) {
@@ -321,13 +307,18 @@ class SkillsVM(
                 // （含用户覆盖安装留下的 .user-overridden 标记）后重新种入，
                 // 即「恢复内置版」。用户此前的本地改动会被替换掉。
                 skillManager.reinstallBundledSkill(entry.name)
-                originStore.recordInstall(
+                val recorded = originStore.recordInstall(
                     entry.name,
                     SkillOriginMeta(type = SkillOriginType.BUILTIN, lastEditor = "builtin"),
                 )
                 _skills.value = skillManager.listSkills()
             refreshOrigins()
-                withContext(Dispatchers.Main) { onResult(true, entry.name) }
+                withContext(Dispatchers.Main) {
+                    onResult(
+                        recorded,
+                        if (recorded) entry.name else "skill_catalog_install_failed",
+                    )
+                }
                 return@launch
             }
             val url = entry.sourceUrl
@@ -337,13 +328,32 @@ class SkillsVM(
             }
             val result =
                 withTimeoutOrNull(30_000) {
-                    urlImporter.importFromUrl(url)
+                    // The catalog entry the user tapped pins the expected name: a
+                    // body declaring a different skill is refused, never installed
+                    // over that other skill. A user-configured store source is the
+                    // explicit confirmation for its host being a LAN address.
+                    urlImporter.importFromUrl(
+                        url,
+                        expectedName = entry.name,
+                        allowOverwrite = allowOverwrite,
+                        allowPrivateHost = entry.sourceId != null,
+                    )
                 }
             val (ok, msg) =
                 when (result) {
                     null -> false to "skill_catalog_install_failed"
-                    is SkillUrlImporter.Result.Ok -> true to result.metadata.name
-                    is SkillUrlImporter.Result.Err -> false to result.detail
+                    is SkillUrlImporter.Result.Ok ->
+                        if (result.warning != null) {
+                            false to result.warning
+                        } else {
+                            true to result.metadata.name
+                        }
+                    is SkillUrlImporter.Result.Err ->
+                        if (result.code == "skill_exists") {
+                            false to overwritePrompt(entry.name)
+                        } else {
+                            false to result.detail
+                        }
                 }
             _skills.value = skillManager.listSkills()
             refreshOrigins()
@@ -472,7 +482,7 @@ class SkillsVM(
             }
         }.getOrNull()
 
-    private fun importLocalMarkdown(uri: Uri): Pair<Boolean, String> {
+    private fun importLocalMarkdown(uri: Uri, allowOverwrite: Boolean): Pair<Boolean, String> {
         val bytes =
             context.contentResolver.openInputStream(uri)?.use { input ->
                 // Read up to MAX_MD_BYTES + 1 to detect overflow without materialising the
@@ -497,9 +507,13 @@ class SkillsVM(
             return false to "skill_import_empty_file"
         }
         val sourceLabel = queryDisplayName(uri) ?: "local_file"
-        val result = urlImporter.importFromText(text, sourceLabel = sourceLabel)
+        val result = urlImporter.importFromText(
+            text,
+            sourceLabel = sourceLabel,
+            allowOverwrite = allowOverwrite,
+        )
         if (result is SkillUrlImporter.Result.Ok) {
-            originStore.recordInstall(
+            val recorded = originStore.recordInstall(
                 result.metadata.name,
                 SkillOriginMeta(
                     type = SkillOriginType.LOCAL_FILE,
@@ -507,14 +521,24 @@ class SkillsVM(
                     lastEditor = "import",
                 ),
             )
+            if (!recorded) {
+                return false to "Skill installed but its origin record could not be saved"
+            }
         }
         return when (result) {
             is SkillUrlImporter.Result.Ok -> true to result.metadata.name
-            is SkillUrlImporter.Result.Err -> false to result.detail
+            is SkillUrlImporter.Result.Err ->
+                if (result.code == "skill_exists") {
+                    // The declared name is inside the detail; the UI prompt needs it.
+                    val declared = SkillFrontmatterParser.parse(text)["name"]?.trim().orEmpty()
+                    false to overwritePrompt(declared)
+                } else {
+                    false to result.detail
+                }
         }
     }
 
-    private fun importLocalZip(uri: Uri): Pair<Boolean, String> {
+    private fun importLocalZip(uri: Uri, allowOverwrite: Boolean): Pair<Boolean, String> {
         // Extract into a uniquely-named temp dir under cache so we never collide with
         // another import-in-flight. We delete it on success or failure.
         val tempRoot = File(context.cacheDir, "skill-zip-import")
@@ -526,15 +550,7 @@ class SkillsVM(
                     SkillZipImporter.extractZipToDir(input, workDir)
                 } ?: return false to "skill_import_unsupported_file_type"
             if (skillRoot.isFailure) {
-                val err = skillRoot.exceptionOrNull()
-                val key =
-                    when (err) {
-                        is SkillZipError.MissingSkillMd -> "skill_import_missing_skill_md"
-                        is SkillZipError.PathTraversal -> "skill_import_path_traversal"
-                        is SkillZipError.TooLarge -> "skill_import_zip_too_large"
-                        else -> "skill_import_unsupported_file_type"
-                    }
-                return false to key
+                return false to zipImportErrorKey(skillRoot.exceptionOrNull())
             }
             val rootDir = skillRoot.getOrThrow()
             val skillMd =
@@ -543,26 +559,38 @@ class SkillsVM(
                     ?: return false to "skill_import_missing_skill_md"
             val frontmatter = SkillFrontmatterParser.parse(skillMd.readText())
             val skillName =
-                frontmatter["name"]?.takeIf { it.isNotBlank() }
+                frontmatter["name"]?.trim()?.takeIf { it.isNotBlank() }
                     ?: return false to "skill_import_missing_skill_md"
-            // Collect every file into a relativePath -> content map, then atomic-save.
-            val files = LinkedHashMap<String, String>()
-            rootDir.walkTopDown().filter { it.isFile }.forEach { f ->
-                val rel = f.relativeTo(rootDir).path.replace(File.separatorChar, '/')
-                files[rel] = f.readText()
+            if (!skillName.matches(Regex("^[a-z0-9_-]{1,40}$"))) {
+                return false to "skill_import_invalid_name"
             }
-            val saved = skillManager.saveSkillFilesAtomically(skillName, files)
-            if (saved) {
-                originStore.recordInstall(
-                    skillName,
-                    SkillOriginMeta(
-                        type = SkillOriginType.LOCAL_FILE,
-                        fileName = queryDisplayName(uri) ?: "local_file",
-                        lastEditor = "import",
-                    ),
-                )
+            if (skillManager.skillInstalled(skillName) && !allowOverwrite) {
+                return false to overwritePrompt(skillName)
             }
-            return if (saved) true to skillName else false to "skill_import_unsupported_file_type"
+            val files = collectSkillFiles(rootDir)
+            val problem = skillPackageProblem(files, skillName)
+            if (problem != null) {
+                AppLog.w(TAG, "importLocalZip: $problem")
+                return false to "skill_import_invalid_package"
+            }
+            if (skillManager.skillInstalled(skillName) && !originStore.backupCurrentForOverwrite(skillName)) {
+                return false to "skill_import_backup_failed"
+            }
+            val saved = skillManager.saveSkillFileBytesAtomically(skillName, files)
+            if (!saved) return false to "skill_import_unsupported_file_type"
+            val recorded = originStore.recordInstall(
+                skillName,
+                SkillOriginMeta(
+                    type = SkillOriginType.LOCAL_FILE,
+                    fileName = queryDisplayName(uri) ?: "local_file",
+                    lastEditor = "import",
+                ),
+            )
+            return if (recorded) {
+                true to skillName
+            } else {
+                false to "Skill installed but its origin record could not be saved"
+            }
         } finally {
             runCatching { workDir.deleteRecursively() }
         }
@@ -575,10 +603,14 @@ class SkillsVM(
         dirPath: String,
         basePath: String,
         result: MutableList<Pair<String, String>>,
+        depth: Int = 0,
+        dirCounter: IntArray = intArrayOf(0),
     ): Boolean {
+        if (depth > MAX_IMPORT_DEPTH) return false
+        if (++dirCounter[0] > MAX_IMPORT_FILES) return false
         val apiUrl = "https://api.github.com/repos/$owner/$repo/contents/$dirPath?ref=$branch"
         val json = downloadText(apiUrl) ?: return false
-        val array = JSONArray(json)
+        val array = runCatching { JSONArray(json) }.getOrNull() ?: return false
         for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
             val type = item.getString("type")
@@ -593,9 +625,15 @@ class SkillsVM(
                 }
 
                 "dir" -> {
-                    val ok = listFilesRecursively(owner, repo, branch, itemPath, basePath, result)
+                    val ok = listFilesRecursively(
+                        owner, repo, branch, itemPath, basePath, result, depth + 1, dirCounter,
+                    )
                     if (!ok) return false
                 }
+
+                // Symlinks / submodules are refused explicitly rather than
+                // silently installing a partial package.
+                else -> return false
             }
         }
         return true
@@ -625,16 +663,20 @@ class SkillsVM(
     private fun downloadText(url: String): String? = downloadBytes(url)?.toString(Charsets.UTF_8)
 
     private fun downloadBytes(url: String): ByteArray? {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "RikkaHub")
-            if (connection.responseCode !in 200..299) return null
-            return connection.inputStream.use { readLimited(it) }
-        } finally {
-            connection.disconnect()
-        }
+        // Guarded client: download URLs come from the API response, so every hop
+        // is checked against private targets before connecting.
+        val client = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+            .withEgressGuard()
+        val request = Request.Builder().url(url).header("User-Agent", "RikkaHub").build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                response.body.byteStream().use { readLimited(it) }
+            }
+        }.getOrNull()
     }
 
     /** 读取全部字节；超过 [MAX_IMPORT_FILE_BYTES] 时返回 null，由调用方按失败处理。 */
@@ -650,5 +692,108 @@ class SkillsVM(
             out.write(buffer, 0, count)
         }
         return out.toByteArray()
+    }
+}
+
+/** Callback message asking the UI to confirm overwriting [name] and retry. */
+private fun overwritePrompt(name: String): String = "skill_exists:$name"
+
+private fun SkillManager.skillInstalled(name: String): Boolean =
+    listSkills().any { it.name.equals(name, ignoreCase = true) }
+
+/** Validation error for a GitHub-imported SKILL.md frontmatter, or null when usable. */
+private fun githubSkillMdError(frontmatter: SkillFrontmatter): String? {
+    val name = frontmatter["name"]?.trim()
+    if (name.isNullOrBlank()) return "SKILL.md is missing the required 'name' field"
+    if (!name.matches(Regex("^[a-z0-9_-]{1,40}$"))) {
+        return "SKILL.md declares an invalid skill name: $name"
+    }
+    if (frontmatter["description"].isNullOrBlank()) {
+        return "SKILL.md is missing the required 'description' field"
+    }
+    return null
+}
+
+/** Download every listed file; returns contents to error message (exactly one is usable). */
+private fun downloadSkillFiles(
+    files: List<Pair<String, String>>,
+    maxTotalBytes: Long,
+    download: (String) -> ByteArray?,
+): Pair<LinkedHashMap<String, ByteArray>, String?> {
+    val contents = LinkedHashMap<String, ByteArray>()
+    var totalBytes = 0L
+    for ((relativePath, downloadUrl) in files) {
+        val content = download(downloadUrl)
+            ?: return contents to "Failed to download file: $relativePath"
+        totalBytes += content.size
+        if (totalBytes > maxTotalBytes) {
+            return contents to "Skill exceeds the 20 MB import limit"
+        }
+        contents[relativePath] = content
+    }
+    return contents to null
+}
+
+private fun zipImportErrorKey(err: Throwable?): String =
+    when (err) {
+        is SkillZipError.MissingSkillMd -> "skill_import_missing_skill_md"
+        is SkillZipError.PathTraversal -> "skill_import_path_traversal"
+        is SkillZipError.TooLarge -> "skill_import_zip_too_large"
+        else -> "skill_import_unsupported_file_type"
+    }
+
+/**
+ * Collect every file under [rootDir] as raw bytes: attachments (images, fonts)
+ * survive import byte-for-byte, not round-tripped through text decoding. A
+ * case-variant SKILL.md name is normalized to the canonical file name.
+ */
+private fun collectSkillFiles(rootDir: File): LinkedHashMap<String, ByteArray> {
+    val files = LinkedHashMap<String, ByteArray>()
+    rootDir.walkTopDown().filter { it.isFile }.forEach { f ->
+        val rel = f.relativeTo(rootDir).path.replace(File.separatorChar, '/')
+        files[rel] = f.readBytes()
+    }
+    if ("SKILL.md" !in files) {
+        val variant = files.keys.firstOrNull { it.equals("SKILL.md", ignoreCase = true) }
+        if (variant != null) files["SKILL.md"] = files.remove(variant) ?: ByteArray(0)
+    }
+    return files
+}
+
+/** Validate, snapshot, save and record a GitHub-imported package; error message or null. */
+private fun saveGitHubSkill(
+    skillManager: SkillManager,
+    originStore: SkillSourceStore,
+    name: String,
+    fileContents: Map<String, ByteArray>,
+    repoUrl: String,
+    owner: String,
+    repo: String,
+    path: String,
+    branch: String,
+): String? {
+    skillPackageProblem(fileContents, name)?.let { return it }
+    if (skillManager.skillInstalled(name) && !originStore.backupCurrentForOverwrite(name)) {
+        return "Could not snapshot the installed '$name' before overwriting"
+    }
+    if (!skillManager.saveSkillFileBytesAtomically(name, fileContents)) {
+        return "Failed to save skill files"
+    }
+    val github = parseGitHubSkillSource(repoUrl)
+    val recorded = originStore.recordInstall(
+        name,
+        SkillOriginMeta(
+            type = SkillOriginType.REMOTE_GITHUB,
+            sourceUrl = repoUrl,
+            githubRepo = github?.repoSlug ?: "$owner/$repo",
+            githubPath = path,
+            githubRef = branch,
+            lastEditor = "import",
+        ),
+    )
+    return if (recorded) {
+        null
+    } else {
+        "Skill installed but its origin record could not be saved"
     }
 }

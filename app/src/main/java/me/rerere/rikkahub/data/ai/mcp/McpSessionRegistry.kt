@@ -14,6 +14,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,9 @@ private class McpSession(initialConfig: McpServerConfig) {
     val lifecycleMutex = Mutex()
     var reconnectJob: Job? = null
     var reconnectAttempt: Int = 0
+
+    /** Bounds concurrent tool calls against this server; see [McpCallGate]. */
+    val callGate = McpCallGate()
 }
 
 private sealed interface ConnectResult {
@@ -161,20 +165,41 @@ internal class McpSessionRegistry(
             ?: throw McpClientUnavailableException("MCP client $serverId is not connected")
         val config = session.connectedConfig ?: session.config
         AppLog.i(TAG, "Calling tool $toolName on $serverId (${config.commonOptions.name})")
-        return try {
-            sdkClient.callTool(
-                request = CallToolRequest(
-                    params = CallToolRequestParams(name = toolName, arguments = args),
-                ),
-                options = RequestOptions(timeout = 120.seconds),
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (oauthCoordinator.needsAuthorization(config, e)) {
-                statusStore.update(config.id, McpStatus.NeedsAuthorization)
+        return session.callGate.withPermit(
+            onBusy = {
+                AppLog.w(TAG, "callTool: server $serverId busy, rejecting $toolName explicitly")
+                CallToolResult(
+                    content = listOf(
+                        TextContent(
+                            "MCP server is busy: too many concurrent tool calls " +
+                                "(limit ${session.callGate.maxConcurrent} running, " +
+                                "${session.callGate.maxQueued} queued). " +
+                                "The call was not executed; retry shortly."
+                        )
+                    ),
+                    isError = true,
+                )
+            },
+        ) {
+            try {
+                val result = sdkClient.callTool(
+                    request = CallToolRequest(
+                        params = CallToolRequestParams(name = toolName, arguments = args),
+                    ),
+                    options = RequestOptions(timeout = 120.seconds),
+                )
+                // Bound the result at the client boundary so no caller can
+                // receive an arbitrarily large payload. isError is
+                // preserved for the caller to interpret.
+                sanitizeCallToolResult(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (oauthCoordinator.needsAuthorization(config, e)) {
+                    statusStore.update(config.id, McpStatus.NeedsAuthorization)
+                }
+                throw e
             }
-            throw e
         }
     }
 
@@ -554,8 +579,25 @@ internal fun mergeTools(storedTools: List<McpTool>, serverTools: List<Tool>): Li
         AppLog.w(TAG, "mergeTools: ignoring empty server tool list, keeping ${storedTools.size} stored tools")
         return storedTools
     }
+    // Budget first: the merged list is persisted and later shown to the
+    // model, so an oversized discovery response must be bounded here, at
+    // the one merge point both sync paths share. Overflow is counted and
+    // logged, and truncated descriptions / omitted schemas carry explicit
+    // markers, so nothing is silently dropped.
+    val sanitized = sanitizeServerTools(serverTools)
+    if (sanitized.droppedCount > 0 || sanitized.truncatedDescriptionCount > 0 ||
+        sanitized.omittedSchemaCount > 0
+    ) {
+        AppLog.w(
+            TAG,
+            "mergeTools: tool list budget applied: received=${serverTools.size} " +
+                "kept=${sanitized.tools.size} dropped=${sanitized.droppedCount} " +
+                "truncated_descriptions=${sanitized.truncatedDescriptionCount} " +
+                "omitted_schemas=${sanitized.omittedSchemaCount}"
+        )
+    }
     val toolsByName = storedTools.associateBy { it.name }
-    return serverTools.map { serverTool ->
+    return sanitized.tools.map { serverTool ->
         toolsByName[serverTool.name]?.copy(
             description = serverTool.description,
             inputSchema = serverTool.inputSchema.toSchema(),

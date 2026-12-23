@@ -159,6 +159,14 @@ fun skillInstallFromUrlTool(
                     put("type", "string")
                     put("description", "Optional override for the skill's saved name (1..40 chars, [a-z0-9-_]). Defaults to whatever the source declares.")
                 })
+                put("allow_overwrite", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Set true only when the user has explicitly confirmed replacing the already-installed skill of the same name. The previous copy is snapshotted for rollback. Without it, an existing name is an error.")
+                })
+                put("allow_private_host", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Set true only when the user has explicitly confirmed this exact host is their own private/LAN skill source. Redirects to other private hosts stay blocked.")
+                })
             },
             required = listOf("url"),
         )
@@ -168,8 +176,23 @@ fun skillInstallFromUrlTool(
         val url = json.jsonObjectOrNull?.optString("url")
             ?: return@Tool err("missing_url", "url is required")
         val override = json.jsonObjectOrNull?.optString("name")?.takeIf { it.isNotBlank() }
+        val allowOverwrite = json.jsonObjectOrNull
+            ?.get("allow_overwrite")?.let {
+                (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+            } ?: false
+        val allowPrivateHost = json.jsonObjectOrNull
+            ?.get("allow_private_host")?.let {
+                (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+            } ?: false
         val namesBeforeInstall = existingSkillNames(skillManager)
-        when (val r = importer.importFromUrl(url, override)) {
+        when (
+            val r = importer.importFromUrl(
+                url,
+                override,
+                allowOverwrite = allowOverwrite,
+                allowPrivateHost = allowPrivateHost,
+            )
+        ) {
             is SkillUrlImporter.Result.Err -> err(r.code, r.detail)
             is SkillUrlImporter.Result.Ok -> {
                 val existedBefore = r.metadata.name in namesBeforeInstall
@@ -180,6 +203,8 @@ fun skillInstallFromUrlTool(
                     put("description", r.metadata.description)
                     put("format", r.format.name.lowercase())
                     put("source_url", url)
+                    put("overwrote_existing", existedBefore)
+                    r.warning?.let { put("warning", it) }
                     put("auto_enabled", outcome.autoEnabled)
                     put("auto_enabled_detail", outcome.detail)
                 }
@@ -235,6 +260,10 @@ fun skillInstallFromTextTool(
                     put("type", "string")
                     put("description", "Optional override for the skill's saved name (1..40 chars, [a-z0-9-_]). Defaults to whatever the source declares.")
                 })
+                put("allow_overwrite", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Set true only when the user has explicitly confirmed replacing the already-installed skill of the same name. The previous copy is snapshotted for rollback. Without it, an existing name is an error.")
+                })
             },
             required = listOf("content"),
         )
@@ -245,8 +274,19 @@ fun skillInstallFromTextTool(
             ?: return@Tool err("missing_content", "content is required")
         val sourceLabel = json.jsonObjectOrNull?.optString("source_label")
         val override = json.jsonObjectOrNull?.optString("name")?.takeIf { it.isNotBlank() }
+        val allowOverwrite = json.jsonObjectOrNull
+            ?.get("allow_overwrite")?.let {
+                (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+            } ?: false
         val namesBeforeInstall = existingSkillNames(skillManager)
-        when (val r = importer.importFromText(content, sourceLabel, override)) {
+        when (
+            val r = importer.importFromText(
+                content,
+                sourceLabel,
+                override,
+                allowOverwrite = allowOverwrite,
+            )
+        ) {
             is SkillUrlImporter.Result.Err -> err(r.code, r.detail)
             is SkillUrlImporter.Result.Ok -> {
                 val existedBefore = r.metadata.name in namesBeforeInstall
@@ -259,7 +299,7 @@ fun skillInstallFromTextTool(
                         settingsStore.settingsFlow.first()
                             .resolveAssistantFor(invocationContext.callerAssistantUuid)
                     }.getOrNull()
-                    SkillSourceStore(skillManager).recordInstall(
+                    val recorded = SkillSourceStore(skillManager).recordInstall(
                         r.metadata.name,
                         SkillOriginMeta(
                             type = SkillOriginType.ASSISTANT_CREATED,
@@ -269,6 +309,13 @@ fun skillInstallFromTextTool(
                             lastEditor = assistant?.name ?: "assistant",
                         ),
                     )
+                    if (!recorded) {
+                        return@Tool err(
+                            "origin_record_failed",
+                            "Skill '${r.metadata.name}' was installed but its origin " +
+                                "record could not be saved.",
+                        )
+                    }
                 }
                 val outcome = applyAutoEnable(settingsStore, r.metadata.name, existedBefore, invocationContext)
                 val payload = buildJsonObject {
@@ -277,6 +324,8 @@ fun skillInstallFromTextTool(
                     put("description", r.metadata.description)
                     put("format", r.format.name.lowercase())
                     put("source_label", JsonPrimitive(sourceLabel ?: "imported"))
+                    put("overwrote_existing", existedBefore)
+                    r.warning?.let { put("warning", it) }
                     put("auto_enabled", outcome.autoEnabled)
                     put("auto_enabled_detail", outcome.detail)
                 }

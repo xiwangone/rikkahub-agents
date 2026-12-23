@@ -116,6 +116,22 @@ class BrowserAuditTest {
         assertFalse("明文密钥不得落盘", text.contains(secret))
     }
 
+    @Test
+    fun dedupKey_isFixedLengthDigest() {
+        val key = auditDedupKey("net|POST|https://example.com/" + "x".repeat(5000))
+        assertEquals(64, key.length)
+        assertEquals(key, auditDedupKey("net|POST|https://example.com/" + "x".repeat(5000)))
+    }
+
+    @Test
+    fun dedupTable_neverExceedsHardCap() {
+        val marker = marker()
+        repeat(BrowserAudit.MAX_DEDUP_KEYS + 50) { index ->
+            BrowserAudit.action("browser_click", "https://example.com/$marker-$index")
+        }
+        assertTrue(BrowserAudit.dedupTableSize() <= BrowserAudit.MAX_DEDUP_KEYS)
+    }
+
     /** 唯一标记：绕过去重表与共享日志文件带来的跨用例干扰。 */
     private fun marker(): String = UUID.randomUUID().toString().take(8)
 

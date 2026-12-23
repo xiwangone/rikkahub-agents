@@ -60,6 +60,8 @@ class SkillPathsTest {
 
         try {
             assertNull(SkillPaths.resolveSkillDir(skillsRoot, "../upload"))
+            assertNull(SkillPaths.resolveSkillDir(skillsRoot, ".skill-versions"))
+            assertNull(SkillPaths.resolveSkillDir(skillsRoot, ".hidden-skill"))
             assertNull(SkillPaths.resolveSkillDir(skillsRoot, "foo/bar"))
             assertNull(SkillPaths.resolveSkillDir(skillsRoot, "foo\\bar"))
             assertNotNull(SkillPaths.resolveSkillDir(skillsRoot, "valid-skill"))

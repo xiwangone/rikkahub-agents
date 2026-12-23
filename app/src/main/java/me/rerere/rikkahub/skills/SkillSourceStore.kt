@@ -13,7 +13,13 @@ import me.rerere.rikkahub.data.log.AppLog
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.TimeUnit
+import me.rerere.rikkahub.data.ai.net.withEgressGuard
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 private const val TAG = "SkillSourceStore"
 
@@ -34,6 +40,12 @@ sealed class SkillUpdateCheck {
         val skillMdRemovedLines: Int,
         val newTools: List<String>,
         val localModified: Boolean,
+        /** Identity of the source this candidate was fetched from (see sourceKey). */
+        val sourceKey: String = "",
+        /** Hash of the installed package at check time. */
+        val localHash: String = "",
+        /** Hash of [files] at check time. */
+        val candidateHash: String = "",
     ) : SkillUpdateCheck()
 
     data class Failed(val code: String, val detail: String) : SkillUpdateCheck()
@@ -89,15 +101,25 @@ class SkillSourceStore(
             return SkillOriginMeta(type = SkillOriginType.BUILTIN)
         }
         val dir = skillManager.getSkillDir(skillName)
-        val sidecar = dir?.resolve(SKILL_ORIGIN_SIDECAR)
+        val sidecar = dir?.let { skillManager.resolveSkillFile(skillName, SKILL_ORIGIN_SIDECAR) }
         if (sidecar != null && sidecar.isFile) {
-            val decoded = runCatching { SkillOriginMeta.decode(sidecar.readText()) }.getOrNull()
+            val decoded = runCatching {
+                me.rerere.rikkahub.data.files.readBoundedSkillText(sidecar, MAX_SIDECAR_BYTES)
+                    ?.let { SkillOriginMeta.decode(it) }
+            }.getOrNull()
             if (decoded != null) return decoded
             AppLog.w(TAG, "readMeta: unreadable origin sidecar for $skillName")
         }
-        val legacyUrl = dir?.resolve("SKILL.md")
+        val legacyUrl = dir?.let { skillManager.resolveSkillFile(skillName, "SKILL.md") }
             ?.takeIf { it.isFile }
-            ?.let { runCatching { it.readText() }.getOrNull() }
+            ?.let {
+                runCatching {
+                    me.rerere.rikkahub.data.files.readBoundedSkillText(
+                        it,
+                        SkillManager.MAX_SKILL_FILE_BYTES,
+                    )
+                }.getOrNull()
+            }
             ?.let { SkillFrontmatterParser.parse(it)["source-url"] }
             ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (legacyUrl != null) return remoteOriginFor(legacyUrl, lastEditor = "")
@@ -113,7 +135,16 @@ class SkillSourceStore(
         val dir = skillManager.getSkillDir(skillName) ?: return false
         if (!dir.isDirectory) return false
         return try {
-            dir.resolve(SKILL_ORIGIN_SIDECAR).writeText(meta.encode())
+            // Write-then-rename so a crash mid-write cannot leave a torn sidecar
+            // that later reads back as UNKNOWN origin.
+            val target = dir.resolve(SKILL_ORIGIN_SIDECAR)
+            val temp = dir.resolve("$SKILL_ORIGIN_SIDECAR.tmp")
+            temp.writeText(meta.encode())
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                AppLog.w(TAG, "writeMeta: rename failed for $skillName")
+                return false
+            }
             true
         } catch (e: IOException) {
             AppLog.w(TAG, "writeMeta: failed for $skillName", e)
@@ -127,12 +158,22 @@ class SkillSourceStore(
      */
     fun recordInstall(skillName: String, meta: SkillOriginMeta): Boolean {
         val previous = readMeta(skillName)
+        val hash = try {
+            hashSkillFiles(currentFiles(skillName))
+        } catch (e: IOException) {
+            AppLog.w(TAG, "recordInstall: cannot hash installed package for $skillName", e)
+            return false
+        }
+        // The auto-update preference carries over only when the new record points
+        // at the same source as the old one; a different source must not inherit a
+        // preference the user granted to another origin.
+        val sameSource = previous.sourceKey() != null && previous.sourceKey() == meta.sourceKey()
         return writeMeta(
             skillName,
             meta.copy(
                 installedAtMs = System.currentTimeMillis(),
-                installedHash = hashSkillFiles(currentFiles(skillName)),
-                autoUpdate = meta.autoUpdate || previous.autoUpdate,
+                installedHash = hash,
+                autoUpdate = meta.autoUpdate || (sameSource && previous.autoUpdate),
                 lastCheckedAtMs = 0L,
                 updateAvailable = false,
                 remoteHash = "",
@@ -159,7 +200,12 @@ class SkillSourceStore(
      * go through the local-modification warning.
      */
     fun bindRemoteSource(skillName: String, url: String, editor: String): Boolean {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        // Binding is the explicit confirmation for this exact address (including a
+        // self-hosted LAN source), but the address itself must be a well-formed
+        // http(s) URL with a host; update fetches exempt only this host.
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+        if (uri.host.isNullOrBlank()) return false
         val previous = readMeta(skillName)
         if (previous.type == SkillOriginType.BUILTIN) return false
         return writeMeta(
@@ -172,18 +218,29 @@ class SkillSourceStore(
     fun markLocalCreated(skillName: String, editor: String): Boolean {
         val previous = readMeta(skillName)
         if (previous.type == SkillOriginType.BUILTIN) return false
+        val hash = try {
+            hashSkillFiles(currentFiles(skillName))
+        } catch (e: IOException) {
+            AppLog.w(TAG, "markLocalCreated: cannot hash installed package for $skillName", e)
+            return false
+        }
         return writeMeta(
             skillName,
             SkillOriginMeta(
                 type = SkillOriginType.LOCAL_CREATED,
                 installedAtMs = System.currentTimeMillis(),
-                installedHash = hashSkillFiles(currentFiles(skillName)),
+                installedHash = hash,
                 lastEditor = editor,
             ),
         )
     }
 
-    /** All non-internal files of the installed skill, relative path to bytes. */
+    /**
+     * All non-internal files of the installed skill, relative path to bytes.
+     * Throws [IOException] when the directory contains a symbolic link or exceeds
+     * the package caps, so link targets outside the skill never enter a backup,
+     * hash, or preview silently.
+     */
     fun currentFiles(skillName: String): Map<String, ByteArray> {
         val dir = skillManager.getSkillDir(skillName) ?: return emptyMap()
         if (!dir.isDirectory) return emptyMap()
@@ -193,7 +250,13 @@ class SkillSourceStore(
     /** True when the installed package differs from the recorded baseline hash. */
     fun isLocallyModified(skillName: String, meta: SkillOriginMeta = readMeta(skillName)): Boolean {
         if (meta.installedHash.isBlank()) return meta.type != SkillOriginType.UNKNOWN
-        return hashSkillFiles(currentFiles(skillName)) != meta.installedHash
+        val current = try {
+            hashSkillFiles(currentFiles(skillName))
+        } catch (e: IOException) {
+            AppLog.w(TAG, "isLocallyModified: cannot read package for $skillName", e)
+            return true
+        }
+        return current != meta.installedHash
     }
 
     /** Tools the installed SKILL.md declares or references in code spans. */
@@ -218,18 +281,38 @@ class SkillSourceStore(
         } catch (e: SkillSourceGoneException) {
             recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
             return@withContext SkillUpdateCheck.Failed("source_gone", e.message ?: "source not found")
+        } catch (e: JSONException) {
+            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
+            return@withContext SkillUpdateCheck.Failed(
+                "invalid_source",
+                "remote source returned malformed data: ${e.message}",
+            )
+        } catch (e: IllegalArgumentException) {
+            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
+            return@withContext SkillUpdateCheck.Failed(
+                "invalid_source",
+                "remote source address or data is invalid: ${e.message}",
+            )
         } catch (e: IOException) {
             recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
             return@withContext SkillUpdateCheck.Failed("fetch_failed", e.message ?: "network error")
         }
-        if (candidate.isEmpty() || "SKILL.md" !in candidate) {
+        // The candidate is validated as a whole before preview: same file set is
+        // diffed, hashed, and later installed, and SKILL.md must declare this
+        // skill with a description, so an error page can never become an update.
+        val problem = skillPackageProblem(candidate, skillName)
+        if (problem != null) {
             recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
+            return@withContext SkillUpdateCheck.Failed("invalid_package", problem)
+        }
+        val current = try {
+            currentFiles(skillName)
+        } catch (e: IOException) {
             return@withContext SkillUpdateCheck.Failed(
-                "source_gone",
-                "remote source no longer contains SKILL.md",
+                "local_unreadable",
+                e.message ?: "installed package cannot be read",
             )
         }
-        val current = currentFiles(skillName)
         val diff = diffSkillFiles(current, candidate)
         if (diff.isEmpty) {
             recordCheckOutcome(
@@ -256,6 +339,9 @@ class SkillSourceStore(
             skillMdRemovedLines = removedLines,
             newTools = newTools,
             localModified = isLocallyModified(skillName, meta),
+            sourceKey = meta.sourceKey().orEmpty(),
+            localHash = hashSkillFiles(current),
+            candidateHash = hashSkillFiles(candidate),
         )
     }
 
@@ -303,90 +389,186 @@ class SkillSourceStore(
     }
 
     /**
-     * Apply a previously checked update: the current package is backed up first so
-     * [rollback] can restore it, then the candidate replaces the whole directory
-     * (multi-file packages update as a unit) and the baseline hash moves.
+     * Apply a previously checked update. The preview is bound to the source it was
+     * fetched from and to the installed package as it was at check time: if the
+     * source was re-bound or the local copy changed since the preview, the apply
+     * is refused and the user must check again, so a stale preview can never
+     * overwrite edits it never showed. The current package and its origin record
+     * are backed up first so [rollback] can restore both.
      */
-    fun applyUpdate(skillName: String, files: Map<String, ByteArray>): Boolean {
-        val meta = readMeta(skillName)
-        if (!meta.isRemote) return false
-        if (!backupCurrent(skillName)) return false
-        if (!skillManager.saveSkillFileBytesAtomically(skillName, files)) return false
-        return writeMeta(
-            skillName,
-            meta.copy(
-                installedAtMs = System.currentTimeMillis(),
-                installedHash = hashSkillFiles(files),
-                lastEditor = "update",
-                lastCheckedAtMs = System.currentTimeMillis(),
-                updateAvailable = false,
-                remoteHash = hashSkillFiles(files),
-            ),
-        )
-    }
+    fun applyUpdate(skillName: String, available: SkillUpdateCheck.Available): Boolean =
+        synchronized(WRITE_LOCK) {
+            val meta = readMeta(skillName)
+            if (!meta.isRemote) return@synchronized false
+            if (available.sourceKey.isBlank() || available.sourceKey != meta.sourceKey()) {
+                AppLog.w(TAG, "applyUpdate: source changed since check for $skillName; re-check required")
+                return@synchronized false
+            }
+            if (hashSkillFiles(available.files) != available.candidateHash) {
+                AppLog.w(TAG, "applyUpdate: candidate changed since check for $skillName")
+                return@synchronized false
+            }
+            val currentHash = try {
+                hashSkillFiles(currentFiles(skillName))
+            } catch (e: IOException) {
+                AppLog.w(TAG, "applyUpdate: cannot read installed package for $skillName", e)
+                return@synchronized false
+            }
+            if (currentHash != available.localHash) {
+                AppLog.w(TAG, "applyUpdate: local package changed since check for $skillName; re-check required")
+                return@synchronized false
+            }
+            val problem = skillPackageProblem(available.files, skillName)
+            if (problem != null) {
+                AppLog.w(TAG, "applyUpdate: invalid candidate for $skillName: $problem")
+                return@synchronized false
+            }
+            if (!backupCurrent(skillName)) return@synchronized false
+            if (!skillManager.saveSkillFileBytesAtomically(skillName, available.files)) {
+                return@synchronized false
+            }
+            val recorded = writeMeta(
+                skillName,
+                meta.copy(
+                    installedAtMs = System.currentTimeMillis(),
+                    installedHash = available.candidateHash,
+                    lastEditor = "update",
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    updateAvailable = false,
+                    remoteHash = available.candidateHash,
+                ),
+            )
+            if (!recorded) {
+                // Files landed but the origin record did not: restore the previous
+                // package and record instead of reporting a half-applied update.
+                AppLog.e(TAG, "applyUpdate: origin write failed for $skillName; restoring previous package")
+                restoreFromBackup(skillName)
+                return@synchronized false
+            }
+            true
+        }
 
     fun hasBackup(skillName: String): Boolean =
-        backupDir(skillName).resolve("SKILL.md").isFile
+        backupDir(skillManager.getSkillsDir(), skillName).resolve("SKILL.md").isFile
 
     /**
-     * Restore the pre-update backup. The package being replaced becomes the new
-     * backup, so rollback toggles between the two versions instead of destroying one.
+     * Snapshot the installed package and origin record before an overwrite install
+     * replaces them, so the previous version stays recoverable via [rollback].
+     * True when there is nothing installed to snapshot.
      */
-    fun rollback(skillName: String): Boolean {
-        val backup = backupDir(skillName)
-        if (!backup.resolve("SKILL.md").isFile) return false
-        val backupFiles = readPackageDir(backup)
-        val current = currentFiles(skillName)
-        if (!skillManager.saveSkillFileBytesAtomically(skillName, backupFiles)) return false
-        writePackageDir(backup, current)
-        val meta = readMeta(skillName)
-        writeMeta(
-            skillName,
-            meta.copy(
-                installedHash = hashSkillFiles(backupFiles),
-                lastEditor = "rollback",
-                updateAvailable = false,
-                remoteHash = "",
-            ),
+    fun backupCurrentForOverwrite(skillName: String): Boolean = synchronized(WRITE_LOCK) {
+        val dir = skillManager.getSkillDir(skillName)
+        if (dir == null || !dir.resolve("SKILL.md").isFile) return@synchronized true
+        backupCurrent(skillName)
+    }
+
+    /**
+     * Restore the pre-update backup, including its origin record. The package being
+     * replaced becomes the new backup, so rollback toggles between the two versions
+     * instead of destroying one. Every step's result is checked; a partial failure
+     * attempts to put the original state back and reports false.
+     */
+    fun rollback(skillName: String): Boolean = synchronized(WRITE_LOCK) {
+        if (!hasBackup(skillName)) return@synchronized false
+        val backupFiles = try {
+            readPackageDir(backupDir(skillManager.getSkillsDir(), skillName))
+        } catch (e: IOException) {
+            AppLog.w(TAG, "rollback: cannot read backup for $skillName", e)
+            return@synchronized false
+        }
+        val backupMeta = readBackupMeta(skillName)
+        val current = try {
+            currentFiles(skillName)
+        } catch (e: IOException) {
+            AppLog.w(TAG, "rollback: cannot read installed package for $skillName", e)
+            return@synchronized false
+        }
+        val currentMeta = readMeta(skillName)
+        if (skillPackageProblem(backupFiles, skillName) != null) {
+            AppLog.w(TAG, "rollback: backup package invalid for $skillName")
+            return@synchronized false
+        }
+        if (!skillManager.saveSkillFileBytesAtomically(skillName, backupFiles)) {
+            return@synchronized false
+        }
+        // The replaced package becomes the new backup only after the restore landed.
+        val swapped = writePackageDir(backupDir(skillManager.getSkillsDir(), skillName), current) &&
+            writeBackupMeta(skillName, currentMeta)
+        val restoredMeta = (backupMeta ?: currentMeta).copy(
+            installedHash = hashSkillFiles(backupFiles),
+            lastEditor = "rollback",
+            updateAvailable = false,
+            remoteHash = "",
         )
-        return true
-    }
-
-    private fun backupDir(skillName: String): File =
-        skillManager.getSkillsDir().resolve(VERSIONS_DIR).resolve(skillName).resolve("previous")
-
-    private fun backupCurrent(skillName: String): Boolean {
-        val current = currentFiles(skillName)
-        if (current.isEmpty()) return false
-        return writePackageDir(backupDir(skillName), current)
-    }
-
-    private fun readPackageDir(dir: File): Map<String, ByteArray> {
-        val files = LinkedHashMap<String, ByteArray>()
-        dir.walkTopDown()
-            .filter { it.isFile }
-            .forEach { file ->
-                val relative = file.relativeTo(dir).path.replace(File.separatorChar, '/')
-                if (!isInternalSkillPath(relative)) {
-                    files[relative] = file.readBytes()
-                }
+        val metaWritten = writeMeta(skillName, restoredMeta)
+        if (!swapped || !metaWritten) {
+            AppLog.e(
+                TAG,
+                "rollback: partial failure for $skillName (backupSwap=$swapped meta=$metaWritten); " +
+                    "attempting to restore the pre-rollback state",
+            )
+            val recovered = skillManager.saveSkillFileBytesAtomically(skillName, current) &&
+                writePackageDir(backupDir(skillManager.getSkillsDir(), skillName), backupFiles) &&
+                writeBackupMeta(skillName, backupMeta) &&
+                writeMeta(skillName, currentMeta)
+            if (!recovered) {
+                AppLog.e(TAG, "rollback: recovery also failed for $skillName; state needs manual review")
             }
-        return files
-    }
-
-    private fun writePackageDir(dir: File, files: Map<String, ByteArray>): Boolean = try {
-        if (dir.exists()) dir.deleteRecursively()
-        dir.mkdirs()
-        for ((relative, bytes) in files) {
-            if (isInternalSkillPath(relative)) continue
-            val target = dir.resolve(relative)
-            target.parentFile?.mkdirs()
-            target.writeBytes(bytes)
+            return@synchronized false
         }
         true
+    }
+
+    /** Put the backup package and its origin record back after a failed apply. */
+    private fun restoreFromBackup(skillName: String): Boolean {
+        val backupFiles = try {
+            readPackageDir(backupDir(skillManager.getSkillsDir(), skillName))
+        } catch (e: IOException) {
+            AppLog.e(TAG, "restoreFromBackup: cannot read backup for $skillName", e)
+            return false
+        }
+        val restored = skillManager.saveSkillFileBytesAtomically(skillName, backupFiles)
+        val meta = readBackupMeta(skillName)
+        val metaWritten = meta == null || writeMeta(skillName, meta)
+        if (!restored || !metaWritten) {
+            AppLog.e(TAG, "restoreFromBackup: incomplete for $skillName (files=$restored meta=$metaWritten)")
+        }
+        return restored && metaWritten
+    }
+
+    private fun readBackupMeta(skillName: String): SkillOriginMeta? {
+        val file = backupMetaFile(skillManager.getSkillsDir(), skillName)
+        if (!file.isFile) return null
+        return runCatching {
+            me.rerere.rikkahub.data.files.readBoundedSkillText(file, MAX_SIDECAR_BYTES)
+                ?.let { SkillOriginMeta.decode(it) }
+        }.getOrNull()
+    }
+
+    private fun writeBackupMeta(skillName: String, meta: SkillOriginMeta?): Boolean = try {
+        val file = backupMetaFile(skillManager.getSkillsDir(), skillName)
+        if (meta == null) {
+            !file.exists() || file.delete()
+        } else {
+            file.parentFile?.mkdirs()
+            file.writeText(meta.encode())
+            true
+        }
     } catch (e: IOException) {
-        AppLog.w(TAG, "writePackageDir: failed for ${dir.absolutePath}", e)
+        AppLog.w(TAG, "writeBackupMeta: failed for $skillName", e)
         false
+    }
+
+    private fun backupCurrent(skillName: String): Boolean {
+        val current = try {
+            currentFiles(skillName)
+        } catch (e: IOException) {
+            AppLog.w(TAG, "backupCurrent: cannot read package for $skillName", e)
+            return false
+        }
+        if (current.isEmpty()) return false
+        return writePackageDir(backupDir(skillManager.getSkillsDir(), skillName), current) &&
+            writeBackupMeta(skillName, readMeta(skillName))
     }
 
     private class SkillSourceGoneException(message: String) : IOException(message)
@@ -396,7 +578,9 @@ class SkillSourceStore(
             SkillOriginType.REMOTE_GITHUB -> fetchGitHubPackage(meta)
             else -> {
                 val url = meta.sourceUrl ?: throw SkillSourceGoneException("missing source url")
-                mapOf("SKILL.md" to fetchBytes(url))
+                // The bound address is the user's explicit source, so its exact host
+                // may be private; every other hop stays behind the egress guard.
+                mapOf("SKILL.md" to fetchBytes(url, SkillManager.MAX_SKILL_FILE_BYTES, boundHostOf(url)))
             }
         }
 
@@ -405,9 +589,17 @@ class SkillSourceStore(
         val ref = meta.githubRef?.takeIf { it.isNotBlank() } ?: "HEAD"
         val basePath = meta.githubPath.orEmpty().trim('/')
         val files = LinkedHashMap<String, ByteArray>()
-        fun walk(dirPath: String) {
+        var totalBytes = 0L
+        var dirCount = 0
+        fun walk(dirPath: String, depth: Int) {
+            if (depth > MAX_REMOTE_DEPTH) {
+                throw IOException("remote skill directory nesting is too deep")
+            }
+            if (++dirCount > MAX_REMOTE_DIRS) {
+                throw IOException("remote skill contains too many directories")
+            }
             val apiUrl = "https://api.github.com/repos/$repo/contents/$dirPath?ref=$ref"
-            val json = fetchBytes(apiUrl).toString(Charsets.UTF_8)
+            val json = fetchBytes(apiUrl, MAX_API_BYTES, null).toString(Charsets.UTF_8)
             val array = JSONArray(json)
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
@@ -421,37 +613,61 @@ class SkillSourceStore(
                         if (files.size >= MAX_REMOTE_FILES) {
                             throw IOException("remote skill contains too many files")
                         }
-                        files[relative] = fetchBytes(downloadUrl)
+                        val remaining = SkillManager.MAX_SKILL_PACKAGE_BYTES - totalBytes
+                        if (remaining <= 0) {
+                            throw IOException("remote skill package exceeds the size cap")
+                        }
+                        val bytes = fetchBytes(downloadUrl, remaining, null)
+                        totalBytes += bytes.size
+                        files[relative] = bytes
                     }
-                    "dir" -> walk(itemPath)
+                    "dir" -> walk(itemPath, depth + 1)
+                    // Symlinks and submodules are not package content; refusing is
+                    // explicit instead of silently installing a partial package.
+                    else -> throw IOException(
+                        "remote skill contains an unsupported entry type " +
+                            "'${item.getString("type")}': $itemPath",
+                    )
                 }
             }
         }
-        walk(basePath)
+        walk(basePath, 0)
         return files
     }
 
-    private fun fetchBytes(url: String): ByteArray {
+    /**
+     * GET [url] with the egress guard on every hop and a streaming byte cap, so an
+     * oversized response is refused while reading instead of after allocation.
+     * [allowedPrivateHost] exempts exactly that host (the bound source address).
+     */
+    private fun fetchBytes(url: String, limitBytes: Long, allowedPrivateHost: String?): ByteArray {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "rikkahub-agent/skill-update")
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        val client = httpClient.withEgressGuard(
+            allowedPrivateHosts = allowedPrivateHost?.let { setOf(it) }.orEmpty(),
+        )
+        client.newCall(request).execute().use { response ->
             if (response.code == 404 || response.code == 410) {
                 throw SkillSourceGoneException("HTTP ${response.code} for $url")
             }
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
-            val bytes = response.body.bytes()
-            if (bytes.size > MAX_REMOTE_FILE_BYTES) {
-                throw IOException("remote file exceeds size limit: $url")
+            return response.body.byteStream().use { input ->
+                readStreamLimited(input, limitBytes, url)
             }
-            return bytes
         }
     }
 
     companion object {
         private const val MAX_REMOTE_FILES = 200
-        private const val MAX_REMOTE_FILE_BYTES = 20 * 1024 * 1024
+        private const val MAX_REMOTE_DIRS = 200
+        private const val MAX_REMOTE_DEPTH = 10
+        private const val MAX_API_BYTES = 2L * 1024 * 1024
+        private const val MAX_SIDECAR_BYTES = 64L * 1024
+
+        /** Serializes package writes (apply / rollback / overwrite backup). */
+        private val WRITE_LOCK = Any()
 
         fun knownToolNames(): Set<String> =
             ToolIndex.entries.mapTo(HashSet()) { it.toolName }
@@ -463,4 +679,114 @@ class SkillSourceStore(
             .build()
             .also { me.rerere.rikkahub.utils.NetworkChangeMonitor.register(it) }
     }
+}
+
+/**
+ * Read a package directory without following symbolic links. A link anywhere in
+ * the tree, an unreadable file, or a package over the caps is an [IOException]
+ * naming the relative path, never a silent skip or an outside file's bytes.
+ */
+private fun readPackageDir(dir: File): Map<String, ByteArray> {
+    val files = LinkedHashMap<String, ByteArray>()
+    var totalBytes = 0L
+    Files.walk(dir.toPath()).use { stream ->
+        val iterator = stream.iterator()
+        while (iterator.hasNext()) {
+            val path = iterator.next()
+            if (path == dir.toPath()) continue
+            val relative = dir.toPath().relativize(path).toString()
+                .replace(File.separatorChar, '/')
+            if (Files.isSymbolicLink(path)) {
+                throw IOException("skill package contains a symbolic link: $relative")
+            }
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue
+            if (isInternalSkillPath(relative)) continue
+            if (files.size >= SkillManager.MAX_SKILL_PACKAGE_FILES) {
+                throw IOException("skill package contains too many files")
+            }
+            val bytes = readBoundedBytes(path.toFile(), SkillManager.MAX_SKILL_PACKAGE_BYTES)
+                ?: throw IOException("skill file exceeds the package size cap: $relative")
+            totalBytes += bytes.size
+            if (totalBytes > SkillManager.MAX_SKILL_PACKAGE_BYTES) {
+                throw IOException("skill package exceeds the size cap")
+            }
+            files[relative] = bytes
+        }
+    }
+    return files
+}
+
+private fun readBoundedBytes(file: File, limitBytes: Long): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    file.inputStream().use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limitBytes) return null
+            out.write(buffer, 0, read)
+        }
+    }
+    return out.toByteArray()
+}
+
+private fun writePackageDir(dir: File, files: Map<String, ByteArray>): Boolean {
+    if (files.keys.any { isInternalSkillPath(it) }) {
+        AppLog.w(TAG, "writePackageDir: refusing reserved app file in package for ${dir.absolutePath}")
+        return false
+    }
+    return try {
+        if (Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            !deleteRecursivelyNoFollow(dir)
+        ) {
+            throw IOException("cannot clear previous backup directory")
+        }
+        dir.mkdirs()
+        for ((relative, bytes) in files) {
+            val target = dir.resolve(relative)
+            // Containment on the canonical path, so a crafted relative path
+            // cannot write outside the backup directory.
+            if (!target.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+                throw IOException("package path escapes its directory: $relative")
+            }
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+        }
+        true
+    } catch (e: IOException) {
+        AppLog.w(TAG, "writePackageDir: failed for ${dir.absolutePath}", e)
+        false
+    }
+}
+
+private fun boundHostOf(url: String): String? =
+    runCatching { URI(url).host }.getOrNull()
+
+private fun backupDir(skillsDir: File, skillName: String): File =
+    skillsDir.resolve(VERSIONS_DIR).resolve(skillName).resolve("previous")
+
+private fun backupMetaFile(skillsDir: File, skillName: String): File =
+    skillsDir.resolve(VERSIONS_DIR).resolve(skillName).resolve("previous-meta.json")
+
+/** Read [input] fully, refusing as soon as it exceeds [limitBytes]. */
+private fun readStreamLimited(
+    input: java.io.InputStream,
+    limitBytes: Long,
+    url: String,
+): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > limitBytes) {
+            throw IOException("remote file exceeds size limit: $url")
+        }
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
 }

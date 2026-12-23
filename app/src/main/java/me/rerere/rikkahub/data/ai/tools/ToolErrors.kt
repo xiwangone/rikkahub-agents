@@ -214,6 +214,7 @@ object ToolErrors {
         "sftp_get_failed" to RECOVERY_RETRY,
         "sftp_put_failed" to RECOVERY_RETRY,
         "browser_busy" to RECOVERY_RETRY,
+        "mcp_server_busy" to RECOVERY_RETRY,
         "another_recording_in_progress" to RECOVERY_RETRY,
         "screenshot_unavailable" to RECOVERY_RETRY,
         "launch_did_not_focus" to RECOVERY_RETRY,

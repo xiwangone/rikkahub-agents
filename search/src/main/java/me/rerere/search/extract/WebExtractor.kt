@@ -72,6 +72,14 @@ object WebExtractor {
     /** Above this share of link text, a container is navigation, not prose. */
     private const val MAX_LINK_DENSITY = 0.5
 
+    /** Field and collection budgets for metadata and link extraction. */
+    internal const val MAX_TITLE_CHARS = 500
+    internal const val MAX_DESCRIPTION_CHARS = 2_000
+    internal const val MAX_LANGUAGE_CHARS = 35
+    internal const val MAX_LINKS = 200
+    internal const val MAX_LINK_HREF_CHARS = 2_048
+    internal const val MAX_LINK_TEXT_CHARS = 200
+
     fun extract(
         html: String,
         baseUrl: String,
@@ -87,10 +95,7 @@ object WebExtractor {
         if (mode == ExtractMode.METADATA) return meta
 
         if (mode == ExtractMode.LINKS) {
-            val links = doc.select("a[href]")
-                .map { ExtractedLink(href = it.absUrl("href"), text = it.text().trim()) }
-                .filter { it.href.isNotBlank() }
-            return meta.copy(links = links)
+            return extractLinks(doc, meta, maxChars, startIndex)
         }
 
         doc.select(STRIP_TAGS.joinToString(",")).remove()
@@ -117,19 +122,94 @@ object WebExtractor {
         val more = to < full.length
         return copy(
             text = slice,
-            truncated = more,
+            truncated = more || truncated,
             nextStartIndex = if (more) to else null,
         )
     }
 
-    private fun readMetadata(doc: Document): ExtractedPage = ExtractedPage(
-        title = doc.selectFirst("meta[property=og:title]")?.attr("content")?.ifBlank { null }
-            ?: doc.title().ifBlank { null },
-        siteName = doc.selectFirst("meta[property=og:site_name]")?.attr("content")?.ifBlank { null },
-        description = doc.selectFirst("meta[name=description]")?.attr("content")?.ifBlank { null }
-            ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null },
-        language = doc.selectFirst("html")?.attr("lang")?.ifBlank { null },
-    )
+    /**
+     * Links under three budgets: at most [MAX_LINKS] entries, each href and
+     * anchor text capped, and the whole list inside the caller's [maxChars]
+     * (metadata included). Iteration stops at the budget instead of
+     * collecting everything first. [startIndex] pages by link position and
+     * the next position is reported when more links remain.
+     */
+    private fun extractLinks(
+        doc: Document,
+        meta: ExtractedPage,
+        maxChars: Int,
+        startIndex: Int,
+    ): ExtractedPage {
+        val budget = maxChars.coerceAtLeast(1)
+        var used = listOfNotNull(meta.title, meta.siteName, meta.description, meta.language)
+            .sumOf { it.length }
+        var truncated = meta.truncated
+        val links = mutableListOf<ExtractedLink>()
+        var position = 0
+        var nextStartIndex: Int? = null
+        for (anchor in doc.select("a[href]")) {
+            val href = anchor.absUrl("href")
+            if (href.isBlank()) continue
+            if (position < startIndex.coerceAtLeast(0)) {
+                position++
+                continue
+            }
+            if (links.size >= MAX_LINKS) {
+                truncated = true
+                nextStartIndex = position
+                break
+            }
+            if (href.length > MAX_LINK_HREF_CHARS) {
+                truncated = true
+                position++
+                continue
+            }
+            val rawText = anchor.text().trim()
+            val text = rawText.take(MAX_LINK_TEXT_CHARS)
+            if (text.length < rawText.length) truncated = true
+            if (used + href.length + text.length > budget) {
+                truncated = true
+                nextStartIndex = position
+                break
+            }
+            used += href.length + text.length
+            links.add(ExtractedLink(href = href, text = text))
+            position++
+        }
+        return meta.copy(
+            links = links,
+            truncated = truncated,
+            nextStartIndex = nextStartIndex,
+        )
+    }
+
+    private fun readMetadata(doc: Document): ExtractedPage {
+        var truncated = false
+        fun cap(value: String?, max: Int): String? {
+            val clean = value?.ifBlank { null } ?: return null
+            if (clean.length <= max) return clean
+            truncated = true
+            return clean.take(max)
+        }
+        val page = ExtractedPage(
+            title = cap(
+                doc.selectFirst("meta[property=og:title]")?.attr("content")?.ifBlank { null }
+                    ?: doc.title().ifBlank { null },
+                MAX_TITLE_CHARS,
+            ),
+            siteName = cap(
+                doc.selectFirst("meta[property=og:site_name]")?.attr("content"),
+                MAX_TITLE_CHARS,
+            ),
+            description = cap(
+                doc.selectFirst("meta[name=description]")?.attr("content")?.ifBlank { null }
+                    ?: doc.selectFirst("meta[property=og:description]")?.attr("content"),
+                MAX_DESCRIPTION_CHARS,
+            ),
+            language = cap(doc.selectFirst("html")?.attr("lang"), MAX_LANGUAGE_CHARS),
+        )
+        return page.copy(truncated = truncated)
+    }
 
     /**
      * Pick the container most likely to hold the article. Score is text length discounted by

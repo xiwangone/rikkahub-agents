@@ -257,4 +257,29 @@ class SkillZipImporterTest {
             skillDir.resolve(chineseName).exists(),
         )
     }
+
+    @Test fun `directory entry carrying a body is refused`() {
+        val zip = buildZip(
+            listOf(
+                "SKILL.md" to sampleSkillMd.toByteArray(Charsets.UTF_8),
+                "assets/" to "not-a-directory-body".toByteArray(Charsets.UTF_8),
+            ),
+        )
+        val result = SkillZipImporter.extractZipToDir(ByteArrayInputStream(zip), destDir)
+        assertTrue("expected failure, got $result", result.isFailure)
+    }
+
+    @Test fun `binary attachment bytes survive extraction unchanged`() {
+        val binary = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0xFF.toByte(), 0xFE.toByte(), 0x00, 0x80.toByte())
+        val zip = buildZip(
+            listOf(
+                "SKILL.md" to sampleSkillMd.toByteArray(Charsets.UTF_8),
+                "assets/icon.png" to binary,
+            ),
+        )
+        val result = SkillZipImporter.extractZipToDir(ByteArrayInputStream(zip), destDir)
+        assertTrue("expected success, got $result", result.isSuccess)
+        val extracted = result.getOrNull()!!.resolve("assets/icon.png").readBytes()
+        assertTrue(binary.contentEquals(extracted))
+    }
 }

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai.tools
 import android.content.Context
 import kotlinx.serialization.json.add
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.datastore.resolveAssistantFor
 import me.rerere.rikkahub.data.ai.tools.local.BiometricResultBuffer
 import me.rerere.rikkahub.data.ai.tools.local.buildPhoneUseTool
 import me.rerere.rikkahub.data.ai.tools.local.CameraResultBuffer
@@ -557,13 +558,7 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.skills.skillInstallFromTextTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
         tools.add(me.rerere.rikkahub.skills.skillBindSourceTool(skillManager, invocationContext))
     },
-    ToolEntry(LocalToolOption.JsSkills) { tools, _ ->
-        tools.add(
-            me.rerere.rikkahub.skills.js.runJsTool(
-                context, skillManager, jsSkillRunner, skillSecretsStore,
-            ),
-        )
-    },
+    jsSkillsToolEntry(context, skillManager, jsSkillRunner, skillSecretsStore, settingsStore),
     ToolEntry(LocalToolOption.VaultTools) { tools, _ ->
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialNamesTool(vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultPublicKeyEntriesTool(vaultRepository))
@@ -691,6 +686,7 @@ class LocalTools(
                     // Pass 3: thread the caller context so browser_open can pick the
                     // foreground vs headless mode by reading HeadlessConversations.
                     invocationContext = invocationContext,
+                    allowPrivateTargets = { settingsStore.settingsFlow.value.networkSetting.allowBrowserPrivateTargets },
                 )?.let { tools.add(it) }
             }
         }
@@ -815,4 +811,24 @@ class LocalTools(
             addHumanErrorEnvelopes(appendTopToolExample(withApproval))
         }
     }
+}
+
+/** JsSkills 条目：enabledSkills 取自调用方助手。 */
+private fun jsSkillsToolEntry(
+    context: Context,
+    skillManager: me.rerere.rikkahub.data.files.SkillManager,
+    jsSkillRunner: me.rerere.rikkahub.skills.js.JsSkillRunner,
+    skillSecretsStore: me.rerere.rikkahub.skills.js.SkillSecretsStore,
+    settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore,
+): ToolEntry = ToolEntry(LocalToolOption.JsSkills) { tools, invocationContext ->
+    tools.add(
+        me.rerere.rikkahub.skills.js.runJsTool(
+            context, skillManager, jsSkillRunner, skillSecretsStore,
+            enabledSkills = {
+                settingsStore.settingsFlow.value
+                    .resolveAssistantFor(invocationContext.callerAssistantUuid)
+                    .enabledSkills
+            },
+        ),
+    )
 }

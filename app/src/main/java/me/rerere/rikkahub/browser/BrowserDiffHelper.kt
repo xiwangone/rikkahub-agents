@@ -44,9 +44,19 @@ internal object BrowserDiffHelper {
      * - Distinct inputs → `{ added, removed, added_chars, removed_chars, truncated }`.
      *   `truncated` is true iff EITHER side hit the per-side cap.
      */
-    fun computeDiff(before: String, after: String): JsonObject {
+    fun computeDiff(
+        before: String,
+        after: String,
+        snapshotTruncated: Boolean = false,
+        snapshotFailed: Boolean = false,
+    ): JsonObject {
         if (before == after) {
-            return buildJsonObject { put("unchanged", true) }
+            // An incomplete snapshot cannot prove the page is unchanged.
+            return buildJsonObject {
+                put("unchanged", !snapshotTruncated && !snapshotFailed)
+                if (snapshotTruncated) put("snapshot_truncated", true)
+                if (snapshotFailed) put("snapshot_failed", true)
+            }
         }
 
         // LinkedHashSet to preserve insertion order — both for determinism in tests
@@ -65,7 +75,11 @@ internal object BrowserDiffHelper {
         // should treat "no meaningful textual delta" the same way regardless of
         // which exact branch produced it.
         if (rawAdded.isEmpty() && rawRemoved.isEmpty()) {
-            return buildJsonObject { put("unchanged", true) }
+            return buildJsonObject {
+                put("unchanged", !snapshotTruncated && !snapshotFailed)
+                if (snapshotTruncated) put("snapshot_truncated", true)
+                if (snapshotFailed) put("snapshot_failed", true)
+            }
         }
 
         val (added, addedTruncated) = truncate(rawAdded)
@@ -76,7 +90,9 @@ internal object BrowserDiffHelper {
             put("removed", removed)
             put("added_chars", added.length)
             put("removed_chars", removed.length)
-            put("truncated", addedTruncated || removedTruncated)
+            put("truncated", addedTruncated || removedTruncated || snapshotTruncated)
+            if (snapshotTruncated) put("snapshot_truncated", true)
+            if (snapshotFailed) put("snapshot_failed", true)
         }
     }
 

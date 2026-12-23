@@ -231,4 +231,53 @@ class SkillSourceMetaTest {
             skillBatchCheckEntry("a", SkillUpdateCheck.NotRemote).outcome,
         )
     }
+
+    @Test
+    fun `hidden content files are part of diff and hash, reserved markers are not`() {
+        val current = mapOf(
+            "SKILL.md" to "a".toByteArray(),
+            ".gitignore" to "x".toByteArray(),
+            ".skill-origin.json" to "{}".toByteArray(),
+        )
+        val candidate = mapOf(
+            "SKILL.md" to "a".toByteArray(),
+            ".gitignore" to "y".toByteArray(),
+            ".hidden/new.txt" to "n".toByteArray(),
+        )
+        val diff = diffSkillFiles(current, candidate)
+        assertEquals(listOf(".hidden/new.txt"), diff.added)
+        assertEquals(listOf(".gitignore"), diff.changed)
+        assertTrue(isInternalSkillPath(".skill-origin.json"))
+        assertTrue(isInternalSkillPath("sub/.seeded"))
+        assertFalse(isInternalSkillPath(".gitignore"))
+        assertFalse(isInternalSkillPath(".hidden/new.txt"))
+    }
+
+    @Test
+    fun `package problem names reserved files and identity mismatches`() {
+        val good = mapOf(
+            "SKILL.md" to "---\nname: demo\ndescription: x\n---\nbody".toByteArray(),
+        )
+        assertEquals(null, skillPackageProblem(good, "demo"))
+        assertTrue(skillPackageProblem(good, "other")!!.contains("expected"))
+        val reserved = good + (".skill-origin.json" to "{}".toByteArray())
+        assertTrue(skillPackageProblem(reserved, "demo")!!.contains("reserved"))
+        val noDesc = mapOf("SKILL.md" to "---\nname: demo\n---\nbody".toByteArray())
+        assertTrue(skillPackageProblem(noDesc, "demo")!!.contains("description"))
+        assertTrue(skillPackageProblem(emptyMap(), "demo")!!.contains("SKILL.md"))
+    }
+
+    @Test
+    fun `source key distinguishes remote sources and is null for local`() {
+        val url = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/SKILL.md",
+        )
+        val other = url.copy(sourceUrl = "https://example.com/other.md")
+        assertFalse(url.sourceKey() == other.sourceKey())
+        assertEquals(
+            null,
+            SkillOriginMeta(type = SkillOriginType.LOCAL_CREATED).sourceKey(),
+        )
+    }
 }

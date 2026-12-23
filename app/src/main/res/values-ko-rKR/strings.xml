@@ -1984,6 +1984,9 @@
   <string name="skill_detail_name_immutable">스킬 이름 변경은 허용되지 않습니다(name 필드는 &#8220;%1$s&#8221; 여야 합니다)</string>
   <string name="skill_detail_save_failed">저장 실패</string>
   <string name="skill_import_empty_file">파일이 비어 있습니다 — 가져올 내용이 없습니다.</string>
+  <string name="skill_overwrite_confirm_title">설치된 스킬을 덮어쓸까요?</string>
+  <string name="skill_overwrite_confirm_message">스킬 %1$s이(가) 이미 설치되어 있습니다. 설치하면 파일이 교체되며, 현재 복사본은 스냅샷되어 스킬 상세에서 롤백할 수 있습니다.</string>
+  <string name="skill_import_invalid_package">스킬 패키지가 유효하지 않습니다(이름/설명 누락 또는 불일치, 예약 파일 포함). 아무것도 설치되지 않았습니다.</string>
   <string name="skill_import_from_file_label">파일에서 가져오기</string>
   <string name="skill_import_from_file_picker_title">.md 또는 .zip 스킬 파일 선택</string>
   <string name="skill_import_md_too_large">파일이 너무 큽니다(.md 파일은 상한 1 MB).</string>
@@ -5470,6 +5473,11 @@
     <string name="setting_network_allow_https_downgrade_desc">기본값은 꺼짐입니다. 켜면 https에서 http로의 리디렉션을 평문 승인 정책으로 따르며, 강등된 트래픽은 평문으로 전송될 수 있습니다.</string>
     <string name="setting_network_allow_benchmarking_literal_title">198.18.0.0/15 리터럴 대상 허용</string>
     <string name="setting_network_allow_benchmarking_literal_desc">기본값은 꺼짐입니다. 켜면 web_fetch가 198.18.0.0/15 IP 리터럴을 허용합니다. 이 범위는 보통 TUN fake-ip 매핑이며 내부 서비스에 도달할 수 있습니다.</string>
+    <string name="setting_network_allow_browser_private_title">어시스턴트 브라우저에서 로컬 네트워크 대상 열기 허용</string>
+    <string name="setting_network_allow_browser_private_desc">기본값은 꺼짐입니다. 켜면 어시스턴트가 브라우저에서 사설, 루프백, 링크 로컬 주소(예: 라우터나 자체 호스팅 서비스)를 열 수 있습니다. 주소창 수동 탐색에는 영향이 없습니다.</string>
+    <string name="webview_preview_missing">이 미리보기를 더 이상 사용할 수 없습니다. 원래 메시지에서 다시 여세요.</string>
+    <string name="webview_preview_failed">이 미리보기를 불러오지 못했습니다. 너무 크거나 손상되었을 수 있습니다.</string>
+    <string name="skill_webview_card_open_failed">뷰어를 열지 못했습니다. 다시 시도하세요.</string>
     <string name="setting_network_allow_dedicated_main_value_title">전용 기본 값의 템플릿 사용 허용</string>
     <string name="setting_network_allow_dedicated_main_value_desc">기본값은 꺼짐입니다. 켜면 mTLS, OAuth2, 서명 cloud-ak, 다중 필드 자격 증명의 기본 값을 {{value}}로 본문/헤더 템플릿에 쓸 수 있습니다. {{value}}를 명시해야 하며 이름 있는 필드는 영향받지 않습니다.</string>
     <string name="setting_page_security_exceptions">보안 예외</string>

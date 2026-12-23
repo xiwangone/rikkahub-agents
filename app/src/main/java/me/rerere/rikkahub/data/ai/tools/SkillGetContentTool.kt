@@ -9,7 +9,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
-import me.rerere.rikkahub.data.files.SkillContent
+import me.rerere.rikkahub.data.files.SkillContentResult
 import me.rerere.rikkahub.data.files.SkillMetadata
 
 /**
@@ -27,13 +27,13 @@ import me.rerere.rikkahub.data.files.SkillMetadata
  * [enabledSkills] is the calling assistant's enabled-skills set (used only to populate
  * the `enabled` flag). [allSkills] is every skill on disk, used to build the
  * `available_skills` list in the not-found envelope. [contentReader] resolves a skill
- * name to its on-disk content — production wiring passes `SkillManager::getContent`;
- * JVM tests pass a tmp-dir-free fake (the narrow-seam pattern, same as `SkillSaver`).
+ * name to its on-disk content with the failure reason kept distinct, so an oversized
+ * or malformed skill is never reported as merely missing.
  */
 fun skillGetContentTool(
     enabledSkills: Set<String>,
     allSkills: List<SkillMetadata>,
-    contentReader: (String) -> SkillContent?,
+    contentReader: (String) -> SkillContentResult,
 ): Tool = Tool(
     name = "skill_get_content",
     description = """
@@ -72,7 +72,34 @@ fun skillGetContentTool(
                     })).toString())
             )
 
-        val content = contentReader(name) ?: return@Tool notFound(name)
+        val content = when (val result = contentReader(name)) {
+            is SkillContentResult.Ok -> result.content
+            SkillContentResult.NotFound -> return@Tool notFound(name)
+            is SkillContentResult.TooLarge -> return@Tool listOf(
+                UIMessagePart.Text(
+                    ToolErrors.envelopeFor(
+                        error = "skill_file_too_large",
+                        message = "Skill '$name' SKILL.md is ${result.lengthBytes} bytes, over the size cap.",
+                    ).toString(),
+                ),
+            )
+            is SkillContentResult.InvalidMetadata -> return@Tool listOf(
+                UIMessagePart.Text(
+                    ToolErrors.envelopeFor(
+                        error = "skill_metadata_invalid",
+                        message = "Skill '$name' SKILL.md metadata is invalid: ${result.detail}.",
+                    ).toString(),
+                ),
+            )
+            SkillContentResult.PathRejected -> return@Tool listOf(
+                UIMessagePart.Text(
+                    ToolErrors.envelopeFor(
+                        error = "path_outside_skill",
+                        message = "Skill '$name' SKILL.md resolves outside its directory.",
+                    ).toString(),
+                ),
+            )
+        }
         val payload = buildJsonObject {
             put("name", content.name)
             put("description", content.description)

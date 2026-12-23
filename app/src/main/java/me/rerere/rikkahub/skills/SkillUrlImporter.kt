@@ -7,9 +7,12 @@ import kotlinx.serialization.json.contentOrNull
 import me.rerere.rikkahub.data.ai.LoggedOkHttpClients
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import me.rerere.rikkahub.data.ai.net.hostIsBlockedLiteral
+import me.rerere.rikkahub.data.ai.net.withEgressGuard
 
 /**
  * Phase 16 — narrow interface seam over SkillManager so JVM tests can supply a
@@ -18,8 +21,21 @@ import java.util.concurrent.TimeUnit
 interface SkillSaver {
     fun saveSkill(name: String, content: String): SkillMetadata?
 
-    /** Record where an installed skill came from; test fakes may ignore it. */
-    fun recordOrigin(name: String, meta: SkillOriginMeta) = Unit
+    /** True when a skill with this name is already installed. */
+    fun skillExists(name: String): Boolean = false
+
+    /**
+     * Snapshot the currently installed copy so an overwrite stays recoverable.
+     * Returns false when the snapshot could not be written; the overwrite must
+     * then not proceed.
+     */
+    fun backupExisting(name: String): Boolean = true
+
+    /**
+     * Record where an installed skill came from. False means the record could not
+     * be persisted and must be reported, not silently dropped.
+     */
+    fun recordOrigin(name: String, meta: SkillOriginMeta): Boolean = true
 }
 
 /**
@@ -46,30 +62,62 @@ interface SkillSaver {
 class SkillUrlImporter(
     private val skillManager: SkillSaver,
     private val httpClient: OkHttpClient = defaultClient(),
+    private val allowProxyResolution: () -> Boolean = { false },
+    private val allowBenchmarkingLiteral: () -> Boolean = { false },
 ) {
 
     /** Convenience constructor for production wiring — bridges the SkillManager. */
     constructor(skillManager: SkillManager) : this(skillManager.asSaver())
 
     sealed class Result {
-        data class Ok(val metadata: SkillMetadata, val format: SkillFormat) : Result()
+        data class Ok(
+            val metadata: SkillMetadata,
+            val format: SkillFormat,
+            /** Non-fatal problem the caller must still surface (never silent). */
+            val warning: String? = null,
+        ) : Result()
         data class Err(val code: String, val detail: String) : Result()
     }
 
     enum class SkillFormat { NATIVE, OPENCLAW, HERMES }
 
-    suspend fun importFromUrl(url: String, overrideName: String? = null): Result {
-        val urlCheck = checkUrl(url)
+    /**
+     * @param expectedName when set (catalog installs), the downloaded body must
+     *   declare exactly this name; a body declaring another name is refused before
+     *   anything is written, so remote content cannot choose which installed
+     *   skill it replaces.
+     * @param allowOverwrite the caller has confirmed replacing an installed skill
+     *   of the same name; without it an existing name is an explicit error.
+     * @param allowPrivateHost the caller has explicitly confirmed this exact host
+     *   may be a private / LAN address (self-hosted skill source). Redirects to
+     *   any other private host stay blocked.
+     */
+    suspend fun importFromUrl(
+        url: String,
+        overrideName: String? = null,
+        expectedName: String? = null,
+        allowOverwrite: Boolean = false,
+        allowPrivateHost: Boolean = false,
+    ): Result {
+        val urlCheck = checkUrl(url, allowPrivateHost)
         if (urlCheck != null) return Result.Err(urlCheck.first, urlCheck.second)
 
         val raw = try {
-            fetch(url)
+            fetch(url, allowPrivateHost)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
+        } catch (e: BodyTooLargeException) {
+            return Result.Err("body_too_large", e.message ?: "skill body exceeds the size cap")
         } catch (t: Throwable) {
             return Result.Err("fetch_failed", t.message ?: "network error")
         }
-        return importFromText(raw, sourceLabel = url, overrideName = overrideName)
+        return importFromText(
+            raw,
+            sourceLabel = url,
+            overrideName = overrideName,
+            expectedName = expectedName,
+            allowOverwrite = allowOverwrite,
+        )
     }
 
     /**
@@ -90,7 +138,13 @@ class SkillUrlImporter(
      * an SSH host label, "clipboard", etc. It's persisted as `source-url:` in the saved
      * skill's frontmatter for audit. Pass null and the importer uses "imported".
      */
-    fun importFromText(rawBody: String, sourceLabel: String? = null, overrideName: String? = null): Result {
+    fun importFromText(
+        rawBody: String,
+        sourceLabel: String? = null,
+        overrideName: String? = null,
+        expectedName: String? = null,
+        allowOverwrite: Boolean = false,
+    ): Result {
         val raw = rawBody
         if (raw.isBlank()) return Result.Err("empty_body", "skill body is empty")
         // Reject HTML pages early. clawhub.ai and similar landing pages return a full
@@ -98,10 +152,7 @@ class SkillUrlImporter(
         // happily extracted the first non-blank line of <!doctype html>… as the skill
         // name — silently registering a broken skill the LLM then couldn't use_skill on.
         // A real skill body never starts with HTML, so sniff the first non-blank line.
-        val sniff = raw.trimStart().take(256).lowercase()
-        if (sniff.startsWith("<!doctype") || sniff.startsWith("<html") ||
-            sniff.startsWith("<head") || sniff.startsWith("<body") ||
-            sniff.startsWith("<?xml")) {
+        if (looksLikeHtmlDocument(raw)) {
             return Result.Err(
                 "html_response",
                 "URL returned HTML, not a skill file. Use the raw SKILL.md URL (e.g. raw.githubusercontent.com path), not the web page URL."
@@ -112,21 +163,31 @@ class SkillUrlImporter(
 
         val sourceForFrontmatter = sourceLabel?.takeIf { it.isNotBlank() } ?: "imported"
         val format = detectFormat(raw)
-        val nativeMd: String = when (format) {
-            SkillFormat.NATIVE -> raw
-            SkillFormat.OPENCLAW -> transcodeFromOpenclaw(raw, sourceUrl = sourceForFrontmatter, override = overrideName)
-                ?: return Result.Err("transcode_failed", "could not parse openclaw skill body")
-            SkillFormat.HERMES -> transcodeFromHermes(raw, sourceUrl = sourceForFrontmatter, override = overrideName)
-                ?: return Result.Err("transcode_failed", "could not parse Hermes skill JSON")
-        }
+        val nativeMd = transcodeToNative(raw, format, sourceForFrontmatter, overrideName)
+            ?: return Result.Err(
+                "transcode_failed",
+                if (format == SkillFormat.HERMES) {
+                    "could not parse Hermes skill JSON"
+                } else {
+                    "could not parse openclaw skill body"
+                },
+            )
 
         // Pull name / description out of the (now-canonical) frontmatter for the saved-skill record.
         val frontmatter = SkillFrontmatterParser.parse(nativeMd)
-        val name = (overrideName?.takeIf { it.isNotBlank() } ?: frontmatter["name"])?.trim()
+        val declaredName = frontmatter["name"]?.trim()
+        val name = (overrideName?.takeIf { it.isNotBlank() } ?: declaredName)?.trim()
             ?: return Result.Err("missing_name", "imported skill has no 'name'")
-        if (!isValidSkillName(name)) {
-            return Result.Err("invalid_name",
-                "skill name must be 1..40 chars, [a-z0-9-_] (got '$name')")
+        // The full metadata contract is checked before anything is written: a body
+        // without a description would replace the old directory and only then fail
+        // to list, destroying the previous skill for an unusable import.
+        importedSkillError(name, frontmatter, expectedName)?.let { return it }
+        val exists = skillManager.skillExists(name)
+        if (exists && !allowOverwrite) {
+            return Result.Err(
+                "skill_exists",
+                "skill '$name' is already installed; confirm overwriting it explicitly",
+            )
         }
         val withSourceUrl = ensureSourceUrl(nativeMd, sourceForFrontmatter)
         // If the user overrode the name, rewrite the frontmatter's `name:` line too — otherwise
@@ -135,15 +196,96 @@ class SkillUrlImporter(
         val finalBody = if (overrideName != null && overrideName.isNotBlank())
             rewriteFrontmatterName(withSourceUrl, name) else withSourceUrl
 
+        if (exists && !skillManager.backupExisting(name)) {
+            return Result.Err(
+                "backup_failed",
+                "could not snapshot the installed '$name' before overwriting; nothing installed",
+            )
+        }
         val metadata = skillManager.saveSkill(name, finalBody)
             ?: return Result.Err("save_failed", "could not write skill files")
         // Remote installs record their origin app-side so update checks have an
         // address; non-URL labels are classified by the caller (local file,
         // assistant-created, ...), which knows the real origin.
-        if (sourceForFrontmatter.startsWith("http://") || sourceForFrontmatter.startsWith("https://")) {
-            skillManager.recordOrigin(name, remoteOriginFor(sourceForFrontmatter, lastEditor = "import"))
+        val warning = recordRemoteOriginWarning(name, sourceForFrontmatter)
+        return Result.Ok(metadata, format, warning)
+    }
+
+    private fun looksLikeHtmlDocument(raw: String): Boolean {
+        val sniff = raw.trimStart().take(256).lowercase()
+        return sniff.startsWith("<!doctype") || sniff.startsWith("<html") ||
+            sniff.startsWith("<head") || sniff.startsWith("<body") ||
+            sniff.startsWith("<?xml")
+    }
+
+    private fun transcodeToNative(
+        raw: String,
+        format: SkillFormat,
+        sourceUrl: String,
+        overrideName: String?,
+    ): String? = when (format) {
+        SkillFormat.NATIVE -> raw
+        SkillFormat.OPENCLAW ->
+            transcodeFromOpenclaw(raw, sourceUrl = sourceUrl, override = overrideName)
+        SkillFormat.HERMES ->
+            transcodeFromHermes(raw, sourceUrl = sourceUrl, override = overrideName)
+    }
+
+    /** Metadata contract error for an imported skill, or null when it may be written. */
+    private fun importedSkillError(
+        name: String,
+        frontmatter: me.rerere.rikkahub.data.files.SkillFrontmatter,
+        expectedName: String?,
+    ): Result.Err? = when {
+        !isValidSkillName(name) -> Result.Err(
+            "invalid_name",
+            "skill name must be 1..40 chars, [a-z0-9-_] (got '$name')",
+        )
+        frontmatter["description"].isNullOrBlank() ->
+            Result.Err("missing_description", "imported skill has no 'description'")
+        expectedName != null && !name.equals(expectedName, ignoreCase = true) -> Result.Err(
+            "name_mismatch",
+            "downloaded skill declares name '$name', expected '$expectedName'; nothing installed",
+        )
+        else -> null
+    }
+
+    /**
+     * Remote installs record their origin app-side so update checks have an
+     * address; non-URL labels are classified by the caller (local file,
+     * assistant-created, ...), which knows the real origin. Returns a warning
+     * when the origin record could not be saved.
+     */
+    private fun recordRemoteOriginWarning(name: String, source: String): String? {
+        if (!source.startsWith("http://") && !source.startsWith("https://")) return null
+        val recorded = skillManager.recordOrigin(
+            name,
+            remoteOriginFor(source, lastEditor = "import"),
+        )
+        return if (recorded) {
+            null
+        } else {
+            "skill installed but its origin record could not be saved; " +
+                "update checks will not see this source"
         }
-        return Result.Ok(metadata, format)
+    }
+
+    private fun readBodyLimited(input: java.io.InputStream): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_BODY_BYTES) {
+                throw BodyTooLargeException(
+                    "skill body exceeds ${MAX_BODY_BYTES / 1024}KB cap",
+                )
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     /** Replace the `name: <whatever>` line inside the YAML frontmatter, preserving the rest. */
@@ -162,17 +304,30 @@ class SkillUrlImporter(
         return rewritten + rest
     }
 
-    private fun fetch(url: String): String {
+    private class BodyTooLargeException(message: String) : IOException(message)
+
+    private fun fetch(url: String, allowPrivateHost: Boolean): String {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "rikkahub-agent/skill-importer")
             .header("Accept", "text/markdown, text/plain, application/json, */*")
             .build()
-        httpClient.newCall(req).execute().use { resp ->
+        // The guarded client checks the resolved address on every hop, so a public
+        // URL cannot redirect or rebind onto a private target. An explicitly
+        // confirmed private host is exempted by exact host name only.
+        val host = runCatching { URI(url).host }.getOrNull()
+        val client = httpClient.withEgressGuard(
+            allowedPrivateHosts = if (allowPrivateHost && host != null) setOf(host) else emptySet(),
+            allowProxyResolution = allowProxyResolution(),
+            allowBenchmarkingLiteral = allowBenchmarkingLiteral(),
+        )
+        client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw RuntimeException("HTTP ${resp.code}")
             }
-            return resp.body.string()
+            // Stream with a hard byte cap: the size check must happen while reading,
+            // not after the whole response is already in memory.
+            return resp.body.byteStream().use { input -> readBodyLimited(input) }
         }
     }
 
@@ -305,7 +460,7 @@ class SkillUrlImporter(
     }
 
     /** Public for testability. */
-    fun checkUrl(url: String): Pair<String, String>? {
+    fun checkUrl(url: String, allowPrivateHost: Boolean = false): Pair<String, String>? {
         if (url.isBlank()) return "invalid_url" to "URL is empty"
         val uri = runCatching { URI(url) }.getOrNull() ?: return "invalid_url" to "URL did not parse"
         val scheme = uri.scheme?.lowercase() ?: return "invalid_url" to "missing scheme"
@@ -313,7 +468,17 @@ class SkillUrlImporter(
             return "unsupported_url_scheme" to "only http(s) URLs are accepted, got '$scheme'"
         }
         val host = uri.host ?: return "invalid_url" to "missing host"
-        if (isLoopback(host)) return "loopback_host_rejected" to "loopback / non-routable hosts are not allowed for skill imports"
+        if (!allowPrivateHost) {
+            if (isLoopback(host)) {
+                return "loopback_host_rejected" to
+                    "loopback hosts are not allowed for skill imports without explicit confirmation"
+            }
+            if (hostIsBlockedLiteral(host, allowBenchmarkingLiteral())) {
+                return "private_host_rejected" to
+                    "private / non-routable hosts are not allowed for skill imports " +
+                    "without explicit confirmation"
+            }
+        }
         return null
     }
 
@@ -324,11 +489,15 @@ class SkillUrlImporter(
         if (h.startsWith("[") && h.endsWith("]")) {
             return isLoopback(h.removePrefix("[").removeSuffix("]"))
         }
-        // IPv4 / IPv6 literal — use InetAddress for the authoritative check.
+        // Only literals are judged here; a hostname is checked against its resolved
+        // addresses at connect time by the guarded client, so a resolution failure
+        // here can never wave a private target through.
+        val isLiteral = h.contains(':') || h.all { it.isDigit() || it == '.' }
+        if (!isLiteral) return false
         return runCatching {
             val a = InetAddress.getByName(h)
             a.isLoopbackAddress || a.isAnyLocalAddress
-        }.getOrDefault(false)
+        }.getOrDefault(true)
     }
 
     private fun isValidSkillName(name: String): Boolean =
@@ -359,9 +528,14 @@ fun SkillManager.asSaver(): SkillSaver = object : SkillSaver {
     override fun saveSkill(name: String, content: String): SkillMetadata? =
         this@asSaver.saveSkill(name, content)
 
-    override fun recordOrigin(name: String, meta: SkillOriginMeta) {
+    override fun skillExists(name: String): Boolean =
+        this@asSaver.listSkills().any { it.name.equals(name, ignoreCase = true) }
+
+    override fun backupExisting(name: String): Boolean =
+        SkillSourceStore(this@asSaver).backupCurrentForOverwrite(name)
+
+    override fun recordOrigin(name: String, meta: SkillOriginMeta): Boolean =
         SkillSourceStore(this@asSaver).recordInstall(name, meta)
-    }
 }
 
 /**

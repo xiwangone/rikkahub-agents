@@ -496,6 +496,13 @@ data class NetworkSetting(
      */
     val allowBenchmarkingLiteralTargets: Boolean = false,
     /**
+     * Allow model-driven browser navigation to private, loopback and
+     * link-local targets. Default off: when on, the assistant can open
+     * services on this device and the local network in the browser.
+     * Manual address-bar navigation is not affected either way.
+     */
+    val allowBrowserPrivateTargets: Boolean = false,
+    /**
      * 允许 mTLS / OAuth2 / 签名 cloud-ak / 多值凭证把主值以 {{value}} 写进 HTTP 请求正文或
      * extra_headers 模板。默认关：这些凭证的主值只按其专用注入姿势使用（客户端证书、令牌、
      * 签名、字段包），不进通用模板渲染；开启后仍需调用方显式写 {{value}} 才生效，

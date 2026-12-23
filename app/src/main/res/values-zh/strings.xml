@@ -2339,6 +2339,9 @@
   <string name="skill_detail_name_immutable">不允许修改技能名称（name 字段必须为 “%1$s”）</string>
   <string name="skill_detail_save_failed">保存失败</string>
   <string name="skill_import_empty_file">文件为空 — 没有可导入的内容。</string>
+  <string name="skill_overwrite_confirm_title">覆盖已安装的技能？</string>
+  <string name="skill_overwrite_confirm_message">技能 %1$s 已安装。继续安装将替换其文件；当前副本会先快照，可在技能详情页回滚。</string>
+  <string name="skill_import_invalid_package">技能包无效（名称/描述缺失或不匹配，或含保留文件），未安装任何内容。</string>
   <string name="skill_import_from_file_label">从文件导入</string>
   <string name="skill_import_from_file_picker_title">选择 .md 或 .zip 技能文件</string>
   <string name="skill_import_md_too_large">.md 文件太大（上限 1 MB）。</string>
@@ -5467,6 +5470,11 @@
     <string name="setting_network_allow_https_downgrade_desc">默认关。开启后 https 跳 http 的重定向按明文审批策略跟随；降级后的流量可能以明文发送。</string>
     <string name="setting_network_allow_benchmarking_literal_title">允许 198.18.0.0/15 字面量目标</string>
     <string name="setting_network_allow_benchmarking_literal_desc">默认关。开启后 web_fetch 接受 198.18.0.0/15 IP 字面量；该网段通常是 TUN fake-ip 映射，可能指向内网服务。</string>
+    <string name="setting_network_allow_browser_private_title">允许助手浏览器打开内网目标</string>
+    <string name="setting_network_allow_browser_private_desc">默认关。开启后助手可以在浏览器中打开私网、回环和链路本地地址（例如路由器或自建服务）。人工地址栏访问不受影响。</string>
+    <string name="webview_preview_missing">该预览已不可用，请从原消息重新打开。</string>
+    <string name="webview_preview_failed">该预览加载失败，可能过大或已损坏。</string>
+    <string name="skill_webview_card_open_failed">无法打开查看器，请重试。</string>
     <string name="setting_network_allow_dedicated_main_value_title">允许专用主值进入 HTTP 模板</string>
     <string name="setting_network_allow_dedicated_main_value_desc">默认关。开启后 mTLS、OAuth2、签名 cloud-ak 与多值凭证可用 {{value}} 把主值写进正文或头部模板。仍需调用方显式写 {{value}}；命名字段不受影响。</string>
     <string name="setting_page_security_exceptions">安全例外</string>

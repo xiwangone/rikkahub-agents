@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.files.SkillContent
+import me.rerere.rikkahub.data.files.SkillContentResult
 import me.rerere.rikkahub.data.files.SkillMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,7 +44,7 @@ class SkillGetContentToolTest {
         val tool = skillGetContentTool(
             enabledSkills = setOf("zip-and-send", "agent-core"),
             allSkills = listOf(meta("zip-and-send"), meta("agent-core")),
-            contentReader = { name -> if (name == "zip-and-send") content else null },
+            contentReader = { name -> if (name == "zip-and-send") SkillContentResult.Ok(content) else SkillContentResult.NotFound },
         )
 
         val out = Json.parseToJsonElement(exec(tool, """{"name":"zip-and-send"}""")).jsonObject
@@ -63,7 +64,7 @@ class SkillGetContentToolTest {
         val tool = skillGetContentTool(
             enabledSkills = setOf("agent-core"),
             allSkills = listOf(meta("agent-core"), meta("morning-briefing")),
-            contentReader = { null },
+            contentReader = { SkillContentResult.NotFound },
         )
 
         val out = Json.parseToJsonElement(exec(tool, """{"name":"ghost"}""")).jsonObject
@@ -85,7 +86,7 @@ class SkillGetContentToolTest {
         val tool = skillGetContentTool(
             enabledSkills = setOf("agent-core"), // morning-briefing NOT enabled
             allSkills = listOf(meta("agent-core"), meta("morning-briefing")),
-            contentReader = { name -> if (name == "morning-briefing") content else null },
+            contentReader = { name -> if (name == "morning-briefing") SkillContentResult.Ok(content) else SkillContentResult.NotFound },
         )
 
         val out = Json.parseToJsonElement(exec(tool, """{"name":"morning-briefing"}""")).jsonObject
@@ -108,7 +109,7 @@ class SkillGetContentToolTest {
         val tool = skillGetContentTool(
             enabledSkills = setOf("zip-and-send"),
             allSkills = listOf(meta("zip-and-send")),
-            contentReader = { content },
+            contentReader = { SkillContentResult.Ok(content) },
         )
 
         val out = Json.parseToJsonElement(exec(tool, """{"name":"zip-and-send"}""")).jsonObject
@@ -125,7 +126,7 @@ class SkillGetContentToolTest {
         val tool = skillGetContentTool(
             enabledSkills = setOf("plain"),
             allSkills = listOf(meta("plain")),
-            contentReader = { content },
+            contentReader = { SkillContentResult.Ok(content) },
         )
 
         val out = Json.parseToJsonElement(exec(tool, """{"name":"plain"}""")).jsonObject
@@ -138,7 +139,7 @@ class SkillGetContentToolTest {
         val tool = skillGetContentTool(
             enabledSkills = emptySet(),
             allSkills = listOf(meta("agent-core")),
-            contentReader = { null },
+            contentReader = { SkillContentResult.NotFound },
         )
 
         val out = Json.parseToJsonElement(exec(tool, """{}""")).jsonObject
@@ -147,6 +148,20 @@ class SkillGetContentToolTest {
         assertEquals(
             listOf("agent-core"),
             out["data"]!!.jsonObject["available_skills"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
+    fun `too large - reported distinctly from not found`() {
+        val tool = skillGetContentTool(
+            enabledSkills = setOf("big"),
+            allSkills = listOf(meta("big")),
+            contentReader = { SkillContentResult.TooLarge(999_999) },
+        )
+        val out = Json.parseToJsonElement(exec(tool, """{"name":"big"}""")).jsonObject
+        assertEquals(
+            "skill_file_too_large",
+            out["data"]!!.jsonObject["error"]!!.jsonPrimitive.content,
         )
     }
 }

@@ -139,6 +139,25 @@ fun SettingSecurityExceptionsPage(vm: SettingVM = koinViewModel()) {
                             Text(stringResource(R.string.setting_network_allow_dedicated_main_value_desc))
                         },
                     )
+                    switchItem(
+                        checked = net.allowBrowserPrivateTargets,
+                        onCheckedChange = { value ->
+                            me.rerere.rikkahub.browser.BrowserController.allowPrivateTargets = value
+                            vm.updateSettings { current ->
+                                current.copy(
+                                    networkSetting = current.networkSetting.copy(
+                                        allowBrowserPrivateTargets = value,
+                                    ),
+                                )
+                            }
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.setting_network_allow_browser_private_title))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.setting_network_allow_browser_private_desc))
+                        },
+                    )
                 }
             }
         }

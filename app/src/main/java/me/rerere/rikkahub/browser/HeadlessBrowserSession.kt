@@ -117,7 +117,10 @@ class HeadlessBrowserSession(private val context: Context) {
                     // sessions are model-driven (Telegram/cron), so a page- or JS-initiated
                     // hop into file:// would expose app-private files to browser_get_text.
                     val toFile = request?.url?.scheme.equals("file", ignoreCase = true)
-                    return toFile && view?.url?.startsWith("file:", ignoreCase = true) != true
+                    if (toFile && view?.url?.startsWith("file:", ignoreCase = true) != true) {
+                        return true
+                    }
+                    return isPrivateTargetRequestBlocked(request?.url)
                 }
 
                 /**
@@ -133,6 +136,9 @@ class HeadlessBrowserSession(private val context: Context) {
                     // 与前台同一道白名单：无头会话由模型驱动（Telegram / 定时任务），更需要兜住
                     if (!isLocalFileRequestAllowed(request?.url, File(context.filesDir, FileFolders.SKILLS))) {
                         return localFileForbiddenResponse(request?.url)
+                    }
+                    if (isPrivateTargetRequestBlocked(request?.url)) {
+                        return privateTargetForbiddenResponse(request?.url)
                     }
                     return super.shouldInterceptRequest(view, request)
                 }

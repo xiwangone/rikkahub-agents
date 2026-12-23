@@ -1982,6 +1982,9 @@
   <string name="skill_detail_name_immutable">Изменение имени навыка не допускается (поле name должно быть &#8220;%1$s&#8221;)</string>
   <string name="skill_detail_save_failed">Не удалось сохранить</string>
   <string name="skill_import_empty_file">Файл пуст — нечего импортировать.</string>
+  <string name="skill_overwrite_confirm_title">Перезаписать установленный навык?</string>
+  <string name="skill_overwrite_confirm_message">Навык %1$s уже установлен. Установка заменит его файлы; текущая копия будет сохранена, откат доступен на странице навыка.</string>
+  <string name="skill_import_invalid_package">Пакет навыка недействителен (нет имени/описания, несоответствие или зарезервированные файлы). Ничего не установлено.</string>
   <string name="skill_import_from_file_label">Импорт из файла</string>
   <string name="skill_import_from_file_picker_title">Выберите файл навыка .md или .zip</string>
   <string name="skill_import_md_too_large">Файл слишком большой (лимит 1 МБ для файлов .md).</string>
@@ -5474,6 +5477,11 @@
     <string name="setting_network_allow_https_downgrade_desc">По умолчанию выключено. Когда включено, редирект https на http выполняется по политике одобрения открытого http; пониженный трафик может отправляться открытым текстом.</string>
     <string name="setting_network_allow_benchmarking_literal_title">Разрешить литеральные цели 198.18.0.0/15</string>
     <string name="setting_network_allow_benchmarking_literal_desc">По умолчанию выключено. Когда включено, web_fetch принимает IP-литералы 198.18.0.0/15, которые обычно отображаются через TUN fake-ip и могут достигать внутренних служб.</string>
+    <string name="setting_network_allow_browser_private_title">Разрешить браузеру ассистента открывать локальные цели</string>
+    <string name="setting_network_allow_browser_private_desc">По умолчанию выключено. Когда включено, ассистент может открывать в браузере частные, петлевые и канальные адреса (например, роутер или собственный сервис). Ручная навигация через адресную строку не затрагивается.</string>
+    <string name="webview_preview_missing">Этот предпросмотр больше недоступен. Откройте его снова из исходного сообщения.</string>
+    <string name="webview_preview_failed">Не удалось загрузить этот предпросмотр. Возможно, он слишком большой или повреждён.</string>
+    <string name="skill_webview_card_open_failed">Не удалось открыть средство просмотра. Попробуйте ещё раз.</string>
     <string name="setting_network_allow_dedicated_main_value_title">Разрешить основное значение в шаблонах</string>
     <string name="setting_network_allow_dedicated_main_value_desc">По умолчанию выключено. Когда включено, mTLS, OAuth2, подписываемые cloud-ak и multi-field учётные данные могут записывать основное значение в шаблоны тела/заголовков как {{value}}. Ссылка {{value}} по-прежнему нужна явно; именованные поля не затронуты.</string>
     <string name="setting_page_security_exceptions">Исключения безопасности</string>

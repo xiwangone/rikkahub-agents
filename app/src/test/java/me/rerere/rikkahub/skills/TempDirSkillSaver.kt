@@ -13,6 +13,23 @@ import java.nio.file.Files
  */
 internal class TempDirSkillSaver : SkillSaver {
 
+    val backedUpNames = mutableListOf<String>()
+    var recordOriginResult: Boolean = true
+    val recordedOrigins = mutableListOf<Pair<String, SkillOriginMeta>>()
+
+    override fun skillExists(name: String): Boolean =
+        tmpDir.resolve(name).resolve("SKILL.md").isFile
+
+    override fun backupExisting(name: String): Boolean {
+        backedUpNames.add(name)
+        return true
+    }
+
+    override fun recordOrigin(name: String, meta: SkillOriginMeta): Boolean {
+        recordedOrigins.add(name to meta)
+        return recordOriginResult
+    }
+
     val tmpDir: File = Files.createTempDirectory("skill-saver-test").toFile().also {
         it.deleteOnExit()
     }

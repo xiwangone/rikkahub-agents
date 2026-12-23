@@ -60,7 +60,13 @@ object ReadabilityRunner {
      * pathological DOM could OOM the script engine; we bound the wait so the
      * calling tool never exceeds its own 30-s tool budget.
      */
-    suspend fun WebView.runReadability(timeoutMs: Long = 4_000L): String? {
+    /** Extracted article text, already bounded to the caller's budget. */
+    data class ReadabilityText(val text: String, val truncated: Boolean)
+
+    suspend fun WebView.runReadability(
+        maxChars: Int,
+        timeoutMs: Long = 4_000L,
+    ): ReadabilityText? {
         val context = this.context.applicationContext ?: return null
         val library = loadLibrary(context) ?: return null
         return withTimeoutOrNull(timeoutMs) {
@@ -68,23 +74,29 @@ object ReadabilityRunner {
             // Cloning is critical — Readability's `parse()` mutates the document it
             // operates on. Running against the live DOM would scrub the page from
             // under any subsequent browser_get_dom / browser_click call.
+            // The text is sliced inside the page, before it crosses the
+            // WebView bridge: returning the whole article and truncating in
+            // Kotlin would still pay the full serialization and transfer.
+            // One extra character is kept so truncation is detectable.
+            val budget = maxChars.coerceAtLeast(1)
             val payload = """(function(){
                 try {
                     if (typeof Readability === 'undefined') { $library }
                     var doc = document.cloneNode(true);
                     var article = new Readability(doc).parse();
                     if (!article) return JSON.stringify(null);
+                    var full = (article.textContent || '').replace(/\s+/g,' ').trim();
                     return JSON.stringify({
-                        textContent: (article.textContent || '').replace(/\s+/g,' ').trim(),
-                        title: article.title || '',
-                        byline: article.byline || '',
-                        siteName: article.siteName || '',
-                        length: (article.textContent || '').length
+                        textContent: full.substring(0, ${budget + 1}),
+                        title: (article.title || '').substring(0, 500),
+                        byline: (article.byline || '').substring(0, 500),
+                        siteName: (article.siteName || '').substring(0, 500),
+                        length: full.length
                     });
-                } catch(e) { return JSON.stringify({error: String(e)}); }
+                } catch(e) { return JSON.stringify({error: String(e).substring(0, 500)}); }
             })()"""
             val raw = this@runReadability.evaluateJavascriptAsync(payload, timeoutMs)
-            parseTextContent(raw)
+            parseTextContent(raw, budget)
         }
     }
 
@@ -118,7 +130,7 @@ object ReadabilityRunner {
      * `textContent` field. Returns null on `JSON.stringify(null)` (Readability
      * couldn't parse the page) and on any decode error.
      */
-    private fun parseTextContent(raw: String?): String? {
+    private fun parseTextContent(raw: String?, maxChars: Int): ReadabilityText? {
         if (raw == null || raw == "null" || raw == "\"null\"") return null
         return runCatching {
             val outer = Json.parseToJsonElement(raw)
@@ -132,7 +144,14 @@ object ReadabilityRunner {
             // fall back to selector-based extraction. Logging the detail would be
             // noisy on every non-article page; skip.
             if (obj.containsKey("error")) return@runCatching null
-            obj["textContent"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+            val text = obj["textContent"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotEmpty() } ?: return@runCatching null
+            val totalLength = obj["length"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            ReadabilityText(
+                text = text.take(maxChars),
+                truncated = (totalLength != null && totalLength > maxChars) ||
+                    text.length > maxChars,
+            )
         }.getOrNull()
     }
 }

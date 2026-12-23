@@ -1376,6 +1376,9 @@
   <string name="skill_import_zip_too_large">ملف zip كبير جدًا (الحد 20 ميغابايت / 200 ملف).</string>
   <string name="skill_import_md_too_large">الملف كبير جدًا (الحد 1 ميغابايت لملفات ‎.md).</string>
   <string name="skill_import_empty_file">الملف فارغ — لا شيء للاستيراد.</string>
+  <string name="skill_overwrite_confirm_title">الكتابة فوق المهارة المثبتة؟</string>
+  <string name="skill_overwrite_confirm_message">المهارة %1$s مثبتة بالفعل. سيستبدل التثبيت ملفاتها؛ وسيتم حفظ نسخة حالية للتراجع من صفحة تفاصيل المهارة.</string>
+  <string name="skill_import_invalid_package">حزمة المهارة غير صالحة (اسم/وصف مفقود أو غير متطابق، أو ملفات محجوزة). لم يتم تثبيت أي شيء.</string>
   <string name="skill_tester_prompt_placeholder">اكتب توجيهًا لاختبار هذه المهارة…</string>
   <string name="skill_tester_run">تشغيل</string>
   <string name="skill_tester_running">جارٍ تشغيل المهارة…</string>
@@ -5477,6 +5480,11 @@
     <string name="setting_network_allow_https_downgrade_desc">إيقاف افتراضيًا. عند التشغيل، تُتبع إعادة التوجيه من https إلى http وفق سياسة الموافقة على http الصريح؛ وقد تُرسل حركة المرور المخفضة بنص صريح.</string>
     <string name="setting_network_allow_benchmarking_literal_title">السماح بأهداف حرفية 198.18.0.0/15</string>
     <string name="setting_network_allow_benchmarking_literal_desc">إيقاف افتراضيًا. عند التشغيل، يقبل web_fetch حرفيات IP ضمن 198.18.0.0/15، والتي عادةً ما تُربط عبر TUN fake-ip وقد تصل إلى خدمات داخلية.</string>
+    <string name="setting_network_allow_browser_private_title">السماح لمتصفح المساعد بفتح أهداف الشبكة المحلية</string>
+    <string name="setting_network_allow_browser_private_desc">إيقاف افتراضيًا. عند التشغيل، يمكن للمساعد فتح عناوين خاصة وعناوين الاسترجاع والعناوين المحلية للرابط في المتصفح (مثل جهاز توجيه أو خدمة مستضافة ذاتيًا). لا يتأثر التنقل اليدوي من شريط العنوان.</string>
+    <string name="webview_preview_missing">لم تعد هذه المعاينة متاحة. افتحها مجددًا من الرسالة الأصلية.</string>
+    <string name="webview_preview_failed">تعذر تحميل هذه المعاينة. قد تكون كبيرة جدًا أو تالفة.</string>
+    <string name="skill_webview_card_open_failed">تعذر فتح العارض. حاول مرة أخرى.</string>
     <string name="setting_network_allow_dedicated_main_value_title">السماح بالقيمة الرئيسية المخصصة في القوالب</string>
     <string name="setting_network_allow_dedicated_main_value_desc">إيقاف افتراضيًا. عند التشغيل، يمكن لبيانات mTLS وOAuth2 وcloud-ak الموقّعة ومتعددة الحقول كتابة قيمتها الرئيسية في قوالب النص/الترويسة بصيغة {{value}}. لا يزال المرجع {{value}} مطلوبًا صراحةً؛ الحقول المُسمّاة غير متأثرة.</string>
     <string name="setting_page_security_exceptions">استثناءات الأمان</string>
