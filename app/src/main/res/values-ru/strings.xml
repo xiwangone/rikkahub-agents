@@ -3623,7 +3623,7 @@
   <string name="setting_ssh_host_certificate">Сертификат (OpenSSH)</string>
   <string name="setting_ssh_host_no_auth_hint">Оставьте пароль, закрытый ключ и сертификат пустыми, чтобы использовать аутентификацию none (только для серверов, которые её принимают).</string>
   <string name="setting_ssh_host_proxy_command">Прокси-команда</string>
-  <string name="setting_ssh_host_proxy_command_hint" formatted="false">Локальная команда, используемая как транспорт, например cloudflared access ssh --hostname %h. %h и %p раскрываются в целевой хост и порт. Выполняется на этом устройстве; пустое значение — прямое подключение.</string>
+  <string name="setting_ssh_host_proxy_command_hint" formatted="false">Локальная команда, используемая как транспорт, например cloudflared access ssh --hostname %h. %h и %p раскрываются в целевой хост и порт. Выполняется на этом устройстве; пустое значение — прямое подключение. nc в Android (toybox) не поддерживает -X/-x: запись nc -X connect -x 127.0.0.1:8080 %h %p (или -X 5) использует встроенный HTTP / SOCKS-прокси приложения.</string>
   <string name="setting_ssh_pick_vault_certificate">Выбрать сертификат из хранилища</string>
   <string name="setting_ssh_vault_certificate_used">Сертификат из хранилища: %1$s</string>
   <string name="setting_ssh_from_template">Заполнить из шаблона сервера</string>

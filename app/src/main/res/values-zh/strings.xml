@@ -3121,7 +3121,7 @@
   <string name="setting_ssh_host_certificate">证书 (OpenSSH)</string>
   <string name="setting_ssh_host_no_auth_hint">密码、私钥和证书都留空即使用 none 认证（仅适用于接受它的服务器）。</string>
   <string name="setting_ssh_host_proxy_command">代理命令</string>
-  <string name="setting_ssh_host_proxy_command_hint" formatted="false">用作传输的本地命令，如 cloudflared access ssh --hostname %h。%h 与 %p 会展开为目标主机与端口。在本设备上运行；留空为直连。</string>
+  <string name="setting_ssh_host_proxy_command_hint" formatted="false">用作传输的本地命令，如 cloudflared access ssh --hostname %h。%h 与 %p 会展开为目标主机与端口。在本设备上运行；留空为直连。 安卓自带 nc（toybox）不支持 -X/-x：写 nc -X connect -x 127.0.0.1:8080 %h %p（或 -X 5）会改用 App 内置的 HTTP / SOCKS 代理。</string>
   <string name="setting_ssh_pick_vault_certificate">从密钥库选择证书</string>
   <string name="setting_ssh_vault_certificate_used">密钥库证书：%1$s</string>
   <string name="setting_ssh_from_template">从服务器样板填充</string>

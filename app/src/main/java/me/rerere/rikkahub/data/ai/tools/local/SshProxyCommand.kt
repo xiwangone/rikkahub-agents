@@ -2,8 +2,10 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Proxy
+import com.jcraft.jsch.ProxyHTTP
+import com.jcraft.jsch.ProxySOCKS4
+import com.jcraft.jsch.ProxySOCKS5
 import com.jcraft.jsch.SocketFactory as JschSocketFactory
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -19,6 +21,96 @@ import java.net.Socket
 internal fun splitProxyCommand(command: String, host: String, port: Int): List<String> {
     val text = command.replace("%h", host).replace("%p", port.toString())
     return ProxyCommandScanner(text).scan()
+}
+
+/** Proxy protocol a `nc` proxy command asks for. */
+internal enum class NcProxyKind { HTTP, SOCKS4, SOCKS5 }
+
+internal data class NcProxyEndpoint(
+    val kind: NcProxyKind,
+    val host: String,
+    val port: Int,
+)
+
+/**
+ * Recognise the OpenSSH-style `nc` proxy spellings (`nc -X connect -x host:port %h %p`,
+ * `nc -X 5 -x host:port %h %p`, ...). Android only ships toybox `nc`, which has no
+ * `-X` / `-x` options and exits at once when given them, so these spellings are served
+ * in-process by JSch's own proxy implementations instead of spawning a process.
+ */
+internal fun parseNcProxyArgv(argv: List<String>): NcProxyEndpoint? {
+    if (argv.isEmpty()) return null
+    val exe = argv[0].substringAfterLast('/').substringAfterLast('\\').lowercase()
+    if (exe != "nc" && exe != "netcat") return null
+    var protocol: String? = null
+    var endpoint: String? = null
+    var i = 1
+    while (i < argv.size) {
+        val arg = argv[i]
+        when {
+            arg == "-X" -> {
+                protocol = argv.getOrNull(i + 1)
+                i += 2
+            }
+            arg.startsWith("-X") -> {
+                protocol = arg.substring(2)
+                i++
+            }
+            arg == "-x" -> {
+                endpoint = argv.getOrNull(i + 1)
+                i += 2
+            }
+            arg.startsWith("-x") -> {
+                endpoint = arg.substring(2)
+                i++
+            }
+            else -> i++
+        }
+    }
+    val kind = when (protocol?.lowercase()) {
+        "connect" -> NcProxyKind.HTTP
+        "4" -> NcProxyKind.SOCKS4
+        "5" -> NcProxyKind.SOCKS5
+        else -> return null
+    }
+    val (proxyHost, proxyPort) = endpoint?.let(::parseProxyHostPort) ?: return null
+    return NcProxyEndpoint(kind, proxyHost, proxyPort)
+}
+
+/** `host:port` (IPv6 in brackets, e.g. `[::1]:8080`) → host + port; null when malformed. */
+private fun parseProxyHostPort(raw: String): Pair<String, Int>? {
+    val text = raw.trim()
+    if (text.startsWith("[")) {
+        val close = text.indexOf(']')
+        if (close <= 1 || text.getOrNull(close + 1) != ':') return null
+        val port = text.substring(close + 2).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        return text.substring(1, close) to port
+    }
+    val sep = text.lastIndexOf(':')
+    if (sep <= 0) return null
+    val port = text.substring(sep + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+    return text.substring(0, sep) to port
+}
+
+/**
+ * Build the JSch [Proxy] for a saved host's proxy-command string: a recognised `nc`
+ * proxy spelling uses JSch's built-in HTTP / SOCKS implementation, anything else runs
+ * as a local process. Throws [JSchException] when the command cannot be tokenised.
+ */
+internal fun buildSshProxy(command: String, host: String, port: Int): Proxy {
+    val argv = try {
+        splitProxyCommand(command, host, port)
+    } catch (e: IllegalArgumentException) {
+        throw JSchException("invalid proxy command: ${e.message}", e)
+    }
+    parseNcProxyArgv(argv)?.let { nc ->
+        return when (nc.kind) {
+            NcProxyKind.HTTP -> ProxyHTTP(nc.host, nc.port)
+            NcProxyKind.SOCKS4 -> ProxySOCKS4(nc.host, nc.port)
+            NcProxyKind.SOCKS5 -> ProxySOCKS5(nc.host, nc.port)
+        }
+    }
+    return ProcessProxyCommand(argv)
 }
 
 /**
@@ -114,9 +206,10 @@ private class ProxyCommandScanner(private val text: String) {
  * JSch [Proxy] that runs a local command (argv from [splitProxyCommand]) and
  * uses its stdin/stdout as the transport, the same role ProxyCommand plays in
  * OpenSSH. The process owns routing, so the caller must not resolve the
- * target host or open a tunnel first. Standard error goes to /dev/null: the
- * stream must stay pure SSH bytes, and an undrained stderr pipe could stall
- * the process.
+ * target host or open a tunnel first. Stderr is drained on a daemon thread and
+ * its tail is carried in the failure message: the stream must stay pure SSH
+ * bytes, and a command that exits at once (e.g. toybox nc rejecting -X) would
+ * otherwise surface only as an unexplained EOF.
  */
 internal class ProcessProxyCommand(
     private val argv: List<String>,
@@ -124,22 +217,67 @@ internal class ProcessProxyCommand(
     private var process: Process? = null
     private var input: InputStream? = null
     private var output: OutputStream? = null
+    private val stderrTail = StringBuilder()
+    private val stderrLock = Any()
+    private var stderrReader: Thread? = null
 
     override fun connect(socketFactory: JschSocketFactory?, host: String, port: Int, timeout: Int) {
         if (process != null) return
         val proc = try {
-            ProcessBuilder(argv)
-                .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
-                .start()
+            ProcessBuilder(argv).start()
         } catch (e: IOException) {
             throw JSchException("proxy command failed to start: ${e.message}", e)
         }
         process = proc
+        val reader = Thread({ drainStderr(proc) }, "ssh-proxy-stderr").apply { isDaemon = true }
+        stderrReader = reader
+        reader.start()
         // The pipe has no socket read timeout: each read gets a watchdog that
         // destroys the process if it produces nothing within the connect
         // budget, so a hung proxy fails the handshake instead of hanging it.
-        input = TimedProxyInputStream(proc.inputStream, timeout) { runCatching { proc.destroy() } }
+        input = TimedProxyInputStream(
+            proc.inputStream,
+            timeout,
+            { runCatching { proc.destroy() } },
+            { exitFailureMessage(proc) },
+        )
         output = proc.outputStream
+    }
+
+    private fun drainStderr(proc: Process) {
+        val buf = ByteArray(1024)
+        try {
+            val err = proc.errorStream
+            var n = err.read(buf)
+            while (n >= 0) {
+                appendStderr(buf, n)
+                n = err.read(buf)
+            }
+            err.close()
+        } catch (_: IOException) {
+        }
+    }
+
+    private fun appendStderr(buf: ByteArray, n: Int) {
+        synchronized(stderrLock) {
+            stderrTail.append(String(buf, 0, n))
+            if (stderrTail.length > MAX_STDERR_CHARS) {
+                stderrTail.delete(0, stderrTail.length - MAX_STDERR_CHARS)
+            }
+        }
+    }
+
+    /** Non-null only when the process exited with a non-zero status: exit code plus stderr tail. */
+    private fun exitFailureMessage(proc: Process): String? {
+        val code = runCatching { proc.exitValue() }.getOrNull() ?: return null
+        if (code == 0) return null
+        // Give the drain thread a moment to pick up the final stderr lines.
+        runCatching { stderrReader?.join(200) }
+        val text = synchronized(stderrLock) { stderrTail.toString().trim() }
+        return buildString {
+            append("proxy command failed (exit $code)")
+            if (text.isNotEmpty()) append(": ").append(text.take(MAX_STDERR_CHARS))
+        }
     }
 
     override fun getInputStream(): InputStream =
@@ -158,6 +296,10 @@ internal class ProcessProxyCommand(
         input = null
         output = null
     }
+
+    private companion object {
+        const val MAX_STDERR_CHARS = 400
+    }
 }
 
 
@@ -170,6 +312,7 @@ internal class TimedProxyInputStream(
     private val delegate: InputStream,
     timeoutMs: Int,
     private val onTimeout: () -> Unit,
+    private val failureMessage: (() -> String?)? = null,
 ) : InputStream() {
     private val timeoutMs: Long = if (timeoutMs > 0) timeoutMs.toLong() else 30_000L
 
@@ -185,11 +328,15 @@ internal class TimedProxyInputStream(
             timeoutMs,
             java.util.concurrent.TimeUnit.MILLISECONDS,
         )
-        return try {
+        val read = try {
             delegate.read(buffer, offset, length)
         } finally {
             watchdog.cancel(false)
         }
+        if (read < 0) {
+            failureMessage?.invoke()?.let { throw IOException(it) }
+        }
+        return read
     }
 
     override fun available(): Int = delegate.available()

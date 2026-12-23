@@ -82,7 +82,7 @@ import me.rerere.hugeicons.stroke.Key01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.HostAuthResolution
-import me.rerere.rikkahub.data.ai.tools.local.ProcessProxyCommand
+import me.rerere.rikkahub.data.ai.tools.local.buildSshProxy
 import me.rerere.rikkahub.data.ai.tools.local.RemotePlatform
 import me.rerere.rikkahub.data.ai.tools.local.installSshIdentity
 import me.rerere.rikkahub.data.ai.tools.local.isAuthFailure
@@ -91,7 +91,6 @@ import me.rerere.rikkahub.data.ai.tools.local.knownHostsFile
 import me.rerere.rikkahub.data.ai.tools.local.newJSch
 import me.rerere.rikkahub.data.ai.tools.local.preferredAuthentications
 import me.rerere.rikkahub.data.ai.tools.local.resolveHostAuthDetailed
-import me.rerere.rikkahub.data.ai.tools.local.splitProxyCommand
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
@@ -471,12 +470,7 @@ fun SshTerminalPage(hostName: String) {
                             // 跳板机自身配了代理命令时（如经 cloudflared）：与工具侧 openSshSession
                             // 同口径安装代理，否则跳板连接按直连拨号必然失败。
                             if (!jAuth.proxyCommand.isNullOrBlank()) {
-                                val argv = try {
-                                    splitProxyCommand(jAuth.proxyCommand, jEntity.host, jEntity.port)
-                                } catch (e: IllegalArgumentException) {
-                                    throw JSchException("invalid proxy command: ${e.message}", e)
-                                }
-                                js.setProxy(ProcessProxyCommand(argv))
+                                js.setProxy(buildSshProxy(jAuth.proxyCommand, jEntity.host, jEntity.port))
                             }
                             js.connect(10_000)
                             jumpSessionRef.set(js)
@@ -513,12 +507,7 @@ fun SshTerminalPage(hostName: String) {
                                 // 一个会话只能用一个）：记一条警告，不静默（工具侧同口径）。
                                 AppLog.w("SshTerm", "proxy command ignored for ${host.host}: jump host takes precedence")
                             } else {
-                                val argv = try {
-                                    splitProxyCommand(proxyCommand, host.host, host.port)
-                                } catch (e: IllegalArgumentException) {
-                                    throw JSchException("invalid proxy command: ${e.message}", e)
-                                }
-                                session.setProxy(ProcessProxyCommand(argv))
+                                session.setProxy(buildSshProxy(proxyCommand, host.host, host.port))
                             }
                         }
                         session.connect(10000)

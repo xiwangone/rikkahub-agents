@@ -3626,7 +3626,7 @@
   <string name="setting_ssh_host_certificate">인증서 (OpenSSH)</string>
   <string name="setting_ssh_host_no_auth_hint">암호, 개인 키, 인증서를 모두 비워 두면 none 인증을 사용합니다(이를 허용하는 서버만 해당).</string>
   <string name="setting_ssh_host_proxy_command">프록시 명령</string>
-  <string name="setting_ssh_host_proxy_command_hint" formatted="false">전송 수단으로 사용할 로컬 명령(예: cloudflared access ssh --hostname %h). %h와 %p는 대상 호스트와 포트로 확장됩니다. 이 기기에서 실행됩니다. 비워 두면 직접 연결합니다.</string>
+  <string name="setting_ssh_host_proxy_command_hint" formatted="false">전송 수단으로 사용할 로컬 명령(예: cloudflared access ssh --hostname %h). %h와 %p는 대상 호스트와 포트로 확장됩니다. 이 기기에서 실행됩니다. 비워 두면 직접 연결합니다. Android 기본 nc(toybox)는 -X/-x를 지원하지 않습니다. nc -X connect -x 127.0.0.1:8080 %h %p(또는 -X 5)로 쓰면 앱 내장 HTTP / SOCKS 프록시를 사용합니다.</string>
   <string name="setting_ssh_pick_vault_certificate">키 저장소에서 인증서 선택</string>
   <string name="setting_ssh_vault_certificate_used">키 저장소 인증서: %1$s</string>
   <string name="setting_ssh_from_template">서버 템플릿에서 채우기</string>

@@ -9,7 +9,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import com.jcraft.jsch.JSch
-import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Proxy
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.Dispatchers
@@ -344,12 +343,7 @@ internal fun openSshSession(
     session.serverAliveInterval = sshOptionInt(extraOptions, "ServerAliveInterval") ?: SERVER_ALIVE_INTERVAL_MS
     session.serverAliveCountMax = sshOptionInt(extraOptions, "ServerAliveCountMax") ?: SERVER_ALIVE_COUNT_MAX
     if (proxyCmd != null) {
-        val argv = try {
-            splitProxyCommand(proxyCmd, host, port)
-        } catch (e: IllegalArgumentException) {
-            throw JSchException("invalid proxy command: ${e.message}", e)
-        }
-        session.setProxy(ProcessProxyCommand(argv))
+        session.setProxy(buildSshProxy(proxyCmd, host, port))
     }
     session.connect(timeoutMs)
     return session

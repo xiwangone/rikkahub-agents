@@ -3058,7 +3058,7 @@
   <string name="setting_ssh_host_certificate">الشهادة (OpenSSH)</string>
   <string name="setting_ssh_host_no_auth_hint">اترك كلمة المرور والمفتاح الخاص والشهادة فارغة لاستخدام مصادقة none (للخوادم التي تقبلها فقط).</string>
   <string name="setting_ssh_host_proxy_command">أمر الوكيل</string>
-  <string name="setting_ssh_host_proxy_command_hint" formatted="false">أمر محلي يُستخدم كوسيلة نقل، مثل cloudflared access ssh --hostname %h. يتم توسيع %h و%p إلى المضيف والمنفذ الهدفين. يُنفَّذ على هذا الجهاز؛ اتركه فارغًا للاتصال المباشر.</string>
+  <string name="setting_ssh_host_proxy_command_hint" formatted="false">أمر محلي يُستخدم كوسيلة نقل، مثل cloudflared access ssh --hostname %h. يتم توسيع %h و%p إلى المضيف والمنفذ الهدفين. يُنفَّذ على هذا الجهاز؛ اتركه فارغًا للاتصال المباشر. لا يدعم nc المدمج في Android (toybox) الخيارين -X/-x؛ الكتابة nc -X connect -x 127.0.0.1:8080 %h %p (أو -X 5) تستخدم وكيل HTTP / SOCKS المدمج في التطبيق.</string>
   <string name="setting_ssh_pick_vault_certificate">اختيار الشهادة من المخزن</string>
   <string name="setting_ssh_vault_certificate_used">شهادة المخزن: %1$s</string>
   <string name="setting_ssh_from_template">التعبئة من قالب الخادم</string>

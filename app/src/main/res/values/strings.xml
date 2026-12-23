@@ -3114,7 +3114,7 @@
   <string name="setting_ssh_host_certificate">Certificate (OpenSSH)</string>
   <string name="setting_ssh_host_no_auth_hint">Leave password, private key and certificate blank for none authentication (only servers that accept it).</string>
   <string name="setting_ssh_host_proxy_command">Proxy command</string>
-  <string name="setting_ssh_host_proxy_command_hint" formatted="false">Local command used as the transport, e.g. cloudflared access ssh --hostname %h. %h and %p expand to the target host and port. Runs on this device; leave blank for a direct connection.</string>
+  <string name="setting_ssh_host_proxy_command_hint" formatted="false">Local command used as the transport, e.g. cloudflared access ssh --hostname %h. %h and %p expand to the target host and port. Runs on this device; leave blank for a direct connection. The nc bundled with Android (toybox) has no -X/-x options; nc -X connect -x 127.0.0.1:8080 %h %p (or -X 5) is served by the built-in HTTP / SOCKS proxy in the app.</string>
   <string name="setting_ssh_pick_vault_certificate">Pick certificate from Vault</string>
   <string name="setting_ssh_vault_certificate_used">Vault certificate: %1$s</string>
   <string name="setting_ssh_from_template">Fill from server template</string>
