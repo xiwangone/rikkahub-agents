@@ -22,6 +22,8 @@ data class ExportData(
     val data: JsonElement
 )
 
+private const val MAX_IMPORT_JSON_BYTES = 32L * 1024 * 1024
+
 interface ExportSerializer<T> {
     val type: String
 
@@ -38,10 +40,13 @@ interface ExportSerializer<T> {
 
     // 读取 URI 内容的便捷方法
     fun readUri(context: Context, uri: Uri): String {
-        return context.contentResolver.openInputStream(uri)
-            ?.bufferedReader()
-            ?.use { it.readText() }
+        val input = context.contentResolver.openInputStream(uri)
             ?: error("Failed to read file")
+        // 公共 URI 内容有界读取：超限明确报错，不把整份文件读进堆。
+        val bytes = input.use {
+            me.rerere.rikkahub.data.sync.readBytesCapped(it, MAX_IMPORT_JSON_BYTES, "Import file")
+        }
+        return String(bytes, Charsets.UTF_8)
     }
 
     fun getUriFileName(context: Context, uri: Uri): String? {

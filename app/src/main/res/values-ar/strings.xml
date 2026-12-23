@@ -2005,6 +2005,9 @@
   <string name="backup_page_backup_success_partial_credentials">نجحت النسخة الاحتياطية، لكن %1$d من بيانات الاعتماد لم يمكن فكّها على هذا الجهاز ولم تُضمَّن في الحزمة.</string>
   <string name="backup_page_database_only_hint">النسخة التي تضم قاعدة البيانات فقط تُبقي أسرار المخزن وSSH مشفّرة بمفتاح هذا الجهاز — لا يمكن استعادتها على جهاز آخر. اختر العناصر حسب النطاق أو استخدم حزمة الترحيل.</string>
   <string name="backup_page_logical_apply_failed">تعذّر كتابة بعض بيانات الترحيل. ستُعاد المحاولة عند التشغيل التالي؛ راجع السجل للتفاصيل.</string>
+  <string name="backup_page_restore_partial">تم تجهيز الاستعادة مع وجود نقص: تم تخطي %1$d من الإدخالات وينقص لقطة ما قبل الاستعادة %2$d من بيانات الاعتماد. أعد التشغيل للتطبيق.</string>
+  <string name="backup_page_backup_excluded_entries">تم إنشاء النسخة الاحتياطية، لكن تم استبعاد %1$d من الملفات المرتبطة أو الخارجة عن النطاق.</string>
+  <string name="backup_page_logical_apply_cleanup_pending">تمت كتابة البيانات المنقولة، لكن التنظيف سيُعاد عند التشغيل التالي.</string>
 
   <string name="backup_page_logical_apply_undecryptable">تعذّر فك تشفير البيانات المنقولة (تغيّر مخزن مفاتيح التطبيق). أُبقي الملف بدل حذفه — أعد استيراد النسخة الاحتياطية.</string>
   <string name="backup_page_advanced_options">خيارات متقدمة</string>
@@ -2680,7 +2683,7 @@
   <string name="perm_accessibility_label">أتمتة الشاشة (خدمة إمكانية الوصول)</string>
   <string name="perm_accessibility_desc">يلزم لأدوات التحكم بالواجهة: النقر، السحب، النقر على العقد، لقطة الشاشة، قراءة شجرة النوافذ، وضبط النص.</string>
   <string name="perm_notif_listener_label">الوصول إلى الإشعارات</string>
-  <string name="perm_notif_listener_desc">السماح بقراءة الإشعارات الواردة وإعادة توجيه التطبيقات المدرجة إلى Telegram.</string>
+  <string name="perm_notif_listener_desc">السماح بقراءة الإشعارات الواردة وإعادة توجيه التطبيقات المدرجة إلى Telegram، وعند استدعاء أداة لذلك: مسح الإشعارات وتفعيل أزرارها وإرسال الردود المضمّنة.</string>
   <string name="perm_label_camera">الكاميرا</string>
   <string name="perm_label_mic">الميكروفون</string>
   <string name="perm_label_phone_state">حالة الهاتف</string>

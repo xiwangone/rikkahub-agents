@@ -9,17 +9,18 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.jvm.javaio.toInputStream
-import io.ktor.utils.io.readAvailable
 import io.ktor.util.cio.readChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.WebDavConfig
+import me.rerere.rikkahub.data.sync.readBytesCapped
+import me.rerere.rikkahub.data.sync.readSanitizedErrorBody
+import me.rerere.rikkahub.data.sync.writeBackupDownloadToFile
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.InputStream
@@ -103,7 +104,7 @@ class WebDavClient(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "put failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to put: ${response.status}", response.status.value, errorBody)
             }
@@ -141,7 +142,7 @@ class WebDavClient(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "put(file) failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to put file: ${response.status}", response.status.value, errorBody)
             }
@@ -169,13 +170,13 @@ class WebDavClient(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "get failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to get: ${response.status}", response.status.value, errorBody)
             }
 
             val channel = response.bodyAsChannel()
-            channel.toInputStream().readBytes()
+            readBytesCapped(channel.toInputStream(), MAX_WEBDAV_GET_BYTES, "WebDAV response")
         }.onFailure { if (it is CancellationException) throw it }
     }
 
@@ -195,7 +196,7 @@ class WebDavClient(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "getStream failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to get stream: ${response.status}", response.status.value, errorBody)
             }
@@ -219,21 +220,17 @@ class WebDavClient(
                 )
             }.execute { response ->
                 if (!response.status.isSuccess()) {
-                    val errorBody = response.bodyAsText()
+                    val errorBody = response.readSanitizedErrorBody()
                     AppLog.e(TAG, "downloadToFile failed: ${response.status} - $errorBody")
                     throw WebDavException("Failed to download: ${response.status}", response.status.value, errorBody)
                 }
 
-                val channel = response.bodyAsChannel()
-                targetFile.outputStream().use { outputStream ->
-                    val buffer = ByteArray(8192)
-                    while (!channel.isClosedForRead) {
-                        val bytesRead = channel.readAvailable(buffer)
-                        if (bytesRead > 0) {
-                            outputStream.write(buffer, 0, bytesRead)
-                        }
-                    }
-                }
+                // 下载总量有界：声明长度先验、实际读取再验，超限删半成品。
+                writeBackupDownloadToFile(
+                    input = response.bodyAsChannel().toInputStream(),
+                    targetFile = targetFile,
+                    declaredContentLength = response.headers["Content-Length"]?.toLongOrNull(),
+                )
                 if (Logging.isDebugLoggingEnabled()) {
                     AppLog.d(TAG, "downloadToFile success: downloaded ${targetFile.length()} bytes")
                 }
@@ -258,7 +255,7 @@ class WebDavClient(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "delete failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to delete: ${response.status}", response.status.value, errorBody)
             }
@@ -317,7 +314,7 @@ class WebDavClient(
 
             // 201 Created or 405 Method Not Allowed (already exists) are acceptable
             if (!response.status.isSuccess() && response.status != HttpStatusCode.MethodNotAllowed) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "mkcol failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to create collection: ${response.status}", response.status.value, errorBody)
             }
@@ -365,13 +362,17 @@ class WebDavClient(
             }
 
             if (!response.status.isSuccess() && response.status.value != 207) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "propfind failed: ${response.status} - $errorBody")
                 throw WebDavException("Failed to propfind: ${response.status}", response.status.value, errorBody)
             }
 
-            val xmlBody = response.bodyAsText()
-            parsePropfindResponse(xmlBody, url)
+            val xmlBytes = readBytesCapped(
+                response.bodyAsChannel().toInputStream(),
+                MAX_WEBDAV_LIST_BYTES,
+                "WebDAV listing",
+            )
+            parsePropfindResponse(String(xmlBytes, Charsets.UTF_8), url)
         }.onFailure { if (it is CancellationException) throw it }
     }
 
@@ -402,13 +403,63 @@ class WebDavClient(
 
     suspend fun list(path: String = ""): Result<List<WebDavResourceInfo>> = withContext(Dispatchers.IO) {
         runCatching {
-            val result = propfind(path, depth = 1).getOrThrow()
-            // Filter out the parent directory itself (first entry)
-            if (result.isNotEmpty()) {
-                result.drop(1)
-            } else {
-                emptyList()
+            val collectionUrl = config.buildUrl(path)
+            // 按规范化资源路径识别集合自身，不假设它排在第一条：
+            // 服务端排序不同时，固定丢弃第一条会吞掉真实备份。
+            propfind(path, depth = 1).getOrThrow()
+                .filterNot { isWebDavCollectionSelf(collectionUrl, it.href) }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /**
+     * 按列表返回的 href 下载：展示名只用于界面，资源标识以 href 为准。
+     * href 必须与集合同源且落在集合路径内，否则拒绝（不把凭据发往别处）。
+     */
+    suspend fun downloadToFileByHref(href: String, targetFile: File): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = resolveWebDavHref(config.buildUrl(""), href)
+                    ?: throw WebDavException("Unsafe WebDAV resource href", -2, "")
+                httpClient.prepareRequest(url) {
+                    method = HttpMethod.Get
+                    basicAuth(
+                        config.username,
+                        me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveValue(config.password),
+                    )
+                }.execute { response ->
+                    if (!response.status.isSuccess()) {
+                        val errorBody = response.readSanitizedErrorBody()
+                        AppLog.e(TAG, "downloadToFileByHref failed: ${response.status} - $errorBody")
+                        throw WebDavException("Failed to download: ${response.status}", response.status.value, errorBody)
+                    }
+                    writeBackupDownloadToFile(
+                        input = response.bodyAsChannel().toInputStream(),
+                        targetFile = targetFile,
+                        declaredContentLength = response.headers["Content-Length"]?.toLongOrNull(),
+                    )
+                }
+                Unit
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+
+    /** 按 href 删除，边界校验同 [downloadToFileByHref]。 */
+    suspend fun deleteByHref(href: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = resolveWebDavHref(config.buildUrl(""), href)
+                ?: throw WebDavException("Unsafe WebDAV resource href", -2, "")
+            val response: HttpResponse = httpClient.request(url) {
+                method = HttpMethod.Delete
+                basicAuth(
+                    config.username,
+                    me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.resolveValue(config.password),
+                )
             }
+            if (!response.status.isSuccess()) {
+                val errorBody = response.readSanitizedErrorBody()
+                AppLog.e(TAG, "deleteByHref failed: ${response.status} - $errorBody")
+                throw WebDavException("Failed to delete: ${response.status}", response.status.value, errorBody)
+            }
+            Unit
         }.onFailure { if (it is CancellationException) throw it }
     }
 
@@ -462,9 +513,14 @@ class WebDavClient(
                 XmlPullParser.END_TAG -> {
                     val tagName = parser.name.substringAfter(":")
                     if (tagName == "response" && currentHref != null) {
-                        val displayName = currentDisplayName
-                            ?: currentHref.trimEnd('/').substringAfterLast("/")
+                        val displayName = sanitizeWebDavDisplayName(
+                            currentDisplayName
+                                ?: currentHref.trimEnd('/').substringAfterLast("/"),
+                        )
 
+                        check(resources.size < MAX_WEBDAV_LIST_RESOURCES) {
+                            "WebDAV listing contains too many resources"
+                        }
                         resources.add(
                             WebDavResourceInfo(
                                 href = currentHref,
@@ -507,6 +563,41 @@ class WebDavClient(
             }
         }
     }
+}
+
+private const val MAX_WEBDAV_GET_BYTES = 64L * 1024 * 1024
+private const val MAX_WEBDAV_LIST_BYTES = 8L * 1024 * 1024
+private const val MAX_WEBDAV_LIST_RESOURCES = 10_000
+
+/**
+ * 把列表 href 解析为可请求 URL：必须与集合同源（scheme/host/端口），且
+ * 规范化路径落在集合路径之内。href 可为绝对 URL、绝对路径或相对路径。
+ * 不满足时返回 null，调用方拒绝请求。
+ */
+internal fun resolveWebDavHref(collectionUrl: String, href: String): String? {
+    val collection = runCatching { java.net.URI(collectionUrl) }.getOrNull() ?: return null
+    val collectionPath = (collection.path ?: "").trimEnd('/')
+    val base = runCatching { java.net.URI(collectionUrl.trimEnd('/') + "/") }.getOrNull() ?: return null
+    val resolved = runCatching { base.resolve(href.trim()) }.getOrNull()?.normalize() ?: return null
+    if (!resolved.scheme.equals(collection.scheme, ignoreCase = true)) return null
+    if (!resolved.host.equals(collection.host, ignoreCase = true)) return null
+    fun effectivePort(uri: java.net.URI): Int =
+        if (uri.port >= 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+    if (effectivePort(resolved) != effectivePort(collection)) return null
+    val resolvedPath = (resolved.path ?: "").trimEnd('/')
+    if (resolvedPath != collectionPath && !resolvedPath.startsWith("$collectionPath/")) return null
+    if (resolvedPath == collectionPath) return null
+    return resolved.toString()
+}
+
+/** href 是否指向集合自身（路径相等，忽略尾斜杠与编码差异）。 */
+internal fun isWebDavCollectionSelf(collectionUrl: String, href: String): Boolean {
+    val collection = runCatching { java.net.URI(collectionUrl) }.getOrNull() ?: return false
+    val collectionPath = (collection.path ?: "").trimEnd('/')
+    val base = runCatching { java.net.URI(collectionUrl.trimEnd('/') + "/") }.getOrNull() ?: return false
+    val resolved = runCatching { base.resolve(href.trim()) }.getOrNull()?.normalize() ?: return false
+    if (!resolved.host.equals(collection.host, ignoreCase = true)) return false
+    return (resolved.path ?: "").trimEnd('/') == collectionPath
 }
 
 /**

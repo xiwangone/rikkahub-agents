@@ -2793,6 +2793,9 @@
     <string name="backup_page_backup_success_partial_credentials">備份成功，但有 %1$d 筆憑證在本機無法解密，未寫入備份包。</string>
     <string name="backup_page_database_only_hint">只勾資料庫時，憑證庫/SSH 金鑰仍是本機密文，換機無法還原；請勾選按域項目或使用遷移包。</string>
     <string name="backup_page_logical_apply_failed">部分遷移資料寫回失敗，將在下次啟動重試；詳情請見日誌。</string>
+  <string name="backup_page_restore_partial">還原已暫存但不完整：略過 %1$d 個條目，覆寫前快照缺少 %2$d 條憑證。重新啟動後生效。</string>
+  <string name="backup_page_backup_excluded_entries">備份已建立，但排除了 %1$d 個連結或逃逸檔案。</string>
+  <string name="backup_page_logical_apply_cleanup_pending">遷移資料已寫回，但清理未完成，將在下次啟動時重試。</string>
 
     <string name="backup_page_logical_apply_undecryptable">遷移資料無法解密（應用程式金鑰庫已變更）。檔案已保留而未丟棄，請重新匯入一次備份。</string>
     <string name="backup_page_advanced_options">高階選項</string>
@@ -3885,7 +3888,7 @@
   <string name="perm_accessibility_label">屏幕自動化（無障礙服務）</string>
   <string name="perm_accessibility_desc">點擊、滑動、點擊節點、截圖、讀取窗口樹、設置文本等界面操控工具需要此權限。</string>
   <string name="perm_notif_listener_label">通知訪問</string>
-  <string name="perm_notif_listener_desc">允許讀取傳入通知，並將白名單應用自動轉發到 Telegram。</string>
+  <string name="perm_notif_listener_desc">允許讀取傳入通知、將白名單應用自動轉發到 Telegram，並在工具呼叫時清除通知、觸發通知按鈕和傳送內嵌回覆。</string>
   <string name="perm_label_camera">相機</string>
   <string name="perm_label_mic">麥克風</string>
   <string name="perm_label_phone_state">電話狀態</string>

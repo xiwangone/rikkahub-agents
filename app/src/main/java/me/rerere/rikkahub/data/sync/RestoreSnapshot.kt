@@ -80,8 +80,9 @@ class RestoreSnapshotStore(
      * 生成一份快照。[prepare] 负责按现状打包明文 zip（调用方传 requireEncryption=false，
      * 本类保证最终产物一定加密）；明文中间产物无论成败都删除。
      */
-    suspend fun create(prepare: suspend () -> PreparedBackup): File {
-        val plainFile = prepare().file
+    suspend fun create(prepare: suspend () -> PreparedBackup): RestoreSnapshotResult {
+        val prepared = prepare()
+        val plainFile = prepared.file
         var encryptedFile: File? = null
         var completed = false
         try {
@@ -95,7 +96,13 @@ class RestoreSnapshotStore(
             completed = true
             AppLog.i(TAG, "pre-restore snapshot created: ${target.name} (${target.length()} bytes)")
             prune()
-            return target
+            // 完整性统计随结果回传：有凭证没进逻辑段时调用方必须告知用户，
+            // 不能把不完整快照记为完全成功。
+            return RestoreSnapshotResult(
+                file = target,
+                undecryptableCredentials = prepared.undecryptableCredentials,
+                excludedEntryCount = prepared.excludedEntryCount,
+            )
         } finally {
             // 明文中间产物无论成败都删除；失败时加密半成品一并清掉，不留假快照。
             if (plainFile.exists()) plainFile.delete()

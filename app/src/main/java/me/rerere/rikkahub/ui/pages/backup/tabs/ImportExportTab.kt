@@ -214,7 +214,17 @@ fun ImportExportTab(
                                         }
                                     }
                                 }
-                                vm.restoreFromLocalFile(tempFile)
+                                val outcome = vm.restoreFromLocalFile(tempFile)
+                                if (outcome.isPartial) {
+                                    toaster.show(
+                                        resources.getString(
+                                            R.string.backup_page_restore_partial,
+                                            outcome.skippedEntryCount,
+                                            outcome.snapshotUndecryptableCredentials,
+                                        ),
+                                        type = ToastType.Warning,
+                                    )
+                                }
                             } catch (e: BackupNeedsPasswordException) {
                                 keepForPassword = true
                                 pendingPasswordReq = PendingPasswordRequest(mode = "local", file = e.encFile ?: tempFile)
@@ -765,7 +775,17 @@ fun ImportExportTab(
                         when (req.mode) {
                             "local" -> {
                                 val targetFile = requireNotNull(req.file) { "Missing local backup file" }
-                                vm.restoreFromLocalFile(targetFile, password = password)
+                                val outcome = vm.restoreFromLocalFile(targetFile, password = password)
+                                if (outcome.isPartial) {
+                                    toaster.show(
+                                        resources.getString(
+                                            R.string.backup_page_restore_partial,
+                                            outcome.skippedEntryCount,
+                                            outcome.snapshotUndecryptableCredentials,
+                                        ),
+                                        type = ToastType.Warning,
+                                    )
+                                }
                                 withContext(Dispatchers.IO) { if (targetFile.exists()) targetFile.delete() }
                                 toaster.show(
                                     resources.getString(R.string.backup_page_restore_success),

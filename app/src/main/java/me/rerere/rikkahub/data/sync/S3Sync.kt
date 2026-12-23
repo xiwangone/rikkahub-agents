@@ -33,6 +33,7 @@ private const val TAG = "S3Sync"
 
 /** 备份列表最多展示的条数：桶内更多时只取最近 N 个，UI 提示截断。 */
 private const val MAX_LISTED_BACKUP_FILES = 1000
+private const val MAX_LIST_PAGES = 1000
 
 // 7 个构造依赖 = 既有 6 个 + 新增的逻辑备份段；
 // 拆成参数对象只会引入一层不必要的间接 —— 所有字段都是本类直接使用的稳定依赖。
@@ -117,9 +118,17 @@ class S3Sync(
     /** 分页拉取全部备份对象，按时间倒序只返回最近 [MAX_LISTED_BACKUP_FILES] 个。 */
     suspend fun listBackupFiles(config: S3Config): S3BackupFileList = withContext(Dispatchers.IO) {
         val client = getS3Client(config)
-        val all = mutableListOf<S3BackupItem>()
+        // 固定容量容器保留最近项：桶内对象再多也不全量累积进内存。
+        val recent = java.util.PriorityQueue<S3BackupItem>(
+            MAX_LISTED_BACKUP_FILES,
+            compareBy { it.lastModified },
+        )
+        var totalCount = 0
         var continuationToken: String? = null
+        val seenTokens = mutableSetOf<String>()
+        var pages = 0
         do {
+            check(++pages <= MAX_LIST_PAGES) { "S3 listing exceeded $MAX_LIST_PAGES pages" }
             val result = client.listObjects(
                 prefix = "rikkahub_backups/",
                 maxKeys = 1000,
@@ -130,29 +139,45 @@ class S3Sync(
                     it.key.startsWith("rikkahub_backups/backup_") &&
                         (it.key.endsWith(".zip") || it.key.endsWith(".enc"))
                 }
-                .mapTo(all) { obj ->
-                    S3BackupItem(
+                .forEach { obj ->
+                    totalCount++
+                    val item = S3BackupItem(
                         key = obj.key,
                         displayName = obj.key.substringAfterLast("/"),
                         size = obj.size,
-                        lastModified = obj.lastModified ?: Instant.EPOCH
+                        lastModified = obj.lastModified ?: Instant.EPOCH,
                     )
+                    if (recent.size < MAX_LISTED_BACKUP_FILES) {
+                        recent.add(item)
+                    } else if (item.lastModified > recent.peek().lastModified) {
+                        recent.poll()
+                        recent.add(item)
+                    }
                 }
-            continuationToken = result.nextContinuationToken.takeIf { result.isTruncated }
+            continuationToken = if (result.isTruncated) {
+                val next = result.nextContinuationToken
+                check(!next.isNullOrBlank()) {
+                    "S3 listing is truncated but returned no continuation token"
+                }
+                check(seenTokens.add(next)) { "S3 listing repeated a continuation token" }
+                next
+            } else {
+                null
+            }
         } while (continuationToken != null)
 
-        val sorted = all.sortedByDescending { it.lastModified }
-        if (sorted.size > MAX_LISTED_BACKUP_FILES) {
-            AppLog.w(TAG, "listBackupFiles: ${sorted.size} backups found, showing only the most recent $MAX_LISTED_BACKUP_FILES")
+        val sorted = recent.sortedByDescending { it.lastModified }
+        if (totalCount > MAX_LISTED_BACKUP_FILES) {
+            AppLog.w(TAG, "listBackupFiles: $totalCount backups found, showing only the most recent $MAX_LISTED_BACKUP_FILES")
         }
-        S3BackupFileList(items = sorted.take(MAX_LISTED_BACKUP_FILES), totalCount = sorted.size)
+        S3BackupFileList(items = sorted, totalCount = totalCount)
     }
 
     suspend fun restoreFromS3(
         config: S3Config,
         item: S3BackupItem,
         onProgress: ((BackupProgress) -> Unit)? = null,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         ensureActive()
         // 旧配置兼容判断必须在展开前取：展开会把旧 FILES 抹掉，之后就认不出旧配置了。
         val includeSettings = config.includesSettingsByLegacyCompat()
@@ -160,6 +185,7 @@ class S3Sync(
         val client = getS3Client(config)
         val backupFile = File(context.cacheDir, item.displayName)
         var keepForPassword = false
+        var outcome: RestoreOutcome? = null
 
         try {
             // Download backup file directly to file to avoid OOM
@@ -193,8 +219,7 @@ class S3Sync(
                     )
                 }
             try {
-                // Restore from backup file
-                restoreFromBackupFile(plainFile, config, includeSettings)
+                outcome = restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
                 if (plainFile != backupFile) {
                     deleteTempOrLog(TAG, plainFile, "decrypted backup")
@@ -206,6 +231,7 @@ class S3Sync(
                     AppLog.i(TAG, "restoreFromS3: Cleaned up temporary backup file")
                 }
             }
+            return@withContext requireNotNull(outcome)
         } catch (e: BackupNeedsPasswordException) {
             keepForPassword = true
             throw e
@@ -224,7 +250,7 @@ class S3Sync(
         item: S3BackupItem,
         password: String,
         cachedEncFile: File? = null,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         // 旧配置兼容判断必须在展开前取：展开会把旧 FILES 抹掉，之后就认不出旧配置了。
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
@@ -238,7 +264,7 @@ class S3Sync(
             }
 
             val plainFile = backupEncryptionManager.maybeDecrypt(backupFile, password = password)
-            try {
+            val outcome = try {
                 restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
                 if (plainFile != backupFile) {
@@ -252,6 +278,7 @@ class S3Sync(
                     AppLog.i(TAG, "restoreFromS3WithPassword: Cleaned up temporary backup file")
                 }
             }
+            outcome
         } catch (e: CancellationException) {
             throw e
         } catch (e: BackupCorruptException) {
@@ -276,11 +303,12 @@ class S3Sync(
     suspend fun prepareBackupFile(
         config: S3Config,
         requireEncryption: Boolean = true,
+        includeSettingsOverride: Boolean? = null,
     ): PreparedBackup = withContext(Dispatchers.IO) {
         cleanupStaleBackupTemps(context.cacheDir)
         // 兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         // （3.0.3 发布包在 activeS3Config() 里提前展开且抹掉了 FILES，导致 settings.json 被静默丢弃。）
-        val wantSettings = config.includesSettingsByLegacyCompat()
+        val wantSettings = includeSettingsOverride ?: config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"))
         val backupFile = File(context.cacheDir, "backup_$timestamp.zip")
@@ -301,11 +329,19 @@ class S3Sync(
         }
 
         var logical = LogicalExport()
+        var excludedEntryCount = 0
+        // 逻辑域展开与加密口令同一时刻冻结，打包期间开关变化不改变归档项。
+        val effectiveLogicalItems =
+            if (!requireEncryption || encryptionPassword != null) {
+                LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
+            } else {
+                itemNames
+            }
 
         // Create zip file and backup data
         var zipSucceeded = false
         try {
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
+            BoundedBackupZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
                 // 只有勾了 SETTINGS（或旧式配置）才带 settings.json，否则「只勾提供商/凭证」
                 // 会顺带备份并恢复整份设置，粒度形同虚设。
                 if (wantSettings) {
@@ -333,15 +369,9 @@ class S3Sync(
                     }
                 }
 
-                addSelectedFoldersToZip(zipOut, config)
+                excludedEntryCount = addSelectedFoldersToZip(zipOut, config)
 
                 // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）
-                val effectiveLogicalItems =
-                    if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                        LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
-                    } else {
-                        itemNames
-                    }
                 logical = logicalBackup.writeTo(zipOut, effectiveLogicalItems)
             }
             zipSucceeded = true
@@ -350,6 +380,10 @@ class S3Sync(
             if (!zipSucceeded && backupFile.exists()) backupFile.delete()
         }
 
+        if (requireEncryption && !logical.isEmpty && encryptionPassword == null) {
+            backupFile.delete()
+            error("Backup contains plaintext logical sections but no encryption passphrase was frozen")
+        }
         AppLog.i(
             TAG,
             "prepareBackupFile: Created backup file ${backupFile.name} (${backupFile.length().fileSizeToString()})"
@@ -360,73 +394,80 @@ class S3Sync(
             undecryptableCredentials = logical.undecryptableCredentials,
             providersIncluded = logical.providersIncluded,
             encryptionPassword = encryptionPassword,
+            excludedEntryCount = excludedEntryCount,
         )
     }
 
 
-    /** 按勾选项把各文件目录写入备份包。 */
-    private suspend fun addSelectedFoldersToZip(zipOut: ZipOutputStream, config: S3Config) {
-        // 文件类逐项打包：勾一个只打一个目录，避免"勾头像却打包 130MB 聊天附件"。
-        // 旧聚合项 FILES 已由 withLegacyExpanded 展开成 SKILLS+CHAT_FILES+FONTS_IMAGES，
-        // wants() 里的 FILES 分支因此只是语义冗余（与 WebDavSync 保持同一套判断）。
+    /** 源文件是否可安全打包：从 filesDir 根校验目录链与文件本身，拒绝符号链接逃逸。 */
+    private fun isSafeSource(file: File): Boolean =
+        RestoreFileTransaction.isSafeTreeEntry(context.filesDir, file)
+
+    /** 按勾选项把各文件目录写入备份包；返回因符号链接被排除的条目数。 */
+    private suspend fun addSelectedFoldersToZip(zipOut: ZipOutputStream, config: S3Config): Int {
+        var excluded = 0
         if (config.wants(S3Config.BackupItem.AVATARS)) {
-            addFolderFilesToZip(zipOut, FileFolders.AVATARS)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.AVATARS)
         }
-
         if (config.wants(S3Config.BackupItem.CHAT_FILES)) {
-            addFolderFilesToZip(zipOut, FileFolders.UPLOAD)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.UPLOAD)
         }
-
         if (config.wants(S3Config.BackupItem.SKILLS)) {
-            addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
+            excluded += addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
         }
-
         if (config.wants(S3Config.BackupItem.FONTS_IMAGES)) {
-            addFolderFilesToZip(zipOut, FileFolders.FONTS)
-            addFolderFilesToZip(zipOut, FileFolders.IMAGES)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.FONTS)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.IMAGES)
         }
         if (config.items.contains(S3Config.BackupItem.TOOL_OUTPUTS)) {
-            addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
+            excluded += addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
         }
-
-        // Media sessions retain their authoritative relativePath files under 06's directory.
-        // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
         if (config.wants(S3Config.BackupItem.MEDIA_CREATION)) {
-            addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
+            excluded += addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
         }
-
         if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
-            backupWorkspaceDocs(zipOut)
-            addSingleRootFileToZip(zipOut, "AGENTS.md")
+            excluded += backupWorkspaceDocs(zipOut)
+            excluded += addSingleRootFileToZip(zipOut, "AGENTS.md")
         }
+        if (excluded > 0) {
+            AppLog.w(TAG, "prepareBackupFile: excluded $excluded symlinked or escaping source entries")
+        }
+        return excluded
     }
 
-    private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String) {
+    private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String): Int {
         val file = File(context.filesDir, relativePath)
-        if (!file.isFile) return
+        if (!file.isFile) return 0
+        if (!isSafeSource(file)) return 1
         zipOut.putNextEntry(ZipEntry(relativePath))
         file.inputStream().use { it.copyTo(zipOut) }
         zipOut.closeEntry()
+        return 0
     }
 
-    private fun backupWorkspaceDocs(zipOut: ZipOutputStream) {
+    private fun backupWorkspaceDocs(zipOut: ZipOutputStream): Int {
+        var excluded = 0
         val workspacesRoot = File(context.filesDir, "workspaces")
-        if (!workspacesRoot.isDirectory) return
+        if (!workspacesRoot.isDirectory) return 0
+        if (!isSafeSource(workspacesRoot)) return 1
         val excludeDirs = setOf("node_modules", "local-models", "cache", ".gradle", "build", ".git", "dist", ".next", ".venv")
         workspacesRoot.listFiles().orEmpty().forEach { wsDir ->
             val filesLayer = File(wsDir, "files")
             if (!wsDir.isDirectory || !filesLayer.isDirectory) return@forEach
+            if (!isSafeSource(wsDir) || !isSafeSource(filesLayer)) { excluded++; return@forEach }
             val wsName = wsDir.name
             filesLayer.listFiles().orEmpty().forEach { top ->
                 val name = top.name
                 if (name in excludeDirs || name == "tmp" || name == "linux") return@forEach
+                if (!isSafeSource(top)) { excluded++; return@forEach }
                 if (top.isFile) {
                     addFileToZip(zipOut, top, "workspaces/$wsName/files/$name")
-                } else if (top.isDirectory && RestoreFileTransaction.isSafeTreeEntry(filesLayer, top)) {
-                    addDirectoryToZip(zipOut, top, top, "workspaces/$wsName/files/$name/")
+                } else if (top.isDirectory) {
+                    excluded += addDirectoryToZip(zipOut, top, top, "workspaces/$wsName/files/$name/")
                 }
             }
         }
+        return excluded
     }
 
     /** 校验并返回本次任务冻结使用的口令。 */
@@ -441,9 +482,9 @@ class S3Sync(
         backupFile: File,
         config: S3Config,
         includeSettings: Boolean,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         AppLog.i(TAG, "restoreFromBackupFile: Starting restore from ${backupFile.absolutePath}")
-        createPreRestoreSnapshot(backupFile, config, includeSettings)
+        val snapshot = createPreRestoreSnapshot(backupFile, config, includeSettings)
 
         // 恢复条目计数：逐条 i 行收敛为结束时的一条汇总行（"Processing entry"
         // 每条 1 行、跳过条目每条 1 行是恢复 N 个文件 = O(N) 条的主因）。
@@ -458,8 +499,8 @@ class S3Sync(
         // 逻辑段（明文，整包口令加密）只暂存，等新库安装、Room 打开后写回。
         val logicalEntries = mutableMapOf<String, String>()
         val jsonBudget = BackupJsonBudget()
-        // 本次调用是否已成功暂存逻辑段（失败回滚时只丢本次的暂存，见 catch）
-        var stagedLogicalThisCall = false
+        var stagedLogicalId: String? = null
+        var logicalCommitted = false
 
         @Suppress("TooGenericExceptionCaught")
         try {
@@ -490,13 +531,15 @@ class S3Sync(
                                         throw Exception("Failed to restore settings: ${e.message}", e)
                                     }
                                 } else {
-                                    AppLog.i(TAG, "restoreFromBackupFile: Skipping settings.json (SETTINGS not selected)")
+                                    skipEntry(zipEntry, counts)
                                 }
                             }
 
                         "rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm" -> {
                             if (config.items.contains(S3Config.BackupItem.DATABASE)) {
                                 PendingDatabaseRestore.extractEntry(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -508,6 +551,13 @@ class S3Sync(
                                 if (LogicalDomains.shouldRestoreEntry(normalizedName, selectedNames)) {
                                     logicalEntries[normalizedName] =
                                         jsonBudget.readText(zipIn)
+                                } else {
+                                    skipEntry(zipEntry, counts)
+                                }
+                            } else if (zipEntry.name == "AGENTS.md") {
+                                // 根文件没有目录段，先按完整成员名处理。
+                                if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
+                                    PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
                                 } else {
                                     skipEntry(zipEntry, counts)
                                 }
@@ -531,7 +581,6 @@ class S3Sync(
                                         PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
                                     } else skipEntry(zipEntry, counts)
 
-                                    "AGENTS.md",
                                     "workspaces" -> if (config.items.contains(S3Config.BackupItem.WORKSPACE_DOCS)) {
                                         PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
                                     } else skipEntry(zipEntry, counts)
@@ -558,32 +607,63 @@ class S3Sync(
             }
         }
 
-            // 逻辑段暂存，待新库安装且 Room 打开后写回。
-            // 先暂存再发布数据库：暂存失败时数据库尚未发布，重试仍可进行，
-            // 也不会在下次启动装一个「库已换、逻辑段丢了」的半成品。
+            val logicalSectionCount = logicalEntries.keys.count {
+                it != "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}"
+            }
+            val stagedContent = databaseStage?.let { PendingDatabaseRestore.hasStagedContent(it) } == true
+            if (!stagedContent && logicalSectionCount == 0) {
+                throw BackupCorruptException(
+                    "Restore archive contains no selected content " +
+                        "(processed ${counts.processed} entries, skipped ${counts.skipped}" +
+                        (if (counts.skippedNames.isEmpty()) "" else ": ${counts.skippedNames.joinToString()}") +
+                        ")",
+                )
+            }
             if (logicalEntries.isNotEmpty()) {
-                PendingLogicalApply.stage(context, logicalEntries)
-                stagedLogicalThisCall = true
+                stagedLogicalId = PendingLogicalApply.stage(context, logicalEntries)
             }
-            databaseStage?.let { stage ->
+            val stage = databaseStage
+            if (stage != null && stagedContent) {
                 PendingDatabaseRestore.prepareForPublish(context, stage)
-                PendingDatabaseRestore.publish(context, stage)
+                PendingDatabaseRestore.publish(context, stage, logicalId = stagedLogicalId)
+            } else if (stage != null) {
+                PendingDatabaseRestore.discardStage(stage)
+                databaseStage = null
             }
+            stagedLogicalId?.let { id ->
+                PendingLogicalApply.commitStaged(context, id)
+                logicalCommitted = true
+            }
+            val pendingDir = File(context.noBackupFilesDir, "pending-db-restore/pending")
+            AppLog.i(
+                TAG,
+                "restoreFromBackupFile: Restore staged " +
+                    "(processed ${counts.processed} entries, skipped ${counts.skipped}, " +
+                    "logical sections $logicalSectionCount)",
+            )
+            RestoreOutcome(
+                stagedDatabase = stagedContent &&
+                    File(pendingDir, DatabaseBackup.ARCHIVE_DATABASE).isFile,
+                stagedFileCount = if (stagedContent) {
+                    File(pendingDir, "payload").walkTopDown().count { it.isFile }
+                } else {
+                    0
+                },
+                logicalSectionCount = logicalSectionCount,
+                skippedEntryCount = counts.skipped,
+                skippedEntryNames = counts.skippedNames.toList(),
+                snapshotCreated = snapshot != null,
+                snapshotUndecryptableCredentials = snapshot?.undecryptableCredentials ?: 0,
+            )
         } catch (failure: Throwable) {
-            // 只清理本次调用自己产生的东西：上一次已成功、等重启生效的 pending/ 与逻辑段暂存不能删。
-            // 暂存目录已不存在 = 已被 publish 移成 pending/（publish 内移动之后的步骤失败），才算本次发布。
             val publishedThisCall = databaseStage?.exists() == false
             databaseStage?.let { PendingDatabaseRestore.discardStage(it) }
-            if (publishedThisCall) PendingDatabaseRestore.discardPending(context)
-            if (stagedLogicalThisCall) PendingLogicalApply.discardStaged(context)
+            if (publishedThisCall && !logicalCommitted) PendingDatabaseRestore.discardPending(context)
+            if (!logicalCommitted) {
+                stagedLogicalId?.let { PendingLogicalApply.discardStaged(context, it) }
+            }
             throw failure
         }
-
-        AppLog.i(
-            TAG,
-            "restoreFromBackupFile: Restore completed successfully " +
-                "(processed ${counts.processed} entries, skipped ${counts.skipped})",
-        )
     }
 
     /**
@@ -594,15 +674,18 @@ class S3Sync(
         backupFile: File,
         config: S3Config,
         includeSettings: Boolean,
-    ) {
+    ): RestoreSnapshotResult? {
         val selectedNames = config.items.map { it.name }
-        if (!restoreNeedsSnapshot(listZipEntryNames(backupFile), selectedNames, includeSettings)) return
+        if (!restoreNeedsSnapshot(listZipEntryNames(backupFile), selectedNames, includeSettings)) return null
         val snapshotItems =
             (config.items + S3Config.BackupItem.entries.filter { it.name in LogicalDomains.ALL })
                 .distinct()
-        // 快照失败不捕获：原异常直接上抛中止恢复，UI 如实报失败原因。
-        restoreSnapshotStore.create {
-            prepareBackupFile(config.copy(items = snapshotItems), requireEncryption = false)
+        return restoreSnapshotStore.create {
+            prepareBackupFile(
+                config.copy(items = snapshotItems),
+                requireEncryption = false,
+                includeSettingsOverride = includeSettings,
+            )
         }
     }
 
@@ -624,11 +707,15 @@ class S3Sync(
         rootDir: File,
         currentDir: File,
         entryPrefix: String,
-    ) {
+    ): Int {
+        var excluded = 0
         currentDir.listFiles()?.forEach { file ->
-            if (!RestoreFileTransaction.isSafeTreeEntry(rootDir, file)) return@forEach
+            if (!isSafeSource(file) || !RestoreFileTransaction.isSafeTreeEntry(rootDir, file)) {
+                excluded++
+                return@forEach
+            }
             if (file.isDirectory) {
-                addDirectoryToZip(
+                excluded += addDirectoryToZip(
                     zipOut = zipOut,
                     rootDir = rootDir,
                     currentDir = file,
@@ -639,6 +726,7 @@ class S3Sync(
                 addFileToZip(zipOut, file, "$entryPrefix$relativePath")
             }
         }
+        return excluded
     }
 
     /** 本次备份是否需要 [item] 对应的内容（旧聚合项 FILES 视为"全量"）。 */
@@ -646,30 +734,34 @@ class S3Sync(
         items.any { it == item || it == S3Config.BackupItem.FILES }
 
     /** 只打包目录顶层文件（avatars/upload/fonts/images 的旧打包语义）。 */
-    private fun addFolderFilesToZip(zipOut: ZipOutputStream, folder: String) {
+    private fun addFolderFilesToZip(zipOut: ZipOutputStream, folder: String): Int {
+        var excluded = 0
         val dir = File(context.filesDir, folder)
         if (!dir.exists() || !dir.isDirectory) {
             AppLog.w(TAG, "addFolderFilesToZip: $folder does not exist or is not a directory")
-            return
+            return 0
         }
+        if (!isSafeSource(dir)) return 1
         AppLog.i(TAG, "addFolderFilesToZip: Backing up $folder from ${dir.absolutePath}")
         dir.listFiles().orEmpty().forEach { file ->
+            if (!isSafeSource(file)) { excluded++; return@forEach }
             if (file.isFile) {
                 addFileToZip(zipOut, file, "$folder/${file.name}")
             }
         }
+        return excluded
     }
 
     /** 递归打包整个目录（skills 等带子结构的目录）。 */
-    private fun addFolderRecursiveToZip(zipOut: ZipOutputStream, folder: String) {
+    private fun addFolderRecursiveToZip(zipOut: ZipOutputStream, folder: String): Int {
         val dir = File(context.filesDir, folder)
         if (!dir.exists() || !dir.isDirectory) {
             AppLog.w(TAG, "addFolderRecursiveToZip: $folder does not exist or is not a directory")
-            return
+            return 0
         }
         AppLog.i(TAG, "addFolderRecursiveToZip: Backing up $folder from ${dir.absolutePath}")
-        if (!RestoreFileTransaction.isSafeTreeEntry(dir, dir)) return
-        addDirectoryToZip(
+        if (!isSafeSource(dir)) return 1
+        return addDirectoryToZip(
             zipOut = zipOut,
             rootDir = dir,
             currentDir = dir,
@@ -677,10 +769,11 @@ class S3Sync(
         )
     }
 
-    // 恢复时跳过一个条目：只计数，不记行；计数汇总在 restoreFromBackupFile
-    // 结束时的一条 i 行里。
+    // 恢复时跳过一个条目：计数并保留有界名单，供结果如实报告部分恢复。
     private fun skipEntry(zipEntry: ZipEntry, counts: RestoreEntryCounts) {
+        if (zipEntry.isDirectory) return
         counts.skipped++
+        if (counts.skippedNames.size < 20) counts.skippedNames += zipEntry.name
     }
 
     private fun addVirtualFileToZip(zipOut: ZipOutputStream, name: String, content: String) {
@@ -719,4 +812,5 @@ private fun skipEntry(entry: ZipEntry) = Unit
 private class RestoreEntryCounts {
     var processed = 0
     var skipped = 0
+    val skippedNames = mutableListOf<String>()
 }

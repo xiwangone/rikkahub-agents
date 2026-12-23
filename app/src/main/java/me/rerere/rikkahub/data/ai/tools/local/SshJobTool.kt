@@ -73,32 +73,40 @@ fun sshJobPollTool(
                 SshPresets.matchesWindowsHint(h.name)
         }
 
-        val pollCmd = if (isWindows) {
-            val parts = mutableListOf<String>()
-            // 日志尾部（若给了路径且存在）
-            logPath?.let { lp ->
-                val w = lp.replace("'", "''")
-                parts += "if(Test-Path '$w'){Get-Content '$w' -Tail $lines}else{'[log-not-found] $w'}"
-            }
-            // 进程存活检查（可选）
-            procHint?.let { ph ->
-                val w = ph.replace("'", "''")
-                parts += "if(Get-Process '$w' -ErrorAction SilentlyContinue){'[alive]'}else{'[exited]'}"
-            }
-            if (parts.isEmpty()) parts += "'[no log path given]'"
-            "powershell -NoProfile -Command \"" + parts.joinToString("; ") + "\""
-        } else {
-            val parts = mutableListOf<String>()
-            logPath?.let { lp -> parts += "tail -n $lines ${shellSingleQuote(lp)} 2>/dev/null || echo '[no-log]'" }
-            procHint?.let { ph -> parts += "pgrep -f ${shellSingleQuote(ph)} >/dev/null && echo '[alive]' || echo '[exited]'" }
-            if (parts.isEmpty()) parts += "echo '[no log path given]'"
-            parts.joinToString("; ")
-        }
+        val pollCmd = buildPollCommand(isWindows, logPath, lines, procHint)
 
-        // 复用 execOneShot（短超时 20s，轮询不该长等）；实体开了轮换开关时透传
-        val payload = runCancellableSshOp(20_000L) { sessionRef ->
-            execOneShot(context, h.host, h.port, h.user, auth, pollCmd, 20_000, sessionRef, null, allowHostKeyRotation = h.allowHostKeyRotation)
+        // Poll through the same route the job was launched on: jump host,
+        // alternate dial addresses, per-host options and logical host identity.
+        val jumpSpec = when (val jr = resolveJump(h, repo, vaultRepository, context)) {
+            is JumpResolution.Ready -> jr.spec
+            JumpResolution.NotConfigured -> null
+            is JumpResolution.Unusable -> return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(
+                    error = ToolErrors.classifyMessage(jr.reason),
+                    message = jr.reason,
+                ).toString()
+            ))
         }
+        var lastPayload: JsonObject? = null
+        for ((dialHost, dialPort) in h.dialTargets()) {
+            val attempt = runCancellableSshOp(20_000L) { sessionRef ->
+                execOneShot(
+                    context, dialHost, dialPort, h.user, auth, pollCmd, 20_000, sessionRef, null,
+                    jump = jumpSpec,
+                    extraOptions = h.sshOptions,
+                    allowHostKeyRotation = h.allowHostKeyRotation,
+                    hostKeyAlias = h.host,
+                    logicalPort = h.port,
+                )
+            }
+            lastPayload = attempt
+            val err = attempt.optString("error")
+            if (err == null || !isAddressFallbackEligible(err)) break
+        }
+        val payload = lastPayload ?: ToolErrors.envelopeFor(
+            error = "connect_failed",
+            message = "SSH connection to ${h.host}:${h.port} failed: no address tried",
+        )
         // 日志尾部可能含此前 ssh_exec 注入的凭证值（命令 echo/写日志）：poll 是独立调用
         // 拿不到当次注入记录，按 host 维度的登记表 + 永久掩码集兜底。
         val masked = me.rerere.rikkahub.data.ai.tools.inject.maskInjectedValues(
@@ -109,3 +117,31 @@ fun sshJobPollTool(
         listOf(UIMessagePart.Text(masked))
     },
 )
+
+/** 轮询命令构造：Windows 走 PowerShell 读日志尾部 + 进程存活，POSIX 走 tail + pgrep。 */
+private fun buildPollCommand(
+    isWindows: Boolean,
+    logPath: String?,
+    lines: Int,
+    procHint: String?,
+): String = if (isWindows) {
+    val parts = mutableListOf<String>()
+    // 日志尾部（若给了路径且存在）
+    logPath?.let { lp ->
+        val w = lp.replace("'", "''")
+        parts += "if(Test-Path '$w'){Get-Content '$w' -Tail $lines}else{'[log-not-found] $w'}"
+    }
+    // 进程存活检查（可选）
+    procHint?.let { ph ->
+        val w = ph.replace("'", "''")
+        parts += "if(Get-Process '$w' -ErrorAction SilentlyContinue){'[alive]'}else{'[exited]'}"
+    }
+    if (parts.isEmpty()) parts += "'[no log path given]'"
+    "powershell -NoProfile -Command \"" + parts.joinToString("; ") + "\""
+} else {
+    val parts = mutableListOf<String>()
+    logPath?.let { lp -> parts += "tail -n $lines ${shellSingleQuote(lp)} 2>/dev/null || echo '[no-log]'" }
+    procHint?.let { ph -> parts += "pgrep -f ${shellSingleQuote(ph)} >/dev/null && echo '[alive]' || echo '[exited]'" }
+    if (parts.isEmpty()) parts += "echo '[no log path given]'"
+    parts.joinToString("; ")
+}

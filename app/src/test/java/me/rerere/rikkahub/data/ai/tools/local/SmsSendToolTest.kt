@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.ai.tools.local
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import android.app.Activity
+import kotlinx.serialization.json.jsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -54,5 +56,29 @@ class SmsSendToolTest {
         val out = execTool(tool, """{"recipient":"5551234567"}""")
         val obj = Json.parseToJsonElement(out).jsonObject
         assertEquals("body is required", obj["message"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `outcome is sent only when every part confirmed`() {
+        val ok = smsSendOutcomePayload(listOf(Activity.RESULT_OK, Activity.RESULT_OK))
+        assertEquals("sent", ok["status"]!!.jsonPrimitive.content)
+        assertEquals("true", ok["success"]!!.jsonPrimitive.content)
+        assertEquals("2", ok["parts_sent"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `outcome distinguishes partial failure, failure and unknown`() {
+        val partial = smsSendOutcomePayload(listOf(Activity.RESULT_OK, 1))
+        assertEquals("partial_failure", partial["status"]!!.jsonPrimitive.content)
+        assertEquals("false", partial["success"]!!.jsonPrimitive.content)
+        assertEquals(1, partial["error_codes"]!!.jsonArray.size)
+
+        val failed = smsSendOutcomePayload(listOf(2, 4))
+        assertEquals("failed", failed["status"]!!.jsonPrimitive.content)
+        assertEquals("0", failed["parts_sent"]!!.jsonPrimitive.content)
+
+        // A part with no system result in time is unknown, never "sent".
+        val unknown = smsSendOutcomePayload(listOf(Activity.RESULT_OK, null))
+        assertEquals("unknown", unknown["status"]!!.jsonPrimitive.content)
+        assertEquals("false", unknown["success"]!!.jsonPrimitive.content)
+        assertEquals("1", unknown["parts_unknown"]!!.jsonPrimitive.content)
     }
 }

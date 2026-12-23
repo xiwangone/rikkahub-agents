@@ -626,8 +626,8 @@ class GenerationLoop(
     }
 
     /**
-     * If the agent navigated away from RikkaHub Agents during this turn (launch_app / open_url) and
-     * the user is still on that destination, bring RikkaHub Agents back to the foreground so the
+     * If the agent navigated away from Yao during this turn (launch_app / open_url) and
+     * the user is still on that destination, bring Yao back to the foreground so the
      * user is not stranded inside Chrome / Termux / etc. If the user manually switched apps
      * mid-turn, we skip the auto-return and surface a Toast explaining the safety behavior.
      */

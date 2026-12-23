@@ -37,9 +37,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.uuid.Uuid
 
 /**
- * Backend Provider — RikkaHub Agents 直连 Backend serve（阶段5融合）。
+ * Backend Provider — Yao 直连 Backend serve（阶段5融合）。
  *
- * 架构：RikkaHub Agents 作为 Backend 的「远程 UI」——会话由服务端管理（历史/压缩/checkpoint
+ * 架构：Yao 作为 Backend 的「远程 UI」——会话由服务端管理（历史/压缩/checkpoint
  * 全部继承），每次对话开始 POST /new，streamText 只发增量（最后一条用户消息）→ POST /submit，
  * 然后监听 GET /events SSE 事件流并映射为 [StreamChunk]。
  *

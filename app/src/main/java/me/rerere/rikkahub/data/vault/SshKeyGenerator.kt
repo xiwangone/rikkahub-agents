@@ -36,7 +36,7 @@ object SshKeyGenerator {
         ECDSA521("ECDSA (nistp521)"),
     }
 
-    /** 生成指定类型的密钥对。comment 作为公钥行尾注释，缺省带 RikkaHub Agents 标识。 */
+    /** 生成指定类型的密钥对。comment 作为公钥行尾注释，缺省带 Yao 标识。 */
     fun generate(type: KeyType, comment: String = DEFAULT_COMMENT): SshKeyPair = when (type) {
         KeyType.RSA -> generateRsa(comment, 2048)
         KeyType.RSA4096 -> generateRsa(comment, 4096)

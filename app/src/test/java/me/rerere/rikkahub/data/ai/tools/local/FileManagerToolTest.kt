@@ -198,8 +198,8 @@ class FileManagerToolTest {
 
     // ========== write_text_file ==========
 
-    @Test fun `write_text_file auto creates RikkaHub Agents shared-storage parents`() {
-        // The managed folder is "RikkaHub Agents" (with the space) — the guard matches that
+    @Test fun `write_text_file auto creates Yao shared-storage parents`() {
+        // The managed folder is "Yao" (with the space) — the guard matches that
         // exact prefix, so the assertions must use it too.
         assertTrue(
             shouldAutoCreateParent(
@@ -209,8 +209,8 @@ class FileManagerToolTest {
         )
         assertTrue(
             shouldAutoCreateParent(
-                "/storage/emulated/0/Download/RikkaHub Agents/nested/note.txt",
-                "/storage/emulated/0/Download/RikkaHub Agents/nested/note.txt"
+                "/storage/emulated/0/Download/Yao/nested/note.txt",
+                "/storage/emulated/0/Download/Yao/nested/note.txt"
             )
         )
         assertFalse(

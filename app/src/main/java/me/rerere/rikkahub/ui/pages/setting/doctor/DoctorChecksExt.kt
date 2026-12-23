@@ -482,7 +482,7 @@ internal fun DoctorChecks.diagnosticsChecks(enabled: Set<LocalToolOption>): List
                 id = "diag.app",
                 category = DoctorCategory.Diagnostics,
                 labelRes = R.string.doctor_diag_01,
-                detail = "RikkaHub Agents ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) — debug=${BuildConfig.DEBUG}",
+                detail = "Yao ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) — debug=${BuildConfig.DEBUG}",
                 severity = Severity.INFO,
             ),
             DoctorCheck(

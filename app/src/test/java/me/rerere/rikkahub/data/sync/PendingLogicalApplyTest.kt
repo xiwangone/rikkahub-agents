@@ -105,6 +105,12 @@ class PendingLogicalApplyTest {
             VaultPreferences(context),
         )
 
+    /** 暂存并提交（恢复流程在数据库发布后提交，单测直接走完两步）。 */
+    private fun stageCommitted(entries: Map<String, String>) {
+        val id = PendingLogicalApply.stage(context, entries)
+        if (id != null) PendingLogicalApply.commitStaged(context, id)
+    }
+
     private fun stagedPayloadText(): String {
         val file = File(context.noBackupFilesDir, "pending-logical-apply/payload.enc")
         assertTrue("staged payload must still exist", file.isFile)
@@ -131,7 +137,7 @@ class PendingLogicalApplyTest {
             me.rerere.rikkahub.utils.JsonInstant.encodeToString(
                 kotlinx.serialization.json.JsonArray(array + kotlinx.serialization.json.JsonPrimitive("not-a-provider")),
             )
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to damagedJson))
+        stageCommitted( mapOf("migration/providers.json" to damagedJson))
 
         val outcome = perform {
             PendingLogicalApply.applyPending(
@@ -160,7 +166,7 @@ class PendingLogicalApplyTest {
             "migration/providers.json" to "[]",
             "migration/ssh_hosts.json" to "this is not json",
         )
-        PendingLogicalApply.stage(context, entries)
+        stageCommitted( entries)
 
         val outcome = perform {
             PendingLogicalApply.applyPending(
@@ -215,7 +221,7 @@ class PendingLogicalApplyTest {
                 MigrationCredential(name = "old-key", value = "example-value-0002"),
             ),
         )
-        PendingLogicalApply.stage(context, mapOf("migration/credentials.json" to credentials))
+        stageCommitted( mapOf("migration/credentials.json" to credentials))
 
         assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
         // The valid entry was imported; only the skipped one remains staged.
@@ -226,7 +232,7 @@ class PendingLogicalApplyTest {
 
     @Test
     fun `all sections applied clears the staging`() {
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        stageCommitted( mapOf("migration/providers.json" to "[]"))
         val outcome = perform {
             PendingLogicalApply.applyPending(
                 context,
@@ -248,7 +254,7 @@ class PendingLogicalApplyTest {
 
     @Test
     fun `discardStaged removes the payload and a half-written temp file`() {
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        stageCommitted( mapOf("migration/providers.json" to "[]"))
         val dir = File(context.noBackupFilesDir, "pending-logical-apply")
         assertTrue(File(dir, "payload.enc").isFile)
         File(dir, "payload.tmp").writeText("half-written")
@@ -261,12 +267,12 @@ class PendingLogicalApplyTest {
 
     @Test
     fun `a failed stage keeps the previously staged payload`() {
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        stageCommitted( mapOf("migration/providers.json" to "[]"))
         assertTrue(stagedPayloadText().contains("providers"))
 
         SyntheticSettingsKeyStore.unavailable = true
         try {
-            PendingLogicalApply.stage(context, mapOf("migration/ssh_hosts.json" to "[]"))
+            stageCommitted( mapOf("migration/ssh_hosts.json" to "[]"))
             fail("expected stage to fail while the keystore is unavailable")
         } catch (expected: Throwable) {
             // fail() 抛出的 AssertionError 不能吞：stage 没抛错本身就是失败
@@ -291,8 +297,7 @@ class PendingLogicalApplyTest {
             cleartext.restoreAlways(setOf("stale.example.invalid"))
             automation.restoreAll(false, setOf("com.example.stale"))
         }
-        PendingLogicalApply.stage(
-            context,
+        stageCommitted(
             mapOf(
                 "migration/tool_approvals.json" to MigrationPackage.encodeToolApprovals(
                     ToolApprovalsBackup(
@@ -325,7 +330,7 @@ class PendingLogicalApplyTest {
     fun `backup without tool approvals section keeps local grants`() {
         val approvals = me.rerere.rikkahub.data.preferences.ToolApprovalPreferences(context)
         perform { approvals.restoreAll(setOf("keep_me"), true) }
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        stageCommitted( mapOf("migration/providers.json" to "[]"))
 
         assertEquals(PendingLogicalApply.Outcome.APPLIED, applyPendingNow())
         assertEquals(setOf("keep_me"), perform { approvals.current() })
@@ -355,8 +360,7 @@ class PendingLogicalApplyTest {
     fun `app config section restores telegram audit browser termux and misc config`() {
         val telegram = me.rerere.rikkahub.data.telegram.TelegramBotPreferences(context)
         val vaultPrefs = VaultPreferences(context)
-        PendingLogicalApply.stage(
-            context,
+        stageCommitted(
             mapOf(
                 "migration/app_config.json" to encodeAppConfigBackup(
                     AppConfigBackup(
@@ -436,7 +440,7 @@ class PendingLogicalApplyTest {
                 ),
             )
         }
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[]"))
+        stageCommitted( mapOf("migration/providers.json" to "[]"))
 
         assertEquals(PendingLogicalApply.Outcome.APPLIED, applyPendingNow())
         assertEquals("999:keep", perform { telegram.current() }.token)
@@ -481,7 +485,7 @@ class PendingLogicalApplyTest {
     @Test
     fun `unparseable providers section fails and keeps local providers and staging`() {
         val localId = seedLocalProvider()
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[{\"truncated"))
+        stageCommitted( mapOf("migration/providers.json" to "[{\"truncated"))
 
         assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
         assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == localId })
@@ -491,7 +495,7 @@ class PendingLogicalApplyTest {
     @Test
     fun `providers section whose every entry is undecodable fails and keeps local providers`() {
         val localId = seedLocalProvider()
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "[\"not-a-provider\", 42]"))
+        stageCommitted( mapOf("migration/providers.json" to "[\"not-a-provider\", 42]"))
 
         assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
         assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == localId })
@@ -501,7 +505,7 @@ class PendingLogicalApplyTest {
     @Test
     fun `blank providers section fails instead of clearing providers`() {
         val localId = seedLocalProvider()
-        PendingLogicalApply.stage(context, mapOf("migration/providers.json" to "   "))
+        stageCommitted( mapOf("migration/providers.json" to "   "))
 
         assertEquals(PendingLogicalApply.Outcome.FAILED, applyPendingNow())
         assertTrue(perform { settingsStore.settingsFlow.value.providers }.any { it.id == localId })

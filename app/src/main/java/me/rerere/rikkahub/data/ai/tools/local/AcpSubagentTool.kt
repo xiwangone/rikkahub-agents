@@ -329,19 +329,19 @@ private suspend fun tryAcpAddress(
         dial.host.user,
         dial.auth.cacheFingerprint(),
         dial.jumpSpec?.cacheKeyPart(),
+        sshConfigFingerprint(dial.host.sshOptions, dial.host.host, dial.host.port),
     )
     val leasedOutcome = runCatching {
         sharedSshSessionCache.acquire(cacheKey, outcome.winningLabel) {
             connectSshWithRetry(
                 dial.context,
-                dialHost,
-                dialPort,
-                dial.host.user,
-                dial.auth,
+                SshConnectTarget(
+                    dialHost, dialPort, dial.host.user, dial.auth,
+                    dial.host.sshOptions, dial.host.host, dial.host.port,
+                ),
                 ACP_CONNECT_TIMEOUT_MS,
                 outcome.winningNetwork,
                 dial.jumpSpec,
-                dial.host.sshOptions,
             )
         }
     }
@@ -366,7 +366,7 @@ private suspend fun tryAcpAddress(
     if (blockOutcome.isFailure || channelOpenFailed || !session.isConnected) {
         sharedSshSessionCache.invalidate(cacheKey, session)
     } else {
-        sharedSshSessionCache.release(cacheKey)
+        sharedSshSessionCache.release(cacheKey, session)
     }
     val run = blockOutcome.getOrThrow()
     if (run.channelOpenFailed) {

@@ -498,7 +498,9 @@ class RikkaHubApp : Application() {
                         appConfigBackupStores = get(),
                     )
                 // 恢复的定时任务此前只在 DB 里，没有对应的 WorkManager 工作项；重排一次。
-                if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.APPLIED) {
+                if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.APPLIED ||
+                    outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.APPLIED_CLEANUP_PENDING
+                ) {
                     get<me.rerere.rikkahub.service.CronJobScheduler>().scheduleAllEnabled()
                 }
                 // 写回失败时暂存仍在（下次启动重试），但要明确告知用户，不能静默
@@ -508,6 +510,15 @@ class RikkaHubApp : Application() {
                         android.widget.Toast.makeText(
                             this@RikkaHubApp,
                             getString(me.rerere.rikkahub.R.string.backup_page_logical_apply_undecryptable),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.APPLIED_CLEANUP_PENDING) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(
+                            this@RikkaHubApp,
+                            getString(me.rerere.rikkahub.R.string.backup_page_logical_apply_cleanup_pending),
                             android.widget.Toast.LENGTH_LONG,
                         ).show()
                     }

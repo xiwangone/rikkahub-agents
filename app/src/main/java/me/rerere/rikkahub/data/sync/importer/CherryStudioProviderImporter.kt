@@ -16,11 +16,22 @@ import java.io.File
 import java.util.zip.ZipFile
 
 object CherryStudioProviderImporter {
+    // data.json 与内嵌 JSON 的读取上限：超限明确报错，不把整包读进堆。
+    private const val MAX_DATA_JSON_BYTES = 32L * 1024 * 1024
+    private const val MAX_PROVIDERS = 1_000
+    private const val MAX_MODELS_PER_PROVIDER = 10_000
+
     fun importProviders(file: File): List<ProviderSetting> {
         val dataJson = ZipFile(file).use { zip ->
             val entry = zip.getEntry("data.json")
                 ?: throw IllegalArgumentException("Invalid Cherry Studio backup: data.json not found")
-            zip.getInputStream(entry).bufferedReader().use { it.readText() }
+            require(entry.size in 0..MAX_DATA_JSON_BYTES) {
+                "Invalid Cherry Studio backup: data.json exceeds size limit"
+            }
+            val bytes = zip.getInputStream(entry).use { input ->
+                me.rerere.rikkahub.data.sync.readBytesCapped(input, MAX_DATA_JSON_BYTES, "Cherry Studio data.json")
+            }
+            String(bytes, Charsets.UTF_8)
         }
 
         val root = JsonInstant.parseToJsonElement(dataJson).jsonObject
@@ -36,7 +47,11 @@ object CherryStudioProviderImporter {
             ?: throw IllegalArgumentException("Invalid Cherry Studio backup: llm settings missing")
         val llm = JsonInstant.parseToJsonElement(llmRaw).jsonObject
 
-        return llm["providers"]?.jsonArray
+        val providerArray = llm["providers"]?.jsonArray
+        require((providerArray?.size ?: 0) <= MAX_PROVIDERS) {
+            "Invalid Cherry Studio backup: too many providers"
+        }
+        return providerArray
             ?.mapNotNull { it.jsonObjectOrNull?.let(::parseProvider) }
             ?.distinctBy { importedProviderKey(it) }
             .orEmpty()
@@ -99,6 +114,9 @@ object CherryStudioProviderImporter {
 
     private fun parseModels(models: JsonArray?): List<Model> {
         if (models == null) return emptyList()
+        require(models.size <= MAX_MODELS_PER_PROVIDER) {
+            "Invalid Cherry Studio backup: too many models for one provider"
+        }
         return models.mapNotNull { modelElement ->
             val model = modelElement.jsonObjectOrNull ?: return@mapNotNull null
             val modelId = model["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

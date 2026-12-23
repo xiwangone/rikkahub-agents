@@ -50,25 +50,75 @@ object ChatboxImporter {
     private const val DEFAULT_SETTINGS_PATH = "settings.json"
     private const val MAX_JSON_ENTRY_SIZE = 64L * 1024 * 1024
     private const val MAX_IMAGE_ENTRY_SIZE = 64L * 1024 * 1024
+    // 整次导入总量预算：单项上限之外再限累计，避免大而有效的包耗尽堆/磁盘。
+    private const val MAX_TOTAL_JSON_BYTES = 512L * 1024 * 1024
+    private const val MAX_TOTAL_IMAGE_BYTES = 2L * 1024 * 1024 * 1024
+    private const val MAX_SESSIONS = 100_000
+    private const val MAX_RESOURCES = 100_000
 
     suspend fun importStreaming(
         file: File,
         assistantId: Uuid,
         providers: List<ProviderSetting>,
+        stagingDir: File? = null,
         shouldImportConversation: suspend (Uuid) -> Boolean = { true },
         saveImage: suspend (ChatboxImageResource) -> String? = { null },
         rollbackImage: suspend (String) -> Unit = {},
         onConversations: suspend (List<Conversation>) -> Unit,
+        onBeforeCommit: suspend (List<ProviderSetting>, Boolean) -> Unit = { _, _ -> },
     ): ChatboxStreamingImportResult {
+        var parsedConversations = 0
+        val counters = ImportCounters()
+        val budget = ImportBudget()
+        // 图片字节落私有暂存目录，不累计在堆中；提交时逐张流式读回。
+        val imageStagingDir = stagingDir ?: java.nio.file.Files.createTempDirectory("chatbox-import").toFile()
+        check(imageStagingDir.isDirectory || imageStagingDir.mkdirs()) {
+            "Cannot create Chatbox import staging directory"
+        }
+        try {
+            return importStreamingInternal(
+                file, assistantId, providers, budget, imageStagingDir,
+                ImportCallbacks(
+                    shouldImportConversation, saveImage, rollbackImage, onConversations,
+                    onBeforeCommit,
+                ),
+            )
+        } finally {
+            imageStagingDir.deleteRecursively()
+        }
+    }
+
+    /** 导入提交回调组：会话过滤、图片保存/回滚、会话与设置提交。 */
+    private class ImportCallbacks(
+        val shouldImportConversation: suspend (Uuid) -> Boolean,
+        val saveImage: suspend (ChatboxImageResource) -> String?,
+        val rollbackImage: suspend (String) -> Unit,
+        val onConversations: suspend (List<Conversation>) -> Unit,
+        val onBeforeCommit: suspend (List<ProviderSetting>, Boolean) -> Unit,
+    )
+
+    private suspend fun importStreamingInternal(
+        file: File,
+        assistantId: Uuid,
+        providers: List<ProviderSetting>,
+        budget: ImportBudget,
+        imageStagingDir: File,
+        callbacks: ImportCallbacks,
+    ): ChatboxStreamingImportResult {
+        val shouldImportConversation = callbacks.shouldImportConversation
+        val saveImage = callbacks.saveImage
+        val rollbackImage = callbacks.rollbackImage
+        val onConversations = callbacks.onConversations
+        val onBeforeCommit = callbacks.onBeforeCommit
         var parsedConversations = 0
         val counters = ImportCounters()
 
         ZipFile(file).use { zip ->
-            val manifest = zip.readJsonObject(MANIFEST_PATH, required = true)
+            val manifest = zip.readJsonObject(MANIFEST_PATH, required = true, budget = budget)
                 ?: error("Invalid Chatbox backup: $MANIFEST_PATH not found")
             validateManifest(manifest)
 
-            val (importedProviders, allProviders) = mergeImportedProviders(zip, manifest, providers)
+            val (importedProviders, allProviders) = mergeImportedProviders(zip, manifest, providers, budget)
 
             val resourcesByStorageKey = resourcesByStorageKey(manifest)
             // 先暂存全部会话与附件字节，全部解析校验通过后才统一提交：
@@ -91,9 +141,16 @@ object ChatboxImporter {
                 }
                 val placeholderUrl = "chatbox-import-staged:///${resource.path}"
                 val pendingImage = pendingImages.getOrPut(resource.path) {
+                    val bytes = zip.readEntryBytes(entry, MAX_IMAGE_ENTRY_SIZE)
+                    budget.addImage(bytes.size.toLong())
+                    val stagedFile = File(
+                        imageStagingDir,
+                        "image-${pendingImages.size}-${resource.path.substringAfterLast('/')}",
+                    )
+                    stagedFile.writeBytes(bytes)
                     PendingImage(
                         storageKey = storageKey,
-                        bytes = zip.readEntryBytes(entry, MAX_IMAGE_ENTRY_SIZE),
+                        file = stagedFile,
                         fileName = resource.path.substringAfterLast('/'),
                         mimeType = resource.mimeType.ifBlank { "image/*" },
                         placeholderUrl = placeholderUrl,
@@ -105,7 +162,7 @@ object ChatboxImporter {
 
             parseSessionEntries(manifest).forEach { sessionEntry ->
                 currentCoroutineContext().ensureActive()
-                val session = zip.readJsonObject(sessionEntry.path, required = true)
+                val session = zip.readJsonObject(sessionEntry.path, required = true, budget = budget)
                     ?: error("Invalid Chatbox backup: ${sessionEntry.path} not found")
                 val sessionId = session["id"]?.asString ?: sessionEntry.id
                 if (sessionId.isBlank()) {
@@ -133,6 +190,10 @@ object ChatboxImporter {
             }
 
             currentCoroutineContext().ensureActive()
+            // 设置变更先于会话/附件提交：设置写失败时整批未落库可重试；
+            // 设置成功后会话提交失败，新增提供商保留（可重试补齐会话，
+            // 提供商按 id 去重不会重复）。
+            onBeforeCommit(importedProviders, counters.hasConversationSystemPrompt)
             commitStagedImport(
                 stagedConversations = stagedConversations,
                 pendingImages = pendingImages.values.toList(),
@@ -159,12 +220,13 @@ object ChatboxImporter {
         zip: ZipFile,
         manifest: JsonObject,
         providers: List<ProviderSetting>,
+        budget: ImportBudget,
     ): Pair<List<ProviderSetting>, List<ProviderSetting>> {
         val settingsPath = manifest["data"]?.jsonObjectOrNull
             ?.get("settings")?.jsonObjectOrNull
             ?.get("path")?.asString
             ?: DEFAULT_SETTINGS_PATH
-        val importedProviders = zip.readJsonObject(settingsPath, required = false)
+        val importedProviders = zip.readJsonObject(settingsPath, required = false, budget = budget)
             ?.let(::parseProviders)
             .orEmpty()
             .distinctBy { it.id }
@@ -575,7 +637,9 @@ object ChatboxImporter {
     }
 
     private fun parseSessionEntries(manifest: JsonObject): List<SessionEntry> {
-        return manifest["sessions"]?.jsonArrayOrNull.orEmpty().mapNotNull { element ->
+        val sessions = manifest["sessions"]?.jsonArrayOrNull.orEmpty()
+        require(sessions.size <= MAX_SESSIONS) { "Invalid Chatbox backup: too many sessions" }
+        return sessions.mapNotNull { element ->
             val entry = element.jsonObjectOrNull ?: return@mapNotNull null
             val path = entry["path"]?.asString ?: return@mapNotNull null
             require(isSafeArchivePath(path)) { "Invalid Chatbox backup entry path: $path" }
@@ -591,7 +655,9 @@ object ChatboxImporter {
     }
 
     private fun parseResources(manifest: JsonObject): List<ResourceEntry> {
-        return manifest["resources"]?.jsonArrayOrNull.orEmpty().mapNotNull { element ->
+        val resources = manifest["resources"]?.jsonArrayOrNull.orEmpty()
+        require(resources.size <= MAX_RESOURCES) { "Invalid Chatbox backup: too many resources" }
+        return resources.mapNotNull { element ->
             val resource = element.jsonObjectOrNull ?: return@mapNotNull null
             val path = resource["path"]?.asString ?: return@mapNotNull null
             require(isSafeArchivePath(path)) { "Invalid Chatbox backup resource path: $path" }
@@ -621,7 +687,11 @@ object ChatboxImporter {
         }.toMap()
     }
 
-    private fun ZipFile.readJsonObject(path: String, required: Boolean): JsonObject? {
+    private fun ZipFile.readJsonObject(
+        path: String,
+        required: Boolean,
+        budget: ImportBudget,
+    ): JsonObject? {
         require(isSafeArchivePath(path)) { "Invalid Chatbox backup entry path: $path" }
         val entry = getEntry(path)
         if (entry == null) {
@@ -631,7 +701,9 @@ object ChatboxImporter {
         require(!entry.isDirectory && entry.hasAllowedSize(MAX_JSON_ENTRY_SIZE)) {
             "Invalid Chatbox backup JSON entry: $path"
         }
-        val json = readEntryBytes(entry, MAX_JSON_ENTRY_SIZE).toString(StandardCharsets.UTF_8)
+        val bytes = readEntryBytes(entry, MAX_JSON_ENTRY_SIZE)
+        budget.addJson(bytes.size.toLong())
+        val json = bytes.toString(StandardCharsets.UTF_8)
         return JsonInstant.parseToJsonElement(json).jsonObject
     }
 
@@ -816,11 +888,31 @@ private data class ImportCounters(
 
 private data class PendingImage(
     val storageKey: String,
-    val bytes: ByteArray,
+    val file: File,
     val fileName: String,
     val mimeType: String,
     val placeholderUrl: String,
 )
+
+/** 整次导入的累计预算（JSON 与图片分别计数）。 */
+private class ImportBudget {
+    private var jsonBytes = 0L
+    private var imageBytes = 0L
+
+    fun addJson(count: Long) {
+        jsonBytes += count
+        require(jsonBytes <= 512L * 1024 * 1024) {
+            "Chatbox backup JSON exceeds total size limit"
+        }
+    }
+
+    fun addImage(count: Long) {
+        imageBytes += count
+        require(imageBytes <= 2L * 1024 * 1024 * 1024) {
+            "Chatbox backup images exceed total size limit"
+        }
+    }
+}
 
 /**
  * 提交暂存导入：先保存附件并把占位地址改写为真实地址，再以单次批量回调交付
@@ -843,7 +935,7 @@ private suspend fun commitStagedImport(
                 val committedUrl = saveImage(
                     ChatboxImageResource(
                         storageKey = image.storageKey,
-                        bytes = image.bytes,
+                        bytes = image.file.readBytes(),
                         fileName = image.fileName,
                         mimeType = image.mimeType,
                     ),

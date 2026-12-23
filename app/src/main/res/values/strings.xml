@@ -302,6 +302,9 @@
   <string name="backup_page_backup_success_partial_credentials">Backup succeeded, but %1$d credential(s) could not be decrypted on this device and were not included.</string>
   <string name="backup_page_database_only_hint">Database-only backups keep vault/SSH secrets encrypted with this device\'s key — they can\'t be restored on another device. Add the per-domain items or use a migration package.</string>
   <string name="backup_page_logical_apply_failed">Some migrated data could not be written back. It will be retried next launch; see logs for details.</string>
+  <string name="backup_page_restore_partial">Restore staged with gaps: %1$d entries were skipped and %2$d credentials are missing from the pre-restore snapshot. Restart to apply.</string>
+  <string name="backup_page_backup_excluded_entries">Backup created, but %1$d linked or escaping files were excluded.</string>
+  <string name="backup_page_logical_apply_cleanup_pending">Migrated data was written back, but cleanup is pending and will be retried next launch.</string>
 
   <string name="backup_page_logical_apply_undecryptable">Migrated data could not be decrypted (the app keystore has changed). The file was kept instead of discarded; please re-import the backup.</string>
   <string name="backup_page_advanced_options">Advanced options</string>
@@ -4020,7 +4023,7 @@
   <string name="perm_accessibility_label">Screen automation (Accessibility service)</string>
   <string name="perm_accessibility_desc">Required by UI automation tools: tap, swipe, click nodes, screenshot, read window tree, set text, etc.</string>
   <string name="perm_notif_listener_label">Notification access</string>
-  <string name="perm_notif_listener_desc">Allows reading incoming notifications and auto-forwarding whitelisted apps to Telegram.</string>
+  <string name="perm_notif_listener_desc">Allows reading incoming notifications, auto-forwarding whitelisted apps to Telegram, and — when a tool calls for it — dismissing notifications, triggering their action buttons, and sending inline replies.</string>
   <string name="perm_label_camera">Camera</string>
   <string name="perm_label_mic">Microphone</string>
   <string name="perm_label_phone_state">Phone state</string>

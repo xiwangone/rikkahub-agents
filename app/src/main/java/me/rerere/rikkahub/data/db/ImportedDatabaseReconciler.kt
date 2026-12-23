@@ -169,17 +169,55 @@ object ImportedDatabaseReconciler {
      * 刚恢复的新库。恢复流程是「先 close appDatabase → 覆盖 rikka_hub.db/-wal/-shm → reconcile」，
      * 所以调用点放在 close 之后、覆盖之前。
      */
+    /**
+     * 恢复发布前保留当前库的一致性副本（VACUUM INTO，含 WAL 已提交帧）。
+     * 先写独立临时文件并校验，成功后原子替换旧副本；失败时旧副本原样保留。
+     * 当前库本身已损坏、无可保留内容时只记日志放行恢复（救援路径不能被
+     * 坏库堵死）；当前库完好却留不下副本时抛错中止恢复。
+     */
     fun backupBeforeRestore(context: Context) {
-        runCatching {
-            val dbFile = context.getDatabasePath(DB_NAME)
-            if (!dbFile.exists()) {
-                AppLog.i(TAG, "backupBeforeRestore: no existing db, nothing to keep")
-                return
+        val dbFile = context.getDatabasePath(DB_NAME)
+        if (!dbFile.exists()) {
+            AppLog.i(TAG, "backupBeforeRestore: no existing db, nothing to keep")
+            return
+        }
+        val backup = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup")
+        val temp = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup.tmp")
+        val failure = runCatching { keepPreRestoreCopy(dbFile, backup, temp) }.exceptionOrNull()
+        if (failure != null) {
+            if (temp.exists()) temp.delete()
+            val liveReadable = runCatching {
+                me.rerere.rikkahub.data.sync.DatabaseBackup.validate(dbFile)
+            }.isSuccess
+            if (liveReadable) {
+                throw IllegalStateException(
+                    "Cannot keep a pre-restore copy of the current database; restore aborted",
+                    failure,
+                )
             }
-            val backup = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup")
-            dbFile.copyTo(backup, overwrite = true)
-            AppLog.i(TAG, "backupBeforeRestore: kept pre-restore copy at ${backup.name} (${backup.length()} bytes)")
-        }.onFailure { AppLog.w(TAG, "backupBeforeRestore: failed to keep pre-restore copy", it) }
+            AppLog.w(
+                TAG,
+                "backupBeforeRestore: current database is not readable, proceeding without a pre-restore copy",
+                failure,
+            )
+        }
+    }
+
+    private fun keepPreRestoreCopy(dbFile: File, backup: File, temp: File) {
+        if (temp.exists()) temp.delete()
+        me.rerere.rikkahub.data.sync.DatabaseBackup.createFileSnapshot(dbFile, temp)
+        me.rerere.rikkahub.data.sync.DatabaseBackup.validate(temp)
+        try {
+            java.nio.file.Files.move(
+                temp.toPath(), backup.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            if (backup.exists()) check(backup.delete()) { "Cannot replace pre-restore copy" }
+            check(temp.renameTo(backup)) { "Cannot keep pre-restore copy" }
+        }
+        AppLog.i(TAG, "backupBeforeRestore: kept pre-restore copy at ${backup.name} (${backup.length()} bytes)")
     }
 
     /**
@@ -198,6 +236,13 @@ object ImportedDatabaseReconciler {
             val backup = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup")
             if (!backup.exists()) {
                 AppLog.w(TAG, "recoverFromUnopenableDatabase: no pre-restore copy to fall back to")
+                return
+            }
+            val backupValid = runCatching {
+                me.rerere.rikkahub.data.sync.DatabaseBackup.validate(backup)
+            }.isSuccess
+            if (!backupValid) {
+                AppLog.e(TAG, "recoverFromUnopenableDatabase: pre-restore copy failed validation; not swapping it in")
                 return
             }
             val damaged = File(dbFile.parentFile, "${dbFile.name}.unopenable")

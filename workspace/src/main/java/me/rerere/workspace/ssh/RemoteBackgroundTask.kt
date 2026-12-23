@@ -25,6 +25,9 @@ const val REMOTE_BG_MAX_RUNNING = 5
 /** 单个工作区保留的后台任务记录数上限（含已退出的），超出后淘汰最旧的已退出记录。 */
 const val REMOTE_BG_MAX_ENTRIES = 16
 
+/** 远端后台任务日志文件上限：超限后只留截断标记，继续排空输出不落盘。 */
+const val REMOTE_BG_LOG_MAX_BYTES = 8 * 1024 * 1024
+
 /**
  * 远端后台任务的 App 侧记录：只存定位信息，不存输出；输出每次查询时从远端日志现取。
  * 记录持久化后（见 RemoteBackgroundTaskStore）App 重启、断线重连仍可凭 pid 与日志
@@ -151,8 +154,14 @@ fun buildLaunchCommand(
     // 命令输出慢时日志会长时间空着、被杀时缓冲里的行直接丢。只对 mawk 加 -W interactive
     // （行缓冲读、无缓冲写）；gawk / busybox / BSD awk 读管道本就按到达即处理，且不认这个选项。
     val awkOpts = "case \"\$(awk -W version 2>&1)\" in *mawk*) set -- -W interactive ;; *) set -- ;; esac\n"
-    val inner = "echo \$\$ > ${pidPath.bgShellQuote()}\n" + awkOpts +
-        "{ (\n$command\n); echo \$? > ${exitPath.bgShellQuote()}; } 2>&1 | $filter >> ${logPath.bgShellQuote()}"
+    val identityPath = pidPath.removeSuffix("/pid") + "/identity"
+    val limiter = "awk -v MAX=$REMOTE_BG_LOG_MAX_BYTES " +
+        "'{ n += length(\$0) + 1; if (n <= MAX) print; " +
+        "else if (!marked) { print \"[log truncated at $REMOTE_BG_LOG_MAX_BYTES bytes]\"; marked = 1 } fflush() }'"
+    val inner = "echo \$\$ > ${pidPath.bgShellQuote()}\n" +
+        "sed -n 's/^.*) //p' /proc/\$\$/stat 2>/dev/null | awk '{print \$20}' > ${identityPath.bgShellQuote()} 2>/dev/null || true\n" +
+        awkOpts +
+        "{ (\n$command\n); echo \$? > ${exitPath.bgShellQuote()}; } 2>&1 | $filter | $limiter >> ${logPath.bgShellQuote()}"
     return "command -v awk >/dev/null 2>&1 || " +
         "{ echo 'BG_LAUNCH=AWK_MISSING'; echo 'BG_LAUNCH=AWK_MISSING' >&2; exit 1; } && " +
         "printf '' | $probeFilter >/dev/null 2>&1 || " +
@@ -185,20 +194,25 @@ data class RemoteTaskProbe(
  * 同口径；日志正文本身含标记行是已知小概率误判，见 parseStatusOutput）。
  */
 fun buildStatusCommand(tasks: List<RemoteBackgroundTask>): String {
-    val blocks = tasks.joinToString(" ") { task ->
-        if (task.pid <= 0) {
-            // 无效 pid（旧数据缺省值）：kill -0 0 / 负数是进程组语义，会误报
-            // 存活，直接报已退出，不发 kill 探活。
-            "{ echo '__RIKKAHUB_BG_TASK_BEGIN__ ${task.id}'; echo 'BG_STATUS=EXITED'; " +
-                "echo 'BG_EXITCODE='; echo 'BG_LOGSIZE=0'; " +
-                "echo '__RIKKAHUB_BG_LOG_BEGIN__'; echo '__RIKKAHUB_BG_LOG_END__'; " +
-                "echo '__RIKKAHUB_BG_TASK_END__'; }"
-        } else {
-            "{ echo '__RIKKAHUB_BG_TASK_BEGIN__ ${task.id}'; " +
-            // 先认退出码文件：命令跑完就写它，而进程退出后可能长时间停在僵尸态
-            //（父进程未回收时 kill -0 仍返回成功）—— 只按 kill -0 判会永远 RUNNING。
+    // Blocks are newline-separated: joining brace groups with a space is a
+    // shell syntax error, which used to make every multi-task probe fail.
+    return tasks.joinToString("\n") { task ->
+        val identityPath = task.pidPath.removeSuffix("/pid") + "/identity"
+        // Resolve the pid from the record, falling back to the pidfile (a
+        // record persisted before launch confirms the pid has pid=0). A task
+        // counts as running only when the exit marker is absent, the pid is
+        // alive, and the recorded process start identity still matches, so a
+        // reused pid is reported exited instead of running.
+        "{ echo '__RIKKAHUB_BG_TASK_BEGIN__ ${task.id}'; " +
+            "BG_PID=${task.pid}; " +
+            "if [ \"\$BG_PID\" -le 0 ] 2>/dev/null; then BG_PID=\$(cat ${task.pidPath.bgShellQuote()} 2>/dev/null); fi; " +
+            "case \"\$BG_PID\" in ''|*[!0-9]*) BG_PID=0 ;; esac; " +
             "if [ -s ${task.exitPath.bgShellQuote()} ]; then echo 'BG_STATUS=EXITED'; " +
-            "elif kill -0 ${task.pid} 2>/dev/null; then echo 'BG_STATUS=RUNNING'; " +
+            "elif [ \"\$BG_PID\" -le 0 ]; then echo 'BG_STATUS=EXITED'; " +
+            "elif [ -s ${identityPath.bgShellQuote()} ] && [ -r \"/proc/\$BG_PID/stat\" ] && " +
+            "[ \"\$(sed -n 's/^.*) //p' \"/proc/\$BG_PID/stat\" 2>/dev/null | awk '{print \$20}')\" != \"\$(cat ${identityPath.bgShellQuote()} 2>/dev/null)\" ]; " +
+            "then echo 'BG_STATUS=EXITED'; " +
+            "elif kill -0 \"\$BG_PID\" 2>/dev/null; then echo 'BG_STATUS=RUNNING'; " +
             "else echo 'BG_STATUS=EXITED'; fi; " +
             "echo \"BG_EXITCODE=\$(cat ${task.exitPath.bgShellQuote()} 2>/dev/null)\"; " +
             "echo \"BG_LOGSIZE=\$(wc -c < ${task.logPath.bgShellQuote()} 2>/dev/null | tr -d ' ')\"; " +
@@ -206,9 +220,7 @@ fun buildStatusCommand(tasks: List<RemoteBackgroundTask>): String {
             "tail -c $REMOTE_BG_LOG_TAIL_BYTES ${task.logPath.bgShellQuote()} 2>/dev/null; " +
             "echo '__RIKKAHUB_BG_LOG_END__'; " +
             "echo '__RIKKAHUB_BG_TASK_END__'; }"
-        }
     }
-    return blocks
 }
 
 /**
@@ -279,21 +291,44 @@ fun parseStatusOutput(stdout: String): Map<String, RemoteTaskProbe> {
  */
 fun buildKillCommand(pid: Int, taskDir: String?): String {
     val cleanup = if (taskDir != null) " rm -rf -- ${taskDir.bgShellQuote()};" else ""
-    if (pid <= 0) {
-        // 无效 pid（旧数据缺省值）：没有可杀的进程；kill -TERM -0/-1 是进程组
-        // 语义，绝不能发。直接报成功并清理目录，让调用方删掉这条脏记录。
-        return "echo 'BG_KILL=OK';$cleanup"
-    }
-    return "kill -TERM -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null; sleep 1; " +
-        "if kill -0 $pid 2>/dev/null; then " +
-        "kill -KILL -$pid 2>/dev/null || kill -KILL $pid 2>/dev/null; sleep 1; fi; " +
-        "if kill -0 $pid 2>/dev/null; then echo 'BG_KILL=FAILED'; " +
+    val pidPath = taskDir?.let { "$it/pid" }
+    val exitPath = taskDir?.let { "$it/exit" }
+    val identityPath = taskDir?.let { "$it/identity" }
+    // Resolve the pid (record, else pidfile), then refuse to signal when the
+    // task already exited or the pid now belongs to a different process
+    // (start-identity mismatch): both report STALE/OK and only clean up.
+    // Group signalling only when the pid is its process-group leader.
+    return "BG_PID=$pid; " +
+        (if (pidPath != null) {
+            "if [ \"\$BG_PID\" -le 0 ] 2>/dev/null; then BG_PID=\$(cat ${pidPath.bgShellQuote()} 2>/dev/null); fi; "
+        } else {
+            ""
+        }) +
+        "case \"\$BG_PID\" in ''|*[!0-9]*) BG_PID=0 ;; esac; " +
+        (if (exitPath != null) {
+            "if [ -s ${exitPath.bgShellQuote()} ]; then echo 'BG_KILL=OK';$cleanup exit 0; fi; "
+        } else {
+            ""
+        }) +
+        "if [ \"\$BG_PID\" -le 0 ] || ! kill -0 \"\$BG_PID\" 2>/dev/null; then echo 'BG_KILL=OK';$cleanup exit 0; fi; " +
+        (if (identityPath != null) {
+            "if [ -s ${identityPath.bgShellQuote()} ] && [ -r \"/proc/\$BG_PID/stat\" ] && " +
+                "[ \"\$(sed -n 's/^.*) //p' \"/proc/\$BG_PID/stat\" 2>/dev/null | awk '{print \$20}')\" != \"\$(cat ${identityPath.bgShellQuote()} 2>/dev/null)\" ]; " +
+                "then echo 'BG_KILL=STALE';$cleanup exit 0; fi; "
+        } else {
+            ""
+        }) +
+        "BG_PGID=\$(ps -o pgid= -p \"\$BG_PID\" 2>/dev/null | tr -d ' '); " +
+        "if [ \"\$BG_PGID\" = \"\$BG_PID\" ]; then kill -TERM -\"\$BG_PID\" 2>/dev/null; else kill -TERM \"\$BG_PID\" 2>/dev/null; fi; sleep 1; " +
+        "if kill -0 \"\$BG_PID\" 2>/dev/null; then " +
+        "if [ \"\$BG_PGID\" = \"\$BG_PID\" ]; then kill -KILL -\"\$BG_PID\" 2>/dev/null; else kill -KILL \"\$BG_PID\" 2>/dev/null; fi; sleep 1; fi; " +
+        "if kill -0 \"\$BG_PID\" 2>/dev/null; then echo 'BG_KILL=FAILED'; " +
         "else echo 'BG_KILL=OK';$cleanup fi"
 }
 
-/** 杀进程输出解析：只认 `BG_KILL=OK`。 */
+/** 杀进程输出解析：OK（已终止/已退出）与 STALE（pid 已复用、未发信号）都算可清理记录。 */
 fun parseKillOutput(stdout: String): Boolean =
-    stdout.lineSequence().any { it.trim() == "BG_KILL=OK" }
+    stdout.lineSequence().any { it.trim() == "BG_KILL=OK" || it.trim() == "BG_KILL=STALE" }
 
 /**
  * 淘汰清理命令：删一批已淘汰任务的远端目录。`rm -rf` 幂等——目录已被 kill 或

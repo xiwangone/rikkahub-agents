@@ -5,7 +5,6 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
@@ -59,7 +58,13 @@ internal object SafeModeBackup {
         val stage = PendingDatabaseRestore.createStage(context)
         try {
             var hasDatabase = false
-            ZipInputStream(input.buffered()).use { zip ->
+            // 救援包只有库与设置两个成员：条目数与展开总量按实际成员收紧，
+            // 目录标记与跳过项同样计费。
+            BoundedBackupZipInputStream(
+                input.buffered(),
+                maxExpandedBytes = MAX_BACKUP_ARCHIVE_BYTES,
+                maxEntries = 16,
+            ).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     when (entry.name) {

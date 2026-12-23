@@ -116,7 +116,14 @@ object PermissionInventory {
             )
         }
 
-        val protectionBase = info.protection
+        // getProtection() 自 API 28 起提供，minSdk 26–27 只能从 protectionLevel
+        // 提取基础位，否则清单构建在旧系统上直接失败。
+        val protectionBase = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.protection
+        } else {
+            // protectionLevel 在 API 28 起标记弃用，但 26–27 只有这一条读取路径。
+            protectionBaseFromLevel(info.protectionLevel)
+        }
         val isDangerous = protectionBase == PermissionInfo.PROTECTION_DANGEROUS
         val granted = ContextCompat.checkSelfPermission(context, perm) ==
             PackageManager.PERMISSION_GRANTED
@@ -447,5 +454,9 @@ private fun usageStatsStatus(context: Context): PermissionInventory.Status = run
     }
     statusFromAppOpMode(mode)
 }.getOrDefault(PermissionInventory.Status.UNKNOWN)
+
+/** API 28 前的等价提取：基础保护级别是 protectionLevel 的低位掩码部分。 */
+internal fun protectionBaseFromLevel(protectionLevel: Int): Int =
+    protectionLevel and PermissionInfo.PROTECTION_MASK_BASE
 
 private fun String.toUri(): Uri = Uri.parse(this)

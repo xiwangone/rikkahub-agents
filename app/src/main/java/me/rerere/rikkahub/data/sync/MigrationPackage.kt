@@ -318,8 +318,8 @@ internal fun appendTextEntriesToZip(
     target: File,
 ) {
     require(source.absolutePath != target.absolutePath) { "source and target must differ" }
-    ZipInputStream(BufferedInputStream(source.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
-        ZipOutputStream(BufferedOutputStream(target.outputStream(), ZIP_BUFFER_SIZE)).use { zipOut ->
+    BoundedBackupZipInputStream(BufferedInputStream(source.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
+        BoundedBackupZipOutputStream(BufferedOutputStream(target.outputStream(), ZIP_BUFFER_SIZE)).use { zipOut ->
             copyZipEntriesExcept(zipIn, zipOut, extraEntries.keys)
             writeZipTextEntries(zipOut, extraEntries)
         }
@@ -360,6 +360,23 @@ private fun writeZipTextEntries(
  * 优先走 [ZipFile] 读取文件末尾 Central Directory（130MB+ 包 O(1) 毫秒级完成），
  * 仅在流式无索引归档时回退到 [ZipInputStream]。
  */
+/** 合法空 ZIP 只有一条 End of Central Directory 记录（签名 PK\u0005\u0006）。 */
+private fun isEmptyZipArchive(zipFile: File): Boolean {
+    if (!zipFile.isFile || zipFile.length() < 22) return false
+    return runCatching {
+        java.io.RandomAccessFile(zipFile, "r").use { raf ->
+            val tailSize = minOf(raf.length(), 22L + 65_536L).toInt()
+            val tail = ByteArray(tailSize)
+            raf.seek(raf.length() - tailSize)
+            raf.readFully(tail)
+            (0..tailSize - 22).any { i ->
+                tail[i] == 0x50.toByte() && tail[i + 1] == 0x4B.toByte() &&
+                    tail[i + 2] == 0x05.toByte() && tail[i + 3] == 0x06.toByte()
+            }
+        }
+    }.getOrDefault(false)
+}
+
 internal fun listZipEntryNames(zipFile: File): List<String> {
     return try {
         listZipEntryNamesFromZipFile(zipFile)
@@ -388,12 +405,19 @@ private fun listZipEntryNamesFromZipFile(zipFile: File): List<String> =
 
 private fun listZipEntryNamesFromStream(zipFile: File): List<String> =
     try {
-        BoundedBackupZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE))
-            .use(::collectZipEntryNames)
+        val names = BoundedBackupZipInputStream(
+            BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE),
+        ).use(::collectZipEntryNames)
+        // 非 ZIP 内容在流式读取下不抛错、只得到零条目：与合法空包区分开。
+        if (names.isEmpty() && !isEmptyZipArchive(zipFile)) {
+            throw BackupCorruptException("Backup file is not a readable ZIP archive")
+        }
+        names
     } catch (e: BackupCorruptException) {
         throw e
-    } catch (_: Exception) {
-        emptyList()
+    } catch (e: IOException) {
+        // 索引与流式读取都失败是损坏包，不能伪装成空包继续走恢复成功路径。
+        throw BackupCorruptException("Backup ZIP is unreadable: ${e.message}", e)
     }
 
 private fun collectZipEntryNames(zipIn: ZipInputStream): List<String> {
@@ -449,22 +473,31 @@ private fun readTextEntryFromStream(
     budget: BackupJsonBudget,
 ): String? =
     try {
-        BoundedBackupZipInputStream(BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE)).use { zipIn ->
-            findTextEntry(zipIn, normalizedTarget, budget)
+        var sawEntry = false
+        val text = BoundedBackupZipInputStream(
+            BufferedInputStream(zipFile.inputStream(), ZIP_BUFFER_SIZE),
+        ).use { zipIn ->
+            findTextEntry(zipIn, normalizedTarget, budget) { sawEntry = true }
         }
+        if (!sawEntry && !isEmptyZipArchive(zipFile)) {
+            throw BackupCorruptException("Backup file is not a readable ZIP archive")
+        }
+        text
     } catch (e: BackupCorruptException) {
         throw e
-    } catch (_: Exception) {
-        null
+    } catch (e: IOException) {
+        throw BackupCorruptException("Backup ZIP is unreadable: ${e.message}", e)
     }
 
 private fun findTextEntry(
     zipIn: ZipInputStream,
     normalizedTarget: String,
     budget: BackupJsonBudget,
+    onEntrySeen: () -> Unit = {},
 ): String? {
     var entry = zipIn.nextEntry
     while (entry != null) {
+        onEntrySeen()
         if (!entry.isDirectory && entry.name.trimStart('/') == normalizedTarget) {
             return budget.readText(zipIn)
         }

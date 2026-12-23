@@ -935,14 +935,10 @@ fun sshExecSavedTool(
                 val label = if (dialHost == cand.host && dialPort == cand.port) cand.name else "${cand.name} ($dialAddress)"
                 val candCached = probePreferredWindows(context, dialHost, dialPort, cand.user)
                 val candWindows = RemotePlatform.resolveWindows(candExplicit, candCached, globalDefault)
-                // env 前置按本次拨号目标的平台拼（与上方命令包装同口径）；background 时
-                // env 已在前置校验里拒绝，commandWithEnv 与 finalCommand 相同。
-                val commandWithEnv = if (candEnv.isNotEmpty() && !background) {
-                    joinCommandBatch(envPrelude(candEnv, resolveEnvWindows(envStyle, candWindows)) + listOf(finalCommand))
-                } else {
-                    finalCommand
-                }
-                val (detachedCmd, candBgLogPath) = if (background) wrapDetachedCommandSmart(commandWithEnv, windows = candWindows) else (withUtf8ConsoleEncoding(commandWithEnv, candWindows) to null)
+                // Env values travel in a protected remote file, never in the
+                // command text; syntax follows this dial target's platform.
+                val candEnvWindows = resolveEnvWindows(envStyle, candWindows)
+                val (detachedCmd, candBgLogPath) = if (background) wrapDetachedCommandSmart(finalCommand, windows = candWindows) else (withUtf8ConsoleEncoding(finalCommand, candWindows) to null)
                 val effectiveCommand = detachedCmd
                 val rawPayload = runCancellableSshOp(
                     timeoutSec * 1000L,
@@ -950,7 +946,17 @@ fun sshExecSavedTool(
                     // 下次调用先命中它、命令失败才重建。
                     onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
                 ) { sessionRef ->
-                    execOneShot(context, dialHost, dialPort, cand.user, candAuth, effectiveCommand, timeoutSec * 1000, sessionRef, stdin, jump = jumpSpec, extraOptions = cand.sshOptions, allowHostKeyRotation = cand.allowHostKeyRotation, useSessionCache = true)
+                    execOneShot(
+                        context, dialHost, dialPort, cand.user, candAuth, effectiveCommand,
+                        timeoutSec * 1000, sessionRef, stdin, jump = jumpSpec,
+                        extraOptions = cand.sshOptions,
+                        allowHostKeyRotation = cand.allowHostKeyRotation,
+                        useSessionCache = true,
+                        hostKeyAlias = cand.host,
+                        logicalPort = cand.port,
+                        env = if (background) emptyMap() else candEnv,
+                        envWindows = candEnvWindows,
+                    )
                 }
                 // 注入值脱敏（方案 C）：在拿去分类 / 取 error / 返回之前统一替换，后续所有引用都是脱敏后的
                 val payload = candInjected.maskJsonObjectWithNote(rawPayload, noteKey = "mask_note")
@@ -1263,7 +1269,7 @@ internal suspend fun runOnHostOnce(
     timeoutMs: Int,
 ): JsonObject {
     val session = try {
-        openSshSession(newJSch(context), h.host, h.port, targetUser, auth, timeoutMs, extraOptions = h.sshOptions)
+        openSshSession(newJSch(context), SshConnectTarget(h.host, h.port, targetUser, auth, extraOptions = h.sshOptions), timeoutMs)
     } catch (ce: kotlinx.coroutines.CancellationException) {
         throw ce
     } catch (e: Throwable) {

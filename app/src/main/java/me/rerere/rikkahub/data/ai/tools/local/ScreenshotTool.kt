@@ -26,7 +26,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val SCREENSHOT_CACHE_DIR = "screenshots"
-private const val PICTURES_SUBDIR = "RikkaHub Agents/Screenshots"
+private const val PICTURES_SUBDIR = "Yao/Screenshots"
 private const val PRUNE_OLDER_THAN_MS = 60L * 60L * 1000L  // 1 hour — cache only
 
 /** 删除 [dir] 里超过 1 小时的缓存文件；同包的浏览器截图/相机照片/录音缓存共用此策略。 */
@@ -39,7 +39,7 @@ internal fun pruneOldCacheScreenshots(dir: File) {
 
 fun takeScreenshotTool(context: Context): Tool = Tool(
     name = "take_screenshot",
-    description = "Capture the current display via AccessibilityService and return it as a vision attachment. PNG also saved to Pictures/RikkaHub Agents/Screenshots/ — gallery_path in the result is the on-device absolute path. Secure surfaces (banking, DRM, password fields) error gracefully. OS-rate-limited to ~1/sec. Prefer phone_use for everyday phone operation.",
+    description = "Capture the current display via AccessibilityService and return it as a vision attachment. PNG also saved to Pictures/Yao/Screenshots/ — gallery_path in the result is the on-device absolute path. Secure surfaces (banking, DRM, password fields) error gracefully. OS-rate-limited to ~1/sec. Prefer phone_use for everyday phone operation.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -89,7 +89,7 @@ fun takeScreenshotTool(context: Context): Tool = Tool(
                         return@withService ToolErrors.envelopeFor(error = "write_failed", message = "Failed to write", extra = ToolErrors.extraOf("reason" to (t.message ?: t::class.simpleName ?: "unknown")))
                     }
 
-                    // 2) Save a user-visible copy to Pictures/RikkaHub Agents/Screenshots — visible in
+                    // 2) Save a user-visible copy to Pictures/Yao/Screenshots — visible in
                     //    Gallery, the Files app, and the list_files / find_files tools.
                     val galleryPath: String? = saveToGallery(context, res.bitmap, displayName)
                     res.bitmap.recycle()
@@ -125,7 +125,7 @@ fun takeScreenshotTool(context: Context): Tool = Tool(
 )
 
 /**
- * Persist [bitmap] as a PNG into the device gallery at Pictures/RikkaHub Agents/Screenshots/.
+ * Persist [bitmap] as a PNG into the device gallery at Pictures/Yao/Screenshots/.
  *
  * Q+ (API 29+): use MediaStore (no permission required for own-app inserts; visible to
  * the user's Gallery app via media indexing).

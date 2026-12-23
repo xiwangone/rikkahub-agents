@@ -180,7 +180,7 @@ object VaultExporter {
     fun toLoadCreds(entries: List<Quad>): String {
         val sb = StringBuilder()
         sb.append("#!/bin/bash\n")
-        sb.append("# load-creds.sh — exported from the RikkaHub Agents credential vault (vault_export_loadcreds / UI), can be imported back into the vault\n")
+        sb.append("# load-creds.sh — exported from the Yao credential vault (vault_export_loadcreds / UI), can be imported back into the vault\n")
         sb.append("# Format: group header comments + description comments + public key comments + export variables. Re-import after editing to sync the vault.\n")
         val byGroup = entries.groupBy { it.group.ifBlank { "Other" } }
         val sortedGroups = byGroup.keys.sorted()

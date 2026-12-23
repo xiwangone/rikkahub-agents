@@ -8,7 +8,6 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.jvm.javaio.toInputStream
@@ -16,6 +15,9 @@ import io.ktor.util.cio.readChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.sync.readBytesCapped
+import me.rerere.rikkahub.data.sync.readSanitizedErrorBody
+import me.rerere.rikkahub.data.sync.writeBackupDownloadToFile
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.InputStream
@@ -27,6 +29,8 @@ import me.rerere.rikkahub.data.log.AppLog
 import kotlin.time.Duration
 
 private const val TAG = "S3Client"
+private const val MAX_S3_GET_BYTES = 64L * 1024 * 1024
+private const val MAX_S3_LIST_BYTES = 8L * 1024 * 1024
 
 class S3Client(
     private val config: S3Config,
@@ -56,7 +60,7 @@ class S3Client(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "putObject failed: ${response.status} - $errorBody")
                 throw S3Exception("Failed to put object: ${response.status}", errorBody)
             }
@@ -95,7 +99,7 @@ class S3Client(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "putObject(file) failed: ${response.status} - $errorBody")
                 throw S3Exception("Failed to put object: ${response.status}", errorBody)
             }
@@ -124,13 +128,13 @@ class S3Client(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "getObject failed: ${response.status} - $errorBody")
                 throw S3Exception("Failed to get object: ${response.status}", errorBody)
             }
 
             val channel = response.bodyAsChannel()
-            channel.toInputStream().readBytes()
+            readBytesCapped(channel.toInputStream(), MAX_S3_GET_BYTES, "S3 response")
         }.onFailure { if (it is CancellationException) throw it }
     }
 
@@ -151,7 +155,7 @@ class S3Client(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "getObjectStream failed: ${response.status} - $errorBody")
                 throw S3Exception("Failed to get object stream: ${response.status}", errorBody)
             }
@@ -180,16 +184,16 @@ class S3Client(
                 }
             }.execute { response ->
                 if (!response.status.isSuccess()) {
-                    val errorBody = response.bodyAsText()
+                    val errorBody = response.readSanitizedErrorBody()
                     AppLog.e(TAG, "downloadObjectToFile failed: ${response.status} - $errorBody")
                     throw S3Exception("Failed to download object: ${response.status}", errorBody)
                 }
 
-                response.bodyAsChannel().toInputStream().use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
+                writeBackupDownloadToFile(
+                    input = response.bodyAsChannel().toInputStream(),
+                    targetFile = targetFile,
+                    declaredContentLength = response.headers["content-length"]?.toLongOrNull(),
+                )
                 if (Logging.isDebugLoggingEnabled()) {
                     AppLog.d(TAG, "downloadObjectToFile success: downloaded ${targetFile.length()} bytes")
                 }
@@ -215,7 +219,7 @@ class S3Client(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "deleteObject failed: ${response.status} - $errorBody")
                 throw S3Exception("Failed to delete object: ${response.status}", errorBody)
             }
@@ -287,13 +291,17 @@ class S3Client(
             }
 
             if (!response.status.isSuccess()) {
-                val errorBody = response.bodyAsText()
+                val errorBody = response.readSanitizedErrorBody()
                 AppLog.e(TAG, "listObjects failed: ${response.status} - $errorBody")
                 throw S3Exception("Failed to list objects: ${response.status}", errorBody)
             }
 
-            val xmlBody = response.bodyAsText()
-            parseListObjectsResponse(xmlBody)
+            val xmlBytes = readBytesCapped(
+                response.bodyAsChannel().toInputStream(),
+                MAX_S3_LIST_BYTES,
+                "S3 listing",
+            )
+            parseListObjectsResponse(String(xmlBytes, Charsets.UTF_8))
         }.onFailure { if (it is CancellationException) throw it }
     }
 

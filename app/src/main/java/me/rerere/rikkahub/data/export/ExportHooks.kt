@@ -70,9 +70,9 @@ class ExporterState<T>(
     internal fun writeToUri(uri: Uri) {
         scope.launch(Dispatchers.IO) {
             runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { output ->
-                    output.write(value.toByteArray())
-                }
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw java.io.IOException("Cannot open output stream for export")
+                output.use { it.write(value.toByteArray()) }
             }.onFailure { error ->
                 AppLog.e(TAG, "writeToUri: write export data failed", error)
                 // 只记日志用户看不到：导出失败时弹 Toast，否则用户会以为已经导出成功。

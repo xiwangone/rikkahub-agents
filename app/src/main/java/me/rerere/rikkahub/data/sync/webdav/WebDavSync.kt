@@ -18,6 +18,9 @@ import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
 import me.rerere.rikkahub.data.sync.BackupCorruptException
 import me.rerere.rikkahub.data.sync.BackupJsonBudget
 import me.rerere.rikkahub.data.sync.BoundedBackupZipInputStream
+import me.rerere.rikkahub.data.sync.BoundedBackupZipOutputStream
+import me.rerere.rikkahub.data.sync.RestoreOutcome
+import me.rerere.rikkahub.data.sync.RestoreSnapshotResult
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
 import me.rerere.rikkahub.data.sync.BackupProgress
@@ -196,7 +199,7 @@ class WebDavSync(
         val client = getClient(config)
         val target = resolveCacheFile(item.displayName)
             ?: throw IllegalArgumentException("Unsafe migration file name: ${item.displayName}")
-        client.downloadToFile(item.displayName, target).getOrThrow()
+        client.downloadToFileByHref(item.href, target).getOrThrow()
         target
     }
 
@@ -204,7 +207,7 @@ class WebDavSync(
         config: WebDavConfig,
         item: WebDavBackupItem,
         onProgress: ((BackupProgress) -> Unit)? = null,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         ensureActive()
         // 旧配置兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         val includeSettings = config.includesSettingsByLegacyCompat()
@@ -217,12 +220,13 @@ class WebDavSync(
         val backupFile = resolveCacheFile(item.displayName)
             ?: throw Exception("Unsafe backup file name: ${item.displayName}")
         var keepForPassword = false
+        var outcome: RestoreOutcome? = null
 
         try {
             // Download backup file directly to file to avoid OOM
             onProgress?.invoke(BackupProgress(BackupProgressStage.DOWNLOADING))
             AppLog.i(TAG, "restore: Downloading ${item.displayName}")
-            client.downloadToFile(item.displayName, backupFile).getOrThrow()
+            client.downloadToFileByHref(item.href, backupFile).getOrThrow()
             ensureActive()
             onProgress?.invoke(BackupProgress(BackupProgressStage.DECRYPTING, 0L, backupFile.length()))
 
@@ -251,7 +255,7 @@ class WebDavSync(
                 }
             try {
                 // Restore from backup file
-                restoreFromBackupFile(plainFile, config, includeSettings)
+                outcome = restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
                 // 解密产生的临时明文 zip 清理
                 if (plainFile != backupFile) {
@@ -264,6 +268,7 @@ class WebDavSync(
                     AppLog.i(TAG, "restore: Cleaned up temporary backup file")
                 }
             }
+            return@withContext requireNotNull(outcome)
         } catch (e: BackupNeedsPasswordException) {
             // 保留 backupFile（调用方输口令后用 restoreWithPassword 复用）；本处不再清理
             keepForPassword = true
@@ -298,7 +303,7 @@ class WebDavSync(
         item: WebDavBackupItem,
         password: String,
         cachedEncFile: File? = null,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         // 旧配置兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
@@ -311,11 +316,11 @@ class WebDavSync(
         try {
             if (!backupFile.exists() || cachedEncFile == null) {
                 AppLog.i(TAG, "restoreWithPassword: Downloading ${item.displayName}")
-                client.downloadToFile(item.displayName, backupFile).getOrThrow()
+                client.downloadToFileByHref(item.href, backupFile).getOrThrow()
             }
 
             val plainFile = backupEncryptionManager.maybeDecrypt(backupFile, password = password)
-            try {
+            val outcome = try {
                 restoreFromBackupFile(plainFile, config, includeSettings)
             } finally {
                 if (plainFile != backupFile) {
@@ -329,6 +334,7 @@ class WebDavSync(
                     AppLog.i(TAG, "restoreWithPassword: Cleaned up temporary backup file")
                 }
             }
+            outcome
         } catch (e: CancellationException) {
             throw e
         } catch (e: BackupCorruptException) {
@@ -342,7 +348,7 @@ class WebDavSync(
 
     suspend fun deleteBackupFile(config: WebDavConfig, item: WebDavBackupItem) = withContext(Dispatchers.IO) {
         val client = getClient(config)
-        client.delete(item.displayName).getOrThrow()
+        client.deleteByHref(item.href).getOrThrow()
         AppLog.i(TAG, "deleteBackupFile: Deleted ${item.displayName}")
     }
 
@@ -350,7 +356,7 @@ class WebDavSync(
         file: File,
         config: WebDavConfig,
         password: String? = null,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         // 旧配置兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
@@ -384,14 +390,16 @@ class WebDavSync(
                         cause = e,
                     )
                 }
-            try {
-                restoreFromBackupFile(plainFile, config, includeSettings)
-                AppLog.i(TAG, "restoreFromLocalFile: Restore completed successfully")
+            val outcome = try {
+                restoreFromBackupFile(plainFile, config, includeSettings).also {
+                    AppLog.i(TAG, "restoreFromLocalFile: Restore completed successfully")
+                }
             } finally {
                 if (plainFile != file) {
                     deleteTempOrLog(TAG, plainFile, "decrypted backup")
                 }
             }
+            outcome
         } catch (e: CancellationException) {
             throw e
         } catch (e: BackupNeedsPasswordException) {
@@ -414,11 +422,13 @@ class WebDavSync(
     suspend fun prepareBackupFile(
         config: WebDavConfig,
         requireEncryption: Boolean = true,
+        includeSettingsOverride: Boolean? = null,
     ): PreparedBackup = withContext(Dispatchers.IO) {
         cleanupStaleBackupTemps(context.cacheDir)
         // 兼容判断在入口先取一次；withLegacyExpanded 保留 FILES 标记，展开后再判也成立。
         // （3.0.3 发布包在 activeWebDavConfig() 里提前展开且抹掉了 FILES，导致 settings.json 被静默丢弃。）
-        val wantSettings = config.includesSettingsByLegacyCompat()
+        // 快照路径显式传入本次恢复真正会覆盖的设置范围，不按快照勾选重算。
+        val wantSettings = includeSettingsOverride ?: config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"))
         val backupFile = File(context.cacheDir, "backup_$timestamp.zip")
@@ -440,11 +450,20 @@ class WebDavSync(
         }
 
         var logical = LogicalExport()
+        var excludedEntryCount = 0
+        // 逻辑域展开与加密口令在同一时刻冻结：打包期间开关变化不改变本次
+        // 归档项。快照路径产物必加密，同样展开隐含逻辑域。
+        val effectiveLogicalItems =
+            if (!requireEncryption || encryptionPassword != null) {
+                LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
+            } else {
+                itemNames
+            }
 
         // Create zip file and backup data
         var zipSucceeded = false
         try {
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
+            BoundedBackupZipOutputStream(BufferedOutputStream(FileOutputStream(backupFile), 64 * 1024)).use { zipOut ->
                 // settings.json —— 仅在勾选 SETTINGS（或兼容旧行为：未显式排除 SETTINGS 的老配置）时打包
                 if (wantSettings) {
                     val redactedSettings =
@@ -471,16 +490,10 @@ class WebDavSync(
                     }
                 }
 
-                addSelectedFoldersToZip(zipOut, config)
+                excludedEntryCount = addSelectedFoldersToZip(zipOut, config)
 
                 // 按域逻辑备份：明文 JSON 写进 migration/ 段（整包随后由口令加密）。
                 // 放在最后：MANIFEST 会记录本次勾选项，便于恢复侧核对。
-                val effectiveLogicalItems =
-                    if (backupEncryptionManager.isEnabled && backupEncryptionManager.rememberedPassword != null) {
-                        LogicalDomains.expandImpliedForEncryptedBackup(itemNames)
-                    } else {
-                        itemNames
-                    }
                 logical = logicalBackup.writeTo(zipOut, effectiveLogicalItems)
             }
             zipSucceeded = true
@@ -489,6 +502,12 @@ class WebDavSync(
             if (!zipSucceeded && backupFile.exists()) backupFile.delete()
         }
 
+        // 交付前断言：写了明文逻辑段的产物必须带冻结口令加密，否则删包报错，
+        // 绝不把含明文密钥的普通 ZIP 交出去。
+        if (requireEncryption && !logical.isEmpty && encryptionPassword == null) {
+            backupFile.delete()
+            error("Backup contains plaintext logical sections but no encryption passphrase was frozen")
+        }
         AppLog.i(
             TAG,
             "prepareBackupFile: Created backup file ${backupFile.name} (${backupFile.length().fileSizeToString()})"
@@ -499,6 +518,7 @@ class WebDavSync(
             undecryptableCredentials = logical.undecryptableCredentials,
             providersIncluded = logical.providersIncluded,
             encryptionPassword = encryptionPassword,
+            excludedEntryCount = excludedEntryCount,
         )
     }
 
@@ -511,99 +531,121 @@ class WebDavSync(
             context.getString(R.string.backup_encryption_required),
         )
 
-    /** 按勾选项把各文件目录写入备份包。 */
-    private suspend fun addSelectedFoldersToZip(zipOut: ZipOutputStream, config: WebDavConfig) {
+    /** 源文件是否可安全打包：从 filesDir 根校验目录链与文件本身，拒绝符号链接逃逸。 */
+    private fun isSafeSource(file: File): Boolean =
+        RestoreFileTransaction.isSafeTreeEntry(context.filesDir, file)
+
+    /** 按勾选项把各文件目录写入备份包；返回因符号链接被排除的条目数。 */
+    private suspend fun addSelectedFoldersToZip(zipOut: ZipOutputStream, config: WebDavConfig): Int {
+        var excluded = 0
         // 头像（独立小目录，与聊天图分离）——勾选 AVATARS 或旧 FILES 时都带（体积小）
         if (WebDavConfig.BackupItem.AVATARS in config.items) {
-            addFolderFilesToZip(zipOut, FileFolders.AVATARS, flat = true)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.AVATARS, flat = true)
         }
-
         // 聊天图片/附件 upload/（大头，仅显式勾 CHAT_FILES；FILES 兼容旧聚合也带）
         if (WebDavConfig.BackupItem.CHAT_FILES in config.items) {
-            addFolderFilesToZip(zipOut, FileFolders.UPLOAD, flat = true)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.UPLOAD, flat = true)
         }
-
         // 技能（递归）
         if (WebDavConfig.BackupItem.SKILLS in config.items) {
-            addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
+            excluded += addFolderRecursiveToZip(zipOut, FileFolders.SKILLS)
         }
-
         // 字体/贴图（顶层）
         if (WebDavConfig.BackupItem.FONTS_IMAGES in config.items) {
-            addFolderFilesToZip(zipOut, FileFolders.FONTS, flat = true)
-            addFolderFilesToZip(zipOut, FileFolders.IMAGES, flat = true)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.FONTS, flat = true)
+            excluded += addFolderFilesToZip(zipOut, FileFolders.IMAGES, flat = true)
         }
-
         // 工具输出缓存
         if (config.items.contains(WebDavConfig.BackupItem.TOOL_OUTPUTS)) {
-            addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
+            excluded += addFolderRecursiveToZip(zipOut, FileFolders.TOOL_OUTPUTS)
         }
-
-        // Media sessions retain their authoritative relativePath files under 06's directory.
         // 与其他文件目录同口径：仅勾选 MEDIA_CREATION（或旧 FILES 聚合项）时打包。
-        if (WebDavConfig.BackupItem.MEDIA_CREATION in config.items) {
-            addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
+        if (config.items.contains(WebDavConfig.BackupItem.MEDIA_CREATION)) {
+            excluded += addFolderRecursiveToZip(zipOut, FileFolders.MEDIA_CREATION)
         }
-
         // 工作区文档层：files/workspaces/<root>/files/ 下排除 linux/tmp/.git/大件，递归打包
         if (config.items.contains(WebDavConfig.BackupItem.WORKSPACE_DOCS)) {
-            backupWorkspaceDocs(zipOut)
-            addSingleRootFileToZip(zipOut, "AGENTS.md")
+            excluded += backupWorkspaceDocs(zipOut)
+            excluded += addSingleRootFileToZip(zipOut, "AGENTS.md")
         }
+        if (excluded > 0) {
+            AppLog.w(TAG, "prepareBackupFile: excluded $excluded symlinked or escaping source entries")
+        }
+        return excluded
     }
 
-    private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String) {
+    private fun addSingleRootFileToZip(zipOut: ZipOutputStream, relativePath: String): Int {
         val file = File(context.filesDir, relativePath)
-        if (!file.isFile) return
+        if (!file.isFile) return 0
+        if (!isSafeSource(file)) return 1
         zipOut.putNextEntry(ZipEntry(relativePath))
         file.inputStream().use { it.copyTo(zipOut) }
         zipOut.closeEntry()
+        return 0
     }
 
-    private suspend fun backupWorkspaceDocs(zipOut: ZipOutputStream) {
+    private suspend fun backupWorkspaceDocs(zipOut: ZipOutputStream): Int {
+        var excluded = 0
         val workspacesRoot = File(context.filesDir, "workspaces")
         if (!workspacesRoot.exists() || !workspacesRoot.isDirectory) {
             AppLog.w(TAG, "backupWorkspaceDocs: workspaces root missing: ${workspacesRoot.absolutePath}")
-            return
+            return 0
         }
+        if (!isSafeSource(workspacesRoot)) return 1
         workspacesRoot.listFiles().orEmpty().forEach { wsDir ->
-            if (!wsDir.isDirectory) return@forEach
-            val filesLayer = File(wsDir, "files")
-            if (!filesLayer.exists() || !filesLayer.isDirectory) return@forEach
-            val wsName = wsDir.name
-            filesLayer.listFiles().orEmpty().forEach { top ->
-                if (!top.exists()) return@forEach
-                val name = top.name
-                // 排除：系统层/临时/仓库对象库/体积过大目录
-                if (name == "tmp" || name == "linux" || name == ".git" || name == "node_modules" ||
-                    name == "local-models" || name == "cache" || name == ".gradle" || name == "build"
-                ) {
-                    AppLog.i(TAG, "backupWorkspaceDocs: skip workspace top-level $wsName/$name")
-                    return@forEach
-                }
-                if (top.isFile) {
-                    addFileToZip(zipOut, top, "workspaces/$wsName/files/$name")
-                } else {
-                    addDirectoryToZipWithExcludes(
-                        zipOut = zipOut,
-                        rootDir = top,
-                        currentDir = top,
-                        entryPrefix = "workspaces/$wsName/files/$name/",
-                        excludeNames = WORKSPACE_EXCLUDE_DIRS,
-                    )
-                }
-            }
+            excluded += backupOneWorkspaceDocs(zipOut, wsDir)
         }
+        return excluded
     }
 
-    private fun addFolderFilesToZip(zipOut: ZipOutputStream, folder: String, flat: Boolean) {
+    /** 单个工作区的 files 层打包；返回因链接校验被排除的条目数。 */
+    private fun backupOneWorkspaceDocs(zipOut: ZipOutputStream, wsDir: File): Int {
+        if (!wsDir.isDirectory) return 0
+        if (!isSafeSource(wsDir)) return 1
+        val filesLayer = File(wsDir, "files")
+        if (!filesLayer.exists() || !filesLayer.isDirectory) return 0
+        if (!isSafeSource(filesLayer)) return 1
+        var excluded = 0
+        val wsName = wsDir.name
+        filesLayer.listFiles().orEmpty().forEach { top ->
+            excluded += backupWorkspaceTopEntry(zipOut, wsName, top)
+        }
+        return excluded
+    }
+
+    /** files 层单个顶层条目：系统层/临时/仓库对象库/体积过大目录排除，其余文件或目录打包。 */
+    private fun backupWorkspaceTopEntry(zipOut: ZipOutputStream, wsName: String, top: File): Int {
+        if (!top.exists()) return 0
+        val name = top.name
+        if (name in WORKSPACE_TOP_EXCLUDE) {
+            AppLog.i(TAG, "backupWorkspaceDocs: skip workspace top-level $wsName/$name")
+            return 0
+        }
+        if (!isSafeSource(top)) return 1
+        if (top.isFile) {
+            addFileToZip(zipOut, top, "workspaces/$wsName/files/$name")
+            return 0
+        }
+        return addDirectoryToZipWithExcludes(
+            zipOut = zipOut,
+            rootDir = top,
+            currentDir = top,
+            entryPrefix = "workspaces/$wsName/files/$name/",
+            excludeNames = WORKSPACE_EXCLUDE_DIRS,
+        )
+    }
+
+    private fun addFolderFilesToZip(zipOut: ZipOutputStream, folder: String, flat: Boolean): Int {
+        var excluded = 0
         val dir = File(context.filesDir, folder)
-        if (!dir.exists() || !dir.isDirectory) return
+        if (!dir.exists() || !dir.isDirectory) return 0
+        if (!isSafeSource(dir)) return 1
         dir.listFiles().orEmpty().forEach { file ->
+            if (!isSafeSource(file)) { excluded++; return@forEach }
             if (file.isFile) {
                 addFileToZip(zipOut, file, "$folder/${file.name}")
             } else if (!flat && file.isDirectory) {
-                addDirectoryToZip(
+                excluded += addDirectoryToZip(
                     zipOut = zipOut,
                     rootDir = file,
                     currentDir = file,
@@ -611,12 +653,14 @@ class WebDavSync(
                 )
             }
         }
+        return excluded
     }
 
-    private fun addFolderRecursiveToZip(zipOut: ZipOutputStream, folder: String) {
+    private fun addFolderRecursiveToZip(zipOut: ZipOutputStream, folder: String): Int {
         val dir = File(context.filesDir, folder)
-        if (!dir.exists() || !dir.isDirectory || !RestoreFileTransaction.isSafeTreeEntry(dir, dir)) return
-        addDirectoryToZip(
+        if (!dir.exists() || !dir.isDirectory) return 0
+        if (!isSafeSource(dir)) return 1
+        return addDirectoryToZip(
             zipOut = zipOut,
             rootDir = dir,
             currentDir = dir,
@@ -630,12 +674,17 @@ class WebDavSync(
         currentDir: File,
         entryPrefix: String,
         excludeNames: Set<String>,
-    ) {
+    ): Int {
+        var excluded = 0
         currentDir.listFiles().orEmpty().forEach { file ->
             val name = file.name
-            if (name in excludeNames || !RestoreFileTransaction.isSafeTreeEntry(rootDir, file)) return@forEach
+            if (name in excludeNames) return@forEach
+            if (!isSafeSource(file) || !RestoreFileTransaction.isSafeTreeEntry(rootDir, file)) {
+                excluded++
+                return@forEach
+            }
             if (file.isDirectory) {
-                addDirectoryToZipWithExcludes(
+                excluded += addDirectoryToZipWithExcludes(
                     zipOut = zipOut,
                     rootDir = rootDir,
                     currentDir = file,
@@ -646,10 +695,17 @@ class WebDavSync(
                 addFileToZip(zipOut, file, entryPrefix + name)
             }
         }
+        return excluded
     }
 
     companion object {
         /** workspace files 层递归打包时排除的目录名（可重建/巨大/敏感） */
+        /** workspace files 层顶层排除名（系统层/临时/仓库对象库/体积过大） */
+        private val WORKSPACE_TOP_EXCLUDE = setOf(
+            "tmp", "linux", ".git", "node_modules",
+            "local-models", "cache", ".gradle", "build",
+        )
+
         private val WORKSPACE_EXCLUDE_DIRS = setOf(
             "node_modules", "local-models", "cache", ".gradle", "build",
             ".git", "dist", ".next", ".venv",
@@ -662,9 +718,9 @@ class WebDavSync(
         backupFile: File,
         config: WebDavConfig,
         includeSettings: Boolean,
-    ) = withContext(Dispatchers.IO) {
+    ): RestoreOutcome = withContext(Dispatchers.IO) {
         AppLog.i(TAG, "restoreFromBackupFile: Starting restore from ${backupFile.absolutePath}")
-        createPreRestoreSnapshot(backupFile, config, includeSettings)
+        val snapshot = createPreRestoreSnapshot(backupFile, config, includeSettings)
 
         // 恢复条目计数：逐条 i 行收敛为结束时的一条汇总行（"Processing entry"
         // 每条 1 行、跳过条目每条 1 行是恢复 N 个文件 = O(N) 条的主因）。
@@ -680,8 +736,9 @@ class WebDavSync(
         // 不能在这里写库：新库要等下次启动才安装，现在写会被覆盖（迁移包凭证"消失"的根因）。
         val logicalEntries = mutableMapOf<String, String>()
         val jsonBudget = BackupJsonBudget()
-        // 本次调用是否已成功暂存逻辑段（失败回滚时只丢本次的暂存，见 catch）
-        var stagedLogicalThisCall = false
+        // 本次未提交逻辑段暂存 id 与提交状态（失败回滚时只丢本次的，见 catch）
+        var stagedLogicalId: String? = null
+        var logicalCommitted = false
 
         @Suppress("TooGenericExceptionCaught")
         try {
@@ -713,7 +770,7 @@ class WebDavSync(
                                     throw Exception("Failed to restore settings: ${e.message}", e)
                                 }
                             } else {
-                                AppLog.i(TAG, "restoreFromBackupFile: Skipping settings.json (SETTINGS not selected)")
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -722,6 +779,8 @@ class WebDavSync(
                             zipEntry.name == "rikka_hub-shm" -> {
                             if (config.items.contains(WebDavConfig.BackupItem.DATABASE)) {
                                 PendingDatabaseRestore.extractEntry(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -733,6 +792,8 @@ class WebDavSync(
                                 }
                             ) {
                                 if (zipEntry.name.removePrefix("${FileFolders.AVATARS}/").contains('/')) skipEntry(zipEntry, counts) else PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -744,6 +805,8 @@ class WebDavSync(
                                 }
                             ) {
                                 if (zipEntry.name.removePrefix("${FileFolders.UPLOAD}/").contains('/')) skipEntry(zipEntry, counts) else PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -755,6 +818,8 @@ class WebDavSync(
                                 }
                             ) {
                                 PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -766,6 +831,8 @@ class WebDavSync(
                                 }
                             ) {
                                 if (zipEntry.name.removePrefix("${FileFolders.FONTS}/").contains('/')) skipEntry(zipEntry, counts) else PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -777,6 +844,8 @@ class WebDavSync(
                                 }
                             ) {
                                 if (zipEntry.name.removePrefix("${FileFolders.IMAGES}/").contains('/')) skipEntry(zipEntry, counts) else PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -784,6 +853,8 @@ class WebDavSync(
                         zipEntry.name.startsWith("${FileFolders.TOOL_OUTPUTS}/") -> {
                             if (config.items.contains(WebDavConfig.BackupItem.TOOL_OUTPUTS)) {
                                 PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -795,6 +866,8 @@ class WebDavSync(
                                 }
                             ) {
                                 PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -802,6 +875,8 @@ class WebDavSync(
                         zipEntry.name == "AGENTS.md" || zipEntry.name.startsWith("workspaces/") -> {
                             if (config.items.contains(WebDavConfig.BackupItem.WORKSPACE_DOCS)) {
                                 PendingDatabaseRestore.extractFile(stage(), zipEntry.name, zipIn)
+                            } else {
+                                skipEntry(zipEntry, counts)
                             }
                         }
 
@@ -818,7 +893,7 @@ class WebDavSync(
                         }
 
                         else -> {
-                            counts.skipped++
+                            skipEntry(zipEntry, counts)
                         }
                     }
 
@@ -827,32 +902,72 @@ class WebDavSync(
             }
         }
 
-            // 逻辑段暂存（Keystore 密文），由 Application 在新库安装且 Room 打开后写回。
-            // 先暂存再发布数据库：暂存失败时数据库尚未发布，重试仍可进行，
-            // 也不会在下次启动装一个「库已换、逻辑段丢了」的半成品。
+            // 逻辑段先落未提交暂存（Keystore 密文），同批数据库发布成功后
+            // 才提交；无数据库/文件段时提交本身即生效点。任一步失败都只
+            // 丢本次未提交暂存，旧的已接受任务保持不变。
+            val logicalSectionCount = logicalEntries.keys.count {
+                it != "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}"
+            }
+            val stagedContent = databaseStage?.let { PendingDatabaseRestore.hasStagedContent(it) } == true
+            if (!stagedContent && logicalSectionCount == 0) {
+                throw BackupCorruptException(
+                    "Restore archive contains no selected content " +
+                        "(processed ${counts.processed} entries, skipped ${counts.skipped}" +
+                        (if (counts.skippedNames.isEmpty()) "" else ": ${counts.skippedNames.joinToString()}") +
+                        ")",
+                )
+            }
             if (logicalEntries.isNotEmpty()) {
-                PendingLogicalApply.stage(context, logicalEntries)
-                stagedLogicalThisCall = true
+                stagedLogicalId = PendingLogicalApply.stage(context, logicalEntries)
             }
-            databaseStage?.let { stage ->
+            val stage = databaseStage
+            if (stage != null && stagedContent) {
                 PendingDatabaseRestore.prepareForPublish(context, stage)
-                PendingDatabaseRestore.publish(context, stage)
+                PendingDatabaseRestore.publish(context, stage, logicalId = stagedLogicalId)
+            } else if (stage != null) {
+                PendingDatabaseRestore.discardStage(stage)
+                databaseStage = null
             }
+            stagedLogicalId?.let { id ->
+                PendingLogicalApply.commitStaged(context, id)
+                logicalCommitted = true
+            }
+            val stagedDatabase = stagedContent && File(
+                File(context.noBackupFilesDir, "pending-db-restore/pending"),
+                DatabaseBackup.ARCHIVE_DATABASE,
+            ).isFile
+            val stagedFiles = if (stagedContent) {
+                File(context.noBackupFilesDir, "pending-db-restore/pending/payload")
+                    .walkTopDown().count { it.isFile }
+            } else {
+                0
+            }
+            AppLog.i(
+                TAG,
+                "restoreFromBackupFile: Restore staged " +
+                    "(processed ${counts.processed} entries, skipped ${counts.skipped}, " +
+                    "logical sections $logicalSectionCount)",
+            )
+            RestoreOutcome(
+                stagedDatabase = stagedDatabase,
+                stagedFileCount = stagedFiles,
+                logicalSectionCount = logicalSectionCount,
+                skippedEntryCount = counts.skipped,
+                skippedEntryNames = counts.skippedNames.toList(),
+                snapshotCreated = snapshot != null,
+                snapshotUndecryptableCredentials = snapshot?.undecryptableCredentials ?: 0,
+            )
         } catch (failure: Throwable) {
-            // 只清理本次调用自己产生的东西：上一次已成功、等重启生效的 pending/ 与逻辑段暂存不能删。
+            // 只清理本次调用自己产生的东西：上一次已成功、等重启生效的 pending/ 与已提交逻辑段不能删。
             // 暂存目录已不存在 = 已被 publish 移成 pending/（publish 内移动之后的步骤失败），才算本次发布。
             val publishedThisCall = databaseStage?.exists() == false
             databaseStage?.let { PendingDatabaseRestore.discardStage(it) }
-            if (publishedThisCall) PendingDatabaseRestore.discardPending(context)
-            if (stagedLogicalThisCall) PendingLogicalApply.discardStaged(context)
+            if (publishedThisCall && !logicalCommitted) PendingDatabaseRestore.discardPending(context)
+            if (!logicalCommitted) {
+                stagedLogicalId?.let { PendingLogicalApply.discardStaged(context, it) }
+            }
             throw failure
         }
-
-        AppLog.i(
-            TAG,
-            "restoreFromBackupFile: Restore completed successfully " +
-                "(processed ${counts.processed} entries, skipped ${counts.skipped})",
-        )
     }
 
     /**
@@ -864,15 +979,21 @@ class WebDavSync(
         backupFile: File,
         config: WebDavConfig,
         includeSettings: Boolean,
-    ) {
+    ): RestoreSnapshotResult? {
         val selectedNames = config.items.map { it.name }
-        if (!restoreNeedsSnapshot(listZipEntryNames(backupFile), selectedNames, includeSettings)) return
+        if (!restoreNeedsSnapshot(listZipEntryNames(backupFile), selectedNames, includeSettings)) return null
         val snapshotItems =
             (config.items + WebDavConfig.BackupItem.entries.filter { it.name in LogicalDomains.ALL })
                 .distinct()
         // 快照失败不捕获：原异常直接上抛中止恢复，UI 如实报失败原因。
-        restoreSnapshotStore.create {
-            prepareBackupFile(config.copy(items = snapshotItems), requireEncryption = false)
+        // includeSettings 显式传入：只选 DATABASE 的旧配置恢复会覆盖设置，
+        // 快照按勾选重算会漏掉 settings.json。
+        return restoreSnapshotStore.create {
+            prepareBackupFile(
+                config.copy(items = snapshotItems),
+                requireEncryption = false,
+                includeSettingsOverride = includeSettings,
+            )
         }
     }
 
@@ -894,11 +1015,15 @@ class WebDavSync(
         rootDir: File,
         currentDir: File,
         entryPrefix: String,
-    ) {
+    ): Int {
+        var excluded = 0
         currentDir.listFiles()?.forEach { file ->
-            if (!RestoreFileTransaction.isSafeTreeEntry(rootDir, file)) return@forEach
+            if (!isSafeSource(file) || !RestoreFileTransaction.isSafeTreeEntry(rootDir, file)) {
+                excluded++
+                return@forEach
+            }
             if (file.isDirectory) {
-                addDirectoryToZip(
+                excluded += addDirectoryToZip(
                     zipOut = zipOut,
                     rootDir = rootDir,
                     currentDir = file,
@@ -909,6 +1034,7 @@ class WebDavSync(
                 addFileToZip(zipOut, file, "$entryPrefix$relativePath")
             }
         }
+        return excluded
     }
 
     private fun addVirtualFileToZip(zipOut: ZipOutputStream, name: String, content: String) {
@@ -934,7 +1060,9 @@ data class WebDavBackupItem(
  * 计数汇总在 restoreFromBackupFile 结束时的一条 i 行里。
  */
 private fun skipEntry(entry: ZipEntry, counts: RestoreEntryCounts) {
+    if (entry.isDirectory) return
     counts.skipped++
+    if (counts.skippedNames.size < 20) counts.skippedNames += entry.name
 }
 
 /**
@@ -944,6 +1072,7 @@ private fun skipEntry(entry: ZipEntry, counts: RestoreEntryCounts) {
 private class RestoreEntryCounts {
     var processed = 0
     var skipped = 0
+    val skippedNames = mutableListOf<String>()
 
 
 

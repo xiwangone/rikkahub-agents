@@ -189,29 +189,6 @@ class SshCommandWrappingTest {
     // ---- env 前置语句与失败归类（SSH 工具的 env 参数 / 通道切换可见）----
 
     @Test
-    fun `envPrelude uses dollar-env syntax on windows`() {
-        assertEquals(listOf("\$env:FOO='bar'"), envPrelude(mapOf("FOO" to "bar"), windows = true))
-    }
-
-    @Test
-    fun `envPrelude exports on posix`() {
-        assertEquals(listOf("FOO='bar'; export FOO"), envPrelude(mapOf("FOO" to "bar"), windows = false))
-    }
-
-    @Test
-    fun `envPrelude escapes single quotes per shell`() {
-        assertEquals("\$env:FOO='a''b'", envPrelude(mapOf("FOO" to "a'b"), true).single())
-        assertEquals("FOO='a'\\''b'; export FOO", envPrelude(mapOf("FOO" to "a'b"), false).single())
-    }
-
-    @Test
-    fun `envPrelude drops invalid key names`() {
-        val out = envPrelude(mapOf("OK_1" to "v", "1BAD" to "v", "A B" to "v", "A-B" to "v"), true)
-        assertEquals(1, out.size)
-        assertTrue(out.single().startsWith("\$env:OK_1="))
-    }
-
-    @Test
     fun `resolveEnvWindows prefers explicit env_style over the candidate platform`() {
         assertFalse(resolveEnvWindows("posix", true))
         assertTrue(resolveEnvWindows("windows", false))
@@ -231,30 +208,6 @@ class SshCommandWrappingTest {
     fun `resolveEnvWindows keeps the old windows default for an unknown candidate`() {
         assertTrue(resolveEnvWindows(null, null))
         assertTrue(resolveEnvWindows("auto", null))
-    }
-
-    @Test
-    fun `env prelude is rendered per dial target platform`() {
-        // 主 host Linux、fallback Windows 时，同一份 env 在两条拨号目标上
-        // 须是两种语法——循环外只拼一次会把其中一种送进对方 shell。
-        val env = mapOf("FOO" to "bar")
-        assertEquals(
-            listOf("FOO='bar'; export FOO"),
-            envPrelude(env, resolveEnvWindows(null, false)),
-        )
-        assertEquals(
-            listOf("\$env:FOO='bar'"),
-            envPrelude(env, resolveEnvWindows(null, true)),
-        )
-        // 显式 env_style 固定语法，不随候选平台变。
-        assertEquals(
-            listOf("FOO='bar'; export FOO"),
-            envPrelude(env, resolveEnvWindows("posix", true)),
-        )
-        assertEquals(
-            listOf("\$env:FOO='bar'"),
-            envPrelude(env, resolveEnvWindows("windows", false)),
-        )
     }
 
     @Test

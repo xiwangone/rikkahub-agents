@@ -6,6 +6,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.Base64
 
 /** File-only transaction core shared by startup restore and filesystem fixture tests. */
 internal object RestoreFileTransaction {
@@ -20,12 +21,33 @@ internal object RestoreFileTransaction {
         syncDir: (File) -> Unit = ::syncDirectory,
     ) {
         check(!transaction.exists()) { "Unrecovered restore transaction" }
+        // 移动任何原件之前先预检：暂存源必须齐全，且每个目标的日志编码能往返
+        // 解析回同一文件。编码对不上时在这里失败，原件与暂存都原样保留可重试，
+        // 不会走到「原件已移走、回滚又解析不了」的死局。
+        stagedToTargets.forEach { (staged, target) ->
+            require(targets.any { it == target }) { "Install target was not journaled" }
+            require(staged.isFile) { "Missing staged restore file: $staged" }
+        }
+        val identities = targets.map { target ->
+            val identity = identifyTarget(target)
+            check(resolveTarget(identity).canonicalFile == target.canonicalFile) {
+                "Restore target identity does not round-trip: $identity"
+            }
+            identity
+        }
         check(transaction.mkdirs()) { "Cannot create restore transaction" }
         val originals = File(transaction, "originals").apply { check(mkdirs()) }
         val names = targets.indices.map { i -> "$i-${targets[i].name}" }
         val present = targets.map { it.exists() }
-        durableWrite(File(transaction, "journal"), targets.indices.joinToString("\n") { i ->
-            listOf(names[i], present[i].toString(), identifyTarget(targets[i])).joinToString("\t")
+        // 日志 v2：文件名与目标标识一律 Base64url 编码，含换行/制表符的合法
+        // 文件名也能无损往返；旧版制表符分列日志在 rollback 里兼容解析。
+        durableWrite(File(transaction, "journal"), buildString {
+            append("v2\n")
+            targets.indices.forEach { i ->
+                append(encodeJournalField(names[i])).append('\t')
+                append(present[i].toString()).append('\t')
+                append(encodeJournalField(identities[i])).append('\n')
+            }
         })
         syncDir(transaction)
         var operations = 0
@@ -66,21 +88,42 @@ internal object RestoreFileTransaction {
         check(File(transaction, "journal").isFile) { "Restore transaction journal missing" }
         durableWrite(File(transaction, "COMMITTED"), "ok")
         syncDirectory(transaction)
-        check(transaction.deleteRecursively()) { "Cannot remove committed restore journal" }
-        syncDirectory(requireNotNull(transaction.parentFile))
-        if (pending.exists()) check(pending.deleteRecursively()) { "Cannot remove committed staged restore" }
+        finalizeCommitted(transaction, pending)
+    }
+
+    /**
+     * 已提交事务的收尾（正常确认与中断恢复共用，可重复执行）：
+     * 先删 pending 并同步父目录，最后才删带 COMMITTED 标记的事务目录。
+     * 中途退出时下次启动仍能看到 COMMITTED 并重跑本收尾，不会把已安装、
+     * 源文件已移走的任务误当成新恢复。
+     */
+    fun finalizeCommitted(transaction: File, pending: File) {
+        val parent = requireNotNull(transaction.parentFile)
+        if (pending.exists()) {
+            check(pending.deleteRecursively()) { "Cannot remove committed staged restore" }
+            syncDirectory(parent)
+        }
+        if (transaction.exists()) {
+            check(transaction.deleteRecursively()) { "Cannot remove committed restore journal" }
+            syncDirectory(parent)
+        }
     }
 
     fun rollback(transaction: File, resolveTarget: (String) -> File) {
         val journal = File(transaction, "journal")
         check(journal.isFile) { "Restore rollback journal missing; refusing startup" }
         val originals = File(transaction, "originals")
-        journal.readLines().filter { it.isNotBlank() }.forEach { line ->
-            val parts = line.split('\t')
-            check(parts.size == 3)
-            val backup = File(originals, parts[0])
+        val lines = journal.readLines().filter { it.isNotBlank() }
+        val versioned = lines.firstOrNull() == "v2"
+        (if (versioned) lines.drop(1) else lines).forEach { line ->
+            // 旧版日志按制表符分列：只切前两列，目标标识里若含制表符仍可解析。
+            val parts = line.split('\t', limit = 3)
+            check(parts.size == 3) { "Corrupt restore rollback journal record" }
+            val backupName = if (versioned) decodeJournalField(parts[0]) else parts[0]
+            val backup = File(originals, backupName)
             val hadOriginal = parts[1].toBooleanStrict()
-            val target = resolveTarget(parts[2])
+            val identity = if (versioned) decodeJournalField(parts[2]) else parts[2]
+            val target = resolveTarget(identity)
             when {
                 backup.exists() -> { if (target.exists()) check(target.delete()); move(backup, target) }
                 !hadOriginal -> if (target.exists()) check(target.delete())
@@ -119,6 +162,12 @@ internal object RestoreFileTransaction {
         val canonicalEntry = entry.canonicalFile
         return canonicalEntry == canonicalRoot || canonicalEntry.path.startsWith(canonicalRoot.path + File.separator)
     }
+
+    private fun encodeJournalField(value: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
+
+    private fun decodeJournalField(value: String): String =
+        String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)
 
     private fun durableWrite(file: File, text: String) {
         val temp = File(file.parentFile, "${file.name}.tmp")

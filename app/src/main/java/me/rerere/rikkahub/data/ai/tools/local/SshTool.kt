@@ -161,6 +161,86 @@ internal fun runOnSession(session: Session, command: String, timeoutMs: Int, std
     }
 }
 
+
+/**
+ * Run [command] with injected [env] delivered through a protected remote file
+ * instead of assignments spliced into the command text (visible in the remote
+ * process list and command audit logs). POSIX: 0600 file under /tmp, sourced
+ * then deleted by trap. Windows: JSON file in the SFTP home directory with
+ * inheritance removed via icacls before any value is written, loaded then
+ * deleted by the wrapper. Upload/permission failure is explicit; there is no
+ * fallback to putting values in the command.
+ */
+internal fun runWithEnvFile(
+    session: Session,
+    command: String,
+    timeoutMs: Int,
+    stdin: String?,
+    env: Map<String, String>,
+    envWindows: Boolean,
+): JsonObject {
+    if (env.isEmpty()) return runOnSession(session, command, timeoutMs, stdin)
+    val sftp = session.openChannel("sftp") as com.jcraft.jsch.ChannelSftp
+    var remotePath: String? = null
+    try {
+        sftp.connect(timeoutMs.coerceIn(1_000, 30_000))
+        val id = java.util.UUID.randomUUID().toString().replace("-", "")
+        val wrapped = if (envWindows) {
+            val home = sftp.home?.trimEnd('/')?.takeIf { it.isNotBlank() }
+                ?: throw IOException("could not resolve remote home directory for env file")
+            val path = "$home/.rikkahub-env-$id.json"
+            remotePath = path
+            // Empty file first, restrict ACL, only then write values.
+            sftp.put(ByteArrayInputStream(byteArrayOf()), path.sftpLiteral(), com.jcraft.jsch.ChannelSftp.OVERWRITE)
+            val winPath = path.removePrefix("/").replace('/', '\\')
+            val acl = runOnSession(
+                session,
+                "icacls '${winPath.replace("'", "''")}' /inheritance:r " +
+                    "\"\$env:USERNAME`:F\" \"SYSTEM:F\" \"Administrators:F\"; exit \$LASTEXITCODE",
+                timeoutMs.coerceIn(1_000, 30_000),
+            )
+            val aclExit = (acl["exit_code"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.toIntOrNull()
+            if (aclExit != 0) {
+                throw IOException("could not restrict env file ACL (icacls exit=$aclExit); env was not sent")
+            }
+            sftp.put(
+                ByteArrayInputStream(buildWindowsEnvJson(env).toByteArray(Charsets.UTF_8)),
+                path.sftpLiteral(),
+                com.jcraft.jsch.ChannelSftp.APPEND,
+            )
+            wrapWindowsEnvFileCommand(command, winPath)
+        } else {
+            val path = "/tmp/.rikkahub-env-$id"
+            remotePath = path
+            sftp.put(ByteArrayInputStream(byteArrayOf()), path.sftpLiteral(), com.jcraft.jsch.ChannelSftp.OVERWRITE)
+            sftp.chmod(0b110_000_000, path.sftpLiteral())
+            val mode = sftp.lstat(path.sftpLiteral()).permissions and 0x1FF
+            if (mode != 0b110_000_000) {
+                throw IOException(
+                    "env file mode is ${mode.toString(8)}, expected 600; env was not sent",
+                )
+            }
+            sftp.put(
+                ByteArrayInputStream(buildPosixEnvFileContent(env).toByteArray(Charsets.UTF_8)),
+                path.sftpLiteral(),
+                com.jcraft.jsch.ChannelSftp.APPEND,
+            )
+            wrapPosixEnvFileCommand(command, path)
+        }
+        return runOnSession(session, wrapped, timeoutMs, stdin)
+    } finally {
+        // Wrapper/trap normally deletes the file; this covers upload failures
+        // and commands that never started.
+        remotePath?.let { path -> runCatching { sftp.rm(path.sftpLiteral()) } }
+        runCatching { sftp.disconnect() }
+    }
+}
+
+/** Escape SFTP glob characters so a path is treated as a literal. */
+internal fun String.sftpLiteral(): String =
+    replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+        .replace("[", "\\[").replace("]", "\\]")
+
 /**
  * One-shot SSH exec — for hosts the user doesn't want to save (anonymous / ad-hoc / one-time).
  * For frequently-used hosts, prefer save_ssh_host + ssh_exec_saved which is shorter for the LLM
@@ -269,12 +349,14 @@ fun sshExecTool(context: Context, settingsStore: SettingsStore? = null): Tool = 
         // 仍未解析出来时保持旧默认 Windows。
         val envStyle = p.optString("env_style")
         val envWindows = resolveEnvWindows(envStyle, resolvedWindows)
-        val envPrefix =
-            if (!background && env.isNotEmpty()) envPrelude(env, envWindows) else emptyList()
-        val effectiveCommand =
-            if (envPrefix.isEmpty()) detachedCmd else joinCommandBatch(envPrefix + listOf(detachedCmd))
+        // Env values travel in a protected remote file (see runWithEnvFile),
+        // never as assignments in the command text.
         val payload = runCancellableSshOp(timeoutSec * 1000L) { sessionRef ->
-            execOneShot(context, host, port, user, auth, effectiveCommand, timeoutSec * 1000, sessionRef, stdin)
+            execOneShot(
+                context, host, port, user, auth, detachedCmd, timeoutSec * 1000, sessionRef, stdin,
+                env = if (background) emptyMap() else env,
+                envWindows = envWindows,
+            )
         }
         // 由 `$$` 解析出的注入值：返回前在所有字符串字段（stdout/stderr/partial_*/error 消息）里替换为占位符
         val maskedPayload = injected.maskJsonObjectWithNote(payload, noteKey = "mask_note")
@@ -307,9 +389,29 @@ internal suspend fun runCancellableSshOp(
     block: suspend (sessionRef: AtomicReference<Session?>) -> JsonObject,
 ): JsonObject {
     val sessionRef = AtomicReference<Session?>(null)
+    val completed = java.util.concurrent.atomic.AtomicBoolean(false)
     return try {
-        withTimeoutOrNull(timeoutMs) { block(sessionRef) }
-            ?: ToolErrors.envelopeFor(error = "timeout", message = "Operation timed out", hint = "Retry; if it persists, narrow the scope of the operation.")
+        coroutineScope {
+            // Watchdog: withTimeoutOrNull only returns after the cancelled block
+            // finishes, and a JSch blocking read may ignore interruption. Closing
+            // the session at the deadline is what actually unblocks it.
+            val watchdog = launch {
+                delay(timeoutMs)
+                if (!completed.get()) {
+                    sessionRef.get()?.let { s ->
+                        if (onForceDisconnect != null) onForceDisconnect(s)
+                        else runCatching { s.disconnect() }
+                    }
+                }
+            }
+            try {
+                withTimeoutOrNull(timeoutMs) { block(sessionRef) }
+                    ?: ToolErrors.envelopeFor(error = "timeout", message = "Operation timed out", hint = "Retry; if it persists, narrow the scope of the operation.")
+            } finally {
+                completed.set(true)
+                watchdog.cancel()
+            }
+        }
     } finally {
         // Forcibly disconnect the session if it's still open. Safe to call on an already-
         // disconnected session — JSch's Session.disconnect is idempotent.
@@ -353,6 +455,12 @@ internal suspend fun execOneShot(
      * 默认 false。
      */
     useSessionCache: Boolean = false,
+    /** Logical host identity for known_hosts when [host] is an alternate dial address. */
+    hostKeyAlias: String? = null,
+    logicalPort: Int = port,
+    /** Injected env delivered via a protected remote file, never in the command text. */
+    env: Map<String, String> = emptyMap(),
+    envWindows: Boolean = false,
 ): JsonObject {
     // Stage 1 (suspend): low-level reachability probe in parallel across every transport.
     // JSch's connect timeout fires at the END of the SSH handshake, so when the network is
@@ -374,17 +482,21 @@ internal suspend fun execOneShot(
     // 短时会话复用（B-2）：useSessionCache=true 时每次建连都先查缓存，命中直接用，
     // miss 才握手；host-key 轮换的重试也走同一入口（首连失败不进缓存，重试仍是新握手）。
     // 返回（连接，建连时用的缓存键）：键只在建连时算一次，未开缓存时为 null。
+    val presentedKey = AtomicReference<PresentedHostKey?>(null)
     suspend fun connectOnce(): Pair<SshConnection, SshSessionKey?> {
         val key = if (useSessionCache) {
-            SshSessionKey(host, port, user, auth.cacheFingerprint(), jump?.cacheKeyPart())
+            SshSessionKey(
+                host, port, user, auth.cacheFingerprint(), jump?.cacheKeyPart(),
+                sshConfigFingerprint(extraOptions, hostKeyAlias, logicalPort),
+            )
         } else {
             null
         }
         val connection = if (key == null) {
-            connectSshWithRetry(context, host, port, user, auth, timeoutMs, outcome.winningNetwork, jump, extraOptions)
+            connectSshWithRetry(context, SshConnectTarget(host, port, user, auth, extraOptions, hostKeyAlias, logicalPort), timeoutMs, outcome.winningNetwork, jump) { presentedKey.set(it) }
         } else {
             val leased = sharedSshSessionCache.acquire(key, outcome.winningLabel) {
-                connectSshWithRetry(context, host, port, user, auth, timeoutMs, outcome.winningNetwork, jump, extraOptions)
+                connectSshWithRetry(context, SshConnectTarget(host, port, user, auth, extraOptions, hostKeyAlias, logicalPort), timeoutMs, outcome.winningNetwork, jump) { presentedKey.set(it) }
             }
             if (leased.fromCache) {
                 AppLog.i(TAG_SSH, "ssh session reused for $host:$port (cached)")
@@ -399,16 +511,25 @@ internal suspend fun execOneShot(
     } catch (e: CancellationException) {
         throw e
     } catch (error: Throwable) {
-        if (!allowHostKeyRotation || !isHostKeyChange(error.message)) {
+        // Rotation is an explicit per-host opt-in. It only fires on a confirmed
+        // key-change error, and it pins the exact key presented in the refused
+        // handshake: the retry must present that same key, never trust-on-first-use
+        // whatever answers the second attempt.
+        val presented = presentedKey.get()
+        val trustHost = hostKeyAlias?.takeIf { it.isNotBlank() } ?: host
+        val rotationAllowed = allowHostKeyRotation && isConfirmedHostKeyChange(error.message)
+        val presentedMatches = presented != null &&
+            presented.host in knownHostsForms(trustHost, logicalPort)
+        if (!rotationAllowed || !presentedMatches) {
             AppLog.w(TAG_SSH, "ssh handshake failed in ${System.currentTimeMillis() - handshakeStart}ms", error)
             return wrapConnectError(host, error)
         }
-        val forgotten = runCatching { forgetHostKey(context, host) }.getOrNull()
-        if (forgotten == null) {
-            AppLog.w(TAG_SSH, "ssh handshake failed in ${System.currentTimeMillis() - handshakeStart}ms (forget host key failed)", error)
+        val pinned = runCatching { pinHostKey(context, trustHost, logicalPort, presented) }.getOrNull()
+        if (pinned == null) {
+            AppLog.w(TAG_SSH, "ssh handshake failed in ${System.currentTimeMillis() - handshakeStart}ms (pin host key failed)", error)
             return wrapConnectError(host, error)
         }
-        AppLog.i(TAG_SSH, "host key changed for $host, forgot ${forgotten.totalRemoved} stored key(s), retrying once")
+        AppLog.i(TAG_SSH, "host key changed for $trustHost, pinned presented ${presented.type} key, retrying once")
         try {
             connectOnce()
         } catch (e: CancellationException) {
@@ -424,6 +545,32 @@ internal suspend fun execOneShot(
     AppLog.i(TAG_SSH, "ssh session up via ${outcome.winningLabel ?: "default"} in ${System.currentTimeMillis() - handshakeStart}ms")
 
     // Stage 3 (blocking IO, interruptible): 命令执行。
+    return executeOnSshSession(
+        context, host, port, session, tunnel, cacheKey, sessionRef,
+        SshExecRequest(command, timeoutMs, stdin, env, envWindows),
+    )
+}
+
+/** 一次远程命令执行的请求参数（命令/超时/stdin/注入环境）。 */
+private class SshExecRequest(
+    val command: String,
+    val timeoutMs: Int,
+    val stdin: String?,
+    val env: Map<String, String>,
+    val envWindows: Boolean,
+)
+
+@Suppress("TooGenericExceptionCaught") // 阻塞执行与取消清理跨多类失败，统一收尾防会话泄漏。
+private suspend fun executeOnSshSession(
+    context: Context,
+    host: String,
+    port: Int,
+    session: Session,
+    tunnel: JumpHostProxy?,
+    cacheKey: SshSessionKey?,
+    sessionRef: AtomicReference<Session?>,
+    request: SshExecRequest,
+): JsonObject {
     return try {
         runInterruptible(Dispatchers.IO) {
             // 平台判定回填：banner 结论落盘，供**后续**同主机的命令包装判定使用
@@ -436,7 +583,10 @@ internal suspend fun execOneShot(
                 }
             }
             try {
-                val result = runOnSession(session, command, timeoutMs, stdin)
+                val result = runWithEnvFile(
+                    session, request.command, request.timeoutMs, request.stdin,
+                    request.env, request.envWindows,
+                )
                 // 主机探针不在这里跑：探针最坏 30s，会吃掉调用方超时预算、丢弃已成功的
                 // 命令输出（副作用已发生、模型重试会重复执行）。探针只走显式入口
                 // （测试连接）或 AUTO 模式的进工作区自动补一次（独立协程 + 自有会话 +
@@ -477,20 +627,17 @@ private fun finishSshSession(
         runCatching { tunnel?.close() }
         return
     }
-    if (keepIfAlive && session.isConnected) sharedSshSessionCache.release(cacheKey) else sharedSshSessionCache.invalidate(cacheKey, session)
+    if (keepIfAlive && session.isConnected) sharedSshSessionCache.release(cacheKey, session) else sharedSshSessionCache.invalidate(cacheKey, session)
 }
 
 @Suppress("TooGenericExceptionCaught") // JSch and network APIs cross several unchecked/checked failure types; preserve retries without catching cancellation.
 internal suspend fun connectSshWithRetry(
     context: Context,
-    host: String,
-    port: Int,
-    user: String,
-    auth: SshAuth,
+    target: SshConnectTarget,
     timeoutMs: Int,
     initialNetwork: android.net.Network?,
     jump: JumpSpec?,
-    extraOptions: String?,
+    onHostKeyChanged: ((PresentedHostKey) -> Unit)? = null,
 ): SshConnection {
     var attempt = 0
     while (attempt < 2) {
@@ -499,8 +646,8 @@ internal suspend fun connectSshWithRetry(
             // 每次重试重新选网，避免继续绑定已失效的Wi-Fi/蜂窝网络。
             // 探测是 suspend 的（包 runBlocking 会占住 IO 线程且取消不传导），故重试循环
             // 本身要是 suspend；每轮阻塞的 JSch 握手单独包进 runInterruptible。
-            val network = if (attempt == 1) initialNetwork else probeNetworkForRetry(context, jump, host, port)
-            return connectSshOnce(context, host, port, user, auth, timeoutMs, network, jump, extraOptions)
+            val network = if (attempt == 1) initialNetwork else probeNetworkForRetry(context, jump, target.host, target.port)
+            return connectSshOnce(context, target, timeoutMs, network, jump, onHostKeyChanged)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: InterruptedException) {
@@ -526,18 +673,15 @@ internal suspend fun connectSshWithRetry(
  */
 internal suspend fun connectSshOnce(
     context: Context,
-    host: String,
-    port: Int,
-    user: String,
-    auth: SshAuth,
+    target: SshConnectTarget,
     timeoutMs: Int,
     network: android.net.Network?,
     jump: JumpSpec?,
-    extraOptions: String?,
+    onHostKeyChanged: ((PresentedHostKey) -> Unit)? = null,
 ): SshConnection {
     val jsch = newJSch(context)
     val resources = runInterruptible(Dispatchers.IO) {
-        connectSingleSshAttempt(jsch, host, port, user, auth, timeoutMs, network, jump, extraOptions)
+        connectSingleSshAttempt(jsch, target, timeoutMs, network, jump, onHostKeyChanged)
     }
     if (jump != null) {
         connectJumpTarget(resources.session, resources.tunnel, timeoutMs)
@@ -547,32 +691,39 @@ internal suspend fun connectSshOnce(
 
 private fun connectSingleSshAttempt(
     jsch: com.jcraft.jsch.JSch,
-    host: String,
-    port: Int,
-    user: String,
-    auth: SshAuth,
+    target: SshConnectTarget,
     timeoutMs: Int,
     network: android.net.Network?,
     jump: JumpSpec?,
-    extraOptions: String?,
+    onHostKeyChanged: ((PresentedHostKey) -> Unit)? = null,
 ): SshConnection {
+    val host = target.host
+    val port = target.port
+    val user = target.user
+    val auth = target.auth
+    val extraOptions = target.extraOptions
+    val hostKeyAlias = target.hostKeyAlias
+    val logicalPort = target.logicalPort
     var tunnel: JumpHostProxy? = null
     var session: com.jcraft.jsch.Session? = null
     var keepResources = false
     try {
         val connected = if (jump != null) {
-            val jumpSession = openSshSession(jsch, jump.host, jump.port, jump.user, jump.auth, timeoutMs, network = network)
+            val jumpSession = openSshSession(jsch, SshConnectTarget(jump.host, jump.port, jump.user, jump.auth), timeoutMs, network = network)
             val jumpTunnel = JumpHostProxy(jumpSession, 30_000L)
             tunnel = jumpTunnel
             jsch.getSession(user, host, port).also { target ->
                 session = target
-                if (host != target.host) target.setHostKeyAlias(host)
+                val trustHost = hostKeyAlias?.takeIf { it.isNotBlank() } ?: host
+                if (trustHost != target.host || port != logicalPort) target.setHostKeyAlias(trustHost)
                 if (!auth.password.isNullOrBlank()) target.setPassword(auth.password)
                 // 跳板目标主机的密钥校验与直连同一口径：首次信任、变更拒绝
                 // （AcceptNewHostKeyRepository；JSch 本身没有 "accept-new"）。
-                installHostKeyVerification(jsch, target, port)
+                installHostKeyVerification(jsch, target, logicalPort, onHostKeyChanged)
                 target.setConfig(Properties().apply {
                     setProperty("PreferredAuthentications", preferredAuthentications(auth))
+                    // Same per-host options as the direct path; trust keys stay protected.
+                    applyExtraSshOptions(this, extraOptions, host)
                 })
                 installSshIdentity(jsch, auth)
                 if (!auth.proxyCommand.isNullOrBlank()) {
@@ -580,12 +731,12 @@ private fun connectSingleSshAttempt(
                     // 一个会话只能用一个）：记一条警告，不静默。
                     AppLog.w(TAG_SSH, "proxy command ignored for $host: jump host takes precedence")
                 }
-                target.serverAliveInterval = SERVER_ALIVE_INTERVAL_MS
-                target.serverAliveCountMax = SERVER_ALIVE_COUNT_MAX
+                target.serverAliveInterval = sshOptionInt(extraOptions, "ServerAliveInterval") ?: SERVER_ALIVE_INTERVAL_MS
+                target.serverAliveCountMax = sshOptionInt(extraOptions, "ServerAliveCountMax") ?: SERVER_ALIVE_COUNT_MAX
                 target.setProxy(jumpTunnel)
             }
         } else {
-            openSshSession(jsch, host, port, user, auth, timeoutMs, network = network, extraOptions = extraOptions)
+            openSshSession(jsch, target, timeoutMs, network = network, onHostKeyChanged = onHostKeyChanged)
         }
         session = connected
         // 跳板目标的握手在重试循环里单独做（suspend 看门狗），这里只建会话、不连接。
@@ -655,6 +806,19 @@ internal fun isHostKeyChange(msg: String?): Boolean {
 }
 
 /** 是否认证失败：命中则不重试，避免锁死账户。异常文案与 auth_failed 错误码都识别；终端页、测连通、重试门与 fallback 判定共用同一口径。 */
+/**
+ * Narrow host-key-change signal that may trigger the opt-in rotation path.
+ * [isHostKeyChange] stays broad for error classification; rotation (which
+ * replaces trust) requires a confirmed change message.
+ */
+internal fun isConfirmedHostKeyChange(msg: String?): Boolean {
+    val m = msg.orEmpty()
+    return m.contains("HostKey has been changed", ignoreCase = true) ||
+        m.contains("REMOTE HOST IDENTIFICATION HAS CHANGED", ignoreCase = true) ||
+        m.contains("identification has changed", ignoreCase = true) ||
+        m.contains("host_key_changed", ignoreCase = true)
+}
+
 internal fun isAuthFailure(msg: String?): Boolean {
     val m = msg.orEmpty()
     return m.contains("Auth fail", ignoreCase = true) ||
@@ -692,21 +856,29 @@ internal fun wrapConnectError(host: String, e: Throwable): JsonObject {
     return ToolErrors.envelopeFor(error = "connect_failed", message = "Connection failed", hint = "Check the host/port and retry.", extra = ToolErrors.extraOf("host" to host, "reason" to (msg.ifBlank { e::class.simpleName ?: "unknown" })))
 }
 
-private fun writeKnownHostsWithoutHost(
-    tempFile: File,
-    currentKeys: List<com.jcraft.jsch.HostKey>,
-    host: String,
-) {
-    FileOutputStream(tempFile).bufferedWriter(Charsets.UTF_8).use { writer ->
-        for (key in currentKeys) {
-            if (key.host == host) continue
-            val marker = key.marker?.takeIf { it.isNotEmpty() }
-            if (marker != null) writer.append('@').append(marker).append(' ')
-            writer.write(key.host)
-            writer.write(" ${key.type} ${key.key}")
-            writer.newLine()
+/** Rewrite [file] from [lines] via temp file + atomic replace. Caller holds the file lock. */
+private fun writeKnownHostsLines(file: File, lines: List<String>) {
+    val parent = file.parentFile ?: throw IOException("known_hosts has no parent directory")
+    if (!parent.exists() && !parent.mkdirs()) {
+        throw IOException("Could not create known_hosts directory ${parent.absolutePath}")
+    }
+    val temp = File(parent, "${file.name}.tmp-${System.nanoTime()}")
+    try {
+        FileOutputStream(temp).bufferedWriter(Charsets.UTF_8).use { writer ->
+            lines.forEach { writer.appendLine(it) }
+        }
+        replaceFilePreservingTarget(temp, file)
+    } finally {
+        if (temp.exists() && !runCatching { temp.delete() }.getOrDefault(false)) {
+            AppLog.w(TAG_SSH, "Could not remove temporary known_hosts file ${temp.name}")
         }
     }
+}
+
+/** True when a known_hosts line records a key for one of [forms] (comma lists included). */
+internal fun knownHostsLineMatches(line: String, forms: Set<String>): Boolean {
+    val slot = knownHostsSlot(line) ?: return false
+    return slot.first.split(",").any { it in forms }
 }
 
 /** [forgetHostKey] 的清理结果：App 与 Vault 两份 known_hosts 各自清掉的条数。 */
@@ -718,69 +890,70 @@ internal data class ForgetHostKeyResult(
 }
 
 /**
- * Remove all stored host keys for [host] from both known_hosts files: the app's
- * `filesDir/known_hosts` and the Vault's legacy `filesDir/vault_known_hosts`. Use after the
- * user confirms they reinstalled the remote — the next connect will trust the new key per
- * the trust-on-first-use policy (AcceptNewHostKeyRepository).
- *
- * IMPORTANT: JSch's [com.jcraft.jsch.HostKeyRepository.remove] only updates the in-memory
- * KnownHosts; it does not write back to the file. JSch's KnownHosts.dump(OutputStream)
- * exists but is package-private, so we manually re-serialise the in-memory list to the
- * known_hosts(5) format. Without this, the next newJSch() reloads from the unchanged file
- * and the "host key changed" error returns immediately — i.e. ssh_forget_host_key silently
- * no-ops.
- *
- * A missing Vault file counts as 0 removed, not an error (the Vault side only writes its
- * file on first connect, so a host touched only via saved hosts has no entry there).
+ * Remove stored host keys for [host] from both known_hosts files. The read,
+ * filter and rewrite happen inside the per-file lock on the latest on-disk
+ * lines, so a concurrent first-use record for another host is preserved.
+ * With [port] set, only that endpoint's forms (bare + [host]:port) are
+ * removed; without it every form for the host goes (explicit forget tool).
  */
-internal fun forgetHostKey(context: Context, host: String): ForgetHostKeyResult {
-    val appRemoved = forgetHostKeyFromFile(newJSch(context), knownHostsFile(context), host)
+internal fun forgetHostKey(context: Context, host: String, port: Int? = null): ForgetHostKeyResult {
+    val forms = if (port == null) null else knownHostsForms(host, port)
+    val appRemoved = forgetHostKeyFromFile(knownHostsFile(context), host, forms)
     val vaultFile = File(context.filesDir, "vault_known_hosts")
-    val vaultRemoved = if (!vaultFile.exists()) {
-        0
-    } else {
-        val vaultJsch = com.jcraft.jsch.JSch()
-        runCatching { vaultJsch.setKnownHosts(vaultFile.absolutePath) }
-        forgetHostKeyFromFile(vaultJsch, vaultFile, host)
-    }
+    val vaultRemoved = if (!vaultFile.exists()) 0 else forgetHostKeyFromFile(vaultFile, host, forms)
     return ForgetHostKeyResult(appRemoved, vaultRemoved)
 }
 
-/**
- * Remove all stored host keys for [host] from one known_hosts file, using [jsch]'s
- * in-memory repository (already loaded from [file]) as the source of truth and writing
- * the remainder back with the shared serialiser. Returns the removed count; 0 removes
- * nothing and leaves the file untouched.
- */
-private fun forgetHostKeyFromFile(
-    jsch: com.jcraft.jsch.JSch,
-    file: File,
-    host: String,
-): Int {
-    val repo = jsch.hostKeyRepository
-    val currentKeys = repo.hostKey?.toList().orEmpty()
-    val removed = currentKeys.count { it.host == host }
-    if (removed == 0) return 0
-
-    val parent = file.parentFile ?: throw IOException("known_hosts has no parent directory")
-    if (!parent.exists() && !parent.mkdirs()) {
-        throw IOException("Could not create known_hosts directory ${parent.absolutePath}")
-    }
-    // 与 persistKnownHosts 同一把跨实例锁：并发首连的持久化不会被这里的
-    // 全量重写覆盖掉刚写入的记录。
+private fun forgetHostKeyFromFile(file: File, host: String, forms: Set<String>?): Int {
+    if (!file.exists()) return 0
     synchronized(knownHostsLock(file)) {
-        val temp = File(parent, "${file.name}.tmp-${System.nanoTime()}")
-        try {
-            writeKnownHostsWithoutHost(temp, currentKeys, host)
-            replaceFilePreservingTarget(temp, file)
-        } finally {
-            if (temp.exists() && !runCatching { temp.delete() }.getOrDefault(false)) {
-                AppLog.w(TAG_SSH, "Could not remove temporary known_hosts file ${temp.name}")
+        val lines = file.readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+        val kept = lines.filterNot { line ->
+            if (forms != null) {
+                knownHostsLineMatches(line, forms)
+            } else {
+                val slot = knownHostsSlot(line)
+                slot != null && slot.first.split(",").any {
+                    it == host || (it.startsWith("[$host]:"))
+                }
             }
         }
+        val removed = lines.size - kept.size
+        if (removed == 0) return 0
+        writeKnownHostsLines(file, kept)
+        return removed
     }
+}
 
-    // Keep the in-memory view unchanged unless the durable file update succeeded.
-    repo.remove(host, null)
+/**
+ * Pin [presented] as the trusted key for one logical endpoint, replacing its
+ * previous records in the app trust store and clearing the legacy vault
+ * store entry. Used by the opt-in rotation path: the retry then verifies
+ * against exactly this key instead of trusting whatever answers next.
+ */
+internal fun pinHostKey(
+    context: Context,
+    host: String,
+    port: Int,
+    presented: PresentedHostKey,
+): Int {
+    val forms = knownHostsForms(host, port)
+    val file = knownHostsFile(context)
+    var removed = 0
+    synchronized(knownHostsLock(file)) {
+        val lines = if (file.exists()) {
+            file.readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+        } else {
+            emptyList()
+        }
+        val kept = lines.filterNot { knownHostsLineMatches(it, forms) }
+        removed = lines.size - kept.size
+        val pinned = forms.map { form -> "$form ${presented.type} ${presented.keyBase64}" }
+        writeKnownHostsLines(file, kept + pinned)
+    }
+    val vaultFile = File(context.filesDir, "vault_known_hosts")
+    if (vaultFile.exists()) {
+        removed += forgetHostKeyFromFile(vaultFile, host, forms)
+    }
     return removed
 }

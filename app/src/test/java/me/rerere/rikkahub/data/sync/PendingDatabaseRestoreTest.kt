@@ -131,6 +131,49 @@ class PendingDatabaseRestoreTest {
     }
 
     @Test
+    fun `file names with tab and newline survive manifest and journal`() {
+        val stage = PendingDatabaseRestore.createStage(context)
+        val weirdName = "skills/a\tb\nc.txt"
+        PendingDatabaseRestore.extractFile(stage, weirdName, "payload".byteInputStream())
+        PendingDatabaseRestore.publish(context, stage)
+
+        assertTrue(PendingDatabaseRestore.applyAtStartup(context))
+        assertEquals("payload", File(context.filesDir, weirdName).readText())
+        PendingDatabaseRestore.confirmStartup(context)
+        assertFalse(File(restoreRoot(), "pending").exists())
+        assertFalse(File(restoreRoot(), "installing").exists())
+        File(context.filesDir, "skills").deleteRecursively()
+    }
+
+    @Test
+    fun `corrupt manifest is quarantined instead of bricking startup`() {
+        val pending = File(restoreRoot(), "pending").apply { mkdirs() }
+        File(pending, "manifest").writeText("v9\ndatabase=false\n")
+
+        assertFalse(PendingDatabaseRestore.applyAtStartup(context))
+        assertFalse(pending.exists())
+        assertTrue(
+            restoreRoot().listFiles().orEmpty().any { it.name.startsWith("pending.failed-") },
+        )
+    }
+
+    @Test
+    fun `archive database name maps to live database target`() {
+        assumeNativeSqlite()
+        helper.createDatabase(currentDb, AppDatabase.VERSION).close()
+        val stage = PendingDatabaseRestore.createStage(context)
+        Files.copy(context.getDatabasePath(currentDb).toPath(), File(stage, "rikka_hub.db").toPath())
+        PendingDatabaseRestore.publish(context, stage)
+
+        assertTrue(PendingDatabaseRestore.applyAtStartup(context))
+        val live = context.getDatabasePath("rikka_hub")
+        assertTrue(live.isFile)
+        assertEquals(AppDatabase.VERSION, rawVersion(live))
+        PendingDatabaseRestore.confirmStartup(context)
+        context.deleteDatabase("rikka_hub")
+    }
+
+    @Test
     fun `no pending restore is a no-op`() {
         assertFalse(PendingDatabaseRestore.applyAtStartup(context))
     }

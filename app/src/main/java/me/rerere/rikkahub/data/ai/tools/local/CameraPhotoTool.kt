@@ -23,13 +23,13 @@ import java.util.Locale
 import java.util.UUID
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 
-private const val PICTURES_SUBDIR = "RikkaHub Agents"
+private const val PICTURES_SUBDIR = "Yao"
 
 fun cameraPhotoTool(context: Context, buffer: CameraResultBuffer): Tool = Tool(
     name = "take_photo",
     description = """
         Open the system camera so the user can take a photo. The captured image is saved to the
-        device's Pictures/RikkaHub Agents folder and is returned to you as a visible image attachment
+        device's Pictures/Yao folder and is returned to you as a visible image attachment
         so you can see what was photographed. The user must explicitly take the photo.
     """.trimIndent().replace("\n", " "),
     parameters = { InputSchema.Obj(properties = buildJsonObject {}) },

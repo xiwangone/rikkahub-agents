@@ -50,6 +50,13 @@ private const val TAG_HOST_KEY = "HostKeyRepository"
  * connect re-trusts. A record failure (unparseable key blob) refuses the
  * connection instead: an unrecordable key cannot be verified later.
  */
+/** A host key presented during a handshake, captured when it conflicts with the trust store. */
+internal data class PresentedHostKey(
+    val host: String,
+    val type: String,
+    val keyBase64: String,
+)
+
 internal class AcceptNewHostKeyRepository(
     private val delegate: HostKeyRepository,
     /**
@@ -58,9 +65,47 @@ internal class AcceptNewHostKeyRepository(
      * `[host]:port` record form; defaults to 22 (no alternate form).
      */
     private val port: Int = 22,
+    /** Backing known_hosts file: the trust decision, reload and persist share its lock. */
+    private val backingFile: File? = null,
+    /** Receives the presented key whenever check() refuses a changed/new-type key. */
+    private val onChanged: ((PresentedHostKey) -> Unit)? = null,
     private val persist: () -> Unit,
 ) : HostKeyRepository {
     override fun check(host: String, key: ByteArray): Int {
+        val file = backingFile ?: return checkLocked(host, key)
+        // Decision and persist must be one critical section: two sessions that
+        // each loaded an empty store would otherwise both trust different keys
+        // for the same endpoint, and a forget racing a first-use persist could
+        // resurrect or drop unrelated records.
+        return synchronized(knownHostsLock(file)) {
+            reloadDelegate(file)
+            checkLocked(host, key)
+        }
+    }
+
+    /** Refresh the in-memory delegate from disk so the decision uses the latest records. */
+    private fun reloadDelegate(file: File) {
+        if (!file.exists()) return
+        val fresh = JSch()
+        runCatching { fresh.setKnownHosts(file.absolutePath) }.onFailure {
+            AppLog.w(TAG_HOST_KEY, "accept-new: could not reload known_hosts, using in-memory records", it)
+            return
+        }
+        val freshKeys = fresh.hostKeyRepository.hostKey?.toList().orEmpty()
+        val current = delegate.hostKey?.toList().orEmpty()
+        if (freshKeys.map { knownHostsLine(it) } == current.map { knownHostsLine(it) }) return
+        current.forEach { runCatching { delegate.remove(it.host, it.type) } }
+        freshKeys.forEach { runCatching { delegate.add(it, null) } }
+    }
+
+    private fun reportChanged(host: String, key: ByteArray) {
+        val type = runCatching { HostKey(host, key).type }.getOrDefault("unknown")
+        onChanged?.invoke(
+            PresentedHostKey(host, type, Base64.getEncoder().encodeToString(key)),
+        )
+    }
+
+    private fun checkLocked(host: String, key: ByteArray): Int {
         return when (delegate.check(host, key)) {
             HostKeyRepository.OK -> HostKeyRepository.OK
             HostKeyRepository.NOT_INCLUDED -> {
@@ -87,6 +132,7 @@ internal class AcceptNewHostKeyRepository(
                         }
                         HostKeyRepository.CHANGED -> {
                             AppLog.w(TAG_HOST_KEY, "accept-new: $host presented a changed key (recorded under $alt); refusing")
+                            reportChanged(host, key)
                             return HostKeyRepository.CHANGED
                         }
                         else -> { /* no same-type key under the alternate form; fall through */ }
@@ -99,6 +145,7 @@ internal class AcceptNewHostKeyRepository(
                 // A host we already hold any key for is therefore not new: refuse.
                 if (hasAnyKeyFor(host)) {
                     AppLog.w(TAG_HOST_KEY, "accept-new: $host presented a key of a new type while another type is trusted; refusing")
+                    reportChanged(host, key)
                     return HostKeyRepository.CHANGED
                 }
                 // Trust on first use: record the presented key before proceeding.
@@ -108,9 +155,13 @@ internal class AcceptNewHostKeyRepository(
                 }.onFailure {
                     AppLog.w(TAG_HOST_KEY, "accept-new: could not record host key for $host", it)
                 }.isSuccess
+                if (!recorded) reportChanged(host, key)
                 if (recorded) HostKeyRepository.OK else HostKeyRepository.CHANGED
             }
-            else -> HostKeyRepository.CHANGED
+            else -> {
+                reportChanged(host, key)
+                HostKeyRepository.CHANGED
+            }
         }
     }
 
@@ -196,9 +247,21 @@ internal fun isProtectedSshOption(key: String): Boolean =
  * the wrapper uses it to find the alternate `[host]:port` record form when
  * the session checked the bare host alias.
  */
-internal fun installHostKeyVerification(jsch: JSch, session: Session, port: Int = 22) {
+internal fun installHostKeyVerification(
+    jsch: JSch,
+    session: Session,
+    port: Int = 22,
+    onChanged: ((PresentedHostKey) -> Unit)? = null,
+) {
+    val backing = jsch.hostKeyRepository.knownHostsRepositoryID
+        .takeIf { it.isNotBlank() }?.let { File(it) }
     session.setHostKeyRepository(
-        AcceptNewHostKeyRepository(jsch.hostKeyRepository, port = port) { persistKnownHosts(jsch) },
+        AcceptNewHostKeyRepository(
+            jsch.hostKeyRepository,
+            port = port,
+            backingFile = backing,
+            onChanged = onChanged,
+        ) { persistKnownHosts(jsch) },
     )
     session.setConfig("StrictHostKeyChecking", "yes")
 }
@@ -250,7 +313,10 @@ internal fun persistKnownHosts(file: File, repository: HostKeyRepository) {
         if (file.exists()) {
             file.readLines(Charsets.UTF_8).forEach { line -> if (line.isNotBlank()) merged.add(line) }
         }
-        merged.addAll(ours)
+        // On a same host+type conflict the on-disk record wins: a stale
+        // in-memory snapshot must not replace a key another session pinned.
+        val diskSlots = merged.mapNotNull { knownHostsSlot(it) }.toSet()
+        ours.filter { knownHostsSlot(it) !in diskSlots }.forEach { merged.add(it) }
         val temp = File(parent, "${file.name}.tmp-${System.nanoTime()}")
         try {
             FileOutputStream(temp).bufferedWriter(Charsets.UTF_8).use { writer ->
@@ -264,6 +330,18 @@ internal fun persistKnownHosts(file: File, repository: HostKeyRepository) {
         }
     }
 }
+
+/** Host+type slot of a known_hosts line, or null for comments/unparseable lines. */
+internal fun knownHostsSlot(line: String): Pair<String, String>? {
+    val tokens = line.trim().split(Regex("\\s+")).dropWhile { it.startsWith("@") }
+    val host = tokens.getOrNull(0)?.takeIf { it.isNotEmpty() && !it.startsWith("#") } ?: return null
+    val type = tokens.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: return null
+    return host to type
+}
+
+/** Host forms recorded for one logical endpoint: bare host, plus [host]:port off 22. */
+internal fun knownHostsForms(host: String, port: Int): Set<String> =
+    if (port == 22) setOf(host) else setOf(host, "[$host]:$port")
 
 /** One known_hosts(5) line: optional @marker, host, type, base64 key. */
 private fun knownHostsLine(key: HostKey): String {
@@ -317,6 +395,8 @@ internal fun importLegacyVaultKnownHosts(repository: HostKeyRepository, vaultFil
  */
 internal class VerifyingHostKeyRepository(
     private val delegate: HostKeyRepository,
+    /** Logical port of the saved host; alternate dial addresses share this identity. */
+    private val logicalPort: Int? = null,
 ) : HostKeyRepository {
     @Volatile
     var unknownKey: SshHostKey? = null
@@ -328,7 +408,21 @@ internal class VerifyingHostKeyRepository(
         private set
 
     override fun check(host: String, key: ByteArray): Int {
-        val result = delegate.check(host, key)
+        var result = delegate.check(host, key)
+        if (result == HostKeyRepository.NOT_INCLUDED && logicalPort != null) {
+            // The same logical endpoint may be recorded under the other form
+            // (bare host vs [host]:port) by another entry point. The identical
+            // key is trusted; a different key is a change, not a first use.
+            val bare = host.removePrefix("[").substringBefore("]:")
+            val forms = listOf(bare, "[$bare]:$logicalPort").filter { it != host }
+            for (form in forms) {
+                val alt = delegate.check(form, key)
+                if (alt != HostKeyRepository.NOT_INCLUDED) {
+                    result = alt
+                    break
+                }
+            }
+        }
         when (result) {
             HostKeyRepository.OK -> {
                 unknownKey = null

@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.utils.InternalShareHandoff
 import java.io.File
 
 class ShortcutHandlerActivity : ComponentActivity() {
@@ -36,6 +37,12 @@ class ShortcutHandlerActivity : ComponentActivity() {
                         Intent(this, RouteActivity::class.java).apply {
                             action = Intent.ACTION_SEND
                             putExtra(Intent.EXTRA_STREAM, it)
+                            // 照片引用指向自身 provider：附一次性进程内令牌，
+                            // 与外部发送方伪造的同形引用区分。
+                            putExtra(
+                                InternalShareHandoff.EXTRA_TOKEN,
+                                InternalShareHandoff.register(it.toString()),
+                            )
                         }
                     startActivity(intent)
                 }

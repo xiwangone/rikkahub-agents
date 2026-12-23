@@ -12,7 +12,7 @@ enum class ShizukuStatus {
      *  wireless debugging on Android 11+) is not running, no live binder. */
     NOT_RUNNING,
 
-    /** The binder is alive but the user has not granted RikkaHub Agents the Shizuku permission. */
+    /** The binder is alive but the user has not granted Yao the Shizuku permission. */
     PERMISSION_DENIED,
 
     /** Binder alive and permission granted: shizuku_exec can bind the user service. */
@@ -41,10 +41,10 @@ object ShizukuStatusMapper {
     /** Structured tool-result error for every non-[ShizukuStatus.READY] state, or null when ready. */
     fun errorFor(status: ShizukuStatus): JsonObject? = when (status) {
         ShizukuStatus.READY -> null
-        ShizukuStatus.NOT_INSTALLED -> ToolErrors.envelopeFor(error = "shizuku_not_installed", message = "shizuku_not_installed", hint = "Install Shizuku from https://github.com/RikkaApps/Shizuku/releases/latest , start its service, then grant RikkaHub Agents permission from Settings -> Shizuku.")
+        ShizukuStatus.NOT_INSTALLED -> ToolErrors.envelopeFor(error = "shizuku_not_installed", message = "shizuku_not_installed", hint = "Install Shizuku from https://github.com/RikkaApps/Shizuku/releases/latest , start its service, then grant Yao permission from Settings -> Shizuku.")
 
         ShizukuStatus.NOT_RUNNING -> ToolErrors.envelopeFor(error = "shizuku_not_running", message = "shizuku_not_running", hint = "Shizuku is installed but its service isn't running. Start it from the Shizuku app (or re-pair wireless debugging on Android 11+), then retry.")
 
-        ShizukuStatus.PERMISSION_DENIED -> ToolErrors.envelopeFor(error = "shizuku_permission_denied", message = "shizuku_permission_denied", hint = "Grant RikkaHub Agents the Shizuku permission from Settings -> Shizuku, then retry.")
+        ShizukuStatus.PERMISSION_DENIED -> ToolErrors.envelopeFor(error = "shizuku_permission_denied", message = "shizuku_permission_denied", hint = "Grant Yao the Shizuku permission from Settings -> Shizuku, then retry.")
     }
 }

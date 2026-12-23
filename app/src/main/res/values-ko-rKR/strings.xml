@@ -2572,6 +2572,9 @@
   <string name="backup_page_backup_success_partial_credentials">백업은 완료되었지만 %1$d개의 자격 증명을 이 기기에서 복호화하지 못해 백업 파일에 포함되지 않았습니다.</string>
   <string name="backup_page_database_only_hint">데이터베이스만 백업하면 자격 증명 보관소/SSH 비밀은 이 기기 키로 암호화된 상태라 다른 기기에서 복원할 수 없습니다. 도메인별 항목을 선택하거나 마이그레이션 패키지를 사용하세요.</string>
   <string name="backup_page_logical_apply_failed">일부 마이그레이션 데이터를 기록하지 못했습니다. 다음 실행 시 다시 시도합니다. 자세한 내용은 로그를 확인하세요.</string>
+  <string name="backup_page_restore_partial">복원이 스테이징되었지만 불완전합니다: %1$d개 항목을 건너뛰었고 복원 전 스냅샷에 자격 증명 %2$d개가 없습니다. 다시 시작하면 적용됩니다.</string>
+  <string name="backup_page_backup_excluded_entries">백업이 생성되었지만 링크되거나 범위를 벗어난 파일 %1$d개가 제외되었습니다.</string>
+  <string name="backup_page_logical_apply_cleanup_pending">마이그레이션 데이터가 기록되었지만 정리는 다음 실행 때 다시 시도합니다.</string>
 
   <string name="backup_page_logical_apply_undecryptable">마이그레이션 데이터를 복호화하지 못했습니다(앱 키스토어가 변경됨). 파일을 삭제하지 않고 보관했습니다. 백업을 다시 가져오세요.</string>
   <string name="backup_page_advanced_options">고급 옵션</string>
@@ -3243,7 +3246,7 @@
   <string name="perm_accessibility_label">화면 자동화(접근성 서비스)</string>
   <string name="perm_accessibility_desc">탭, 스와이프, 노드 클릭, 스크린샷, 창 트리 읽기, 텍스트 설정 등 UI 조작 도구에 필요합니다.</string>
   <string name="perm_notif_listener_label">알림 접근</string>
-  <string name="perm_notif_listener_desc">수신 알림을 읽고 허용 목록 앱을 Telegram으로 자동 전달하도록 허용합니다.</string>
+  <string name="perm_notif_listener_desc">수신 알림을 읽고 허용 목록 앱을 Telegram으로 자동 전달하며, 도구가 호출할 때 알림을 지우고 알림 버튼을 실행하고 인라인 답장을 보낼 수 있도록 허용합니다.</string>
   <string name="perm_label_camera">카메라</string>
   <string name="perm_label_mic">마이크</string>
   <string name="perm_label_phone_state">전화 상태</string>

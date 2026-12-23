@@ -66,28 +66,66 @@ fun Context.showToastOnMainThread(
     )
 }
 
-/**
- * Read clipboard data as text
- */
-fun Context.readClipboardText(): String {
-    val clipboardManager =
-        getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    val clip = clipboardManager.primaryClip ?: return ""
-    val item = clip.getItemAt(0) ?: return ""
-    return item.text.toString()
+/** 剪贴板读取结果：区分无条目、非文本条目与真实文本（含空字符串）。 */
+sealed class ClipboardContent {
+    data class Text(val text: String) : ClipboardContent()
+    data object Empty : ClipboardContent()
+    data object NonText : ClipboardContent()
+    data object Unavailable : ClipboardContent()
+}
+
+/** 纯分类逻辑，供单测覆盖各状态组合。 */
+internal fun classifyClipboardItem(
+    hasItem: Boolean,
+    text: String?,
+    hasNonTextPayload: Boolean,
+): ClipboardContent = when {
+    !hasItem -> ClipboardContent.Empty
+    text != null -> ClipboardContent.Text(text)
+    hasNonTextPayload -> ClipboardContent.NonText
+    else -> ClipboardContent.Empty
 }
 
 /**
- * Write text into clipboard
+ * Read clipboard data, distinguishing empty / non-text / real text.
+ * 非文本条目（图片、Uri、Intent 等）的 text 为 null，不能当作字符串 "null" 返回。
+ */
+fun Context.readClipboardContent(): ClipboardContent {
+    val clipboardManager =
+        getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            ?: return ClipboardContent.Unavailable
+    val clip = try {
+        clipboardManager.primaryClip
+    } catch (e: SecurityException) {
+        AppLog.w(TAG, "readClipboardContent failed", e)
+        return ClipboardContent.Unavailable
+    } ?: return ClipboardContent.Empty
+    if (clip.itemCount == 0) return ClipboardContent.Empty
+    val itemResult = runCatching { clip.getItemAt(0) }
+    if (itemResult.isFailure) {
+        itemResult.exceptionOrNull()?.let { AppLog.w(TAG, "readClipboardContent item failed", it) }
+        return ClipboardContent.Unavailable
+    }
+    val item = itemResult.getOrNull() ?: return ClipboardContent.Empty
+    return classifyClipboardItem(
+        hasItem = true,
+        text = item.text?.toString(),
+        hasNonTextPayload = item.uri != null || item.intent != null || item.htmlText != null,
+    )
+}
+
+/**
+ * Write text into clipboard. Returns true only when the system accepted the clip;
+ * callers that report success to the user/model must check the result.
  */
 fun Context.writeClipboardText(
     text: String,
     sensitive: Boolean = false,
     label: String = "text",
-) {
+): Boolean {
     val clipboardManager =
         getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    runCatching {
+    return runCatching {
         val clip = android.content.ClipData.newPlainText(label, text)
         if (sensitive) {
             val extras = android.os.PersistableBundle().apply {
@@ -108,7 +146,7 @@ fun Context.writeClipboardText(
     }.onFailure {
         AppLog.e(TAG, "writeClipboardText failed (${text.length} chars)", it)
         showToastOnMainThread(getString(R.string.toast_clipboard_write_failed))
-    }
+    }.isSuccess
 }
 
 /**

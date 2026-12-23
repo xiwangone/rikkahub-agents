@@ -59,24 +59,29 @@ class SshWorkspaceBackend(
     override fun listFilesDetailed(area: WorkspaceStorageArea, path: String, limit: Int?): WorkspaceListResult {
         val dir = resolve(area, path)
         return withSftp(area, retry = true) { sftp ->
+            // A symlinked start directory must not list outside the area root.
+            if (area != WorkspaceStorageArea.LINUX) {
+                sftp.requireWithinRoot(areaRoot(area), dir, path)
+            }
             val attrs = sftp.requireStat(dir, path)
             require(attrs.isDir) { "Path is not a directory: $path" }
-            val all =
-                sftp.ls(dir.sftpQuote())
-                    .filter { it.filename != "." && it.filename != ".." }
-                    .map { entry ->
-                        val child = dir.joinChild(entry.filename)
-                        // 指向目录的软链按目录展示, 和本地文件浏览器的行为一致
-                        val isDirectory = entry.attrs.isDir ||
-                            entry.attrs.isLink && sftp.statOrNull(child)?.isDir == true
-                        entry.attrs.toWorkspaceEntry(relativePath(area, child), entry.filename, isDirectory)
-                    }
-                    .sortedWith(compareBy<WorkspaceFileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
-            val capped = limit ?: workspaceConfig.maxListEntries
+            val capped = (limit ?: workspaceConfig.maxListEntries).coerceAtLeast(0)
+            // Stream entries with a bounded store: counting continues for an
+            // exact total, but a huge directory cannot grow memory unbounded
+            // before the limit is applied.
+            val scan = sftp.scanDirectory(dir, maxOf(capped, workspaceConfig.maxListEntries))
+            val all = scan.entries
+                .map { entry ->
+                    val child = dir.joinChild(entry.filename)
+                    val isDirectory = entry.attrs.isDir ||
+                        entry.attrs.isLink && sftp.statOrNull(child)?.isDir == true
+                    entry.attrs.toWorkspaceEntry(relativePath(area, child), entry.filename, isDirectory)
+                }
+                .sortedWith(compareBy<WorkspaceFileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
             WorkspaceListResult(
                 entries = all.take(capped),
-                truncated = all.size > capped,
-                totalCount = all.size,
+                truncated = scan.total > capped,
+                totalCount = scan.total,
             )
         }
     }
@@ -315,7 +320,7 @@ class SshWorkspaceBackend(
             pool.use(id, config, retry = false) { connection ->
             connection.ensureDir(workspaceDir)
             if (config.platform == "WINDOWS") {
-                connection.exec(buildWindowsCommand(workingDir, command, env), timeoutMillis, stdin)
+                executeWindowsCommand(connection, workingDir, command, timeoutMillis, stdin, env)
             } else {
                 executePosixCommand(connection, workingDir, command, timeoutMillis, stdin, env)
             }
@@ -329,22 +334,61 @@ class SshWorkspaceBackend(
         }
     }
 
-    // Windows 远端：跳过 POSIX shell 包装，直接拼 PowerShell 脚本；
-    // UTF-8 前缀与 pwsh -EncodedCommand 包装由 SshConnection.exec 统一处理。
-    // env 由 $env: 赋值传入（单引号内 ' 写成 ''，与 Set-Location 同口径）；
-    // 脚本经 -EncodedCommand base64 编码后才上命令行，ps 上看不到明文值，
-    // 但 base64 一解即得——同机用户可解码，残余风险见 P2-11 说明，未改此分支。
-    private fun buildWindowsCommand(workingDir: String, command: String, env: Map<String, String>): String {
-        // 路径必须先归一化：区配置里 remoteDir 常是 SFTP 习惯写法 `/C:/Users/x`，
-        // 直接塞给 Set-Location 会报「找不到驱动器 /C」。
+    // Windows env values travel in an ACL-restricted JSON file loaded by the
+    // script, never as assignments inside the -EncodedCommand payload (which
+    // any local user can decode from the process command line).
+    private fun executeWindowsCommand(
+        connection: SshConnection,
+        workingDir: String,
+        command: String,
+        timeoutMillis: Long,
+        stdin: ByteArray?,
+        env: Map<String, String>,
+    ): WorkspaceCommandResult {
+        val envFile = uploadWindowsEnvFile(connection, env)
+        try {
+            return connection.exec(
+                buildWindowsCommand(workingDir, command, envFile?.let { toWindowsDir(it) }),
+                timeoutMillis,
+                stdin,
+            )
+        } finally {
+            if (envFile != null) deleteRemoteEnvFile(connection, envFile)
+        }
+    }
+
+    private fun uploadWindowsEnvFile(connection: SshConnection, env: Map<String, String>): String? {
+        if (env.isEmpty()) return null
+        val path = workspaceDir.joinChild(remoteEnvFileName() + ".json")
+        connection.sftp { sftp ->
+            sftp.writeSftpBytes(
+                path,
+                buildWindowsEnvJsonContent(env).toByteArray(Charsets.UTF_8),
+                overwrite = true,
+                displayPath = path,
+                mode = "600",
+                root = workspaceDir,
+                windowsAcl = { tempPath, requestedMode ->
+                    applyWindowsAcl(connection, tempPath, requestedMode, path)
+                },
+            )
+        }
+        return path
+    }
+
+    internal fun buildWindowsCommand(workingDir: String, command: String, envFile: String?): String {
         val winDir = toWindowsDir(workingDir)
-        val envAssignments = buildEnvAssignments(env).joinToString("") { assignment ->
-            val key = assignment.substringBefore('=')
-            val value = assignment.substringAfter('=', "")
-            "\$env:$key='${value.replace("'", "''")}'; "
+        val loadEnv = if (envFile == null) {
+            ""
+        } else {
+            "\$__rikkaEnvFile='${envFile.replace("'", "''")}'; " +
+                "try { (Get-Content -Raw -LiteralPath \$__rikkaEnvFile | ConvertFrom-Json)" +
+                ".PSObject.Properties | ForEach-Object { Set-Item -Path ('env:' + \$_.Name) -Value \$_.Value }; " +
+                "Remove-Item -LiteralPath \$__rikkaEnvFile -Force -ErrorAction SilentlyContinue } " +
+                "finally { Remove-Item -LiteralPath \$__rikkaEnvFile -Force -ErrorAction SilentlyContinue }; "
         }
         return "\$env:CI='true'; \$env:NO_COLOR='1'; \$env:PAGER='cat'; " +
-            envAssignments +
+            loadEnv +
             "Set-Location -LiteralPath '${winDir.replace("'", "''")}'; $command"
     }
 
@@ -474,8 +518,11 @@ class SshWorkspaceBackend(
         val (area, relative) = areaOfAbsolute(path)
         val start = resolve(area, relative)
         return withSftp(area, retry = true) { sftp ->
+            if (area != WorkspaceStorageArea.LINUX) {
+                sftp.requireWithinRoot(areaRoot(area), start, path)
+            }
             require(sftp.requireStat(start, path).isDir) { "Path is not a directory: $path" }
-            sftp.collectTree(start, maxDepth)
+            sftp.collectTree(start, maxDepth, area)
         }
     }
 
@@ -483,7 +530,11 @@ class SshWorkspaceBackend(
      * 逐层（广度优先）收集目录树。深度优先会让某个深层子树吃满 maxListEntries，
      * 把同层的其它条目（尤其顶层文件）整个挤掉。
      */
-    private fun ChannelSftp.collectTree(start: String, maxDepth: Int): WorkspaceTreeResult {
+    private fun ChannelSftp.collectTree(
+        start: String,
+        maxDepth: Int,
+        area: WorkspaceStorageArea,
+    ): WorkspaceTreeResult {
         val entries = mutableListOf<WorkspaceTreeEntry>()
         var frontier = listOf(start to 1)
         var truncated = false
@@ -494,7 +545,7 @@ class SshWorkspaceBackend(
                     truncated = true
                     break
                 }
-                truncated = appendLevel(dir, depth, start, entries, next)
+                truncated = appendLevel(dir, depth, start, entries, next, area)
                 if (truncated) break
             }
             frontier = next
@@ -509,7 +560,13 @@ class SshWorkspaceBackend(
         start: String,
         entries: MutableList<WorkspaceTreeEntry>,
         next: MutableList<Pair<String, Int>>,
+        area: WorkspaceStorageArea,
     ): Boolean {
+        // Each entered directory is re-checked: a link swapped in after the
+        // parent listing must not take the walk outside the area root.
+        if (area != WorkspaceStorageArea.LINUX) {
+            requireWithinRoot(areaRoot(area), dir, dir)
+        }
         for (child in listLevel(dir, depth, start)) {
             if (entries.size >= workspaceConfig.maxListEntries) return true
             entries += child.entry
@@ -519,8 +576,7 @@ class SshWorkspaceBackend(
     }
 
     private fun ChannelSftp.listLevel(dir: String, depth: Int, start: String): List<TreeChild> =
-        ls(dir.sftpQuote())
-            .filter { it.filename != "." && it.filename != ".." }
+        scanDirectory(dir, workspaceConfig.maxListEntries + 1).entries
             .map { lsEntry ->
                 val entry = treeEntry(start, dir.joinChild(lsEntry.filename), lsEntry.filename, lsEntry.attrs, depth)
                 TreeChild(entry, expandable = entry.isDirectory && !lsEntry.attrs.isLink)
@@ -598,11 +654,8 @@ class SshWorkspaceBackend(
         require(source.isNotBlank() && source != ".") { "Refusing to move workspace root" }
         val src = resolve(area, source)
         val dst = resolve(area, target)
-        require(src != dst) { "Source and target are the same path: $target" }
-        // 自嵌套守卫：本地后端（WorkspaceFileSystem.requireSameOperation）同样拦截。
-        // 没有它 overwrite 分支的 rm -rf dst 会先摧毁 src 的子树（如 copy a -> a/b）。
-        require(!dst.startsWith(src.trimEnd('/') + "/")) {
-            "Refusing to relocate '$source' into its own subtree: $target"
+        relocateGuardError(src, dst, areaRoot(area))?.let { error ->
+            throw IllegalArgumentException(error)
         }
         // shell 的 rm -rf/mv/cp -a 会跟随父目录软链，只做字面规范化的 resolve() 看不到；
         // 先用 realpath 展开源与目标父目录的实际位置，越界即拒绝。只校验父目录：
@@ -611,9 +664,10 @@ class SshWorkspaceBackend(
             sftp.requireWithinRoot(areaRoot(area), src.parentPath(), source)
             sftp.requireWithinRoot(areaRoot(area), dst.parentPath(), target)
         }
-        val transfer = if (copy) "cp -a" else "mv -f"
         val result = runShell(
-            """
+            if (isWindows) {
+                val transfer = if (copy) "cp -a" else "mv -f"
+                """
                 [ -e ${src.shellQuote()} ] || { printf '%s\n' ${"Source does not exist: $source".shellQuote()} >&2; exit 1; }
                 if [ -e ${dst.shellQuote()} ]; then
                   ${if (overwrite) "rm -rf -- ${dst.shellQuote()}" else "printf '%s\n' ${"Target already exists: $target".shellQuote()} >&2; exit 1"}
@@ -621,7 +675,10 @@ class SshWorkspaceBackend(
                 mkdir -p -- ${'$'}(dirname -- ${dst.shellQuote()}) || exit 1
                 $transfer -- ${src.shellQuote()} ${dst.shellQuote()} || exit 1
                 ${statEntryCommand(dst)}
-            """.trimIndent(),
+                """.trimIndent()
+            } else {
+                buildRelocateCommand(src, dst, overwrite, copy, source, target)
+            },
             // 大目录 cp -a 在 30 秒前台超时内跑不完，超时杀掉后会留半截目标；
             // 复制给更长的超时，移动（同文件系统内改名）仍用默认超时。
             timeoutMillis = if (copy) RELOCATE_COPY_TIMEOUT_MS else WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
@@ -718,8 +775,15 @@ class SshWorkspaceBackend(
         outputStream: OutputStream,
         area: WorkspaceStorageArea? = null,
     ) {
-        requireFile(path, displayPath, area)
-        outputStream.use { get(path.sftpQuote(), it) }
+        val expected = requireFile(path, displayPath, area).size
+        require(expected <= workspaceConfig.maxExportBytes) {
+            "File is too large to export: $expected bytes (limit ${workspaceConfig.maxExportBytes} bytes)"
+        }
+        val counting = CountingOutputStream(outputStream, workspaceConfig.maxExportBytes)
+        counting.use { get(path.sftpQuote(), it) }
+        require(counting.total == expected) {
+            "Export size mismatch for $displayPath: expected $expected bytes, received ${counting.total}"
+        }
     }
 
     private fun ChannelSftp.writeSftpBytes(
@@ -1166,5 +1230,143 @@ internal fun requireSftpFileMode(actualPermissions: Int, expectedMode: String) {
         throw IllegalStateException(
             "Remote file mode ${actualMode.toString(8)} does not match requested mode $expectedMode",
         )
+    }
+}
+
+
+/**
+ * Relocate guard: source and target must differ, neither may contain the
+ * other (copying a/b onto a would delete the source when the target is
+ * replaced), and the target may not be the area root itself.
+ */
+internal fun relocateGuardError(src: String, dst: String, root: String): String? = when {
+    src == dst -> "Source and target are the same path: $dst"
+    dst == root -> "Refusing to relocate onto the workspace root: $dst"
+    dst.startsWith(src.trimEnd('/') + "/") ->
+        "Refusing to relocate '$src' into its own subtree: $dst"
+    src.startsWith(dst.trimEnd('/') + "/") ->
+        "Refusing to relocate '$src' onto its own ancestor: $dst"
+    else -> null
+}
+
+/**
+ * Staged relocate: copy/move into a same-directory staging path first, then
+ * swap it into place, keeping the previous target as a backup until the swap
+ * succeeds. A transfer failure therefore loses neither source nor target.
+ */
+internal fun buildRelocateCommand(
+    src: String,
+    dst: String,
+    overwrite: Boolean,
+    copy: Boolean,
+    sourceDisplay: String,
+    targetDisplay: String,
+): String {
+    val transfer = if (copy) "cp -a" else "mv -f"
+    val existsError = "Target already exists: $targetDisplay".shellQuote()
+    val missingError = "Source does not exist: $sourceDisplay".shellQuote()
+    return """
+        [ -e ${src.shellQuote()} ] || [ -L ${src.shellQuote()} ] || { printf '%s\n' $missingError >&2; exit 1; }
+        if { [ -e ${dst.shellQuote()} ] || [ -L ${dst.shellQuote()} ]; } && [ "${if (overwrite) "1" else "0"}" != "1" ]; then
+          printf '%s\n' $existsError >&2; exit 1
+        fi
+        mkdir -p -- ${'$'}(dirname -- ${dst.shellQuote()}) || exit 1
+        STAGE=${dst.shellQuote()}".rikkahub-stage-${'$'}${'$'}-${'$'}RANDOM"
+        BACKUP=${dst.shellQuote()}".rikkahub-backup-${'$'}${'$'}-${'$'}RANDOM"
+        while [ -e "${'$'}STAGE" ] || [ -L "${'$'}STAGE" ]; do STAGE="${'$'}STAGE-x"; done
+        while [ -e "${'$'}BACKUP" ] || [ -L "${'$'}BACKUP" ]; do BACKUP="${'$'}BACKUP-x"; done
+        if ! $transfer -- ${src.shellQuote()} "${'$'}STAGE"; then
+          rm -rf -- "${'$'}STAGE"
+          exit 1
+        fi
+        if [ -e ${dst.shellQuote()} ] || [ -L ${dst.shellQuote()} ]; then
+          if ! mv -f -- ${dst.shellQuote()} "${'$'}BACKUP"; then
+            ${if (copy) "rm -rf -- \"\${'$'}STAGE\"" else "mv -f -- \"\${'$'}STAGE\" ${src.shellQuote()} 2>/dev/null || true"}
+            exit 1
+          fi
+          if ! mv -f -- "${'$'}STAGE" ${dst.shellQuote()}; then
+            mv -f -- "${'$'}BACKUP" ${dst.shellQuote()} 2>/dev/null || true
+            ${if (copy) "rm -rf -- \"\${'$'}STAGE\"" else "mv -f -- \"\${'$'}STAGE\" ${src.shellQuote()} 2>/dev/null || true"}
+            exit 1
+          fi
+          rm -rf -- "${'$'}BACKUP"
+        else
+          if ! mv -f -- "${'$'}STAGE" ${dst.shellQuote()}; then
+            ${if (copy) "rm -rf -- \"\${'$'}STAGE\"" else "mv -f -- \"\${'$'}STAGE\" ${src.shellQuote()} 2>/dev/null || true"}
+            exit 1
+          fi
+        fi
+        ${statEntryCommand(dst)}
+    """.trimIndent()
+}
+
+/** Directory scan result: bounded stored entries plus the exact total count. */
+internal data class DirectoryScan(
+    val entries: List<ChannelSftp.LsEntry>,
+    val total: Int,
+)
+
+/**
+ * Stream a directory listing, storing at most [storeCap] entries while still
+ * counting the rest, so a huge directory cannot exhaust memory before the
+ * caller's limit applies.
+ */
+internal fun ChannelSftp.scanDirectory(dir: String, storeCap: Int): DirectoryScan {
+    val stored = mutableListOf<ChannelSftp.LsEntry>()
+    var total = 0
+    ls(dir.sftpQuote(), object : ChannelSftp.LsEntrySelector {
+        override fun select(entry: ChannelSftp.LsEntry): Int {
+            if (entry.filename != "." && entry.filename != "..") {
+                total++
+                if (stored.size < storeCap) stored += entry
+            }
+            return ChannelSftp.LsEntrySelector.CONTINUE
+        }
+    })
+    return DirectoryScan(stored, total)
+}
+
+/** Counting output stream with a hard cap, for bounded export. */
+internal class CountingOutputStream(
+    private val output: OutputStream,
+    private val maxBytes: Long,
+) : OutputStream() {
+    var total: Long = 0
+        private set
+
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        total += length
+        // maxBytes <= 0 lifts the cap explicitly.
+        require(maxBytes <= 0 || total <= maxBytes) {
+            "File is too large to export: more than $maxBytes bytes"
+        }
+        output.write(buffer, offset, length)
+    }
+
+    override fun flush() = output.flush()
+    override fun close() = output.close()
+}
+
+
+/** JSON env file body for Windows remotes; values never enter the command text. */
+internal fun buildWindowsEnvJsonContent(env: Map<String, String>): String =
+    buildEnvAssignments(env).joinToString(",", "{", "}") { assignment ->
+        val key = assignment.substringBefore('=')
+        val value = assignment.substringAfter('=', "")
+        "\"" + jsonEscapeWorkspace(key) + "\":\"" + jsonEscapeWorkspace(value) + "\""
+    }
+
+private fun jsonEscapeWorkspace(value: String): String = buildString {
+    for (c in value) {
+        when (c) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (c.code < 0x20) append("\\u%04x".format(c.code)) else append(c)
+        }
     }
 }

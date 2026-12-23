@@ -11,6 +11,7 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -21,7 +22,8 @@ import me.rerere.rikkahub.data.log.AppLog
 internal object PendingDatabaseRestore {
     private const val TAG = "PendingDatabaseRestore"
     private const val ROOT = "pending-db-restore"
-    private const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
+    // 暂存总量与归档展开预算共用同一上限：自己导出的包必须能完整暂存恢复。
+    private const val MAX_TOTAL_BYTES = MAX_BACKUP_ARCHIVE_BYTES
     private const val STALE_STAGE_MAX_AGE_MS = 2L * 60 * 60 * 1000
     private val databaseNames = setOf("rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm")
     private val allowedFileRoots = setOf("avatars", "upload", "skills", "fonts", "images", "tool_outputs", "workspaces", "AGENTS.md", "workspace", "media_creation")
@@ -113,7 +115,14 @@ internal object PendingDatabaseRestore {
         }
     }
 
-    fun publish(context: Context, stage: File) {
+    /** 暂存里是否真有可发布内容（库或文件段）；只有逻辑段时不发布空暂存。 */
+    fun hasStagedContent(stage: File): Boolean {
+        if (File(stage, DatabaseBackup.ARCHIVE_DATABASE).isFile) return true
+        val payloadRoot = File(stage, "payload")
+        return payloadRoot.walkTopDown().any { it.isFile }
+    }
+
+    fun publish(context: Context, stage: File, logicalId: String? = null) {
         stageByteCounters.remove(stage.absolutePath)
         val database = File(stage, DatabaseBackup.ARCHIVE_DATABASE)
         if (database.exists()) DatabaseBackup.validate(database)
@@ -122,12 +131,18 @@ internal object PendingDatabaseRestore {
             it.relativeTo(payloadRoot).invariantSeparatorsPath
         }.sorted().toList()
         require(database.exists() || payload.isNotEmpty()) { "Restore archive has no selected payload" }
-        // Manifest is immutable after publication and contains only normalized, staged paths.
+        // 清单 v2：路径 Base64url 编码，含换行/制表符的合法文件名无损往返；
+        // logical 记录同批逻辑段暂存 id，启动安装后据此提交逻辑段。
         durableWrite(File(stage, "manifest"), buildString {
-            append("v1\n")
+            append("v2\n")
             append("database=").append(database.exists()).append('\n')
-            payload.forEach { append("file=").append(it).append('\n') }
+            append("logical=").append(logicalId ?: "-").append('\n')
+            payload.forEach { append("file=").append(encodeManifestPath(it)).append('\n') }
         })
+        // 发布前用启动端同一解析器复核刚写出的清单，解析不了就不发布。
+        val verified = readManifest(stage)
+        check(verified.database == database.exists() && verified.files == payload &&
+            verified.logicalId == logicalId) { "Staged restore manifest does not round-trip" }
         syncDirectory(stage)
         val root = root(context)
         val pending = File(root, "pending")
@@ -147,14 +162,36 @@ internal object PendingDatabaseRestore {
                 recoverInterruptedInstall(context, root)
                 val pending = File(root, "pending")
                 if (!pending.exists()) return false
-                val manifest = readManifest(pending)
-                if (manifest.database) DatabaseBackup.validate(File(pending, DatabaseBackup.ARCHIVE_DATABASE))
-                manifest.files.filter { it.startsWith("datastore/") }.forEach {
-                    check(it == "datastore/settings.preferences_pb" && File(pending, "payload/$it").isFile) {
-                        "Unsupported staged settings target"
+                // 安装前的校验失败（坏清单/暂存库损坏）时原件尚未动过：隔离
+                // pending 保留数据、按现状启动，而不是每次启动都在同一份坏
+                // 暂存上崩溃。安装事务本身的失败仍走回滚并上抛。
+                val manifest = try {
+                    readManifest(pending).also { parsed ->
+                        if (parsed.database) {
+                            DatabaseBackup.validate(File(pending, DatabaseBackup.ARCHIVE_DATABASE))
+                        }
+                        parsed.files.filter { it.startsWith("datastore/") }.forEach {
+                            check(it == "datastore/settings.preferences_pb" &&
+                                File(pending, "payload/$it").isFile) {
+                                "Unsupported staged settings target"
+                            }
+                        }
                     }
+                } catch (failure: Throwable) {
+                    quarantinePending(root, pending, failure)
+                    return false
                 }
                 installWithRollback(context, root, pending, manifest)
+                // 库与文件已安装，同批逻辑段此刻才提交：此前进程退出时逻辑段
+                // 保持未提交，不会写进旧库；提交失败留 adopt 记录供写回阶段补提交。
+                manifest.logicalId?.let { logicalId ->
+                    runCatching { PendingLogicalApply.commitStaged(context, logicalId) }
+                        .onFailure { failure ->
+                            AppLog.e(TAG, "applyAtStartup: cannot commit staged logical payload", failure)
+                            runCatching { PendingLogicalApply.recordAdoption(context, logicalId) }
+                                .onFailure { AppLog.e(TAG, "applyAtStartup: cannot record logical adoption", it) }
+                        }
+                }
                 return true
             }
         }
@@ -172,21 +209,29 @@ internal object PendingDatabaseRestore {
         }
     }
 
-    private data class Manifest(val database: Boolean, val files: List<String>)
+    private data class Manifest(val database: Boolean, val files: List<String>, val logicalId: String? = null)
 
     private fun readManifest(pending: File): Manifest {
         val manifest = File(pending, "manifest")
         check(manifest.isFile) { "Pending restore has no manifest; refusing startup" }
         val lines = manifest.readLines()
-        check(lines.firstOrNull() == "v1") { "Unsupported restore manifest" }
+        val version = lines.firstOrNull()
+        check(version == "v1" || version == "v2") { "Unsupported restore manifest" }
         val databaseLines = lines.filter { it.startsWith("database=") }
         check(databaseLines.size == 1 && databaseLines.single() in setOf("database=true", "database=false")) {
             "Invalid database manifest entry"
         }
-        check(lines.drop(2).all { it.startsWith("file=") }) { "Unknown restore manifest record" }
+        val logicalLines = lines.filter { it.startsWith("logical=") }
+        check(logicalLines.size <= 1) { "Invalid logical manifest entry" }
+        val logicalId = logicalLines.singleOrNull()?.removePrefix("logical=")
+            ?.takeIf { it != "-" && it.isNotBlank() }
+        check(lines.drop(1).all {
+            it.startsWith("database=") || it.startsWith("logical=") || it.startsWith("file=")
+        }) { "Unknown restore manifest record" }
         val database = databaseLines.single() == "database=true"
         val files = lines.filter { it.startsWith("file=") }.map { line ->
-            val path = line.removePrefix("file=")
+            val rawPath = line.removePrefix("file=")
+            val path = if (version == "v2") decodeManifestPath(rawPath) else rawPath
             if (path.startsWith("datastore/")) {
                 require(path == "datastore/settings.preferences_pb")
             } else require(path.startsWith("files/") && safeArchivePath(path.removePrefix("files/")) == path.removePrefix("files/"))
@@ -195,7 +240,7 @@ internal object PendingDatabaseRestore {
         }
         check(files.distinct().size == files.size) { "Duplicate restore manifest path" }
         check(database || files.isNotEmpty()) { "Empty restore manifest" }
-        return Manifest(database, files)
+        return Manifest(database, files, logicalId)
     }
 
     private fun installWithRollback(context: Context, root: File, pending: File, manifest: Manifest) {
@@ -211,8 +256,18 @@ internal object PendingDatabaseRestore {
         }
         val staged = mutableListOf<Pair<File, File>>()
         if (manifest.database) {
-            listOf(db, File(dbDir, "rikka_hub-wal"), File(dbDir, "rikka_hub-shm")).forEach { target ->
-                val source = File(pending, target.name)
+            // 归档成员名与线上目标名显式映射：包内主库是 rikka_hub.db，
+            // 线上目标是 rikka_hub，两者不能按同名查找。
+            val archiveToTarget = listOf(
+                DatabaseBackup.ARCHIVE_DATABASE to db,
+                "rikka_hub-wal" to File(dbDir, "rikka_hub-wal"),
+                "rikka_hub-shm" to File(dbDir, "rikka_hub-shm"),
+            )
+            check(File(pending, DatabaseBackup.ARCHIVE_DATABASE).isFile) {
+                "Manifest declares a database but the staged main database is missing"
+            }
+            archiveToTarget.forEach { (archiveName, target) ->
+                val source = File(pending, archiveName)
                 if (source.isFile) staged += source to target
             }
         }
@@ -242,16 +297,25 @@ internal object PendingDatabaseRestore {
         return RestoreFileTransaction.resolveUnderRoot(context.filesDir, relative)
     }
 
-    private fun targetRelative(context: Context, file: File): String =
-        runCatching { file.canonicalFile.relativeTo(context.filesDir.canonicalFile).invariantSeparatorsPath }
-            .getOrElse { "db/${file.name}" }
+    private fun targetRelative(context: Context, file: File): String {
+        // 按目标所属根目录明确编码：filesDir 下用相对路径，数据库目录下用
+        // db/ 前缀。兄弟目录之间 relativeTo 会得到 ../databases/...，回滚
+        // 时会被目录边界校验拒绝，原库就取不回来。
+        val canonical = file.canonicalFile
+        val filesRoot = context.filesDir.canonicalFile
+        if (canonical.path.startsWith(filesRoot.path + File.separator)) {
+            return canonical.relativeTo(filesRoot).invariantSeparatorsPath
+        }
+        val dbDir = requireNotNull(context.getDatabasePath("rikka_hub").parentFile).canonicalFile
+        if (canonical.parentFile == dbDir) return "db/${canonical.name}"
+        error("Restore target is outside files and database directories: $file")
+    }
 
     private fun recoverInterruptedInstall(context: Context, root: File) {
         val transaction = File(root, "installing")
         if (!transaction.exists()) return
         if (File(transaction, "COMMITTED").isFile) {
-            check(transaction.deleteRecursively())
-            File(root, "pending").deleteRecursively()
+            RestoreFileTransaction.finalizeCommitted(transaction, File(root, "pending"))
         } else {
             rollback(context, transaction)
             // 回滚后暂存区已失效：留下 `pending/` 会让下次启动再读 manifest、
@@ -282,8 +346,42 @@ internal object PendingDatabaseRestore {
                 path.removePrefix("db/"),
             )
         }
+        if (path.startsWith("../")) {
+            // 旧版日志把数据库路径编码成相对 filesDir 的 ../databases/...：
+            // 规范化后只接受落在 filesDir 或数据库目录内的目标，使已写出的
+            // 旧日志仍能把原库取回来，其余逃逸路径一律拒绝。
+            val canonical = File(context.filesDir, path).canonicalFile
+            val filesRoot = context.filesDir.canonicalFile
+            val dbDir = requireNotNull(context.getDatabasePath("rikka_hub").parentFile).canonicalFile
+            check(canonical.path.startsWith(filesRoot.path + File.separator) ||
+                canonical.parentFile == dbDir) {
+                "Legacy restore target escaped directory boundary: $path"
+            }
+            check(!java.nio.file.Files.isSymbolicLink(canonical.toPath())) {
+                "Restore target is a symbolic link"
+            }
+            return canonical
+        }
         return appFilesTarget(context, path)
     }
+
+    private fun quarantinePending(root: File, pending: File, failure: Throwable) {
+        val quarantined = File(root, "pending.failed-${System.currentTimeMillis()}")
+        if (pending.renameTo(quarantined)) {
+            AppLog.e(TAG, "applyAtStartup: staged restore failed validation; quarantined as ${quarantined.name}", failure)
+        } else if (pending.deleteRecursively()) {
+            AppLog.e(TAG, "applyAtStartup: staged restore failed validation and could not be quarantined; removed", failure)
+        } else {
+            AppLog.e(TAG, "applyAtStartup: cannot quarantine invalid staged restore ${pending.absolutePath}", failure)
+            throw failure
+        }
+    }
+
+    private fun encodeManifestPath(path: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(path.toByteArray(Charsets.UTF_8))
+
+    private fun decodeManifestPath(value: String): String =
+        String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)
 
     internal fun safeArchivePath(path: String): String {
         require(path.isNotBlank() && '\\' !in path && !path.startsWith('/') && '\u0000' !in path)

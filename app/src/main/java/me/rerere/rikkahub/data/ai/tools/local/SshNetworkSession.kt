@@ -231,7 +231,42 @@ internal fun newJSch(context: Context): JSch {
     return jsch
 }
 
+/**
+ * 自定义 ssh 选项（每行 "键 值"，# 开头为注释）应用到会话配置，可覆盖
+ * 默认值；主机密钥信任键受保护，不接受按主机覆盖（PROTECTED_SSH_OPTION_KEYS）。
+ */
+internal fun applyExtraSshOptions(props: Properties, extraOptions: String?, host: String) {
+    extraOptions?.lineSequence()?.forEach { line ->
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+        val sp = trimmed.indexOf(' ')
+        if (sp > 0) {
+            val key = trimmed.substring(0, sp)
+            if (isProtectedSshOption(key)) {
+                AppLog.w(TAG_SSH, "ssh_options: ignoring protected key $key for $host")
+                return@forEach
+            }
+            props.setProperty(key, trimmed.substring(sp + 1).trim())
+        }
+    }
+}
+
 internal fun knownHostsFile(context: Context): File = File(context.filesDir, "known_hosts")
+
+/**
+ * 一次 SSH 建连的目标与信任身份：拨号地址（host/port）与逻辑主机
+ * （hostKeyAlias/logicalPort）分开，备用拨号地址共用同一逻辑主机的
+ * known_hosts 槽位；extraOptions 为自定义 ssh 选项文本（每行 "键 值"）。
+ */
+internal data class SshConnectTarget(
+    val host: String,
+    val port: Int,
+    val user: String,
+    val auth: SshAuth,
+    val extraOptions: String? = null,
+    val hostKeyAlias: String? = null,
+    val logicalPort: Int = port,
+)
 
 /**
  * Open a connected SSH session. Caller MUST call [Session.disconnect] in a finally block.
@@ -239,15 +274,18 @@ internal fun knownHostsFile(context: Context): File = File(context.filesDir, "kn
  */
 internal fun openSshSession(
     jsch: JSch,
-    host: String,
-    port: Int,
-    user: String,
-    auth: SshAuth,
+    target: SshConnectTarget,
     timeoutMs: Int,
     network: Network? = null,
-    /** 自定义 ssh 选项文本（每行 "键 值"），覆盖默认 setConfig 属性 */
-    extraOptions: String? = null,
+    onHostKeyChanged: ((PresentedHostKey) -> Unit)? = null,
 ): Session {
+    val host = target.host
+    val port = target.port
+    val user = target.user
+    val auth = target.auth
+    val extraOptions = target.extraOptions
+    val hostKeyAlias = target.hostKeyAlias
+    val logicalPort = target.logicalPort
     installSshIdentity(jsch, auth)
     val proxyCmd = auth.proxyCommand?.takeIf { it.isNotBlank() }
     // 先问隧道：tailnet 目标（100.64.0.0/10）在 Android 上无法直接拨号 —— userspace tsnet
@@ -276,9 +314,11 @@ internal fun openSshSession(
     val ipv4 = resolution?.ip
     val effectiveHost = ipv4 ?: dialHost
     val session = jsch.getSession(user, effectiveHost, dialPort)
-    // known_hosts 始终按用户填的原始 host 记录，代理端口每次不同也不影响信任判断
-    if (effectiveHost != host) {
-        session.setHostKeyAlias(host)
+    // known_hosts 按逻辑主机记录：备用拨号地址、解析出的 IP、隧道本地端口
+    // 都不改变信任身份，备用地址出示不同 key 时按变更拒绝。
+    val trustHost = hostKeyAlias?.takeIf { it.isNotBlank() } ?: host
+    if (effectiveHost != trustHost || dialPort != logicalPort) {
+        session.setHostKeyAlias(trustHost)
     }
     if (!auth.password.isNullOrBlank()) session.setPassword(auth.password)
     // Trust on first use, refuse changed keys (AcceptNewHostKeyRepository).
@@ -286,24 +326,10 @@ internal fun openSshSession(
     // would silently accept changed keys — so the policy lives in the wrapper
     // and the session config is "yes". Extra per-host options below may override
     // other config, but never the host-key trust keys (PROTECTED_SSH_OPTION_KEYS).
-    installHostKeyVerification(jsch, session, port)
+    installHostKeyVerification(jsch, session, logicalPort, onHostKeyChanged)
     session.setConfig(Properties().apply {
         setProperty("PreferredAuthentications", preferredAuthentications(auth))
-        // 自定义选项最后应用，可覆盖默认值（每行 "键 值"，# 开头为注释）
-        extraOptions?.lineSequence()?.forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
-            val sp = trimmed.indexOf(' ')
-            if (sp > 0) {
-                val key = trimmed.substring(0, sp)
-                if (isProtectedSshOption(key)) {
-                    // 主机密钥信任策略不接受按主机覆盖（见 PROTECTED_SSH_OPTION_KEYS）
-                    AppLog.w(TAG_SSH, "ssh_options: ignoring protected key $key for $host")
-                    return@forEach
-                }
-                setProperty(key, trimmed.substring(sp + 1).trim())
-            }
-        }
+        applyExtraSshOptions(this, extraOptions, host)
     })
     // Always install our custom socket factory so JSch's internal sockets get a bounded
     // connect timeout. When [network] is non-null we ALSO bind sockets to that specific
@@ -362,7 +388,7 @@ internal fun openJumpSession(
     auth: SshAuth,
     timeoutMs: Int,
     network: Network? = null,
-): Session = openSshSession(jsch, host, port, user, auth, timeoutMs, network)
+): Session = openSshSession(jsch, SshConnectTarget(host, port, user, auth), timeoutMs, network)
 
 /**
  * JSch SocketFactory with two responsibilities:

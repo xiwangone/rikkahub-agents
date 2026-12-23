@@ -93,6 +93,7 @@ data class WorkspaceConfig(
     val maxListEntries: Int = 500,
     val maxSearchResults: Int = 100,
     val maxCopyBytes: Long = 256L * 1024 * 1024,
+    val maxExportBytes: Long = 1024L * 1024 * 1024,
 )
 
 data class WorkspaceFileEntry(

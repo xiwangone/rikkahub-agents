@@ -2572,6 +2572,9 @@
   <string name="backup_page_backup_success_partial_credentials">バックアップは成功しましたが、%1$d 件の資格情報がこの端末で復号できず、アーカイブに含まれませんでした。</string>
   <string name="backup_page_database_only_hint">データベースのみのバックアップでは、資格情報ストア/SSH の秘密はこの端末の鍵で暗号化されたままで、別端末では復元できません。ドメイン別項目を選ぶか、移行パッケージを使用してください。</string>
   <string name="backup_page_logical_apply_failed">一部の移行データを書き戻せませんでした。次回起動時に再試行します。詳細はログを確認してください。</string>
+  <string name="backup_page_restore_partial">復元をステージングしましたが不完全です：%1$d 件をスキップし、復元前スナップショットに %2$d 件の資格情報がありません。再起動で適用されます。</string>
+  <string name="backup_page_backup_excluded_entries">バックアップを作成しましたが、リンクまたは範囲外のファイル %1$d 件を除外しました。</string>
+  <string name="backup_page_logical_apply_cleanup_pending">移行データは書き戻されましたが、クリーンアップは次回起動時に再試行されます。</string>
 
   <string name="backup_page_logical_apply_undecryptable">移行データを復号できませんでした（アプリのキーストアが変更されています）。ファイルは破棄せず保持しています。バックアップを再インポートしてください。</string>
   <string name="backup_page_advanced_options">詳細オプション</string>
@@ -3243,7 +3246,7 @@
   <string name="perm_accessibility_label">画面自動操作（アクセシビリティサービス）</string>
   <string name="perm_accessibility_desc">タップ、スワイプ、ノードのクリック、スクリーンショット、ウィンドウツリーの読み取り、テキスト設定などの UI 操作ツールに必要です。</string>
   <string name="perm_notif_listener_label">通知アクセス</string>
-  <string name="perm_notif_listener_desc">受信通知の読み取りと、許可リストのアプリを Telegram に自動転送できるようにします。</string>
+  <string name="perm_notif_listener_desc">受信通知の読み取り、許可リストのアプリの Telegram への自動転送に加え、ツールが呼び出した際に通知の消去、通知ボタンの実行、インライン返信の送信を許可します。</string>
   <string name="perm_label_camera">カメラ</string>
   <string name="perm_label_mic">マイク</string>
   <string name="perm_label_phone_state">電話の状態</string>

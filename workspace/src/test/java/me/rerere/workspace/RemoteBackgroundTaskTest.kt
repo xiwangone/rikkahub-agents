@@ -193,8 +193,11 @@ class RemoteBackgroundTaskTest {
         val cmd = buildStatusCommand(listOf(task("rbg_1", 111, 1000), task("rbg_2", 222, 2000)))
         assertTrue(cmd.contains("__RIKKAHUB_BG_TASK_BEGIN__ rbg_1"))
         assertTrue(cmd.contains("__RIKKAHUB_BG_TASK_BEGIN__ rbg_2"))
-        assertTrue(cmd.contains("kill -0 111 2>/dev/null"))
-        assertTrue(cmd.contains("kill -0 222 2>/dev/null"))
+        assertTrue(cmd.contains("BG_PID=111"))
+        assertTrue(cmd.contains("BG_PID=222"))
+        assertTrue(cmd.contains("kill -0 \"\$BG_PID\" 2>/dev/null"))
+        // Blocks must be newline-separated or the shell rejects the command.
+        assertTrue(cmd.contains("}\n{ echo '__RIKKAHUB_BG_TASK_BEGIN__ rbg_2'"))
         assertTrue(cmd.contains("tail -c $REMOTE_BG_LOG_TAIL_BYTES '/remote/ws/.rikkahub-bg/rbg_1/log'"))
         assertTrue(cmd.contains("BG_EXITCODE=\$(cat '/remote/ws/.rikkahub-bg/rbg_2/exit' 2>/dev/null)"))
         assertTrue(cmd.contains("BG_LOGSIZE=\$(wc -c < '/remote/ws/.rikkahub-bg/rbg_1/log' 2>/dev/null | tr -d ' ')"))
@@ -204,7 +207,9 @@ class RemoteBackgroundTaskTest {
     fun `status command reports invalid pid as exited without probing`() {
         val cmd = buildStatusCommand(listOf(task("rbg_bad", -1, 1000)))
         assertTrue(cmd.contains("BG_STATUS=EXITED"))
-        assertFalse(cmd.contains("kill -0"))
+        // Pid falls back to the pidfile, then a non-positive pid never probes.
+        assertTrue(cmd.contains("cat '/remote/ws/.rikkahub-bg/rbg_bad/pid'"))
+        assertTrue(cmd.contains("[ \"\$BG_PID\" -le 0 ]"))
     }
 
     @Test
@@ -281,8 +286,12 @@ class RemoteBackgroundTaskTest {
     @Test
     fun `kill command kills the process group then falls back to single pid`() {
         val cmd = buildKillCommand(1234, "/remote/ws/.rikkahub-bg/rbg_1")
-        assertTrue(cmd.contains("kill -TERM -1234 2>/dev/null || kill -TERM 1234 2>/dev/null"))
-        assertTrue(cmd.contains("kill -KILL -1234 2>/dev/null || kill -KILL 1234 2>/dev/null"))
+        // Exit marker and process identity are checked before any signal;
+        // group signalling only for a process-group leader.
+        assertTrue(cmd.contains("[ -s '/remote/ws/.rikkahub-bg/rbg_1/exit' ]"))
+        assertTrue(cmd.contains("BG_KILL=STALE"))
+        assertTrue(cmd.contains("kill -TERM -\"\$BG_PID\""))
+        assertTrue(cmd.contains("kill -KILL -\"\$BG_PID\""))
         assertTrue(cmd.contains("echo 'BG_KILL=OK'"))
         assertTrue(cmd.contains("rm -rf -- '/remote/ws/.rikkahub-bg/rbg_1'"))
     }
@@ -297,9 +306,10 @@ class RemoteBackgroundTaskTest {
     @Test
     fun `kill command with invalid pid never signals a process group`() {
         val cmd = buildKillCommand(-1, "/remote/ws/.rikkahub-bg/rbg_1")
-        assertFalse(cmd.contains("kill -TERM"))
-        assertFalse(cmd.contains("kill -KILL"))
-        assertFalse(cmd.contains("kill -0"))
+        // Pid is recovered from the pidfile first; the guard then refuses
+        // non-positive pids before any signal is sent.
+        assertTrue(cmd.contains("cat '/remote/ws/.rikkahub-bg/rbg_1/pid'"))
+        assertTrue(cmd.contains("[ \"\$BG_PID\" -le 0 ]"))
         assertTrue(cmd.contains("echo 'BG_KILL=OK'"))
         assertTrue(cmd.contains("rm -rf -- '/remote/ws/.rikkahub-bg/rbg_1'"))
     }
@@ -308,6 +318,7 @@ class RemoteBackgroundTaskTest {
     fun `parse kill output only accepts the OK marker`() {
         assertTrue(parseKillOutput("BG_KILL=OK\n"))
         assertTrue(parseKillOutput("some noise\nBG_KILL=OK\n"))
+        assertTrue(parseKillOutput("BG_KILL=STALE\n"))
         assertFalse(parseKillOutput("BG_KILL=FAILED\n"))
         assertFalse(parseKillOutput(""))
         assertFalse(parseKillOutput("BG_KILL=OKAY\n"))
@@ -446,5 +457,81 @@ class RemoteBackgroundTaskTest {
         assertFalse(parseKillOutput("BG_KILL=ok\n"))
         assertTrue(parseKillOutput("some noise\nBG_KILL=OK\n"))
         assertTrue(parseKillOutput("  BG_KILL=OK  \r\n"))
+    }
+
+    private fun runShell(command: String): Pair<Int, String> {
+        val process = ProcessBuilder("sh", "-c", command)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+        return process.waitFor() to output
+    }
+
+    private fun localTask(dir: java.io.File, id: String, pid: Int): RemoteBackgroundTask {
+        val taskDir = java.io.File(dir, id).apply { mkdirs() }
+        java.io.File(taskDir, "log").writeText("hello\n")
+        return RemoteBackgroundTask(
+            id = id,
+            workspaceId = "ws1",
+            command = "sleep 60",
+            cwd = "",
+            pid = pid,
+            logPath = java.io.File(taskDir, "log").absolutePath,
+            pidPath = java.io.File(taskDir, "pid").absolutePath,
+            exitPath = java.io.File(taskDir, "exit").absolutePath,
+            startedAtMillis = 1000,
+        )
+    }
+
+    @Test
+    fun `multi task status command runs in a real shell`() {
+        val dir = java.nio.file.Files.createTempDirectory("rbg-status").toFile()
+        try {
+            val exited = localTask(dir, "rbg_a", 999999)
+            java.io.File(dir, "rbg_a/exit").writeText("0")
+            val missing = localTask(dir, "rbg_b", 999998)
+            val (exit, output) = runShell(buildStatusCommand(listOf(exited, missing)))
+            assertEquals(output, 0, exit)
+            val parsed = parseStatusOutput(output)
+            assertEquals(2, parsed.size)
+            assertFalse(parsed.getValue("rbg_a").running)
+            assertEquals(0, parsed.getValue("rbg_a").exitCode)
+            assertFalse(parsed.getValue("rbg_b").running)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `kill command does not signal a reused pid`() {
+        val dir = java.nio.file.Files.createTempDirectory("rbg-kill").toFile()
+        val sleeper = ProcessBuilder("sleep", "30").start()
+        try {
+            val task = localTask(dir, "rbg_a", sleeper.pid().toInt())
+            // Identity that cannot match the sleeper's start time.
+            java.io.File(dir, "rbg_a/identity").writeText("1")
+            val taskDir = java.io.File(dir, "rbg_a").absolutePath
+            val (exit, output) = runShell(buildKillCommand(task.pid, taskDir))
+            assertEquals(output, 0, exit)
+            assertTrue(output.contains("BG_KILL=STALE"))
+            assertTrue("reused pid must not be signalled", sleeper.isAlive)
+        } finally {
+            sleeper.destroyForcibly()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `launch command caps the remote log`() {
+        val cmd = buildLaunchCommand(
+            taskDir = "/remote/ws/.rikkahub-bg/rbg_1",
+            pidPath = "/remote/ws/.rikkahub-bg/rbg_1/pid",
+            exitPath = "/remote/ws/.rikkahub-bg/rbg_1/exit",
+            logPath = "/remote/ws/.rikkahub-bg/rbg_1/log",
+            command = "yes",
+        )
+        assertTrue(cmd.contains("MAX=${me.rerere.workspace.ssh.REMOTE_BG_LOG_MAX_BYTES}"))
+        assertTrue(cmd.contains("log truncated"))
+        assertTrue(cmd.contains("/identity"))
     }
 }

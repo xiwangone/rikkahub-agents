@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.permissions
 
 import android.app.AppOpsManager
+import android.content.pm.PermissionInfo
 import me.rerere.rikkahub.data.permissions.PermissionInventory.Status
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,5 +22,27 @@ class PermissionInventoryStatusTest {
         assertEquals(Status.DENIED, statusFromAppOpMode(AppOpsManager.MODE_IGNORED))
         assertEquals(Status.DENIED, statusFromAppOpMode(AppOpsManager.MODE_ERRORED))
         assertEquals(Status.UNKNOWN, statusFromAppOpMode(null))
+    }
+
+    @Test
+    fun `protection base is extracted from protection level on old APIs`() {
+        // protectionLevel packs the base level in the low bits plus flag bits above;
+        // API 26-27 have no getProtection(), so the mask extraction must match it.
+        assertEquals(
+            PermissionInfo.PROTECTION_DANGEROUS,
+            protectionBaseFromLevel(
+                PermissionInfo.PROTECTION_DANGEROUS or PermissionInfo.PROTECTION_FLAG_PRIVILEGED
+            ),
+        )
+        assertEquals(
+            PermissionInfo.PROTECTION_NORMAL,
+            protectionBaseFromLevel(PermissionInfo.PROTECTION_NORMAL),
+        )
+        assertEquals(
+            PermissionInfo.PROTECTION_SIGNATURE,
+            protectionBaseFromLevel(
+                PermissionInfo.PROTECTION_SIGNATURE or PermissionInfo.PROTECTION_FLAG_DEVELOPMENT
+            ),
+        )
     }
 }

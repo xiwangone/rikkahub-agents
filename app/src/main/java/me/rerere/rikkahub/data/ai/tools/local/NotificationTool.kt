@@ -20,6 +20,31 @@ import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 private const val CHANNEL_ID = "rikkahub_ai_tool"
 private const val CHANNEL_NAME = "AI tool notifications"
 
+/**
+ * 默认通知 ID 生成器：进程内单调递增，同一秒内的多次调用不重号；
+ * 显式传入的 ID 不走这里，保留「同 ID 更新」的语义。
+ */
+internal class AutoNotificationIdGenerator(seed: Int) {
+    private val counter = java.util.concurrent.atomic.AtomicInteger(seed)
+
+    fun next(): Int {
+        while (true) {
+            val value = counter.incrementAndGet()
+            if (value > 0) return value
+            // 溢出回绕后从 1 重新开始，避免 0 与负数。
+            counter.compareAndSet(value, 0)
+        }
+    }
+}
+
+private val autoNotificationIds = AutoNotificationIdGenerator(
+    (System.currentTimeMillis() and 0x3fff_ffffL).toInt()
+)
+
+/** 渠道被用户单独关闭（importance=NONE）时 notify() 静默无效果。 */
+internal fun isNotificationChannelBlocked(importance: Int?): Boolean =
+    importance == NotificationManager.IMPORTANCE_NONE
+
 private fun ensureChannel(context: Context) {
     val channel = NotificationChannelCompat.Builder(
         CHANNEL_ID,
@@ -67,7 +92,7 @@ fun notificationTool(
         val body = params.optString("body")
         val idParam = params.optInt("id")
         val id = idParam?.coerceIn(0, Int.MAX_VALUE)
-            ?: (System.currentTimeMillis() / 1000).toInt()
+            ?: autoNotificationIds.next()
 
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) {
@@ -79,6 +104,22 @@ fun notificationTool(
         }
 
         ensureChannel(context)
+
+        // 应用级开关开着时用户仍可单独关闭本渠道，此时 notify() 不显示任何东西，
+        // 不能报成功。已存在的渠道不会被 createNotificationChannel 重置 importance。
+        val channelImportance = manager.getNotificationChannel(CHANNEL_ID)?.importance
+        if (isNotificationChannelBlocked(channelImportance)) {
+            return@Tool listOf(
+                UIMessagePart.Text(
+                    ToolErrors.envelopeFor(
+                        error = "channel_blocked",
+                        message = "notification channel '$CHANNEL_ID' is turned off by the user",
+                        hint = "Ask the user to re-enable the '$CHANNEL_NAME' channel in system notification settings for this app.",
+                        extra = ToolErrors.extraOf("channel_id" to CHANNEL_ID),
+                    ).toString()
+                )
+            )
+        }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
@@ -92,6 +133,7 @@ fun notificationTool(
             manager.notify(id, builder.build())
             buildJsonObject {
                 put("success", true)
+                put("status", "submitted")
                 put("id", id)
             }
         } catch (_: SecurityException) {

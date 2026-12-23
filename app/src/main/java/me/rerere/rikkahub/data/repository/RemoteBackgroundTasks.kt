@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.repository
 
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.ai.tools.inject.INJECTED_FIELD_MIN_LEN
 import me.rerere.rikkahub.data.ai.tools.inject.INJECTED_SECRET_MIN_LEN
 import me.rerere.rikkahub.data.log.AppLog
@@ -43,8 +46,25 @@ class RemoteBackgroundTasks(
     private val store: RemoteBackgroundTaskStore,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
+    // Striped per-workspace locks: start/list/kill for one workspace are
+    // serialised so the running-count check, record reservation and launch
+    // cannot interleave; stripes avoid an unbounded lock map.
+    private val stripes = Array(64) { Mutex() }
+
+    private fun lockFor(workspaceId: String): Mutex =
+        stripes[(workspaceId.hashCode() and Int.MAX_VALUE) % stripes.size]
 
     suspend fun start(
+        backend: WorkspaceBackend,
+        workspaceId: String,
+        command: String,
+        cwd: String,
+        env: Map<String, String>,
+    ): BackgroundStatus = lockFor(workspaceId).withLock {
+        startLocked(backend, workspaceId, command, cwd, env)
+    }
+
+    private suspend fun startLocked(
         backend: WorkspaceBackend,
         workspaceId: String,
         command: String,
@@ -57,7 +77,7 @@ class RemoteBackgroundTasks(
         }
         // 运行中上限：先探活一次（顺带拿到最新列表），超了直接拒；与本地同口径，
         // 报错文案也与本地一致，模型侧不用分本地/远程两套说法。
-        val running = list(backend, workspaceId).count { it.running }
+        val running = listLocked(backend, workspaceId).count { it.running }
         if (running >= REMOTE_BG_MAX_RUNNING) {
             throw IllegalStateException(
                 "Too many running background processes for this workspace (max $REMOTE_BG_MAX_RUNNING). " +
@@ -76,24 +96,61 @@ class RemoteBackgroundTasks(
             secretMinLen = INJECTED_SECRET_MIN_LEN,
             fieldMinLen = INJECTED_FIELD_MIN_LEN,
         )
-        val launched = backend.executeCommand(launchCommand, cwd, REMOTE_BG_LAUNCH_TIMEOUT_MS, null, env)
-        val pid = parseLaunchedPid(launched.stdout)
-            ?: throw IllegalStateException(
-                "Failed to start background task on remote workspace $workspaceId " +
-                    "(exit=${launched.exitCode}, stderr=${launched.stderr.trim().take(500)})"
-            )
-        val record = RemoteBackgroundTask(
+        // Reserve the record (pid=0 = starting) before launching: a crash or
+        // a failed registration after launch can then be recovered from the
+        // pidfile instead of leaving an unrecorded remote task.
+        val reserved = RemoteBackgroundTask(
             id = taskId,
             workspaceId = workspaceId,
             command = command,
             cwd = cwd,
-            pid = pid,
+            pid = 0,
             logPath = "$dir/log",
             pidPath = "$dir/pid",
             exitPath = "$dir/exit",
             startedAtMillis = nowMillis(),
         )
-        store.upsert(record)
+        store.upsert(reserved)
+        val launched = try {
+            backend.executeCommand(launchCommand, cwd, REMOTE_BG_LAUNCH_TIMEOUT_MS, null, env)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            // Launch outcome unknown: keep the reservation for pidfile recovery.
+            AppLog.w(
+                "RemoteBackgroundTasks",
+                "launch of $taskId on $workspaceId failed after reservation; record kept for recovery: ${e.message}",
+            )
+            throw e
+        }
+        val pid = parseLaunchedPid(launched.stdout)
+        if (pid == null) {
+            // Confirmed not launched: drop the reservation and the task dir.
+            store.remove(workspaceId, taskId)
+            runCatching {
+                backend.executeCommand(
+                    buildEvictCleanupCommand(listOf(dir)), "", REMOTE_BG_KILL_TIMEOUT_MS, null,
+                )
+            }
+            throw IllegalStateException(
+                "Failed to start background task on remote workspace $workspaceId " +
+                    "(exit=${launched.exitCode}, stderr=${launched.stderr.trim().take(500)})"
+            )
+        }
+        val record = reserved.copy(pid = pid)
+        try {
+            store.upsert(record)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            // Task is running and the pid=0 reservation remains, so status and
+            // kill recover the pid from the pidfile; surface the failure.
+            AppLog.w(
+                "RemoteBackgroundTasks",
+                "registering pid for $taskId on $workspaceId failed; reservation kept: ${e.message}",
+            )
+            throw e
+        }
         return BackgroundStatus(
             id = taskId,
             command = command,
@@ -118,7 +175,10 @@ class RemoteBackgroundTasks(
         return toStatus(record, probe(backend, listOf(record))[record.id])
     }
 
-    suspend fun list(backend: WorkspaceBackend, workspaceId: String): List<BackgroundStatus> {
+    suspend fun list(backend: WorkspaceBackend, workspaceId: String): List<BackgroundStatus> =
+        lockFor(workspaceId).withLock { listLocked(backend, workspaceId) }
+
+    private suspend fun listLocked(backend: WorkspaceBackend, workspaceId: String): List<BackgroundStatus> {
         val records = store.listForWorkspace(workspaceId)
         if (records.isEmpty()) return emptyList()
         val probes = probe(backend, records)
@@ -160,7 +220,10 @@ class RemoteBackgroundTasks(
      * exec 本身抛错（SSH 断了）时记录同样保留——与本地 kill 同口径：杀的过程中
      * 抛异常时记录仍在，不会留下无句柄的孤儿进程。
      */
-    suspend fun kill(backend: WorkspaceBackend, workspaceId: String, taskId: String): Boolean {
+    suspend fun kill(backend: WorkspaceBackend, workspaceId: String, taskId: String): Boolean =
+        lockFor(workspaceId).withLock { killLocked(backend, workspaceId, taskId) }
+
+    private suspend fun killLocked(backend: WorkspaceBackend, workspaceId: String, taskId: String): Boolean {
         val record = store.get(workspaceId, taskId) ?: return false
         val dir = remoteBgTaskDir(backend.layout.workspaceDir, taskId)
         val killed = backend.executeCommand(
@@ -181,7 +244,15 @@ class RemoteBackgroundTasks(
      */
     suspend fun killAllForWorkspace(backend: WorkspaceBackend, workspaceId: String) {
         for (record in store.listForWorkspace(workspaceId)) {
-            runCatching { kill(backend, workspaceId, record.id) }.onFailure {
+            runCatching {
+                if (!kill(backend, workspaceId, record.id)) {
+                    AppLog.w(
+                        "RemoteBackgroundTasks",
+                        "killAllForWorkspace: task ${record.id} (pid=${record.pid}) on $workspaceId " +
+                            "could not be confirmed stopped; its record is kept",
+                    )
+                }
+            }.onFailure {
                 if (it is CancellationException) throw it
                 AppLog.w(
                     "RemoteBackgroundTasks",
@@ -210,7 +281,24 @@ class RemoteBackgroundTasks(
         if (result.timedOut) {
             throw IllegalStateException("Background task status check timed out")
         }
-        return parseStatusOutput(result.stdout)
+        if (result.exitCode != 0 || result.truncated) {
+            // An incomplete probe must not be read as "everything exited":
+            // that undercounts running tasks and can evict live records.
+            throw IllegalStateException(
+                "Background task status check failed " +
+                    "(exit=${result.exitCode}, truncated=${result.truncated}, " +
+                    "stderr=${result.stderr.trim().take(300)})",
+            )
+        }
+        val probes = parseStatusOutput(result.stdout)
+        val missing = records.map { it.id }.filter { it !in probes }
+        if (missing.isNotEmpty()) {
+            throw IllegalStateException(
+                "Background task status check returned no status for $missing; " +
+                    "treating task state as unknown",
+            )
+        }
+        return probes
     }
 
     private fun toStatus(record: RemoteBackgroundTask, probe: RemoteTaskProbe?): BackgroundStatus {

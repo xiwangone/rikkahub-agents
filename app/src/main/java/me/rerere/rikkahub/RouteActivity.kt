@@ -141,6 +141,9 @@ import me.rerere.rikkahub.ui.pages.setting.SettingWebServerPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebBridgePage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
+import me.rerere.rikkahub.utils.InternalShareHandoff
+import me.rerere.rikkahub.utils.capSharedText
+import me.rerere.rikkahub.utils.isAcceptableSharedStream
 import me.rerere.rikkahub.utils.resolveSharedStreamUri
 import me.rerere.rikkahub.utils.resolveSharedStreamUris
 import me.rerere.rikkahub.utils.sharedTextAsMarkdown
@@ -261,6 +264,17 @@ class RouteActivity : ComponentActivity() {
         }
     }
 
+    // 外部分享的附件引用校验：拒绝指向本应用自身 provider 或私有目录的引用，
+    // 附件随后以本应用身份读取，发送方不能借此提供自己无权读取的内容。
+    private fun isAcceptableExternalStream(uri: String): Boolean {
+        val privatePrefixes = listOfNotNull(
+            filesDir.parentFile?.absolutePath,
+            "/data/data/$packageName",
+            "/data/user/0/$packageName",
+        )
+        return isAcceptableSharedStream(uri, packageName, privatePrefixes)
+    }
+
     // Intent action → 目标页面；与 handleIntent 分开，避免单函数分支过多。
     private fun resolveIntentDestination(intent: Intent): Screen? = when (intent.action) {
         ACTION_TRANSLATE -> Screen.Translator
@@ -271,19 +285,31 @@ class RouteActivity : ComponentActivity() {
             uri = intent.data,
             activeAssistantId = settingsStore.settingsFlow.value.assistantId.toString(),
         ) ?: validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
-        Intent.ACTION_SEND -> Screen.ShareHandler(
-            text = intent.sharedTextAsMarkdown(),
-            streamUris = listOfNotNull(intent.resolveSharedStreamUri()),
-        )
-        Intent.ACTION_SEND_MULTIPLE -> intent.resolveSharedStreamUris().let { shared ->
+        Intent.ACTION_SEND -> {
+            val stream = intent.resolveSharedStreamUri()
+            val internal = InternalShareHandoff.consume(
+                intent.getStringExtra(InternalShareHandoff.EXTRA_TOKEN),
+                stream,
+            )
+            val accepted = stream?.takeIf { internal || isAcceptableExternalStream(it) }
             Screen.ShareHandler(
                 text = intent.sharedTextAsMarkdown(),
-                streamUris = shared.uris,
-                droppedStreamCount = shared.droppedCount,
+                streamUris = listOfNotNull(accepted),
+                droppedStreamCount = if (stream != null && accepted == null) 1 else 0,
+            )
+        }
+        Intent.ACTION_SEND_MULTIPLE -> intent.resolveSharedStreamUris().let { shared ->
+            val accepted = shared.uris.filter { isAcceptableExternalStream(it) }
+            Screen.ShareHandler(
+                text = intent.sharedTextAsMarkdown(),
+                streamUris = accepted,
+                droppedStreamCount = shared.droppedCount + (shared.uris.size - accepted.size),
             )
         }
         Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
-            text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
+            text = capSharedText(
+                intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+            ),
         )
         else -> validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
     }

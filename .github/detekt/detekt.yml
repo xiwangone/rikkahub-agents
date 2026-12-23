@@ -16,7 +16,10 @@ complexity:
     # 拆 DataStore 配置类要动整条设置加载链，单独一批改不动，登记为后续重构项。
     # SshWorkspaceBackend 同理：基线已逾千行，本次改动首次让它进入定向检查范围，
     # 巨型类问题是存量；拆 SSH 工作区后端要动整条远程文件链，登记为后续重构项。
-    excludes: ['**/providers/claude/ClaudeProvider.kt', '**/data/ai/GenerationAgentRun.kt', '**/data/datastore/PreferencesStore.kt', '**/workspace/ssh/SshWorkspaceBackend.kt']
+    # RouteActivity / S3Sync / LocalTools 同理：基线时类体已逾阈值，本批改动
+    # 首次让它们进入定向检查范围暴露存量；拆导航注册/同步打包/工具注册表
+    # 各自要动整条链，登记为后续重构项。
+    excludes: ['**/providers/claude/ClaudeProvider.kt', '**/data/ai/GenerationAgentRun.kt', '**/data/datastore/PreferencesStore.kt', '**/workspace/ssh/SshWorkspaceBackend.kt', '**/rikkahub/RouteActivity.kt', '**/data/sync/S3Sync.kt', '**/data/ai/tools/LocalTools.kt']
   # Compose 惯例就是多参数/长函数（副作用集中在组合体），这些规则对它系统性误报，
   # 故对 @Composable 标注的函数全部豁免；非 Compose 代码仍按阈值严格执行。
   LongMethod:

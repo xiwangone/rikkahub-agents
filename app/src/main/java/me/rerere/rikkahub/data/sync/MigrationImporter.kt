@@ -23,7 +23,10 @@ class MigrationManifestVersionException(
         "(supported: $minSupportedVersion..$maxSupportedVersion)",
 )
 
-/** 迁移包导入结果（供 UI **如实**报告包里准备写回什么）。 */
+/**
+ * 迁移包导入结果（供 UI **如实**报告已暂存、待下次启动写回的范围）。
+ * 写回尚未发生：凭证数是按最终选择过滤后的待应用数，不是已恢复数。
+ */
 data class MigrationImportResult(
     val credentialsImported: Int,
     /** 恢复阶段无法逐条比对（新库尚未安装），恒为 0；保留字段兼容既有 UI。 */
@@ -31,6 +34,10 @@ data class MigrationImportResult(
     /** 同上：同名覆盖需在启动期写回时才知道，恢复阶段不预判。 */
     val credentialsOverwritten: List<String>,
     val providersRestored: Boolean,
+    /** 清单里本机不认识、已忽略的项名。 */
+    val unknownItems: List<String> = emptyList(),
+    /** 实际暂存结果（数据库/文件/逻辑段/跳过数）。 */
+    val outcome: RestoreOutcome? = null,
 )
 
 /** 迁移条目 → 凭证库导入条目（纯映射，便于单测）。 */
@@ -126,12 +133,21 @@ class MigrationImporter(
                     jsonBudget,
                 ) != null
 
-            // 覆盖恢复（范围以清单为准；清单里出现本机不认识的项就忽略）。
-            // 覆盖前快照在 restoreFromBackupFile 内统一生成，失败即中止恢复。
+            // 覆盖恢复范围以清单为准。清单项全部不认识时终止并列出未知项，
+            // 不把未知范围扩大成 DATABASE+SETTINGS；只有清单为空的旧包
+            // （无 items 字段的早期形态）才用兼容默认值。
             val items =
                 manifest.items.mapNotNull { name ->
                     runCatching { WebDavConfig.BackupItem.valueOf(name) }.getOrNull()
                 }
+            val unknownItems = manifest.items.filter { name ->
+                runCatching { WebDavConfig.BackupItem.valueOf(name) }.getOrNull() == null
+            }
+            if (manifest.items.isNotEmpty() && items.isEmpty()) {
+                throw IllegalStateException(
+                    "Migration package declares no recognized items: ${unknownItems.joinToString()}",
+                )
+            }
             val scope =
                 config.copy(
                     items =
@@ -139,14 +155,32 @@ class MigrationImporter(
                             listOf(WebDavConfig.BackupItem.DATABASE, WebDavConfig.BackupItem.SETTINGS)
                         },
                 )
-            webDavSync.restoreFromLocalFile(plainZip, scope, password = password)
+            val outcome = webDavSync.restoreFromLocalFile(plainZip, scope, password = password)
 
-            // 只读统计（真正的写回发生在下次启动安装新库之后）
+            // 待应用统计按最终选择过滤：未选凭证域时不报包内凭证数，
+            // 未选提供商/设置时不报已恢复。真正的写回在下次启动。
+            val selectedNames = scope.items.map { it.name }.toSet()
+            val credentialsStaged = if (
+                LogicalDomains.shouldRestoreEntry(
+                    "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}",
+                    selectedNames,
+                )
+            ) {
+                credentials.size
+            } else {
+                0
+            }
+            val providersStaged = providers && LogicalDomains.shouldRestoreEntry(
+                "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}",
+                selectedNames,
+            )
             return MigrationImportResult(
-                credentialsImported = credentials.size,
+                credentialsImported = credentialsStaged,
                 credentialsSkipped = 0,
                 credentialsOverwritten = emptyList(),
-                providersRestored = providers,
+                providersRestored = providersStaged,
+                unknownItems = unknownItems,
+                outcome = outcome,
             )
         } finally {
             if (plainZip.absolutePath != file.absolutePath && plainZip.exists()) plainZip.delete()

@@ -304,9 +304,9 @@ internal fun shouldAutoCreateParent(rawPath: String, expandedPath: String): Bool
         expandedPath.startsWith("/sdcard/Documents/RikkaHub Agents/") ||
         expandedPath.startsWith("/sdcard/Download/RikkaHub Agents/") ||
         expandedPath.startsWith("/sdcard/Pictures/RikkaHub Agents/") ||
-        expandedPath.startsWith("/storage/emulated/0/Documents/RikkaHub Agents/") ||
-        expandedPath.startsWith("/storage/emulated/0/Download/RikkaHub Agents/") ||
-        expandedPath.startsWith("/storage/emulated/0/Pictures/RikkaHub Agents/")
+        expandedPath.startsWith("/storage/emulated/0/Documents/Yao/") ||
+        expandedPath.startsWith("/storage/emulated/0/Download/Yao/") ||
+        expandedPath.startsWith("/storage/emulated/0/Pictures/Yao/")
 
 /** Strict UTF-8 decode; null when [bytes] is not valid UTF-8. */
 internal fun decodeUtf8Strict(bytes: ByteArray): String? = try {

@@ -211,25 +211,53 @@ internal fun withUtf8ConsoleEncoding(command: String, windows: Boolean? = null):
     return UTF8_CONSOLE_PREFIX + command
 }
 
-/**
- * env 前置语句：Windows 用 `$env:X='v'`，POSIX 用 `X='v'; export X`。
- *
- * 由 [joinCommandBatch] 拼在命令之前，与命令在**同一进程**内执行，故后续语句可见；
- * 键名走白名单、值按各自语法转义，免去调用方内联 `set X=...` 的引号困扰。
- *
- * 非法键名（不匹配 [ENV_KEY_REGEX]）在此被丢弃——调用方须先用 [invalidEnvKeys] 把它们
- * 作为错误显式返回给模型，不能依赖本函数静默过滤。
- */
-internal fun envPrelude(env: Map<String, String>, windows: Boolean): List<String> =
+/** POSIX env file body: KEY='value' lines for `set -a; . file; set +a`. Values never enter the command text. */
+internal fun buildPosixEnvFileContent(env: Map<String, String>): String =
     env.entries
         .filter { (k, _) -> ENV_KEY_REGEX.matches(k) }
-        .map { (k, v) ->
-            if (windows) {
-                "\$env:$k='" + v.replace("'", "''") + "'"
-            } else {
-                "$k='" + v.replace("'", "'\\''") + "'; export $k"
-            }
+        .joinToString("\n") { (k, v) -> "$k=" + shellSingleQuote(v.replace("\u0000", "")) }
+
+/** Wrap a POSIX command to source [envFile], delete it on exit, then run the command. */
+internal fun wrapPosixEnvFileCommand(command: String, envFile: String): String {
+    val quoted = shellSingleQuote(envFile)
+    return "trap 'rm -f -- $quoted' EXIT; trap 'rm -f -- $quoted; exit 130' INT; " +
+        "trap 'rm -f -- $quoted; exit 143' TERM; trap 'rm -f -- $quoted; exit 129' HUP; " +
+        "set -a; . $quoted; set +a; rm -f -- $quoted;\n$command"
+}
+
+/** JSON body for the Windows env file; keys are pre-validated, values JSON-escaped. */
+internal fun buildWindowsEnvJson(env: Map<String, String>): String =
+    env.entries
+        .filter { (k, _) -> ENV_KEY_REGEX.matches(k) }
+        .joinToString(",", "{", "}") { (k, v) -> "\"$k\":\"" + jsonEscape(v.replace("\u0000", "")) + "\"" }
+
+private fun jsonEscape(value: String): String = buildString {
+    for (c in value) {
+        when (c) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (c.code < 0x20) append("\\u%04x".format(c.code)) else append(c)
         }
+    }
+}
+
+/**
+ * Wrap a PowerShell command to load [envFile] (JSON), delete it, then run.
+ * The file path is the only env-related text in the command; values stay in
+ * the ACL-restricted file and in the process environment.
+ */
+internal fun wrapWindowsEnvFileCommand(command: String, envFile: String): String {
+    val quoted = shellQuoteWin(envFile)
+    return "\$__rikkaEnvFile=$quoted; try { " +
+        "(Get-Content -Raw -LiteralPath \$__rikkaEnvFile | ConvertFrom-Json).PSObject.Properties | " +
+        "ForEach-Object { Set-Item -Path ('env:' + \$_.Name) -Value \$_.Value }; " +
+        "Remove-Item -LiteralPath \$__rikkaEnvFile -Force -ErrorAction SilentlyContinue;\n" +
+        command +
+        "\n} finally { Remove-Item -LiteralPath \$__rikkaEnvFile -Force -ErrorAction SilentlyContinue }"
+}
 
 /**
  * env 前置的语法选择：显式 env_style 优先（全候选通用）；auto 时按实际拨号目标
@@ -277,7 +305,7 @@ internal val ENV_KEY_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*")
 /**
  * 挑出不匹配 [ENV_KEY_REGEX] 的 env 键名。
  *
- * 背景：[envPrelude] 会静默丢弃非法键（不报错也不告知，模型以为注入成功）。现在两个 ssh 工具
+ * 背景：env 拼装会静默丢弃非法键（不报错也不告知，模型以为注入成功）。现在两个 ssh 工具
  * 在执行前用本函数校验，把非法键作为 invalid_argument 显式退回。入参取工具参数 `env` 的**原始
  * JSON 对象**（而非解析后的 map），使注定被拒的调用不必先走一遍凭证解析。
  */
@@ -288,7 +316,7 @@ internal fun invalidEnvKeys(envParam: kotlinx.serialization.json.JsonObject?): L
  * env 参数的前置拒绝判定：返回可直接回给模型的错误文本，null = 通过。
  *
  * 两种情况此前都是静默的：background=true 时 env 被忽略（与工具描述不符）、键名非法时被
- * [envPrelude] 丢弃（模型以为注入成功）。入参取原始 JSON 对象，使注定被拒的调用不必先走凭证解析。
+ * env 拼装丢弃（模型以为注入成功）。入参取原始 JSON 对象，使注定被拒的调用不必先走凭证解析。
  */
 internal fun envParamRejection(
     background: Boolean,

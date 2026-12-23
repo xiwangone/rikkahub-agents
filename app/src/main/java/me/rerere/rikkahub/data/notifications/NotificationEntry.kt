@@ -16,4 +16,8 @@ data class NotificationEntry(
     val actionTitles: List<String>,
     /** True for foreground-service / persistent notifications (FLAG_ONGOING_EVENT). */
     val ongoing: Boolean = false,
+    /** 任一文本字段在入环时被字段预算截断。 */
+    val truncated: Boolean = false,
+    /** 带 RemoteInput 的动作标题，供回复时绑定预期动作。 */
+    val replyActionTitles: List<String> = emptyList(),
 )

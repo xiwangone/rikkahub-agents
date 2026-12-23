@@ -420,7 +420,7 @@ fun SshTerminalPage(hostName: String) {
                 for (attempt in 0 until attemptsPerAddress) {
                     try {
                         val jsch = newJSch(appContext)
-                        val repo = VerifyingHostKeyRepository(jsch.hostKeyRepository)
+                        val repo = VerifyingHostKeyRepository(jsch.hostKeyRepository, logicalPort = host.port)
                         hostKeyRepo = repo
                         jsch.hostKeyRepository = repo
                         // 跳板（jumpHost 存已保存主机名）：用独立 JSch 连跳板，避免与目标身份互相覆盖；
@@ -443,7 +443,7 @@ fun SshTerminalPage(hostName: String) {
                                 is HostAuthResolution.Unusable -> throw JSchException("Jump host '$jh': ${r.reason}")
                             }
                             val jumpJsch = newJSch(appContext)
-                            val jumpRepo = VerifyingHostKeyRepository(jumpJsch.hostKeyRepository)
+                            val jumpRepo = VerifyingHostKeyRepository(jumpJsch.hostKeyRepository, logicalPort = jEntity.port)
                             jumpJsch.hostKeyRepository = jumpRepo
                             jumpHostKeyRepo = jumpRepo
                             jumpPendingHost = jEntity.host
@@ -454,11 +454,12 @@ fun SshTerminalPage(hostName: String) {
                                 me.rerere.workspace.ssh.TunnelRouter.resolve(jEntity.host, jEntity.port)
                             }
                             val js = jumpJsch.getSession(jEntity.user, jhHost, jhPort)
-                            if (jhHost != jEntity.host) js.setHostKeyAlias(jEntity.host)
+                            js.setHostKeyAlias(jEntity.host)
                             js.setConfig("StrictHostKeyChecking", "yes")
                             js.setConfig("ServerAliveInterval", "30")
                             // 跳板会话失联也要有明确放弃上限，与目标会话同口径（30 秒 × 3 次）。
                             js.setConfig("ServerAliveCountMax", "3")
+                            applyTerminalSshOptions(js, jEntity.sshOptions)
                             jAuth.password?.let { js.setPassword(it) }
                             installSshIdentity(jumpJsch, jAuth)
                             // 跳板机自身配了代理命令时（如经 cloudflared）：与工具侧 openSshSession
@@ -488,13 +489,14 @@ fun SshTerminalPage(hostName: String) {
                         }
                         // 拨号地址可能是隧道分配的本地地址，主机密钥仍按用户填的主机名比对，
                         // 否则同一主机的密钥变更会被当成新主机放过。
-                        if (dialHost != host.host) session.setHostKeyAlias(host.host)
+                        session.setHostKeyAlias(host.host)
                         // 严格校验：只认 known_hosts 里已信任的密钥；未知 / 变更的密钥
                         // 由 VerifyingHostKeyRepository 记下并走指纹确认弹窗，绝不静默信任。
                         session.setConfig("StrictHostKeyChecking", "yes")
                         session.setConfig("ServerAliveInterval", "30")
                         session.setConfig("ServerAliveCountMax", "3")
                         session.setConfig("PreferredAuthentications", preferredAuthentications(auth))
+                        applyTerminalSshOptions(session, host.sshOptions)
                         auth.password?.let { session.setPassword(it) }
                         // 证书 / 私钥 / 口令统一走 installSshIdentity：证书先校验（过期、未生效、
                         // 缺私钥都在这里失败），无凭证时不加载任何身份（none 认证）。
@@ -1341,3 +1343,23 @@ private fun runSshSftpList(context: Context, session: Session): String = runCatc
         runCatching { channel.disconnect() }
     }
 }.getOrElse { e -> context.resources.getString(R.string.ssh_terminal_sftp_failed, e.message ?: e::class.java.simpleName) }
+
+/** Apply saved-host ssh_options to a terminal session, same rules as tool sessions. */
+private fun applyTerminalSshOptions(
+    session: com.jcraft.jsch.Session,
+    extraOptions: String?,
+) {
+    extraOptions?.lineSequence()?.forEach { line ->
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+        val sp = trimmed.indexOf(' ')
+        if (sp <= 0) return@forEach
+        val key = trimmed.substring(0, sp)
+        if (me.rerere.rikkahub.data.ai.tools.local.isProtectedSshOption(key)) return@forEach
+        session.setConfig(key, trimmed.substring(sp + 1).trim())
+    }
+    me.rerere.rikkahub.data.ai.tools.local.sshOptionInt(extraOptions, "ServerAliveInterval")
+        ?.let { session.serverAliveInterval = it * 1000 }
+    me.rerere.rikkahub.data.ai.tools.local.sshOptionInt(extraOptions, "ServerAliveCountMax")
+        ?.let { session.serverAliveCountMax = it }
+}

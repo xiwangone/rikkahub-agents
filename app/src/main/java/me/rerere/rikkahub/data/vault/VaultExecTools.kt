@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.ai.tools.local.RemotePlatform
 import me.rerere.rikkahub.data.ai.tools.local.SshConnection
 import me.rerere.rikkahub.data.ai.tools.local.SshSessionKey
 import me.rerere.rikkahub.data.ai.tools.local.cacheFingerprint
+import me.rerere.rikkahub.data.ai.tools.local.SshConnectTarget
 import me.rerere.rikkahub.data.ai.tools.local.openSshSession
 import me.rerere.rikkahub.data.ai.tools.local.sharedSshSessionCache
 import me.rerere.rikkahub.data.ai.tools.local.hasKnownHostKey
@@ -469,10 +470,7 @@ private suspend fun executeVaultSshSession(
         // AcceptNewHostKeyRepository 校验、有界 Socket 连接超时与保活参数，消除第二套建连样板。
         val session = openSshSession(
             jsch = jsch,
-            host = host,
-            port = port,
-            user = user,
-            auth = sshAuth,
+            target = SshConnectTarget(host, port, user, sshAuth),
             timeoutMs = timeout * 1000,
         )
         SshConnection(session, null)
@@ -519,7 +517,7 @@ private suspend fun executeVaultSshSession(
         } catch (e: java.io.IOException) {
             return partialFailureOrThrow(e, oBuf, eBuf, repository)
         } finally {
-            if (!execSucceeded || !session.isConnected) sharedSshSessionCache.invalidate(cacheKey, session) else sharedSshSessionCache.release(cacheKey)
+            if (!execSucceeded || !session.isConnected) sharedSshSessionCache.invalidate(cacheKey, session) else sharedSshSessionCache.release(cacheKey, session)
         }
     val (outBuf, errBuf, exit, timedOut) = outcome
     val allSecrets = allVaultSecrets(repository)

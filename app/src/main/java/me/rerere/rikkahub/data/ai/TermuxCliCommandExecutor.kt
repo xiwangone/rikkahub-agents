@@ -71,7 +71,7 @@ class TermuxCliCommandExecutor(
         val effectiveCommand = withUtf8ConsoleEncoding(command, resolvedWindows)
         val payload =
             runCancellableSshOp(SSH_TIMEOUT_MS) { sessionRef ->
-                execOneShot(context, host.host, host.port, host.user, auth, effectiveCommand, SSH_TIMEOUT_MS.toInt(), sessionRef, allowHostKeyRotation = host.allowHostKeyRotation)
+                execOneShot(context, host.host, host.port, host.user, auth, effectiveCommand, SSH_TIMEOUT_MS.toInt(), sessionRef, extraOptions = host.sshOptions, allowHostKeyRotation = host.allowHostKeyRotation)
             }
         val stdout = payload.optString("stdout")?.trim()
         if (!stdout.isNullOrBlank()) return stdout

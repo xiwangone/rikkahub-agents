@@ -6,7 +6,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import me.rerere.common.log.AppLogger
 
 /**
@@ -23,6 +22,8 @@ import me.rerere.common.log.AppLogger
 class SshConnectionPool(
     private val idleTimeoutMillis: Long = DEFAULT_IDLE_TIMEOUT_MS,
     sweepIntervalMillis: Long = DEFAULT_SWEEP_INTERVAL_MS,
+    /** Idle connections kept; actively used connections may exceed this briefly. */
+    private val maxIdleConnections: Int = DEFAULT_MAX_IDLE_CONNECTIONS,
     /** 打开 channel 并等待请求回应的超时 */
     private val channelTimeoutMillis: Int = SshConnection.DEFAULT_CHANNEL_TIMEOUT_MS,
 ) : Closeable {
@@ -72,18 +73,26 @@ class SshConnectionPool(
      * block 内的 pool.use 照常短暂获取登记锁，不会长时间占住它。
      */
     internal fun <T> withWorkspaceMutationLock(id: String, block: () -> T): T {
-        val lock = mutationLocks.computeIfAbsent(id) { ReentrantLock() }
-        lock.lockInterruptibly()
-        try {
-            return block()
-        } finally {
-            lock.unlock()
+        while (true) {
+            val lock = mutationLocks.computeIfAbsent(id) { ReentrantLock() }
+            lock.lockInterruptibly()
+            // The sweeper may have retired this lock object while we waited;
+            // only proceed under the lock currently registered for the id.
+            if (mutationLocks[id] !== lock) {
+                lock.unlock()
+                continue
+            }
+            try {
+                return block()
+            } finally {
+                lock.unlock()
+            }
         }
     }
 
     fun close(id: String) {
-        lockOf(id).withLock {
-            val pooled = connections.remove(id) ?: return@withLock
+        withIdLock(id) {
+            val pooled = connections.remove(id) ?: return@withIdLock
             retire(pooled)
         }
     }
@@ -177,8 +186,7 @@ class SshConnectionPool(
 
     // 在锁内登记使用, 清理线程同样持锁检查, 保证拿到手的连接不会被当成空闲关掉
     private fun acquire(id: String, config: SshConnectionConfig): PooledConnection {
-        val lock = lockOf(id)
-        lock.lockInterruptibly()
+        val lock = acquireIdLock(id)
         try {
             check(!closed) { "SSH connection pool is closed" }
             connections[id]?.let { existing ->
@@ -191,6 +199,7 @@ class SshConnectionPool(
                 connections.remove(id)
                 retire(existing)
             }
+            trimIdleConnections(keepId = id)
             // 被取消时放弃等待, 之后建好的连接直接关掉
             val connection = awaitInterruptibly(
                 step = { SshConnection.open(config, channelTimeoutMillis) },
@@ -212,7 +221,7 @@ class SshConnectionPool(
     }
 
     private fun evict(id: String, pooled: PooledConnection) {
-        lockOf(id).withLock {
+        withIdLock(id) {
             connections.remove(id, pooled)
         }
         // 与 retire() 同口径：有进行中操作时不断开，等最后一次使用释放时再关
@@ -243,12 +252,23 @@ class SshConnectionPool(
     private fun closeIdle() {
         val now = System.nanoTime()
         connections.forEach { (id, pooled) ->
-            lockOf(id).withLock {
+            withIdLock(id) {
                 if (connections[id] === pooled && pooled.isIdle(now, idleTimeoutMillis)) {
                     connections.remove(id)
                     pooled.connection.close()
                 }
             }
+        }
+        trimIdleConnections(keepId = null)
+        // Retire lock objects for ids with no connection and no waiter, so
+        // per-workspace locks do not accumulate for deleted workspaces.
+        // Holders re-check registration after acquiring (see acquireIdLock),
+        // so retiring here cannot split mutual exclusion.
+        locks.entries.removeIf { (id, lock) ->
+            !connections.containsKey(id) && !lock.isLocked && !lock.hasQueuedThreads()
+        }
+        mutationLocks.entries.removeIf { (_, lock) ->
+            !lock.isLocked && !lock.hasQueuedThreads()
         }
         pendingClose.removeIf { pooled ->
             if (pooled.activeUsesCount() == 0) {
@@ -268,6 +288,40 @@ class SshConnectionPool(
 
     private fun lockOf(id: String): ReentrantLock = locks.computeIfAbsent(id) { ReentrantLock() }
 
+    /** Lock the currently registered lock for [id], retrying if it was retired while waiting. */
+    private fun acquireIdLock(id: String): ReentrantLock {
+        while (true) {
+            val lock = lockOf(id)
+            lock.lockInterruptibly()
+            if (locks[id] === lock) return lock
+            lock.unlock()
+        }
+    }
+
+    private inline fun <T> withIdLock(id: String, block: () -> T): T {
+        val lock = acquireIdLock(id)
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** Close least-recently-used idle connections beyond the idle cap. */
+    private fun trimIdleConnections(keepId: String?) {
+        val idle = connections.entries
+            .filter { it.key != keepId && it.value.activeUsesCount() == 0 }
+            .sortedBy { it.value.lastUsedAtNanos() }
+        var excess = idle.size - maxIdleConnections
+        for ((id, pooled) in idle) {
+            if (excess <= 0) break
+            if (connections.remove(id, pooled)) {
+                pooled.connection.close()
+                excess--
+            }
+        }
+    }
+
     private class PooledConnection(val connection: SshConnection) {
         private val activeUses = AtomicInteger()
 
@@ -285,12 +339,15 @@ class SshConnectionPool(
 
         fun activeUsesCount(): Int = activeUses.get()
 
+        fun lastUsedAtNanos(): Long = lastUsedAt
+
         fun isIdle(now: Long, timeoutMillis: Long): Boolean =
             activeUses.get() == 0 && now - lastUsedAt >= TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
     }
 
     private companion object {
         const val DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000L
+        const val DEFAULT_MAX_IDLE_CONNECTIONS = 16
         const val DEFAULT_SWEEP_INTERVAL_MS = 30_000L
         const val TAG = "SshConnectionPool"
     }

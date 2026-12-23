@@ -24,10 +24,87 @@ import me.rerere.rikkahub.data.log.AppLog
 
 private const val TAG_SFTP = "SshSftpTool"
 
-private fun openSftp(session: Session): ChannelSftp {
+private fun openSftp(session: Session, timeoutMs: Int = 30_000): ChannelSftp {
     val channel = session.openChannel("sftp") as ChannelSftp
-    channel.connect()
+    channel.connect(timeoutMs.coerceIn(1_000, 60_000))
     return channel
+}
+
+/** Default streaming cap for one SFTP transfer; max_bytes=0 lifts it explicitly. */
+internal const val SFTP_DEFAULT_MAX_BYTES: Long = 1024L * 1024 * 1024
+
+/** Remote paths must be absolute (POSIX, Windows drive, or UNC) and NUL-free. */
+internal fun isAbsoluteRemotePath(path: String): Boolean {
+    if (path.isBlank() || path.contains('\u0000') || path.endsWith("/")) return false
+    return path.startsWith("/") || path.startsWith("\\\\") ||
+        Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(path)
+}
+
+/** Counting + digesting input wrapper: reports bytes actually sent. */
+internal class MeteredInputStream(
+    private val input: java.io.InputStream,
+    private val maxBytes: Long,
+    private val digests: List<java.security.MessageDigest>,
+) : java.io.InputStream() {
+    var total: Long = 0
+        private set
+
+    override fun read(): Int {
+        val b = input.read()
+        if (b >= 0) account(byteArrayOf(b.toByte()), 0, 1)
+        return b
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val read = input.read(buffer, offset, length)
+        if (read > 0) account(buffer, offset, read)
+        return read
+    }
+
+    private fun account(buffer: ByteArray, offset: Int, length: Int) {
+        total += length
+        require(maxBytes <= 0 || total <= maxBytes) {
+            "transfer exceeds max_bytes=$maxBytes (already $total bytes); " +
+                "raise max_bytes or set it to 0 for no cap"
+        }
+        digests.forEach { it.update(buffer, offset, length) }
+    }
+
+    override fun close() = input.close()
+}
+
+/** Counting + digesting output wrapper: reports bytes actually received. */
+internal class MeteredOutputStream(
+    private val output: java.io.OutputStream,
+    private val maxBytes: Long,
+    private val digests: List<java.security.MessageDigest>,
+) : java.io.OutputStream() {
+    var total: Long = 0
+        private set
+
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        total += length
+        require(maxBytes <= 0 || total <= maxBytes) {
+            "transfer exceeds max_bytes=$maxBytes (already $total bytes); " +
+                "raise max_bytes or set it to 0 for no cap"
+        }
+        digests.forEach { it.update(buffer, offset, length) }
+        output.write(buffer, offset, length)
+    }
+
+    override fun flush() = output.flush()
+    override fun close() = output.close()
+}
+
+/** Temp sibling path for atomic replace; same directory as [remotePath]. */
+internal fun remoteTempPath(remotePath: String): String {
+    val dir = remotePath.substringBeforeLast('/', "")
+    val name = remotePath.substringAfterLast('/')
+    val tempName = ".$name.rikkahub-tmp-" +
+        java.util.UUID.randomUUID().toString().replace("-", "")
+    return if (dir.isEmpty()) "/$tempName" else "$dir/$tempName"
 }
 
 /**
@@ -81,10 +158,21 @@ private suspend fun trySftpAddress(dial: SftpDialContext, dialHost: String, dial
         }
         o
     }
-    val cacheKey = SshSessionKey(dialHost, dialPort, dial.host.user, dial.auth.cacheFingerprint(), dial.jumpSpec?.cacheKeyPart())
+    val cacheKey = SshSessionKey(
+        dialHost, dialPort, dial.host.user, dial.auth.cacheFingerprint(),
+        dial.jumpSpec?.cacheKeyPart(),
+        sshConfigFingerprint(dial.host.sshOptions, dial.host.host, dial.host.port),
+    )
     val leased = try {
         sharedSshSessionCache.acquire(cacheKey, outcome.winningLabel) {
-            connectSshWithRetry(dial.context, dialHost, dialPort, dial.host.user, dial.auth, dial.timeoutMs, outcome.winningNetwork, dial.jumpSpec, null)
+            connectSshWithRetry(
+                dial.context,
+                SshConnectTarget(
+                    dialHost, dialPort, dial.host.user, dial.auth,
+                    dial.host.sshOptions, dial.host.host, dial.host.port,
+                ),
+                dial.timeoutMs, outcome.winningNetwork, dial.jumpSpec,
+            )
         }
     } catch (ce: kotlinx.coroutines.CancellationException) {
         throw ce
@@ -109,7 +197,7 @@ private suspend fun trySftpAddress(dial: SftpDialContext, dialHost: String, dial
         throw e
     } finally {
         dial.sessionRef.set(null)
-        if (blockFailed || !session.isConnected) sharedSshSessionCache.invalidate(cacheKey, session) else sharedSshSessionCache.release(cacheKey)
+        if (blockFailed || !session.isConnected) sharedSshSessionCache.invalidate(cacheKey, session) else sharedSshSessionCache.release(cacheKey, session)
     }
     // 成功即代表该地址连通，记绿（失败不记红：工具侧不因失败记红，防 agent 误报）。
     runCatching {
@@ -222,7 +310,8 @@ fun sshUploadTool(
                 put("local_path", buildJsonObject { put("type", "string"); put("description", "Absolute path on the device, or /upload/... / /tool_outputs/... inside the app files dir") })
                 put("remote_path", buildJsonObject { put("type", "string"); put("description", "Absolute remote path (full filename)") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout, default 60, max 600") })
-                put("hash", buildJsonObject { put("type", "string"); put("description", "Checksum algorithms for the local file, comma-separated: md5, sha1, sha256, sha512 (default sha256; 'all' for every one). Returned under `hashes`.") })
+                put("hash", buildJsonObject { put("type", "string"); put("description", "Checksum algorithms for the transferred bytes, comma-separated: md5, sha1, sha256, sha512 (default sha256; 'all' for every one). Returned under `hashes`.") })
+                put("max_bytes", buildJsonObject { put("type", "integer"); put("description", "Streaming byte cap for this transfer, default 1073741824 (1 GiB); 0 means no cap") })
             },
             required = listOf("name", "local_path", "remote_path")
         )
@@ -236,7 +325,13 @@ fun sshUploadTool(
             return@Tool listOf(UIMessagePart.Text(ToolErrors.envelopeFor(error = v.code, message = v.detail).toString()))
         }
         val remotePath = p.optString("remote_path") ?: error("remote_path is required")
+        if (!isAbsoluteRemotePath(remotePath)) {
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(error = "invalid_argument", message = "remote_path must be an absolute file path: $remotePath").toString()
+            ))
+        }
         val timeoutSec = (p.optInt("timeout_seconds") ?: 60).coerceIn(1, 600)
+        val maxBytes = (p.optInt("max_bytes")?.toLong() ?: SFTP_DEFAULT_MAX_BYTES).coerceAtLeast(0)
         val localFile = File(localPath)
         if (!localFile.exists() || !localFile.isFile) {
             return@Tool listOf(UIMessagePart.Text(
@@ -245,45 +340,10 @@ fun sshUploadTool(
         }
         val payload = runCancellableSshOp(
             timeoutSec * 1000L,
-            // 超时/取消时缓存条目随会话一起失效（B-2）。
             onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
         ) { sessionRef ->
             withSavedHostSession(context, repo, vaultRepository, name, timeoutSec * 1000, sessionRef) { session ->
-                val sftp = openSftp(session)
-                try {
-                    localFile.inputStream().use { input -> sftp.put(input, remotePath) }
-                    buildJsonObject {
-                        put("success", true)
-                        put("remote_path", remotePath)
-                        put("bytes", localFile.length())
-                        // 上传内容的指纹：便于与对端 `sha256sum` / `md5sum` 对比，确认落盘字节一致
-                        appendHashes(this, localFile, p.optString("hash"))
-                    }
-                } catch (e: Throwable) {
-                    // Mirror the download path: a failed put leaves a partial remote file
-                    // that looks like a completed upload. Remove it; if removal itself
-                    // fails, say so in the envelope instead of silently leaving it behind.
-                    var cleanupFailed: String? = null
-                    val partialExists = runCatching { sftp.stat(remotePath) }.getOrNull() != null
-                    if (partialExists) {
-                        runCatching { sftp.rm(remotePath) }
-                            .onFailure { cleanupFailed = it.message ?: it.javaClass.simpleName }
-                    }
-                    val message = buildString {
-                        append("sftp put failed: ${e.message ?: "unknown"}")
-                        if (cleanupFailed != null) {
-                            append("; partial remote file could not be removed: $cleanupFailed")
-                        }
-                    }
-                    val extra = if (partialExists) {
-                        ToolErrors.extraOf("partial_remote_file_removed" to (cleanupFailed == null))
-                    } else {
-                        emptyMap()
-                    }
-                    ToolErrors.envelopeFor(error = "tool_failed", message = message, extra = extra)
-                } finally {
-                    try { sftp.disconnect() } catch (_: Throwable) {}
-                }
+                sftpUpload(session, localFile, remotePath, timeoutSec * 1000, maxBytes, p.optString("hash"))
             }
         }
         listOf(UIMessagePart.Text(payload.toString()))
@@ -309,7 +369,8 @@ fun sshDownloadTool(
                 put("remote_path", buildJsonObject { put("type", "string"); put("description", "Absolute remote file path") })
                 put("local_path", buildJsonObject { put("type", "string"); put("description", "Absolute local path on the device, or /upload/... / /tool_outputs/... inside the app files dir") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout, default 60, max 600") })
-                put("hash", buildJsonObject { put("type", "string"); put("description", "Checksum algorithms for the local file, comma-separated: md5, sha1, sha256, sha512 (default sha256; 'all' for every one). Returned under `hashes`.") })
+                put("hash", buildJsonObject { put("type", "string"); put("description", "Checksum algorithms for the transferred bytes, comma-separated: md5, sha1, sha256, sha512 (default sha256; 'all' for every one). Returned under `hashes`.") })
+                put("max_bytes", buildJsonObject { put("type", "integer"); put("description", "Streaming byte cap for this transfer, default 1073741824 (1 GiB); 0 means no cap") })
             },
             required = listOf("name", "remote_path", "local_path")
         )
@@ -323,45 +384,180 @@ fun sshDownloadTool(
         PathSafetyGuard.check(localPath)?.let { v ->
             return@Tool listOf(UIMessagePart.Text(ToolErrors.envelopeFor(error = v.code, message = v.detail).toString()))
         }
+        if (!isAbsoluteRemotePath(remotePath)) {
+            return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(error = "invalid_argument", message = "remote_path must be an absolute file path: $remotePath").toString()
+            ))
+        }
         val timeoutSec = (p.optInt("timeout_seconds") ?: 60).coerceIn(1, 600)
+        val maxBytes = (p.optInt("max_bytes")?.toLong() ?: SFTP_DEFAULT_MAX_BYTES).coerceAtLeast(0)
         val localFile = File(localPath)
-        // Ensure the local parent directory exists.
         try { localFile.parentFile?.mkdirs() } catch (_: Throwable) {}
         val payload = runCancellableSshOp(
             timeoutSec * 1000L,
-            // 超时/取消时缓存条目随会话一起失效（B-2）。
             onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
         ) { sessionRef ->
             withSavedHostSession(context, repo, vaultRepository, name, timeoutSec * 1000, sessionRef) { session ->
-                val sftp = openSftp(session)
-                var ok = false
-                try {
-                    localFile.outputStream().use { output -> sftp.get(remotePath, output) }
-                    ok = true
-                    buildJsonObject {
-                        put("success", true)
-                        put("local_path", localFile.absolutePath)
-                        put("bytes", localFile.length())
-                        // 就地给出摘要：交付/校验不必再跑一次 file_info + 对端 Get-FileHash
-                        appendHashes(this, localFile, p.optString("hash"))
-                    }
-                } catch (e: Throwable) {
-                    // 失败已随 error 信封返回给调用方；再记一条 w，否则
-                    // 「这次 sftp 下载失败」只留在工具返回里，时间线里查不到。
-                    AppLog.w(TAG_SFTP, "sftp get failed: $remotePath -> ${localFile.absolutePath}", e)
-                    ToolErrors.envelopeFor(error = "tool_failed", message = "sftp get failed: ${e.message ?: "unknown"}")
-                } finally {
-                    // Delete partial files left by a failed get. Otherwise the user is left
-                    // with a half-written file that LOOKS like a successful download —
-                    // misleading and (for binaries) dangerous to execute.
-                    if (!ok) try { if (localFile.exists()) localFile.delete() } catch (_: Throwable) {}
-                    try { sftp.disconnect() } catch (_: Throwable) {}
-                }
+                sftpDownload(session, remotePath, localFile, timeoutSec * 1000, maxBytes, p.optString("hash"))
             }
         }
         listOf(UIMessagePart.Text(payload.toString()))
     }
 )
+
+/**
+ * Upload via a same-directory temp file: the existing remote file is only
+ * replaced after the temp copy is complete and size-verified, and a failure
+ * removes only the temp file this call created. Bytes/hashes report what was
+ * actually streamed, not a later re-read of the local file.
+ */
+private fun sftpUpload(
+    session: Session,
+    localFile: File,
+    remotePath: String,
+    timeoutMs: Int,
+    maxBytes: Long,
+    hashSpec: String?,
+): JsonObject {
+    val sftp = openSftp(session, timeoutMs)
+    val tempPath = remoteTempPath(remotePath)
+    var committed = false
+    try {
+        val (algorithms, unsupported) = resolveHashAlgorithms(hashSpec)
+        val digests = algorithms.map { java.security.MessageDigest.getInstance(it.second) }
+        val metered = MeteredInputStream(localFile.inputStream(), maxBytes, digests)
+        metered.use { input ->
+            sftp.put(input, tempPath.sftpLiteral(), ChannelSftp.OVERWRITE)
+        }
+        val remoteSize = sftp.stat(tempPath.sftpLiteral()).size
+        require(remoteSize == metered.total) {
+            "uploaded size mismatch: sent ${metered.total} bytes, remote temp file is $remoteSize bytes"
+        }
+        replaceRemoteFile(sftp, tempPath, remotePath)
+        committed = true
+        return buildJsonObject {
+            put("success", true)
+            put("remote_path", remotePath)
+            put("bytes", metered.total)
+            appendDigestHashes(this, algorithms, digests, unsupported)
+        }
+    } catch (e: Throwable) {
+        var cleanupFailed: String? = null
+        if (!committed) {
+            runCatching { sftp.rm(tempPath.sftpLiteral()) }
+                .onFailure { cleanupFailed = it.message ?: it.javaClass.simpleName }
+        }
+        AppLog.w(TAG_SFTP, "sftp put failed: ${localFile.absolutePath} -> $remotePath", e)
+        val message = buildString {
+            append("sftp put failed: ${e.message ?: "unknown"}")
+            if (cleanupFailed != null) append("; temp remote file could not be removed: $cleanupFailed")
+        }
+        return ToolErrors.envelopeFor(
+            error = "tool_failed",
+            message = message,
+            extra = ToolErrors.extraOf("existing_remote_file_preserved" to !committed),
+        )
+    } finally {
+        try { sftp.disconnect() } catch (_: Throwable) {}
+    }
+}
+
+/**
+ * Replace [remotePath] with the completed [tempPath]. Servers whose rename
+ * refuses an existing target get a backup swap with rollback, so a failed
+ * commit restores the previous file instead of losing it.
+ */
+private fun replaceRemoteFile(sftp: ChannelSftp, tempPath: String, remotePath: String) {
+    val existing = runCatching { sftp.lstat(remotePath.sftpLiteral()) }.getOrNull()
+    if (existing == null) {
+        sftp.rename(tempPath.sftpLiteral(), remotePath.sftpLiteral())
+        return
+    }
+    require(!existing.isDir) { "remote_path is a directory: $remotePath" }
+    runCatching {
+        sftp.rename(tempPath.sftpLiteral(), remotePath.sftpLiteral())
+        return
+    }
+    val backupPath = remoteTempPath(remotePath)
+    sftp.rename(remotePath.sftpLiteral(), backupPath.sftpLiteral())
+    try {
+        sftp.rename(tempPath.sftpLiteral(), remotePath.sftpLiteral())
+    } catch (e: Throwable) {
+        runCatching { sftp.rename(backupPath.sftpLiteral(), remotePath.sftpLiteral()) }
+        throw e
+    }
+    runCatching { sftp.rm(backupPath.sftpLiteral()) }
+        .onFailure { AppLog.w(TAG_SFTP, "could not remove replaced-file backup $backupPath", it) }
+}
+
+/**
+ * Download via a same-directory local temp file: the existing local file is
+ * only replaced after the received byte count matches the remote size.
+ */
+private fun sftpDownload(
+    session: Session,
+    remotePath: String,
+    localFile: File,
+    timeoutMs: Int,
+    maxBytes: Long,
+    hashSpec: String?,
+): JsonObject {
+    val sftp = openSftp(session, timeoutMs)
+    val parent = localFile.absoluteFile.parentFile
+        ?: return ToolErrors.envelopeFor(error = "invalid_argument", message = "local_path has no parent directory")
+    var tempFile: File? = null
+    try {
+        val attrs = sftp.stat(remotePath.sftpLiteral())
+        require(attrs.isReg) { "remote_path is not a regular file: $remotePath" }
+        val expected = attrs.size
+        require(maxBytes <= 0 || expected <= maxBytes) {
+            "remote file is $expected bytes, over max_bytes=$maxBytes; raise max_bytes or set it to 0"
+        }
+        val temp = File.createTempFile(".${localFile.name}.rikkahub-tmp-", "", parent)
+        tempFile = temp
+        val (algorithms, unsupported) = resolveHashAlgorithms(hashSpec)
+        val digests = algorithms.map { java.security.MessageDigest.getInstance(it.second) }
+        val metered = MeteredOutputStream(temp.outputStream(), maxBytes, digests)
+        metered.use { output -> sftp.get(remotePath.sftpLiteral(), output) }
+        require(metered.total == expected) {
+            "download size mismatch: expected $expected bytes, received ${metered.total}"
+        }
+        moveReplacing(temp, localFile)
+        tempFile = null
+        return buildJsonObject {
+            put("success", true)
+            put("local_path", localFile.absolutePath)
+            put("bytes", metered.total)
+            appendDigestHashes(this, algorithms, digests, unsupported)
+        }
+    } catch (e: Throwable) {
+        AppLog.w(TAG_SFTP, "sftp get failed: $remotePath -> ${localFile.absolutePath}", e)
+        return ToolErrors.envelopeFor(
+            error = "tool_failed",
+            message = "sftp get failed: ${e.message ?: "unknown"}",
+            extra = ToolErrors.extraOf("existing_local_file_preserved" to true),
+        )
+    } finally {
+        tempFile?.let { runCatching { it.delete() } }
+        try { sftp.disconnect() } catch (_: Throwable) {}
+    }
+}
+
+/** Atomic same-directory replace where the filesystem supports it. */
+private fun moveReplacing(temp: File, target: File) {
+    try {
+        java.nio.file.Files.move(
+            temp.toPath(), target.toPath(),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+        java.nio.file.Files.move(
+            temp.toPath(), target.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+    }
+}
 
 /** 支持的校验算法：对外名 → JVM MessageDigest 名。 */
 private val SUPPORTED_HASH_ALGORITHMS = linkedMapOf(
@@ -389,45 +585,19 @@ private fun resolveHashAlgorithms(spec: String?): Pair<List<Pair<String, String>
     return known to wanted.filter { it !in SUPPORTED_HASH_ALGORITHMS }
 }
 
-/**
- * **一次读盘**同时算出多个摘要（多算法共用一遍 IO），返回 算法名 → 小写十六进制。
- * 文件读不了时返回空表——校验值是附加信息，不该让整次传输变成失败。
- */
-private fun hashesOf(file: File, algorithms: List<Pair<String, String>>): Map<String, String> {
-    if (algorithms.isEmpty()) return emptyMap()
-    return try {
-        val digests = algorithms.map { (_, jdkName) -> java.security.MessageDigest.getInstance(jdkName) }
-        feedDigests(file, digests)
-        algorithms.mapIndexed { index, (name, _) ->
-            name to digests[index].digest().joinToString("") { "%02x".format(it) }
-        }.toMap()
-    } catch (_: Throwable) {
-        emptyMap()
-    }
-}
-
-/** 把文件内容喂给全部 digest（单次 IO、多算法共用）；供 [hashesOf] 使用，单独成函数以避免嵌套过深。 */
-private fun feedDigests(file: File, digests: List<java.security.MessageDigest>) {
-    file.inputStream().use { input ->
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            digests.forEach { it.update(buffer, 0, read) }
-        }
-    }
-}
-
-/** 把请求的校验摘要写进返回体：`hashes`（算法名 → 摘要）+ 不认识的算法名。 */
-private fun appendHashes(
+/** Write streaming digests (bytes actually transferred) into the result. */
+private fun appendDigestHashes(
     builder: kotlinx.serialization.json.JsonObjectBuilder,
-    file: File,
-    spec: String?,
+    algorithms: List<Pair<String, String>>,
+    digests: List<java.security.MessageDigest>,
+    unsupported: List<String>,
 ) {
-    val (algorithms, unsupported) = resolveHashAlgorithms(spec)
-    val digests = hashesOf(file, algorithms)
-    if (digests.isNotEmpty()) {
-        builder.put("hashes", buildJsonObject { digests.forEach { (name, value) -> put(name, value) } })
+    if (algorithms.isNotEmpty()) {
+        builder.put("hashes", buildJsonObject {
+            algorithms.forEachIndexed { index, (name, _) ->
+                put(name, digests[index].digest().joinToString("") { "%02x".format(it) })
+            }
+        })
     }
     if (unsupported.isNotEmpty()) builder.put("hashes_unsupported", unsupported.joinToString(","))
 }

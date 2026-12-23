@@ -64,7 +64,7 @@ class NsdServiceRegistrar(
                 serviceType,
                 serviceName,
                 port,
-                "RikkaHub Agents Web Server"
+                "Yao Web Server"
             )
             mdns.registerService(serviceInfo)
 

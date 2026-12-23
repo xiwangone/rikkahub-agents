@@ -135,7 +135,10 @@ internal class ProcessProxyCommand(
             throw JSchException("proxy command failed to start: ${e.message}", e)
         }
         process = proc
-        input = proc.inputStream
+        // The pipe has no socket read timeout: each read gets a watchdog that
+        // destroys the process if it produces nothing within the connect
+        // budget, so a hung proxy fails the handshake instead of hanging it.
+        input = TimedProxyInputStream(proc.inputStream, timeout) { runCatching { proc.destroy() } }
         output = proc.outputStream
     }
 
@@ -156,3 +159,45 @@ internal class ProcessProxyCommand(
         output = null
     }
 }
+
+
+/**
+ * Input stream with a per-read deadline enforced by destroying the producer
+ * process. A blocking pipe read ignores thread interruption; closing the
+ * process is what makes it return.
+ */
+internal class TimedProxyInputStream(
+    private val delegate: InputStream,
+    timeoutMs: Int,
+    private val onTimeout: () -> Unit,
+) : InputStream() {
+    private val timeoutMs: Long = if (timeoutMs > 0) timeoutMs.toLong() else 30_000L
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val watchdog = proxyWatchdog.schedule(
+            { onTimeout() },
+            timeoutMs,
+            java.util.concurrent.TimeUnit.MILLISECONDS,
+        )
+        return try {
+            delegate.read(buffer, offset, length)
+        } finally {
+            watchdog.cancel(false)
+        }
+    }
+
+    override fun available(): Int = delegate.available()
+
+    override fun close() = delegate.close()
+}
+
+private val proxyWatchdog: java.util.concurrent.ScheduledExecutorService =
+    java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "ssh-proxy-watchdog").apply { isDaemon = true }
+    }

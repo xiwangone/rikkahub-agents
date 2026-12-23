@@ -67,12 +67,15 @@ class MigrationImporterTest {
     }
 
     @Test
-    fun `a corrupt archive lists nothing instead of throwing`() {
-        val broken = tmp.newFile("broken.zip")
-        broken.writeText("this is not a zip")
-
-        assertEquals(emptyList<String>(), listZipEntryNames(broken))
-        assertNull(readTextEntry(broken, "anything"))
+    fun `a corrupt archive fails explicitly instead of looking empty`() {
+        val zip = tmp.newFile("corrupt.zip")
+        zip.writeText("this is not a zip")
+        try {
+            listZipEntryNames(zip)
+            fail("expected BackupCorruptException")
+        } catch (expected: BackupCorruptException) {
+            // 损坏包必须明确失败，不能伪装成空包走默认恢复范围。
+        }
     }
 
     @Test

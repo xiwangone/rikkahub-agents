@@ -653,7 +653,7 @@ fun VaultPage() {
                                         VaultFormats.FORMAT_LOADCREDS -> ".sh"
                                         else -> ".vault"
                                     }
-                                exportLauncher.launch("RikkaHub-Agents-Vault-${System.currentTimeMillis()}$suffix")
+                                exportLauncher.launch("Yao-Vault-${System.currentTimeMillis()}$suffix")
                             }
                         },
                         exportResult = exportResult,
@@ -663,7 +663,7 @@ fun VaultPage() {
                             if (backupPassword.isBlank()) {
                                 backupResult = msg
                             } else {
-                                backupExportLauncher.launch("RikkaHub-Agents-Vault-Backup-${System.currentTimeMillis()}.vault")
+                                backupExportLauncher.launch("Yao-Vault-Backup-${System.currentTimeMillis()}.vault")
                             }
                         },
                         onLaunchBackupRestore = {

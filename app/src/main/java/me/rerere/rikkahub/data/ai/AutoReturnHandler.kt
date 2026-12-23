@@ -12,7 +12,7 @@ import me.rerere.rikkahub.service.RikkaAccessibilityService
 
 /**
  * Agent 回合结束后的自动回切：当 agent 通过屏幕自动化驱动了目标应用，
- * 回合结束时把用户带回 RikkaHub Agents。
+ * 回合结束时把用户带回 Yao。
  *
  * 用户主动切走了应用则跳过回切（安全特性，避免抢前台）。
  */
@@ -28,7 +28,7 @@ internal class AutoReturnHandler(
         // Only auto-return when the agent actually drove the destination app via screen
         // automation (tap, click_node, set_text, swipe, scroll, global_action). A pure
         // "open Chrome and stay there" request is just launch_app + a text reply — yanking
-        // the user back to RikkaHub Agents in that case defeats the purpose of the request.
+        // the user back to Yao in that case defeats the purpose of the request.
         if (!snap.didAutomate) return
         val destination = snap.destination
         val currentForeground = RikkaAccessibilityService.instance

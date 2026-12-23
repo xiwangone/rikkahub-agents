@@ -129,7 +129,7 @@ class UpdateChecker(
                             .get()
                             .addHeader(
                                 "User-Agent",
-                                "RikkaHub Agents $currentVersionName #${BuildConfig.VERSION_CODE}",
+                                "Yao $currentVersionName #${BuildConfig.VERSION_CODE}",
                             ).build(),
                     ).await()
             val body = response.body.string()

@@ -105,6 +105,8 @@ data class PreparedBackup(
     val undecryptableCredentials: Int = 0,
     val providersIncluded: Boolean = false,
     val encryptionPassword: String? = null,
+    /** 因符号链接/逃逸被排除、未进包的源文件数。 */
+    val excludedEntryCount: Int = 0,
 ) {
     override fun toString(): String =
         "PreparedBackup(file=$file, credentialCount=$credentialCount, " +
@@ -118,6 +120,7 @@ data class BackupStats(
     val credentialCount: Int = 0,
     val undecryptableCredentials: Int = 0,
     val providersIncluded: Boolean = false,
+    val excludedEntryCount: Int = 0,
 )
 
 fun PreparedBackup.toStats(): BackupStats =
@@ -125,6 +128,7 @@ fun PreparedBackup.toStats(): BackupStats =
         credentialCount = credentialCount,
         undecryptableCredentials = undecryptableCredentials,
         providersIncluded = providersIncluded,
+        excludedEntryCount = excludedEntryCount,
     )
 
 /** 两个配置类逻辑域的存储适配聚合（授权 + 独立配置），逻辑备份统一从这里取。 */

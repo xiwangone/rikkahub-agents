@@ -16,9 +16,17 @@ import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import java.io.File
 
+private const val TAG = "PendingLogicalApply"
+
+private val json = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
 @Serializable
 private data class PendingLogicalPayload(
-    val version: Int = 1,
+    val version: Int = 2,
+    val id: String = "",
     val entries: Map<String, String> = emptyMap(),
 )
 
@@ -32,12 +40,7 @@ private data class PendingLogicalPayload(
  * 再用本机 Keystore 重新加密写回。暂存的也是 Keystore 密文，明文不落盘。
  */
 object PendingLogicalApply {
-    private const val TAG = "PendingLogicalApply"
     private const val ROOT = "pending-logical-apply"
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
 
     /** 包内可应用的段名（MANIFEST 等元数据不参加暂存）。 */
     private val sectionNames: Set<String> =
@@ -50,28 +53,76 @@ object PendingLogicalApply {
             "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}",
         )
 
-    /** 恢复阶段调用：只暂存，不写库。 */
-    fun stage(context: Context, entries: Map<String, String>) {
+    /**
+     * 恢复阶段调用：只暂存，不写库。暂存先落为未提交的 `payload-<id>.enc`，
+     * 不触碰已提交的 `payload.enc`；调用方在同批数据库发布成功后（或无数据库
+     * 时立即）调 [commitStaged] 才生效。这样数据库准备失败或进程退出时，
+     * 旧的已接受任务仍在、新逻辑段也不会写进旧库。
+     * @return 本次暂存 id；没有可暂存段时返回 null。
+     */
+    fun stage(context: Context, entries: Map<String, String>): String? {
         val payloadEntries = entries.filterKeys { it in sectionNames }
-        if (payloadEntries.isEmpty()) return
+        if (payloadEntries.isEmpty()) return null
         val dir = File(context.noBackupFilesDir, ROOT)
-        val target = File(dir, "payload.enc")
         check(dir.isDirectory || dir.mkdirs()) { "Cannot create logical restore staging" }
+        cleanupStaleUncommitted(dir)
+        val id = java.util.UUID.randomUUID().toString()
         val encrypted =
             ProviderCredentialCipher.encrypt(
-                json.encodeToString(PendingLogicalPayload(entries = payloadEntries)),
+                json.encodeToString(PendingLogicalPayload(id = id, entries = payloadEntries)),
             )
-        val temp = File(dir, "payload.tmp")
+        val temp = File(dir, "payload-$id.tmp")
         temp.writeText(encrypted)
-        // 先写好新暂存再覆盖旧的：加密/写盘失败时旧暂存仍在，不会把上一次成功暂存的逻辑段一起毁掉。
-        // 连续两次导入时覆盖旧暂存（新包为准），而不是抛错 —— 抛错会留下「库已挂起、逻辑段未暂存」的半状态。
-        // Android rename(2) 原子替换已存在目标；只有 rename 本身不支持覆盖时才删旧重试一次。
-        if (!temp.renameTo(target)) {
-            AppLog.w(TAG, "stage: replacing previously staged payload")
-            target.delete()
-            check(temp.renameTo(target)) { "Cannot stage logical restore" }
+        check(temp.renameTo(File(dir, "payload-$id.enc"))) { "Cannot stage logical restore" }
+        AppLog.i(TAG, "stage: ${payloadEntries.size} section(s), uncommitted")
+        return id
+    }
+
+    /** 提交一次暂存：原子替换已提交载荷，旧任务在此刻才被新任务取代。 */
+    fun commitStaged(context: Context, id: String) {
+        val dir = File(context.noBackupFilesDir, ROOT)
+        val source = File(dir, "payload-$id.enc")
+        if (!source.isFile) {
+            // 已提交过（payload.enc 即本 id）时重复提交是空操作。
+            val committed = File(dir, "payload.enc")
+            val committedId = committed.takeIf { it.isFile }?.let { file ->
+                runCatching {
+                    ProviderCredentialCipher.decrypt(file.readText())
+                        ?.let { json.decodeFromString<PendingLogicalPayload>(it).id }
+                }.getOrNull()
+            }
+            check(committedId == id) { "Staged logical payload is missing: $id" }
+            return
         }
-        AppLog.i(TAG, "stage: ${payloadEntries.size} section(s)")
+        val target = File(dir, "payload.enc")
+        try {
+            java.nio.file.Files.move(
+                source.toPath(), target.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            if (target.exists()) check(target.delete()) { "Cannot replace staged logical payload" }
+            check(source.renameTo(target)) { "Cannot commit staged logical payload" }
+        }
+        File(dir, "adopt").delete()
+        AppLog.i(TAG, "commitStaged: logical payload committed")
+    }
+
+    /** 记录「数据库已安装、逻辑段待补提交」，写回阶段据此先提交再应用。 */
+    fun recordAdoption(context: Context, id: String) {
+        val dir = File(context.noBackupFilesDir, ROOT)
+        check(dir.isDirectory || dir.mkdirs()) { "Cannot create logical restore staging" }
+        val temp = File(dir, "adopt.tmp")
+        temp.writeText(id)
+        check(temp.renameTo(File(dir, "adopt"))) { "Cannot record logical adoption" }
+    }
+
+    /** 丢弃本次未提交暂存；已提交载荷不受影响。 */
+    fun discardStaged(context: Context, id: String) {
+        val dir = File(context.noBackupFilesDir, ROOT)
+        File(dir, "payload-$id.enc").takeIf { it.exists() }?.delete()
+        File(dir, "payload-$id.tmp").takeIf { it.exists() }?.delete()
     }
 
     /** 丢弃已暂存的逻辑段（含写了一半的临时文件），恢复失败回滚时用。 */
@@ -81,8 +132,17 @@ object PendingLogicalApply {
         File(dir, "payload.tmp").takeIf { it.exists() }?.delete()
     }
 
+    private fun cleanupStaleUncommitted(dir: File) {
+        val cutoff = System.currentTimeMillis() - 2L * 60 * 60 * 1000
+        dir.listFiles().orEmpty().forEach { file ->
+            if (file.name.startsWith("payload-") && file.lastModified() < cutoff) {
+                file.delete()
+            }
+        }
+    }
+
     /** 启动写回结果：区分「没有待写回」「写回失败（暂存仍在，下次重试）」与「解不开（已归档保留）」。 */
-    enum class Outcome { NONE, APPLIED, FAILED, UNDECRYPTABLE }
+    enum class Outcome { NONE, APPLIED, APPLIED_CLEANUP_PENDING, FAILED, UNDECRYPTABLE }
 
     /** Application 启动时调用（Room 已打开）：重新加密写回，成功后清理暂存。 */
     suspend fun applyPending(
@@ -95,26 +155,23 @@ object PendingLogicalApply {
         appConfigBackupStores: AppConfigBackupStores,
     ): Outcome {
         val dir = File(context.noBackupFilesDir, ROOT)
+        adoptStagedIfNeeded(context, dir)
         val file = File(dir, "payload.enc")
         if (!file.isFile) return Outcome.NONE
+        // 已应用墓碑：上次写回成功但清理失败时，只重试清理、不重放内容，
+        // 避免覆盖用户在两次启动之间做的修改。
+        val tombstone = File(dir, "applied")
+        if (tombstone.isFile && tombstone.readText().trim() == payloadIdentity(file)) {
+            removeStagedPayload(dir, file)
+            if (!file.exists()) tombstone.delete()
+            return if (file.exists()) Outcome.APPLIED_CLEANUP_PENDING else Outcome.NONE
+        }
         val payload =
             runCatching { ProviderCredentialCipher.decrypt(file.readText()) }
                 .getOrNull()
                 ?.let { plain -> runCatching { json.decodeFromString<PendingLogicalPayload>(plain) }.getOrNull() }
         if (payload == null) {
-            // 解不开不等于可以丢：暂存是逻辑域恢复的唯一副本。改名归档保留（不删），
-            // 并单独返回 UNDECRYPTABLE，让上层提示"已保留，请重新导入"，
-            // 而不是弹"下次启动重试"（那份文件已经没了，不可能再重试）。
-            val archive = File(dir, "payload.undecryptable-${System.currentTimeMillis()}.enc")
-            val moved = runCatching { file.renameTo(archive) }.getOrDefault(false)
-            AppLog.w(
-                TAG,
-                if (moved) {
-                    "applyPending: cannot decrypt staged payload (Keystore lost?); kept at ${archive.name}"
-                } else {
-                    "applyPending: cannot decrypt staged payload (Keystore lost?); kept at ${file.name}"
-                },
-            )
+            archiveUndecryptablePayload(dir, file)
             return Outcome.UNDECRYPTABLE
         }
         val result =
@@ -139,10 +196,24 @@ object PendingLogicalApply {
         val replacements = result.getOrNull()?.second ?: emptyMap()
         return if (result.isSuccess && failedKeys != null) {
             if (failedKeys.isEmpty()) {
-                // 只有全部写回成功才删暂存；失败时保留，下次启动再试（各段都是幂等 upsert）
+                // 先持久化已应用墓碑再清理暂存：清理失败时下次启动只重试
+                // 清理，不把旧内容重放一遍覆盖期间的修改。
+                val identity = payload.id.ifBlank { payloadIdentity(file) }
+                val tombstoneWritten = runCatching {
+                    val temp = File(dir, "applied.tmp")
+                    temp.writeText(identity)
+                    check(temp.renameTo(File(dir, "applied"))) { "Cannot record applied logical payload" }
+                }.onFailure {
+                    AppLog.e(TAG, "applyPending: cannot record applied tombstone", it)
+                }.isSuccess
                 removeStagedPayload(dir, file)
+                if (!file.exists()) File(dir, "applied").delete()
                 AppLog.i(TAG, "applyPending: applied ${payload.entries.size} section(s)")
-                Outcome.APPLIED
+                if (file.exists() && !tombstoneWritten) {
+                    Outcome.APPLIED_CLEANUP_PENDING
+                } else {
+                    Outcome.APPLIED
+                }
             } else {
                 val narrowed = rewriteFailedOnly(dir, file, payload, failedKeys, replacements)
                 // Partial failure is a normal path (sections report failure by
@@ -175,21 +246,6 @@ object PendingLogicalApply {
      * replacement is written to a temp file first and renamed over the original,
      * so a failure mid-write leaves the original payload intact.
      */
-    /**
-     * Removes the staged payload after a successful apply. A failed delete must
-     * not pass silently: a leftover staged payload is re-applied on next launch
-     * (providers reset, deleted hosts back). When the directory cannot be removed,
-     * deleting `payload.enc` alone still stops the replay — the entry point keys
-     * off its existence (no file means [Outcome.NONE]).
-     */
-    private fun removeStagedPayload(dir: File, file: File) {
-        if (dir.deleteRecursively()) return
-        AppLog.e(TAG, "applyPending: could not remove staged payload dir ${dir.absolutePath}")
-        if (file.exists() && !file.delete()) {
-            AppLog.e(TAG, "applyPending: could not remove staged payload ${file.absolutePath}; it will be re-applied on next launch")
-        }
-    }
-
     private fun rewriteFailedOnly(
         dir: File,
         file: File,
@@ -307,4 +363,59 @@ object PendingLogicalApply {
 
         return failedKeys to replacements
     }
+}
+
+/**
+ * Removes the staged payload after a successful apply. A failed delete must
+ * not pass silently: a leftover staged payload is re-applied on next launch
+ * (providers reset, deleted hosts back). When the directory cannot be removed,
+ * deleting `payload.enc` alone still stops the replay — the entry point keys
+ * off its existence (no file means [Outcome.NONE]).
+ */
+private fun removeStagedPayload(dir: File, file: File) {
+    if (file.exists() && !file.delete()) {
+        AppLog.e(TAG, "applyPending: could not remove staged payload ${file.absolutePath}; tombstone prevents replay")
+    }
+    File(dir, "payload.tmp").takeIf { it.exists() }?.delete()
+}
+
+/** 载荷身份：新格式用内嵌 id，旧格式用密文摘要。 */
+private fun payloadIdentity(file: File): String {
+    val text = runCatching { file.readText() }.getOrNull().orEmpty()
+    val embeddedId = runCatching {
+        ProviderCredentialCipher.decrypt(text)
+            ?.let { json.decodeFromString<PendingLogicalPayload>(it).id }
+    }.getOrNull()
+    if (!embeddedId.isNullOrBlank()) return embeddedId
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(text.toByteArray(Charsets.UTF_8))
+    return "legacy-" + digest.joinToString("") { "%02x".format(it) }
+}
+
+/** 数据库已安装但提交逻辑段时失败过：先补提交，再走正常写回。 */
+private fun adoptStagedIfNeeded(context: Context, dir: File) {
+    File(dir, "adopt").takeIf { it.isFile }?.let { adopt ->
+        val adoptId = runCatching { adopt.readText().trim() }.getOrNull().orEmpty()
+        if (adoptId.isNotEmpty()) {
+            runCatching { PendingLogicalApply.commitStaged(context, adoptId) }
+                .onFailure { AppLog.e(TAG, "applyPending: cannot adopt staged logical payload", it) }
+        }
+    }
+}
+
+/**
+ * 解不开不等于可以丢：暂存是逻辑域恢复的唯一副本。改名归档保留（不删），
+ * 上层据 UNDECRYPTABLE 提示"已保留，请重新导入"，而不是弹"下次启动重试"。
+ */
+private fun archiveUndecryptablePayload(dir: File, file: File) {
+    val archive = File(dir, "payload.undecryptable-${System.currentTimeMillis()}.enc")
+    val moved = runCatching { file.renameTo(archive) }.getOrDefault(false)
+    AppLog.w(
+        TAG,
+        if (moved) {
+            "applyPending: cannot decrypt staged payload (Keystore lost?); kept at ${archive.name}"
+        } else {
+            "applyPending: cannot decrypt staged payload (Keystore lost?); kept at ${file.name}"
+        },
+    )
 }

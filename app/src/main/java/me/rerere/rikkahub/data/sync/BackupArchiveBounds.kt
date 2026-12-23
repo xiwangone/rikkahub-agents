@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /** 常规备份可能包含数据库、媒体和工作区文件；按实际展开字节计数，保留较大空间。 */
 internal const val MAX_BACKUP_ARCHIVE_BYTES = 8L * 1024 * 1024 * 1024
@@ -46,6 +47,104 @@ internal class BoundedBackupZipInputStream(
             expandedBytes += count
         }
         return count
+    }
+
+    override fun read(): Int {
+        val value = super.read()
+        if (value >= 0) {
+            if (1L > maxExpandedBytes - expandedBytes) {
+                throw BackupCorruptException(
+                    "Backup ZIP exceeds uncompressed size limit of $maxExpandedBytes bytes",
+                )
+            }
+            expandedBytes++
+        }
+        return value
+    }
+
+    /**
+     * 关闭条目时先把未读数据经 [read] 排空计数：目录标记与被跳过条目的
+     * 展开字节同样计入总量，不依赖平台 ZipInputStream 内部是否走 read。
+     */
+    override fun closeEntry() {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (read(buffer) > 0) {
+            // 排空即计数，内容丢弃。
+        }
+        super.closeEntry()
+    }
+}
+
+/**
+ * 写包侧预算：与恢复侧共用同一组上限（总量/条目数/JSON 单项与累计），
+ * 超限在导出途中中止并删除半成品，避免产出自己恢复不了的包。
+ * write 收到的是未压缩字节，正好与展开预算同口径。
+ */
+internal class BoundedBackupZipOutputStream(
+    output: OutputStream,
+    private val maxExpandedBytes: Long = MAX_BACKUP_ARCHIVE_BYTES,
+    private val maxEntries: Int = MAX_BACKUP_ARCHIVE_ENTRIES,
+    private val maxJsonEntryBytes: Long = MAX_BACKUP_JSON_ENTRY_BYTES,
+    private val maxJsonTotalBytes: Long = MAX_BACKUP_JSON_TOTAL_BYTES,
+) : ZipOutputStream(output) {
+    private var expandedBytes = 0L
+    private var entryCount = 0
+    private var jsonTotalBytes = 0L
+    private var currentEntryName: String? = null
+    private var currentJsonBytes = 0L
+
+    override fun putNextEntry(entry: ZipEntry) {
+        if (entryCount >= maxEntries) {
+            throw IllegalStateException(
+                "Backup would contain more than $maxEntries entries and could not be restored; " +
+                    "reduce the selected folders and retry",
+            )
+        }
+        entryCount++
+        currentEntryName = entry.name
+        currentJsonBytes = 0L
+        super.putNextEntry(entry)
+    }
+
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        account(length.toLong())
+        super.write(buffer, offset, length)
+    }
+
+    override fun write(value: Int) {
+        account(1L)
+        super.write(value)
+    }
+
+    override fun closeEntry() {
+        super.closeEntry()
+        currentEntryName = null
+        currentJsonBytes = 0L
+    }
+
+    private fun account(count: Long) {
+        if (count > maxExpandedBytes - expandedBytes) {
+            throw IllegalStateException(
+                "Backup exceeds the restorable size limit of $maxExpandedBytes bytes; " +
+                    "reduce the selected items and retry",
+            )
+        }
+        expandedBytes += count
+        val name = currentEntryName ?: return
+        if (name == "settings.json" ||
+            (name.startsWith("migration/") && name.endsWith(".json"))
+        ) {
+            if (count > maxJsonEntryBytes - currentJsonBytes ||
+                count > maxJsonTotalBytes - jsonTotalBytes
+            ) {
+                throw IllegalStateException(
+                    "Backup JSON section $name exceeds the restorable size limit; " +
+                        "reduce providers or credentials and retry",
+                )
+            }
+            currentJsonBytes += count
+            jsonTotalBytes += count
+        }
     }
 }
 

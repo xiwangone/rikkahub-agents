@@ -552,7 +552,10 @@ class LocalTools(
     },
     )
 
-    private fun vaultAndWorkflowToolEntries(): List<ToolEntry> = listOf(
+    private fun vaultAndWorkflowToolEntries(): List<ToolEntry> =
+        skillAndVaultToolEntries() + workflowToolEntries()
+
+    private fun skillAndVaultToolEntries(): List<ToolEntry> = listOf(
     ToolEntry(LocalToolOption.SkillImport) { tools, invocationContext ->
         tools.add(me.rerere.rikkahub.skills.skillInstallFromUrlTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
         tools.add(me.rerere.rikkahub.skills.skillInstallFromTextTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
@@ -616,6 +619,9 @@ class LocalTools(
         )
         tools.add(me.rerere.rikkahub.data.vault.vaultTotpCodeTool(context, vaultRepository))
     },
+    )
+
+    private fun workflowToolEntries(): List<ToolEntry> = listOf(
     ToolEntry(LocalToolOption.VaultExportEnv) { tools, _ ->
         tools.add(me.rerere.rikkahub.data.vault.vaultExportEnvTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultExportFileTool(context, vaultRepository))

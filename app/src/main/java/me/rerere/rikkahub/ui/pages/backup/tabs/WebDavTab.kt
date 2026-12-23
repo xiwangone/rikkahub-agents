@@ -138,6 +138,15 @@ fun WebDavTab(
                 is BackupRunState.BackupSucceeded -> {
                     isBackingUp = false
                     val undecryptable = state.stats.undecryptableCredentials
+                    if (state.stats.excludedEntryCount > 0) {
+                        toaster.show(
+                            resources.getString(
+                                R.string.backup_page_backup_excluded_entries,
+                                state.stats.excludedEntryCount,
+                            ),
+                            type = ToastType.Warning,
+                        )
+                    }
                     if (undecryptable > 0) {
                         toaster.show(
                             context.getString(
@@ -593,8 +602,18 @@ fun WebDavTab(
                                                     restoringItemId = restoreItem.displayName
                                                 }
 
-                                                is BackupRunState.Success -> {
+                                                is BackupRunState.RestoreSucceeded -> {
                                                     restoringItemId = null
+                                                    if (state.outcome.isPartial) {
+                                                        toaster.show(
+                                                            resources.getString(
+                                                                R.string.backup_page_restore_partial,
+                                                                state.outcome.skippedEntryCount,
+                                                                state.outcome.snapshotUndecryptableCredentials,
+                                                            ),
+                                                            type = ToastType.Warning,
+                                                        )
+                                                    }
                                                     showBackupFiles = false
                                                     onShowRestartDialog()
                                                 }
@@ -670,10 +689,20 @@ fun WebDavTab(
                 ) { state ->
                     when (state) {
                         is BackupRunState.Running -> restoringItemId = item.displayName
-                        is BackupRunState.Success -> {
+                        is BackupRunState.RestoreSucceeded -> {
                             restoringItemId = null
                             pendingPasswordItem = null
                             pendingPasswordEncFile = null
+                            if (state.outcome.isPartial) {
+                                toaster.show(
+                                    resources.getString(
+                                        R.string.backup_page_restore_partial,
+                                        state.outcome.skippedEntryCount,
+                                        state.outcome.snapshotUndecryptableCredentials,
+                                    ),
+                                    type = ToastType.Warning,
+                                )
+                            }
                             showBackupFiles = false
                             onShowRestartDialog()
                         }

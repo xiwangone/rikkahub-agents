@@ -86,8 +86,10 @@ private suspend fun tryTestAddress(
     val start = System.currentTimeMillis()
     try {
         val connection = connectSshOnce(
-            context, dialHost, dialPort, host.user, auth, perAddressTimeoutMs,
-            outcome.winningNetwork, jumpSpec, host.sshOptions,
+            context,
+            SshConnectTarget(dialHost, dialPort, host.user, auth, host.sshOptions, host.host, host.port),
+            perAddressTimeoutMs,
+            outcome.winningNetwork, jumpSpec,
         )
         runCatching { connection.session.disconnect() }
         runCatching { connection.tunnel?.close() }

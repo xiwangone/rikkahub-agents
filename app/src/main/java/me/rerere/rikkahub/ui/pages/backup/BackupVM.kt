@@ -29,6 +29,7 @@ import me.rerere.rikkahub.data.sync.S3BackupFileList
 import me.rerere.rikkahub.data.sync.S3BackupItem
 import me.rerere.rikkahub.data.sync.MigrationImportResult
 import me.rerere.rikkahub.data.sync.MigrationImporter
+import me.rerere.rikkahub.data.sync.RestoreOutcome
 import me.rerere.rikkahub.data.sync.RestoreSnapshotStore
 import me.rerere.rikkahub.data.sync.MigrationExportResult
 import me.rerere.rikkahub.data.sync.MigrationExporter
@@ -273,14 +274,15 @@ class BackupVM(
             postBackupState(onState, BackupRunState.Running)
             try {
                 val r = runCatching {
-                    webDavSync.restore(config = settings.value.activeWebDavConfig(), item = item) { activeProgress.value = it }
+                    val outcome = webDavSync.restore(config = settings.value.activeWebDavConfig(), item = item) { activeProgress.value = it }
                     refreshLatestSnapshot()
+                    outcome
                 }.onFailure { if (it is CancellationException) throw it }
                 val ex = r.exceptionOrNull()
                 postBackupState(
                     onState,
                     when {
-                        r.isSuccess -> BackupRunState.Success
+                        r.isSuccess -> BackupRunState.RestoreSucceeded(r.getOrThrow())
                         ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
                         else -> BackupRunState.Failed(ex)
                     },
@@ -304,19 +306,20 @@ class BackupVM(
         appScope.launch {
             postBackupState(onState, BackupRunState.Running)
             val r = runCatching {
-                webDavSync.restoreWithPassword(
+                val outcome = webDavSync.restoreWithPassword(
                     config = settings.value.activeWebDavConfig(),
                     item = item,
                     password = password,
                     cachedEncFile = encFile,
                 )
                 refreshLatestSnapshot()
+                outcome
             }.onFailure { if (it is CancellationException) throw it }
             val ex = r.exceptionOrNull()
             postBackupState(
                 onState,
                 when {
-                    r.isSuccess -> BackupRunState.Success
+                    r.isSuccess -> BackupRunState.RestoreSucceeded(r.getOrThrow())
                     // 包结构损坏与口令无关：直接失败，不要弹口令框让用户反复试口令。
                     ex is BackupCorruptException -> BackupRunState.Failed(ex)
                     // 口令错误（GCM 校验失败）→ 保持弹框提示重输
@@ -472,20 +475,22 @@ class BackupVM(
         }
     }
 
-    suspend fun restoreFromLocalFile(file: File, password: String? = null) {
+    suspend fun restoreFromLocalFile(file: File, password: String? = null): RestoreOutcome {
         // 本地文件导入时按包内实际存在的条目全量恢复，避免因导出区未勾选高级项（如 DATABASE/SKILLS）而静默丢数据
-        webDavSync.restoreFromLocalFile(
+        val outcome = webDavSync.restoreFromLocalFile(
             file = file,
             config = settings.value.activeWebDavConfig().copy(items = WebDavConfig.BackupItem.entries),
             password = password,
         )
         refreshLatestSnapshot()
+        return outcome
     }
 
     suspend fun restoreFromChatBox(file: File): ChatboxRestoreResult = withContext(Dispatchers.IO) {
         val currentSettings = settings.value
         var importedConversations = 0
         var skippedExistingConversations = 0
+        var settingsApplied = false
         val result = ChatboxImporter.importStreaming(
             file = file,
             assistantId = currentSettings.assistantId,
@@ -511,23 +516,27 @@ class BackupVM(
                 conversationRepository.insertConversationsAtomically(conversations)
                 importedConversations += conversations.size
             },
-        )
-
-        val targetAssistantId = currentSettings.assistantId
-        settingsStore.update { latestSettings ->
-            latestSettings.copy(
-                providers = result.providers + latestSettings.providers.filterNot { existing ->
-                    result.providers.any { imported -> imported.id == existing.id }
-                },
-                assistants = latestSettings.assistants.map { assistant ->
-                    if (result.hasConversationSystemPrompt && assistant.id == targetAssistantId) {
-                        assistant.copy(allowConversationSystemPrompt = true)
-                    } else {
-                        assistant
-                    }
+            onBeforeCommit = { importedProviders, hasSystemPrompt ->
+                // 设置先于会话提交并确认落盘：失败则整批未导入可重试，
+                // 不再出现会话已落库、引用提供商却不存在的半状态。
+                val targetAssistantId = currentSettings.assistantId
+                settingsStore.updateOrThrow { latestSettings ->
+                    latestSettings.copy(
+                        providers = importedProviders + latestSettings.providers.filterNot { existing ->
+                            importedProviders.any { imported -> imported.id == existing.id }
+                        },
+                        assistants = latestSettings.assistants.map { assistant ->
+                            if (hasSystemPrompt && assistant.id == targetAssistantId) {
+                                assistant.copy(allowConversationSystemPrompt = true)
+                            } else {
+                                assistant
+                            }
+                        },
+                    )
                 }
-            )
-        }
+                settingsApplied = true
+            },
+        )
 
         AppLog.i(
             TAG,
@@ -545,6 +554,7 @@ class BackupVM(
             skippedEmptyMessages = result.skippedEmptyMessages,
             skippedForkMessages = result.skippedForkMessages,
             skippedSessions = result.skippedSessions,
+            settingsApplied = settingsApplied,
         )
     }
 
@@ -555,7 +565,8 @@ class BackupVM(
             throw IllegalArgumentException("No importable providers found in Cherry Studio backup")
         }
 
-        AppLog.i(TAG, "restoreFromCherryStudio: import ${importProviders.size} providers: $importProviders")
+        // 只记数量：provider 数据类字符串表示含明文 apiKey，不得进日志。
+        AppLog.i(TAG, "restoreFromCherryStudio: import ${importProviders.size} providers")
 
         updateSettings { current ->
             current.copy(providers = importProviders + current.providers)
@@ -633,14 +644,15 @@ class BackupVM(
             postBackupState(onState, BackupRunState.Running)
             try {
                 val r = runCatching {
-                    s3Sync.restoreFromS3(config = settings.value.activeS3Config(), item = item) { activeProgress.value = it }
+                    val outcome = s3Sync.restoreFromS3(config = settings.value.activeS3Config(), item = item) { activeProgress.value = it }
                     refreshLatestSnapshot()
+                    outcome
                 }.onFailure { if (it is CancellationException) throw it }
                 val ex = r.exceptionOrNull()
                 postBackupState(
                     onState,
                     when {
-                        r.isSuccess -> BackupRunState.Success
+                        r.isSuccess -> BackupRunState.RestoreSucceeded(r.getOrThrow())
                         ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
                         else -> BackupRunState.Failed(ex)
                     },
@@ -664,19 +676,20 @@ class BackupVM(
         appScope.launch {
             postBackupState(onState, BackupRunState.Running)
             val r = runCatching {
-                s3Sync.restoreFromS3WithPassword(
+                val outcome = s3Sync.restoreFromS3WithPassword(
                     config = settings.value.activeS3Config(),
                     item = item,
                     password = password,
                     cachedEncFile = encFile,
                 )
                 refreshLatestSnapshot()
+                outcome
             }.onFailure { if (it is CancellationException) throw it }
             val ex = r.exceptionOrNull()
             postBackupState(
                 onState,
                 when {
-                    r.isSuccess -> BackupRunState.Success
+                    r.isSuccess -> BackupRunState.RestoreSucceeded(r.getOrThrow())
                     ex is BackupCorruptException -> BackupRunState.Failed(ex)
                     ex is IllegalArgumentException -> BackupRunState.NeedsPassword(encFile)
                     ex is BackupNeedsPasswordException -> BackupRunState.NeedsPassword(ex.encFile)
@@ -730,6 +743,9 @@ sealed class BackupRunState {
     /** 备份完成（携带打包统计：有凭证解不开时必须如实告知用户）。 */
     data class BackupSucceeded(val stats: BackupStats) : BackupRunState()
 
+    /** 恢复已暂存（携带实际暂存/跳过统计，部分恢复必须如实告知用户）。 */
+    data class RestoreSucceeded(val outcome: RestoreOutcome) : BackupRunState()
+
     data class Failed(val error: Throwable?) : BackupRunState()
 
     /** 恢复遇到加密包且本机无口令/口令错误：UI 应弹框要求输入口令后重试。 */
@@ -751,4 +767,5 @@ data class ChatboxRestoreResult(
     val skippedEmptyMessages: Int,
     val skippedForkMessages: Int,
     val skippedSessions: Int,
+    val settingsApplied: Boolean = false,
 )
