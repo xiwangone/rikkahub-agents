@@ -198,9 +198,9 @@ class TerminalQuickCommandsTest {
         val command = nodeCheckShellCommand(script)
         val encoded = command.substringAfter("printf %s '").substringBefore("'")
         assertEquals(script.toList(), java.util.Base64.getDecoder().decode(encoded).toList())
-        assertTrue(command.contains("base64 -d > /tmp/rikkahub-nodecheck.sh"))
-        assertTrue(command.contains("bash /tmp/rikkahub-nodecheck.sh --color"))
-        assertTrue(command.endsWith("rm -f /tmp/rikkahub-nodecheck.sh"))
+        assertTrue(command.contains("base64 -d > /tmp/yao-nodecheck.sh"))
+        assertTrue(command.contains("bash /tmp/yao-nodecheck.sh --color"))
+        assertTrue(command.endsWith("rm -f /tmp/yao-nodecheck.sh"))
     }
 
     @Test
@@ -223,7 +223,7 @@ class TerminalQuickCommandsTest {
         val inner = java.util.Base64.getDecoder().decode(outer).toString(Charsets.UTF_16LE)
         val encoded = inner.substringAfter("FromBase64String('").substringBefore("'")
         assertEquals(script.toList(), java.util.Base64.getDecoder().decode(encoded).toList())
-        assertTrue(inner.contains("rikkahub-nodecheck.ps1"))
+        assertTrue(inner.contains("yao-nodecheck.ps1"))
         assertTrue(inner.contains("-All -NoInstall"))
         assertTrue(inner.contains("Remove-Item"))
     }
@@ -232,8 +232,50 @@ class TerminalQuickCommandsTest {
     fun `nodecheck command dispatch follows platform`() {
         val script = "echo hi".toByteArray()
         assertTrue(nodeCheckCommandForPlatform(script, true).contains("-EncodedCommand"))
-        assertTrue(nodeCheckCommandForPlatform(script, false).contains("bash /tmp/rikkahub-nodecheck.sh"))
-        assertTrue(nodeCheckCommandForPlatform(script, null).contains("bash /tmp/rikkahub-nodecheck.sh"))
+        assertTrue(nodeCheckCommandForPlatform(script, false).contains("bash /tmp/yao-nodecheck.sh"))
+        assertTrue(nodeCheckCommandForPlatform(script, null).contains("bash /tmp/yao-nodecheck.sh"))
+    }
+
+    @Test
+    fun `nodecheck cache name follows content and platform`() {
+        val script = "echo hi\n".toByteArray()
+        val linux = nodeCheckCacheFileName(script, false)
+        assertTrue(linux.startsWith("nodecheck-"))
+        assertTrue(linux.endsWith(".sh"))
+        // 同内容同名（命中缓存），内容一变名字就变（自动重传）。
+        assertEquals(linux, nodeCheckCacheFileName(script, null))
+        assertTrue(linux != nodeCheckCacheFileName("echo bye\n".toByteArray(), false))
+        assertTrue(nodeCheckCacheFileName(script, true).endsWith(".ps1"))
+        assertEquals(".yao/nodecheck", nodeCheckCacheDirRelative(false))
+        assertEquals("AppData/Local/Yao/nodecheck", nodeCheckCacheDirRelative(true))
+    }
+
+    @Test
+    fun `nodecheck run command is short and carries no script body`() {
+        val linux = nodeCheckRunCommand("/home/u/.yao/nodecheck/nodecheck-abc.sh", false)
+        assertEquals("bash '/home/u/.yao/nodecheck/nodecheck-abc.sh' --color", linux)
+        // 路径里的单引号转义，不拼出可注入的命令。
+        assertTrue(nodeCheckRunCommand("/tmp/a'b.sh", null).contains("'\\''"))
+
+        val windows = nodeCheckRunCommand(
+            "/C:/Users/u/AppData/Local/Yao/nodecheck/nodecheck-abc.ps1",
+            true,
+        )
+        // SFTP 家目录的 /C:/ 形态规范化为 C:/，且整条命令远低于 cmd 上限。
+        assertTrue(windows.contains("-File \"C:/Users/u/AppData/Local/Yao/nodecheck/nodecheck-abc.ps1\""))
+        assertTrue(windows.contains("where pwsh"))
+        assertTrue(windows.contains("where powershell"))
+        assertTrue(windows.contains("-All -NoInstall"))
+        assertTrue(windows.length < 1000)
+    }
+
+    @Test
+    fun `nodecheck transfer percent clamps to range`() {
+        assertEquals(0, nodeCheckTransferPercent(0, 100))
+        assertEquals(50, nodeCheckTransferPercent(50, 100))
+        assertEquals(100, nodeCheckTransferPercent(100, 100))
+        assertEquals(100, nodeCheckTransferPercent(150, 100))
+        assertEquals(0, nodeCheckTransferPercent(10, 0))
     }
 
     @Test

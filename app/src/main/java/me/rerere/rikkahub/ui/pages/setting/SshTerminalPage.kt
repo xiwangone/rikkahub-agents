@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -118,8 +119,11 @@ import me.rerere.rikkahub.data.ai.tools.local.RemotePlatformStore
 import me.rerere.rikkahub.data.ai.tools.local.SshHostProbeStore
 import me.rerere.rikkahub.data.datastore.SshHostProbeMode
 import me.rerere.rikkahub.ui.pages.extensions.workspace.defaultTerminalQuickCommands
+import me.rerere.rikkahub.ui.pages.extensions.workspace.deployNodeCheckScript
 import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckAssetForPlatform
-import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckCommandForPlatform
+import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckRunCommand
+import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckShellCommand
+import me.rerere.rikkahub.ui.pages.extensions.workspace.nodeCheckTransferPercent
 import me.rerere.workspace.WorkspaceCommandResult
 import me.rerere.workspace.ssh.SshHostProbe
 import me.rerere.rikkahub.ui.pages.extensions.workspace.quickScriptId
@@ -227,6 +231,8 @@ fun SshTerminalPage(hostName: String) {
     var terminalFinished by remember { mutableStateOf(false) }
     var shellRejected by remember { mutableStateOf(false) }
     var execCommandInput by remember { mutableStateOf("") }
+    // NodeCheck 脚本 SFTP 传输进度（百分比）：null 表示没在传，chip 可点。
+    var nodeCheckPercent by remember { mutableStateOf<Int?>(null) }
     var nonInteractiveRunning by remember { mutableStateOf(false) }
     var nonInteractiveOutput by remember { mutableStateOf<String?>(null) }
     var terminalSession by remember { mutableStateOf<TerminalSession?>(null) }
@@ -1061,37 +1067,104 @@ fun SshTerminalPage(hostName: String) {
                     horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
                 ) {
                     // NodeCheck 按平台选内嵌脚本：Windows 跑 ps1，Linux/未判定跑 sh，
-                    // 两边都显示 chip，不再对 Windows 主机隐藏。
+                    // 两边都显示 chip，不再对 Windows 主机隐藏。脚本经 SFTP 静默
+                    // 传到主机缓存（同版本已测过的主机直接命中、不重复传输），
+                    // 终端里只发一条短运行命令，不再整段 base64 刷屏；Windows
+                    // 整段命令远超 cmd 长度上限、会卡在输入行里，必须走这条路。
                     AssistChip(
+                        enabled = nodeCheckPercent == null,
                         onClick = {
-                            val command = runCatching {
-                                appContext.assets.open(nodeCheckAssetForPlatform(isWindowsEffective))
-                                    .use { nodeCheckCommandForPlatform(it.readBytes(), isWindowsEffective) }
+                            val isWindows = isWindowsEffective
+                            val scriptBytes = runCatching {
+                                appContext.assets.open(nodeCheckAssetForPlatform(isWindows))
+                                    .use { it.readBytes() }
                             }.getOrNull()
-                            me.rerere.rikkahub.data.files.QuickCommandHistoryStore(
-                                java.io.File(appContext.filesDir, "quick-scripts"),
-                            ).append(
-                                me.rerere.rikkahub.data.files.QuickCommandHistoryEntry(
-                                    host = hostName,
-                                    label = me.rerere.rikkahub.ui.pages.extensions.workspace.NODECHECK_LABEL,
-                                    scriptId = "builtin-nodecheck",
-                                    time = System.currentTimeMillis(),
-                                    result = if (command != null) "sent" else "load_failed",
-                                ),
-                            )
-                            if (command != null) {
-                                terminalSession?.writeText(command + "\n")
-                            } else {
+                            if (scriptBytes == null) {
                                 Toast.makeText(
                                     appContext,
                                     R.string.terminal_quick_command_nodecheck_failed,
                                     Toast.LENGTH_SHORT,
                                 ).show()
+                                return@AssistChip
+                            }
+                            val sshSession = sessionRef.get()
+                            nodeCheckPercent = 0
+                            scope.launch {
+                                var historyResult = "transfer_failed"
+                                try {
+                                    val deployed = withContext(Dispatchers.IO) {
+                                        val session = sshSession
+                                            ?: throw IOException("SSH session is not connected")
+                                        deployNodeCheckScript(session, scriptBytes, isWindows) { sent, total ->
+                                            val percent = nodeCheckTransferPercent(sent, total)
+                                            scope.launch(Dispatchers.Main) {
+                                                if (nodeCheckPercent != null) {
+                                                    nodeCheckPercent = percent
+                                                }
+                                            }
+                                        }
+                                    }
+                                    historyResult = if (deployed.fromCache) "sent_cached" else "sent"
+                                    if (deployed.fromCache) {
+                                        Toast.makeText(
+                                            appContext,
+                                            R.string.terminal_quick_command_nodecheck_cached,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    terminalSession?.writeText(
+                                        nodeCheckRunCommand(deployed.remotePath, isWindows) + "\n",
+                                    )
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: IOException) {
+                                    AppLog.w("SshTerm", "nodecheck deploy failed: ${e.message}")
+                                    if (isWindows == true) {
+                                        // Windows 没有可用的终端直传兜底（命令超长会卡住），
+                                        // 失败就明示原因，不把整段脚本塞进终端。
+                                        historyResult = "transfer_failed"
+                                        Toast.makeText(
+                                            appContext,
+                                            appContext.getString(
+                                                R.string.terminal_quick_command_nodecheck_transfer_failed,
+                                                e.message ?: e.javaClass.simpleName,
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else {
+                                        // Linux 兜底走旧的终端直传：能跑，但会刷屏，先说清。
+                                        historyResult = "sent_fallback"
+                                        Toast.makeText(
+                                            appContext,
+                                            R.string.terminal_quick_command_nodecheck_transfer_fallback,
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                        terminalSession?.writeText(nodeCheckShellCommand(scriptBytes) + "\n")
+                                    }
+                                } finally {
+                                    nodeCheckPercent = null
+                                    me.rerere.rikkahub.data.files.QuickCommandHistoryStore(
+                                        java.io.File(appContext.filesDir, "quick-scripts"),
+                                    ).append(
+                                        me.rerere.rikkahub.data.files.QuickCommandHistoryEntry(
+                                            host = hostName,
+                                            label = me.rerere.rikkahub.ui.pages.extensions.workspace.NODECHECK_LABEL,
+                                            scriptId = "builtin-nodecheck",
+                                            time = System.currentTimeMillis(),
+                                            result = historyResult,
+                                        ),
+                                    )
+                                }
                             }
                         },
                         label = {
                             Text(
-                                text = stringResource(R.string.terminal_quick_command_nodecheck),
+                                text = nodeCheckPercent?.let { percent ->
+                                    stringResource(
+                                        R.string.terminal_quick_command_nodecheck_transferring,
+                                        percent,
+                                    )
+                                } ?: stringResource(R.string.terminal_quick_command_nodecheck),
                                 fontFamily = JetbrainsMono,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -1132,6 +1205,28 @@ fun SshTerminalPage(hostName: String) {
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             },
+                        )
+                    }
+                }
+                // NodeCheck 传输进度：SFTP 静默传输期间显示百分比，传完自动消失；
+                // 命中主机缓存时几乎瞬间完成，只闪一下并有缓存提示。
+                nodeCheckPercent?.let { percent ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.compact),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { percent / 100f },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.terminal_quick_command_nodecheck_transferring,
+                                percent,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

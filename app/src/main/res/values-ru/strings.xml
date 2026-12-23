@@ -2148,6 +2148,11 @@
   <string name="workspace_terminal_no_tabs">Нет открытых вкладок терминала</string>
   <string name="terminal_quick_command_nodecheck">NodeCheck проверка узла</string>
   <string name="terminal_quick_command_nodecheck_failed">Не удалось загрузить встроенный скрипт проверки</string>
+  <string name="terminal_quick_command_nodecheck_transferring">NodeCheck: передача %1$d%%</string>
+  <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck: передача…</string>
+  <string name="terminal_quick_command_nodecheck_cached">Скрипт NodeCheck уже на хосте, запускается кэшированная копия</string>
+  <string name="terminal_quick_command_nodecheck_transfer_failed">Не удалось передать NodeCheck: %1$s</string>
+  <string name="terminal_quick_command_nodecheck_transfer_fallback">Передача по SFTP не удалась, отправка через терминал (скрипт прокрутится по экрану)</string>
   <string name="terminal_quick_commands_search">Поиск команд</string>
   <string name="terminal_quick_commands_group">Группа (необязательно)</string>
   <string name="terminal_quick_commands_sort_manual">Вручную</string>

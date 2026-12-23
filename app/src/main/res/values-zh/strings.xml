@@ -2527,6 +2527,11 @@
   <string name="workspace_terminal_no_tabs">没有打开的终端标签页</string>
   <string name="terminal_quick_command_nodecheck">NodeCheck 节点体检</string>
   <string name="terminal_quick_command_nodecheck_failed">内置体检脚本加载失败</string>
+  <string name="terminal_quick_command_nodecheck_transferring">NodeCheck 传输中 %1$d%%</string>
+  <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck 传输中…</string>
+  <string name="terminal_quick_command_nodecheck_cached">NodeCheck 脚本已在主机上，直接跑缓存版</string>
+  <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck 传输失败：%1$s</string>
+  <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP 传输失败，改走终端直传（脚本会刷屏）</string>
   <string name="terminal_quick_commands_search">搜索命令</string>
   <string name="terminal_quick_commands_group">分组（可选）</string>
   <string name="terminal_quick_commands_sort_manual">手动排序</string>

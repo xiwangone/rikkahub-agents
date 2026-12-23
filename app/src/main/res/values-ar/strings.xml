@@ -3747,6 +3747,11 @@
   <string name="workspace_terminal_no_tabs">لا توجد تبويبات طرفية مفتوحة</string>
   <string name="terminal_quick_command_nodecheck">NodeCheck فحص العقدة</string>
   <string name="terminal_quick_command_nodecheck_failed">تعذر تحميل نص الفحص المدمج</string>
+  <string name="terminal_quick_command_nodecheck_transferring">NodeCheck: جارٍ النقل %1$d%%</string>
+  <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck: جارٍ النقل…</string>
+  <string name="terminal_quick_command_nodecheck_cached">نص NodeCheck موجود على المضيف، يتم تشغيل النسخة المخزنة</string>
+  <string name="terminal_quick_command_nodecheck_transfer_failed">فشل نقل NodeCheck: %1$s</string>
+  <string name="terminal_quick_command_nodecheck_transfer_fallback">فشل النقل عبر SFTP، يتم الإرسال عبر الطرفية بدلًا من ذلك (سيمر النص على الشاشة)</string>
   <string name="terminal_quick_commands_search">بحث الأوامر</string>
   <string name="terminal_quick_commands_group">المجموعة (اختياري)</string>
   <string name="terminal_quick_commands_sort_manual">يدوي</string>

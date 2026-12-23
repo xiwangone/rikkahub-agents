@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -65,8 +67,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.termux.view.TerminalView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -699,6 +703,7 @@ private fun WorkspaceTerminalContent(
             if (selectedTab != null) {
                 WorkspaceTerminalTabContent(
                     tab = selectedTab,
+                    workspaceId = workspace?.id,
                     textSizeSp = effectiveTextSizeSp,
                     quickCommands = effectiveQuickCommands,
                     customKeys = LocalSettings.current.terminalCustomKeys,
@@ -802,6 +807,7 @@ private fun WorkspaceTerminalContent(
 @Composable
 private fun WorkspaceTerminalTabContent(
     tab: WorkspaceTerminalTab,
+    workspaceId: String?,
     textSizeSp: Int,
     quickCommands: List<TerminalQuickCommand>,
     customKeys: List<TerminalCustomKey>,
@@ -814,6 +820,7 @@ private fun WorkspaceTerminalTabContent(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val terminalTextSizePx = with(LocalDensity.current) {
         textSizeSp.sp.roundToPx()
     }
@@ -834,6 +841,11 @@ private fun WorkspaceTerminalTabContent(
                 ?: ResourcesCompat.getFont(context, R.font.jetbrains_mono)
                 ?: Typeface.MONOSPACE
         }
+    val workspaceRepository: WorkspaceRepository = koinInject()
+    val scope = rememberCoroutineScope()
+    // NodeCheck 脚本传输中标志：仓库写入接口没有字节级进度回调，这里只显示
+    // 传输中状态（SSH 主机终端走 SFTP 通道、有百分比）。
+    var nodeCheckTransferring by remember(tab.id) { mutableStateOf(false) }
     var controlDown by remember(tab.id) { mutableStateOf(false) }
     // 上次已应用到 terminalView 的字号（px）：字号是可变状态而非会话初始化参数，
     // 设置变化时即应用，不必等会话切换。
@@ -961,28 +973,153 @@ private fun WorkspaceTerminalTabContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // NodeCheck 按平台选内嵌脚本：Windows 跑 ps1，Linux/未判定跑 sh。
+                // 脚本经仓库文件接口静默落到环境内家目录下 .yao/nodecheck（内容哈希命名，
+                // 同版本已测过直接命中、不重复传输），终端里只发短运行命令，
+                // 不再整段 base64 刷屏；Windows 整段命令超 cmd 上限会卡住。
                 AssistChip(
+                    enabled = !nodeCheckTransferring,
                     onClick = {
-                        if (!tab.finished) {
+                        if (!tab.finished && !nodeCheckTransferring) {
                             val isWindows = platformOverride ?: isWindowsRemote
-                            val command = runCatching {
+                            val scriptBytes = runCatching {
                                 context.assets.open(nodeCheckAssetForPlatform(isWindows))
-                                    .use { nodeCheckCommandForPlatform(it.readBytes(), isWindows) }
+                                    .use { it.readBytes() }
                             }.getOrNull()
-                            if (command != null) {
-                                tab.session.writeText(command + "\n")
-                            } else {
+                            if (scriptBytes == null) {
                                 Toast.makeText(
                                     context,
                                     R.string.terminal_quick_command_nodecheck_failed,
                                     Toast.LENGTH_SHORT,
                                 ).show()
+                                return@AssistChip
+                            }
+                            nodeCheckTransferring = true
+                            scope.launch {
+                                fun handleDeployFailure(e: Throwable) {
+                                    if (isWindows == true) {
+                                        // Windows 没有可用的终端直传兜底（命令超长会卡住），
+                                        // 失败明示原因，不把整段脚本塞进终端。
+                                        Toast.makeText(
+                                            context,
+                                            resources.getString(
+                                                R.string.terminal_quick_command_nodecheck_transfer_failed,
+                                                e.message ?: e.javaClass.simpleName,
+                                            ),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.terminal_quick_command_nodecheck_transfer_fallback,
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                        if (!tab.finished) {
+                                            tab.session.writeText(
+                                                nodeCheckShellCommand(scriptBytes) + "\n",
+                                            )
+                                        }
+                                    }
+                                }
+                                try {
+                                    val deployResult = withContext(Dispatchers.IO) {
+                                        val id = workspaceId
+                                            ?: throw IllegalStateException("workspace not loaded")
+                                        // 家目录单独目录（~/.yao/nodecheck，Windows 为
+                                        // AppData/Local/Yao/nodecheck），不放 /tmp 防清理后重传；
+                                        // 绝对路径接口需要先探环境内的家目录。
+                                        val homeResult = workspaceRepository.executeCommand(
+                                            id = id,
+                                            command = if (isWindows == true) {
+                                                "Write-Output \$env:USERPROFILE"
+                                            } else {
+                                                "printf %s \"\$HOME\""
+                                            },
+                                            timeoutMillis = 15_000,
+                                        )
+                                        val home = homeResult.stdout.trim()
+                                            .replace('\\', '/').trimEnd('/')
+                                        val homeValid = homeResult.exitCode == 0 &&
+                                            '\n' !in home && '\r' !in home &&
+                                            (home.startsWith("/") ||
+                                                Regex("^[A-Za-z]:/").containsMatchIn(home))
+                                        if (!homeValid) {
+                                            throw java.io.IOException(
+                                                "could not resolve home directory",
+                                            )
+                                        }
+                                        val cacheDir =
+                                            home + "/" + nodeCheckCacheDirRelative(isWindows)
+                                        val cachePath = cacheDir + "/" +
+                                            nodeCheckCacheFileName(scriptBytes, isWindows)
+                                        val cachedSize = try {
+                                            workspaceRepository.absoluteFileSize(id, cachePath)
+                                        } catch (e: IllegalArgumentException) {
+                                            // 缓存文件不存在即未命中，走下面的传输。
+                                            me.rerere.rikkahub.data.log.AppLog.w(
+                                                "WorkspaceTerm",
+                                                "nodecheck cache probe miss: ${e.message}",
+                                            )
+                                            null
+                                        } catch (e: java.io.IOException) {
+                                            me.rerere.rikkahub.data.log.AppLog.w(
+                                                "WorkspaceTerm",
+                                                "nodecheck cache probe failed: ${e.message}",
+                                            )
+                                            null
+                                        }
+                                        if (cachedSize == scriptBytes.size.toLong()) {
+                                            cachePath to true
+                                        } else {
+                                            workspaceRepository.createAbsoluteFolder(
+                                                id,
+                                                cacheDir,
+                                            )
+                                            workspaceRepository.writeAbsoluteBytes(
+                                                id = id,
+                                                path = cachePath,
+                                                bytes = scriptBytes,
+                                                overwrite = true,
+                                                mode = if (isWindows == true) null else "600",
+                                            )
+                                            cachePath to false
+                                        }
+                                    }
+                                    val (cachePath, fromCache) = deployResult
+                                    if (fromCache) {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.terminal_quick_command_nodecheck_cached,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    if (!tab.finished) {
+                                        tab.session.writeText(
+                                            nodeCheckRunCommand(cachePath, isWindows) + "\n",
+                                        )
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: java.io.IOException) {
+                                    handleDeployFailure(e)
+                                } catch (e: IllegalStateException) {
+                                    handleDeployFailure(e)
+                                } catch (e: IllegalArgumentException) {
+                                    handleDeployFailure(e)
+                                } finally {
+                                    nodeCheckTransferring = false
+                                }
                             }
                         }
                     },
                     label = {
                         Text(
-                            text = stringResource(R.string.terminal_quick_command_nodecheck),
+                            text = stringResource(
+                                if (nodeCheckTransferring) {
+                                    R.string.terminal_quick_command_nodecheck_transferring_plain
+                                } else {
+                                    R.string.terminal_quick_command_nodecheck
+                                },
+                            ),
                             fontFamily = JetbrainsMono,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
@@ -1040,6 +1177,24 @@ private fun WorkspaceTerminalTabContent(
                             contentDescription = manageDescription
                         },
                 )
+            }
+            // NodeCheck 传输中状态：仓库写入没有字节级进度，用不定进度条加
+            // 文案明示正在传，传完自动消失；命中缓存时只闪一下。
+            if (nodeCheckTransferring) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LinearProgressIndicator(modifier = Modifier.weight(1f))
+                    Text(
+                        text = stringResource(
+                            R.string.terminal_quick_command_nodecheck_transferring_plain,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         TerminalExtraKeysBar(

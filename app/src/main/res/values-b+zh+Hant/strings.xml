@@ -2177,6 +2177,11 @@
   <string name="workspace_terminal_no_tabs">沒有開啟的終端機分頁</string>
   <string name="terminal_quick_command_nodecheck">NodeCheck 節點體檢</string>
   <string name="terminal_quick_command_nodecheck_failed">內置體檢腳本載入失敗</string>
+  <string name="terminal_quick_command_nodecheck_transferring">NodeCheck 傳輸中 %1$d%%</string>
+  <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck 傳輸中…</string>
+  <string name="terminal_quick_command_nodecheck_cached">NodeCheck 腳本已在主機上，直接跑快取版</string>
+  <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck 傳輸失敗：%1$s</string>
+  <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP 傳輸失敗，改走終端直傳（腳本會刷屏）</string>
   <string name="terminal_quick_commands_search">搜尋命令</string>
   <string name="terminal_quick_commands_group">分組（可選）</string>
   <string name="terminal_quick_commands_sort_manual">手動排序</string>

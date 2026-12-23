@@ -229,6 +229,7 @@ class OAuthLoopbackCallbackServer(
     private companion object {
         const val LOOPBACK_HOST = "127.0.0.1"
         const val REDIRECT_HOST = "localhost"
+        const val RETURN_DEEP_LINK = "rikkahub://open"
     }
 
     private fun successHtml() = callbackPage(
@@ -241,7 +242,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_success_hint,
-            "You can close this tab and return to RikkaHub.",
+            "Returning to Yao. If it does not open automatically, tap the button below.",
         ),
     )
 
@@ -255,7 +256,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_error_hint,
-            "Close this tab and try again from RikkaHub.",
+            "Returning to Yao. If it does not open automatically, tap the button below and try again.",
         ),
     )
 
@@ -272,7 +273,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_invalid_hint,
-            "Return to RikkaHub and start the authorization again.",
+            "Return to Yao and start the authorization again.",
         ),
     )
 
@@ -289,7 +290,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_handled_hint,
-            "You can safely close this tab and return to RikkaHub.",
+            "Returning to Yao. If it does not open automatically, tap the button below.",
         ),
     )
 
@@ -306,6 +307,14 @@ class OAuthLoopbackCallbackServer(
         val safeTitle = title.escapeHtml()
         val safeMessage = message.escapeHtml()
         val safeHint = hint.escapeHtml()
+        val returnLabel = localizedString(
+            R.string.oauth_callback_return_button,
+            "Return to Yao",
+        ).escapeHtml()
+        // 成功、失败与已处理都是终态：自动深链回 App（无路径的 open 入口只把
+        // 既有任务带到前台，不改导航栈，用户回到发起授权的页面）。
+        // 无效回调不自动跳转，避免过期或伪造回调把用户从浏览器拽走，只给按钮。
+        val autoReturn = tone != "warning"
         val languageTag = localizedContext
             ?.resources
             ?.configuration
@@ -321,7 +330,8 @@ class OAuthLoopbackCallbackServer(
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
               <meta name="color-scheme" content="light dark">
-              <title>$safeTitle · RikkaHub</title>
+              <title>$safeTitle · Yao</title>
+              ${if (autoReturn) "<meta http-equiv=\"refresh\" content=\"1; url=$RETURN_DEEP_LINK\">" else ""}
               <style>
                 :root {
                   color-scheme: light dark;
@@ -402,26 +412,45 @@ class OAuthLoopbackCallbackServer(
                   font-size: clamp(17px, 4.3vw, 18px);
                   line-height: 1.55;
                 }
+                .return {
+                  display: inline-block;
+                  margin: 28px 0 0 64px;
+                  padding: 12px 28px;
+                  color: #ffffff;
+                  background: var(--accent);
+                  border-radius: 999px;
+                  font-size: 17px;
+                  font-weight: 600;
+                  text-decoration: none;
+                }
                 @media (max-width: 420px) {
                   .brand { margin-bottom: 36px; }
-                  .message, .hint { margin-left: 0; }
+                  .message, .hint, .return { margin-left: 0; }
                 }
               </style>
             </head>
             <body class="$tone">
               <main role="status" aria-live="polite">
-                <p class="brand">RikkaHub</p>
+                <p class="brand">Yao</p>
                 <div class="status">
                   <div class="icon" aria-hidden="true">$symbol</div>
                   <h1>$safeTitle</h1>
                 </div>
                 <p class="message">$safeMessage</p>
                 <p class="hint">$safeHint</p>
+                <a class="return" href="$RETURN_DEEP_LINK">$returnLabel</a>
               </main>
+              ${if (autoReturn) autoReturnScript() else ""}
             </body>
             </html>
         """.trimIndent()
     }
+
+    private fun autoReturnScript(): String = """
+        <script>
+          setTimeout(function () { window.location.replace("$RETURN_DEEP_LINK"); }, 600);
+        </script>
+    """.trimIndent()
 
     private fun String.escapeHtml(): String = this
         .replace("&", "&amp;")

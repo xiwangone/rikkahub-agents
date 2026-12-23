@@ -92,13 +92,67 @@ internal fun nodeCheckAssetForPlatform(isWindows: Boolean?): String =
     if (isWindows == true) NODECHECK_PS1_ASSET else NODECHECK_ASSET
 
 /**
+ * 主机侧缓存文件名：内容哈希进文件名，脚本一更新文件名就变、自动重传，
+ * 同版本已测过的主机凭文件名加大小即可判定命中，不必重复传输。
+ * 取 sha256 前 32 位十六进制，碰撞概率可忽略，文件名也不至于过长。
+ */
+internal fun nodeCheckCacheFileName(scriptBytes: ByteArray, isWindows: Boolean?): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(scriptBytes)
+    val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+    return "nodecheck-$hex" + if (isWindows == true) ".ps1" else ".sh"
+}
+
+/**
+ * 主机侧脚本目录（相对登录家目录）：Linux 放 ~/.yao/nodecheck，Windows 放
+ * ~/AppData/Local/Yao/nodecheck。单独目录不放 /tmp——tmp 会被系统清理，
+ * 已测过的主机就得重传；单独目录也方便用户整目录删除清理。
+ */
+internal fun nodeCheckCacheDirRelative(isWindows: Boolean?): String =
+    if (isWindows == true) "AppData/Local/Yao/nodecheck" else ".yao/nodecheck"
+
+/** 传输进度百分比：总量未知或为零时按 0，已传超过总量时封顶 100。 */
+internal fun nodeCheckTransferPercent(sentBytes: Long, totalBytes: Long): Int =
+    if (totalBytes <= 0L) {
+        0
+    } else {
+        (sentBytes.coerceIn(0L, totalBytes) * 100L / totalBytes).toInt()
+    }
+
+/**
+ * 缓存脚本的短运行命令：脚本本体经 SFTP 静默落到主机缓存后，终端里只发
+ * 这一条短命令，不再把整段 base64 写进 PTY——整段写进终端会被回显刷满
+ * 屏幕，Windows 侧还远超 cmd 的命令行长度上限、会卡在输入行里执行不了。
+ * Windows 保留 cmd 一行式回退链（where pwsh → where powershell → 降级
+ * 提示）与 NODECHECK_LAUNCHER=cmd 标注，默认 shell 是 cmd 还是
+ * PowerShell 都能直接执行；Bypass 只作用于本次进程。
+ */
+internal fun nodeCheckRunCommand(remotePath: String, isWindows: Boolean?): String =
+    if (isWindows == true) {
+        // SFTP 给的家目录是 /C:/Users/... 形态，PowerShell -File 认 C:/...，
+        // 先把盘符前的斜杠去掉再引用。
+        val windowsPath = remotePath.replace(Regex("^/([A-Za-z]:/)"), "$1")
+        val quoted = "\"" + windowsPath.replace("\"", "") + "\""
+        "cmd /c \"set NODECHECK_LAUNCHER=cmd&& " +
+            "where pwsh >nul 2>nul && " +
+            "(pwsh -NoProfile -ExecutionPolicy Bypass -File $quoted -All -NoInstall) || " +
+            "(where powershell >nul 2>nul && " +
+            "(powershell -NoProfile -ExecutionPolicy Bypass -File $quoted -All -NoInstall) || " +
+            "echo NodeCheck: no PowerShell found - install PowerShell 7 or enable Windows PowerShell 5.1)\""
+    } else {
+        "bash '" + remotePath.replace("'", "'\\''") + "' --color"
+    }
+
+/**
  * 把内置体检脚本拼成一条可写进终端的命令：base64 解码落到主机 /tmp 后执行，
  * 跑完删除。脚本只在本机与目标主机之间传输，不经第三方；报告默认打码 IP。
  * base64 字母表不含引号，单引号包裹安全。主机需有 bash、python3、base64，
  * 缺失时终端会直接报错，不静默。
+ *
+ * 终端 chip 的主路径已改为 SFTP 静默传输加缓存（见 nodeCheckRunCommand），
+ * 这里只作 SFTP 不可用时的 Linux 兜底：能跑，但整段 base64 会被终端回显。
  */
 internal fun nodeCheckShellCommand(scriptBytes: ByteArray): String =
-    remoteScriptShellCommand(scriptBytes, "rikkahub-nodecheck.sh", "--color")
+    remoteScriptShellCommand(scriptBytes, "yao-nodecheck.sh", "--color")
 
 /**
  * Windows 版内置体检命令：cmd 一行式回退链 where pwsh → where powershell →
@@ -111,7 +165,7 @@ internal fun nodeCheckShellCommand(scriptBytes: ByteArray): String =
 internal fun nodeCheckPowerShellCommand(scriptBytes: ByteArray, args: String = "-All -NoInstall"): String {
     val encoded = java.util.Base64.getEncoder().encodeToString(scriptBytes)
     val suffix = if (args.isBlank()) "" else " $args"
-    val inner = "\$p = Join-Path \$env:TEMP 'rikkahub-nodecheck.ps1'; " +
+    val inner = "\$p = Join-Path \$env:TEMP 'yao-nodecheck.ps1'; " +
         "[IO.File]::WriteAllBytes(\$p, [Convert]::FromBase64String('$encoded')); " +
         "try { \$exe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }; " +
         "& \$exe -NoProfile -ExecutionPolicy Bypass -File \$p$suffix; exit \$LASTEXITCODE } " +
@@ -166,5 +220,5 @@ internal fun resolveQuickCommandText(command: String, scriptRoot: java.io.File):
     val id = quickScriptId(command) ?: return command
     val file = java.io.File(scriptRoot, "$id.sh")
     if (!file.isFile) return null
-    return remoteScriptShellCommand(file.readBytes(), "rikkahub-$id.sh")
+    return remoteScriptShellCommand(file.readBytes(), "yao-$id.sh")
 }

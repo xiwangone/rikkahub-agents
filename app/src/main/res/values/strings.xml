@@ -2600,6 +2600,11 @@
   <string name="workspace_terminal_no_tabs">No open terminal tabs</string>
   <string name="terminal_quick_command_nodecheck">NodeCheck</string>
   <string name="terminal_quick_command_nodecheck_failed">Failed to load the built-in check script</string>
+  <string name="terminal_quick_command_nodecheck_transferring">NodeCheck transferring %1$d%%</string>
+  <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck transferring…</string>
+  <string name="terminal_quick_command_nodecheck_cached">NodeCheck script already on this host, running the cached copy</string>
+  <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck transfer failed: %1$s</string>
+  <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP transfer failed, sending via the terminal instead (the script will scroll by)</string>
   <string name="terminal_quick_commands_search">Search commands</string>
   <string name="terminal_quick_commands_group">Group (optional)</string>
   <string name="terminal_quick_commands_sort_manual">Manual</string>
