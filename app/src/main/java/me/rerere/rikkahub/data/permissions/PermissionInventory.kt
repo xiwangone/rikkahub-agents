@@ -107,8 +107,9 @@ object PermissionInventory {
                 PackageManager.PERMISSION_GRANTED
             return Row(
                 id = perm,
-                label = humanize(perm),
-                description = context.getString(R.string.perm_custom_desc),
+                label = labelOrHumanize(perm, context),
+                description = DESCRIPTIONS[perm]?.let { context.getString(it) }
+                    ?: context.getString(R.string.perm_custom_desc),
                 status = if (granted) Status.GRANTED else Status.DENIED,
                 group = Group.Runtime,
                 grant = GrantAction.Runtime(perm),
@@ -179,12 +180,37 @@ object PermissionInventory {
         Manifest.permission.READ_PHONE_STATE to R.string.perm_label_phone_state,
         Manifest.permission.ACCESS_FINE_LOCATION to R.string.perm_label_fine_location,
         Manifest.permission.ACCESS_COARSE_LOCATION to R.string.perm_label_coarse_location,
+        Manifest.permission.ACCESS_BACKGROUND_LOCATION to R.string.perm_label_background_location,
         Manifest.permission.READ_CONTACTS to R.string.perm_label_contacts,
         Manifest.permission.READ_CALL_LOG to R.string.perm_label_call_log,
         Manifest.permission.READ_SMS to R.string.perm_label_sms,
         Manifest.permission.SEND_SMS to R.string.perm_label_send_sms,
-        Manifest.permission.POST_NOTIFICATIONS to R.string.perm_post_notifications_label,
+        Manifest.permission.ACCESS_LOCAL_NETWORK to R.string.perm_label_local_network,
+        Manifest.permission.BLUETOOTH_CONNECT to R.string.perm_label_bluetooth_connect,
+        Manifest.permission.NEARBY_WIFI_DEVICES to R.string.perm_label_nearby_wifi,
+        Manifest.permission.READ_CALENDAR to R.string.perm_label_read_calendar,
+        Manifest.permission.WRITE_CALENDAR to R.string.perm_label_write_calendar,
+        Manifest.permission.INTERNET to R.string.perm_label_internet,
+        Manifest.permission.ACCESS_NETWORK_STATE to R.string.perm_label_network_state,
+        Manifest.permission.ACCESS_WIFI_STATE to R.string.perm_label_wifi_state,
+        Manifest.permission.CHANGE_WIFI_MULTICAST_STATE to R.string.perm_label_wifi_multicast,
+        Manifest.permission.FOREGROUND_SERVICE to R.string.perm_label_foreground_service,
+        Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC to R.string.perm_label_fgs_data_sync,
+        Manifest.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK to R.string.perm_label_fgs_media,
+        Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE to R.string.perm_label_fgs_special,
+        Manifest.permission.VIBRATE to R.string.perm_label_vibrate,
+        Manifest.permission.WAKE_LOCK to R.string.perm_label_wake_lock,
+        Manifest.permission.RECEIVE_BOOT_COMPLETED to R.string.perm_label_boot_completed,
+        Manifest.permission.USE_BIOMETRIC to R.string.perm_label_biometric,
+        Manifest.permission.NFC to R.string.perm_label_nfc,
+        Manifest.permission.SET_WALLPAPER to R.string.perm_label_set_wallpaper,
+        Manifest.permission.QUERY_ALL_PACKAGES to R.string.perm_label_query_all_packages,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE to R.string.perm_label_write_external_storage,
+        "android.permission.POST_PROMOTED_NOTIFICATIONS" to R.string.perm_label_promoted_notifications,
         "com.termux.permission.RUN_COMMAND" to R.string.perm_label_termux_cmd,
+        "moe.shizuku.manager.permission.API_V23" to R.string.perm_label_shizuku,
+        "dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API" to R.string.perm_label_keyboard_api,
+        Manifest.permission.POST_NOTIFICATIONS to R.string.perm_post_notifications_label,
     )
 
     private val DESCRIPTIONS: Map<String, Int> = mapOf(
@@ -193,18 +219,59 @@ object PermissionInventory {
         Manifest.permission.READ_PHONE_STATE to R.string.perm_desc_phone_state,
         Manifest.permission.ACCESS_FINE_LOCATION to R.string.perm_desc_fine_location,
         Manifest.permission.ACCESS_COARSE_LOCATION to R.string.perm_desc_coarse_location,
+        Manifest.permission.ACCESS_BACKGROUND_LOCATION to R.string.perm_desc_background_location,
         Manifest.permission.READ_CONTACTS to R.string.perm_desc_contacts,
         Manifest.permission.READ_CALL_LOG to R.string.perm_desc_call_log,
         Manifest.permission.READ_SMS to R.string.perm_desc_sms,
         Manifest.permission.SEND_SMS to R.string.perm_desc_send_sms,
+        Manifest.permission.ACCESS_LOCAL_NETWORK to R.string.perm_desc_local_network,
+        Manifest.permission.BLUETOOTH_CONNECT to R.string.perm_desc_bluetooth_connect,
+        Manifest.permission.NEARBY_WIFI_DEVICES to R.string.perm_desc_nearby_wifi,
+        Manifest.permission.READ_CALENDAR to R.string.perm_desc_read_calendar,
+        Manifest.permission.WRITE_CALENDAR to R.string.perm_desc_write_calendar,
+        Manifest.permission.INTERNET to R.string.perm_desc_internet,
+        Manifest.permission.ACCESS_NETWORK_STATE to R.string.perm_desc_network_state,
+        Manifest.permission.ACCESS_WIFI_STATE to R.string.perm_desc_wifi_state,
+        Manifest.permission.CHANGE_WIFI_MULTICAST_STATE to R.string.perm_desc_wifi_multicast,
+        Manifest.permission.FOREGROUND_SERVICE to R.string.perm_desc_foreground_service,
+        Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC to R.string.perm_desc_fgs_data_sync,
+        Manifest.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK to R.string.perm_desc_fgs_media,
+        Manifest.permission.FOREGROUND_SERVICE_SPECIAL_USE to R.string.perm_desc_fgs_special,
+        Manifest.permission.VIBRATE to R.string.perm_desc_vibrate,
+        Manifest.permission.WAKE_LOCK to R.string.perm_desc_wake_lock,
+        Manifest.permission.RECEIVE_BOOT_COMPLETED to R.string.perm_desc_boot_completed,
+        Manifest.permission.USE_BIOMETRIC to R.string.perm_desc_biometric,
+        Manifest.permission.NFC to R.string.perm_desc_nfc,
+        Manifest.permission.SET_WALLPAPER to R.string.perm_desc_set_wallpaper,
+        Manifest.permission.QUERY_ALL_PACKAGES to R.string.perm_desc_query_all_packages,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE to R.string.perm_desc_write_external_storage,
+        "android.permission.POST_PROMOTED_NOTIFICATIONS" to R.string.perm_desc_promoted_notifications,
         "com.termux.permission.RUN_COMMAND" to R.string.perm_desc_termux_cmd,
+        "moe.shizuku.manager.permission.API_V23" to R.string.perm_desc_shizuku,
+        "dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API" to R.string.perm_desc_keyboard_api,
     )
 
-    private fun labelOrHumanize(perm: String, context: Context) =
-        LABELS[perm]?.let { context.getString(it) } ?: humanize(perm)
-    private fun describeRuntime(perm: String, context: Context) =
+    private fun labelOrHumanize(perm: String, context: Context): String =
+        LABELS[perm]?.let { context.getString(it) }
+            ?: if (isBindServicePerm(perm)) {
+                context.getString(R.string.perm_label_bind_service)
+            } else {
+                humanize(perm)
+            }
+
+    private fun describeRuntime(perm: String, context: Context): String =
         DESCRIPTIONS[perm]?.let { context.getString(it) }
-            ?: context.getString(R.string.perm_desc_fallback)
+            ?: if (isBindServicePerm(perm)) {
+                context.getString(R.string.perm_desc_bind_service)
+            } else {
+                context.getString(R.string.perm_desc_fallback)
+            }
+
+    /** e.g. BIND_ACCESSIBILITY_SERVICE-style perms from merged library manifests. */
+    private fun isBindServicePerm(perm: String): Boolean =
+        perm.substringAfterLast('.').startsWith("BIND_")
+
+    internal fun descriptionResOrNull(perm: String): Int? = DESCRIPTIONS[perm]
 
     private fun humanize(perm: String): String {
         val tail = perm.substringAfterLast('.')
@@ -338,7 +405,9 @@ private fun specialAccessRow(context: Context, perm: String, pm: PackageManager,
 private fun autoRow(perm: String, label: String, context: Context) = PermissionInventory.Row(
     id = perm,
     label = label,
-    description = context.getString(R.string.perm_auto_granted_desc),
+    description = PermissionInventory.descriptionResOrNull(perm)?.let {
+        context.getString(it) + " " + context.getString(R.string.perm_auto_granted_desc)
+    } ?: context.getString(R.string.perm_auto_granted_desc),
     status = PermissionInventory.Status.AUTO_GRANTED,
     group = PermissionInventory.Group.AutoGranted,
     grant = PermissionInventory.GrantAction.None,
