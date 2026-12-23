@@ -303,7 +303,7 @@ val dataSourceModule =
                     if (originalRequest.header(HttpHeaders.UserAgent) == null) {
                         val userAgent = settingsStore.settingsFlow.value.networkSetting.userAgent
                             .trim()
-                            .ifEmpty { "RikkaHub-Agents-Android/${BuildConfig.VERSION_NAME}" }
+                            .ifEmpty { "Yao/${BuildConfig.VERSION_NAME}" }
                         requestBuilder.addHeader(HttpHeaders.UserAgent, userAgent)
                     }
 

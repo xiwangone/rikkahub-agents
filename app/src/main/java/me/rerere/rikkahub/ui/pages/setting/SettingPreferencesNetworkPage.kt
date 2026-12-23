@@ -62,7 +62,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     val nav = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val net = settings.networkSetting
-    val defaultUserAgent = "RikkaHub-Agents-Android/${BuildConfig.VERSION_NAME}"
+    val defaultUserAgent = "Yao/${BuildConfig.VERSION_NAME}"
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var httpProtocolModeValue by rememberSharedPreferenceString(
         HTTP_PROTOCOL_MODE_PREFERENCE,
