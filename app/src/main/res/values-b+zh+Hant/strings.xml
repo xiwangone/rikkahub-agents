@@ -5471,4 +5471,7 @@
     <string name="setting_network_allow_benchmarking_literal_desc">預設關。開啟後 web_fetch 接受 198.18.0.0/15 IP 字面量；該網段通常是 TUN fake-ip 映射，可能指向內網服務。</string>
     <string name="setting_network_allow_dedicated_main_value_title">允許專用主值進入 HTTP 範本</string>
     <string name="setting_network_allow_dedicated_main_value_desc">預設關。開啟後 mTLS、OAuth2、簽名 cloud-ak 與多值憑證可用 {{value}} 把主值寫進正文或標頭範本。仍需呼叫方明確寫入 {{value}}；命名字段不受影響。</string>
+    <string name="setting_page_security_exceptions">安全例外</string>
+    <string name="setting_page_security_exceptions_desc">預設關閉的出站與注入放寬開關</string>
+    <string name="setting_security_exceptions_note">以下開關預設關閉。開啟任一都會放寬一道安全校驗；每條下方寫明了它放行什麼、風險是什麼。同樣的開關在各自相關設定頁也能找到。</string>
 </resources>

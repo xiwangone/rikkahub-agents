@@ -247,6 +247,14 @@ object SettingCatalog {
             screen = Screen.Vault,
         ),
         SettingEntry(
+            id = "security_exceptions",
+            group = SettingGroup.SECURITY,
+            icon = HugeIcons.Shield01,
+            titleRes = R.string.setting_page_security_exceptions,
+            descRes = R.string.setting_page_security_exceptions_desc,
+            screen = Screen.SettingSecurityExceptions,
+        ),
+        SettingEntry(
             id = "tool_approvals",
             group = SettingGroup.SECURITY,
             icon = HugeIcons.Tick01,

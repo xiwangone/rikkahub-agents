@@ -5472,4 +5472,7 @@
     <string name="setting_network_allow_benchmarking_literal_desc">デフォルトはオフ。オンにすると web_fetch は 198.18.0.0/15 の IP リテラルを受け付けます。この範囲は通常 TUN fake-ip 対応で、内部サービスに届く可能性があります。</string>
     <string name="setting_network_allow_dedicated_main_value_title">専用メイン値のテンプレート使用を許可</string>
     <string name="setting_network_allow_dedicated_main_value_desc">デフォルトはオフ。オンにすると mTLS・OAuth2・署名 cloud-ak・複数フィールド資格情報の主値を {{value}} として本文/ヘッダーテンプレートに書けます。{{value}} の明示は引き続き必要です。名前付きフィールドは影響を受けません。</string>
+    <string name="setting_page_security_exceptions">セキュリティ例外</string>
+    <string name="setting_page_security_exceptions_desc">既定でオフの送信・注入チェック緩和スイッチ</string>
+    <string name="setting_security_exceptions_note">以下のスイッチは既定でオフです。いずれかをオンにするとセキュリティチェックが一つ緩みます。何を許可し、どのようなリスクがあるかは各項目の説明に記載しています。同じスイッチは関連する設定ページにもあります。</string>
 </resources>

@@ -5469,4 +5469,7 @@
     <string name="setting_network_allow_benchmarking_literal_desc">默认关。开启后 web_fetch 接受 198.18.0.0/15 IP 字面量；该网段通常是 TUN fake-ip 映射，可能指向内网服务。</string>
     <string name="setting_network_allow_dedicated_main_value_title">允许专用主值进入 HTTP 模板</string>
     <string name="setting_network_allow_dedicated_main_value_desc">默认关。开启后 mTLS、OAuth2、签名 cloud-ak 与多值凭证可用 {{value}} 把主值写进正文或头部模板。仍需调用方显式写 {{value}}；命名字段不受影响。</string>
+    <string name="setting_page_security_exceptions">安全例外</string>
+    <string name="setting_page_security_exceptions_desc">默认关闭的出站与注入放宽开关</string>
+    <string name="setting_security_exceptions_note">以下开关默认关闭。开启任一都会放宽一道安全校验；每条下方写明了它放行什么、风险是什么。同样的开关在各自相关设置页也能找到。</string>
 </resources>

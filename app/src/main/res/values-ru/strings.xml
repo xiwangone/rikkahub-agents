@@ -5476,4 +5476,7 @@
     <string name="setting_network_allow_benchmarking_literal_desc">По умолчанию выключено. Когда включено, web_fetch принимает IP-литералы 198.18.0.0/15, которые обычно отображаются через TUN fake-ip и могут достигать внутренних служб.</string>
     <string name="setting_network_allow_dedicated_main_value_title">Разрешить основное значение в шаблонах</string>
     <string name="setting_network_allow_dedicated_main_value_desc">По умолчанию выключено. Когда включено, mTLS, OAuth2, подписываемые cloud-ak и multi-field учётные данные могут записывать основное значение в шаблоны тела/заголовков как {{value}}. Ссылка {{value}} по-прежнему нужна явно; именованные поля не затронуты.</string>
+    <string name="setting_page_security_exceptions">Исключения безопасности</string>
+    <string name="setting_page_security_exceptions_desc">Переключатели, ослабляющие проверки исходящих запросов и внедрения; все по умолчанию выключены</string>
+    <string name="setting_security_exceptions_note">Эти переключатели по умолчанию выключены. Включение любого ослабляет одну проверку безопасности; в каждом пункте описано, что именно разрешается и в чём риск. Те же переключатели есть и на соответствующих страницах настроек.</string>
 </resources>

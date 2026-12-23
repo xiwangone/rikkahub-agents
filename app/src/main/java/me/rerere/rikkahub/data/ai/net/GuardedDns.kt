@@ -282,7 +282,12 @@ internal class GuardedEgressInterceptor(
         if (host in allowlist.hosts || url.originKey() in allowlist.origins) return null
         if (host.contains(':') || parseNumericIpv4Literal(host) != null) {
             return if (hostIsBlockedLiteral(host, options.allowBenchmarkingLiteral)) {
-                "blocked_private_address: $host"
+                if (hostIsBenchmarkingLiteral(host)) {
+                    "blocked_private_address: $host (198.18.0.0/15 literal; " +
+                        "enable benchmarking literal targets in network settings to allow it)"
+                } else {
+                    "blocked_private_address: $host"
+                }
             } else {
                 null
             }
@@ -387,7 +392,14 @@ internal fun OkHttpClient.withEgressGuard(
                 url.originKey() !in normalizedAllowedPrivateOrigins &&
                 chain.connection()?.route()?.socketAddress?.address?.isBlockedTarget(blockBenchmarking = false) == true
             if (!allowPrivate && (blockedLiteral || privateAddressOutsideAllowedOrigin)) {
-                throw UnknownHostException("blocked_private_address: $host")
+                throw UnknownHostException(
+                    if (hostIsBenchmarkingLiteral(host)) {
+                        "blocked_private_address: $host (198.18.0.0/15 literal; " +
+                            "enable benchmarking literal targets in network settings to allow it)"
+                    } else {
+                        "blocked_private_address: $host"
+                    },
+                )
             }
             // Backstop for a route that changed between the per-hop check
             // and connecting: a hostname target must not be handed to a

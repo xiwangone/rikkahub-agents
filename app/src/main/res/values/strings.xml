@@ -5469,4 +5469,7 @@ Changed: %3$s</string>
     <string name="setting_network_allow_benchmarking_literal_desc">Off by default. When on, web_fetch accepts 198.18.0.0/15 IP literals, which usually map through a TUN fake-ip proxy and may reach internal services.</string>
     <string name="setting_network_allow_dedicated_main_value_title">Allow dedicated main value in templates</string>
     <string name="setting_network_allow_dedicated_main_value_desc">Off by default. When on, mTLS, OAuth2, signing cloud-ak and multi-field credentials can write their main value into body or header templates as {{value}}. Naming {{value}} explicitly is still required; named fields are unaffected.</string>
+    <string name="setting_page_security_exceptions">Security exceptions</string>
+    <string name="setting_page_security_exceptions_desc">Switches that relax egress and injection checks, all off by default</string>
+    <string name="setting_security_exceptions_note">These switches are off by default. Turning one on relaxes one security check; each entry describes what it allows and what the risk is. The same switches also appear on their related settings pages.</string>
 </resources>

@@ -247,7 +247,8 @@ internal fun requireNoHttpsDowngrade(request: Request) {
         throw CleartextDeniedException(
             CleartextGate.normalizeHost(url.host),
             "https to http redirect downgrade is refused; " +
-                "configure the http endpoint directly if plain http is intended",
+                "configure the http endpoint directly if plain http is intended, " +
+                "or enable https downgrade redirects in network settings",
         )
     }
 }

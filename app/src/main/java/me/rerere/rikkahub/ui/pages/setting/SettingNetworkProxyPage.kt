@@ -408,28 +408,6 @@ fun SettingNetworkProxyPage(vm: SettingVM = koinViewModel()) {
                     )
                     item(
                         headlineContent = {
-                            Text(stringResource(R.string.setting_network_allow_dedicated_main_value_title))
-                        },
-                        supportingContent = {
-                            Text(stringResource(R.string.setting_network_allow_dedicated_main_value_desc))
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = net.allowDedicatedMainValueInTemplates,
-                                onCheckedChange = { value ->
-                                    vm.updateSettings { current ->
-                                        current.copy(
-                                            networkSetting = current.networkSetting.copy(
-                                                allowDedicatedMainValueInTemplates = value,
-                                            ),
-                                        )
-                                    }
-                                },
-                            )
-                        },
-                    )
-                    item(
-                        headlineContent = {
                             Text(stringResource(R.string.setting_network_allow_benchmarking_literal_title))
                         },
                         supportingContent = {

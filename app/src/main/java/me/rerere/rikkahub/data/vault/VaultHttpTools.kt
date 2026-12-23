@@ -1035,7 +1035,8 @@ private fun resolveInjectPosture(
         return Result.failure(
             VaultTypedException(
                 "{{value}} is not available for $type credentials: the main value is used " +
-                    "only by its dedicated injection posture; reference a named extra field instead",
+                    "only by its dedicated injection posture; reference a named extra field instead. " +
+                    "Enable dedicated main value templates in security exceptions to allow it",
             ),
         )
     }
@@ -1166,7 +1167,8 @@ internal fun renderExtraHeaderFields(
     ) {
         throw VaultTypedException(
             "{{value}} is not available for $type credentials: the main value is used " +
-                "only by its dedicated injection posture; reference a named extra field instead",
+                "only by its dedicated injection posture; reference a named extra field instead. " +
+                "Enable dedicated main value templates in security exceptions to allow it",
         )
     }
     val selected = selectedFieldMap(

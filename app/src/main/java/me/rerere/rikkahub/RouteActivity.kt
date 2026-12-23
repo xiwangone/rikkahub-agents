@@ -741,6 +741,9 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.SettingNetworkProxy> {
                                 me.rerere.rikkahub.ui.pages.setting.SettingNetworkProxyPage()
                             }
+                            entry<Screen.SettingSecurityExceptions> {
+                                me.rerere.rikkahub.ui.pages.setting.SettingSecurityExceptionsPage()
+                            }
                             entry<Screen.SettingNetworkDns> {
                                 me.rerere.rikkahub.ui.pages.setting.SettingNetworkDnsPage()
                             }
@@ -1086,6 +1089,8 @@ sealed interface Screen : NavKey {
     data object SettingPreferencesNetwork : Screen
     @Serializable
     data object SettingNetworkProxy : Screen
+    @Serializable
+    data object SettingSecurityExceptions : Screen
     @Serializable
     data object SettingNetworkDns : Screen
     @Serializable

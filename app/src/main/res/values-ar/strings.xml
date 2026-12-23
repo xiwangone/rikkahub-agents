@@ -5479,4 +5479,7 @@
     <string name="setting_network_allow_benchmarking_literal_desc">إيقاف افتراضيًا. عند التشغيل، يقبل web_fetch حرفيات IP ضمن 198.18.0.0/15، والتي عادةً ما تُربط عبر TUN fake-ip وقد تصل إلى خدمات داخلية.</string>
     <string name="setting_network_allow_dedicated_main_value_title">السماح بالقيمة الرئيسية المخصصة في القوالب</string>
     <string name="setting_network_allow_dedicated_main_value_desc">إيقاف افتراضيًا. عند التشغيل، يمكن لبيانات mTLS وOAuth2 وcloud-ak الموقّعة ومتعددة الحقول كتابة قيمتها الرئيسية في قوالب النص/الترويسة بصيغة {{value}}. لا يزال المرجع {{value}} مطلوبًا صراحةً؛ الحقول المُسمّاة غير متأثرة.</string>
+    <string name="setting_page_security_exceptions">استثناءات الأمان</string>
+    <string name="setting_page_security_exceptions_desc">مفاتيح تخفيف فحوصات الصادر والحقن، جميعها متوقفة افتراضيًا</string>
+    <string name="setting_security_exceptions_note">هذه المفاتيح متوقفة افتراضيًا. تشغيل أي منها يخفف فحصًا أمنيًا واحدًا؛ يوضح كل بند ما الذي يُسمح به وما هو الخطر. تظهر المفاتيح نفسها أيضًا في صفحات الإعدادات المرتبطة.</string>
 </resources>
