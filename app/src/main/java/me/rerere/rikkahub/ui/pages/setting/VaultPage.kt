@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
+import me.rerere.rikkahub.utils.readUtf8Bounded
 import android.provider.OpenableColumns
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,8 +76,6 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.compose.koinInject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import androidx.compose.material3.TopAppBar
 import me.rerere.rikkahub.data.vault.decryptStoredValue
 import me.rerere.rikkahub.data.vault.logAccess
@@ -281,7 +280,7 @@ fun VaultPage() {
                             withContext(Dispatchers.IO) {
                                 val content =
                                     context.contentResolver.openInputStream(uri)?.use { input ->
-                                        BufferedReader(InputStreamReader(input)).use { it.readText() }
+                                        input.readUtf8Bounded(MAX_VAULT_IMPORT_BYTES, "vault backup")
                                     } ?: ""
                                 VaultExporter.import(content, backupPassword)
                             }
@@ -371,7 +370,7 @@ fun VaultPage() {
                         val content =
                             withContext(Dispatchers.IO) {
                                 context.contentResolver.openInputStream(uri)?.use { input ->
-                                    BufferedReader(InputStreamReader(input)).use { it.readText() }
+                                    input.readUtf8Bounded(MAX_VAULT_IMPORT_BYTES, "vault import")
                                 } ?: ""
                             }
                         val displayName =
@@ -835,3 +834,5 @@ internal fun formatAuditExportResult(
 ): String =
     if (error == null) successTemplate.format(entryCount)
     else failedTemplate.format(error.message ?: "")
+
+private const val MAX_VAULT_IMPORT_BYTES = 32L * 1024 * 1024

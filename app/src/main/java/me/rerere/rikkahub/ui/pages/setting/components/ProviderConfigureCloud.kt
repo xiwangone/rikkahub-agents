@@ -14,7 +14,6 @@ import androidx.compose.ui.res.stringResource
 import com.dokar.sonner.ToastType
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.provider.ClaudePromptCacheTtl
 import me.rerere.ai.provider.ProviderSetting
@@ -31,6 +30,7 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefField
 import me.rerere.rikkahub.ui.components.vault.baseUrlRefSupportingText
 import me.rerere.rikkahub.ui.context.LocalToaster
 import java.io.IOException
+import me.rerere.rikkahub.utils.readUtf8Bounded
 
 @Composable
 internal fun ProviderConfigureClaude(
@@ -140,10 +140,12 @@ internal fun ProviderConfigureGoogle(
                 val content =
                     context.contentResolver
                         .openInputStream(uri)
-                        ?.bufferedReader()
-                        ?.use { it.readText() }
+                        ?.use { it.readUtf8Bounded(MAX_SERVICE_ACCOUNT_JSON_BYTES, "service account JSON") }
                         ?: return@rememberSafeLauncherForActivityResult
-                val json = Json.parseToJsonElement(content).jsonObject
+                // A JSON array/scalar parses fine but is not a service account file:
+                // reject it as a failed import instead of crashing on .jsonObject.
+                val json = Json.parseToJsonElement(content) as? kotlinx.serialization.json.JsonObject
+                    ?: throw IllegalArgumentException("not a service account JSON object")
                 onEdit(
                     provider.copy(
                         projectId =
@@ -312,3 +314,5 @@ internal fun ProviderConfigureGoogle(
         }
     }
 }
+
+private const val MAX_SERVICE_ACCOUNT_JSON_BYTES = 1024L * 1024

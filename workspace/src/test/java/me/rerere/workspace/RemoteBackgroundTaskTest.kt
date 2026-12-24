@@ -105,6 +105,9 @@ class RemoteBackgroundTaskTest {
         assertTrue(cmd.contains("printf '' | awk -v MIN=4 -v FMIN=8"))
         assertFalse(cmd.contains("printf '' | awk \"\$@\""))
         assertTrue(cmd.contains("} 2>&1 | awk \"\$@\""))
+        // The log limiter is a second awk in the same pipeline: it must get the
+        // same mawk interactive options, or it block-buffers the log lines.
+        assertTrue(cmd.contains("| awk \"\$@\" -v MAX="))
         assertTrue(cmd.contains("-v MIN=4 -v FMIN=8"))
         // 预检在 mkdir 之前：awk 缺失时连任务目录都不建。
         assertTrue(cmd.indexOf("command -v awk") < cmd.indexOf("mkdir -p --"))

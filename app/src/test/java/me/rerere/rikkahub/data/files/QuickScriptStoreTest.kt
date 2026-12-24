@@ -74,4 +74,57 @@ class QuickScriptStoreTest {
         assertEquals("echo hi", b.readContent(newId))
         assertTrue(runCatching { b.importPackage(byteArrayOf(1, 2, 3)) }.isFailure)
     }
+
+    @Test
+    fun `traversal ids never read outside the store`() {
+        val root = Files.createTempDirectory("quick-scripts").toFile()
+        val outside = File(root.parentFile, "outside-secret.sh")
+        outside.writeText("echo outside")
+        try {
+            val store = QuickScriptStore(root)
+            assertNull(store.readContent("../outside-secret"))
+            assertNull(store.readContent("/etc/passwd"))
+            assertTrue(store.backups("../outside-secret").isEmpty())
+            assertFalse(QuickScriptStore.isValidId("../x"))
+            assertTrue(QuickScriptStore.isValidId("check-1234abcd"))
+        } finally {
+            outside.delete()
+        }
+    }
+
+    @Test
+    fun `package import drops unknown script references and bounds expansion`() {
+        val a = tempStore()
+        val meta = a.save(null, "check", "echo hi", "paste", now = 1000)
+        val commands = listOf(
+            me.rerere.rikkahub.data.model.TerminalQuickCommand("ok", "@script:" + meta.id),
+            me.rerere.rikkahub.data.model.TerminalQuickCommand("evil", "@script:../../outside"),
+            me.rerere.rikkahub.data.model.TerminalQuickCommand("plain", "ls -la"),
+        )
+        val b = tempStore()
+        val (_, imported) = b.importPackage(a.exportPackage(commands))
+        assertEquals(listOf("ok", "plain"), imported.map { it.label })
+
+        // A script entry expanding past the per-script cap is rejected even
+        // though the compressed package is far below the package size cap.
+        val manifest = QuickScriptPackage(
+            scripts = listOf(
+                QuickScriptMeta("big-1234abcd", "big", "package", 0, 0),
+            ),
+        )
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+            zip.write(
+                kotlinx.serialization.json.Json.encodeToString(
+                    QuickScriptPackage.serializer(), manifest,
+                ).toByteArray(),
+            )
+            zip.closeEntry()
+            zip.putNextEntry(java.util.zip.ZipEntry("scripts/big-1234abcd.sh"))
+            zip.write(ByteArray(QuickScriptStore.MAX_BYTES + 1) { 'a'.code.toByte() })
+            zip.closeEntry()
+        }
+        assertTrue(runCatching { tempStore().importPackage(out.toByteArray()) }.isFailure)
+    }
 }

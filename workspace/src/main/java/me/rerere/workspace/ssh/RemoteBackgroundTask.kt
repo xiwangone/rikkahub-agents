@@ -121,7 +121,8 @@ BEGIN {
  *   子 shell，命令里的 `exit N` 只退出子 shell，退出码照样落盘；
  * - 用户命令前后用换行而非 `;` 衔接，命令以 `&` 结尾时不会拼出 `&;` 语法错误；
  * - 日志在写盘前已按注入值脱敏（见 [REMOTE_BG_MASK_AWK]），文件本身是干净的；
- *   过滤器每行 fflush，mawk 时再加 `-W interactive`（行缓冲读、无缓冲写），
+ *   过滤器与限流器每行 fflush，mawk 时两者都加 `-W interactive`（行缓冲读、无缓冲写；
+ *   只给过滤器加不够，限流器读管道同样会块缓冲攒住日志），
  *   长任务的日志在运行中就能 tail 到，被杀时缓冲里的行也不丢；
  * - 脱离作业的 stdout/stderr 追加进同一份日志（`>> log`），内层 shell 自身的
  *   报错（如用户命令语法错误）也在里面；重定向到日志文件不占 SSH 通道，
@@ -155,7 +156,7 @@ fun buildLaunchCommand(
     // （行缓冲读、无缓冲写）；gawk / busybox / BSD awk 读管道本就按到达即处理，且不认这个选项。
     val awkOpts = "case \"\$(awk -W version 2>&1)\" in *mawk*) set -- -W interactive ;; *) set -- ;; esac\n"
     val identityPath = pidPath.removeSuffix("/pid") + "/identity"
-    val limiter = "awk -v MAX=$REMOTE_BG_LOG_MAX_BYTES " +
+    val limiter = "awk \"\$@\" -v MAX=$REMOTE_BG_LOG_MAX_BYTES " +
         "'{ n += length(\$0) + 1; if (n <= MAX) print; " +
         "else if (!marked) { print \"[log truncated at $REMOTE_BG_LOG_MAX_BYTES bytes]\"; marked = 1 } fflush() }'"
     val inner = "echo \$\$ > ${pidPath.bgShellQuote()}\n" +

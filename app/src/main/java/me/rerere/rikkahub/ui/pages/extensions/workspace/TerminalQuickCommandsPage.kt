@@ -49,6 +49,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.utils.readBytesBounded
+import me.rerere.rikkahub.utils.readUtf8Bounded
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
@@ -170,7 +172,8 @@ fun TerminalQuickCommandsPage(
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val bytes = context.contentResolver.openInputStream(uri)?.readBytes()
+                        val bytes = context.contentResolver.openInputStream(uri)
+                            ?.use { it.readBytesBounded(MAX_QUICK_SCRIPT_PACKAGE_BYTES, "script package") }
                             ?: error("no input stream")
                         val store = me.rerere.rikkahub.data.files.QuickScriptStore(
                             java.io.File(context.filesDir, "quick-scripts"),
@@ -869,7 +872,13 @@ private fun ImportQuickScriptDialog(
             scope.launch {
                 val text = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                        context.contentResolver.openInputStream(uri)
+                            ?.use {
+                                it.readUtf8Bounded(
+                                    me.rerere.rikkahub.data.files.QuickScriptStore.MAX_BYTES.toLong(),
+                                    "script file",
+                                )
+                            }
                     }.getOrNull()
                 }
                 if (text.isNullOrBlank()) {
@@ -950,7 +959,12 @@ private fun ImportQuickScriptDialog(
                                     val conn = java.net.URL(url.trim()).openConnection() as java.net.HttpURLConnection
                                     conn.connectTimeout = 10_000
                                     conn.readTimeout = 15_000
-                                    conn.inputStream.bufferedReader().use { it.readText() }
+                                    conn.inputStream.use {
+                                        it.readUtf8Bounded(
+                                            me.rerere.rikkahub.data.files.QuickScriptStore.MAX_BYTES.toLong(),
+                                            "script URL",
+                                        )
+                                    }
                                 }.getOrNull()
                             }
                             busy = false
@@ -979,3 +993,5 @@ private fun ImportQuickScriptDialog(
 // DateTimeFormatter 线程安全，历史行时间格式一处定义复用。
 private val quickHistoryTimeFormat: java.time.format.DateTimeFormatter =
     java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.getDefault())
+
+private const val MAX_QUICK_SCRIPT_PACKAGE_BYTES = 4L * 1024 * 1024

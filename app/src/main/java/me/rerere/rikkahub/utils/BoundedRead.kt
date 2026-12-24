@@ -11,7 +11,13 @@ import java.io.InputStream
 internal fun InputStream.readUtf8Bounded(
     maxBytes: Long,
     label: String = "file",
-): String {
+): String = readBytesBounded(maxBytes, label).toString(Charsets.UTF_8)
+
+/** Same hard cap as [readUtf8Bounded], returning raw bytes (zip entries, packages). */
+internal fun InputStream.readBytesBounded(
+    maxBytes: Long,
+    label: String = "file",
+): ByteArray {
     require(maxBytes > 0L) { "maxBytes must be positive" }
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(8 * 1024)
@@ -25,5 +31,5 @@ internal fun InputStream.readUtf8Bounded(
         }
         out.write(buffer, 0, read)
     }
-    return out.toString(Charsets.UTF_8.name())
+    return out.toByteArray()
 }

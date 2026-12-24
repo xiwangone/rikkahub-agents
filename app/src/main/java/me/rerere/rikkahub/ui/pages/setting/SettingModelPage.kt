@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
+import me.rerere.rikkahub.utils.readUtf8Bounded
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
@@ -371,7 +372,8 @@ private fun CapabilityTableSettingItem() {
                 val text =
                     withContext(Dispatchers.IO) {
                         runCatching {
-                            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                            context.contentResolver.openInputStream(uri)
+                                ?.use { it.readUtf8Bounded(MAX_CAPABILITY_IMPORT_BYTES, "capability table") }
                         }.getOrNull()
                     }
                 val ok = text != null && withContext(Dispatchers.IO) { overrides.importLocal(text) }
@@ -455,3 +457,5 @@ private fun CapabilityTableSettingItem() {
         onDismiss = { showClearDialog = false },
     )
 }
+
+private const val MAX_CAPABILITY_IMPORT_BYTES = 4L * 1024 * 1024

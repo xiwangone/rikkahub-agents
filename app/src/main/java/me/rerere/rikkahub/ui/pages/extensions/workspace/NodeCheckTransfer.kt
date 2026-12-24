@@ -33,7 +33,13 @@ internal fun deployNodeCheckScript(
     onProgress: (sentBytes: Long, totalBytes: Long) -> Unit,
 ): NodeCheckDeployResult {
     val total = scriptBytes.size.toLong()
-    val channel = session.openChannel("sftp") as ChannelSftp
+    // openChannel itself can fail (session dropped, channel limit): keep it inside
+    // the IOException mapping below so callers only ever see IOException.
+    val channel = try {
+        session.openChannel("sftp") as ChannelSftp
+    } catch (e: JSchException) {
+        throw IOException(e.message ?: "SSH transfer failed", e)
+    }
     try {
         channel.connect(15_000)
         val home = channel.home?.trimEnd('/')?.takeIf { it.isNotBlank() }

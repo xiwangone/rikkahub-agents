@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.data.files.QuickScriptStore
 import me.rerere.rikkahub.data.model.TerminalQuickCommand
 
 /** 环境规格速查：分节输出，一条命令看全 OS/CPU/MEM/DISK/虚拟化。 */
@@ -197,7 +198,9 @@ internal fun withoutScriptReferences(
 internal const val QUICK_SCRIPT_PREFIX = "@script:"
 
 internal fun quickScriptId(command: String): String? =
-    command.removePrefix(QUICK_SCRIPT_PREFIX).takeIf { command.startsWith(QUICK_SCRIPT_PREFIX) && it.isNotBlank() }
+    command.removePrefix(QUICK_SCRIPT_PREFIX).takeIf {
+        command.startsWith(QUICK_SCRIPT_PREFIX) && QuickScriptStore.isValidId(it)
+    }
 
 /**
  * 把脚本拼成一条可写进终端的命令：base64 解码落到主机 /tmp 后用 bash 执行，
@@ -217,8 +220,11 @@ internal fun remoteScriptShellCommand(scriptBytes: ByteArray, fileName: String, 
  * 脚本内容拼成远程执行命令，读不到返回 null（调用方提示，不静默）。
  */
 internal fun resolveQuickCommandText(command: String, scriptRoot: java.io.File): String? {
-    val id = quickScriptId(command) ?: return command
+    if (!command.startsWith(QUICK_SCRIPT_PREFIX)) return command
+    val id = quickScriptId(command) ?: return null
     val file = java.io.File(scriptRoot, "$id.sh")
+    // Defense in depth: the resolved file must stay directly inside scriptRoot.
+    if (file.canonicalFile.parentFile != scriptRoot.canonicalFile) return null
     if (!file.isFile) return null
     return remoteScriptShellCommand(file.readBytes(), "yao-$id.sh")
 }

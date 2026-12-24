@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.files
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import me.rerere.rikkahub.utils.readBytesBounded
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -52,8 +53,10 @@ class QuickScriptStore(private val root: File) {
 
     fun get(id: String): QuickScriptMeta? = list().firstOrNull { it.id == id }
 
-    fun readContent(id: String): String? =
-        scriptFile(id).takeIf { it.isFile }?.readText()
+    fun readContent(id: String): String? {
+        if (!isValidId(id)) return null
+        return scriptFile(id).takeIf { it.isFile }?.readText()
+    }
 
     /** 新建或更新：id 为空新建；更新时备份旧版并 version+1。返回元数据，校验失败抛 IllegalArgumentException。 */
     fun save(
@@ -95,8 +98,10 @@ class QuickScriptStore(private val root: File) {
         return true
     }
 
-    fun backups(id: String): List<File> =
-        File(root, "backup/$id").listFiles().orEmpty().sortedByDescending { it.name }
+    fun backups(id: String): List<File> {
+        if (!isValidId(id)) return emptyList()
+        return File(root, "backup/$id").listFiles().orEmpty().sortedByDescending { it.name }
+    }
 
     private fun backup(id: String, now: Long) {
         val current = scriptFile(id)
@@ -114,6 +119,11 @@ class QuickScriptStore(private val root: File) {
         const val MAX_NAME = 40
         const val MAX_BYTES = 256 * 1024
         const val MAX_BACKUPS = 5
+
+        /** Generated ids only: slug + "-" + 8 hex chars. Rejects separators and "..". */
+        fun isValidId(id: String): Boolean =
+            id.isNotEmpty() && id.length <= 64 &&
+                id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
         fun slug(name: String): String =
             name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
@@ -189,8 +199,28 @@ fun QuickScriptStore.importPackage(
     val contents = mutableMapOf<String, String>()
     java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zip ->
         var entry = zip.nextEntry
+        var entryCount = 0
+        var expandedTotal = 0L
         while (entry != null) {
-            val data = zip.readBytes()
+            entryCount++
+            require(entryCount <= MAX_PACKAGE_ENTRIES) { "package has too many entries" }
+            // Bound each expanded entry and the expanded total: the 4MB cap above
+            // only limits the compressed size, a crafted zip can expand far past it.
+            val entryCap = when {
+                entry.name == "manifest.json" -> MAX_MANIFEST_BYTES
+                entry.name.startsWith("scripts/") && entry.name.endsWith(".sh") ->
+                    QuickScriptStore.MAX_BYTES.toLong()
+                else -> 0L
+            }
+            val data = if (entryCap > 0L) {
+                zip.readBytesBounded(entryCap, "package entry ${entry.name}")
+            } else {
+                zip.readBytesBounded(MAX_MANIFEST_BYTES, "package entry ${entry.name}")
+            }
+            expandedTotal += data.size
+            require(expandedTotal <= MAX_PACKAGE_EXPANDED_BYTES) {
+                "package expands beyond $MAX_PACKAGE_EXPANDED_BYTES bytes"
+            }
             when {
                 entry.name == "manifest.json" ->
                     manifest = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
@@ -218,13 +248,20 @@ fun QuickScriptStore.importPackage(
         idMap[meta.id] = saved.id
         imported++
     }
-    val commands = pkg.commands.map { cmd ->
-        val ref = cmd.command.removePrefix("@script:")
-        if (cmd.command.startsWith("@script:") && idMap.containsKey(ref)) {
-            cmd.copy(command = "@script:" + idMap.getValue(ref))
+    // Script references that were not part of this package are dropped, not kept
+    // verbatim: a crafted manifest must not plant a reference to a file outside
+    // the script store (or to a script the user never imported).
+    val commands = pkg.commands.mapNotNull { cmd ->
+        if (cmd.command.startsWith("@script:")) {
+            val ref = cmd.command.removePrefix("@script:")
+            idMap[ref]?.let { cmd.copy(command = "@script:$it") }
         } else {
             cmd
         }
     }
     return imported to commands
 }
+
+private const val MAX_PACKAGE_ENTRIES = 256
+private const val MAX_MANIFEST_BYTES = 1024L * 1024
+private const val MAX_PACKAGE_EXPANDED_BYTES = 16L * 1024 * 1024

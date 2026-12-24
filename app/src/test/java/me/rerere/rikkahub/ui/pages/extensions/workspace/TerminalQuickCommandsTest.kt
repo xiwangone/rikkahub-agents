@@ -292,4 +292,27 @@ class TerminalQuickCommandsTest {
         )
         assertEquals(commands, withoutScriptReferences(commands, "missing"))
     }
+
+    @Test
+    fun `script reference with path segments never resolves to a file`() {
+        val root = java.nio.file.Files.createTempDirectory("quick-root").toFile()
+        val outside = java.io.File(root.parentFile, "outside-secret.sh")
+        outside.writeText("echo outside")
+        try {
+            assertNull(quickScriptId("@script:../outside-secret"))
+            assertNull(quickScriptId("@script:/etc/passwd"))
+            assertNull(quickScriptId("@script:a/b"))
+            assertNull(resolveQuickCommandText("@script:../outside-secret", root))
+            // Plain commands still pass through untouched.
+            assertEquals("ls -la", resolveQuickCommandText("ls -la", root))
+            // A generated id resolves normally.
+            java.io.File(root, "check-1234abcd.sh").writeText("echo hi")
+            assertTrue(
+                resolveQuickCommandText("@script:check-1234abcd", root)
+                    ?.contains("base64 -d") == true,
+            )
+        } finally {
+            outside.delete()
+        }
+    }
 }
