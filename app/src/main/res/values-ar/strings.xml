@@ -5513,6 +5513,7 @@
     <string name="skill_update_applied">تم تحديث المهارة وحُفظت النسخة السابقة</string>
     <string name="skill_update_failed">فشل التحديث: %1$s</string>
     <string name="skill_update_source_gone">المصدر محذوف أو منقول: %1$s</string>
+    <string name="skill_update_rate_limited">تم بلوغ حد طلبات GitHub API. %1$s</string>
     <string name="skill_update_rollback">الرجوع إلى النسخة السابقة</string>
     <string name="skill_update_rollback_done">تم الرجوع</string>
     <string name="skill_update_rollback_failed">فشل الرجوع</string>

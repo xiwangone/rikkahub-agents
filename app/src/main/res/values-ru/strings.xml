@@ -5510,6 +5510,7 @@
     <string name="skill_update_applied">Навык обновлён, предыдущая версия сохранена</string>
     <string name="skill_update_failed">Ошибка обновления: %1$s</string>
     <string name="skill_update_source_gone">Источник удалён или перемещён: %1$s</string>
+    <string name="skill_update_rate_limited">Достигнут лимит запросов GitHub API. %1$s</string>
     <string name="skill_update_rollback">Вернуть предыдущую версию</string>
     <string name="skill_update_rollback_done">Возврат выполнен</string>
     <string name="skill_update_rollback_failed">Ошибка возврата</string>

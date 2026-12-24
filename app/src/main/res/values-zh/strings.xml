@@ -5503,6 +5503,7 @@
     <string name="skill_update_applied">技能已更新，旧版已备份</string>
     <string name="skill_update_failed">更新失败：%1$s</string>
     <string name="skill_update_source_gone">来源已失效或已移动：%1$s</string>
+    <string name="skill_update_rate_limited">GitHub API 请求额度已用完。%1$s</string>
     <string name="skill_update_rollback">回滚到上一版本</string>
     <string name="skill_update_rollback_done">已回滚</string>
     <string name="skill_update_rollback_failed">回滚失败</string>

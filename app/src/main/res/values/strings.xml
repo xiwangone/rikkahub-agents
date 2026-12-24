@@ -5503,6 +5503,7 @@ Changed: %3$s</string>
     <string name="skill_update_applied">Skill updated; previous version backed up</string>
     <string name="skill_update_failed">Update failed: %1$s</string>
     <string name="skill_update_source_gone">Source is gone or moved: %1$s</string>
+    <string name="skill_update_rate_limited">GitHub API rate limit reached. %1$s</string>
     <string name="skill_update_rollback">Roll back to previous version</string>
     <string name="skill_update_rollback_done">Rolled back</string>
     <string name="skill_update_rollback_failed">Rollback failed</string>

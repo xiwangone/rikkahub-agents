@@ -12,7 +12,6 @@ import me.rerere.rikkahub.data.files.SkillSource
 import me.rerere.rikkahub.data.log.AppLog
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONException
 import java.net.URI
 import java.nio.file.Files
@@ -293,6 +292,12 @@ class SkillSourceStore(
                 "invalid_source",
                 "remote source address or data is invalid: ${e.message}",
             )
+        } catch (e: SkillRateLimitException) {
+            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
+            return@withContext SkillUpdateCheck.Failed(
+                "rate_limited",
+                e.message ?: "GitHub API rate limit reached",
+            )
         } catch (e: IOException) {
             recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
             return@withContext SkillUpdateCheck.Failed("fetch_failed", e.message ?: "network error")
@@ -571,8 +576,6 @@ class SkillSourceStore(
             writeBackupMeta(skillName, readMeta(skillName))
     }
 
-    private class SkillSourceGoneException(message: String) : IOException(message)
-
     private fun fetchRemotePackage(meta: SkillOriginMeta): Map<String, ByteArray> =
         when (meta.type) {
             SkillOriginType.REMOTE_GITHUB -> fetchGitHubPackage(meta)
@@ -587,52 +590,10 @@ class SkillSourceStore(
     private fun fetchGitHubPackage(meta: SkillOriginMeta): Map<String, ByteArray> {
         val repo = meta.githubRepo ?: throw SkillSourceGoneException("missing github repo")
         val ref = meta.githubRef?.takeIf { it.isNotBlank() } ?: "HEAD"
-        val basePath = meta.githubPath.orEmpty().trim('/')
-        val files = LinkedHashMap<String, ByteArray>()
-        var totalBytes = 0L
-        var dirCount = 0
-        fun walk(dirPath: String, depth: Int) {
-            if (depth > MAX_REMOTE_DEPTH) {
-                throw IOException("remote skill directory nesting is too deep")
-            }
-            if (++dirCount > MAX_REMOTE_DIRS) {
-                throw IOException("remote skill contains too many directories")
-            }
-            val apiUrl = "https://api.github.com/repos/$repo/contents/$dirPath?ref=$ref"
-            val json = fetchBytes(apiUrl, MAX_API_BYTES, null).toString(Charsets.UTF_8)
-            val array = JSONArray(json)
-            for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                val itemPath = item.getString("path")
-                val relative = itemPath.removePrefix("$basePath/").removePrefix(basePath).trimStart('/')
-                when (item.getString("type")) {
-                    "file" -> {
-                        val downloadUrl = item.optString("download_url")
-                            .takeIf { it.isNotBlank() }
-                            ?: throw IOException("missing download url for $itemPath")
-                        if (files.size >= MAX_REMOTE_FILES) {
-                            throw IOException("remote skill contains too many files")
-                        }
-                        val remaining = SkillManager.MAX_SKILL_PACKAGE_BYTES - totalBytes
-                        if (remaining <= 0) {
-                            throw IOException("remote skill package exceeds the size cap")
-                        }
-                        val bytes = fetchBytes(downloadUrl, remaining, null)
-                        totalBytes += bytes.size
-                        files[relative] = bytes
-                    }
-                    "dir" -> walk(itemPath, depth + 1)
-                    // Symlinks and submodules are not package content; refusing is
-                    // explicit instead of silently installing a partial package.
-                    else -> throw IOException(
-                        "remote skill contains an unsupported entry type " +
-                            "'${item.getString("type")}': $itemPath",
-                    )
-                }
-            }
-        }
-        walk(basePath, 0)
-        return files
+        // One recursive tree request plus raw downloads; see the fetcher for
+        // why this stays far below the unauthenticated API quota.
+        return GitHubSkillPackageFetcher(httpClient)
+            .fetchPackage(repo, ref, meta.githubPath.orEmpty())
     }
 
     /**
@@ -660,10 +621,6 @@ class SkillSourceStore(
     }
 
     companion object {
-        private const val MAX_REMOTE_FILES = 200
-        private const val MAX_REMOTE_DIRS = 200
-        private const val MAX_REMOTE_DEPTH = 10
-        private const val MAX_API_BYTES = 2L * 1024 * 1024
         private const val MAX_SIDECAR_BYTES = 64L * 1024
 
         /** Serializes package writes (apply / rollback / overwrite backup). */
@@ -769,24 +726,3 @@ private fun backupDir(skillsDir: File, skillName: String): File =
 
 private fun backupMetaFile(skillsDir: File, skillName: String): File =
     skillsDir.resolve(VERSIONS_DIR).resolve(skillName).resolve("previous-meta.json")
-
-/** Read [input] fully, refusing as soon as it exceeds [limitBytes]. */
-private fun readStreamLimited(
-    input: java.io.InputStream,
-    limitBytes: Long,
-    url: String,
-): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buffer = ByteArray(8 * 1024)
-    var total = 0L
-    while (true) {
-        val read = input.read(buffer)
-        if (read < 0) break
-        total += read
-        if (total > limitBytes) {
-            throw IOException("remote file exceeds size limit: $url")
-        }
-        out.write(buffer, 0, read)
-    }
-    return out.toByteArray()
-}

@@ -5506,6 +5506,7 @@
     <string name="skill_update_applied">スキルを更新しました（旧版はバックアップ済み）</string>
     <string name="skill_update_failed">更新に失敗: %1$s</string>
     <string name="skill_update_source_gone">入手元が削除または移動されています: %1$s</string>
+    <string name="skill_update_rate_limited">GitHub API のリクエスト上限に達しました。%1$s</string>
     <string name="skill_update_rollback">前の版に戻す</string>
     <string name="skill_update_rollback_done">戻しました</string>
     <string name="skill_update_rollback_failed">復元に失敗しました</string>

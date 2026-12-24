@@ -288,6 +288,8 @@ fun SkillOriginSection(
                 Text(
                     if (check.code == "source_gone") {
                         stringResource(R.string.skill_update_source_gone, check.detail)
+                    } else if (check.code == "rate_limited") {
+                        stringResource(R.string.skill_update_rate_limited, check.detail)
                     } else {
                         stringResource(R.string.skill_update_failed, check.detail)
                     },

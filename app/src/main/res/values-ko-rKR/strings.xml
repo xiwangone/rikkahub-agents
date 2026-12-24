@@ -5506,6 +5506,7 @@
     <string name="skill_update_applied">스킬이 업데이트되었습니다. 이전 버전은 백업되었습니다</string>
     <string name="skill_update_failed">업데이트 실패: %1$s</string>
     <string name="skill_update_source_gone">출처가 사라졌거나 이동했습니다: %1$s</string>
+    <string name="skill_update_rate_limited">GitHub API 요청 한도에 도달했습니다. %1$s</string>
     <string name="skill_update_rollback">이전 버전으로 되돌리기</string>
     <string name="skill_update_rollback_done">되돌렸습니다</string>
     <string name="skill_update_rollback_failed">되돌리기 실패</string>

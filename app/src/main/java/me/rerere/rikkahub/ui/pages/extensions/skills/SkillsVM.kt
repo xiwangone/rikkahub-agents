@@ -20,6 +20,8 @@ import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.files.SkillMetadata
 import me.rerere.rikkahub.skills.CatalogEntry
+import me.rerere.rikkahub.skills.GitHubSkillPackageFetcher
+import me.rerere.rikkahub.skills.SkillRateLimitException
 import me.rerere.rikkahub.skills.MergedSkillCatalog
 import me.rerere.rikkahub.skills.RemoteCatalogFetcher
 import me.rerere.rikkahub.skills.SkillCatalog
@@ -34,7 +36,6 @@ import me.rerere.rikkahub.skills.SkillUrlImporter
 import me.rerere.rikkahub.skills.SkillZipError
 import me.rerere.rikkahub.skills.SkillZipImporter
 import me.rerere.rikkahub.skills.loadCatalogFromAssets
-import org.json.JSONArray
 import java.io.File
 import java.nio.file.Files
 import me.rerere.rikkahub.data.ai.net.withEgressGuard
@@ -59,7 +60,6 @@ class SkillsVM(
         private const val MAX_IMPORT_FILE_BYTES = 20L * 1024 * 1024
         private const val MAX_IMPORT_TOTAL_BYTES = 20L * 1024 * 1024
         private const val MAX_IMPORT_FILES = 200
-        private const val MAX_IMPORT_DEPTH = 10
     }
 
     private val _skills = MutableStateFlow<List<SkillMetadata>>(emptyList())
@@ -170,7 +170,7 @@ class SkillsVM(
                         return@launch
                     }
 
-                // Collect all files recursively via GitHub Contents API
+                // Collect all files with one recursive tree request (see fetcher)
                 val files = mutableListOf<Pair<String, String>>() // relativePath -> downloadUrl
                 val listed = listFilesRecursively(info.owner, info.repo, info.branch, info.path, info.path, files)
                 if (!listed) {
@@ -596,6 +596,12 @@ class SkillsVM(
         }
     }
 
+    /**
+     * List every file of the skill directory. One recursive tree request
+     * covers all subdirectories, so importing a folder-shaped skill does not
+     * spend one API request per directory. A rate-limit answer propagates so
+     * the user sees when the quota resets instead of a generic failure.
+     */
     private fun listFilesRecursively(
         owner: String,
         repo: String,
@@ -606,36 +612,19 @@ class SkillsVM(
         depth: Int = 0,
         dirCounter: IntArray = intArrayOf(0),
     ): Boolean {
-        if (depth > MAX_IMPORT_DEPTH) return false
-        if (++dirCounter[0] > MAX_IMPORT_FILES) return false
-        val apiUrl = "https://api.github.com/repos/$owner/$repo/contents/$dirPath?ref=$branch"
-        val json = downloadText(apiUrl) ?: return false
-        val array = runCatching { JSONArray(json) }.getOrNull() ?: return false
-        for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
-            val type = item.getString("type")
-            val itemPath = item.getString("path")
-            val relativePath = itemPath.removePrefix("$basePath/").removePrefix(basePath)
-            when (type) {
-                "file" -> {
-                    val downloadUrl =
-                        item.optString("download_url").takeIf { it.isNotBlank() }
-                            ?: return false
-                    result.add(relativePath to downloadUrl)
-                }
-
-                "dir" -> {
-                    val ok = listFilesRecursively(
-                        owner, repo, branch, itemPath, basePath, result, depth + 1, dirCounter,
-                    )
-                    if (!ok) return false
-                }
-
-                // Symlinks / submodules are refused explicitly rather than
-                // silently installing a partial package.
-                else -> return false
-            }
+        val client = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val listed = try {
+            GitHubSkillPackageFetcher(client).listFiles("$owner/$repo", branch, basePath)
+        } catch (e: SkillRateLimitException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w(TAG, "listFilesRecursively failed for $owner/$repo@$branch:$basePath", e)
+            return false
         }
+        for (file in listed) result.add(file.relativePath to file.downloadUrl)
         return true
     }
 
