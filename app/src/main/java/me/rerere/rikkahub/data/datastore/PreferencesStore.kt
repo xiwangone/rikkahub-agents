@@ -442,6 +442,12 @@ class SettingsStore(
     /** 字段清掉后（见 [resetStoredField]），同步去掉它的隔离记录，横幅随即消失。 */
     fun clearQuarantinedField(keyName: String) = quarantineState.clearQuarantinedField(keyName)
 
+    /** 阻断初始化、待人工确认清除的加密字段；为空表示没有。 */
+    val blockedFields: StateFlow<List<QuarantinedField>> get() = quarantineState.blockedFields
+
+    /** 字段清掉后同步去掉它的阻断记录。 */
+    fun clearBlockedField(keyName: String) = quarantineState.clearBlockedField(keyName)
+
     // Do not turn a failed disk read into emptyPreferences(): that makes defaults look
     // authoritative and a subsequent edit can overwrite the user's real settings.
     val settingsFlowRaw = dataStore.data
@@ -867,8 +873,11 @@ class SettingsStore(
     /** 订阅盘上超大字符串字段（默认 ≥ 1_000_000 字符），从大到小排序。实现见 OversizedStoredFields。 */
     fun largeStoredFieldsFlow(minChars: Int = 1_000_000) = oversizedFields.largeStoredFieldsFlow(minChars)
 
-    /** 清除单个已存字段并恢复缺省值。实现见 OversizedStoredFields。 */
-    suspend fun resetStoredField(keyName: String) = oversizedFields.resetStoredField(keyName)
+    /**
+     * 清除单个已存字段并恢复缺省值。实现见 OversizedStoredFields。
+     * 返回 true 表示清除时设置尚未初始化成功、需重启 App 才生效。
+     */
+    suspend fun resetStoredField(keyName: String): Boolean = oversizedFields.resetStoredField(keyName)
 
     @Suppress("LongMethod") // 逐字段平铺落盘，拆分会把同一份键清单割裂成多段（与仓内既有写法口径一致）
     private suspend fun persistSettings(

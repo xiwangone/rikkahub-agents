@@ -197,6 +197,43 @@ class SettingsQuarantineTest {
         }
     }
 
+    /**
+     * 加密字段坏值仍 fail-loud，但必须被识别为阻断字段并快照原始值，
+     * 安全模式才有人工清除入口；清除在初始化失败时只删盘上键并报告需重启，
+     * 不能 await 已失败的初始化（否则清除本身也死锁）。
+     */
+    @Test
+    fun `corrupt mcp servers value is identified as blocking and can be cleared manually`() {
+        val store =
+            openStore("quarantine-blocked-mcp.preferences_pb") { values ->
+                values[SettingsStore.MCP_SERVERS] = "not-json"
+            }
+        try {
+            assertTrue("corrupt mcp value must fail initialization", perform { store.awaitInitialized() }.isFailure)
+            assertTrue("no field is quarantined on the fail-loud path", store.quarantinedFields.value.isEmpty())
+            val blocked =
+                perform {
+                    store.blockedFields.first { it.isNotEmpty() }
+                }.getOrThrow()
+            assertEquals("blocking field is identified", listOf("mcp_servers"), blocked.map { it.keyName })
+            val snapshot =
+                perform {
+                    store.quarantineSnapshot.first { it != null }
+                }.getOrThrow()
+            assertTrue("snapshot keeps the raw corrupt value", snapshot?.readText()?.contains("not-json") == true)
+            val restartNeeded = perform { store.resetStoredField("mcp_servers") }.getOrThrow()
+            assertTrue("clearing while uninitialized reports restart needed", restartNeeded)
+            val remaining =
+                perform {
+                    dataStore.data.first().asMap().keys.map { it.name }
+                }.getOrThrow()
+            assertTrue("stored mcp_servers key is removed", "mcp_servers" !in remaining)
+            assertTrue("other stored fields survive the clear", "title_prompt" in remaining)
+        } finally {
+            teardown()
+        }
+    }
+
     @Test
     fun `persistSettings refuses a warm-seed baseline instead of overwriting real settings`() {
         val store = openStore("quarantine-guard.preferences_pb")

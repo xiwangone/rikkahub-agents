@@ -114,6 +114,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val secretsStore: SkillSecretsStore = koinInject()
     val settingsStore: SettingsStore = koinInject()
     val quarantinedFields by settingsStore.quarantinedFields.collectAsStateWithLifecycle(initialValue = emptyList())
+    val blockedFields by settingsStore.blockedFields.collectAsStateWithLifecycle(initialValue = emptyList())
     val context = LocalContext.current
 
     Scaffold(
@@ -174,6 +175,14 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             if (quarantinedFields.isNotEmpty()) {
                 item {
                     SettingsQuarantineWarningCard(fields = quarantinedFields) {
+                        context.startActivity(Intent(context, SafeModeActivity::class.java))
+                    }
+                }
+            }
+
+            if (blockedFields.isNotEmpty()) {
+                item {
+                    SettingsBlockedWarningCard(fields = blockedFields) {
                         context.startActivity(Intent(context, SafeModeActivity::class.java))
                     }
                 }
@@ -333,6 +342,28 @@ private fun SettingsQuarantineWarningCard(
             },
             supportingContent = {
                 Text(stringResource(R.string.setting_page_settings_quarantined_desc, fields.size))
+            },
+            leadingContent = {
+                Icon(HugeIcons.Alert01, null)
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsBlockedWarningCard(
+    fields: List<QuarantinedField>,
+    onReview: () -> Unit,
+) {
+    CardGroup {
+        item(
+            onClick = onReview,
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            headlineContent = {
+                Text(stringResource(R.string.setting_page_settings_blocked_title))
+            },
+            supportingContent = {
+                Text(stringResource(R.string.setting_page_settings_blocked_desc, fields.size))
             },
             leadingContent = {
                 Icon(HugeIcons.Alert01, null)

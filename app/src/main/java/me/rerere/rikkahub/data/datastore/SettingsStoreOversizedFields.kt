@@ -49,9 +49,26 @@ internal class OversizedStoredFields(
     /**
      * 清除单个已存字段并恢复缺省值：先删盘上的键，再按缺失键重解一份全新 Settings
      * 写回内存。只删盘不写内存的话，下次 persistSettings 会把内存里的旧值写回去。
+     *
+     * 初始化已永久失败时（坏字段阻断解码）不能再 await 初始化、也不能 persist
+     * （内存基线是 warm seed，落盘会被拒绝）：只删盘上的键，返回 true 表示
+     * 需重启 App 后按缺失键重新解码。
      */
-    suspend fun resetStoredField(keyName: String) {
-        initialization.await()
+    suspend fun resetStoredField(keyName: String): Boolean {
+        val initFailure =
+            if (initialization.isCompleted) {
+                initialization.getCompletionExceptionOrNull()
+            } else {
+                runCatching { initialization.await() }.exceptionOrNull()
+            }
+        if (initFailure != null) {
+            transformLock.withLock {
+                dataStore.edit { preferences ->
+                    preferences.remove(stringPreferencesKey(keyName))
+                }
+            }
+            return true
+        }
         transformLock.withLock {
             dataStore.edit { preferences ->
                 preferences.remove(stringPreferencesKey(keyName))
@@ -59,5 +76,6 @@ internal class OversizedStoredFields(
             val fresh = settingsFlowRaw.first()
             persistSettings(fresh)
         }
+        return false
     }
 }

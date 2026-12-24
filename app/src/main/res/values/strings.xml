@@ -864,6 +864,11 @@
   <string name="safe_mode_quarantined_default">Using default value</string>
   <string name="safe_mode_quarantined_export">Export recovery snapshot</string>
   <string name="safe_mode_quarantined_clear_text">This field failed to load and is already using its default. Clearing removes the damaged stored value permanently.</string>
+  <string name="safe_mode_blocked_cleared_restart">Field cleared. Restart the app to finish recovery.</string>
+  <string name="safe_mode_blocked_clear_text">Clearing permanently removes the stored value of this field and resets it to its default. The original value is kept in the recovery snapshot. Restart the app afterwards.</string>
+  <string name="safe_mode_blocked_hint">Blocking settings initialization</string>
+  <string name="safe_mode_blocked_desc">These encrypted fields failed to load, so settings could not initialize. They were not changed automatically. Export the recovery snapshot first, then clear a field to reset it to its default.</string>
+  <string name="safe_mode_blocked_title">Settings blocked by damaged fields</string>
   <string name="safe_mode_oversized_size">%1$.1f million characters</string>
   <string name="safe_mode_switch_assistant">Switch Assistant</string>
   <string name="safe_mode_export">Export data rescue archive</string>
@@ -1293,6 +1298,8 @@
   <string name="setting_page_security_degraded_desc">Your device doesn\'t support hardware-backed encryption; credentials are stored with weak obfuscation</string>
   <string name="setting_page_settings_quarantined_title">Some settings were damaged and quarantined</string>
   <string name="setting_page_settings_quarantined_desc">%1$d damaged field(s) were reset to defaults. The original values were saved — review them in Safe Mode.</string>
+  <string name="setting_page_settings_blocked_desc">%1$d damaged encrypted field(s) are blocking settings. Review and clear them in Safe Mode.</string>
+  <string name="setting_page_settings_blocked_title">Settings failed to load</string>
   <string name="setting_page_data_backup">Data Backup</string>
   <string name="setting_page_data_backup_desc">Backup and restore app data</string>
   <string name="setting_page_data_settings">Data Settings</string>

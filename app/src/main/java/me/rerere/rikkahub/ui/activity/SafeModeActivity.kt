@@ -92,11 +92,14 @@ class SafeModeActivity : ComponentActivity() {
                     .collectAsStateWithLifecycle(initialValue = emptyList())
                 val quarantinedFields by settingsStore.quarantinedFields
                     .collectAsStateWithLifecycle(initialValue = emptyList())
+                val blockedFields by settingsStore.blockedFields
+                    .collectAsStateWithLifecycle(initialValue = emptyList())
                 val quarantineSnapshot by settingsStore.quarantineSnapshot
                     .collectAsStateWithLifecycle(initialValue = null)
                 var showAssistantPicker by remember { mutableStateOf(false) }
                 var fieldToClear by remember { mutableStateOf<SettingsStore.LargeStoredField?>(null) }
                 var fieldToClearQuarantined by remember { mutableStateOf<QuarantinedField?>(null) }
+                var fieldToClearBlocked by remember { mutableStateOf<QuarantinedField?>(null) }
                 val scope = rememberCoroutineScope()
                 val context = LocalContext.current
                 // 崩溃后进不去主界面时的兜底：导出/导入救援包（库快照 + 设置），导入走暂存下次启动生效
@@ -259,6 +262,15 @@ class SafeModeActivity : ComponentActivity() {
                             )
                         }
 
+                        if (blockedFields.isNotEmpty()) {
+                            BlockedFieldsSection(
+                                blockedFields = blockedFields,
+                                snapshotFile = quarantineSnapshot,
+                                onClearRequest = { fieldToClearBlocked = it },
+                                onExportSnapshot = { file -> shareSnapshot(context, file) },
+                            )
+                        }
+
                         if (stackTrace != null) {
                             CrashReportSection(stackTrace = stackTrace)
                         }
@@ -297,6 +309,27 @@ class SafeModeActivity : ComponentActivity() {
                             }
                         },
                         onDismiss = { fieldToClearQuarantined = null },
+                    )
+                }
+
+                fieldToClearBlocked?.let { field ->
+                    ClearFieldConfirmDialog(
+                        fieldLabel = storedFieldLabel(field.keyName),
+                        textRes = R.string.safe_mode_blocked_clear_text,
+                        onConfirm = {
+                            scope.launch {
+                                val restartNeeded = settingsStore.resetStoredField(field.keyName)
+                                settingsStore.clearBlockedField(field.keyName)
+                                if (restartNeeded) {
+                                    Toast.makeText(
+                                        this@SafeModeActivity,
+                                        getString(R.string.safe_mode_blocked_cleared_restart),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        onDismiss = { fieldToClearBlocked = null },
                     )
                 }
             }
@@ -413,6 +446,56 @@ private fun QuarantinedFieldsSection(
                     onClick = { onClearRequest(field) },
                     supportingContent = {
                         Text(stringResource(R.string.safe_mode_quarantined_default))
+                    },
+                    trailingContent = {
+                        Text(
+                            stringResource(R.string.safe_mode_clear),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                ) {
+                    Text(storedFieldLabel(field.keyName))
+                }
+            }
+            if (snapshotFile != null) {
+                item(
+                    onClick = { onExportSnapshot(snapshotFile) },
+                    supportingContent = {
+                        Text(snapshotFile.name)
+                    },
+                ) {
+                    Text(stringResource(R.string.safe_mode_quarantined_export))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockedFieldsSection(
+    blockedFields: List<QuarantinedField>,
+    snapshotFile: File?,
+    onClearRequest: (QuarantinedField) -> Unit,
+    onExportSnapshot: (File) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.safe_mode_blocked_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
+        CardGroup(
+            modifier = Modifier.fillMaxWidth(),
+            title = { Text(stringResource(R.string.safe_mode_blocked_title)) },
+        ) {
+            blockedFields.forEach { field ->
+                item(
+                    onClick = { onClearRequest(field) },
+                    supportingContent = {
+                        Text(stringResource(R.string.safe_mode_blocked_hint))
                     },
                     trailingContent = {
                         Text(

@@ -86,6 +86,19 @@ internal class SettingsQuarantineState(
         _quarantinedFields.value = _quarantinedFields.value.filterNot { it.keyName == keyName }
     }
 
+    private val _blockedFields = MutableStateFlow<List<QuarantinedField>>(emptyList())
+
+    /**
+     * 导致初始化失败、但不自动隔离的字段（加密类，见 [QUARANTINE_EXCLUDED_KEYS]）。
+     * 只识别不隔离：值原样留在盘上，安全模式里由用户确认后单字段清除。
+     */
+    val blockedFields: StateFlow<List<QuarantinedField>> = _blockedFields.asStateFlow()
+
+    /** 字段清掉后同步去掉它的阻断记录。 */
+    fun clearBlockedField(keyName: String) {
+        _blockedFields.value = _blockedFields.value.filterNot { it.keyName == keyName }
+    }
+
     /**
      * 解码整份设置；单个字段损坏时不让整个加载失败。
      *
@@ -108,7 +121,15 @@ internal class SettingsQuarantineState(
                 onSuccess = { QuarantinedDecode(it, emptyList(), null) },
                 onFailure = { failure ->
                     if (failure is CancellationException) throw failure
-                    quarantineAfterFailure(context, preferences, decode, failure)
+                    runCatching { quarantineAfterFailure(context, preferences, decode, failure) }
+                        .onFailure { finalFailure ->
+                            if (finalFailure is CancellationException) throw finalFailure
+                            // 隔离救不回来（多为加密字段损坏）：仍 fail-loud，但先识别
+                            // 是哪个字段在阻断并快照原始值，安全模式才有人工清除入口，
+                            // 否则设置永不初始化且 App 内无从下手。
+                            recordBlockedFields(preferences, decode, finalFailure)
+                        }
+                        .getOrThrow()
                 },
             )
         if (result.quarantined.isNotEmpty()) {
@@ -122,6 +143,68 @@ internal class SettingsQuarantineState(
         }
         return result.value
     }
+
+    /**
+     * 识别阻断初始化的加密字段并记录（不隔离、不改盘上值）：逐个拿掉候选键重解，
+     * 拿掉后能解出来、或失败原因变了，就认定该键在阻断；多个坏字段逐轮识别，
+     * 上限同隔离。识别本身失败只记日志，绝不掩盖原始解码失败。
+     */
+    private fun <T> recordBlockedFields(
+        preferences: Preferences,
+        decode: (Preferences) -> T,
+        failure: Throwable,
+    ) {
+        runCatching {
+            val blocked = identifyBlockedKeys(preferences, decode, failure)
+            if (blocked.isEmpty()) return
+            _blockedFields.value = blocked
+            if (_quarantineSnapshot.value == null) {
+                _quarantineSnapshot.value = snapshotRawPreferences(context, preferences)
+            }
+            AppLog.e(
+                TAG,
+                "Settings decode blocked by fields: ${blocked.map { it.keyName }}; " +
+                    "snapshot=${_quarantineSnapshot.value?.path}",
+            )
+        }.onFailure {
+            AppLog.e(TAG, "Failed to identify fields blocking settings decode", it)
+        }
+    }
+}
+
+private fun <T> identifyBlockedKeys(
+    preferences: Preferences,
+    decode: (Preferences) -> T,
+    firstFailure: Throwable,
+): List<QuarantinedField> {
+    val remaining = preferences.toMutablePreferences()
+    val blocked = mutableListOf<QuarantinedField>()
+    var baseline = firstFailure.toString()
+    while (blocked.size < MAX_QUARANTINED_FIELDS) {
+        val attempt = runCatching { decode(remaining) }
+        if (attempt.isSuccess) break
+        val failure = attempt.exceptionOrNull() ?: break
+        if (failure is CancellationException) throw failure
+        baseline = failure.toString()
+        val badKey =
+            remaining.asMap().keys
+                .filter { it in QUARANTINE_EXCLUDED_KEYS }
+                .firstOrNull { key ->
+                    val trial = remaining.toMutablePreferences().apply { remove(key) }
+                    val trialAttempt = runCatching { decode(trial) }
+                    val trialFailure = trialAttempt.exceptionOrNull()
+                    if (trialFailure is CancellationException) throw trialFailure
+                    trialAttempt.isSuccess || trialFailure.toString() != baseline
+                } ?: break
+        remaining.remove(badKey)
+        blocked +=
+            QuarantinedField(
+                keyName = badKey.name,
+                error = baseline,
+                quarantinedAtMs = System.currentTimeMillis(),
+            )
+    }
+    return blocked
 }
 
 /** 一次隔离解码的结果：解码出的设置 + 被隔离的字段 + 原始值快照（未隔离时为空 / null）。 */

@@ -1064,6 +1064,8 @@
   <string name="setting_page_security_degraded_desc">你的裝置不支援硬件安全加密，憑證以弱加密方式儲存</string>
   <string name="setting_page_settings_quarantined_title">部分設定已損壞並被隔離</string>
   <string name="setting_page_settings_quarantined_desc">已將 %1$d 個損壞欄位恢復為預設值，原始值已儲存，可在安全模式中查看。</string>
+  <string name="setting_page_settings_blocked_desc">%1$d 個損壞的加密欄位正在阻斷設定，請在安全模式中查看並清除。</string>
+  <string name="setting_page_settings_blocked_title">設定載入失敗</string>
   <string name="setting_page_data_backup">資料備份</string>
   <string name="setting_page_data_backup_desc">備份和恢復應用資料</string>
   <string name="setting_page_data_settings">資料設定</string>
@@ -3039,6 +3041,11 @@
   <string name="safe_mode_quarantined_default">已使用預設值</string>
   <string name="safe_mode_quarantined_export">匯出復原快照</string>
   <string name="safe_mode_quarantined_clear_text">該欄位載入失敗，目前已使用預設值。清除將永久刪除損壞的儲存值。</string>
+  <string name="safe_mode_blocked_cleared_restart">欄位已清除，請重新啟動應用程式完成恢復。</string>
+  <string name="safe_mode_blocked_clear_text">清除將永久刪除該欄位的已存值並恢復預設值，原始值保留在恢復快照中。清除後請重新啟動應用程式。</string>
+  <string name="safe_mode_blocked_hint">正在阻斷設定初始化</string>
+  <string name="safe_mode_blocked_desc">以下加密欄位載入失敗，設定無法初始化，系統未自動改動它們。建議先匯出恢復快照，再清除欄位恢復預設值。</string>
+  <string name="safe_mode_blocked_title">損壞欄位阻斷了設定載入</string>
   <string name="safe_mode_oversized_size">%1$.1f 百萬字元</string>
     <string name="setting_browser_per_tool_timeout_desc">每次瀏覽器工具呼叫的硬性時間預算。範圍 10 秒至 10 分鐘。</string>
     <string name="setting_browser_per_tool_timeout_unit">秒</string>

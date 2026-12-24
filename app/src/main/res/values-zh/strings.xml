@@ -1274,6 +1274,8 @@
   <string name="setting_page_security_degraded_desc">你的设备不支持硬件安全加密，凭据以弱加密方式存储</string>
   <string name="setting_page_settings_quarantined_title">部分设置已损坏并被隔离</string>
   <string name="setting_page_settings_quarantined_desc">已将 %1$d 个损坏字段恢复为默认值，原始值已保存，可在安全模式中查看。</string>
+  <string name="setting_page_settings_blocked_desc">%1$d 个损坏的加密字段正在阻断设置，请在安全模式中查看并清除。</string>
+  <string name="setting_page_settings_blocked_title">设置加载失败</string>
   <string name="setting_page_data_backup">数据备份</string>
   <string name="setting_page_data_backup_desc">备份和恢复应用数据</string>
   <string name="setting_page_data_settings">数据设置</string>
@@ -2864,6 +2866,11 @@
   <string name="safe_mode_quarantined_default">已使用默认值</string>
   <string name="safe_mode_quarantined_export">导出恢复快照</string>
   <string name="safe_mode_quarantined_clear_text">该字段加载失败，目前已使用默认值。清除将永久删除损坏的存储值。</string>
+  <string name="safe_mode_blocked_cleared_restart">字段已清除，请重启应用完成恢复。</string>
+  <string name="safe_mode_blocked_clear_text">清除将永久删除该字段的已存值并恢复默认值，原始值保留在恢复快照中。清除后请重启应用。</string>
+  <string name="safe_mode_blocked_hint">正在阻断设置初始化</string>
+  <string name="safe_mode_blocked_desc">以下加密字段加载失败，设置无法初始化，系统未自动改动它们。建议先导出恢复快照，再清除字段恢复默认值。</string>
+  <string name="safe_mode_blocked_title">损坏字段阻断了设置加载</string>
   <string name="safe_mode_oversized_size">%1$.1f 百万字符</string>
   <string name="setting_browser_per_tool_timeout_desc">每次浏览器工具调用的硬性时间预算。范围 10 秒至 10 分钟。</string>
   <string name="setting_browser_per_tool_timeout_unit">秒</string>

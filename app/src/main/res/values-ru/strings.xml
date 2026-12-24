@@ -2615,6 +2615,8 @@
   <string name="setting_page_security_degraded_desc">Устройство не поддерживает аппаратное шифрование — учётные данные хранятся со слабым шифрованием</string>
   <string name="setting_page_settings_quarantined_title">Некоторые настройки повреждены и помещены в карантин</string>
   <string name="setting_page_settings_quarantined_desc">Повреждённых полей сброшено к значениям по умолчанию: %1$d. Исходные значения сохранены — их можно посмотреть в безопасном режиме.</string>
+  <string name="setting_page_settings_blocked_desc">Повреждённые зашифрованные поля (%1$d) блокируют настройки. Просмотрите и очистите их в безопасном режиме.</string>
+  <string name="setting_page_settings_blocked_title">Не удалось загрузить настройки</string>
   <string name="setting_page_section_tools">Внешние инструменты</string>
   <string name="setting_page_section_connection">Подключение и бэкенд</string>
   <string name="setting_page_section_security">Безопасность и учётные данные</string>
@@ -2663,6 +2665,11 @@
   <string name="safe_mode_quarantined_default">Используется значение по умолчанию</string>
   <string name="safe_mode_quarantined_export">Экспортировать снимок восстановления</string>
   <string name="safe_mode_quarantined_clear_text">Это поле не удалось загрузить, уже используется значение по умолчанию. Очистка навсегда удалит повреждённое сохранённое значение.</string>
+  <string name="safe_mode_blocked_cleared_restart">Поле очищено. Перезапустите приложение, чтобы завершить восстановление.</string>
+  <string name="safe_mode_blocked_clear_text">Очистка навсегда удалит сохранённое значение этого поля и сбросит его к значению по умолчанию. Исходное значение останется в снимке восстановления. После очистки перезапустите приложение.</string>
+  <string name="safe_mode_blocked_hint">Блокирует инициализацию настроек</string>
+  <string name="safe_mode_blocked_desc">Следующие зашифрованные поля не удалось загрузить, поэтому настройки не инициализировались. Автоматически они не изменялись. Сначала экспортируйте снимок восстановления, затем очистите поле, чтобы сбросить его к значению по умолчанию.</string>
+  <string name="safe_mode_blocked_title">Повреждённые поля блокируют загрузку настроек</string>
   <string name="safe_mode_oversized_size">%1$.1f млн символов</string>
   <string name="setting_browser_per_tool_timeout_desc">Жёсткий лимит времени на один вызов браузерного инструмента. От 10 секунд до 10 минут.</string>
   <string name="setting_browser_per_tool_timeout_unit">сек</string>
