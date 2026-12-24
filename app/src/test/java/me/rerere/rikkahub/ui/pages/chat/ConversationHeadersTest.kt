@@ -91,14 +91,29 @@ class ConversationHeadersTest {
         assertEquals(
             ConversationListItem.SubAgentHeader,
             header(
-                conversation(today, subAgentRun = true),
                 conversation(today),
+                conversation(today, subAgentRun = true),
                 includeSubAgentHeader = true,
             ),
         )
         assertEquals(
             ConversationListItem.SubAgentHeader,
             header(null, conversation(today, subAgentRun = true), includeSubAgentHeader = true),
+        )
+        // 子代理段内部 / 离开该段：不再插标题（避免重复 key）
+        assertNull(
+            header(
+                conversation(today, subAgentRun = true),
+                conversation(today, subAgentRun = true),
+                includeSubAgentHeader = true,
+            ),
+        )
+        assertNull(
+            header(
+                conversation(today, subAgentRun = true),
+                conversation(today),
+                includeSubAgentHeader = true,
+            ),
         )
     }
 
@@ -108,6 +123,39 @@ class ConversationHeadersTest {
             ConversationListItem.DateHeader(today, today.toString()),
             header(null, conversation(today, subAgentRun = true), includeSubAgentHeader = false),
         )
+    }
+
+    @Test
+    fun subAgentRunsSortedLastProduceSingleSubAgentHeader() {
+        // 抽屉查询按 is_sub_agent_run ASC 排序（子代理运行排在最后、连成一段），
+        // 分隔符回调在这份顺序下只能产出一次 SubAgentHeader；产出两次会让
+        // LazyColumn 撞 key 崩溃。
+        val conversations = listOf(
+            conversation(today),
+            conversation(yesterday),
+            conversation(today, subAgentRun = true),
+            conversation(yesterday, subAgentRun = true),
+        )
+        val headers = buildList {
+            header(before = null, after = conversations.first())?.let(::add)
+            for (i in 0 until conversations.lastIndex) {
+                header(conversations[i], conversations[i + 1])?.let(::add)
+            }
+        }
+        assertEquals(
+            1,
+            headers.count { it == ConversationListItem.SubAgentHeader },
+        )
+        // 普通会话的日期标题不在子代理段内重复出现
+        assertEquals(
+            2,
+            headers.count { it is ConversationListItem.DateHeader },
+        )
+        assertEquals(
+            ConversationListItem.SubAgentHeader,
+            header(conversations[1], conversations[2]),
+        )
+        assertNull(header(conversations[2], conversations[3]))
     }
 
     @Test

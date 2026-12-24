@@ -8,10 +8,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * Shared grouping for conversation lists: sub-agent runs first (drawer only),
- * then pinned, then one header per local date. The drawer and the IM home
- * list share this so both group identically; the home list excludes
- * sub-agent runs in its query and passes [includeSubAgentHeader] = false.
+ * Shared grouping for conversation lists: sub-agent runs (drawer only; the
+ * drawer queries sort them last so they form one contiguous block with a
+ * single header), then pinned, then one header per local date. The drawer and
+ * the IM home list share this so both group identically; the home list
+ * excludes sub-agent runs in its query and passes [includeSubAgentHeader] = false.
  *
  * Headers must be generated before any collapse filtering: a collapsed group
  * with no surviving item would lose its header and become unrecoverable.
@@ -45,12 +46,17 @@ internal fun conversationHeaderBetween(
         return ConversationListItem.DateHeader(date = date, label = dateLabel(date))
     }
     return when {
-        includeSubAgentHeader && before != null &&
-            before.isSubAgentRun != after.isSubAgentRun ->
-            ConversationListItem.SubAgentHeader
+        // 子代理运行排在最后（查询按 is_sub_agent_run ASC）：进入这一段时插一次标题，
+        // 段内不再插日期/置顶标题（否则同一日期会在段内再出一次，撞 Lazy key）。
+        includeSubAgentHeader && after.isSubAgentRun ->
+            if (before == null || !before.isSubAgentRun) {
+                ConversationListItem.SubAgentHeader
+            } else {
+                null
+            }
 
-        includeSubAgentHeader && before == null && after.isSubAgentRun ->
-            ConversationListItem.SubAgentHeader
+        // 离开子代理段：同样不插标题（正常排序下不会出现，防御用）。
+        includeSubAgentHeader && before?.isSubAgentRun == true -> null
 
         before == null ->
             if (after.isPinned) ConversationListItem.PinnedHeader else dateHeader()
