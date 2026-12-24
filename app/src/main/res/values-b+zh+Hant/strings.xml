@@ -2010,6 +2010,9 @@
   <string name="skill_catalog_installing">正在安裝…</string>
   <string name="skill_detail_name_immutable">不允許修改技能名稱（name 欄位必須為 “%1$s”）</string>
   <string name="skill_detail_save_failed">儲存失敗</string>
+  <string name="skill_detail_edit_skill_md">編輯 SKILL.md</string>
+  <string name="skill_detail_edit_remote_warning">該技能有遠端來源。本地修改會被標記為本地已修改，之後套用更新會覆蓋這些修改。</string>
+  <string name="skill_detail_description_required">SKILL.md 的 description 欄位不能為空</string>
   <string name="skill_import_empty_file">檔案為空 — 沒有可匯入的內容。</string>
   <string name="skill_overwrite_confirm_title">覆蓋已安裝的技能？</string>
   <string name="skill_overwrite_confirm_message">技能 %1$s 已安裝。繼續安裝將替換其檔案；目前副本會先快照，可在技能詳情頁回滾。</string>

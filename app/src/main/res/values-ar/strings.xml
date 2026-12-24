@@ -1906,6 +1906,9 @@
   <string name="provider_test_no_tool">لم تُستدعَ أي أداة، الرد: %1$s</string>
   <string name="skill_detail_name_immutable">تغيير اسم المهارة غير مسموح (يجب أن يكون حقل name هو &#8220;%1$s&#8221;)</string>
   <string name="skill_detail_save_failed">فشل الحفظ</string>
+  <string name="skill_detail_edit_skill_md">تحرير SKILL.md</string>
+  <string name="skill_detail_edit_remote_warning">لهذه المهارة مصدر بعيد. تُسجَّل التعديلات المحلية كتعديلات محلية، وسيؤدي تطبيق تحديث لاحق إلى الكتابة فوقها.</string>
+  <string name="skill_detail_description_required">يجب ألا يكون حقل description في SKILL.md فارغًا</string>
   <string name="update_download_description">جارٍ تنزيل التحديث…</string>
   <string name="chat_stop_generation_before_delete">من فضلك أوقف التوليد قبل حذف الرسائل</string>
   <string name="setting_page_preferences_network_auto_retry">إعادة المحاولة تلقائيًا</string>

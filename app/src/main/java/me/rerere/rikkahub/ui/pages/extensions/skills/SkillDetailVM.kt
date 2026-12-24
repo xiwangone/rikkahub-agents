@@ -9,13 +9,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.ai.tools.registry.ToolIndex
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.readBoundedSkillText
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ai.completion.localToolOptionForRegisteredVia
+import me.rerere.rikkahub.ui.components.setting.SkillMdValidation
+import me.rerere.rikkahub.ui.components.setting.validateSkillMd
 import me.rerere.rikkahub.skills.SkillOriginMeta
 import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillSourceStore
@@ -237,10 +238,14 @@ class SkillDetailVM(
                 return@launch
             }
             if (relativePath == "SKILL.md") {
-                val name = SkillFrontmatterParser.parse(content)["name"]
-                if (name != skillName) {
+                val errorRes = when (validateSkillMd(content, skillName)) {
+                    SkillMdValidation.OK -> null
+                    SkillMdValidation.NAME_MISMATCH -> R.string.skill_detail_name_immutable
+                    SkillMdValidation.DESCRIPTION_MISSING -> R.string.skill_detail_description_required
+                }
+                if (errorRes != null) {
                     withContext(Dispatchers.Main) {
-                        onResult(context.getString(R.string.skill_detail_name_immutable, skillName))
+                        onResult(context.getString(errorRes, skillName))
                     }
                     return@launch
                 }

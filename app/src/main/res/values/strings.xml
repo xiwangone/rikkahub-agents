@@ -2481,6 +2481,9 @@
   <string name="provider_test_no_tool">No tool called, response: %1$s</string>
   <string name="skill_detail_name_immutable">Changing the skill name is not allowed (the name field must be \"%1$s\")</string>
   <string name="skill_detail_save_failed">Save failed</string>
+  <string name="skill_detail_edit_skill_md">Edit SKILL.md</string>
+  <string name="skill_detail_edit_remote_warning">This skill has a remote source. Local edits are marked as locally modified, and applying a future update will overwrite them.</string>
+  <string name="skill_detail_description_required">The description field in SKILL.md must not be empty</string>
   <string name="update_download_description">Downloading update…</string>
   <string name="chat_stop_generation_before_delete">Please stop generation before deleting messages</string>
   <string name="assistant_page_gradient_background">Gradient Background</string>

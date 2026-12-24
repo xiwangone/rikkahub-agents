@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.setting
 
+import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.network.toProxyOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -40,3 +41,18 @@ internal fun isValidRootfsSha256(value: String): Boolean {
     return trimmed.isEmpty() ||
         (trimmed.length == 64 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
 }
+
+internal enum class SkillMdValidation { OK, NAME_MISMATCH, DESCRIPTION_MISSING }
+
+/**
+ * A SKILL.md save must keep the installed name and a non-blank description:
+ * the listing parser drops skills missing either field, so accepting such a
+ * save would silently make the skill vanish from the list.
+ */
+internal fun validateSkillMd(content: String, skillName: String): SkillMdValidation {
+    val frontmatter = SkillFrontmatterParser.parse(content)
+    if (frontmatter["name"] != skillName) return SkillMdValidation.NAME_MISMATCH
+    if (frontmatter["description"].isNullOrBlank()) return SkillMdValidation.DESCRIPTION_MISSING
+    return SkillMdValidation.OK
+}
+

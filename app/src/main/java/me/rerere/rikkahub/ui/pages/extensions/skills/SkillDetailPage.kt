@@ -68,6 +68,7 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
+import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.skills.SkillTestRunner
@@ -111,6 +112,19 @@ fun SkillDetailPage(skillName: String) {
     var showTester by rememberSaveable { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
     val isBundled = skillsVm.isBundledSkillName(skillName) && !isReadOnly
+    val skillMdFile = remember(tree) {
+        fun find(nodes: List<SkillFileNode>): SkillFile? {
+            for (node in nodes) {
+                when (node) {
+                    is SkillFileNode.FileNode ->
+                        if (node.skillFile.relativePath == "SKILL.md") return node.skillFile
+                    is SkillFileNode.DirNode -> find(node.children)?.let { return it }
+                }
+            }
+            return null
+        }
+        find(tree)
+    }
     val deleteFailedMsg = stringResource(R.string.skill_detail_page_delete_failed)
     val restoredMsg = stringResource(R.string.skill_store_restored)
     val updateAppliedMsg = stringResource(R.string.skill_update_applied)
@@ -149,6 +163,14 @@ fun SkillDetailPage(skillName: String) {
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
+                    if (!isReadOnly && skillMdFile != null) {
+                        IconButton(onClick = { editingFile = skillMdFile }) {
+                            Icon(
+                                imageVector = HugeIcons.PencilEdit01,
+                                contentDescription = stringResource(R.string.skill_detail_edit_skill_md),
+                            )
+                        }
+                    }
                     IconButton(onClick = { showTester = true }) {
                         Icon(
                             imageVector = HugeIcons.Play,
@@ -182,6 +204,22 @@ fun SkillDetailPage(skillName: String) {
                     .padding(innerPadding + PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (!isReadOnly && skillMdFile != null) {
+                FilledTonalButton(
+                    onClick = { editingFile = skillMdFile },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.PencilEdit01,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.skill_detail_edit_skill_md),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
             SkillOriginSection(
                 skillName = skillName,
                 origin = origin,
@@ -248,6 +286,7 @@ fun SkillDetailPage(skillName: String) {
             EditFileDialog(
                 skillFile = skillFile,
                 readOnly = isReadOnly,
+                remoteWarning = skillFile.relativePath == "SKILL.md" && origin.isRemote,
                 initialContent = initial,
                 onDismiss = { editingFile = null },
                 onConfirm = { content ->
@@ -497,7 +536,7 @@ private fun FileItem(
                 .fillMaxWidth()
                 .clickable(onClick = onEdit)
                 .heightIn(min = 64.dp)
-                .padding(start = 16.dp + TreeIndent * depth, end = if (deletable) 4.dp else 16.dp),
+                .padding(start = 16.dp + TreeIndent * depth, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CardGroupIcon(HugeIcons.File02)
@@ -519,6 +558,13 @@ private fun FileItem(
                 text = skillFile.file.length().fileSizeToString(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onEdit) {
+            Icon(
+                imageVector = HugeIcons.PencilEdit01,
+                contentDescription = stringResource(R.string.edit),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (deletable) {
@@ -598,6 +644,7 @@ private fun DirItem(
 private fun EditFileDialog(
     skillFile: SkillFile,
     readOnly: Boolean,
+    remoteWarning: Boolean = false,
     initialContent: String,
     onDismiss: () -> Unit,
     onConfirm: (content: String) -> Unit,
@@ -608,7 +655,15 @@ private fun EditFileDialog(
         onDismissRequest = onDismiss,
         title = { Text(skillFile.relativePath, fontFamily = FontFamily.Monospace) },
         text = {
-            OutlinedTextField(
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (remoteWarning) {
+                    Text(
+                        text = stringResource(R.string.skill_detail_edit_remote_warning),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
                 value = content,
                 onValueChange = { if (!readOnly) content = it },
                 readOnly = readOnly,
@@ -617,7 +672,8 @@ private fun EditFileDialog(
                 maxLines = 20,
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth(),
-            )
+                )
+            }
         },
         confirmButton = {
             if (!readOnly) {

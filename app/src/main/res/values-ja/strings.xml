@@ -1986,6 +1986,9 @@
   <string name="skill_catalog_installing">インストール中…</string>
   <string name="skill_detail_name_immutable">スキル名の変更は許可されていません（name フィールドは &#8220;%1$s&#8221; である必要があります）</string>
   <string name="skill_detail_save_failed">保存に失敗しました</string>
+  <string name="skill_detail_edit_skill_md">SKILL.md を編集</string>
+  <string name="skill_detail_edit_remote_warning">このスキルにはリモートソースがあります。ローカル編集はローカル変更として記録され、今後の更新を適用すると上書きされます。</string>
+  <string name="skill_detail_description_required">SKILL.md の description フィールドは空にできません</string>
   <string name="skill_import_empty_file">ファイルが空です — インポートする内容がありません。</string>
   <string name="skill_overwrite_confirm_title">インストール済みスキルを上書きしますか？</string>
   <string name="skill_overwrite_confirm_message">スキル %1$s は既にインストールされています。インストールするとファイルが置き換わります。現在のコピーはスナップショットされ、スキル詳細からロールバックできます。</string>
