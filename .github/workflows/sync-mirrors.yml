@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# 连续 push 各起一条 sync 时，两条同时推 Gitee/GitCode 会互相撞 ref
+# （常见报错 `incorrect old value provided`，随后连接被 reset）→ 同一 ref 串行：
+# 旧的一条跑完，pending 只保留最新的一条继续推。
+concurrency:
+  group: sync-mirrors-${{ github.ref }}
+  cancel-in-progress: false
+
 # 为什么镜像推送要「先查远端 + 失败重试」：
 #   手动 `push.sh` 也会推镜像，常与本 job 并发；Gitee/GitCode 会按客户端给出的
 #   「期望 old 值」做 ref 校验，远端在取/推之间被别人推进 → 直接拒
@@ -29,15 +36,15 @@ jobs:
           set -o pipefail
           git remote add gitee "https://oauth2:${GITEE_TOKEN}@gitee.com/choosesheng/rikkahub-agents.git"
           ok=0
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             if [ "$(git ls-remote gitee refs/heads/master | cut -f1)" = "$(git rev-parse HEAD)" ]; then
               echo "[mirror] gitee 已是最新，跳过推送" | tee -a sync.log; ok=1; break
             fi
             if git push gitee HEAD:master --force 2>&1 | tee -a sync.log; then ok=1; break; fi
             echo "[mirror] gitee 推送失败（第 $attempt 次）—— 远端 ref 可能已领先，重试" | tee -a sync.log
-            sleep 5
+            sleep $((attempt * 10))
           done
-          [ "$ok" = 1 ] || { echo "[mirror] gitee 推送失败（已试 3 次）" | tee -a sync.log; exit 1; }
+          [ "$ok" = 1 ] || { echo "[mirror] gitee 推送失败（已试 5 次）" | tee -a sync.log; exit 1; }
           git remote remove gitee
 
       - name: 推送 GitCode 镜像
@@ -47,15 +54,15 @@ jobs:
           set -o pipefail
           git remote add gitcode "https://oauth2:${GITCODE_TOKEN}@gitcode.com/xiwanhao/rikkahub-agents.git"
           ok=0
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             if [ "$(git ls-remote gitcode refs/heads/master | cut -f1)" = "$(git rev-parse HEAD)" ]; then
               echo "[mirror] gitcode 已是最新，跳过推送" | tee -a sync.log; ok=1; break
             fi
             if git push gitcode HEAD:master --force 2>&1 | tee -a sync.log; then ok=1; break; fi
             echo "[mirror] gitcode 推送失败（第 $attempt 次）—— 远端 ref 可能已领先，重试" | tee -a sync.log
-            sleep 5
+            sleep $((attempt * 10))
           done
-          [ "$ok" = 1 ] || { echo "[mirror] gitcode 推送失败（已试 3 次）" | tee -a sync.log; exit 1; }
+          [ "$ok" = 1 ] || { echo "[mirror] gitcode 推送失败（已试 5 次）" | tee -a sync.log; exit 1; }
           git remote remove gitcode
 
       - name: 上传同步日志
