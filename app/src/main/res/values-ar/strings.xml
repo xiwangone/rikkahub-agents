@@ -1909,6 +1909,8 @@
   <string name="skill_detail_edit_skill_md">تحرير SKILL.md</string>
   <string name="skill_detail_edit_remote_warning">لهذه المهارة مصدر بعيد. تُسجَّل التعديلات المحلية كتعديلات محلية، وسيؤدي تطبيق تحديث لاحق إلى الكتابة فوقها.</string>
   <string name="skill_detail_description_required">يجب ألا يكون حقل description في SKILL.md فارغًا</string>
+  <string name="skill_detail_file_too_large">يتجاوز الملف حد %1$d كيلوبايت ولم يتم حفظه</string>
+  <string name="skill_detail_frontmatter_invalid">بيانات frontmatter في SKILL.md غير صالحة؛ صحّح YAML واحفظ مجددًا</string>
   <string name="update_download_description">جارٍ تنزيل التحديث…</string>
   <string name="chat_stop_generation_before_delete">من فضلك أوقف التوليد قبل حذف الرسائل</string>
   <string name="setting_page_preferences_network_auto_retry">إعادة المحاولة تلقائيًا</string>

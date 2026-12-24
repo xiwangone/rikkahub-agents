@@ -31,11 +31,15 @@ class SkillMdValidationTest {
     }
 
     @Test
-    fun `broken frontmatter is rejected as name mismatch`() {
-        assertEquals(SkillMdValidation.NAME_MISMATCH, validateSkillMd("no frontmatter", "demo"))
+    fun `broken frontmatter is rejected as invalid frontmatter`() {
+        assertEquals(SkillMdValidation.FRONTMATTER_INVALID, validateSkillMd("no frontmatter", "demo"))
         assertEquals(
-            SkillMdValidation.NAME_MISMATCH,
+            SkillMdValidation.FRONTMATTER_INVALID,
             validateSkillMd("---\nname: [unclosed\n---\nbody", "demo"),
+        )
+        assertEquals(
+            SkillMdValidation.FRONTMATTER_INVALID,
+            validateSkillMd("---\ndescription: does things\n---\nbody", "demo"),
         )
     }
 }

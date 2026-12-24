@@ -327,12 +327,20 @@ fun SkillsPage() {
         AddSkillDialog(
             onDismiss = { showAddDialog = false },
             onConfirm = { name, content ->
-                vm.saveSkill(name, content) { success ->
-                    showAddDialog = false
-                    if (!success) {
-                        toaster.show(resources.getString(R.string.skills_page_save_failed))
+                fun attemptSave(allowOverwrite: Boolean) {
+                    vm.saveSkill(name, content, allowOverwrite) { success, message ->
+                        showAddDialog = false
+                        when {
+                            success -> Unit
+                            message.startsWith("skill_exists:") -> pendingOverwrite =
+                                message.removePrefix("skill_exists:") to { attemptSave(true) }
+                            else -> toaster.show(
+                                resources.getString(R.string.skills_page_save_failed),
+                            )
+                        }
                     }
                 }
+                attemptSave(false)
             },
         )
     }

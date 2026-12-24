@@ -2484,6 +2484,8 @@
   <string name="skill_detail_edit_skill_md">Edit SKILL.md</string>
   <string name="skill_detail_edit_remote_warning">This skill has a remote source. Local edits are marked as locally modified, and applying a future update will overwrite them.</string>
   <string name="skill_detail_description_required">The description field in SKILL.md must not be empty</string>
+  <string name="skill_detail_file_too_large">File exceeds the %1$d KiB limit and was not saved</string>
+  <string name="skill_detail_frontmatter_invalid">The frontmatter in SKILL.md is invalid; fix the YAML and save again</string>
   <string name="update_download_description">Downloading update…</string>
   <string name="chat_stop_generation_before_delete">Please stop generation before deleting messages</string>
   <string name="assistant_page_gradient_background">Gradient Background</string>

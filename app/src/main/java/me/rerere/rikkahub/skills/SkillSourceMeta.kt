@@ -321,10 +321,7 @@ private val ToolTokenRegex = Regex("""[a-z][a-z0-9]*(?:_[a-z0-9]+)+""")
  */
 fun extractDeclaredTools(content: String, knownTools: Set<String>): List<String> {
     val frontmatter = SkillFrontmatterParser.parse(content)
-    val declared = listOfNotNull(frontmatter["allowed-tools"], frontmatter["tools"])
-        .flatMap { it.split(Regex("""[\s,]+""")) }
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
+    val declared = frontmatter.getStringList("allowed-tools") + frontmatter.getStringList("tools")
     val body = SkillFrontmatterParser.extractBody(content)
     val fromCode = CodeSpanRegex.findAll(body)
         .flatMap { span -> ToolTokenRegex.findAll(span.value).map { it.value } }

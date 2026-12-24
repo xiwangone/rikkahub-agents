@@ -41,6 +41,9 @@ class SkillManager(
          * [deleteSkill], and by [reinstallBundledSkill] ("恢复内置版").
          */
         private const val USER_OVERRIDE_SENTINEL = ".user-overridden"
+
+        /** Rollback snapshots root under the skills dir; must match SkillSourceStore. */
+        private const val VERSIONS_DIR_NAME = ".skill-versions"
     }
 
     /** Thrown by [readCached] when a skill file exceeds [MAX_SKILL_FILE_BYTES]. */
@@ -251,6 +254,18 @@ class SkillManager(
         val isBundled = name in bundledSkillNames()
         val deleted = deleteRecursivelyNoFollow(skillDir)
         if (deleted) {
+            // Rollback snapshots and JS secrets live outside the skill
+            // directory; leaving them would resurrect the old version (and
+            // its secrets) if a same-named skill is installed later.
+            val versionsDir = getSkillsDir().resolve(VERSIONS_DIR_NAME).resolve(name)
+            if (existsNoFollow(versionsDir) && !deleteRecursivelyNoFollow(versionsDir)) {
+                AppLog.w(TAG, "deleteSkill: could not remove rollback snapshots for $name")
+            }
+            runCatching {
+                me.rerere.rikkahub.skills.js.SkillSecretsStore(context).removeAllForSkill(name)
+            }.onFailure {
+                AppLog.w(TAG, "deleteSkill: could not remove JS secrets for $name", it)
+            }
             settingsStore.update { settings ->
                 settings.copy(
                     deletedBundledSkills = deletedBundledSkillsAfterDelete(
@@ -372,11 +387,24 @@ class SkillManager(
 
     fun saveSkillFile(skillName: String, relativePath: String, content: String): Boolean {
         if (SkillPaths.isReservedFilePath(relativePath)) return false
+        // The read path refuses files over the cap, so accepting a larger save
+        // would strand the skill in a state that can neither open nor edit back.
+        if (content.toByteArray(Charsets.UTF_8).size > MAX_SKILL_FILE_BYTES) {
+            AppLog.w(TAG, "saveSkillFile: $skillName/$relativePath exceeds the $MAX_SKILL_FILE_BYTES-byte cap; save refused")
+            return false
+        }
         val skillDir = resolveUserSkillDir(skillName)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile } ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
         return try {
             target.parentFile?.mkdirs()
-            target.writeText(content)
+            // Write beside the target and rename over it, so an interrupted
+            // save never leaves a truncated file behind.
+            val tmp = File(target.parentFile, ".${target.name}.save.tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                tmp.delete()
+                return false
+            }
             true
         } catch (e: IOException) {
             AppLog.w(TAG, "saveSkillFile: failed to save $skillName/$relativePath", e)

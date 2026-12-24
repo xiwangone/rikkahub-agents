@@ -42,17 +42,20 @@ internal fun isValidRootfsSha256(value: String): Boolean {
         (trimmed.length == 64 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
 }
 
-internal enum class SkillMdValidation { OK, NAME_MISMATCH, DESCRIPTION_MISSING }
+internal enum class SkillMdValidation { OK, NAME_MISMATCH, DESCRIPTION_MISSING, FRONTMATTER_INVALID }
 
 /**
  * A SKILL.md save must keep the installed name and a non-blank description:
  * the listing parser drops skills missing either field, so accepting such a
- * save would silently make the skill vanish from the list.
+ * save would silently make the skill vanish from the list. A frontmatter
+ * block that no longer parses at all is reported separately from a rename,
+ * so the user knows to fix the YAML rather than the name.
  */
 internal fun validateSkillMd(content: String, skillName: String): SkillMdValidation {
     val frontmatter = SkillFrontmatterParser.parse(content)
-    if (frontmatter["name"] != skillName) return SkillMdValidation.NAME_MISMATCH
+    val declaredName = frontmatter["name"]
+    if (declaredName.isNullOrBlank()) return SkillMdValidation.FRONTMATTER_INVALID
+    if (declaredName != skillName) return SkillMdValidation.NAME_MISMATCH
     if (frontmatter["description"].isNullOrBlank()) return SkillMdValidation.DESCRIPTION_MISSING
     return SkillMdValidation.OK
 }
-

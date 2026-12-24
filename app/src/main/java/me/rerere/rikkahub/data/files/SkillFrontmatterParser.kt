@@ -49,7 +49,35 @@ object SkillFrontmatterParser {
 class SkillFrontmatter internal constructor(
     private val values: Map<String, Any?>,
 ) {
-    operator fun get(key: String): String? = values[key] as? String
+    /**
+     * Scalar value as text. YAML types unquoted scalars, so `auto_load: true`
+     * arrives as Boolean and `version: 3` as Int; coercing scalars here keeps
+     * every caller from silently reading those fields as absent. Collections
+     * and maps are not scalars and stay null (see [getStringList]).
+     */
+    operator fun get(key: String): String? = when (val value = values[key]) {
+        is String -> value
+        is Boolean, is Number -> value.toString()
+        else -> null
+    }
+
+    /**
+     * List value as text entries. Accepts a YAML sequence (`- read_file`),
+     * an inline sequence (`[read_file, run_js]`), and a plain scalar split on
+     * commas/whitespace (`read_file, run_js`) so all three spellings of a
+     * tool list extract the same entries.
+     */
+    fun getStringList(key: String): List<String> = when (val value = values[key]) {
+        is List<*> -> value.mapNotNull { entry ->
+            when (entry) {
+                is String -> entry.trim().takeIf { it.isNotBlank() }
+                is Boolean, is Number -> entry.toString()
+                else -> null
+            }
+        }
+        is String -> value.split(Regex("""[\s,]+""")).map { it.trim() }.filter { it.isNotBlank() }
+        else -> emptyList()
+    }
 
     companion object {
         internal val Empty = SkillFrontmatter(emptyMap())

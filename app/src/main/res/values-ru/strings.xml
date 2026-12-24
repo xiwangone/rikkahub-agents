@@ -1984,6 +1984,8 @@
   <string name="skill_detail_edit_skill_md">Редактировать SKILL.md</string>
   <string name="skill_detail_edit_remote_warning">У этого навыка есть удалённый источник. Локальные правки помечаются как локальные изменения, а применение будущего обновления их перезапишет.</string>
   <string name="skill_detail_description_required">Поле description в SKILL.md не должно быть пустым</string>
+  <string name="skill_detail_file_too_large">Файл превышает лимит %1$d КиБ и не был сохранён</string>
+  <string name="skill_detail_frontmatter_invalid">Frontmatter в SKILL.md недействителен; исправьте YAML и сохраните снова</string>
   <string name="skill_import_empty_file">Файл пуст — нечего импортировать.</string>
   <string name="skill_overwrite_confirm_title">Перезаписать установленный навык?</string>
   <string name="skill_overwrite_confirm_message">Навык %1$s уже установлен. Установка заменит его файлы; текущая копия будет сохранена, откат доступен на странице навыка.</string>

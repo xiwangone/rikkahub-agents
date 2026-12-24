@@ -124,10 +124,18 @@ class SkillsVM(
     fun saveSkill(
         name: String,
         content: String,
-        onResult: (Boolean) -> Unit,
+        allowOverwrite: Boolean = false,
+        onResult: (Boolean, String) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val existed = skillManager.listSkills().any { it.name == name }
+            // Hand-authoring over an existing name replaces the whole
+            // directory (auxiliary files included); require the same explicit
+            // overwrite confirmation the import paths use.
+            if (existed && !allowOverwrite) {
+                withContext(Dispatchers.Main) { onResult(false, "skill_exists:$name") }
+                return@launch
+            }
             val result = skillManager.saveSkill(name, content)
             if (result != null) {
                 if (existed) {
@@ -142,7 +150,7 @@ class SkillsVM(
             _skills.value = skillManager.listSkills()
             refreshOrigins()
             withContext(Dispatchers.Main) {
-                onResult(result != null)
+                onResult(result != null, if (result != null) name else "")
             }
         }
     }

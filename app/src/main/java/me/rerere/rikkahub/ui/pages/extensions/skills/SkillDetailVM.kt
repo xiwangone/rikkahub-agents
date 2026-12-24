@@ -237,11 +237,23 @@ class SkillDetailVM(
                 withContext(Dispatchers.Main) { onResult(context.getString(R.string.skill_detail_builtin_read_only)) }
                 return@launch
             }
+            if (content.toByteArray(Charsets.UTF_8).size > SkillManager.MAX_SKILL_FILE_BYTES) {
+                withContext(Dispatchers.Main) {
+                    onResult(
+                        context.getString(
+                            R.string.skill_detail_file_too_large,
+                            (SkillManager.MAX_SKILL_FILE_BYTES / 1024).toInt(),
+                        )
+                    )
+                }
+                return@launch
+            }
             if (relativePath == "SKILL.md") {
                 val errorRes = when (validateSkillMd(content, skillName)) {
                     SkillMdValidation.OK -> null
                     SkillMdValidation.NAME_MISMATCH -> R.string.skill_detail_name_immutable
                     SkillMdValidation.DESCRIPTION_MISSING -> R.string.skill_detail_description_required
+                    SkillMdValidation.FRONTMATTER_INVALID -> R.string.skill_detail_frontmatter_invalid
                 }
                 if (errorRes != null) {
                     withContext(Dispatchers.Main) {

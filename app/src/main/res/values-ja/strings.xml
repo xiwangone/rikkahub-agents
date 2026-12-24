@@ -1989,6 +1989,8 @@
   <string name="skill_detail_edit_skill_md">SKILL.md を編集</string>
   <string name="skill_detail_edit_remote_warning">このスキルにはリモートソースがあります。ローカル編集はローカル変更として記録され、今後の更新を適用すると上書きされます。</string>
   <string name="skill_detail_description_required">SKILL.md の description フィールドは空にできません</string>
+  <string name="skill_detail_file_too_large">ファイルが %1$d KiB の上限を超えているため保存されませんでした</string>
+  <string name="skill_detail_frontmatter_invalid">SKILL.md の frontmatter が無効です。YAML を修正して保存し直してください</string>
   <string name="skill_import_empty_file">ファイルが空です — インポートする内容がありません。</string>
   <string name="skill_overwrite_confirm_title">インストール済みスキルを上書きしますか？</string>
   <string name="skill_overwrite_confirm_message">スキル %1$s は既にインストールされています。インストールするとファイルが置き換わります。現在のコピーはスナップショットされ、スキル詳細からロールバックできます。</string>

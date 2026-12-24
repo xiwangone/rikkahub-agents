@@ -2344,6 +2344,8 @@
   <string name="skill_detail_edit_skill_md">编辑 SKILL.md</string>
   <string name="skill_detail_edit_remote_warning">该技能有远程来源。本地修改会被标记为本地已修改，之后应用更新会覆盖这些修改。</string>
   <string name="skill_detail_description_required">SKILL.md 的 description 字段不能为空</string>
+  <string name="skill_detail_file_too_large">文件超过 %1$d KiB 上限，未保存</string>
+  <string name="skill_detail_frontmatter_invalid">SKILL.md 的 frontmatter 无效，请修正 YAML 后再保存</string>
   <string name="skill_import_empty_file">文件为空 — 没有可导入的内容。</string>
   <string name="skill_overwrite_confirm_title">覆盖已安装的技能？</string>
   <string name="skill_overwrite_confirm_message">技能 %1$s 已安装。继续安装将替换其文件；当前副本会先快照，可在技能详情页回滚。</string>
