@@ -269,10 +269,19 @@ internal class ProcessProxyCommand(
 
     /** Non-null only when the process exited with a non-zero status: exit code plus stderr tail. */
     private fun exitFailureMessage(proc: Process): String? {
-        val code = runCatching { proc.exitValue() }.getOrNull() ?: return null
+        val code = runCatching { proc.exitValue() }.getOrNull()
+            ?: runCatching {
+                // 输出 EOF 可能早于进程被回收：稍等它退出，否则拿不到退出码、报错只剩裸 EOF。
+                if (proc.waitFor(EXIT_REAP_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    proc.exitValue()
+                } else {
+                    null
+                }
+            }.getOrNull()
+            ?: return null
         if (code == 0) return null
         // Give the drain thread a moment to pick up the final stderr lines.
-        runCatching { stderrReader?.join(200) }
+        runCatching { stderrReader?.join(1000) }
         val text = synchronized(stderrLock) { stderrTail.toString().trim() }
         return buildString {
             append("proxy command failed (exit $code)")
@@ -299,6 +308,7 @@ internal class ProcessProxyCommand(
 
     private companion object {
         const val MAX_STDERR_CHARS = 400
+        const val EXIT_REAP_WAIT_MS = 500L
     }
 }
 

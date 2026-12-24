@@ -232,6 +232,12 @@ class ShellApprovalPreparationTest {
 
         val noteFile = File(requireNotNull(harness).filesDir, "note.txt")
         noteFile.writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x00, 0x01))
+        // 写入走 rootfs shell 里的绝对路径（/workspace 为挂载点）：普通 JVM 跑单测时没有该挂载，
+        // 非 root 环境也建不了 /workspace → 只在宿主确实可写该路径时验证这一段。
+        org.junit.Assume.assumeTrue(
+            "host cannot write ${layout.workspaceDir} (no rootfs mount)",
+            File(layout.workspaceDir).let { it.isDirectory && it.canWrite() },
+        )
         val writeTool = createWorkspaceTools(workspaceId, repository).single { it.name == "workspace_write_file" }
         val parts = writeTool.execute(
             buildJsonObject {

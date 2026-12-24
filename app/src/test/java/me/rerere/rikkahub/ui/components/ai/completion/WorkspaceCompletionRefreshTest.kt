@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.rerere.workspace.WorkspaceFileEntry
 import org.junit.Assert.assertEquals
@@ -41,7 +42,7 @@ class WorkspaceCompletionRefreshTest {
         }
 
         assertTrue(immediate.isEmpty())
-        withTimeout(2_000) { enteredFetch.await() }
+        withContext(Dispatchers.Default) { withTimeout(5_000) { enteredFetch.await() } }
         assertFalse(pendingFetch.isCompleted)
         scope.cancel()
     }
@@ -62,7 +63,7 @@ class WorkspaceCompletionRefreshTest {
 
         // Query text is intentionally absent from the cache key; every keystroke reuses this refresh.
         assertTrue(cache.getOrRefresh(key, scope, fetch).isEmpty())
-        withTimeout(2_000) { enteredFetch.await() }
+        withContext(Dispatchers.Default) { withTimeout(5_000) { enteredFetch.await() } }
         assertTrue(cache.getOrRefresh(key, scope, fetch).isEmpty())
         assertEquals(1, calls)
         pendingFetch.complete(null)
@@ -78,7 +79,7 @@ class WorkspaceCompletionRefreshTest {
         val updatedKey = async(start = CoroutineStart.UNDISPATCHED) { cache.updatedKeys.first() }
 
         assertTrue(cache.getOrRefresh(key, scope) { expected }.isEmpty())
-        assertEquals(key, withTimeout(2_000) { updatedKey.await() })
+        assertEquals(key, withContext(Dispatchers.Default) { withTimeout(5_000) { updatedKey.await() } })
         assertEquals(expected, cache.getOrRefresh(key, scope) { error("fresh snapshot should not refetch") })
         scope.cancel()
     }
@@ -93,7 +94,7 @@ class WorkspaceCompletionRefreshTest {
         val newSnapshot = listOf(WorkspaceFileEntry("src/new.kt", "new.kt", false, 4L, 2L))
         val firstUpdate = async(start = CoroutineStart.UNDISPATCHED) { cache.updatedKeys.first() }
         assertTrue(cache.getOrRefresh(key, scope) { oldSnapshot }.isEmpty())
-        withTimeout(2_000) { firstUpdate.await() }
+        withContext(Dispatchers.Default) { withTimeout(5_000) { firstUpdate.await() } }
 
         now = 200L
         val refreshStarted = CompletableDeferred<Unit>()
@@ -103,7 +104,7 @@ class WorkspaceCompletionRefreshTest {
             pendingRefresh.await()
         }
         assertEquals(oldSnapshot, immediate)
-        withTimeout(2_000) { refreshStarted.await() }
+        withContext(Dispatchers.Default) { withTimeout(5_000) { refreshStarted.await() } }
         assertFalse(pendingRefresh.isCompleted)
         pendingRefresh.complete(newSnapshot)
         scope.cancel()
