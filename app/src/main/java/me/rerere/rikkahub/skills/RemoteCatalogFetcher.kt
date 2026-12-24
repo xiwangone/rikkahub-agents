@@ -5,7 +5,6 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.URI
 import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.data.log.AppLog
 import okhttp3.OkHttpClient
@@ -103,10 +102,10 @@ class RemoteCatalogFetcher(
 
     private fun download(url: String): String? {
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
-        // The source URL is user-typed, so its exact host may be a LAN address;
-        // the egress guard still blocks redirects or DNS answers that land on any
-        // other private target.
-        val host = runCatching { URI(url).host }.getOrNull()
+        // Only an explicitly private/LAN source host may resolve to private space.
+        // A public hostname remains guarded even when the user configured its URL,
+        // preventing DNS rebinding from turning it into a private-target exception.
+        val host = explicitPrivateSkillSourceHost(url)
         val client = httpClient.withEgressGuard(
             allowedPrivateHosts = host?.let { setOf(it) }.orEmpty(),
         )

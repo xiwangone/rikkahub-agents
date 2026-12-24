@@ -7,6 +7,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.security.AppLockManager
+import me.rerere.rikkahub.RouteActivity
 import org.koin.java.KoinJavaComponent
 import kotlin.uuid.Uuid
 
@@ -38,6 +40,12 @@ internal fun notificationApprovalDataMatches(
 ): Boolean = action != null &&
     data == notificationApprovalData(conversationId, toolCallId, action)
 
+internal enum class NotificationActionLockDecision { Execute, RequireUnlock }
+
+internal fun notificationActionLockDecision(isLockedNow: Boolean): NotificationActionLockDecision =
+    if (isLockedNow) NotificationActionLockDecision.RequireUnlock
+    else NotificationActionLockDecision.Execute
+
 /**
  * 通知栏动作入口：审批按钮与完成通知的快捷回复。
  * 接收器不导出，动作只能由本应用发出的通知触发。
@@ -47,6 +55,24 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
         val conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID)
             ?.let { Uuid.parseOrNull(it) } ?: return
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
+        val appLockManager = runCatching {
+            KoinJavaComponent.getKoin().get<AppLockManager>()
+        }.getOrElse {
+            AppLog.w(TAG, "app lock manager unavailable for notification action", it)
+            return
+        }
+        if (notificationActionLockDecision(appLockManager.isLockedNow()) ==
+            NotificationActionLockDecision.RequireUnlock
+        ) {
+            context.startActivity(
+                Intent(context, RouteActivity::class.java).apply {
+                    putExtra(EXTRA_CONVERSATION_ID, conversationId.toString())
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+            // Keep the notification and its action available so it can be retried after auth.
+            return
+        }
         val chatService = runCatching {
             KoinJavaComponent.getKoin().get<ChatService>()
         }.getOrElse {

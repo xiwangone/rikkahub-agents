@@ -303,6 +303,7 @@ internal object LocalMcpHardlineGuard {
         "workspace_shell",
         "workspace_run_background",
         "vault_ssh_exec",
+        "browser_eval_js",
     )
 
     private fun requiresGuard(tool: Tool): Boolean {

@@ -105,6 +105,13 @@ internal class ClearContextConfirmation(private val onConfirm: () -> Job) {
     }
 }
 
+internal fun requestNewChat(
+    requestLeaveTemporaryIfNeeded: (() -> Unit) -> Unit,
+    navigateToNewChat: () -> Unit,
+) {
+    requestLeaveTemporaryIfNeeded(navigateToNewChat)
+}
+
 @Composable
 fun ChatPage(
     id: Uuid,
@@ -583,7 +590,9 @@ private fun ChatPageContent(
                     drawerState = drawerState,
                     previewMode = previewMode,
                     onNewChat = {
-                        onRequestLeaveTemporary { navigateToChatPage(navController) }
+                        requestNewChat(onRequestLeaveTemporary) {
+                            navigateToChatPage(navController)
+                        }
                     },
                     onNewTemporaryChat = {
                         if (conversation.isTemporary) {
@@ -638,7 +647,9 @@ private fun ChatPageContent(
                         completionProviders = completionProviders,
                         onSlashCommand = { commandId ->
                             when (commandId) {
-                                "new" -> navigateToChatPage(navController)
+                                "new" -> requestNewChat(onRequestLeaveTemporary) {
+                                    navigateToChatPage(navController)
+                                }
                                 "clear" -> clearContextConfirmation.request()
                                 "export" -> showSlashExportSheet = true
                                 "compact" -> showSlashCompactDialog = true

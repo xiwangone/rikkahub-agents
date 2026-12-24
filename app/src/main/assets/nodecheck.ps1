@@ -10,7 +10,7 @@
   -Cleanup -Purge 连脚本本体一起删 (二次确认并写明脚本路径).
   同一台机器反复测不用重传脚本: 脚本留在本机直接重跑即可, 缓存/历史会自动复用与更新.
   默认仅出口 IP 打码后两段, -Full 显示完整出口 IP; 路由跳点 IP 始终完整显示.
-  分享默认打码版(只打出口 IP, 含全部已选模块); -Share masked 强制打码, 不受 -Full 影响.
+  默认不生成分享报告; 交互选择或显式指定 -Share 后才保存报告. -Share masked 仅打码出口 IP.
   执行回退链: pwsh (PowerShell 7) -> Windows PowerShell 5.1 -> cmd 启动器:
     pwsh -NoProfile -ExecutionPolicy Bypass -File .\nodecheck.ps1 -All
     powershell -NoProfile -ExecutionPolicy Bypass -File .\nodecheck.ps1 -All
@@ -409,10 +409,16 @@ $script:DnsBad = @(); $script:DnsOk = $false; $script:TimeOk = $false
 $script:SecurityOk = $false; $script:SecurityNotes = @()
 $script:SpecsOk = $false; $script:HostVisible = $false
 $script:TranscriptPath = $null
-try {
-  $script:TranscriptPath = Join-Path ([IO.Path]::GetTempPath()) "nodecheck-transcript-$PID.txt"
-  Start-Transcript -Path $script:TranscriptPath -Force | Out-Null
-} catch { $script:TranscriptPath = $null }
+if (-not $Share -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+  $c = Read-Host "分享方式: 1 打码版文本  2 不打码版文本  3 不分享 [3]"
+  $Share = switch ($c) { "1" {"masked"} "2" {"full"} default {"none"} }
+}
+if ($Share -eq "masked" -or $Share -eq "full") {
+  try {
+    $script:TranscriptPath = Join-Path ([IO.Path]::GetTempPath()) "nodecheck-transcript-$([guid]::NewGuid().ToString('N')).txt"
+    Start-Transcript -Path $script:TranscriptPath | Out-Null
+  } catch { $script:TranscriptPath = $null }
+}
 Write-Host ("═" * 62) -ForegroundColor Cyan
 Write-Host "  NodeCheck 节点体检   v0.1.0 · 本地运行 · 不上报 · 无在线报告" -ForegroundColor White
 Write-Host "  运行环境   $script:PsLabel · 启动档 $script:LauncherTier" -ForegroundColor DarkGray
@@ -1125,11 +1131,13 @@ if (On "specs") {
 
 # history (local JSON)
 $histDir = Join-Path $env:LOCALAPPDATA "nodecheck"
-$histPath = Join-Path $histDir "last.json"
+$histPath = Join-Path $histDir "last-v2.json"
+$legacyHistPath = Join-Path $histDir "last.json"
+$readHistPath = if (Test-Path $histPath) { $histPath } elseif (Test-Path $legacyHistPath) { $legacyHistPath } else { $null }
 if ((On "basic") -or (On "quality")) {
-  if (Test-Path $histPath) {
+  if ($readHistPath) {
     try {
-      $prev = Get-Content $histPath -Raw | ConvertFrom-Json
+      $prev = Get-Content $readHistPath -Raw | ConvertFrom-Json
       Write-Host "  历史对比   上次 $($prev.ts) · 风险 $($prev.risk)" -ForegroundColor DarkGray
     } catch {}
   } elseif (@($DefaultKeys | Where-Object { $Selected -notcontains $_ }).Count -eq 0) {
@@ -1137,14 +1145,23 @@ if ((On "basic") -or (On "quality")) {
   }
 }
 if (@($DefaultKeys | Where-Object { $Selected -notcontains $_ }).Count -eq 0) {
-  New-Item -ItemType Directory -Force $histDir | Out-Null
-  @{ ts = Get-Date -Format "yyyy-MM-dd HH:mm"; risk = $risk; ip_type = $ipType
-     ip = $ip; asn = $asnTxt
-     unlock_ok = [int]$script:UnlockOkN
-     ping_hits = [int]$script:PingHits; route_done = [int]$script:RouteHops
-     speed_ok = [bool]$script:SpeedOk; speed_mbps = $script:SpeedBest
-     bl = $blListed } |
-    ConvertTo-Json | Set-Content $histPath -Encoding UTF8
+  $canWriteHistory = $true
+  if (Test-Path $histPath) {
+    try {
+      $existingHistory = Get-Content $histPath -Raw | ConvertFrom-Json
+      if ($existingHistory.schema -ne "nodecheck-history-v2") { $canWriteHistory = $false }
+    } catch { $canWriteHistory = $false }
+  }
+  if ($canWriteHistory) {
+    New-Item -ItemType Directory -Force $histDir | Out-Null
+    @{ schema = "nodecheck-history-v2"; ts = Get-Date -Format "yyyy-MM-dd HH:mm"; risk = $risk; ip_type = $ipType
+       asn = $asnTxt
+       unlock_ok = [int]$script:UnlockOkN
+       ping_hits = [int]$script:PingHits; route_done = [int]$script:RouteHops
+       speed_ok = [bool]$script:SpeedOk; speed_mbps = $script:SpeedBest
+       bl = $blListed } |
+      ConvertTo-Json | Set-Content $histPath -Encoding UTF8
+  }
 }
 # data completeness (selected modules only; 子项计 + 部分标注, 与 bash 版统一口径:
 # 全子项齐=齐全, 部分子项缺=部分(不计齐全), 全缺=缺)
@@ -1226,7 +1243,7 @@ Write-Host "  $compTxt"
 Write-Host ("═" * 62) -ForegroundColor Cyan
 
 
-# share: local text file only, never uploads; default masked.
+# share: local text file only, never uploads; report capture starts only after explicit selection.
 # Report text is the captured console output, so every selected module
 # is included; masked share force-masks the egress IP even with -Full.
 $shareText = $null
@@ -1248,10 +1265,6 @@ if ($script:TranscriptPath) {
     }
   } catch {}
   Remove-Item $script:TranscriptPath -ErrorAction SilentlyContinue
-}
-if (-not $Share -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
-  $c = Read-Host "分享方式: 1 打码版文本  2 不打码版文本  3 不分享 [1]"
-  $Share = switch ($c) { "2" {"full"} "3" {"none"} default {"masked"} }
 }
 if ($Share -eq "masked" -or $Share -eq "full") {
   $out = Join-Path (Get-Location) "nodecheck-report-$Share.txt"

@@ -43,6 +43,7 @@ data class TaskAuthTemplate(
         val lifetimeMs = lifetimeMinutes.coerceIn(1, 240) * 60_000L
         return TaskAuthorization.Scope(
             taskRunId = taskRunId,
+            ownerKey = ownerKey,
             toolNames = toolNames,
             rules = rules,
             origin = if (confirmed) {
@@ -85,16 +86,30 @@ object TaskAuthTemplates {
 
     fun all(): List<TaskAuthTemplate> = templates.values.sortedBy { it.ownerKey }
 
+    @Synchronized
     fun put(template: TaskAuthTemplate) {
         templates[template.ownerKey] = template
         prefs?.edit()?.putString(template.ownerKey, taskAuthEncode(template))?.apply()
     }
 
+    @Synchronized
     fun remove(ownerKey: String) {
         templates.remove(ownerKey)
         prefs?.edit()?.remove(ownerKey)?.apply()
     }
 
+    /** Replace or revoke a binding and invalidate every already-materialised run for it. */
+    @Synchronized
+    fun replace(ownerKey: String, template: TaskAuthTemplate?) {
+        if (template == null) {
+            remove(ownerKey)
+        } else {
+            put(template.copy(ownerKey = ownerKey))
+        }
+        TaskAuthorization.revokeForOwner(ownerKey)
+    }
+
+    @Synchronized
     fun setConfirmed(ownerKey: String, confirmed: Boolean): Boolean {
         val current = templates[ownerKey] ?: return false
         put(current.copy(confirmed = confirmed))
@@ -360,20 +375,22 @@ object TaskAuthFire {
         ) {
             return null
         }
-        val template = TaskAuthTemplates.get(ownerKey) ?: return null
-        val taskRunId = "$ownerKey:${System.currentTimeMillis()}"
-        val errors = TaskAuthorization.register(template.toScope(taskRunId))
-        if (errors.isNotEmpty()) {
-            AppLog.w(TAG, "task scope for $ownerKey rejected at fire: $errors")
-            return null
+        return synchronized(TaskAuthTemplates) {
+            val template = TaskAuthTemplates.get(ownerKey) ?: return@synchronized null
+            val taskRunId = "$ownerKey:${System.currentTimeMillis()}"
+            val errors = TaskAuthorization.register(template.toScope(taskRunId))
+            if (errors.isNotEmpty()) {
+                AppLog.w(TAG, "task scope for $ownerKey rejected at fire: $errors")
+                return@synchronized null
+            }
+            if (!template.confirmed) {
+                AppLog.w(
+                    TAG,
+                    "task scope for $ownerKey is unconfirmed; calls held pending in-app confirmation",
+                )
+            }
+            taskRunId
         }
-        if (!template.confirmed) {
-            AppLog.w(
-                TAG,
-                "task scope for $ownerKey is unconfirmed; calls held pending in-app confirmation",
-            )
-        }
-        return taskRunId
     }
 
     fun end(taskRunId: String?) {

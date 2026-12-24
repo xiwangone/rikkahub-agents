@@ -4,6 +4,7 @@ import me.rerere.common.http.optString
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
@@ -309,7 +310,7 @@ fun workflowUpdateTool(
                                 put("description", "Full workflow definition with id matching an existing row.")
                             },
                         )
-                        put("task_auth", taskAuthSchemaProperty())
+                        put("task_auth", taskAuthSchemaProperty(allowNull = true))
                     },
                 required = listOf("definition"),
             )
@@ -328,20 +329,31 @@ fun workflowUpdateTool(
                 is WorkflowJson.ParseResult.Ok -> {
                     // Headless authorisation — same check as workflow_create:
                     // an unauthorised action must not be smuggled in via update.
-                    // A fresh task_auth in this call covers its tools; otherwise
-                    // the already-bound template (if any) still covers its own.
+                    // Omitted task_auth leaves its existing binding untouched; an object
+                    // replaces it, while explicit null revokes it. Replacements are always
+                    // parsed as fresh drafts and are not auto-confirmed.
+                    val taskAuthOwner = "workflow:${parsed.definition.id}"
+                    val taskAuthSpecified = json.jsonObjectOrNull?.containsKey("task_auth") == true
+                    val taskAuthRaw = json.jsonObjectOrNull?.get("task_auth")
+                    val revokeTaskAuth = taskAuthRaw == JsonNull
                     val (taskAuth, taskAuthError) =
-                        me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
-                            "workflow:${parsed.definition.id}",
-                            json.jsonObjectOrNull?.get("task_auth"),
-                        )
+                        if (revokeTaskAuth) {
+                            null to null
+                        } else {
+                            me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates.parse(
+                                taskAuthOwner,
+                                taskAuthRaw,
+                            )
+                        }
                     if (taskAuthError != null) {
                         return@Tool errorResponse("bad_task_auth", taskAuthError)
                     }
-                    val covered = taskAuth?.toolNames
-                        ?: me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
-                            .get("workflow:${parsed.definition.id}")?.toolNames
-                        ?: emptySet()
+                    val covered = when {
+                        taskAuth != null -> taskAuth.toolNames
+                        revokeTaskAuth -> emptySet()
+                        else -> me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
+                            .get(taskAuthOwner)?.toolNames.orEmpty()
+                    }
                     me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.headlessAuthorizationDetail(
                         parsed.definition.actions.map { it.tool }.filter { it !in covered },
                         approvalSnapshot(), "workflow",
@@ -364,6 +376,10 @@ fun workflowUpdateTool(
                         )
                     runCatching { repository.upsert(def) }.fold(
                         onSuccess = {
+                            if (taskAuthSpecified) {
+                                me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
+                                    .replace(taskAuthOwner, taskAuth)
+                            }
                             listOf(
                                 UIMessagePart.Text(
                                     buildJsonObject {
@@ -558,15 +574,27 @@ private fun errorResponse(
     )
 
 /** Shared `task_auth` parameter schema for workflow_create / workflow_update. */
-private fun taskAuthSchemaProperty(): JsonObject = buildJsonObject {
-    put("type", "object")
+private fun taskAuthSchemaProperty(allowNull: Boolean = false): JsonObject = buildJsonObject {
+    if (allowNull) {
+        put("type", buildJsonArray {
+            add(JsonPrimitive("object"))
+            add(JsonPrimitive("null"))
+        })
+    } else {
+        put("type", "object")
+    }
     put(
         "description",
         "Optional task-scoped authorisation: {tools:[exact tool names], " +
             "lifetime_minutes?:1..240, max_uses?:int, destinations?:{...}}. " +
             "Covered action tools need no blanket grant; the scope starts " +
             "unconfirmed until the user confirms it in Settings. On update it " +
-            "replaces the bound template and resets it to unconfirmed.",
+            if (allowNull) {
+                "replaces the bound template and resets it to unconfirmed; omit to keep the " +
+                    "current template, or set null to revoke it and active runs."
+            } else {
+                "replaces the bound template and resets it to unconfirmed."
+            },
     )
 }
 

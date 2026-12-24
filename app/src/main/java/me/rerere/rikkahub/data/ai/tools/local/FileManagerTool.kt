@@ -224,6 +224,37 @@ object PathSafetyGuard {
         }
     }
 
+    /**
+     * Recursive deletion must also protect ancestors of sensitive app directories:
+     * checking only the requested path misses a parent whose recursive contents
+     * include databases, preferences, or other protected internal state.
+     */
+    fun checkRecursiveDelete(raw: String?): Violation? {
+        if (raw.isNullOrEmpty() || raw.contains('\u0000')) return null
+        // deleteRecursive removes a top-level symlink itself and never traverses
+        // the target, so a symlink to an ancestor must not be treated as recursive.
+        if (File(raw).isSymlinkEntry()) return null
+        val canonical = try {
+            File(raw).canonicalPath
+        } catch (_: IOException) {
+            return null
+        }
+        val sensitivePaths = OWN_APP_PREFIXES.flatMap { own ->
+            OWN_APP_SENSITIVE_SUBDIRS.map { sub -> own + sub }
+        }
+        val containsSensitivePath = sensitivePaths.any { sensitive ->
+            canonical == "/" || sensitive.startsWith(canonical.trimEnd('/') + "/")
+        }
+        return if (containsSensitivePath) {
+            Violation(
+                "path_blocked",
+                "Internal app database, DataStore, SharedPreferences, and browser profile paths cannot be accessed by file tools."
+            )
+        } else {
+            null
+        }
+    }
+
     fun check(raw: String?): Violation? {
         if (raw.isNullOrEmpty()) {
             return Violation("path_blocked", "Path must not be empty.")
@@ -706,7 +737,9 @@ internal fun deleteOneLocalPath(
     dryRun: Boolean = false,
 ): JsonObject {
     val rawPath = resolveAgentReadPath(rawArg)
-    PathSafetyGuard.check(rawPath)?.let { v ->
+    val safetyViolation = PathSafetyGuard.check(rawPath)
+        ?: if (recursive) PathSafetyGuard.checkRecursiveDelete(rawPath) else null
+    safetyViolation?.let { v ->
         return buildJsonObject {
             put("success", false)
             put("path", rawArg)

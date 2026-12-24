@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NodeCheck: node / IP network quality report. Local only, no upload, no online report.
-# Usage: nodecheck.sh [--all | --only=ip,route,hw] [--no-color] [-p] [--full]
+# Usage: nodecheck.sh [--all | --only=ip,route,hw] [--no-color] [-p] [--full] [--allow-public-ip]
 #   (no args, tty)  interactive module menu; Enter/a = all, e.g. "1 3 5"
 #   --all           all modules, non-interactive
 #   --only=a,b      modules: basic,quality,unlock,ping,route,speed,ipv6,mail (default IP set)
@@ -35,6 +35,7 @@ IP / network quality check (local only, no upload)
   --full           显示完整出口 IP (默认打码后两段; 路由跳点始终完整; 分享打码版仍强制打码) show full egress IP
   -p               出口 IP 打码 (默认; 路由跳点不打码) mask egress IP
   --no-color       无颜色 plain text
+  --allow-public-ip 明确允许向第三方查询公网 IP/归属及 IPv6 (非交互运行的显式授权)
   --install-deps   自动补全依赖 install missing deps
   --no-install     不提示装依赖 skip dependency prompt
   --share=masked|full|none  分享文本: 打码/不打码/不分享 (默认打码; masked 强制打码, 不受 --full 影响, 含全部已选模块)
@@ -82,7 +83,7 @@ EOF
 for arg in "$@"; do
   case "$arg" in
     -h|--help) usage; exit 0;;
-    --all|--everything|--full|--no-color|--color|--install-deps|--no-install|-p) ;;
+    --all|--everything|--full|--no-color|--color|--install-deps|--no-install|-p|--allow-public-ip) ;;
     --only=*|--share=*|--nodes=*|--png|--png=*) ;;
     --json|--check-update|--version|--init-config|--cleanup|--yes|--purge) ;;
     *) echo "nodecheck: 未知参数 $arg, 看 --help" >&2; exit 2;;
@@ -224,6 +225,27 @@ for arg in "$@"; do
       ;;
   esac
 done
+# Egress-IP and IP-ownership lookups disclose the caller's public IP to third parties.
+# Non-interactive runs may explicitly opt in with --allow-public-ip; otherwise ask on a TTY.
+NODECHECK_PUBLIC_IP_OPTIN=0
+for arg in "$@"; do
+  [ "$arg" = "--allow-public-ip" ] && NODECHECK_PUBLIC_IP_OPTIN=1
+done
+if [ "$NODECHECK_PUBLIC_IP_OPTIN" != "1" ] && [ -t 0 ] && [ -e /dev/tty ]; then
+  printf "允许 NodeCheck 向第三方服务查询公网 IP/归属信息？服务方会看到你的公网 IP [y/N] " > /dev/tty
+  read -r _nodecheck_ip_consent < /dev/tty || _nodecheck_ip_consent=""
+  case "$_nodecheck_ip_consent" in y|Y|yes|YES) NODECHECK_PUBLIC_IP_OPTIN=1;; esac
+fi
+export NODECHECK_PUBLIC_IP_OPTIN
+NODECHECK_JSON_MODE=0
+for arg in "$@"; do [ "$arg" = "--json" ] && NODECHECK_JSON_MODE=1; done
+NODECHECK_MISSING_DEPENDENCIES=""
+export NODECHECK_JSON_MODE NODECHECK_MISSING_DEPENDENCIES
+nodecheck_log() {
+  if [ "$NODECHECK_JSON_MODE" = "1" ]; then printf '%s\n' "$*" >&2
+  else printf '%s\n' "$*"
+  fi
+}
 # ---- dependency check (never installs silently) ----
 #   --install-deps  install missing deps without asking
 #   --no-install    skip check prompt, run degraded
@@ -241,7 +263,9 @@ install_deps() {
   local SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
   # source order by egress region: CN -> domestic mirrors first, else official first
   local country=""
-  country=$(curl -s --max-time 5 "http://ip-api.com/json/?fields=countryCode" 2>/dev/null | sed -n 's/.*"countryCode":"\([A-Z]*\)".*/\1/p')
+  if [ "$NODECHECK_PUBLIC_IP_OPTIN" = "1" ]; then
+    country=$(curl -s --max-time 5 "http://ip-api.com/json/?fields=countryCode" 2>/dev/null | sed -n 's/.*"countryCode":"\([A-Z]*\)".*/\1/p')
+  fi
   local mirrors="mirrors.tuna.tsinghua.edu.cn mirrors.aliyun.com mirrors.ustc.edu.cn"
   if [ -f "$HOME/.nodecheck.conf" ]; then
     local _ds; _ds=$(sed -n 's/^dep_sources=//p' "$HOME/.nodecheck.conf" | head -1 | tr ',' ' ')
@@ -289,16 +313,28 @@ install_deps() {
   fi
 }
 if [ -n "$MISSING" ]; then
-  echo "nodecheck: 缺少依赖:$MISSING (相关模块将降级/跳过)"
+  NODECHECK_MISSING_DEPENDENCIES="$MISSING"
+  export NODECHECK_MISSING_DEPENDENCIES
+  nodecheck_log "nodecheck: 缺少依赖:$MISSING (相关模块将降级/跳过)"
   DO_INSTALL=""
   case " $* " in *" --install-deps "*) DO_INSTALL=1;; *" --no-install "*) DO_INSTALL=0;; esac
+  if [ -z "$DO_INSTALL" ] && [ "$NODECHECK_JSON_MODE" = "1" ]; then DO_INSTALL=0; fi
   if [ -z "$DO_INSTALL" ] && [ -t 0 ] && [ -e /dev/tty ]; then
     printf "是否补全安装? [y/N] "
     read -r ans < /dev/tty || ans=""
     case "$ans" in y|Y|yes|YES) DO_INSTALL=1;; *) DO_INSTALL=0;; esac
   fi
   if [ "$DO_INSTALL" = "1" ]; then
-    if install_deps; then
+    if [ "$NODECHECK_JSON_MODE" = "1" ]; then
+      if install_deps >&2; then
+        nodecheck_log "依赖安装完成, 校验:"
+        for c in python3 curl ping mtr traceroute; do
+          command -v $c >/dev/null 2>&1 && nodecheck_log "  $c OK" || nodecheck_log "  $c 仍缺失"
+        done
+      else
+        nodecheck_log "依赖安装失败, 继续降级运行 (不中断)"
+      fi
+    elif install_deps; then
       echo "依赖安装完成, 校验:"
       for c in python3 curl ping mtr traceroute; do
         command -v $c >/dev/null 2>&1 && echo "  $c OK" || echo "  $c 仍缺失"
@@ -311,8 +347,16 @@ if [ -n "$MISSING" ]; then
   fi
 fi
 if ! command -v python3 >/dev/null 2>&1; then
+  if [ "$NODECHECK_JSON_MODE" = "1" ]; then
+    printf '{"status":"failed","error":{"code":"dependency_missing","dependency":"python3","message":"未找到 python3，无法运行完整诊断"},"hint":"安装 python3 后重试；未生成诊断报告"}\n'
+    exit 2
+  fi
   echo "nodecheck: 未找到 python3, 降级基础模式"
-  echo "出口 IP: $(curl -s --max-time 6 https://api.ipify.org 2>/dev/null || echo 未知)"
+  if [ "$NODECHECK_PUBLIC_IP_OPTIN" = "1" ]; then
+    echo "出口 IP: $(curl -s --max-time 6 https://api.ipify.org 2>/dev/null || echo 未知)"
+  else
+    echo "出口 IP: 未查询 (未授权)"
+  fi
   ping -c 3 -W 2 202.96.209.5 2>/dev/null | tail -2 || echo "ping 不可用"
   echo "装 python3 后可跑完整体检"
   exit 0
@@ -320,8 +364,11 @@ fi
 NODECHECK_SELF_PATH=$(resolve_self_path 2>/dev/null || true); export NODECHECK_SELF_PATH
 exec python3 - "$@" <<'PYEOF'
 import json, os, platform, re, shutil, socket, subprocess, sys, urllib.request, urllib.error
-
 ARGS = sys.argv[1:]
+PUBLIC_IP_OPTIN = os.environ.get("NODECHECK_PUBLIC_IP_OPTIN") == "1"
+MISSING_DEPENDENCIES = os.environ.get("NODECHECK_MISSING_DEPENDENCIES", "").strip()
+DEPENDENCY_WARNINGS = ([f"缺少依赖:{MISSING_DEPENDENCIES}，相关模块将降级/跳过"]
+                       if MISSING_DEPENDENCIES else [])
 NO_COLOR = "--no-color" in ARGS or not sys.stdout.isatty() and "--color" not in ARGS
 # When piped for capture, caller can pass --color to keep ANSI.
 if "--color" in ARGS:
@@ -568,58 +615,58 @@ def bar(score, width=24):
 # ---------- collect ----------
 ip = ""
 IP_SOURCES_TRIED = []
-for url in ("https://api.ipify.org", "https://ident.me", "https://ifconfig.me/ip",
-            "https://icanhazip.com", "https://api.ip.sb/ip"):
-    IP_SOURCES_TRIED.append(url)
+info, who, co = {}, {}, {}
+if PUBLIC_IP_OPTIN:
+    for url in ("https://api.ipify.org", "https://ident.me", "https://ifconfig.me/ip",
+                "https://icanhazip.com", "https://api.ip.sb/ip"):
+        IP_SOURCES_TRIED.append(url)
+        try:
+            _, body = fetch(url, 5)
+            cand = body.strip()
+            if re.match(r"^\d+\.\d+\.\d+\.\d+$", cand):
+                ip = cand; break
+        except Exception:
+            pass
+    IP_SOURCES_TRIED.append('ip-api.com')
     try:
-        _, body = fetch(url, 5)
-        cand = body.strip()
-        if re.match(r"^\d+\.\d+\.\d+\.\d+$", cand):
-            ip = cand; break
+        info = fetch_json(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,hosting,proxy,mobile,query", 6)
     except Exception:
         pass
-
-info, who, co = {}, {}, {}
-IP_SOURCES_TRIED.append('ip-api.com')
-try:
-    info = fetch_json(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,hosting,proxy,mobile,query", 6)
-except Exception:
-    pass
-IP_SOURCES_TRIED.append('ipwho.is')
-try:
-    who = fetch_json(f"https://ipwho.is/{ip}", 6)
-except Exception:
-    pass
-IP_SOURCES_TRIED.append('ipapi.co')
-try:
-    co = fetch_json(f"https://ipapi.co/{ip}/json/", 6)
-except Exception:
-    pass
-# derive egress IP from whichever source answered (ipify 失败时
-# 旧版留空且给假结论; 现在多源回退, 全失败明确标未知)
-if not ip:
-    ip = (info.get("query") or (who.get("ip") if isinstance(who, dict) else "")
-          or co.get("ip") or "")
-if not ip or not (info or who or co):
-    for _url in ("https://ipwho.is/", "https://ipapi.co/json/",
-                 "http://ip-api.com/json/?fields=status,country,regionName,city,isp,org,as,hosting,proxy,mobile,query"):
-        IP_SOURCES_TRIED.append(_url)
-        try:
-            _d = fetch_json(_url, 6)
-        except Exception:
-            continue
-        if not isinstance(_d, dict):
-            continue
-        if _d.get("query") and not info:
-            info = _d
-        elif _d.get("ip") and _d.get("connection") and not who:
-            who = _d
-        elif _d.get("ip") and not co:
-            co = _d
-        if not ip:
-            ip = _d.get("query") or _d.get("ip") or ""
-        if ip and (info or who or co):
-            break
+    IP_SOURCES_TRIED.append('ipwho.is')
+    try:
+        who = fetch_json(f"https://ipwho.is/{ip}", 6)
+    except Exception:
+        pass
+    IP_SOURCES_TRIED.append('ipapi.co')
+    try:
+        co = fetch_json(f"https://ipapi.co/{ip}/json/", 6)
+    except Exception:
+        pass
+    # derive egress IP from whichever source answered (ipify 失败时
+    # 旧版留空且给假结论; 现在多源回退, 全失败明确标未知)
+    if not ip:
+        ip = (info.get("query") or (who.get("ip") if isinstance(who, dict) else "")
+              or co.get("ip") or "")
+    if not ip or not (info or who or co):
+        for _url in ("https://ipwho.is/", "https://ipapi.co/json/",
+                     "http://ip-api.com/json/?fields=status,country,regionName,city,isp,org,as,hosting,proxy,mobile,query"):
+            IP_SOURCES_TRIED.append(_url)
+            try:
+                _d = fetch_json(_url, 6)
+            except Exception:
+                continue
+            if not isinstance(_d, dict):
+                continue
+            if _d.get("query") and not info:
+                info = _d
+            elif _d.get("ip") and _d.get("connection") and not who:
+                who = _d
+            elif _d.get("ip") and not co:
+                co = _d
+            if not ip:
+                ip = _d.get("query") or _d.get("ip") or ""
+            if ip and (info or who or co):
+                break
 # a source that answered with an error payload is not evidence:
 # drop it so type/risk fall back to unknown instead of a fake conclusion
 if isinstance(info, dict) and info.get("status") not in (None, "success"):
@@ -635,6 +682,7 @@ if isinstance(co, dict) and co.get("error"):
 if isinstance(co, dict) and co and not co.get("ip") and not co.get("org") and not co.get("country_name"):
     co = {}
 ip_query_ok = bool(ip and (info or who or co))
+IP_QUERY_SKIPPED = not PUBLIC_IP_OPTIN
 
 hosting_votes = []
 if info and "hosting" in info:
@@ -1072,11 +1120,11 @@ if on("speed"):
 # ---------- IPv6 ----------
 ipv6 = ""
 try:
-    if not on("ipv6"): raise RuntimeError("skip")
-    _, body = fetch("https://api6.ipify.org", 6)
-    cand = body.strip()
-    if ":" in cand:
-        ipv6 = cand
+    if PUBLIC_IP_OPTIN and on("ipv6"):
+        _, body = fetch("https://api6.ipify.org", 6)
+        cand = body.strip()
+        if ":" in cand:
+            ipv6 = cand
 except Exception:
     pass
 def mask_ipv6(a):
@@ -1716,13 +1764,15 @@ def _field(name, ok, reason="", partial_reason=""):
     COMPLETENESS.append((name, _st, partial_reason or reason))
 if on("basic") or on("quality"):
     _src_note = f"已试 {len(IP_SOURCES_TRIED)} 源"
-    _field("出口IP", bool(ip), _src_note)
-    _field("ASN", asn != "-", _src_note)
-    _field("组织", org != "-", _src_note)
-    _field("地区", country != "-" and city != "-", _src_note)
+    _not_consented = "未查询（未授权）" if IP_QUERY_SKIPPED else ""
+    _field("出口IP", bool(ip), _src_note, _not_consented)
+    _field("ASN", asn != "-", _src_note, _not_consented)
+    _field("组织", org != "-", _src_note, _not_consented)
+    _field("地区", country != "-" and city != "-", _src_note, _not_consented)
 if on("quality"):
-    _field("IP类型", risk is not None, "查询失败标未知")
-    _field("风险评分", risk is not None, "查询失败标未知")
+    _not_consented = "未查询（未授权）" if IP_QUERY_SKIPPED else ""
+    _field("IP类型", risk is not None, "查询失败标未知", _not_consented)
+    _field("风险评分", risk is not None, "查询失败标未知", _not_consented)
 if on("unlock"):
     _bad = [n for n, st, _c in unlocks if "不可达" in st]
     _field("解锁可达", not _bad, "6 站均不可达",
@@ -1741,7 +1791,7 @@ if on("speed"):
     _field("国内测速", not _bad, "镜像均失败",
            f"{'/'.join(_bad)} 失败" if 0 < len(_bad) < len(speeds) else "")
 if on("ipv6"):
-    _field("IPv6", bool(ipv6), "无 IPv6/不通")
+    _field("IPv6", bool(ipv6), "无 IPv6/不通", "未查询（未授权）" if IP_QUERY_SKIPPED else "")
 if on("mail"):
     _field("邮箱黑名单", bl_listed is not None and bl_total >= len(DNSBLS),
            "DNSBL 无有效库",
@@ -1791,7 +1841,10 @@ if on("basic") or on("quality") or on("ipv6") or on("mail"):
                   else "▎IPv6" if on("ipv6") else "▎邮箱端口/黑名单")
     print(bold(cyan(_sec_title)))
     if not ip_query_ok and (on("basic") or on("quality")):
-        print(yellow("  IP 查询失败: 网络/源不可达 (多源回退均无响应), 类型/风险未知"))
+        if IP_QUERY_SKIPPED:
+            print(yellow("  公网 IP 查询未执行（未授权）；类型/风险未知"))
+        else:
+            print(yellow("  IP 查询失败: 网络/源不可达 (多源回退均无响应), 类型/风险未知"))
     if on("basic"): print(f"  出口 IP    {mask_ip(ip) if ip else '-'}")
     if on("basic"): print(f"  ASN        {asn}")
     if on("basic"): print(f"  组织       {org}")
@@ -1801,7 +1854,8 @@ if on("basic") or on("quality") or on("ipv6") or on("mail"):
         print(f"  风险评分   {bar(risk)} {risk if risk is not None else '-'}/100" + delta("risk", invert=True))
         _hits = [f for f in risk_factors if f[1]]
         if risk is None:
-            print("  主要风险   " + yellow("未知 (IP 查询失败, 不下结论)"))
+            _risk_unknown_reason = "未查询（未授权，不下结论）" if IP_QUERY_SKIPPED else "IP 查询失败，不下结论"
+            print("  主要风险   " + yellow("未知 (" + _risk_unknown_reason + ")"))
         elif _hits:
             print("  主要风险   " + " · ".join(red(n) for n, _f, _src in _hits))
         else:
@@ -1810,7 +1864,11 @@ if on("basic") or on("quality") or on("ipv6") or on("mail"):
             _mark = yellow("未知") if risk is None else _hit(_f)
             print(f"    {_pad_risk(_n)} {_mark}  " + dim(_src))
         print(dim("    评分口径: 类型判定加权估算, 仅供参考; 黑名单命中为硬指标"))
-    if on("ipv6"): print(f"  IPv6       {green(mask_ipv6(ipv6)) if ipv6 else yellow(mask_ipv6(ipv6))}")
+    if on("ipv6"):
+        if IP_QUERY_SKIPPED:
+            print("  IPv6       " + yellow("未查询（未授权）"))
+        else:
+            print(f"  IPv6       {green(mask_ipv6(ipv6)) if ipv6 else yellow(mask_ipv6(ipv6))}")
     bl_txt = "-" if bl_listed is None else f"{bl_listed}/{bl_total} 个黑名单(硬)命中" + (f" · 另 {bl_soft} 库为 PBL 动态池 (住宅常态, 不计)" if bl_soft else "")
     if on("mail"): print(f"  邮箱黑名单 {green(bl_txt) if bl_listed == 0 else yellow(bl_txt)}" + delta("bl_listed", invert=True))
     if on("mail") and bl_detail: print(dim(f"  黑名单明细 {' · '.join(bl_detail)}"))
@@ -2015,6 +2073,16 @@ if JSON_MODE:
       "bl_listed":bl_listed,"bl_soft":bl_soft,"bl_detail":bl_detail,"specs":specs,
       "risk_factors":[{"name":n,"hit":f,"source":src} for n,f,src in risk_factors],
       "selected":SELECTED,"ip_sources_tried":len(IP_SOURCES_TRIED),
+      "ip_query_status":"not_consented" if IP_QUERY_SKIPPED else ("success" if ip_query_ok else "failed"),
+      "ip_query_skipped":IP_QUERY_SKIPPED,
+      "ip_query_reason":("未授权，未发起第三方查询" if IP_QUERY_SKIPPED else
+                         "查询成功" if ip_query_ok else "已授权但多源查询均无有效响应"),
+      "ip_query_hint":("未授权；未联系公网 IP 查询服务" if IP_QUERY_SKIPPED else
+                       "查询失败，不要将其当作有效结果；检查网络或服务后再重试"
+                       if not ip_query_ok else "查询成功"),
+      "warnings":DEPENDENCY_WARNINGS,
+      "errors":([] if IP_QUERY_SKIPPED or ip_query_ok else
+                ["公网 IP/归属查询失败：多源回退均无有效响应"]),
       "ports":[{"port":p,"name":n,"open":o} for p,n,o in port_scan],
       "dns":{"servers":[{"label":l,"server":sv,"rcode":rc,"ips":ips,"ms":ms}
                         for l,sv,rc,ips,ms in dns_check.get("servers",[])],

@@ -581,9 +581,15 @@ class SkillSourceStore(
             SkillOriginType.REMOTE_GITHUB -> fetchGitHubPackage(meta)
             else -> {
                 val url = meta.sourceUrl ?: throw SkillSourceGoneException("missing source url")
-                // The bound address is the user's explicit source, so its exact host
-                // may be private; every other hop stays behind the egress guard.
-                mapOf("SKILL.md" to fetchBytes(url, SkillManager.MAX_SKILL_FILE_BYTES, boundHostOf(url)))
+                // Only an explicitly private/LAN source host is exempted; a public
+                // hostname remains guarded against DNS rebinding to private space.
+                mapOf(
+                    "SKILL.md" to fetchBytes(
+                        url,
+                        SkillManager.MAX_SKILL_FILE_BYTES,
+                        explicitPrivateSkillSourceHost(url),
+                    ),
+                )
             }
         }
 
@@ -717,9 +723,6 @@ private fun writePackageDir(dir: File, files: Map<String, ByteArray>): Boolean {
         false
     }
 }
-
-private fun boundHostOf(url: String): String? =
-    runCatching { URI(url).host }.getOrNull()
 
 private fun backupDir(skillsDir: File, skillName: String): File =
     skillsDir.resolve(VERSIONS_DIR).resolve(skillName).resolve("previous")

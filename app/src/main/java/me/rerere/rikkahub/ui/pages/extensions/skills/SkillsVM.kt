@@ -33,6 +33,7 @@ import me.rerere.rikkahub.skills.SkillStoreRepository
 import me.rerere.rikkahub.skills.SkillStoreSource
 import me.rerere.rikkahub.skills.SkillStoreSourceStore
 import me.rerere.rikkahub.skills.SkillUrlImporter
+import me.rerere.rikkahub.skills.isPrivateSkillCatalogEntryAllowed
 import me.rerere.rikkahub.skills.SkillZipError
 import me.rerere.rikkahub.skills.SkillZipImporter
 import me.rerere.rikkahub.skills.loadCatalogFromAssets
@@ -334,6 +335,8 @@ class SkillsVM(
                 withContext(Dispatchers.Main) { onResult(false, "skill_catalog_install_failed") }
                 return@launch
             }
+            val configuredSources =
+                if (entry.sourceId != null) sourceStore.currentSources() else emptyList()
             val result =
                 withTimeoutOrNull(30_000) {
                     // The catalog entry the user tapped pins the expected name: a
@@ -344,7 +347,11 @@ class SkillsVM(
                         url,
                         expectedName = entry.name,
                         allowOverwrite = allowOverwrite,
-                        allowPrivateHost = entry.sourceId != null,
+                        allowPrivateHost = isPrivateSkillCatalogEntryAllowed(
+                            sourceId = entry.sourceId,
+                            entryUrl = url,
+                            configuredSources = configuredSources,
+                        ),
                     )
                 }
             val (ok, msg) =

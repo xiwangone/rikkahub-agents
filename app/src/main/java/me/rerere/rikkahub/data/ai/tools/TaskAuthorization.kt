@@ -93,6 +93,8 @@ object TaskAuthorization {
         val expansions: Int = 0,
         /** Resource versions the approval was bound to; a changed version voids the grant. */
         val resourceVersions: Map<String, String> = emptyMap(),
+        /** Stable owner binding used for precise template replacement/revocation. */
+        val ownerKey: String? = null,
     ) {
         val includesShell: Boolean get() = toolNames.any { it in SHELL_TOOLS }
     }
@@ -213,6 +215,22 @@ object TaskAuthorization {
         publishScopes()
         AppLog.i(TAG, "revoked task scope $taskRunId")
         return true
+    }
+
+    /** Immediately invalidate materialised run scopes bound to one workflow or cron owner. */
+    fun revokeForOwner(ownerKey: String): Int {
+        var revoked = 0
+        entries.forEach { (taskRunId, entry) ->
+            if (entry.scope.ownerKey == ownerKey) {
+                entry.scope = entry.scope.copy(state = State.REVOKED)
+                if (entries.remove(taskRunId, entry)) revoked++
+            }
+        }
+        if (revoked > 0) {
+            publishScopes()
+            AppLog.i(TAG, "revoked $revoked task scopes for $ownerKey")
+        }
+        return revoked
     }
 
     /** Drop a finished run's scope and its intent log. */
