@@ -1123,7 +1123,7 @@
   <string name="setting_page_default_model_desc">تعيين نماذج افتراضية لكل ميزة</string>
   <string name="setting_page_display_setting">إعدادات العرض</string>
   <string name="setting_page_display_setting_desc">إدارة إعدادات العرض</string>
-  <string name="setting_page_documentation">وثائق RikkaHub</string>
+  <string name="setting_page_documentation">وثائق Yao</string>
   <string name="setting_page_documentation_desc">عرض تعليمات استخدام التطبيق ووثائق المساعدة</string>
   <string name="setting_page_dynamic_color">الألوان الديناميكية</string>
   <string name="setting_page_dynamic_color_desc">استخدام الألوان الديناميكية</string>
@@ -1492,10 +1492,10 @@
   <string name="assistant_page_local_tools_phone_use_title">استخدام الهاتف</string>
   <string name="assistant_page_local_tools_phone_use_desc">اسمح للذكاء الاصطناعي بقراءة الشاشة والتحكم في التطبيقات الأخرى على هذا الهاتف</string>
   <string name="assistant_page_local_tools_phone_use_service_off">خدمة إمكانية الوصول متوقفة. أطفئ هذا المفتاح ثم أعد تشغيله لفتح الإعدادات. إذا جعل النظام هذا الخيار باهتًا، فاسمح بالإعدادات المقيّدة لهذا التطبيق من معلومات التطبيق أولًا.</string>
-  <string name="assistant_page_local_tools_phone_use_enable_service">فعّل \"RikkaHub Phone Use\" في إعدادات إمكانية الوصول</string>
+  <string name="assistant_page_local_tools_phone_use_enable_service">فعّل \"Yao Phone Use\" في إعدادات إمكانية الوصول</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">فعّل النافذة العائمة في الخلفية أولًا</string>
   <string name="phone_use_accessibility_description">يتيح مساعد الذكاء الاصطناعي قراءة الشاشة وتنفيذ النقرات والسحب وإدخال النص نيابةً عنك عند تمكين أداة استخدام الهاتف. لن يُنفَّذ أي شيء ما لم يكن المساعد ينفّذ مهمة طلبتها.</string>
-  <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>
+  <string name="phone_use_accessibility_label" translatable="false">Yao Phone Use</string>
   <string name="assistant_page_local_tools_app_launcher_title">مشغّل التطبيقات</string>
   <string name="assistant_page_local_tools_app_launcher_desc">فتح التطبيقات المثبتة باسم الحزمة (مثل Termux، الإعدادات) وسرد التطبيقات المتاحة. يقترن بأتمتة الشاشة للتحكم الكامل في الواجهة.</string>
   <string name="assistant_page_local_tools_notifications_title">إدراك الإشعارات</string>
@@ -5291,8 +5291,8 @@
   <string name="setting_ssh_deploy_verify_failed">تمت كتابة المفتاح لكن فشل التحقق من الدخول به: %1$s</string>
   <string name="setting_app_icon_hint">يُطبَّق بعد العودة إلى الشاشة الرئيسية. إذا بقي رمز قديم على الشاشة الرئيسية أو الشريط الجانبي فاحذفه وأضف التطبيق من جديد.</string>
   <string name="setting_ssh_deploy_auth_failed_hint">لا يمكن الدخول بهذه البيانات: المفتاح المنشأ حديثاً ليس على الخادم بعد ولا يمكنه نشر نفسه. أدخل كلمة المرور أو اختر مفتاحاً يعمل بالفعل ثم أعد النشر.</string>
-  <string name="assistant_page_local_tools_phone_use_restart_service">أوقف "RikkaHub Phone Use" ثم شغّله مرة أخرى من إعدادات إمكانية الوصول</string>
-  <string name="assistant_page_local_tools_phone_use_service_stopped">أوقفت النظام خدمة إمكانية الوصول، رغم أن الإعدادات لا تزال تُظهرها قيد التشغيل (بعض الهواتف تفعل ذلك بعد إزالة التطبيق من التطبيقات الأخيرة). أوقف هذا المفتاح ثم شغّله مرة أخرى لفتح الإعدادات، ثم أوقف "RikkaHub Phone Use" وشغّله هناك. تثبيت RikkaHub في التطبيقات الأخيرة والسماح بالتشغيل التلقائي يمنع تكرار ذلك.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">أوقف "Yao Phone Use" ثم شغّله مرة أخرى من إعدادات إمكانية الوصول</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">أوقفت النظام خدمة إمكانية الوصول، رغم أن الإعدادات لا تزال تُظهرها قيد التشغيل (بعض الهواتف تفعل ذلك بعد إزالة التطبيق من التطبيقات الأخيرة). أوقف هذا المفتاح ثم شغّله مرة أخرى لفتح الإعدادات، ثم أوقف "Yao Phone Use" وشغّله هناك. تثبيت Yao في التطبيقات الأخيرة والسماح بالتشغيل التلقائي يمنع تكرار ذلك.</string>
   <string name="safe_mode_export">تصدير حزمة إنقاذ البيانات</string>
   <string name="safe_mode_exporting">جارٍ التصدير…</string>
   <string name="safe_mode_export_success">تم تصدير حزمة الإنقاذ</string>

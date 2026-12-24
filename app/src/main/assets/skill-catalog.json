@@ -148,7 +148,7 @@
     {
       "name": "openclaw-converter",
       "title": "OpenClaw 转换",
-      "description": "把 OpenClaw 技能转换成 RikkaHub 兼容的技能。",
+      "description": "把 OpenClaw 技能转换成 Yao 兼容的技能。",
       "category": "automation",
       "size_kb": 4,
       "compatibility": "any",

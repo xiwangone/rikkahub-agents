@@ -1058,7 +1058,7 @@
   <string name="setting_page_default_model_desc">Установить модели по умолчанию для каждой функции</string>
   <string name="setting_page_display_setting">Настройки отображения</string>
   <string name="setting_page_display_setting_desc">Управление настройками отображения</string>
-  <string name="setting_page_documentation">Документация RikkaHub</string>
+  <string name="setting_page_documentation">Документация Yao</string>
   <string name="setting_page_documentation_desc">Просмотрите инструкции по использованию приложения и справочную документацию</string>
   <string name="setting_page_dynamic_color">Динамический цвет</string>
   <string name="setting_page_dynamic_color_desc">Динамически создавать цвета темы приложения на основе обоев</string>
@@ -1519,10 +1519,10 @@
   <string name="assistant_page_local_tools_phone_use_title">Использование телефона</string>
   <string name="assistant_page_local_tools_phone_use_desc">Разрешить ИИ читать экран и управлять другими приложениями на этом телефоне</string>
   <string name="assistant_page_local_tools_phone_use_service_off">Служба доступности выключена. Выключите и снова включите этот переключатель, чтобы открыть настройки. Если система сделает этот пункт серым, сначала разрешите ограниченные настройки для этого приложения в разделе «Информация о приложении».</string>
-  <string name="assistant_page_local_tools_phone_use_enable_service">Включите \"RikkaHub Phone Use\" в настройках специальных возможностей</string>
+  <string name="assistant_page_local_tools_phone_use_enable_service">Включите \"Yao Phone Use\" в настройках специальных возможностей</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">Сначала включите фоновое плавающее окно</string>
   <string name="phone_use_accessibility_description">Позволяет ИИ-ассистенту читать экран и выполнять за вас нажатия, свайпы и ввод текста, когда вы включаете инструмент Phone Use. Ничего не выполняется, если ассистент не выполняет задачу, которую вы запросили.</string>
-  <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>
+  <string name="phone_use_accessibility_label" translatable="false">Yao Phone Use</string>
   <string name="assistant_page_local_tools_screen_automation_title">Автоматизация экрана</string>
   <string name="assistant_page_local_tools_section_automation">Автоматизация</string>
   <string name="assistant_page_local_tools_section_existing">Встроенные инструменты</string>
@@ -5288,8 +5288,8 @@
   <string name="setting_ssh_deploy_verify_failed">Ключ записан, но повторная проверка входа ключом не удалась: %1$s</string>
   <string name="setting_app_icon_hint">Применяется после возврата на главный экран. Если на главном экране или в боковой панели остался старый значок, удалите его и добавьте приложение заново.</string>
   <string name="setting_ssh_deploy_auth_failed_hint">Не удаётся войти с текущими учётными данными: только что созданный ключ ещё не на сервере и не может развернуть сам себя. Укажите пароль или выберите ключ, который уже работает, и повторите.</string>
-  <string name="assistant_page_local_tools_phone_use_restart_service">Выключите и снова включите "RikkaHub Phone Use" в настройках специальных возможностей</string>
-  <string name="assistant_page_local_tools_phone_use_service_stopped">Система остановила службу специальных возможностей, хотя в настройках она по-прежнему отображается как включённая (на некоторых телефонах так бывает после смахивания приложения из недавних). Выключите и снова включите этот переключатель, чтобы открыть настройки, затем выключите и включите "RikkaHub Phone Use" там. Закрепление RikkaHub в недавних приложениях и разрешение автозапуска предотвращают повторение.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">Выключите и снова включите "Yao Phone Use" в настройках специальных возможностей</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">Система остановила службу специальных возможностей, хотя в настройках она по-прежнему отображается как включённая (на некоторых телефонах так бывает после смахивания приложения из недавних). Выключите и снова включите этот переключатель, чтобы открыть настройки, затем выключите и включите "Yao Phone Use" там. Закрепление Yao в недавних приложениях и разрешение автозапуска предотвращают повторение.</string>
   <string name="safe_mode_export">Экспорт архива для восстановления данных</string>
   <string name="safe_mode_exporting">Экспорт…</string>
   <string name="safe_mode_export_success">Архив для восстановления экспортирован</string>

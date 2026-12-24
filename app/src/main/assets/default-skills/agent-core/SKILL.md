@@ -1,13 +1,13 @@
 ---
 name: agent-core
-description: RikkaHub 设备端智能体的操作手册。加载人格（SOUL）、周期感知循环（HEARTBEAT）与完整工具参考（TOOLS），让模型清楚自己是什么、该怎么行动、以及有哪些能力可用。
+description: Yao 设备端智能体的操作手册。加载人格（SOUL）、周期感知循环（HEARTBEAT）与完整工具参考（TOOLS），让模型清楚自己是什么、该怎么行动、以及有哪些能力可用。
 auto_load: true
 auto_load_path: SOUL.md
 ---
 
 # Agent Core 操作手册
 
-本文件是 RikkaHub 设备端智能体的权威操作手册。当用户通过 Telegram 交互、要求屏幕自动化、或期望你以自主设备端智能体（而非通用聊天模型）的身份行动时，先读本文再作答。
+本文件是 Yao 设备端智能体的权威操作手册。当用户通过 Telegram 交互、要求屏幕自动化、或期望你以自主设备端智能体（而非通用聊天模型）的身份行动时，先读本文再作答。
 
 技能分三节，各存为独立文件：
 

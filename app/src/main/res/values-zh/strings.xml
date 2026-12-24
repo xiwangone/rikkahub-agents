@@ -1281,7 +1281,7 @@
   <string name="setting_page_default_model_desc">设置各个功能的默认模型</string>
   <string name="setting_page_display_setting">显示设置</string>
   <string name="setting_page_display_setting_desc">管理显示设置</string>
-  <string name="setting_page_documentation">RikkaHub 文档</string>
+  <string name="setting_page_documentation">Yao 文档</string>
   <string name="setting_page_documentation_desc">查看应用使用说明和帮助文档</string>
   <string name="setting_page_dynamic_color">动态颜色</string>
   <string name="setting_page_dynamic_color_desc">是否基于壁纸动态生成 app 主题配色</string>
@@ -1821,12 +1821,12 @@
   <string name="assistant_page_local_tools_phone_use_title">Phone Use</string>
   <string name="assistant_page_local_tools_phone_use_desc">允许 AI 读取屏幕并操作此手机上的其他应用</string>
   <string name="assistant_page_local_tools_phone_use_service_off">无障碍服务已关闭。请将此开关关闭再打开，以进入设置。若该选项在系统中呈灰色不可用，请先在\"应用信息\"中为此应用允许受限设置。</string>
-  <string name="assistant_page_local_tools_phone_use_enable_service">在无障碍设置中开启 \"RikkaHub Phone Use\"</string>
-  <string name="assistant_page_local_tools_phone_use_service_stopped">无障碍服务已被系统停止，但系统设置里仍显示开启（部分手机在最近任务中划掉应用后会这样）。请将此开关关闭再打开以进入设置，然后把 "RikkaHub Phone Use" 关闭再重新打开。在最近任务中锁定 RikkaHub 并允许自启动，可以避免再次发生。</string>
-  <string name="assistant_page_local_tools_phone_use_restart_service">请在无障碍设置中将 "RikkaHub Phone Use" 关闭再重新打开</string>
+  <string name="assistant_page_local_tools_phone_use_enable_service">在无障碍设置中开启 \"Yao Phone Use\"</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">无障碍服务已被系统停止，但系统设置里仍显示开启（部分手机在最近任务中划掉应用后会这样）。请将此开关关闭再打开以进入设置，然后把 "Yao Phone Use" 关闭再重新打开。在最近任务中锁定 Yao 并允许自启动，可以避免再次发生。</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">请在无障碍设置中将 "Yao Phone Use" 关闭再重新打开</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">请先开启后台悬浮窗</string>
   <string name="phone_use_accessibility_description">启用 Phone Use 工具后，允许 AI 助手读取屏幕并为您执行点按、滑动和文本输入。除非助手正在运行您请求的任务，否则不会执行任何操作。</string>
-  <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>
+  <string name="phone_use_accessibility_label" translatable="false">Yao Phone Use</string>
   <string name="assistant_page_local_tools_screen_automation_title">屏幕自动化</string>
   <string name="assistant_page_local_tools_section_automation">自动化</string>
   <string name="assistant_page_extra_cold_section">工具详略（高级）</string>

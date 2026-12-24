@@ -1063,7 +1063,7 @@
   <string name="setting_page_default_model_desc">각 기능의 기본 모델 설정</string>
   <string name="setting_page_display_setting">디스플레이 설정</string>
   <string name="setting_page_display_setting_desc">디스플레이 설정 관리</string>
-  <string name="setting_page_documentation">RikkaHub 문서</string>
+  <string name="setting_page_documentation">Yao 문서</string>
   <string name="setting_page_documentation_desc">앱 사용법 및 도움말 문서 보기</string>
   <string name="setting_page_dynamic_color">동적 색상</string>
   <string name="setting_page_dynamic_color_desc">배경화면을 기반으로 앱 테마 색상을 동적으로 생성할지 여부</string>
@@ -1521,10 +1521,10 @@
   <string name="assistant_page_local_tools_phone_use_title">휴대폰 사용</string>
   <string name="assistant_page_local_tools_phone_use_desc">AI가 화면을 읽고 이 휴대전화의 다른 앱을 조작하도록 허용</string>
   <string name="assistant_page_local_tools_phone_use_service_off">접근성 서비스가 꺼져 있습니다. 설정을 열려면 이 스위치를 껐다가 다시 켜세요. 시스템에서 해당 옵션이 회색으로 비활성화되어 있으면 먼저 앱 정보에서 이 앱의 제한된 설정을 허용하세요.</string>
-  <string name="assistant_page_local_tools_phone_use_enable_service">접근성 설정에서 \"RikkaHub Phone Use\"를 켜세요</string>
+  <string name="assistant_page_local_tools_phone_use_enable_service">접근성 설정에서 \"Yao Phone Use\"를 켜세요</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">먼저 백그라운드 플로팅 창을 켜세요</string>
   <string name="phone_use_accessibility_description">Phone Use 도구를 활성화하면 AI 어시스턴트가 화면을 읽고 사용자를 대신해 탭, 스와이프, 텍스트 입력을 수행할 수 있습니다. 어시스턴트가 요청한 작업을 실행 중인 경우가 아니면 아무 작업도 수행되지 않습니다.</string>
-  <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>
+  <string name="phone_use_accessibility_label" translatable="false">Yao Phone Use</string>
   <string name="assistant_page_local_tools_screen_automation_title">화면 자동화</string>
   <string name="assistant_page_local_tools_section_automation">자동화</string>
   <string name="assistant_page_local_tools_section_existing">기본 제공 도구</string>
@@ -5284,8 +5284,8 @@
   <string name="setting_ssh_deploy_verify_failed">키는 기록되었지만 키 로그인 재확인에 실패했습니다: %1$s</string>
   <string name="setting_app_icon_hint">홈 화면으로 돌아가면 적용됩니다. 홈 화면이나 사이드바에 이전 아이콘이 남아 있으면 삭제 후 다시 추가하세요.</string>
   <string name="setting_ssh_deploy_auth_failed_hint">현재 자격 증명으로는 로그인할 수 없습니다. 새로 만든 키는 아직 서버에 없어 스스로를 배포할 수 없습니다. 비밀번호를 입력하거나 이미 로그인되는 키를 선택한 뒤 다시 배포하세요.</string>
-  <string name="assistant_page_local_tools_phone_use_restart_service">접근성 설정에서 "RikkaHub Phone Use"를 껐다가 다시 켜세요</string>
-  <string name="assistant_page_local_tools_phone_use_service_stopped">시스템이 접근성 서비스를 중지했지만 시스템 설정에는 여전히 켜짐으로 표시됩니다(일부 휴대폰은 최근 앱에서 앱을 밀어 닫은 후 이렇게 됩니다). 이 스위치를 껐다가 다시 켜서 설정으로 들어간 다음 "RikkaHub Phone Use"를 껐다가 다시 켜세요. 최근 앱에서 RikkaHub를 고정하고 자동 실행을 허용하면 다시 발생하지 않습니다.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">접근성 설정에서 "Yao Phone Use"를 껐다가 다시 켜세요</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">시스템이 접근성 서비스를 중지했지만 시스템 설정에는 여전히 켜짐으로 표시됩니다(일부 휴대폰은 최근 앱에서 앱을 밀어 닫은 후 이렇게 됩니다). 이 스위치를 껐다가 다시 켜서 설정으로 들어간 다음 "Yao Phone Use"를 껐다가 다시 켜세요. 최근 앱에서 Yao를 고정하고 자동 실행을 허용하면 다시 발생하지 않습니다.</string>
   <string name="safe_mode_export">데이터 복구 아카이브 내보내기</string>
   <string name="safe_mode_exporting">내보내는 중…</string>
   <string name="safe_mode_export_success">복구 아카이브를 내보냈습니다</string>

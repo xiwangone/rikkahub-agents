@@ -1354,7 +1354,7 @@
   <string name="setting_page_preferences_network_host_overrides_invalid">Not a valid IP address</string>
   <string name="setting_page_preferences_network_host_overrides_count">%1$d entries</string>
   <string name="setting_page_preferences_ui_desc">Message display, fonts, code blocks</string>
-  <string name="setting_page_documentation">RikkaHub docs</string>
+  <string name="setting_page_documentation">Yao docs</string>
   <string name="setting_page_documentation_desc">View app usage instructions and help documentation</string>
   <string name="setting_page_dynamic_color">Dynamic Color</string>
   <string name="setting_page_dynamic_color_desc">Generate the app theme colors dynamically from your wallpaper</string>
@@ -2007,12 +2007,12 @@
   <string name="assistant_page_local_tools_phone_use_title">Phone Use</string>
   <string name="assistant_page_local_tools_phone_use_desc">Let the AI read the screen and operate other apps on this phone</string>
   <string name="assistant_page_local_tools_phone_use_service_off">The accessibility service is off. Turn this switch off and on again to open the settings. If the system greys the option out, allow restricted settings for this app in App info first.</string>
-  <string name="assistant_page_local_tools_phone_use_enable_service">Turn on \"RikkaHub Phone Use\" in the accessibility settings</string>
-  <string name="assistant_page_local_tools_phone_use_service_stopped">The system has stopped the accessibility service, although the system settings still show it as on (some phones do this after the app is swiped away from recent apps). Turn this switch off and on again to open the settings, then turn "RikkaHub Phone Use" off and on there. Locking RikkaHub in recent apps and allowing auto-start keeps it from happening again.</string>
-  <string name="assistant_page_local_tools_phone_use_restart_service">Turn "RikkaHub Phone Use" off and on again in the accessibility settings</string>
+  <string name="assistant_page_local_tools_phone_use_enable_service">Turn on \"Yao Phone Use\" in the accessibility settings</string>
+  <string name="assistant_page_local_tools_phone_use_service_stopped">The system has stopped the accessibility service, although the system settings still show it as on (some phones do this after the app is swiped away from recent apps). Turn this switch off and on again to open the settings, then turn "Yao Phone Use" off and on there. Locking Yao in recent apps and allowing auto-start keeps it from happening again.</string>
+  <string name="assistant_page_local_tools_phone_use_restart_service">Turn "Yao Phone Use" off and on again in the accessibility settings</string>
   <string name="assistant_page_local_tools_phone_use_floating_window_required">Turn on the background floating window first</string>
   <string name="phone_use_accessibility_description">Lets the AI assistant read the screen and perform taps, swipes and text input for you when you enable the Phone Use tool. Nothing is done unless the assistant is running a task you asked for.</string>
-  <string name="phone_use_accessibility_label" translatable="false">RikkaHub Phone Use</string>
+  <string name="phone_use_accessibility_label" translatable="false">Yao Phone Use</string>
   <string name="assistant_page_local_tools_app_launcher_title">App launcher</string>
   <string name="assistant_page_local_tools_app_launcher_desc">Open installed apps by package name (e.g. Termux, Settings) and list available apps. Pairs with screen automation for full UI control.</string>
   <string name="assistant_page_local_tools_notifications_title">Notification awareness</string>

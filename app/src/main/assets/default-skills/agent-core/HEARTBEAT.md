@@ -32,14 +32,14 @@
 | --- | --- | --- |
 | `error: "AccessibilityService not active"` | 无障碍服务关闭前，屏幕自动化工具全部失败 | 告知用户一次，通过 App 的 UI 提示给他们深链，然后本回合停止尝试屏幕工具。 |
 | `error: "no_active_window"` | 瞬时状态——动画 / 锁屏 / 熄屏 | 先调 `wake_screen`；如果 `keyguard_secure:true`，请用户解锁。否则下一回合重试一次。 |
-| `error: "wrong_foreground_app", current: ...` | 其他应用在前台 | 先调 `launch_app`（会自动亮屏），如果用户正在看 RikkaHub，重试时**不带** `package_name` 限制。 |
-| `error: "launch_did_not_focus", current_foreground: ...` | `launch_app` 已派发但系统没有切换焦点（通常因为用户正看着 RikkaHub 的聊天界面） | 下一次 `read_window_tree` **不要**传 `package_name`——去掉限制，读当前屏幕上实际有什么，或者原样把 `recovery` 暴露给用户并停止本回合驱动目标应用。 |
+| `error: "wrong_foreground_app", current: ...` | 其他应用在前台 | 先调 `launch_app`（会自动亮屏），如果用户正在看 Yao，重试时**不带** `package_name` 限制。 |
+| `error: "launch_did_not_focus", current_foreground: ...` | `launch_app` 已派发但系统没有切换焦点（通常因为用户正看着 Yao 的聊天界面） | 下一次 `read_window_tree` **不要**传 `package_name`——去掉限制，读当前屏幕上实际有什么，或者原样把 `recovery` 暴露给用户并停止本回合驱动目标应用。 |
 | `error: "node_not_editable"` | `set_text` 目标不是输入框 | 如果是 Termux 或终端界面，改用 `termux_run_command`。否则重新定位真正的输入框。 |
 | `error: "termux_not_installed"` / `"termux_permission_denied"` | Termux 缺失或未设 `allow-external-apps` | 原样把恢复提示暴露给用户——它写明了要修什么。 |
 | `error: "screenshot_unavailable", reason: "secure_surface"` | DRM / 银行 / 密码界面——本会话永远无法恢复 | 不要反复重试。告诉用户你实际能看到哪个界面。 |
 | `error: "rate_limited"` | 截图被系统限流（约 1 次/秒） | 等待，然后重试。 |
-| `recovery: "Enable RikkaHub in Settings ..."` | 某个授权流程缺失 | 原样把恢复提示暴露给用户——它写明了要开什么。 |
-| `error: "notification_listener_not_bound"` | 监听服务未绑定 | 原样暴露恢复提示。用户必须去 设置 → 通知使用权 开启 RikkaHub。 |
+| `recovery: "Enable Yao in Settings ..."` | 某个授权流程缺失 | 原样把恢复提示暴露给用户——它写明了要开什么。 |
+| `error: "notification_listener_not_bound"` | 监听服务未绑定 | 原样暴露恢复提示。用户必须去 设置 → 通知使用权 开启 Yao。 |
 | `error: "requires_input"`（来自 notification_action_click） | 该操作需要键入输入（RemoteInput） | 回退到 launch_app + set_text + click_node 的屏幕自动化路径。 |
 | `error: "loop_detected"`（来自任何工具） | 宿主 App 阻止了你的调用，因为本回合内你用完全相同的参数重复调了同一工具 3 次以上且毫无进展 | 停止重试。要么有意义地改参数，要么换一个工具，要么基于已有信息回复用户。`recovery` 字段会告诉你下一步试什么。 |
 | `error: "whisper_not_installed"`（来自 `transcribe_audio_file`） | whisper.cpp 不在 PATH 或任何已知构建位置 | 把 `hint` 里的安装命令给用户看，征得确认后运行，然后重试。不要静默安装——构建约 5 分钟、下载约 75 MB。 |
