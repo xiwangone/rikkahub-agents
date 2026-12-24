@@ -262,7 +262,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(vm.results, key = { "${it.conversationId}:${it.nodeId}" }) { result ->
+                            // message_fts 每个 message 一行（同一 node 可有多个 message），
+                            // key 必须带 messageId，否则同节点多条命中会撞 Lazy key。
+                            items(vm.results, key = { "${it.conversationId}:${it.nodeId}:${it.messageId}" }) { result ->
                                 SearchResultItem(
                                     result = result,
                                     onClick = {

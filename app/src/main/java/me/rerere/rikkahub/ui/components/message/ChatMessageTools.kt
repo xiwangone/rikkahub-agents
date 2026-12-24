@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -615,7 +615,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.wrapContentWidth(),
                             ) {
-                                items(images, key = { it.url }) { image ->
+                                // 同一工具输出里图片 URL 可能重复：key 带下标保唯一，避免 LazyRow 撞 key。
+                                itemsIndexed(images, key = { idx, image -> "$idx:${image.url}" }) { _, image ->
                                     ZoomableAsyncImage(
                                         model = image.url,
                                         contentDescription = null,
