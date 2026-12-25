@@ -83,4 +83,18 @@ class SkillSecretsStoreNamingTest {
         assertEquals(1, countDoubleUnderscore("a__b"))
         assertEquals(0, countDoubleUnderscore("a_b"))
     }
+
+    @Test fun `ambiguous legacy bodies are candidates for each possible skill`() {
+        val bodies = listOf("a__b__c", "weather__owm__key", "other__x__y")
+        // "a__b__c" could be skill a + secret b__c or skill a__b + secret c;
+        // both detail pages must surface it for re-binding.
+        assertEquals(listOf("a__b__c"), ambiguousLegacyBodiesForSkill(bodies, "a"))
+        assertEquals(listOf("a__b__c"), ambiguousLegacyBodiesForSkill(bodies, "a__b"))
+        assertEquals(
+            listOf("weather__owm__key"),
+            ambiguousLegacyBodiesForSkill(bodies, "weather"),
+        )
+        assertEquals(emptyList<String>(), ambiguousLegacyBodiesForSkill(bodies, "missing"))
+        assertEquals(emptyList<String>(), ambiguousLegacyBodiesForSkill(bodies, ""))
+    }
 }

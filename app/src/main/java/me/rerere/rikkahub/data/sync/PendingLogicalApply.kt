@@ -113,7 +113,7 @@ object PendingLogicalApply {
     fun recordAdoption(context: Context, id: String) {
         val dir = File(context.noBackupFilesDir, ROOT)
         check(dir.isDirectory || dir.mkdirs()) { "Cannot create logical restore staging" }
-        val temp = File(dir, "adopt.tmp")
+        val temp = File(dir, "adopt.tmp-${java.util.UUID.randomUUID()}")
         temp.writeText(id)
         check(temp.renameTo(File(dir, "adopt"))) { "Cannot record logical adoption" }
     }
@@ -200,7 +200,7 @@ object PendingLogicalApply {
                 // 清理，不把旧内容重放一遍覆盖期间的修改。
                 val identity = payload.id.ifBlank { payloadIdentity(file) }
                 val tombstoneWritten = runCatching {
-                    val temp = File(dir, "applied.tmp")
+                    val temp = File(dir, "applied.tmp-${java.util.UUID.randomUUID()}")
                     temp.writeText(identity)
                     check(temp.renameTo(File(dir, "applied"))) { "Cannot record applied logical payload" }
                 }.onFailure {
@@ -263,7 +263,7 @@ object PendingLogicalApply {
                 ProviderCredentialCipher.encrypt(
                     json.encodeToString(payload.copy(entries = remaining)),
                 )
-            val temp = File(dir, "payload.tmp")
+            val temp = File(dir, "payload.tmp-${java.util.UUID.randomUUID()}")
             temp.writeText(encrypted)
             check(temp.renameTo(file)) { "Cannot rewrite staged payload" }
             true

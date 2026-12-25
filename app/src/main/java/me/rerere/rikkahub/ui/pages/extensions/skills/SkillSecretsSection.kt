@@ -46,6 +46,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 @Composable
 fun SkillSecretsSection(
     secretNames: List<String>,
+    ambiguousSecretCount: Int = 0,
     onSave: (name: String, value: String, isNew: Boolean, onResult: (SkillSecretInputProblem, Boolean) -> Unit) -> Unit,
     onRemove: (name: String, onResult: (Boolean) -> Unit) -> Unit,
     showMessage: (String) -> Unit,
@@ -88,6 +89,16 @@ fun SkillSecretsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (ambiguousSecretCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.skill_secrets_ambiguous_legacy,
+                        ambiguousSecretCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (secretNames.isEmpty()) {
                 Text(
                     text = stringResource(R.string.skill_secrets_empty),

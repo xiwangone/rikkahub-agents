@@ -199,9 +199,13 @@ class TerminalQuickCommandsTest {
         val command = nodeCheckShellCommand(script)
         val encoded = command.substringAfter("printf %s '").substringBefore("'")
         assertEquals(script.toList(), java.util.Base64.getDecoder().decode(encoded).toList())
-        assertTrue(command.contains("base64 -d > /tmp/yao-nodecheck.sh"))
-        assertTrue(command.contains("bash /tmp/yao-nodecheck.sh --color"))
-        assertTrue(command.endsWith("rm -f /tmp/yao-nodecheck.sh"))
+        // 单独目录 + 随机名，不落 /tmp 固定名；两次生成名字不同（并发不互覆）。
+        assertTrue(command.contains("d=\"\$HOME/.yao/nodecheck\""))
+        assertTrue(command.contains("-yao-nodecheck.sh\""))
+        assertTrue(command.contains("bash \"\$d/\$f\" --color"))
+        assertTrue(command.endsWith("rm -f \"\$d/\$f\""))
+        assertTrue(!command.contains("/tmp/"))
+        assertTrue(command != nodeCheckShellCommand(script))
     }
 
     @Test
@@ -224,7 +228,11 @@ class TerminalQuickCommandsTest {
         val inner = java.util.Base64.getDecoder().decode(outer).toString(Charsets.UTF_16LE)
         val encoded = inner.substringAfter("FromBase64String('").substringBefore("'")
         assertEquals(script.toList(), java.util.Base64.getDecoder().decode(encoded).toList())
-        assertTrue(inner.contains("yao-nodecheck.ps1"))
+        assertTrue(inner.contains("LOCALAPPDATA"))
+        assertTrue(inner.contains("Yao\\nodecheck"))
+        assertTrue(inner.contains("yao-nodecheck-"))
+        assertTrue(inner.contains(".ps1'"))
+        assertTrue(!inner.contains("env:TEMP"))
         assertTrue(inner.contains("-All -NoInstall"))
         assertTrue(inner.contains("Remove-Item"))
     }
@@ -233,8 +241,8 @@ class TerminalQuickCommandsTest {
     fun `nodecheck command dispatch follows platform`() {
         val script = "echo hi".toByteArray()
         assertTrue(nodeCheckCommandForPlatform(script, true).contains("-EncodedCommand"))
-        assertTrue(nodeCheckCommandForPlatform(script, false).contains("bash /tmp/yao-nodecheck.sh"))
-        assertTrue(nodeCheckCommandForPlatform(script, null).contains("bash /tmp/yao-nodecheck.sh"))
+        assertTrue(nodeCheckCommandForPlatform(script, false).contains(".yao/nodecheck"))
+        assertTrue(nodeCheckCommandForPlatform(script, null).contains(".yao/nodecheck"))
     }
 
     @Test

@@ -182,7 +182,7 @@ object ImportedDatabaseReconciler {
             return
         }
         val backup = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup")
-        val temp = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup.tmp")
+        val temp = File(dbFile.parentFile, "${dbFile.name}.pre-restore-backup.tmp-${java.util.UUID.randomUUID()}")
         val failure = runCatching { keepPreRestoreCopy(dbFile, backup, temp) }.exceptionOrNull()
         if (failure != null) {
             if (temp.exists()) temp.delete()

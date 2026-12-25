@@ -826,10 +826,15 @@ class McpManager(
  */
 /**
  * True when two same-id configs differ in any field that affects the live transport
- * connection (transport subclass, url, request headers). Tool list / enable / name changes
- * are deliberately ignored: they don't require tearing down the connection. Drives the
- * settings collector's reconnect-on-edit path so editing an enabled server's url/transport/
- * headers takes effect without an app restart.
+ * connection (transport subclass, url, request headers, OAuth access token). Tool list /
+ * enable / name changes are deliberately ignored: they don't require tearing down the
+ * connection. Drives the settings collector's reconnect-on-edit path so editing an enabled
+ * server's url/transport/headers takes effect without an app restart. The access token is
+ * part of it because the transport bakes it into the Authorization header at connect time:
+ * when an OAuth flow persists a fresh token (or clears it), the live client must be
+ * replaced or it keeps the old credential and the status stays Authorizing forever.
+ * Pre-authorization metadata (client id, endpoints) is not compared, so persisting it
+ * mid-flow does not bounce the connection while the user is still in the browser.
  */
 internal fun connectionFieldsDiffer(old: McpServerConfig, new: McpServerConfig): Boolean {
     if (old::class != new::class) return true
@@ -842,7 +847,8 @@ internal fun connectionFieldsDiffer(old: McpServerConfig, new: McpServerConfig):
         is McpServerConfig.StreamableHTTPServer -> new.url
     }
     if (oldUrl != newUrl) return true
-    return old.commonOptions.headers != new.commonOptions.headers
+    if (old.commonOptions.headers != new.commonOptions.headers) return true
+    return old.commonOptions.oauth?.accessToken != new.commonOptions.oauth?.accessToken
 }
 
 private fun redactConfigForLog(config: McpServerConfig): String {

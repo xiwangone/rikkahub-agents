@@ -17,6 +17,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.Charset
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -99,7 +100,8 @@ private fun collectFileSources(raw: String, baseDir: String?, excludeCanonical: 
     if (!root.exists()) return emptyList()
     val base = baseDir?.removePrefix("file://")?.let { File(it) }
     fun nameOf(f: File): String = when {
-        base != null -> f.relativeToOrNull(base)?.path ?: f.name
+        base != null -> f.relativeToOrNull(base)?.path
+            ?.takeUnless { it == ".." || it.startsWith(".." + File.separator) } ?: f.name
         root.isDirectory -> "${root.name}/${f.relativeTo(root).path}"
         else -> f.name
     }
@@ -110,9 +112,12 @@ private fun collectFileSources(raw: String, baseDir: String?, excludeCanonical: 
             listOf(ArchiveSource(nameOf(root)) { runCatching { root.inputStream() }.getOrNull() })
         }
     } else {
-        root.walkTopDown().maxDepth(64).filter { f ->
-            f.isFile && (excludeCanonical == null || runCatching { f.canonicalPath }.getOrNull() != excludeCanonical)
-        }.map { f ->
+        root.walkTopDown().maxDepth(64)
+            .onEnter { dir -> dir == root || !Files.isSymbolicLink(dir.toPath()) }
+            .filter { f ->
+                f.isFile && !Files.isSymbolicLink(f.toPath()) &&
+                    (excludeCanonical == null || runCatching { f.canonicalPath }.getOrNull() != excludeCanonical)
+            }.map { f ->
             ArchiveSource(nameOf(f)) { runCatching { f.inputStream() }.getOrNull() }
         }.toList()
     }
@@ -260,6 +265,27 @@ internal fun isUnsafeZipEntry(entryName: String): Boolean {
         normalized.contains("/../") ||
         normalized.endsWith("/..") ||
         normalized.matches(Regex("^[A-Za-z]:.*"))
+}
+
+/**
+ * True when [target] stays inside [root] by path components and no existing
+ * component of the entry path below the root is a symbolic link. A string
+ * prefix test is not enough: a sibling such as `dest-escape` starts with the
+ * text `dest` without being inside it, and a pre-existing link inside the
+ * destination would redirect the write outside it.
+ */
+internal fun isZipTargetConfined(root: File, target: File, entryName: String): Boolean {
+    val canonicalRoot = root.canonicalFile.toPath()
+    val canonicalTarget = target.canonicalFile.toPath()
+    if (canonicalTarget == canonicalRoot || !canonicalTarget.startsWith(canonicalRoot)) {
+        return false
+    }
+    var component = canonicalRoot
+    for (part in entryName.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }) {
+        component = component.resolve(part)
+        if (Files.isSymbolicLink(component)) return false
+    }
+    return true
 }
 
 // ---------- entry-name charset detection (#66: Chinese Windows zips mojibake) ----------
@@ -437,8 +463,7 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                     if (!entry.isDirectory) {
                         if (fileDestRoot != null) {
                             val target = File(fileDestRoot, name)
-                            val canonicalRoot = fileDestRoot.canonicalPath
-                            if (!target.canonicalPath.startsWith(canonicalRoot)) {
+                            if (!isZipTargetConfined(fileDestRoot, target, name)) {
                                 return@Tool arcErr("unsafe_zip_entry", "entry" to name)
                             }
                             if (target.exists() && !overwrite) {

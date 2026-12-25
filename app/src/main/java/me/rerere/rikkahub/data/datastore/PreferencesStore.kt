@@ -228,6 +228,10 @@ class SettingsStore(
         // 版本号
         val VERSION = intPreferencesKey("data_version")
 
+        // 迁移失败待重试的版本号集合（逗号分隔，如 "2,3"）：失败的迁移不冒充完成，
+        // 后续迁移照常升版时靠这个标记在下次启动重试，成功后清除对应版本号。
+        val MIGRATION_FAILURES = stringPreferencesKey("data_migration_failures")
+
         // 自动压缩与响应重试（与既有配置合并；V4 迁移引用）
         val ENABLE_AUTO_COMPACTION = booleanPreferencesKey("enable_auto_compaction")
         val AUTO_COMPACTION_THRESHOLD_MODE = stringPreferencesKey("auto_compaction_threshold_mode")
@@ -637,7 +641,7 @@ class SettingsStore(
                     sshHostSort = SshHostSort.fromPreference(prefs[SSH_HOST_SORT]),
                     acpSubagentEnabled = prefs[ACP_SUBAGENT_ENABLED] ?: false,
                     acpSubagentHostName = prefs[ACP_SUBAGENT_HOST_NAME] ?: "",
-                    acpSubagentCommand = prefs[ACP_SUBAGENT_COMMAND] ?: "agy acp",
+                    acpSubagentCommand = prefs[ACP_SUBAGENT_COMMAND] ?: ACP_SUBAGENT_DEFAULT_COMMAND,
                     acpSubagentCwd = prefs[ACP_SUBAGENT_CWD] ?: "",
                     acpSubagentModel = prefs[ACP_SUBAGENT_MODEL] ?: "",
                     terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),

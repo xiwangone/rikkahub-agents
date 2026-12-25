@@ -45,6 +45,21 @@ private fun clearContentsNoFollow(root: File, vararg pathSegments: String) {
     dir.listFiles()?.forEach { deleteRecursivelyNoFollow(it) }
 }
 
+/**
+ * 工作区子目录（files/linux/tmp）：根目录软链已在 WorkspaceManager.workspaceDir 拒绝，
+ * 子目录本身是软链时同样拒绝——否则文件区/rootfs/临时区的全部读写会顺着
+ * 链接落到工作区外，路径边界校验看到的却是区内路径。探测类入口
+ * （hasRootfs/readDistroInfo）把这种情况按「没有」处理，操作类入口抛错明示。
+ * 放在类外是为了不把 WorkspaceManager 撑过 detekt 的 LargeClass 阈值。
+ */
+private fun workspaceSubDir(workspaceDir: File, root: String, name: String): File {
+    val dir = File(workspaceDir, name)
+    require(!Files.isSymbolicLink(dir.toPath())) {
+        "Workspace subdirectory must not be a symbolic link: $root/$name"
+    }
+    return dir
+}
+
 @Suppress("LongParameterList", "TooManyFunctions")
 class WorkspaceManager(
     private val baseDir: File,
@@ -330,17 +345,18 @@ class WorkspaceManager(
         return dir
     }
 
-    fun filesDir(root: String): File = File(workspaceDir(root), FILES_DIR)
+    fun filesDir(root: String): File = workspaceSubDir(workspaceDir(root), root, FILES_DIR)
 
-    fun linuxDir(root: String): File = File(workspaceDir(root), LINUX_DIR)
+    fun linuxDir(root: String): File = workspaceSubDir(workspaceDir(root), root, LINUX_DIR)
 
-    fun tempDir(root: String): File = File(workspaceDir(root), TEMP_DIR)
+    fun tempDir(root: String): File = workspaceSubDir(workspaceDir(root), root, TEMP_DIR)
 
-    fun hasRootfs(root: String): Boolean = isUsableRootfs(linuxDir(root))
+    fun hasRootfs(root: String): Boolean =
+        runCatching { isUsableRootfs(linuxDir(root)) }.getOrDefault(false)
 
     /** 从 rootfs 的 /etc/os-release（或 /usr/lib/os-release、/etc/issue 回退）识别发行版。 */
     fun readDistroInfo(root: String): WorkspaceDistroInfo? {
-        val linuxRoot = linuxDir(root)
+        val linuxRoot = runCatching { linuxDir(root) }.getOrNull() ?: return null
         val candidates = listOf("etc/os-release", "usr/lib/os-release", "etc/issue")
         val file = candidates.map { File(linuxRoot, it) }.firstOrNull { it.isFile } ?: return null
         val text =
@@ -766,8 +782,12 @@ class WorkspaceManager(
             val root = dir.name
             if (!root.matches(ROOT_NAME_REGEX)) continue
             val workspaceRoot = runCatching { workspaceDir(root) }.getOrNull() ?: continue
-            // PRoot temp files：整个目录删（下次使用会自动重建）
-            tempDir(root).let { if (it.exists()) deleteRecursivelyNoFollow(it) }
+            // PRoot temp files：整个目录删（下次使用会自动重建）。
+            // 直接拼路径不用 tempDir()：tmp 本身是软链时清理只删链接本身，
+            // 不顺着链接删到区外，也不让整个清理抛错中断其余工作区。
+            File(workspaceRoot, TEMP_DIR).let {
+                if (Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteRecursivelyNoFollow(it)
+            }
             // Rootfs 的 /tmp 与 /var/tmp：只清内容、**保留目录本身**。
             // 删目录会让容器里这两个路径消失（要等下一次 RootfsPatcher 才重建），
             // 期间依赖它们的程序（包管理器、编辑器备份文件）当场报错。

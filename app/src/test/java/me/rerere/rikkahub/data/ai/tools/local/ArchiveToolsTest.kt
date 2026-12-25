@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.charset.Charset
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -73,6 +74,42 @@ class ArchiveToolsTest {
             unzipFileTool(NULL_CONTEXT),
             """{"source":"${jp(evilZip.absolutePath)}","destination_dir":"${jp(destDir)}"}""",
         ))
+        assertEquals("unsafe_zip_entry", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `unzip rejects symlink escape to sibling with shared prefix`() {
+        val destDir = tmp.newFolder("dest")
+        val siblingDir = tmp.newFolder("dest-escape")
+        Files.createSymbolicLink(File(destDir, "alias").toPath(), siblingDir.toPath())
+        val evilZip = File(tmp.root, "symlink-escape.zip")
+        ZipOutputStream(evilZip.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("alias/marker.txt"))
+            zos.write("outside".toByteArray())
+            zos.closeEntry()
+        }
+        val result = obj(execTool(
+            unzipFileTool(NULL_CONTEXT),
+            """{"source":"${jp(evilZip.absolutePath)}","destination_dir":"${jp(destDir.absolutePath)}"}""",
+        ))
+        assertFalse(File(siblingDir, "marker.txt").exists())
+        assertEquals("unsafe_zip_entry", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `unzip rejects symlink escape to unrelated directory`() {
+        val destDir = tmp.newFolder("dest2")
+        val outsideDir = tmp.newFolder("outside")
+        Files.createSymbolicLink(File(destDir, "link").toPath(), outsideDir.toPath())
+        val evilZip = File(tmp.root, "symlink-escape2.zip")
+        ZipOutputStream(evilZip.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("link/marker.txt"))
+            zos.write("outside".toByteArray())
+            zos.closeEntry()
+        }
+        val result = obj(execTool(
+            unzipFileTool(NULL_CONTEXT),
+            """{"source":"${jp(evilZip.absolutePath)}","destination_dir":"${jp(destDir.absolutePath)}"}""",
+        ))
+        assertFalse(File(outsideDir, "marker.txt").exists())
         assertEquals("unsafe_zip_entry", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
     }
 

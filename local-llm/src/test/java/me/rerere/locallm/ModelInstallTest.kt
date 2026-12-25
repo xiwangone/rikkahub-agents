@@ -985,4 +985,46 @@ class ModelInstallTest {
         assertEquals(null, rangeHeader)
         assertArrayEquals(body, target.readBytes())
     }
+
+    @Test
+    fun `second download to same target fails visibly while first is in flight`() = runBlocking {
+        val target = File(tempFolder.newFolder("models"), "model.gguf")
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val body = ByteArray(1024) { 0x47 }
+        // GGUF magic so the first download can complete after release.
+        "GGUF".toByteArray().copyInto(body)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                entered.countDown()
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/octet-stream".toMediaType()))
+                    .header("Content-Length", body.size.toString())
+                    .build()
+            })
+            .build()
+        val firstEvents = java.util.concurrent.atomic.AtomicReference<List<ModelInstall.Progress>>()
+        val first = Thread {
+            firstEvents.set(
+                runBlocking {
+                    ModelInstall.download(client, "https://example.com/model.gguf", target).toList()
+                }
+            )
+        }.apply { start() }
+        assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        val second = ModelInstall.download(client, "https://example.com/model.gguf", target).toList()
+        val failed = second.single() as ModelInstall.Progress.Failed
+        assertTrue(failed.cause.message.orEmpty().contains("already downloading"))
+        release.countDown()
+        first.join(15_000)
+        assertTrue(firstEvents.get().last() is ModelInstall.Progress.Done)
+        // Guard released: a later download to the same target runs again.
+        val third = ModelInstall.download(client, "https://example.com/model.gguf", target).toList()
+        assertTrue(third.last() is ModelInstall.Progress.Done)
+    }
 }

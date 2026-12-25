@@ -188,9 +188,14 @@ class LogicalBackup(
                     )
                 }
                 if (LogicalDomains.APP_CONFIG in wanted) {
+                    // 技能密钥解不开的条数并入凭证解不开总数：备份成功提示
+                    // 按这个总数明示缺失，不让技能密钥静默缺席。
+                    val (appConfig, skippedSkillSecrets) =
+                        configStores.appConfig.collectWithSkippedSkillSecrets()
+                    undecryptable += skippedSkillSecrets
                     put(
                         "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}",
-                        encodeAppConfigBackup(configStores.appConfig.collect()),
+                        encodeAppConfigBackup(appConfig),
                     )
                 }
                 if (LogicalDomains.SCHEDULED_JOBS in wanted) {

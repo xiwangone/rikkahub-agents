@@ -284,14 +284,8 @@ class WebDavSync(
      * the resolved canonical path would land outside cacheDir (e.g. a server-supplied
      * displayname smuggling "../" segments) or the name is blank/"."/"..".
      */
-    private fun resolveCacheFile(displayName: String): File? {
-        val baseName = File(displayName).name
-        if (baseName.isBlank() || baseName == "." || baseName == "..") return null
-
-        val canonicalCacheDir = context.cacheDir.canonicalFile
-        val candidate = File(canonicalCacheDir, baseName).canonicalFile
-        return candidate.takeIf { it.parentFile == canonicalCacheDir }
-    }
+    private fun resolveCacheFile(displayName: String): File? =
+        me.rerere.rikkahub.data.sync.uniqueRestoreCacheFile(context.cacheDir, displayName)
 
     /**
      * 用显式口令恢复加密备份。
@@ -431,7 +425,7 @@ class WebDavSync(
         val wantSettings = includeSettingsOverride ?: config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"))
-        val backupFile = File(context.cacheDir, "backup_$timestamp.zip")
+        val backupFile = File(context.cacheDir, "backup_$timestamp-${java.util.UUID.randomUUID().toString().take(8)}.zip")
 
         if (backupFile.exists()) {
             backupFile.delete()

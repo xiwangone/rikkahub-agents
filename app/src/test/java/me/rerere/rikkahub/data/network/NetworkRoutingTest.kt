@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.network
 
+import kotlinx.serialization.json.Json
 import me.rerere.ai.provider.ProviderSetting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,15 +18,32 @@ class NetworkRoutingTest {
     private val empty = NetworkRoutingSettings()
 
     @Test
-    fun `default route is proxy`() {
-        assertEquals(NetworkRoute.PROXY, empty.defaultRoute)
+    fun `default route is system`() {
+        assertEquals(NetworkRoute.SYSTEM, empty.defaultRoute)
+    }
+
+    @Test
+    fun `stored legacy routes still decode`() {
+        // Settings saved before the system route existed carry explicit
+        // legacy values; they must keep resolving exactly as saved.
+        val stored = Json.decodeFromString<NetworkRoutingSettings>(
+            "{\"defaultRoute\":\"proxy\",\"scopeRoutes\":{\"mcp\":\"tailscale\"}," +
+                "\"providerRoutes\":{\"p1\":\"direct\"},\"forceDirect\":false}",
+        )
+        assertEquals(NetworkRoute.PROXY, stored.defaultRoute)
+        assertEquals(NetworkRoute.TAILSCALE, stored.resolveRoute(scope = NetworkScope.MCP))
+        assertEquals(NetworkRoute.DIRECT, stored.resolveRoute(providerId = "p1"))
+        val system = Json.decodeFromString<NetworkRoutingSettings>(
+            "{\"defaultRoute\":\"system\"}",
+        )
+        assertEquals(NetworkRoute.SYSTEM, system.resolveRoute())
     }
 
     @Test
     fun `unconfigured routing is not configured`() {
         assertFalse(empty.isConfigured())
-        assertEquals(NetworkRoute.PROXY, empty.resolveRoute(scope = NetworkScope.SHELL))
-        assertEquals(NetworkRoute.PROXY, empty.resolveRoute(providerId = "any"))
+        assertEquals(NetworkRoute.SYSTEM, empty.resolveRoute(scope = NetworkScope.SHELL))
+        assertEquals(NetworkRoute.SYSTEM, empty.resolveRoute(providerId = "any"))
     }
 
     @Test
@@ -131,6 +149,18 @@ class NetworkRoutingTest {
     }
 
     @Test
+    fun `shell env vars are empty for system`() {
+        assertTrue(
+            proxyShellEnvVars(
+                route = NetworkRoute.SYSTEM,
+                proxyUrl = "http://proxy:8080",
+                proxyUsername = "",
+                proxyPassword = null,
+            ).isEmpty(),
+        )
+    }
+
+    @Test
     fun `shell env vars are empty for direct`() {
         assertTrue(
             proxyShellEnvVars(
@@ -230,7 +260,7 @@ class NetworkRoutingTest {
         assertFalse("p1" in updated.providerRoutes)
         assertFalse("p2" in updated.providerRoutes)
         assertEquals(NetworkRoute.TAILSCALE, updated.providerRoutes["p3"])
-        assertEquals(NetworkRoute.PROXY, updated.resolveRoute(providerId = "p1"))
+        assertEquals(NetworkRoute.SYSTEM, updated.resolveRoute(providerId = "p1"))
     }
 
     @Test
@@ -250,6 +280,19 @@ class NetworkRoutingTest {
         assertTrue(routing.hasProviderOverride("p1"))
         assertFalse(routing.hasProviderOverride("p2"))
         assertFalse(routing.hasProviderOverride("p3"))
+    }
+
+    @Test
+    fun `follow-default-only entries do not count as configured`() {
+        assertFalse(
+            empty.copy(
+                scopeRoutes = mapOf("shell" to NetworkRoute.FOLLOW_DEFAULT),
+                providerRoutes = mapOf("p1" to NetworkRoute.FOLLOW_DEFAULT),
+            ).isConfigured(),
+        )
+        assertTrue(
+            empty.copy(scopeRoutes = mapOf("shell" to NetworkRoute.PROXY)).isConfigured(),
+        )
     }
 
     @Test

@@ -1328,6 +1328,8 @@
   <string name="skill_detail_page_create">作成</string>
   <string name="skill_detail_page_delete_confirm">ファイル\"%s\"を削除してもよろしいですか？</string>
   <string name="skill_detail_page_delete_failed">削除に失敗しました</string>
+  <string name="skills_page_delete_failed">スキル %1$s の削除に失敗しました。ディスクに残っている可能性があります。スキル一覧を確認して再試行してください。</string>
+  <string name="skill_restore_failed">組み込みスキル %1$s の復元に失敗しました。以前のコピーは保持されています。再試行してください。</string>
   <string name="skill_detail_page_delete_file">ファイルを削除</string>
   <string name="skill_detail_page_file_name">ファイル名</string>
   <string name="skill_detail_page_file_name_invalid">無効なファイル名</string>
@@ -2004,6 +2006,7 @@
   <string name="skill_detail_export_failed">エクスポートに失敗しました</string>
   <string name="skill_secrets_title">JS シークレット</string>
   <string name="skill_secrets_hint">値は暗号化して保存され、再表示されません。スクリプトは secret_key に名前を渡して受け取ります。スキルのエクスポートにシークレットは含まれません。</string>
+  <string name="skill_secrets_ambiguous_legacy">このスキルに属する可能性のある古いシークレット記録が %1$d 件ありますが、安全に特定できないため渡されません。下からシークレットを再追加して再バインドしてください。</string>
   <string name="skill_secrets_empty">シークレットはまだありません</string>
   <string name="skill_secrets_add">シークレットを追加</string>
   <string name="skill_secrets_name">シークレット名</string>
@@ -2024,6 +2027,7 @@
   <string name="skill_overwrite_confirm_title">インストール済みスキルを上書きしますか？</string>
   <string name="skill_overwrite_confirm_message">スキル %1$s は既にインストールされています。インストールするとファイルが置き換わります。現在のコピーはスナップショットされ、スキル詳細からロールバックできます。</string>
   <string name="skill_import_invalid_package">スキルパッケージが無効です（名前/説明の欠落・不一致、または予約ファイル）。何もインストールされていません。</string>
+  <string name="skill_import_origin_record_failed">スキルはインストールされましたが、出所記録を保存できませんでした。</string>
   <string name="skill_import_from_file_label">ファイルからインポート</string>
   <string name="skill_import_from_file_picker_title">.md または .zip のスキルファイルを選択</string>
   <string name="skill_import_md_too_large">ファイルが大きすぎます（.md ファイルの上限は 1 MB）。</string>
@@ -2505,13 +2509,15 @@
 <string name="setting_page_network_routing_batch_desc">プロバイダーを選択し、ルートを選ぶと、選択したすべてに適用されます。</string>
 <string name="setting_page_network_routing_batch_select_all">すべて選択</string>
 <string name="setting_page_network_routing_provider_rest">残り%1$d件のプロバイダーは既定に従います</string>
+<string name="setting_page_network_routing_route_system">システム</string>
+<string name="setting_page_network_routing_route_system_desc">システム設定に従う</string>
 <string name="setting_page_network_routing_route_direct">直接</string>
 <string name="setting_page_network_routing_route_tailscale">Tailscale</string>
 <string name="setting_page_network_routing_route_proxy">プロキシ</string>
 <string name="setting_page_network_routing_route_default">既定</string>
 <string name="setting_page_network_routing_effective">適用中：%1$s</string>
 <string name="setting_page_network_routing_no_proxy">プロキシが設定されていません。直接接続します。</string>
-<string name="setting_page_network_routing_tailscale_note">Tailscale 宛は常にトンネル経由です。公開宛先は現在直接接続します（出口ノード経由のダイヤルは未実装です）。</string>
+<string name="setting_page_network_routing_tailscale_note">Tailscale 宛は常にトンネル経由です。公開宛先は現在直接接続します（出口経由のダイヤルは未実装です）。</string>
 <string name="setting_page_network_routing_force_direct">直接接続に戻す</string>
 <string name="setting_page_network_routing_force_direct_desc">すべての通信が直接接続になります。設定は保持され、いつでも復元できます。</string>
 <string name="setting_page_network_routing_force_direct_on">直接接続に戻しました</string>
@@ -2612,6 +2618,7 @@
   <string name="backup_page_backup_success_partial_credentials">バックアップは成功しましたが、%1$d 件の資格情報がこの端末で復号できず、アーカイブに含まれませんでした。</string>
   <string name="backup_page_database_only_hint">データベースのみのバックアップでは、資格情報ストア/SSH の秘密はこの端末の鍵で暗号化されたままで、別端末では復元できません。ドメイン別項目を選ぶか、移行パッケージを使用してください。</string>
   <string name="backup_page_logical_apply_failed">一部の移行データを書き戻せませんでした。次回起動時に再試行します。詳細はログを確認してください。</string>
+  <string name="backup_page_restore_install_failed">ステージされた復元は起動時に適用できず、隔離されました。現在のデータは変更されていません。バックアップを再度インポートしてください。</string>
   <string name="backup_page_restore_partial">復元をステージングしましたが不完全です：%1$d 件をスキップし、復元前スナップショットに %2$d 件の資格情報がありません。再起動で適用されます。</string>
   <string name="backup_page_backup_excluded_entries">バックアップを作成しましたが、リンクまたは範囲外のファイル %1$d 件を除外しました。</string>
   <string name="backup_page_logical_apply_cleanup_pending">移行データは書き戻されましたが、クリーンアップは次回起動時に再試行されます。</string>
@@ -4770,7 +4777,7 @@
   <string name="chat_input_agent_action_surface_prompt">tool_surface_report を呼び出して現在のツールスキーマトークン占有量を分析し、最適化案を提示してください。</string>
   <string name="tunnel_accept_routes">サブネットルート</string>
   <string name="tunnel_accept_routes_desc">ピアが広告するサブネットを受け入れます。既定ではオフ（ピアの LAN をトンネルに引き込まないため）。</string>
-  <string name="tunnel_exit_node">出口ノード</string>
+  <string name="tunnel_exit_node">出口</string>
   <string name="tunnel_exit_node_none">なし</string>
   <string name="tunnel_devices_empty">ピアがまだありません</string>
   <string name="tunnel_devices">デバイス</string>
@@ -4859,8 +4866,8 @@
   <string name="tunnel_diag_detail_peers_none">ピアデバイスがありません</string>
   <string name="tunnel_diag_detail_peers_online">%1$d 台オンライン / 合計 %2$d 台</string>
   <string name="tunnel_diag_detail_peers_all_offline">合計 %1$d 台、すべてオフライン</string>
-  <string name="tunnel_diag_detail_routes_exit_unset">出口ノード：未設定</string>
-  <string name="tunnel_diag_detail_routes_exit">出口ノード：%1$s</string>
+  <string name="tunnel_diag_detail_routes_exit_unset">出口：未設定</string>
+  <string name="tunnel_diag_detail_routes_exit">出口：%1$s</string>
   <string name="tunnel_diag_detail_routes_accept_on">サブネットルートを受け入れる：オン</string>
   <string name="tunnel_diag_detail_routes_accept_off">サブネットルートを受け入れる：オフ</string>
   <string name="tunnel_diag_detail_routes">%1$s、%2$s</string>

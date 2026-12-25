@@ -19,6 +19,8 @@ import java.net.URI
  * to its scope's route instead.
  *
  * Behaviour notes, all deliberate:
+ * - `SYSTEM` consults the system selector and nothing else: the configured
+ *   proxy is not applied and no direct connection is forced.
  * - `PROXY` with no proxy configured falls back to the system selector
  *   (effectively direct on Android) — the missing-proxy rule: never fail.
  * - `DIRECT` / `TAILSCALE` return [Proxy.NO_PROXY] outright and never consult
@@ -38,13 +40,13 @@ class RoutingProxySelector(
     private val systemProxySelector: ProxySelector? = ProxySelector.getDefault(),
 ) : ProxySelector() {
     override fun select(uri: URI): List<Proxy> {
-        val route = runCatching { resolveRoute(uri) }.getOrNull() ?: NetworkRoute.DIRECT
-        if (route == NetworkRoute.PROXY) {
-            configuredProxy()?.let { return listOf(it) }
+        val route = runCatching { resolveRoute(uri) }.getOrNull() ?: NetworkRoute.SYSTEM
+        when (route) {
+            NetworkRoute.PROXY -> configuredProxy()?.let { return listOf(it) }
             // No proxy configured: fall through to the system selector, which is
             // effectively direct on Android. Never fail the request here.
-        } else {
-            return listOf(Proxy.NO_PROXY)
+            NetworkRoute.SYSTEM -> Unit // fall through to the system selector
+            else -> return listOf(Proxy.NO_PROXY)
         }
         return runCatching { systemProxySelector?.select(uri) }
             .getOrNull()
@@ -53,7 +55,8 @@ class RoutingProxySelector(
     }
 
     override fun connectFailed(uri: URI, socketAddress: SocketAddress, exception: IOException) {
-        if (configuredProxy() == null) {
+        val route = runCatching { resolveRoute(uri) }.getOrNull()
+        if (route == NetworkRoute.SYSTEM || configuredProxy() == null) {
             systemProxySelector?.connectFailed(uri, socketAddress, exception)
         }
     }

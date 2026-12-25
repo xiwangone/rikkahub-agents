@@ -75,7 +75,7 @@ class ModelsDevUpdater(
             check(catalog.size >= MIN_CATALOG_SIZE) { "catalog too small: ${catalog.size}" }
 
             dir.mkdirs()
-            val tmp = File(dir, "api.json.tmp")
+            val tmp = File(dir, "api.json.tmp-${java.util.UUID.randomUUID()}")
             tmp.outputStream().use { catalog.encodeTo(it) }
             check(tmp.renameTo(dataFile)) { "failed to replace $dataFile" }
             ModelRegistry.installCatalog(catalog)

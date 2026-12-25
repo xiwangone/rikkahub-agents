@@ -1,12 +1,14 @@
 @file:Suppress("TooGenericExceptionCaught", "EmptyElseBlock") // 恢复事务：失败即整体回滚，底层异常类型不可枚举；when 分支需显式兜底
 package me.rerere.rikkahub.data.sync
 
+
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Base64
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 /** File-only transaction core shared by startup restore and filesystem fixture tests. */
 internal object RestoreFileTransaction {
@@ -100,11 +102,11 @@ internal object RestoreFileTransaction {
     fun finalizeCommitted(transaction: File, pending: File) {
         val parent = requireNotNull(transaction.parentFile)
         if (pending.exists()) {
-            check(pending.deleteRecursively()) { "Cannot remove committed staged restore" }
+            check(deleteRecursivelyNoFollow(pending)) { "Cannot remove committed staged restore" }
             syncDirectory(parent)
         }
         if (transaction.exists()) {
-            check(transaction.deleteRecursively()) { "Cannot remove committed restore journal" }
+            check(deleteRecursivelyNoFollow(transaction)) { "Cannot remove committed restore journal" }
             syncDirectory(parent)
         }
     }
@@ -130,7 +132,7 @@ internal object RestoreFileTransaction {
                 else -> Unit
             }
         }
-        check(transaction.deleteRecursively())
+        check(deleteRecursivelyNoFollow(transaction))
         syncDirectory(requireNotNull(transaction.parentFile))
     }
 
@@ -170,7 +172,7 @@ internal object RestoreFileTransaction {
         String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)
 
     private fun durableWrite(file: File, text: String) {
-        val temp = File(file.parentFile, "${file.name}.tmp")
+        val temp = File(file.parentFile, "${file.name}.tmp-${java.util.UUID.randomUUID()}")
         FileOutputStream(temp).use { it.write(text.toByteArray(Charsets.UTF_8)); it.fd.sync() }
         move(temp, file)
     }

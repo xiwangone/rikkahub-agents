@@ -5,6 +5,7 @@ import android.net.Uri
 import me.rerere.rikkahub.data.log.AppLog
 import java.io.File
 import kotlin.uuid.Uuid
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 private const val TAG = "TempChatAttachments"
 private const val ROOT_DIR_NAME = "temporary_chat_attachments"
@@ -47,7 +48,7 @@ object TemporaryChatAttachmentStore {
     fun deleteConversationFiles(cacheDir: File, conversationId: Uuid): Boolean {
         val dir = conversationDir(cacheDir, conversationId)
         if (!dir.exists()) return true
-        val deleted = dir.deleteRecursively()
+        val deleted = deleteRecursivelyNoFollow(dir)
         if (!deleted) {
             AppLog.w(TAG, "Failed to delete temporary attachments for $conversationId")
         }
@@ -57,7 +58,7 @@ object TemporaryChatAttachmentStore {
     fun cleanupAll(cacheDir: File): Boolean {
         val root = rootDir(cacheDir)
         if (!root.exists()) return true
-        val deleted = root.deleteRecursively()
+        val deleted = deleteRecursivelyNoFollow(root)
         if (!deleted) {
             AppLog.w(TAG, "Failed to clean up temporary attachment root: ${root.absolutePath}")
         }

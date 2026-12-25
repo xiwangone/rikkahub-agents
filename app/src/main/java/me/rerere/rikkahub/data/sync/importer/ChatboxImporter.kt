@@ -35,6 +35,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.time.Instant as KotlinInstant
 import kotlin.uuid.Uuid
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 /**
  * Imports Chatbox Backup v2 archives.
@@ -84,7 +85,7 @@ object ChatboxImporter {
                 ),
             )
         } finally {
-            imageStagingDir.deleteRecursively()
+            deleteRecursivelyNoFollow(imageStagingDir)
         }
     }
 

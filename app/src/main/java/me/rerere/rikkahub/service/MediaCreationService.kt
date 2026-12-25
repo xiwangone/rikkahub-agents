@@ -51,6 +51,7 @@ import me.rerere.rikkahub.data.model.supportedBy
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.vault.withResolvedVaultCredentials
 import me.rerere.rikkahub.utils.sendNotification
+import me.rerere.workspace.deleteRecursivelyNoFollow
 import okhttp3.Call
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.HttpUrl
@@ -153,7 +154,7 @@ class MediaCreationService(
                 job.start()
             }
         } catch (e: Throwable) {
-            withContext(Dispatchers.IO) { repository.recordDir(record.sessionId, record.id).deleteRecursively() }
+            withContext(Dispatchers.IO) { deleteRecursivelyNoFollow(repository.recordDir(record.sessionId, record.id)) }
             throw e
         }
         record
@@ -423,7 +424,7 @@ class MediaCreationService(
                 asset.copy(path = repository.relativePath(target))
             }
         } catch (e: Throwable) {
-            dir.deleteRecursively()
+            deleteRecursivelyNoFollow(dir)
             throw e
         }
     }
@@ -528,7 +529,10 @@ class MediaCreationService(
         target: File,
         maxBytes: Long,
     ) {
-        val partial = File(target.parentFile, target.name + MediaCreationFiles.PARTIAL_SUFFIX)
+        val partial = File(
+            target.parentFile,
+            target.name + "." + java.util.UUID.randomUUID() + MediaCreationFiles.PARTIAL_SUFFIX,
+        )
         var request = initialRequest
         var redirects = 0
         try {

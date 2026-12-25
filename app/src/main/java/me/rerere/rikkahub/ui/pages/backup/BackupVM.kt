@@ -558,7 +558,13 @@ class BackupVM(
         )
     }
 
-    fun restoreFromCherryStudio(file: File) {
+    /**
+     * Import providers and wait until the settings write is durable.
+     * The caller reports success as soon as this returns, so a fire-and-forget
+     * update would claim success before (or without) anything being stored;
+     * a failed write now propagates and the caller shows the failure.
+     */
+    suspend fun restoreFromCherryStudio(file: File) {
         val importProviders = CherryStudioProviderImporter.importProviders(file)
 
         if (importProviders.isEmpty()) {
@@ -568,8 +574,12 @@ class BackupVM(
         // 只记数量：provider 数据类字符串表示含明文 apiKey，不得进日志。
         AppLog.i(TAG, "restoreFromCherryStudio: import ${importProviders.size} providers")
 
-        updateSettings { current ->
-            current.copy(providers = importProviders + current.providers)
+        settingsStore.updateOrThrow { current ->
+            current.copy(
+                providers = importProviders + current.providers.filterNot { existing ->
+                    importProviders.any { imported -> imported.id == existing.id }
+                },
+            )
         }
     }
 

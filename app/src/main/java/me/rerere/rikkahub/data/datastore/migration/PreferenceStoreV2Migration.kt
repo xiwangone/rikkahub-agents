@@ -11,19 +11,26 @@ import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 
 class PreferenceStoreV2Migration : DataMigration<Preferences> {
-    override suspend fun shouldMigrate(currentData: Preferences): Boolean {
-        val version = currentData[SettingsStore.VERSION]
-        return version == null || version < 2
-    }
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData.shouldRunMigration(2)
 
     override suspend fun migrate(currentData: Preferences): Preferences {
         val prefs = currentData.toMutablePreferences()
 
-        prefs[SettingsStore.ASSISTANTS] = prefs[SettingsStore.ASSISTANTS]?.let { json ->
-            migrateAssistantsJson(json)
-        } ?: "[]"
-
-        prefs[SettingsStore.VERSION] = 2
+        val json = prefs[SettingsStore.ASSISTANTS]
+        if (json == null) {
+            prefs[SettingsStore.ASSISTANTS] = "[]"
+            prefs.markMigrationSucceeded(2)
+            return prefs.toPreferences()
+        }
+        // Failure keeps the original value and records a retry marker instead
+        // of raising the version over untransformed data.
+        migrateAssistantsJsonResult(json)
+            .onSuccess { migrated ->
+                prefs[SettingsStore.ASSISTANTS] = migrated
+                prefs.markMigrationSucceeded(2)
+            }
+            .onFailure { prefs.markMigrationFailed(2, it) }
         return prefs.toPreferences()
     }
 
@@ -63,10 +70,19 @@ private val partTypeMapping = mapOf(
     "me.rerere.ai.ui.UIMessagePart.Tool" to "tool",
 )
 
-internal fun migrateAssistantsJson(assistantsJson: String): String {
+internal fun migrateAssistantsJson(assistantsJson: String): String =
+    migrateAssistantsJsonResult(assistantsJson).getOrElse { assistantsJson }
+
+/**
+ * Result form of [migrateAssistantsJson]: unparseable input or a non-array
+ * root is a failure, not a silent pass-through, so callers that persist a
+ * schema version can refuse to mark the step done.
+ */
+internal fun migrateAssistantsJsonResult(assistantsJson: String): Result<String> {
     return runCatching {
         val element = JsonInstant.parseToJsonElement(assistantsJson)
-        val root = element as? JsonArray ?: return@runCatching assistantsJson
+        val root = element as? JsonArray
+            ?: throw IllegalStateException("assistants value is not a JSON array")
         val migrated = JsonArray(
             root.map { assistant ->
                 val assistantObj = assistant as? JsonObject ?: return@map assistant
@@ -95,7 +111,7 @@ internal fun migrateAssistantsJson(assistantsJson: String): String {
             }
         )
         if (migrated == root) assistantsJson else JsonInstant.encodeToString(migrated)
-    }.getOrElse { assistantsJson }
+    }
 }
 
 private fun migratePartsArray(parts: JsonArray): JsonArray {

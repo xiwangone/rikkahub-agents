@@ -664,21 +664,12 @@ class SshWorkspaceBackend(
             sftp.requireWithinRoot(areaRoot(area), src.parentPath(), source)
             sftp.requireWithinRoot(areaRoot(area), dst.parentPath(), target)
         }
+        // Windows remotes use the same staged script: the previous Windows
+        // branch deleted an existing target before transferring, so a failed
+        // move/copy lost the target as well as leaving the source stranded.
+        // Staging plus backup-swap keeps both until the swap succeeds.
         val result = runShell(
-            if (isWindows) {
-                val transfer = if (copy) "cp -a" else "mv -f"
-                """
-                [ -e ${src.shellQuote()} ] || { printf '%s\n' ${"Source does not exist: $source".shellQuote()} >&2; exit 1; }
-                if [ -e ${dst.shellQuote()} ]; then
-                  ${if (overwrite) "rm -rf -- ${dst.shellQuote()}" else "printf '%s\n' ${"Target already exists: $target".shellQuote()} >&2; exit 1"}
-                fi
-                mkdir -p -- ${'$'}(dirname -- ${dst.shellQuote()}) || exit 1
-                $transfer -- ${src.shellQuote()} ${dst.shellQuote()} || exit 1
-                ${statEntryCommand(dst)}
-                """.trimIndent()
-            } else {
-                buildRelocateCommand(src, dst, overwrite, copy, source, target)
-            },
+            buildRelocateCommand(src, dst, overwrite, copy, source, target),
             // 大目录 cp -a 在 30 秒前台超时内跑不完，超时杀掉后会留半截目标；
             // 复制给更长的超时，移动（同文件系统内改名）仍用默认超时。
             timeoutMillis = if (copy) RELOCATE_COPY_TIMEOUT_MS else WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,

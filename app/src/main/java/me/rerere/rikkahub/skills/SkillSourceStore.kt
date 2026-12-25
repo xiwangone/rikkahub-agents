@@ -137,7 +137,7 @@ class SkillSourceStore(
             // Write-then-rename so a crash mid-write cannot leave a torn sidecar
             // that later reads back as UNKNOWN origin.
             val target = dir.resolve(SKILL_ORIGIN_SIDECAR)
-            val temp = dir.resolve("$SKILL_ORIGIN_SIDECAR.tmp")
+            val temp = dir.resolve("$SKILL_ORIGIN_SIDECAR.tmp-${java.util.UUID.randomUUID()}")
             temp.writeText(meta.encode())
             if (!temp.renameTo(target)) {
                 temp.delete()

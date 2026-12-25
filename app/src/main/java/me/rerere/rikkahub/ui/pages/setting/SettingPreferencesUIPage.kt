@@ -595,7 +595,7 @@ private fun importCustomChatFontInternal(
             ?: "ttf"
     val fontDir = File(context.filesDir, FileFolders.FONTS).apply { mkdirs() }
     val targetFile = File(fontDir, "chat_font.${System.currentTimeMillis()}.$extension")
-    val tempFile = File(fontDir, "chat_font_import.tmp")
+    val tempFile = File(fontDir, "chat_font_import.tmp-${java.util.UUID.randomUUID()}")
 
     try {
         tempFile.delete()
@@ -698,7 +698,7 @@ private fun importTerminalFontInternal(
             ?: "ttf"
     val fontDir = File(context.filesDir, FileFolders.FONTS).apply { mkdirs() }
     val targetFile = File(fontDir, "terminal_font.${System.currentTimeMillis()}.$extension")
-    val tempFile = File(fontDir, "terminal_font_import.tmp")
+    val tempFile = File(fontDir, "terminal_font_import.tmp-${java.util.UUID.randomUUID()}")
     val typeface =
         try {
             tempFile.delete()

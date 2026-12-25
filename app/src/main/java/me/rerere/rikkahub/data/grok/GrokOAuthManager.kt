@@ -40,23 +40,32 @@ class GrokOAuthManager(
     val status: StateFlow<GrokOAuthStatus> = _status.asStateFlow()
     private var pollJob: Job? = null
 
+    // Monotonic login generation: starting or cancelling a login invalidates
+    // every earlier attempt, so a superseded poll that finishes a
+    // non-cancellable step late cannot overwrite the current status.
+    private val generation = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun startLogin() {
+        val gen = generation.incrementAndGet()
         pollJob?.cancel()
         _status.value = GrokOAuthStatus.Starting
         pollJob = scope.launch {
             try {
                 val device = requestDeviceCode()
+                if (generation.get() != gen) return@launch
                 _status.value = GrokOAuthStatus.AwaitingApproval(
                     userCode = device.userCode,
                     verificationUri = device.verificationUri,
                 )
                 openBrowser(device.verificationUriComplete ?: device.verificationUri)
                 val account = pollForToken(device)
+                if (generation.get() != gen) return@launch
                 _status.value = GrokOAuthStatus.Success(account.id)
                 runCatching { repository.refreshAccount(account.id) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Throwable) {
+                if (generation.get() != gen) return@launch
                 AppLog.e(TAG, "Grok OAuth failed: ${error::class.java.name}: ${error.message}", error)
                 _status.value = GrokOAuthStatus.Error(error.message ?: "Grok sign-in failed")
             }
@@ -64,6 +73,7 @@ class GrokOAuthManager(
     }
 
     fun cancel() {
+        generation.incrementAndGet()
         pollJob?.cancel()
         _status.value = GrokOAuthStatus.Idle
     }

@@ -45,6 +45,7 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
 import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
@@ -140,7 +141,10 @@ fun SettingNetworkRoutingPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = {
                             Column {
                                 Text(stringResource(R.string.setting_page_network_routing_default_desc))
-                                if (!proxyConfigured) {
+                                if (routing.defaultRoute == NetworkRoute.SYSTEM) {
+                                    Text(stringResource(R.string.setting_page_network_routing_route_system_desc))
+                                }
+                                if (routing.defaultRoute == NetworkRoute.PROXY && !proxyConfigured && !routing.forceDirect) {
                                     Text(stringResource(R.string.setting_page_network_routing_no_proxy))
                                 }
                             }
@@ -149,6 +153,7 @@ fun SettingNetworkRoutingPage(vm: SettingVM = koinViewModel()) {
                         RouteChoiceButtons(
                             selected = routing.defaultRoute,
                             options = listOf(
+                                NetworkRoute.SYSTEM,
                                 NetworkRoute.DIRECT,
                                 NetworkRoute.TAILSCALE,
                                 NetworkRoute.PROXY,
@@ -179,7 +184,12 @@ fun SettingNetworkRoutingPage(vm: SettingVM = koinViewModel()) {
                                             routeName(routing.resolveRoute(scope = scope)),
                                         ),
                                     )
-                                    if (selected == NetworkRoute.PROXY && !proxyConfigured) {
+                                    if (selected == NetworkRoute.SYSTEM) {
+                                        Text(stringResource(R.string.setting_page_network_routing_route_system_desc))
+                                    }
+                                    if (routing.resolveRoute(scope = scope) == NetworkRoute.PROXY &&
+                                        !proxyConfigured
+                                    ) {
                                         Text(stringResource(R.string.setting_page_network_routing_no_proxy))
                                     }
                                     if (selected == NetworkRoute.TAILSCALE) {
@@ -194,6 +204,7 @@ fun SettingNetworkRoutingPage(vm: SettingVM = koinViewModel()) {
                             RouteChoiceButtons(
                                 selected = selected,
                                 options = listOf(
+                                    NetworkRoute.SYSTEM,
                                     NetworkRoute.DIRECT,
                                     NetworkRoute.TAILSCALE,
                                     NetworkRoute.PROXY,
@@ -340,14 +351,15 @@ private fun RouteChoiceButtons(
         selected = selected,
         onSelect = onSelect,
         modifier = Modifier.fillMaxWidth(),
-    ) { option, _ ->
-        Text(routeName(option))
+    ) { option, selected ->
+        ConnectedChoiceLabel(text = routeName(option), selected = selected)
     }
 }
 
 @Composable
 private fun routeName(route: NetworkRoute): String = stringResource(
     when (route) {
+        NetworkRoute.SYSTEM -> R.string.setting_page_network_routing_route_system
         NetworkRoute.DIRECT -> R.string.setting_page_network_routing_route_direct
         NetworkRoute.TAILSCALE -> R.string.setting_page_network_routing_route_tailscale
         NetworkRoute.PROXY -> R.string.setting_page_network_routing_route_proxy
@@ -365,7 +377,7 @@ private fun scopeName(scope: NetworkScope): String = stringResource(
     },
 )
 
-/** One provider row: name + effective route + the four route buttons. */
+/** One provider row: name + effective route + the route buttons. */
 @Composable
 private fun CardGroupScope.ProviderRouteItem(
     provider: ProviderSetting,
@@ -387,7 +399,12 @@ private fun CardGroupScope.ProviderRouteItem(
                         routeName(routing.resolveRoute(providerId = providerId)),
                     ),
                 )
-                if (selected == NetworkRoute.PROXY && !proxyConfigured) {
+                if (selected == NetworkRoute.SYSTEM) {
+                    Text(stringResource(R.string.setting_page_network_routing_route_system_desc))
+                }
+                if (routing.resolveRoute(providerId = providerId) == NetworkRoute.PROXY &&
+                    !proxyConfigured
+                ) {
                     Text(stringResource(R.string.setting_page_network_routing_no_proxy))
                 }
                 if (selected == NetworkRoute.TAILSCALE) {
@@ -399,6 +416,7 @@ private fun CardGroupScope.ProviderRouteItem(
         RouteChoiceButtons(
             selected = selected,
             options = listOf(
+                NetworkRoute.SYSTEM,
                 NetworkRoute.DIRECT,
                 NetworkRoute.TAILSCALE,
                 NetworkRoute.PROXY,
@@ -474,7 +492,9 @@ private fun ProviderBatchRouteDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (selected == NetworkRoute.PROXY && !proxyConfigured) {
+                            if (routing.resolveRoute(providerId = providerId) ==
+                                NetworkRoute.PROXY && !proxyConfigured
+                            ) {
                                 Text(
                                     text = stringResource(R.string.setting_page_network_routing_no_proxy),
                                     style = MaterialTheme.typography.bodySmall,
@@ -487,6 +507,7 @@ private fun ProviderBatchRouteDialog(
                 RouteChoiceButtons(
                     selected = batchRoute,
                     options = listOf(
+                        NetworkRoute.SYSTEM,
                         NetworkRoute.DIRECT,
                         NetworkRoute.TAILSCALE,
                         NetworkRoute.PROXY,

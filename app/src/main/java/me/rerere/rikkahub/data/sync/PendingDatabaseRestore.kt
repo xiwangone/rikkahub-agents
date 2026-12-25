@@ -1,6 +1,7 @@
 @file:Suppress("TooGenericExceptionCaught", "TooManyFunctions") // 恢复编排集中一处：步骤顺序与清理口径强相关，拆散会丢顺序
 package me.rerere.rikkahub.data.sync
 
+
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Process
@@ -17,11 +18,13 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import me.rerere.rikkahub.data.db.ImportedDatabaseReconciler
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 /** One durable staging transaction for a DB, portable settings, and selected app-private files. */
 internal object PendingDatabaseRestore {
     private const val TAG = "PendingDatabaseRestore"
     private const val ROOT = "pending-db-restore"
+    private const val FAILURE_MARKER = "restore-failed"
     // 暂存总量与归档展开预算共用同一上限：自己导出的包必须能完整暂存恢复。
     private const val MAX_TOTAL_BYTES = MAX_BACKUP_ARCHIVE_BYTES
     private const val STALE_STAGE_MAX_AGE_MS = 2L * 60 * 60 * 1000
@@ -45,14 +48,14 @@ internal object PendingDatabaseRestore {
         root.listFiles().orEmpty().forEach { dir ->
             if (dir.isDirectory && dir.name.startsWith("incoming-") && dir.lastModified() < cutoff) {
                 stageByteCounters.remove(dir.absolutePath)
-                runCatching { dir.deleteRecursively() }
+                runCatching { deleteRecursivelyNoFollow(dir) }
             }
         }
     }
 
     fun discardStage(stage: File) {
         stageByteCounters.remove(stage.absolutePath)
-        if (stage.exists()) stage.deleteRecursively()
+        if (stage.exists()) deleteRecursivelyNoFollow(stage)
     }
 
     /**
@@ -72,7 +75,7 @@ internal object PendingDatabaseRestore {
     /** 丢弃已发布的挂起恢复（发布后、安装前失败时用，保证重试不受阻）。 */
     fun discardPending(context: Context) {
         val pending = File(root(context), "pending")
-        if (pending.exists()) pending.deleteRecursively()
+        if (pending.exists()) deleteRecursivelyNoFollow(pending)
     }
 
     fun extractEntry(stage: File, entryName: String, input: InputStream) {
@@ -189,7 +192,12 @@ internal object PendingDatabaseRestore {
                         .onFailure { failure ->
                             AppLog.e(TAG, "applyAtStartup: cannot commit staged logical payload", failure)
                             runCatching { PendingLogicalApply.recordAdoption(context, logicalId) }
-                                .onFailure { AppLog.e(TAG, "applyAtStartup: cannot record logical adoption", it) }
+                                .onFailure {
+                                    // 提交与补提交记录都失败：逻辑段不会再被应用，
+                                    // 落失败标记让启动后明示，不能按恢复成功报。
+                                    AppLog.e(TAG, "applyAtStartup: cannot record logical adoption", it)
+                                    recordRestoreFailure(root)
+                                }
                         }
                 }
                 return true
@@ -286,7 +294,7 @@ internal object PendingDatabaseRestore {
                 validateInstalledState = { if (manifest.database) DatabaseBackup.validate(db) },
             )
         } catch (failure: Throwable) {
-            if (pending.exists() && !pending.deleteRecursively()) {
+            if (pending.exists() && !deleteRecursivelyNoFollow(pending)) {
                 failure.addSuppressed(IllegalStateException("Cannot discard failed staged restore"))
             }
             throw failure
@@ -326,7 +334,7 @@ internal object PendingDatabaseRestore {
             if (pending.exists() &&
                 !pending.renameTo(File(root, "pending.failed-${System.currentTimeMillis()}"))
             ) {
-                if (pending.deleteRecursively()) {
+                if (deleteRecursivelyNoFollow(pending)) {
                     AppLog.w(TAG, "recoverInterruptedInstall: removed un-renamable pending dir")
                 } else if (!pending.renameTo(File(root, "pending.failed-${System.currentTimeMillis()}-retry"))) {
                     AppLog.e(TAG, "recoverInterruptedInstall: cannot remove pending dir ${pending.absolutePath}; next launch will read its manifest and crash")
@@ -365,12 +373,34 @@ internal object PendingDatabaseRestore {
         return appFilesTarget(context, path)
     }
 
+    /**
+     * 落一条恢复失败标记：安装校验失败被隔离、或逻辑段提交与补提交都失败时，
+     * 恢复实际上没有生效。标记由启动后 [consumeRestoreFailure] 取走并明示用户，
+     * 避免此前「恢复已暂存、重启生效」的成功提示与实际结果对不上还无人告知。
+     */
+    private fun recordRestoreFailure(root: File) {
+        runCatching {
+            root.mkdirs()
+            File(root, FAILURE_MARKER).writeText(System.currentTimeMillis().toString())
+        }.onFailure { AppLog.e(TAG, "cannot record restore failure marker", it) }
+    }
+
+    /** 取走恢复失败标记（有标记返回 true 并删除，只提示一次）。 */
+    fun consumeRestoreFailure(context: Context): Boolean {
+        val marker = File(root(context), FAILURE_MARKER)
+        if (!marker.isFile) return false
+        marker.delete()
+        return true
+    }
+
     private fun quarantinePending(root: File, pending: File, failure: Throwable) {
         val quarantined = File(root, "pending.failed-${System.currentTimeMillis()}")
         if (pending.renameTo(quarantined)) {
             AppLog.e(TAG, "applyAtStartup: staged restore failed validation; quarantined as ${quarantined.name}", failure)
-        } else if (pending.deleteRecursively()) {
+            recordRestoreFailure(root)
+        } else if (deleteRecursivelyNoFollow(pending)) {
             AppLog.e(TAG, "applyAtStartup: staged restore failed validation and could not be quarantined; removed", failure)
+            recordRestoreFailure(root)
         } else {
             AppLog.e(TAG, "applyAtStartup: cannot quarantine invalid staged restore ${pending.absolutePath}", failure)
             throw failure
@@ -403,7 +433,7 @@ internal object PendingDatabaseRestore {
     private fun root(context: Context) = File(context.noBackupFilesDir, ROOT)
 
     private fun durableWrite(file: File, text: String) {
-        val temp = File(file.parentFile, "${file.name}.tmp")
+        val temp = File(file.parentFile, "${file.name}.tmp-${java.util.UUID.randomUUID()}")
         FileOutputStream(temp).use { it.write(text.toByteArray(Charsets.UTF_8)); it.fd.sync() }
         move(temp, file)
     }

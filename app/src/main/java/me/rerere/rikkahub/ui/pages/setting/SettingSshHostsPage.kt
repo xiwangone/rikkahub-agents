@@ -61,7 +61,6 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.local.SshTestConnectionResult
 import me.rerere.rikkahub.data.ai.tools.local.testSshHostConnection
 import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostDeleted
-import me.rerere.rikkahub.data.ai.tools.local.withAcpSubagentHostRenamed
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshHostProbeMode
 import me.rerere.rikkahub.data.datastore.SshHostSort
@@ -495,25 +494,10 @@ fun SettingSshHostsPage() {
                         // 改名时把旧名带上：仓储层 upsert 新行后删旧行，不留重复行。
                         sshHostRepository.upsert(entity, previousName = previousName)
                     }.onSuccess {
+                        // ACP 所选主机名与工作区跳板引用由仓储层在改名时同步，
+                        // 同步失败会从 upsert 抛错走下面的失败提示，不在这里重复同步。
                         reload()
                         showEdit = false
-                        // Keep the ACP sub-agent selection pointing at the
-                        // renamed host; a failed settings write is shown
-                        // instead of silently leaving the stale name.
-                        runCatching {
-                            settingsStore.update { s ->
-                                s.withAcpSubagentHostRenamed(previousName, entity.name)
-                            }
-                        }.onFailure { e ->
-                            if (e is CancellationException) throw e
-                            AppLog.w(
-                                "SshHostsPage",
-                                "failed to sync ACP host rename: err=${e.message}",
-                            )
-                            toaster.show(
-                                saveFailedFormat.format(e.message ?: e.javaClass.simpleName),
-                            )
-                        }
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         AppLog.w(

@@ -6,46 +6,51 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.uuid.Uuid
 
 class PreferenceStoreV3Migration : DataMigration<Preferences> {
-    override suspend fun shouldMigrate(currentData: Preferences): Boolean {
-        val version = currentData[SettingsStore.VERSION]
-        return version == null || version < 3
-    }
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData.shouldRunMigration(3)
 
     override suspend fun migrate(currentData: Preferences): Preferences {
         val prefs = currentData.toMutablePreferences()
 
-        val (migratedAssistants, extractedQuickMessages) =
-            migrateAssistantsQuickMessages(prefs[SettingsStore.ASSISTANTS] ?: "[]")
+        // Any failure (assistants or the existing global quick messages not
+        // parsing) keeps every original value and records a retry marker;
+        // in particular a corrupt quick-messages value is never reset to an
+        // empty list just to let the version advance.
+        val outcome = runCatching {
+            val (migratedAssistants, extractedQuickMessages) =
+                migrateAssistantsQuickMessagesResult(prefs[SettingsStore.ASSISTANTS] ?: "[]")
+                    .getOrThrow()
 
-        prefs[SettingsStore.ASSISTANTS] = migratedAssistants
+            val existingQuickMessages = prefs[SettingsStore.QUICK_MESSAGES]?.let { json ->
+                val parsed = JsonInstant.parseToJsonElement(json)
+                parsed as? JsonArray
+                    ?: throw IllegalStateException("quickMessages value is not a JSON array")
+            } ?: JsonArray(emptyList())
 
-        // 合并已有的全局快捷消息（防止重复）
-        val existingQuickMessages = prefs[SettingsStore.QUICK_MESSAGES]?.let { json ->
-            runCatching<JsonArray> {
-                JsonInstant.parseToJsonElement(json).jsonArray
-            }.getOrElse { JsonArray(emptyList()) }
-        } ?: JsonArray(emptyList())
+            val existingIds = existingQuickMessages.mapNotNull {
+                (it as? JsonObject)?.get("id")?.toString()?.trim('"')
+            }.toSet()
 
-        val existingIds = existingQuickMessages.mapNotNull {
-            (it as? JsonObject)?.get("id")?.toString()?.trim('"')
-        }.toSet()
-
-        val merged = JsonArray(
-            existingQuickMessages + extractedQuickMessages.filter { element ->
-                val id = (element as? JsonObject)?.get("id")?.toString()?.trim('"')
-                id != null && id !in existingIds
+            val merged = JsonArray(
+                existingQuickMessages + extractedQuickMessages.filter { element ->
+                    val id = (element as? JsonObject)?.get("id")?.toString()?.trim('"')
+                    id != null && id !in existingIds
+                }
+            )
+            migratedAssistants to JsonInstant.encodeToString(merged)
+        }
+        outcome
+            .onSuccess { (migratedAssistants, mergedQuickMessages) ->
+                prefs[SettingsStore.ASSISTANTS] = migratedAssistants
+                prefs[SettingsStore.QUICK_MESSAGES] = mergedQuickMessages
+                prefs.markMigrationSucceeded(3)
             }
-        )
-
-        prefs[SettingsStore.QUICK_MESSAGES] = JsonInstant.encodeToString(merged)
-        prefs[SettingsStore.VERSION] = 3
-
+            .onFailure { prefs.markMigrationFailed(3, it) }
         return prefs.toPreferences()
     }
 
@@ -59,10 +64,20 @@ class PreferenceStoreV3Migration : DataMigration<Preferences> {
  */
 internal fun migrateAssistantsQuickMessages(
     assistantsJson: String
-): Pair<String, JsonArray> {
+): Pair<String, JsonArray> =
+    migrateAssistantsQuickMessagesResult(assistantsJson)
+        .getOrElse { assistantsJson to JsonArray(emptyList()) }
+
+/**
+ * Result form of [migrateAssistantsQuickMessages]: unparseable input or a
+ * non-array root is a failure, not a silent pass-through.
+ */
+internal fun migrateAssistantsQuickMessagesResult(
+    assistantsJson: String
+): Result<Pair<String, JsonArray>> {
     return runCatching {
         val root = JsonInstant.parseToJsonElement(assistantsJson) as? JsonArray
-            ?: return@runCatching assistantsJson to JsonArray(emptyList())
+            ?: throw IllegalStateException("assistants value is not a JSON array")
 
         val allQuickMessages = mutableListOf<JsonElement>()
 
@@ -104,5 +119,5 @@ internal fun migrateAssistantsQuickMessages(
         )
 
         JsonInstant.encodeToString(migratedAssistants) to JsonArray(allQuickMessages)
-    }.getOrElse { assistantsJson to JsonArray(emptyList()) }
+    }
 }

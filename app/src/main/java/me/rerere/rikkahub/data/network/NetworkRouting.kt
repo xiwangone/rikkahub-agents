@@ -7,9 +7,11 @@ import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
 import java.net.URI
 
 /**
- * Network route value, borrowed from the Minis "Network Route" settings page
- * (interaction model only — no Minis code is used here).
+ * Network route value for the "Network Route" settings page.
  *
+ * - [SYSTEM]: follow the system settings. The app does not intervene: no
+ *   configured proxy is applied and no direct connection is forced, so the
+ *   system proxy selector and the system routing decide.
  * - [DIRECT]: direct connection, no HTTP proxy.
  * - [TAILSCALE]: via the in-process Tailscale tunnel. Tailnet destinations always
  *   go through the tunnel when it is running (the socket factory enforces this for
@@ -18,13 +20,16 @@ import java.net.URI
  *   "tailscale" route behaves like "direct" for public hosts. That gap is a known
  *   limitation, not a silent fallback — see [NetworkRoutingSettings].
  * - [PROXY]: via the configured HTTP proxy ([me.rerere.rikkahub.data.datastore.NetworkSetting.proxyUrl]).
- *   When no proxy is configured the route falls back to direct (missing-proxy rule:
- *   never fail, never error).
+ *   When no proxy is configured the route falls back to the system selector
+ *   (missing-proxy rule: never fail, never error).
  * - [FOLLOW_DEFAULT]: follow the default route (only meaningful for a scope or
  *   provider entry; the default route itself never uses it).
  */
 @Serializable
 enum class NetworkRoute {
+    @SerialName("system")
+    SYSTEM,
+
     @SerialName("direct")
     DIRECT,
 
@@ -39,7 +44,7 @@ enum class NetworkRoute {
 }
 
 /**
- * Traffic scope a route can be attached to. Mirrors the four Minis scopes.
+ * Traffic scope a route can be attached to.
  * The [key] is the stable string stored in [NetworkRoutingSettings.scopeRoutes].
  */
 @Serializable
@@ -64,13 +69,11 @@ enum class NetworkScope(val key: String) {
  * existing DataStore flow; every field has a default, so old stored settings keep
  * working.
  *
- * Default route is [NetworkRoute.PROXY] on purpose: the proxy used to be a single
- * global setting applied to all shared-client traffic, and PROXY with the
- * missing-proxy fallback reproduces that legacy behaviour exactly (proxy
- * configured → traffic via proxy; none configured → direct). A fresh user without
- * a proxy therefore sees no behaviour change, and an existing proxy user keeps
- * working after this lands. Set the default to DIRECT explicitly to stop using
- * the proxy by default.
+ * Default route is [NetworkRoute.SYSTEM]: a fresh install follows the system
+ * settings, exactly like before per-scope routing existed. Stored settings
+ * keep whatever route was saved (settings are encoded with defaults, so a
+ * previously saved PROXY default stays PROXY until the user changes it);
+ * only installs that never saved network settings pick up SYSTEM.
  *
  * Known limitation: a [TAILSCALE] route does not change anything for public
  * destinations (no exit-node dial path in the app yet). It is still the correct
@@ -79,7 +82,7 @@ enum class NetworkScope(val key: String) {
  */
 @Serializable
 data class NetworkRoutingSettings(
-    val defaultRoute: NetworkRoute = NetworkRoute.PROXY,
+    val defaultRoute: NetworkRoute = NetworkRoute.SYSTEM,
     /** Per-scope routes, keyed by [NetworkScope.key]; absent = follow the default. */
     val scopeRoutes: Map<String, NetworkRoute> = emptyMap(),
     /** Per-provider routes, keyed by [ProviderSetting.id] string; absent = follow the default. */
@@ -91,9 +94,11 @@ data class NetworkRoutingSettings(
     val forceDirect: Boolean = false,
 ) {
     /**
-     * Resolve the effective route. Decision order (same as Minis): provider tag →
-     * scope tag → default route → direct. A [NetworkRoute.FOLLOW_DEFAULT] entry is
-     * skipped as if it were absent.
+     * Resolve the effective route. Decision order: provider tag → scope tag →
+     * default route. A [NetworkRoute.FOLLOW_DEFAULT] entry is skipped as if
+     * it were absent, and a stored default of [NetworkRoute.FOLLOW_DEFAULT]
+     * (only reachable from hand-edited or imported settings) resolves to
+     * [NetworkRoute.SYSTEM], the fresh-install default.
      */
     fun resolveRoute(scope: NetworkScope? = null, providerId: String? = null): NetworkRoute {
         if (forceDirect) return NetworkRoute.DIRECT
@@ -103,13 +108,19 @@ data class NetworkRoutingSettings(
         scope?.let { s ->
             scopeRoutes[s.key]?.takeIf { it != NetworkRoute.FOLLOW_DEFAULT }?.let { return it }
         }
-        return if (defaultRoute == NetworkRoute.FOLLOW_DEFAULT) NetworkRoute.DIRECT else defaultRoute
+        return if (defaultRoute == NetworkRoute.FOLLOW_DEFAULT) NetworkRoute.SYSTEM else defaultRoute
     }
 
-    /** True when the user changed anything from the defaults (i.e. the module is in use). */
+    /**
+     * True when the user changed anything from the defaults (i.e. the module
+     * is in use). Stored [NetworkRoute.FOLLOW_DEFAULT] entries change
+     * nothing, so they do not count on their own.
+     */
     fun isConfigured(): Boolean =
-        defaultRoute != NetworkRoute.PROXY || scopeRoutes.isNotEmpty() ||
-            providerRoutes.isNotEmpty() || forceDirect
+        defaultRoute != NetworkRoute.SYSTEM ||
+            scopeRoutes.values.any { it != NetworkRoute.FOLLOW_DEFAULT } ||
+            providerRoutes.values.any { it != NetworkRoute.FOLLOW_DEFAULT } ||
+            forceDirect
 
     /** True when [providerId] has a route of its own; a stored FOLLOW_DEFAULT entry counts as none. */
     fun hasProviderOverride(providerId: String): Boolean =
@@ -214,7 +225,8 @@ fun findProviderIdByHost(providers: List<ProviderSetting>, host: String): String
  * layout: SOCKS5 uses `socks5h` (remote DNS, MagicDNS resolves through the
  * route), HTTP(S) uses `http`. Credentials are embedded when configured
  * (the shell is the user's own process, same as Minis' per-process password).
- * Returns an empty map when the route is not [NetworkRoute.PROXY] or no proxy
+ * Returns an empty map when the route is not [NetworkRoute.PROXY] (SYSTEM
+ * included: following the system settings injects nothing) or no proxy
  * is configured. `NO_PROXY` always covers loopback so local services are
  * never sent to the proxy.
  */

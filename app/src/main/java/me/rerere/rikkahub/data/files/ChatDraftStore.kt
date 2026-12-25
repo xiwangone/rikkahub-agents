@@ -42,7 +42,7 @@ class ChatDraftStore(
             }
             dir.mkdirs()
             // 先写临时文件再改名，写到一半被杀不会留下损坏的草稿
-            val tmp = dir.resolve("$conversationId.json.tmp")
+            val tmp = dir.resolve("$conversationId.json.tmp-${java.util.UUID.randomUUID()}")
             tmp.writeText(JsonInstant.encodeToString(draft))
             if (!tmp.renameTo(file)) {
                 file.delete()

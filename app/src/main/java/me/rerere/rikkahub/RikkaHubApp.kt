@@ -42,6 +42,7 @@ import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.DatabaseUtil
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
+import me.rerere.workspace.deleteRecursivelyNoFollow
 import org.koin.android.ext.android.get
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.koin.workManagerFactory
@@ -485,6 +486,7 @@ class RikkaHubApp : Application() {
      * 密文暂存，这里在新库与 Room 就绪后重新加密写回。没有暂存时是一次空操作。
      */
     private fun applyPendingLogicalRestore() {
+        reportPendingRestoreFailure(this)
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 val outcome =
@@ -699,7 +701,7 @@ class RikkaHubApp : Application() {
             val dir = appTempFolder
             // Startup cleanup: a failed delete leaves stale temp files behind;
             // log it instead of assuming the next launch will succeed either.
-            if (dir.exists() && !dir.deleteRecursively()) {
+            if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                 AppLog.w(TAG, "deleteTempFiles: could not delete temp dir ${dir.absolutePath}")
             }
             // 超龄的导出/分享/预览缓存与备份临时残片一并清理，避免 cacheDir 只增不减；
@@ -719,7 +721,7 @@ class RikkaHubApp : Application() {
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 val dir = File(filesDir, FileFolders.TOOL_OUTPUTS)
-                if (dir.exists() && !dir.deleteRecursively()) {
+                if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                     AppLog.w(TAG, "cleanupToolOutputs: could not delete tool outputs dir ${dir.absolutePath}")
                 }
             }
@@ -893,6 +895,21 @@ private fun RikkaHubApp.startRiskStatusNotifier() {
             cleartextApprovalStore = get(),
         ).start()
     }.onFailure { AppLog.w("RikkaHubApp", "risk status notifier start failed", it) }
+}
+
+/**
+ * 挂起恢复在启动安装阶段失败（坏暂存被隔离/逻辑段提交失败）时明示：
+ * 此前用户收到的是「已暂存、重启生效」，不提示就是假成功。
+ * 放在文件级：Application.onCreate 已到 detekt 长度阈值。
+ */
+private fun reportPendingRestoreFailure(context: android.content.Context) {
+    if (PendingDatabaseRestore.consumeRestoreFailure(context)) {
+        android.widget.Toast.makeText(
+            context,
+            context.getString(me.rerere.rikkahub.R.string.backup_page_restore_install_failed),
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+    }
 }
 
 /**
@@ -1073,7 +1090,7 @@ internal fun cleanupStaleCacheArtifacts(
         if (!subdir.isDirectory) return@forEach
         subdir.listFiles().orEmpty().forEach { entry ->
             if (entry.lastModified() < cutoff) {
-                runCatching { entry.deleteRecursively() }
+                runCatching { deleteRecursivelyNoFollow(entry) }
             }
         }
     }

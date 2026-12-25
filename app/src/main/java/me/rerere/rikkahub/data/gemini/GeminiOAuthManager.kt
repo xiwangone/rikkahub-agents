@@ -127,7 +127,11 @@ class GeminiOAuthManager(
                             val redirectUri = callbackState?.let(sessions::remove)?.redirectUri
                             when {
                                 redirectUri == null -> {
-                                    _status.value = GeminiOAuthStatus.Error("OAuth state mismatch")
+                                    // An unmatched callback must not overwrite the
+                                    // status of a parallel login still in flight.
+                                    if (sessions.isEmpty()) {
+                                        _status.value = GeminiOAuthStatus.Error("OAuth state mismatch")
+                                    }
                                     call.respondText(callbackPage(false), ContentType.Text.Html)
                                     stopCallbackServerIfIdle()
                                 }
@@ -165,9 +169,9 @@ class GeminiOAuthManager(
                                                 error.message ?: "OAuth token exchange failed"
                                             )
                                         } finally {
-                                            // 登录流程已终结（成功、失败或被取消）：关掉回调服务器并清空
-                                            // 会话表，不让端口整进程周期监听。下次 startLogin 时重起。
-                                            stopCallbackServer()
+                                            // 本次登录已终结：没有并行会话时才关掉回调
+                                            // 服务器，无条件关停会误杀并行登录的会话。
+                                            stopCallbackServerIfIdle()
                                         }
                                     }
                                 }

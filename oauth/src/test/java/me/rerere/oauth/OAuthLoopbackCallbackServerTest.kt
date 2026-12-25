@@ -43,6 +43,10 @@ class OAuthLoopbackCallbackServerTest {
                     assertTrue(successBody.contains("window.location.replace(\"rikkahub://open\")"))
                     assertTrue(successBody.contains("href=\"rikkahub://open\""))
                     assertTrue(successBody.contains("Return to Yao"))
+                    // 终态页带品牌标识（内联图标 + 名称），纯本地无外部资源
+                    assertTrue(successBody.contains("brand-name"))
+                    assertFalse(successBody.contains("src=\"http"))
+                    assertFalse(successBody.contains("href=\"http"))
                 }
             }
 

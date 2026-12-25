@@ -27,6 +27,7 @@ import me.rerere.rikkahub.skills.SkillExporter
 import me.rerere.rikkahub.skills.SkillUpdateCheck
 import me.rerere.rikkahub.skills.js.SkillSecretInputProblem
 import me.rerere.rikkahub.skills.js.SkillSecretsStore
+import me.rerere.rikkahub.skills.js.ambiguousLegacyBodiesForSkill
 import me.rerere.rikkahub.skills.js.validateSkillSecretInput
 import java.io.File
 import java.io.OutputStream
@@ -95,6 +96,14 @@ class SkillDetailVM(
     private val _secretNames = MutableStateFlow<List<String>>(emptyList())
     val secretNames = _secretNames.asStateFlow()
 
+    /**
+     * Legacy secret records that may belong to this skill but cannot be
+     * attributed safely; they read as absent until re-bound, so the detail
+     * page warns with this count next to the add-secret entry.
+     */
+    private val _ambiguousSecretCount = MutableStateFlow(0)
+    val ambiguousSecretCount = _ambiguousSecretCount.asStateFlow()
+
     private var skillName = ""
 
     fun init(name: String) {
@@ -109,6 +118,10 @@ class SkillDetailVM(
     fun refreshSecrets() {
         viewModelScope.launch(Dispatchers.IO) {
             _secretNames.value = secretsStore.listForSkill(skillName)
+            _ambiguousSecretCount.value = ambiguousLegacyBodiesForSkill(
+                secretsStore.ambiguousLegacyEntries(),
+                skillName,
+            ).size
         }
     }
 

@@ -2,6 +2,7 @@ package me.rerere.workspace
 
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -90,6 +91,41 @@ class WorkspaceManagerRootBoundaryTest {
         }
         listOf(linuxTmp, linuxVarTmp, linuxVar, linuxRoot).forEach {
             assertTrue("workspace symlink must remain: ${it.path}", Files.isSymbolicLink(it.toPath()))
+        }
+    }
+
+    @Test
+    fun `subdirectory symlinks are rejected and cleanup only removes the link`() {
+        val manager = WorkspaceManager(tmp.newFolder("workspaces"))
+        manager.ensureWorkspace("ws")
+        val outside = tmp.newFolder("outside-sub")
+        val marker = File(outside, "keep.txt").apply { writeText("preserve") }
+        // files/linux/tmp 任一子目录换成指向区外的软链，操作入口都必须拒绝。
+        listOf("files", "linux", "tmp").forEach { name ->
+            val sub = File(manager.workspaceDir("ws"), name)
+            assertTrue(sub.delete())
+            Files.createSymbolicLink(sub.toPath(), outside.toPath())
+            expectIllegalArgument { manager.ensureWorkspace("ws") }
+            when (name) {
+                "files" -> expectIllegalArgument { manager.filesDir("ws") }
+                "linux" -> {
+                    expectIllegalArgument { manager.linuxDir("ws") }
+                    // 探测入口按「没有」处理，不抛错中断列表类调用。
+                    assertTrue(!manager.hasRootfs("ws"))
+                    assertTrue(manager.readDistroInfo("ws") == null)
+                }
+                else -> expectIllegalArgument { manager.tempDir("ws") }
+            }
+            assertTrue("outside marker must remain", marker.readText() == "preserve")
+            if (name == "tmp") {
+                // 清理只删链接本身，区外内容不动。
+                manager.cleanupAllTempDirs()
+                assertTrue(!Files.exists(sub.toPath(), LinkOption.NOFOLLOW_LINKS))
+                assertTrue(marker.readText() == "preserve")
+            } else {
+                assertTrue(sub.delete())
+                assertTrue(sub.mkdirs())
+            }
         }
     }
 

@@ -253,17 +253,22 @@ class SkillManager(
         // 因此删除前先判断是否内置技能，并把这次删除记到技能目录之外。
         val isBundled = name in bundledSkillNames()
         val deleted = deleteRecursivelyNoFollow(skillDir)
+        // 目录删掉但快照/密钥没清干净也算失败：残留会在同名技能重装时复活，
+        // 只记日志报成功等于静默吞掉。设置更新照常做（技能本体已不在）。
+        var cleanupOk = true
         if (deleted) {
             // Rollback snapshots and JS secrets live outside the skill
             // directory; leaving them would resurrect the old version (and
             // its secrets) if a same-named skill is installed later.
             val versionsDir = getSkillsDir().resolve(VERSIONS_DIR_NAME).resolve(name)
             if (existsNoFollow(versionsDir) && !deleteRecursivelyNoFollow(versionsDir)) {
+                cleanupOk = false
                 AppLog.w(TAG, "deleteSkill: could not remove rollback snapshots for $name")
             }
             runCatching {
                 me.rerere.rikkahub.skills.js.SkillSecretsStore(context).removeAllForSkill(name)
             }.onFailure {
+                cleanupOk = false
                 AppLog.w(TAG, "deleteSkill: could not remove JS secrets for $name", it)
             }
             settingsStore.update { settings ->
@@ -283,7 +288,7 @@ class SkillManager(
                 )
             }
         }
-        deleted
+        deleted && cleanupOk
     }
 
     /**
@@ -294,15 +299,26 @@ class SkillManager(
      * 磁盘上得到的必然是 assets 里的当前版本。对「用户覆盖安装/手改过又后悔」的场景，
      * 这就是恢复内置版的入口。
      */
-    suspend fun reinstallBundledSkill(name: String) {
+    /**
+     * @return 是否真的恢复成内置版。旧目录删不掉时不往上叠种（新旧文件混杂
+     * 还报成功是最坏结果），保留旧版并返回 false；种入后核 SKILL.md 落地，
+     * 没落地同样返回 false，调用方必须明示失败。
+     */
+    suspend fun reinstallBundledSkill(name: String): Boolean {
+        val targetDir = resolveUserSkillDir(name) ?: return false
+        if (existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
+            AppLog.w(TAG, "reinstallBundledSkill: could not remove old copy of $name")
+            return false
+        }
         settingsStore.update { settings ->
             settings.copy(deletedBundledSkills = settings.deletedBundledSkills - name)
         }
-        val targetDir = resolveUserSkillDir(name)
-        if (targetDir != null && existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
-            AppLog.w(TAG, "reinstallBundledSkill: could not remove old copy of $name; re-seed may leave stale files")
-        }
         seedDefaultSkillsIfNeeded()
+        val installed = targetDir.resolve("SKILL.md").isFile
+        if (!installed) {
+            AppLog.w(TAG, "reinstallBundledSkill: $name was not re-seeded")
+        }
+        return installed
     }
 
     /**
@@ -399,7 +415,7 @@ class SkillManager(
             target.parentFile?.mkdirs()
             // Write beside the target and rename over it, so an interrupted
             // save never leaves a truncated file behind.
-            val tmp = File(target.parentFile, ".${target.name}.save.tmp")
+            val tmp = File(target.parentFile, ".${target.name}.save.tmp-${java.util.UUID.randomUUID()}")
             tmp.writeText(content)
             if (!tmp.renameTo(target)) {
                 tmp.delete()
@@ -445,6 +461,10 @@ class SkillManager(
 
             if (!stagingDir.resolve("SKILL.md").exists()) return false
 
+            // Mark in staging so a marker failure aborts before the swap,
+            // instead of landing the package and then reporting failure.
+            if (!markUserOverrideIfBundled(skillName, stagingDir)) return false
+
             if (existsNoFollow(targetDir)) {
                 backupDir = createTempSkillDir(skillsDir, skillName, "backup") ?: return false
                 if (!targetDir.renameTo(backupDir)) return false
@@ -456,7 +476,6 @@ class SkillManager(
             }
 
             backupDir?.let { deleteRecursivelyNoFollow(it) }
-            markUserOverrideIfBundled(skillName, targetDir)
             return true
         } catch (e: IOException) {
             // try 块内全部为 java.io 文件操作（writeBytes/renameTo），仅声明 IOException
@@ -544,13 +563,13 @@ class SkillManager(
      * overwrite-installs of bundled skills (e.g. a localized `agent-core`) used to
      * silently revert to the bundled English version on the next app launch.
      */
-    internal fun markUserOverrideIfBundled(skillName: String, targetDir: File) {
-        if (skillName !in bundledSkillNames()) return
-        runCatching {
+    internal fun markUserOverrideIfBundled(skillName: String, targetDir: File): Boolean {
+        if (skillName !in bundledSkillNames()) return true
+        return runCatching {
             targetDir.resolve(USER_OVERRIDE_SENTINEL).writeText(System.currentTimeMillis().toString())
         }.onFailure {
             AppLog.w(TAG, "saveSkillFileBytesAtomically: cannot mark $skillName as user-overridden", it)
-        }
+        }.isSuccess
     }
 
     /**
@@ -752,9 +771,13 @@ class SkillManager(
         listSkills().any { it.name.normalizedSkillKey() == skillName.normalizedSkillKey() && it.source == SkillSource.BUILTIN }
 
     private fun createTempSkillDir(skillsRoot: File, skillName: String, suffix: String): File? {
-        repeat(100) { attempt ->
-            val candidate = skillsRoot.resolve(".$skillName.$suffix.$attempt.tmp")
-            if (!candidate.exists() && candidate.mkdirs()) {
+        // 随机名而不是递增序号：可预测的固定名会被并发保存撞上，
+        // 也能被预置同名软链占位。existsNoFollow 让断链也算占位。
+        repeat(100) {
+            val candidate = skillsRoot.resolve(
+                ".$skillName.$suffix.${java.util.UUID.randomUUID()}.tmp",
+            )
+            if (!existsNoFollow(candidate) && candidate.mkdirs()) {
                 return candidate
             }
         }

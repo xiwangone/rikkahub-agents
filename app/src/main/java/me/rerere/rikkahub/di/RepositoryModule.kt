@@ -227,7 +227,7 @@ private fun chrootShellRunnerOf(context: Context): ChrootShellRunner? {
         if (!unchanged) {
             val written =
                 runCatching {
-                    val tmp = File(dir, "$name.tmp")
+                    val tmp = File(dir, "$name.tmp-${java.util.UUID.randomUUID()}")
                     tmp.writeBytes(bytes)
                     if (!tmp.renameTo(target)) {
                         target.delete()

@@ -1336,6 +1336,8 @@
   <string name="skill_detail_page_create">建立</string>
   <string name="skill_detail_page_delete_confirm">確定要刪除檔案「%s」嗎？</string>
   <string name="skill_detail_page_delete_failed">刪除失敗</string>
+  <string name="skills_page_delete_failed">刪除技能 %1$s 失敗，它可能還在磁碟上；請查看技能清單後重試。</string>
+  <string name="skill_restore_failed">還原內建技能 %1$s 失敗，已保留原有副本；請重試。</string>
   <string name="skill_detail_page_delete_file">刪除檔案</string>
   <string name="skill_detail_page_file_name">檔案名稱</string>
   <string name="skill_detail_page_file_name_invalid">檔案名稱無效</string>
@@ -2030,6 +2032,7 @@
   <string name="skill_detail_export_failed">匯出失敗</string>
   <string name="skill_secrets_title">JS 金鑰</string>
   <string name="skill_secrets_hint">金鑰值加密儲存，儲存後不再顯示。腳本透過 secret_key 傳金鑰名稱取用。匯出技能不包含金鑰。</string>
+  <string name="skill_secrets_ambiguous_legacy">有 %1$d 條舊密鑰記錄可能屬於此技能，但無法安全確認歸屬，因此不會被取用。請在下方重新新增密鑰完成重綁。</string>
   <string name="skill_secrets_empty">尚無金鑰</string>
   <string name="skill_secrets_add">新增金鑰</string>
   <string name="skill_secrets_name">金鑰名稱</string>
@@ -2050,6 +2053,7 @@
   <string name="skill_overwrite_confirm_title">覆蓋已安裝的技能？</string>
   <string name="skill_overwrite_confirm_message">技能 %1$s 已安裝。繼續安裝將替換其檔案；目前副本會先快照，可在技能詳情頁回滾。</string>
   <string name="skill_import_invalid_package">技能包無效（名稱/描述缺失或不匹配，或含保留檔案），未安裝任何內容。</string>
+  <string name="skill_import_origin_record_failed">技能已安裝，但來源記錄儲存失敗。</string>
   <string name="skill_import_from_file_label">從檔案匯入</string>
   <string name="skill_import_from_file_picker_title">選擇 .md 或 .zip 技能檔案</string>
   <string name="skill_import_md_too_large">.md 檔案太大（上限 1 MB）。</string>
@@ -2835,6 +2839,7 @@
     <string name="backup_page_backup_success_partial_credentials">備份成功，但有 %1$d 筆憑證在本機無法解密，未寫入備份包。</string>
     <string name="backup_page_database_only_hint">只勾資料庫時，憑證庫/SSH 金鑰仍是本機密文，換機無法還原；請勾選按域項目或使用遷移包。</string>
     <string name="backup_page_logical_apply_failed">部分遷移資料寫回失敗，將在下次啟動重試；詳情請見日誌。</string>
+    <string name="backup_page_restore_install_failed">暫存的還原在啟動時未能套用，已被隔離保留。目前資料未被更動，請重新匯入備份。</string>
   <string name="backup_page_restore_partial">還原已暫存但不完整：略過 %1$d 個條目，覆寫前快照缺少 %2$d 條憑證。重新啟動後生效。</string>
   <string name="backup_page_backup_excluded_entries">備份已建立，但排除了 %1$d 個連結或逃逸檔案。</string>
   <string name="backup_page_logical_apply_cleanup_pending">遷移資料已寫回，但清理未完成，將在下次啟動時重試。</string>
@@ -2915,13 +2920,15 @@
     <string name="setting_page_network_routing_batch_desc">先勾選提供商，再選一個路由，一次套用到全部已選提供商。</string>
     <string name="setting_page_network_routing_batch_select_all">全選</string>
     <string name="setting_page_network_routing_provider_rest">其餘 %1$d 個提供商跟隨預設</string>
+    <string name="setting_page_network_routing_route_system">系統</string>
+    <string name="setting_page_network_routing_route_system_desc">跟隨系統設定</string>
     <string name="setting_page_network_routing_route_direct">直連</string>
     <string name="setting_page_network_routing_route_tailscale">隧道</string>
     <string name="setting_page_network_routing_route_proxy">代理</string>
     <string name="setting_page_network_routing_route_default">預設</string>
     <string name="setting_page_network_routing_effective">生效：%1$s</string>
     <string name="setting_page_network_routing_no_proxy">未設定代理，將直連。</string>
-    <string name="setting_page_network_routing_tailscale_note">尾網目標始終走隧道；公網目標目前直連（出口節點撥號尚未實作）。</string>
+    <string name="setting_page_network_routing_tailscale_note">尾網目標始終走隧道；公網目標目前直連（出口撥號尚未實作）。</string>
     <string name="setting_page_network_routing_force_direct">恢復直連</string>
     <string name="setting_page_network_routing_force_direct_desc">全部流量直連。設定保留，可隨時恢復。</string>
     <string name="setting_page_network_routing_force_direct_on">已恢復直連</string>
@@ -4775,7 +4782,7 @@
   <string name="chat_input_agent_action_surface_prompt">請呼叫 tool_surface_report 分析目前對話的工具 Schema Token 佔用分佈，並給出冷熱分層最佳化建議。</string>
   <string name="tunnel_accept_routes">子網路路由</string>
   <string name="tunnel_accept_routes_desc">接受對端廣播的網段。預設關閉，避免把對端的區域網路拉進隧道。</string>
-  <string name="tunnel_exit_node">出口節點</string>
+  <string name="tunnel_exit_node">出口</string>
   <string name="tunnel_exit_node_none">無</string>
   <string name="tunnel_devices_empty">尚無對端裝置</string>
   <string name="tunnel_devices">裝置</string>
@@ -4864,8 +4871,8 @@
   <string name="tunnel_diag_detail_peers_none">無對端裝置</string>
   <string name="tunnel_diag_detail_peers_online">在線 %1$d 台 / 共 %2$d 台</string>
   <string name="tunnel_diag_detail_peers_all_offline">共 %1$d 台，全部離線</string>
-  <string name="tunnel_diag_detail_routes_exit_unset">出口節點：未設定</string>
-  <string name="tunnel_diag_detail_routes_exit">出口節點：%1$s</string>
+  <string name="tunnel_diag_detail_routes_exit_unset">出口：未設定</string>
+  <string name="tunnel_diag_detail_routes_exit">出口：%1$s</string>
   <string name="tunnel_diag_detail_routes_accept_on">接受子網路路由：開</string>
   <string name="tunnel_diag_detail_routes_accept_off">接受子網路路由：關</string>
   <string name="tunnel_diag_detail_routes">%1$s，%2$s</string>

@@ -41,6 +41,7 @@ import java.io.File
 import java.nio.file.Files
 import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.skills.skillPackageProblem
+import me.rerere.workspace.deleteRecursivelyNoFollow
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.LinkedHashMap
@@ -156,11 +157,12 @@ class SkillsVM(
         }
     }
 
-    fun deleteSkill(name: String) {
+    fun deleteSkill(name: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch(Dispatchers.IO) {
-            skillManager.deleteSkill(name)
+            val deleted = skillManager.deleteSkill(name)
             _skills.value = skillManager.listSkills()
             refreshOrigins()
+            withContext(Dispatchers.Main) { onResult(deleted) }
         }
     }
 
@@ -315,8 +317,8 @@ class SkillsVM(
                 // 无条件从 assets 重装：清除删除记录，删掉磁盘上的旧目录
                 // （含用户覆盖安装留下的 .user-overridden 标记）后重新种入，
                 // 即「恢复内置版」。用户此前的本地改动会被替换掉。
-                skillManager.reinstallBundledSkill(entry.name)
-                val recorded = originStore.recordInstall(
+                val reinstalled = skillManager.reinstallBundledSkill(entry.name)
+                val recorded = reinstalled && originStore.recordInstall(
                     entry.name,
                     SkillOriginMeta(type = SkillOriginType.BUILTIN, lastEditor = "builtin"),
                 )
@@ -456,7 +458,6 @@ class SkillsVM(
                     skillManager.installArchivedSkill(name)
                 } else {
                     skillManager.reinstallBundledSkill(name)
-                    true
                 }
             _skills.value = skillManager.listSkills()
             refreshOrigins()
@@ -537,7 +538,7 @@ class SkillsVM(
                 ),
             )
             if (!recorded) {
-                return false to "Skill installed but its origin record could not be saved"
+                return false to "skill_import_origin_record_failed"
             }
         }
         return when (result) {
@@ -604,10 +605,10 @@ class SkillsVM(
             return if (recorded) {
                 true to skillName
             } else {
-                false to "Skill installed but its origin record could not be saved"
+                false to "skill_import_origin_record_failed"
             }
         } finally {
-            runCatching { workDir.deleteRecursively() }
+            runCatching { deleteRecursivelyNoFollow(workDir) }
         }
     }
 

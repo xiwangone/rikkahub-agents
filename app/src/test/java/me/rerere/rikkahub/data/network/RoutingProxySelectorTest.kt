@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.network
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
 import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -137,6 +139,36 @@ class RoutingProxySelectorTest {
             8080,
             Proxy.Type.HTTP,
         )
+    }
+
+    @Test
+    fun `system route consults the system selector and ignores the configured proxy`() {
+        val systemProxy = Proxy(
+            Proxy.Type.HTTP,
+            InetSocketAddress.createUnresolved("system.example.com", 3128),
+        )
+        val systemSelector = object : ProxySelector() {
+            override fun select(uri: URI): List<Proxy> = listOf(systemProxy)
+            override fun connectFailed(
+                uri: URI,
+                socketAddress: SocketAddress,
+                exception: IOException,
+            ) = Unit
+        }
+        val sel = RoutingProxySelector(
+            resolveRoute = { NetworkRoute.SYSTEM },
+            configuredProxy = { proxyUrl.toProxyOrNull() },
+            systemProxySelector = systemSelector,
+        )
+        assertEquals(listOf(systemProxy), proxiesFor(sel, "https://api.openai.com/v1"))
+        // No system proxy either: system route means no proxy, never the
+        // configured one.
+        val noSystem = RoutingProxySelector(
+            resolveRoute = { NetworkRoute.SYSTEM },
+            configuredProxy = { proxyUrl.toProxyOrNull() },
+            systemProxySelector = null,
+        )
+        assertEquals(listOf(Proxy.NO_PROXY), proxiesFor(noSystem, "https://api.openai.com/v1"))
     }
 
     @Test

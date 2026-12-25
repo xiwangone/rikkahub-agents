@@ -183,7 +183,8 @@ class S3Sync(
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
         val client = getS3Client(config)
-        val backupFile = File(context.cacheDir, item.displayName)
+        val backupFile = uniqueRestoreCacheFile(context.cacheDir, item.displayName)
+            ?: throw IllegalArgumentException("Unsafe backup file name: ${item.displayName}")
         var keepForPassword = false
         var outcome: RestoreOutcome? = null
 
@@ -255,7 +256,9 @@ class S3Sync(
         val includeSettings = config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
         val client = getS3Client(config)
-        val backupFile = cachedEncFile?.takeIf { it.exists() } ?: File(context.cacheDir, item.displayName)
+        val backupFile = cachedEncFile?.takeIf { it.exists() }
+            ?: (uniqueRestoreCacheFile(context.cacheDir, item.displayName)
+                ?: throw IllegalArgumentException("Unsafe backup file name: ${item.displayName}"))
 
         try {
             if (!backupFile.exists() || cachedEncFile == null) {
@@ -311,7 +314,7 @@ class S3Sync(
         val wantSettings = includeSettingsOverride ?: config.includesSettingsByLegacyCompat()
         val config = config.withLegacyExpanded()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS"))
-        val backupFile = File(context.cacheDir, "backup_$timestamp.zip")
+        val backupFile = File(context.cacheDir, "backup_$timestamp-${java.util.UUID.randomUUID().toString().take(8)}.zip")
 
         if (backupFile.exists()) {
             backupFile.delete()

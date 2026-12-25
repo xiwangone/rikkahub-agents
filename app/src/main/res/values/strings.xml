@@ -302,6 +302,7 @@
   <string name="backup_page_backup_success_partial_credentials">Backup succeeded, but %1$d credential(s) could not be decrypted on this device and were not included.</string>
   <string name="backup_page_database_only_hint">Database-only backups keep vault/SSH secrets encrypted with this device\'s key — they can\'t be restored on another device. Add the per-domain items or use a migration package.</string>
   <string name="backup_page_logical_apply_failed">Some migrated data could not be written back. It will be retried next launch; see logs for details.</string>
+  <string name="backup_page_restore_install_failed">The staged restore could not be applied on startup and was set aside. Your current data is unchanged; please import the backup again.</string>
   <string name="backup_page_restore_partial">Restore staged with gaps: %1$d entries were skipped and %2$d credentials are missing from the pre-restore snapshot. Restart to apply.</string>
   <string name="backup_page_backup_excluded_entries">Backup created, but %1$d linked or escaping files were excluded.</string>
   <string name="backup_page_logical_apply_cleanup_pending">Migrated data was written back, but cleanup is pending and will be retried next launch.</string>
@@ -1336,13 +1337,15 @@
   <string name="setting_page_network_routing_batch_desc">Select providers, then choose a route to apply to all of them.</string>
   <string name="setting_page_network_routing_batch_select_all">Select all</string>
   <string name="setting_page_network_routing_provider_rest">Other %1$d providers follow the default</string>
+  <string name="setting_page_network_routing_route_system">System</string>
+  <string name="setting_page_network_routing_route_system_desc">Follow system settings</string>
   <string name="setting_page_network_routing_route_direct">Direct</string>
   <string name="setting_page_network_routing_route_tailscale">Tailscale</string>
   <string name="setting_page_network_routing_route_proxy">Proxy</string>
   <string name="setting_page_network_routing_route_default">Default</string>
   <string name="setting_page_network_routing_effective">Effective: %1$s</string>
   <string name="setting_page_network_routing_no_proxy">No proxy configured — falls back to direct.</string>
-  <string name="setting_page_network_routing_tailscale_note">Tailscale destinations always use the tunnel; public destinations currently go direct (exit-node routing is not implemented yet).</string>
+  <string name="setting_page_network_routing_tailscale_note">Tailscale destinations always use the tunnel; public destinations currently go direct (exit routing is not implemented yet).</string>
   <string name="setting_page_network_routing_force_direct">Restore direct connections</string>
   <string name="setting_page_network_routing_force_direct_desc">All traffic goes direct. Settings are kept and can be resumed.</string>
   <string name="setting_page_network_routing_force_direct_on">Direct connections restored</string>
@@ -1648,6 +1651,8 @@
   <string name="skill_detail_page_create">Create</string>
   <string name="skill_detail_page_delete_confirm">Are you sure you want to delete file \"%s\"?</string>
   <string name="skill_detail_page_delete_failed">Delete failed</string>
+  <string name="skills_page_delete_failed">Failed to delete skill %1$s. It may still be on disk; check the skill list and try again.</string>
+  <string name="skill_restore_failed">Failed to restore the bundled skill %1$s. The previous copy was kept; try again.</string>
   <string name="skill_detail_page_delete_file">Delete File</string>
   <string name="skill_detail_page_file_name">File Name</string>
   <string name="skill_detail_page_file_name_invalid">Invalid file name</string>
@@ -1984,6 +1989,7 @@
   <string name="skill_overwrite_confirm_title">Overwrite installed skill?</string>
   <string name="skill_overwrite_confirm_message">Skill %1$s is already installed. Installing will replace its files; the current copy is snapshotted so you can roll back from the skill detail page.</string>
   <string name="skill_import_invalid_package">The skill package is invalid (missing or mismatched name/description, or reserved files). Nothing was installed.</string>
+  <string name="skill_import_origin_record_failed">Skill installed, but its origin record could not be saved.</string>
   <string name="skill_tester_prompt_placeholder">Type a prompt to test this skill…</string>
   <string name="skill_tester_run">Run</string>
   <string name="skill_tester_running">Running skill…</string>
@@ -2506,6 +2512,7 @@
   <string name="skill_detail_export_failed">Export failed</string>
   <string name="skill_secrets_title">JS secrets</string>
   <string name="skill_secrets_hint">Values are stored encrypted and never shown again. A script receives a secret by passing its name as secret_key. Secrets are not included in skill exports.</string>
+  <string name="skill_secrets_ambiguous_legacy">%1$d older secret record(s) may belong to this skill but cannot be matched safely, so they are not handed out. Add the secret again below to re-bind it.</string>
   <string name="skill_secrets_empty">No secrets yet</string>
   <string name="skill_secrets_add">Add secret</string>
   <string name="skill_secrets_name">Secret name</string>
@@ -4895,7 +4902,7 @@
   <string name="chat_input_agent_action_surface_prompt">Call tool_surface_report to analyze the current tool schema token footprint and suggest cold-tier optimizations.</string>
   <string name="tunnel_accept_routes">Subnet routes</string>
   <string name="tunnel_accept_routes_desc">Accept subnet ranges advertised by peers. Off by default so a peer LAN is not pulled into the tunnel.</string>
-  <string name="tunnel_exit_node">Exit node</string>
+  <string name="tunnel_exit_node">Exit</string>
   <string name="tunnel_exit_node_none">None</string>
   <string name="tunnel_devices_empty">No peers yet</string>
   <string name="tunnel_devices">Devices</string>
@@ -4984,8 +4991,8 @@
   <string name="tunnel_diag_detail_peers_none">No peer devices</string>
   <string name="tunnel_diag_detail_peers_online">%1$d online / %2$d total</string>
   <string name="tunnel_diag_detail_peers_all_offline">%1$d total, all offline</string>
-  <string name="tunnel_diag_detail_routes_exit_unset">Exit node: not set</string>
-  <string name="tunnel_diag_detail_routes_exit">Exit node: %1$s</string>
+  <string name="tunnel_diag_detail_routes_exit_unset">Exit: not set</string>
+  <string name="tunnel_diag_detail_routes_exit">Exit: %1$s</string>
   <string name="tunnel_diag_detail_routes_accept_on">Accept subnet routes: on</string>
   <string name="tunnel_diag_detail_routes_accept_off">Accept subnet routes: off</string>
   <string name="tunnel_diag_detail_routes">%1$s, %2$s</string>

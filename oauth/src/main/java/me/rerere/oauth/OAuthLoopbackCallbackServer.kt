@@ -365,110 +365,147 @@ class OAuthLoopbackCallbackServer(
               <meta name="color-scheme" content="light dark">
               <title>$safeTitle · Yao</title>
               ${if (autoReturn) "<meta http-equiv=\"refresh\" content=\"$autoReturnDelaySeconds; url=$RETURN_DEEP_LINK\">" else ""}
+              <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Crect width='108' height='108' rx='24' fill='%231E40AF'/%3E%3Cpath d='M54 21 L78 45 L54 69 L30 45 Z' fill='none' stroke='%2393D5FF' stroke-width='6.8' stroke-linejoin='round'/%3E%3Cpath d='M54 39 L78 63 L54 87 L30 63 Z' fill='none' stroke='%23FFFFFF' stroke-width='6.8' stroke-linejoin='round'/%3E%3Ccircle cx='54' cy='54' r='6' fill='%2338BDF8'/%3E%3C/svg%3E">
               <style>
                 :root {
                   color-scheme: light dark;
                   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                  --page: #ffffff;
-                  --text: #202124;
-                  --muted: #5f6368;
-                  --border: #dadce0;
+                  --page: #eef2f7;
+                  --card: #ffffff;
+                  --text: #17233b;
+                  --muted: #5b6b82;
+                  --border: #dbe3ee;
+                  --shadow: 0 24px 60px rgba(23, 37, 84, .14), 0 4px 16px rgba(23, 37, 84, .08);
                 }
                 @media (prefers-color-scheme: dark) {
                   :root {
-                    --page: #202124;
-                    --text: #f1f3f4;
-                    --muted: #bdc1c6;
-                    --border: #3c4043;
+                    --page: #0b1220;
+                    --card: #141e30;
+                    --text: #e8eef8;
+                    --muted: #9fb0c7;
+                    --border: #263650;
+                    --shadow: 0 24px 60px rgba(0, 0, 0, .45), 0 4px 16px rgba(0, 0, 0, .35);
                   }
                 }
                 * { box-sizing: border-box; }
                 body {
-                  --accent: #1a73e8;
+                  --accent: #2563eb;
+                  --accent-soft: rgba(37, 99, 235, .12);
                   min-height: 100vh;
                   min-height: 100svh;
                   margin: 0;
                   display: grid;
                   place-items: center;
-                  padding: max(32px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
-                    max(32px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+                  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+                    max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
                   color: var(--text);
-                  background: var(--page);
+                  background:
+                    radial-gradient(560px 360px at 50% -80px, var(--accent-soft), transparent 70%),
+                    var(--page);
                 }
-                body.success { --accent: #188038; }
-                body.error { --accent: #d93025; }
-                body.warning { --accent: #b06000; }
+                body.success { --accent: #15803d; --accent-soft: rgba(21, 128, 61, .12); }
+                body.error { --accent: #dc2626; --accent-soft: rgba(220, 38, 38, .12); }
+                body.warning { --accent: #b45309; --accent-soft: rgba(180, 83, 9, .14); }
                 main {
-                  width: min(100%, 520px);
+                  width: min(100%, 440px);
+                  padding: 36px 32px 32px;
+                  background: var(--card);
+                  border: 1px solid var(--border);
+                  border-radius: 28px;
+                  box-shadow: var(--shadow);
+                  text-align: center;
                 }
                 .brand {
-                  margin: 0 0 44px;
-                  font-size: 20px;
-                  font-weight: 600;
-                }
-                .status {
                   display: flex;
-                  align-items: flex-start;
-                  gap: 18px;
+                  align-items: center;
+                  justify-content: center;
+                  gap: 12px;
+                  margin: 0 0 30px;
+                }
+                .brand svg {
+                  width: 52px;
+                  height: 52px;
+                  border-radius: 14px;
+                  box-shadow: 0 8px 20px rgba(30, 64, 175, .35);
+                }
+                .brand-name {
+                  font-size: 26px;
+                  font-weight: 700;
+                  letter-spacing: -.01em;
                 }
                 .icon {
-                  flex: 0 0 46px;
-                  width: 46px;
-                  height: 46px;
+                  width: 64px;
+                  height: 64px;
+                  margin: 0 auto 20px;
                   display: grid;
                   place-items: center;
                   color: var(--accent);
-                  border: 2px solid currentColor;
+                  background: var(--accent-soft);
                   border-radius: 50%;
-                  font-size: 24px;
+                  font-size: 30px;
                   font-weight: 700;
                   line-height: 1;
                 }
                 h1 {
-                  margin: 4px 0 0;
-                  font-size: clamp(28px, 7vw, 34px);
-                  font-weight: 600;
-                  line-height: 1.2;
+                  margin: 0;
+                  font-size: clamp(24px, 6.4vw, 30px);
+                  font-weight: 700;
+                  line-height: 1.25;
                   letter-spacing: -.015em;
                 }
                 .message {
-                  margin: 26px 0 0 64px;
+                  margin: 14px 0 0;
                   color: var(--muted);
-                  font-size: clamp(18px, 4.6vw, 20px);
+                  font-size: 16px;
                   line-height: 1.6;
+                  overflow-wrap: anywhere;
                 }
                 .hint {
-                  margin: 34px 0 0 64px;
-                  padding-top: 24px;
+                  margin: 22px 0 0;
+                  padding-top: 20px;
                   color: var(--muted);
                   border-top: 1px solid var(--border);
-                  font-size: clamp(17px, 4.3vw, 18px);
+                  font-size: 15px;
                   line-height: 1.55;
                 }
                 .return {
-                  display: inline-block;
-                  margin: 28px 0 0 64px;
-                  padding: 12px 28px;
+                  display: block;
+                  margin: 24px 0 0;
+                  padding: 14px 28px;
                   color: #ffffff;
                   background: var(--accent);
                   border-radius: 999px;
-                  font-size: 17px;
+                  font-size: 16px;
                   font-weight: 600;
                   text-decoration: none;
                 }
+                .return:active { opacity: .85; }
                 @media (max-width: 420px) {
-                  .brand { margin-bottom: 36px; }
-                  .message, .hint, .return { margin-left: 0; }
+                  main { padding: 30px 22px 26px; border-radius: 24px; }
                 }
               </style>
             </head>
             <body class="$tone">
               <main role="status" aria-live="polite">
-                <p class="brand">Yao</p>
-                <div class="status">
-                  <div class="icon" aria-hidden="true">$symbol</div>
-                  <h1>$safeTitle</h1>
-                </div>
+                <p class="brand">
+                  <svg viewBox="0 0 108 108" role="img" aria-label="Yao">
+                    <defs>
+                      <linearGradient id="yao-bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+                        <stop offset="0" stop-color="#2563EB"/>
+                        <stop offset=".55" stop-color="#1E40AF"/>
+                        <stop offset="1" stop-color="#172554"/>
+                      </linearGradient>
+                    </defs>
+                    <rect width="108" height="108" rx="24" fill="url(#yao-bg)"/>
+                    <path d="M54 21 L78 45 L54 69 L30 45 Z" fill="none" stroke="#93D5FF" stroke-width="6.8" stroke-linejoin="round"/>
+                    <path d="M54 39 L78 63 L54 87 L30 63 Z" fill="none" stroke="#FFFFFF" stroke-width="6.8" stroke-linejoin="round"/>
+                    <circle cx="54" cy="54" r="6" fill="#38BDF8"/>
+                    <circle cx="54" cy="54" r="2.8" fill="#E0F2FE"/>
+                  </svg>
+                  <span class="brand-name">Yao</span>
+                </p>
+                <div class="icon" aria-hidden="true">$symbol</div>
+                <h1>$safeTitle</h1>
                 <p class="message">$safeMessage</p>
                 <p class="hint">$safeHint</p>
                 <a class="return" href="$RETURN_DEEP_LINK">$returnLabel</a>

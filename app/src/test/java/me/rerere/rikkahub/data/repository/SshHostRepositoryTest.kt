@@ -468,15 +468,37 @@ class SshHostRepositoryTest {
     }
 
     @Test
-    fun `workspace jump host sync failure does not roll back rename`() = runBlocking {
+    fun `workspace jump host sync failure is reported and does not roll back rename`() = runBlocking {
         val failingRepo = SshHostRepository(dao) { _, _ -> error("synthetic workspace sync failure") }
         failingRepo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
-        failingRepo.upsert(
+        val failure = runCatching {
+            failingRepo.upsert(
+                SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
+                previousName = "old",
+            )
+        }.exceptionOrNull()
+        // 同步失败必须明示，不能只记日志报保存成功；主机行本身已改名不回滚。
+        assertTrue(failure is IllegalStateException)
+        assertTrue(failure!!.message.orEmpty().contains("could not be synced"))
+        assertNull(failingRepo.getByName("old"))
+        assertEquals("10.0.0.1", failingRepo.getByName("new")?.host)
+    }
+
+    @Test
+    fun `rename syncs ACP host reference through the repository`() = runBlocking {
+        val acpRenames = mutableListOf<Pair<String, String>>()
+        val syncingRepo = SshHostRepository(
+            dao,
+            workspaceJumpHostRenamer = { _, _ -> },
+            acpHostRenamer = { old, new -> acpRenames += old to new },
+        )
+        syncingRepo.upsert(SshHostEntity(name = "old", host = "10.0.0.1", user = "tester", createdAtMs = 1L))
+        assertTrue(acpRenames.isEmpty())
+        syncingRepo.upsert(
             SshHostEntity(name = "new", host = "10.0.0.1", user = "tester", createdAtMs = 1L),
             previousName = "old",
         )
-        assertNull(failingRepo.getByName("old"))
-        assertEquals("10.0.0.1", failingRepo.getByName("new")?.host)
+        assertEquals(listOf("old" to "new"), acpRenames)
     }
 
     private class FakeSshHostDao : SshHostDao {

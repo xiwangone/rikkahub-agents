@@ -42,6 +42,14 @@ import org.koin.core.component.get
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 
+/**
+ * Built-in ACP sub-agent launch command used when the user has not stored a
+ * custom one. The value equal to this default is not persisted (see the
+ * settings codec), so a future default change reaches installs that never
+ * customized the command instead of being frozen at first save.
+ */
+const val ACP_SUBAGENT_DEFAULT_COMMAND = "agy acp"
+
 @Serializable
 data class Settings(
     @Transient
@@ -248,8 +256,12 @@ data class Settings(
     val acpSubagentEnabled: Boolean = false,
     /** ACP 子代理默认已保存 SSH 主机名（空 = 未选连接，不可开启）。 */
     val acpSubagentHostName: String = "",
-    /** ACP 子代理远端启动命令（空 = 未配置，不可开启）。 */
-    val acpSubagentCommand: String = "agy acp",
+    /**
+     * ACP 子代理远端启动命令（空 = 未配置，不可开启）。等于
+     * [ACP_SUBAGENT_DEFAULT_COMMAND] 时不落盘，读取时以缺省补齐，
+     * 避免缺省值在首次保存时被冻结、后续缺省变更到不了存量安装。
+     */
+    val acpSubagentCommand: String = ACP_SUBAGENT_DEFAULT_COMMAND,
     /** ACP 子代理默认远端工作目录（空 = 远端登录目录）。 */
     val acpSubagentCwd: String = "",
     /** ACP 子代理默认模型 id（空 = 远端代理默认模型）。 */
@@ -478,7 +490,7 @@ data class NetworkSetting(
     /** 「测试连接」用的域名（用户可自定义并保存；默认用 IANA 保留域名，全球可解析且带 AAAA）。 */
     val dnsTestDomain: String = DEFAULT_DNS_TEST_DOMAIN,
     // ── 网络路由（默认路由 + 按范围/按提供商 + 一键恢复直连；见 NetworkRouting.kt）──
-    /** 路由设置；默认 defaultRoute=PROXY 以保留旧版全局代理行为（见 NetworkRoutingSettings）。 */
+    /** 路由设置；新装默认 defaultRoute=SYSTEM 跟随系统设置，存量已保存值不变（见 NetworkRoutingSettings）。 */
     val routing: NetworkRoutingSettings = NetworkRoutingSettings(),
     /**
      * 允许 web_fetch 经代理代解析主机名。默认关：代理侧解析结果无法做

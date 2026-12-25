@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.model.MediaCreationStatus
 import java.io.File
 import java.time.Instant
 import kotlin.uuid.Uuid
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 /**
  * 媒体创作的会话、生成记录以及它们在磁盘上的文件。
@@ -103,7 +104,7 @@ class MediaCreationRepository(
         dao.deleteSession(id.toString())
         withContext(Dispatchers.IO) {
             val dir = sessionDir(id)
-            if (dir.exists() && !dir.deleteRecursively()) {
+            if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                 AppLog.w(TAG, "deleteSession: could not delete session dir ${dir.absolutePath}")
             }
         }
@@ -146,7 +147,7 @@ class MediaCreationRepository(
         withContext(Dispatchers.IO) {
             versions.forEach {
                 val dir = recordDir(sessionId, it)
-                if (dir.exists() && !dir.deleteRecursively()) {
+                if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                     AppLog.w(TAG, "deleteNode: could not delete record dir ${dir.absolutePath}")
                 }
             }
@@ -237,7 +238,7 @@ class MediaCreationRepository(
         }
         withContext(Dispatchers.IO) {
             val dir = recordDir(record.sessionId, record.id)
-            if (dir.exists() && !dir.deleteRecursively()) {
+            if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                 AppLog.w(TAG, "deleteRecord: could not delete record dir ${dir.absolutePath}")
             }
         }

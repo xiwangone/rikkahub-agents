@@ -16,6 +16,7 @@ import me.rerere.rikkahub.subagent.SubAgentModelResolver
 import me.rerere.rikkahub.subagent.SubAgentProfile
 import java.io.File
 import java.net.InetAddress
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 
     // ----- Network & providers ---------------------------------------------------------
@@ -729,7 +730,7 @@ private fun directorySize(dir: File): Long =
  */
 internal fun clearDirectoryContents(
     dir: File,
-    delete: (File) -> Boolean = File::deleteRecursively,
+    delete: (File) -> Boolean = ::deleteRecursivelyNoFollow,
 ): Long {
     var freed = 0L
     runCatching {

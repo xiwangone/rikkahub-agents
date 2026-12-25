@@ -115,7 +115,10 @@ class BackupEncryptionManager(
         }
         val pwd = password ?: rememberedPassword
             ?: throw IllegalStateException("The backup file is encrypted; a passphrase is required to restore it.")
-        val plainFile = File(backupFile.parentFile, backupFile.name.removeSuffix(".enc") + ".plain")
+        val plainFile = File(
+            backupFile.parentFile,
+            backupFile.name.removeSuffix(".enc") + ".plain-${java.util.UUID.randomUUID()}",
+        )
         BackupCrypto.decryptFile(backupFile, plainFile, pwd)
         return plainFile
     }

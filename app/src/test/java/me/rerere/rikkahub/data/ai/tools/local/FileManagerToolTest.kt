@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -615,6 +617,46 @@ class FileManagerToolTest {
         File(dir, "child.txt").writeText("x")
         assertTrue(removeMovedSource(dir))
         assertFalse(dir.exists())
+    }
+
+    @Test fun `removeMovedSource does not delete through a nested symlink`() {
+        val outside = tmp.newFolder("outside")
+        File(outside, "keep.txt").writeText("keep")
+        val dir = tmp.newFolder("tree")
+        Files.createSymbolicLink(File(dir, "link").toPath(), outside.toPath())
+        assertTrue(removeMovedSource(dir))
+        assertFalse(dir.exists())
+        assertTrue(File(outside, "keep.txt").exists())
+    }
+
+    @Test fun `copyTreeNoFollow refuses nested symlink source and destination`() {
+        val outside = tmp.newFolder("outside2")
+        File(outside, "secret.txt").writeText("secret")
+        val src = tmp.newFolder("src-tree")
+        File(src, "ok.txt").writeText("ok")
+        Files.createSymbolicLink(File(src, "link.txt").toPath(), File(outside, "secret.txt").toPath())
+        val dst = File(tmp.root, "dst-tree")
+        var refused = false
+        try {
+            copyTreeNoFollow(src, dst, overwrite = false)
+        } catch (e: IOException) {
+            refused = true
+        }
+        assertTrue(refused)
+        assertFalse(File(dst, "link.txt").exists())
+
+        val plain = tmp.newFolder("plain")
+        File(plain, "a.txt").writeText("a")
+        val dstLink = File(tmp.root, "dst-link")
+        Files.createSymbolicLink(dstLink.toPath(), outside.toPath())
+        refused = false
+        try {
+            copyTreeNoFollow(File(plain, "a.txt"), dstLink, overwrite = true)
+        } catch (e: IOException) {
+            refused = true
+        }
+        assertTrue(refused)
+        assertEquals("secret", File(outside, "secret.txt").readText())
     }
 
     @Test fun `restoreMoveBackup restores the original and reports a missing backup`() {

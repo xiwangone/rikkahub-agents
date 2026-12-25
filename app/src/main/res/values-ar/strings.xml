@@ -1359,6 +1359,8 @@
   <string name="skill_detail_page_create">إنشاء</string>
   <string name="skill_detail_page_delete_confirm">هل أنت متأكد من حذف الملف «%s»؟</string>
   <string name="skill_detail_page_delete_failed">فشل الحذف</string>
+  <string name="skills_page_delete_failed">فشل حذف المهارة %1$s. قد تبقى على القرص؛ تحقق من قائمة المهارات وحاول مرة أخرى.</string>
+  <string name="skill_restore_failed">فشل استعادة المهارة المدمجة %1$s. تم الاحتفاظ بالنسخة السابقة؛ حاول مرة أخرى.</string>
   <string name="skill_detail_page_delete_file">حذف ملف</string>
   <string name="skill_detail_page_file_name">اسم الملف</string>
   <string name="skill_detail_page_file_name_invalid">اسم ملف غير صالح</string>
@@ -1379,6 +1381,7 @@
   <string name="skill_overwrite_confirm_title">الكتابة فوق المهارة المثبتة؟</string>
   <string name="skill_overwrite_confirm_message">المهارة %1$s مثبتة بالفعل. سيستبدل التثبيت ملفاتها؛ وسيتم حفظ نسخة حالية للتراجع من صفحة تفاصيل المهارة.</string>
   <string name="skill_import_invalid_package">حزمة المهارة غير صالحة (اسم/وصف مفقود أو غير متطابق، أو ملفات محجوزة). لم يتم تثبيت أي شيء.</string>
+  <string name="skill_import_origin_record_failed">تم تثبيت المهارة، لكن تعذر حفظ سجل المصدر.</string>
   <string name="skill_tester_prompt_placeholder">اكتب توجيهًا لاختبار هذه المهارة…</string>
   <string name="skill_tester_run">تشغيل</string>
   <string name="skill_tester_running">جارٍ تشغيل المهارة…</string>
@@ -1924,6 +1927,7 @@
   <string name="skill_detail_export_failed">فشل التصدير</string>
   <string name="skill_secrets_title">أسرار JS</string>
   <string name="skill_secrets_hint">تُحفظ القيم مشفرة ولا تظهر مرة أخرى. يستلم البرنامج النصي السر بتمرير اسمه في secret_key. لا تتضمن صادرات المهارة الأسرار.</string>
+  <string name="skill_secrets_ambiguous_legacy">يوجد %1$d من سجلات الأسرار القديمة التي قد تخص هذه المهارة، لكن لا يمكن مطابقتها بأمان لذلك لا يتم تسليمها. أضف السر مرة أخرى بالأسفل لإعادة ربطه.</string>
   <string name="skill_secrets_empty">لا أسرار بعد</string>
   <string name="skill_secrets_add">إضافة سر</string>
   <string name="skill_secrets_name">اسم السر</string>
@@ -2039,6 +2043,7 @@
   <string name="backup_page_backup_success_partial_credentials">نجحت النسخة الاحتياطية، لكن %1$d من بيانات الاعتماد لم يمكن فكّها على هذا الجهاز ولم تُضمَّن في الحزمة.</string>
   <string name="backup_page_database_only_hint">النسخة التي تضم قاعدة البيانات فقط تُبقي أسرار المخزن وSSH مشفّرة بمفتاح هذا الجهاز — لا يمكن استعادتها على جهاز آخر. اختر العناصر حسب النطاق أو استخدم حزمة الترحيل.</string>
   <string name="backup_page_logical_apply_failed">تعذّر كتابة بعض بيانات الترحيل. ستُعاد المحاولة عند التشغيل التالي؛ راجع السجل للتفاصيل.</string>
+  <string name="backup_page_restore_install_failed">تعذر تطبيق الاستعادة المجهزة عند بدء التشغيل وتم عزلها. بياناتك الحالية لم تتغير؛ يرجى استيراد النسخة الاحتياطية مرة أخرى.</string>
   <string name="backup_page_restore_partial">تم تجهيز الاستعادة مع وجود نقص: تم تخطي %1$d من الإدخالات وينقص لقطة ما قبل الاستعادة %2$d من بيانات الاعتماد. أعد التشغيل للتطبيق.</string>
   <string name="backup_page_backup_excluded_entries">تم إنشاء النسخة الاحتياطية، لكن تم استبعاد %1$d من الملفات المرتبطة أو الخارجة عن النطاق.</string>
   <string name="backup_page_logical_apply_cleanup_pending">تمت كتابة البيانات المنقولة، لكن التنظيف سيُعاد عند التشغيل التالي.</string>
@@ -3609,13 +3614,15 @@
   <string name="setting_page_network_routing_batch_desc">حدّد مقدمي الخدمة ثم اختر مسارًا لتطبيقه على جميع المحددين.</string>
   <string name="setting_page_network_routing_batch_select_all">تحديد الكل</string>
   <string name="setting_page_network_routing_provider_rest">يتبع %1$d من مقدمي الخدمة الآخرين المسار الافتراضي</string>
+  <string name="setting_page_network_routing_route_system">النظام</string>
+  <string name="setting_page_network_routing_route_system_desc">اتّباع إعدادات النظام</string>
   <string name="setting_page_network_routing_route_direct">مباشر</string>
   <string name="setting_page_network_routing_route_tailscale">Tailscale</string>
   <string name="setting_page_network_routing_route_proxy">وكيل</string>
   <string name="setting_page_network_routing_route_default">افتراضي</string>
   <string name="setting_page_network_routing_effective">سارٍ: %1$s</string>
   <string name="setting_page_network_routing_no_proxy">لم يتم إعداد وكيل — سيتم الاتصال مباشرةً.</string>
-  <string name="setting_page_network_routing_tailscale_note">وجهات Tailscale تمر دائمًا عبر النفق؛ أما الوجهات العامة فتتصل مباشرةً حاليًا (توجيه عقدة الخروج غير منفذ بعد).</string>
+  <string name="setting_page_network_routing_tailscale_note">وجهات Tailscale تمر دائمًا عبر النفق؛ أما الوجهات العامة فتتصل مباشرةً حاليًا (توجيه المخرج غير منفذ بعد).</string>
   <string name="setting_page_network_routing_force_direct">استعادة الاتصالات المباشرة</string>
   <string name="setting_page_network_routing_force_direct_desc">تمر كل الحركة مباشرةً. تُحفظ الإعدادات ويمكن استعادتها.</string>
   <string name="setting_page_network_routing_force_direct_on">تمت استعادة الاتصالات المباشرة</string>
@@ -4777,7 +4784,7 @@
   <string name="chat_input_agent_action_surface_prompt">استدعِ tool_surface_report لتحليل استهلاك رموز مخطط الأدوات الحالي واقتراح تحسينات.</string>
   <string name="tunnel_accept_routes">مسارات الشبكات الفرعية</string>
   <string name="tunnel_accept_routes_desc">قبول الشبكات الفرعية التي يعلن عنها الأقران. معطّل افتراضيًا حتى لا تُسحب شبكة القرين المحلية إلى النفق.</string>
-  <string name="tunnel_exit_node">عقدة الخروج</string>
+  <string name="tunnel_exit_node">المخرج</string>
   <string name="tunnel_exit_node_none">لا شيء</string>
   <string name="tunnel_devices_empty">لا توجد أجهزة بعد</string>
   <string name="tunnel_devices">الأجهزة</string>
@@ -4866,8 +4873,8 @@
   <string name="tunnel_diag_detail_peers_none">لا توجد أجهزة نظيرة</string>
   <string name="tunnel_diag_detail_peers_online">%1$d متصل / %2$d إجمالاً</string>
   <string name="tunnel_diag_detail_peers_all_offline">%1$d إجمالاً، الكل غير متصل</string>
-  <string name="tunnel_diag_detail_routes_exit_unset">عقدة الخروج: غير معيّنة</string>
-  <string name="tunnel_diag_detail_routes_exit">عقدة الخروج: %1$s</string>
+  <string name="tunnel_diag_detail_routes_exit_unset">المخرج: غير معيّن</string>
+  <string name="tunnel_diag_detail_routes_exit">المخرج: %1$s</string>
   <string name="tunnel_diag_detail_routes_accept_on">قبول مسارات الشبكة الفرعية: مفعّل</string>
   <string name="tunnel_diag_detail_routes_accept_off">قبول مسارات الشبكة الفرعية: معطّل</string>
   <string name="tunnel_diag_detail_routes">%1$s، %2$s</string>

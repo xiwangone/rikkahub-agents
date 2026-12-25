@@ -51,17 +51,21 @@ object SkillExporter {
             files.size
         }
 
-    internal fun collectExportableFiles(root: File): List<File> =
-        root.walkTopDown()
-            .onEnter { dir -> dir == root || isExportableSegment(dir.name) }
+    internal fun collectExportableFiles(root: File): List<File> {
+        val canonicalRoot = root.canonicalFile
+        val rootPath = canonicalRoot.toPath()
+        return canonicalRoot.walkTopDown()
+            .onEnter { dir -> dir == canonicalRoot || isExportableSegment(dir.name) }
             .filter { it.isFile }
             .filter { file ->
-                val relative = file.relativeTo(root).path
+                val relative = file.relativeTo(canonicalRoot).path
+                val canonicalPath = file.canonicalFile.toPath()
                 isExportableSkillPath(relative) &&
-                    file.canonicalFile.path.startsWith(root.path + File.separator)
+                    canonicalPath != rootPath && canonicalPath.startsWith(rootPath)
             }
-            .sortedBy { it.relativeTo(root).path }
+            .sortedBy { it.relativeTo(canonicalRoot).path }
             .toList()
+    }
 
     /** A relative skill path is exportable when no segment is hidden/internal. */
     internal fun isExportableSkillPath(relativePath: String): Boolean =

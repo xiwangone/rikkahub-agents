@@ -359,6 +359,9 @@ fun SkillsPage() {
                             )
                             message.startsWith("skill_exists:") -> pendingOverwrite =
                                 message.removePrefix("skill_exists:") to { attemptLocalImport(true) }
+                            message == "skill_import_origin_record_failed" -> toaster.show(
+                                resources.getString(R.string.skill_import_origin_record_failed),
+                            )
                             else -> {
                                 val key = mapImportErrorKeyToString(context, message)
                                 toaster.show(
@@ -432,7 +435,15 @@ fun SkillsPage() {
         confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
-            deleteTarget?.let { vm.deleteSkill(it.name) }
+            deleteTarget?.let { target ->
+                vm.deleteSkill(target.name) { success ->
+                    if (!success) {
+                        toaster.show(
+                            resources.getString(R.string.skills_page_delete_failed, target.name),
+                        )
+                    }
+                }
+            }
             deleteTarget = null
         },
         onDismiss = { deleteTarget = null },

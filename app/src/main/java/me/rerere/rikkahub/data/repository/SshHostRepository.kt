@@ -44,6 +44,9 @@ class SshHostRepository(
     // 主机改名后同步远程工作区跳板引用的回调；null 时运行时经 Koin 取
     // WorkspaceRepository（避免构造期循环依赖），单测可注入假实现。
     private val workspaceJumpHostRenamer: (suspend (oldName: String, newName: String) -> Unit)? = null,
+    // 主机改名后同步 ACP 子代理所选主机名（settings.acpSubagentHostName）的回调；
+    // null 时运行时经 Koin 取 SettingsStore，单测可注入假实现。
+    private val acpHostRenamer: (suspend (oldName: String, newName: String) -> Unit)? = null,
 ) {
     /**
      * 列表读取：仅供展示/备份/引用扫描。解不开的字段保留密文原文（见类注释分层口径），
@@ -100,8 +103,21 @@ class SshHostRepository(
                 rewrittenOthers.map { it.withSecretsEncrypted() },
             )
             // ssh_hosts 内部的 jumpHost/fallback 名已改写；远程工作区的 ssh_config.jumpHost
-            // 存的也是主机名，不在这一层改就会静默悬空（连接时才报「Jump host '…' does not exist」）。
-            rewriteWorkspaceJumpHostReferences(oldName, resolved.name)
+            // 与 ACP 子代理所选主机名存的也是主机名，不在这一层改就会静默悬空
+            // （连接时才报不存在）。两处都尝试同步，任一失败聚合抛错明示：
+            // 主机行已改名，但引用没跟上不能报保存成功。
+            val syncFailures = mutableListOf<Throwable>()
+            runCatching { rewriteWorkspaceJumpHostReferences(oldName, resolved.name) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else syncFailures += it }
+            runCatching { rewriteAcpHostReference(oldName, resolved.name) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else syncFailures += it }
+            if (syncFailures.isNotEmpty()) {
+                throw IllegalStateException(
+                    "SSH host renamed to ${resolved.name}, but name references could not be " +
+                        "synced: " + syncFailures.joinToString { it.message ?: it.javaClass.simpleName },
+                    syncFailures.first(),
+                )
+            }
         } else {
             dao.upsert(resolved.withSecretsEncrypted())
         }
@@ -212,9 +228,9 @@ class SshHostRepository(
      * 主机改名后，把远程工作区里以旧名作跳板的 `ssh_config.jumpHost` 一并改成新名。
      *
      * 与 ssh_hosts 内部的引用改写分开：那是同表内的一笔事务，工作区在另一张表、
-     * 另一个仓储里，跨存储没有统一事务，只能尽力而为并留日志。
+     * 另一个仓储里，跨存储没有统一事务，失败由 upsert 聚合抛错明示。
      * 取不到 WorkspaceRepository（单测 / Koin 未初始化）就跳过并记警告，
-     * 改名本身不因此失败。删除主机不走这里：把工作区的跳板引用悄悄清掉
+     * 删除主机不走这里：把工作区的跳板引用悄悄清掉
      * 等于把流量改成直连，宁可让连接时报错。
      */
     private suspend fun rewriteWorkspaceJumpHostReferences(oldName: String, newName: String) {
@@ -235,11 +251,42 @@ class SshHostRepository(
             }
             rename
         }
-        runCatching { renamer(oldName, newName) }
-            .onFailure { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                AppLog.w("SshHostRepo", "rewriting workspace jump hosts $oldName -> $newName failed", e)
+        // 失败上抛由 upsert 聚合明示，不再只记日志报成功。
+        renamer(oldName, newName)
+    }
+
+    /**
+     * 主机改名后，把 ACP 子代理所选主机名（settings.acpSubagentHostName）
+     * 一并改成新名。此前只有设置页保存路径顺手同步，工具/导入等经仓储层
+     * 改名的路径会留下悬空旧名，ACP 调用时才报主机不存在。
+     * 取不到 SettingsStore（单测 / Koin 未初始化）跳过并记警告；
+     * 写失败上抛由 upsert 聚合明示。
+     */
+    private suspend fun rewriteAcpHostReference(oldName: String, newName: String) {
+        val renamer = acpHostRenamer ?: run {
+            val settingsStore = runCatching {
+                org.koin.core.context.GlobalContext.getOrNull()
+                    ?.getOrNull<me.rerere.rikkahub.data.datastore.SettingsStore>()
+            }.getOrNull()
+            if (settingsStore == null) {
+                AppLog.w(
+                    "SshHostRepo",
+                    "settings store unavailable, ACP host reference not rewritten: $oldName -> $newName",
+                )
+                return
             }
+            val rename: suspend (String, String) -> Unit = { old, new ->
+                settingsStore.update { settings ->
+                    if (settings.acpSubagentHostName == old) {
+                        settings.copy(acpSubagentHostName = new)
+                    } else {
+                        settings
+                    }
+                }
+            }
+            rename
+        }
+        renamer(oldName, newName)
     }
 
     /**

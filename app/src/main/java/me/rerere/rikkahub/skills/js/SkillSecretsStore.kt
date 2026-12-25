@@ -148,15 +148,27 @@ class SkillSecretsStore(context: Context) {
 
     /** 全部密钥的明文形态（备份导出）：解不开的条目跳过并记日志，不静默当空。 */
     fun exportEntries(): List<Triple<String, String, String>> =
-        list().mapNotNull { (skillName, secretName) ->
+        exportEntriesWithSkipped().first
+
+    /**
+     * 同 [exportEntries]，另返回因解不开被跳过的条数。备份统计必须把这个数
+     * 报给用户：只记日志的话，用户会以为技能密钥都进了备份包，换机恢复后
+     * 才发现缺失。与凭证库解不开条数同一口径（见备份成功提示文案）。
+     */
+    fun exportEntriesWithSkipped(): Pair<List<Triple<String, String, String>>, Int> {
+        var skipped = 0
+        val entries = list().mapNotNull { (skillName, secretName) ->
             val value = get(skillName, secretName)
             if (value == null) {
+                skipped++
                 AppLog.w(TAG, "exportEntries: undecryptable secret skipped for skill $skillName")
                 null
             } else {
                 Triple(skillName, secretName, value)
             }
         }
+        return entries to skipped
+    }
 
     /**
      * 整份替换全部密钥（备份恢复）：先写入新条目（本机 Keystore 重新加密），
@@ -355,4 +367,19 @@ internal fun renamedSecretKey(key: String, oldName: String, newName: String): St
     val oldBodyPrefix = encodeKeyBodyPrefix(oldName)
     if (!body.startsWith(oldBodyPrefix)) return null
     return prefix + encodeKeyBodyPrefix(newName) + body.removePrefix(oldBodyPrefix)
+}
+
+/**
+ * Ambiguous legacy bodies that may belong to [skillName]: the joined body
+ * starts with this skill's name and still contains a separator, so it
+ * cannot be attributed safely. Surfaced in the skill detail UI so the user
+ * can re-bind the secret instead of it silently reading as absent.
+ */
+internal fun ambiguousLegacyBodiesForSkill(bodies: List<String>, skillName: String): List<String> {
+    if (skillName.isBlank()) return emptyList()
+    val prefix = skillName + "__"
+    return bodies.filter { body ->
+        body.startsWith(prefix) &&
+            (body.removePrefix(prefix).contains("__") || skillName.contains("__"))
+    }
 }

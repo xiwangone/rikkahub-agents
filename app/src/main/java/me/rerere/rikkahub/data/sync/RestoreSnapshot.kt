@@ -3,7 +3,6 @@ package me.rerere.rikkahub.data.sync
 import android.content.Context
 import me.rerere.rikkahub.data.log.AppLog
 import java.io.File
-import java.io.IOException
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -110,32 +109,77 @@ class RestoreSnapshotStore(
         }
     }
 
-    /** 边车先落盘再搬包：任一步失败都不留下「有包无口令」的假快照。 */
+    /**
+     * Stage the package and its password sidecar under temporary names in
+     * the snapshot directory, then rename both into place. The target name
+     * is never reused while a snapshot already sits there: a same-named
+     * previous snapshot stays intact until the new pair is complete, and a
+     * failure at any step removes only the staged files, never the previous
+     * snapshot or its sidecar. Retention pruning removes the older copy.
+     */
     private fun moveIntoSnapshotDir(encryptedFile: File, ephemeralPassword: String?): File {
         val targetDir = dir
         check(targetDir.isDirectory || targetDir.mkdirs()) { "Cannot create restore snapshot directory" }
-        val target = File(targetDir, restoreSnapshotFileName(encryptedFile.name))
+        val target = uniqueSnapshotTarget(targetDir, restoreSnapshotFileName(encryptedFile.name))
         val sidecar = File(target.path + RESTORE_SNAPSHOT_PASSWORD_SUFFIX)
-        var moved = false
+        val stagedPackage = File(targetDir, ".${target.name}.tmp-${java.util.UUID.randomUUID()}")
+        val stagedSidecar = File(targetDir, ".${sidecar.name}.tmp-${java.util.UUID.randomUUID()}")
+        var packageMoved = false
+        var completed = false
         try {
-            ephemeralPassword?.let { sidecar.writeText(BackupPasswordCipher.encrypt(it)) }
-            if (target.exists() && !target.delete()) {
-                throw IOException("Cannot replace restore snapshot ${target.name}")
-            }
-            if (!encryptedFile.renameTo(target)) {
-                // 跨目录 rename 失败时复制后删源；复制失败同样抛错中止恢复。
-                encryptedFile.copyTo(target, overwrite = true)
+            if (!encryptedFile.renameTo(stagedPackage)) {
+                // Cross-directory rename can fail; copy into the staging name
+                // (never straight onto the target) and remove the source.
+                encryptedFile.copyTo(stagedPackage, overwrite = false)
                 if (!encryptedFile.delete()) {
                     AppLog.w(TAG, "snapshot source copy left behind: ${encryptedFile.name}")
                 }
             }
-            moved = true
+            ephemeralPassword?.let {
+                stagedSidecar.writeText(BackupPasswordCipher.encrypt(it))
+            }
+            check(stagedPackage.renameTo(target)) {
+                "Cannot move restore snapshot into place: ${target.name}"
+            }
+            packageMoved = true
+            if (ephemeralPassword != null) {
+                check(stagedSidecar.renameTo(sidecar)) {
+                    "Cannot move restore snapshot password into place: ${sidecar.name}"
+                }
+            }
+            completed = true
             return target
         } finally {
-            if (!moved) {
-                if (target.exists()) target.delete()
+            if (!completed) {
+                if (stagedPackage.exists()) stagedPackage.delete()
+                if (stagedSidecar.exists()) stagedSidecar.delete()
+                // The target name was unique to this attempt, so removing a
+                // half-installed pair cannot touch an earlier snapshot.
+                if (packageMoved && target.exists()) target.delete()
                 if (sidecar.exists()) sidecar.delete()
             }
+        }
+    }
+
+    /** First free snapshot name derived from [preferred], suffixing on collision. */
+    private fun uniqueSnapshotTarget(targetDir: File, preferred: String): File {
+        val first = File(targetDir, preferred)
+        if (!first.exists() &&
+            !File(first.path + RESTORE_SNAPSHOT_PASSWORD_SUFFIX).exists()
+        ) {
+            return first
+        }
+        val suffix = if (preferred.endsWith(".zip.enc")) ".zip.enc" else ".zip"
+        val stem = preferred.removeSuffix(suffix)
+        var n = 2
+        while (true) {
+            val candidate = File(targetDir, "$stem-$n$suffix")
+            if (!candidate.exists() &&
+                !File(candidate.path + RESTORE_SNAPSHOT_PASSWORD_SUFFIX).exists()
+            ) {
+                return candidate
+            }
+            n++
         }
     }
 

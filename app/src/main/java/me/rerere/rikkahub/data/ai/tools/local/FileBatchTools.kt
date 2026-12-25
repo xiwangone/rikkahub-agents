@@ -99,6 +99,25 @@ private fun batchErr(detail: String) =
 
 // ---------- batch_copy ----------
 
+/** Copy one batch source into [destination]; error detail or null on success. */
+private fun batchCopyOne(path: String, destination: File, overwrite: Boolean): String? {
+    PathSafetyGuard.check(path)?.let { return it.detail }
+    val src = File(path)
+    if (!src.exists()) return "not_found"
+    val target = File(destination, src.name)
+    PathSafetyGuard.check(target.absolutePath)?.let { return it.detail }
+    if (target.exists() && !overwrite) return "destination_exists"
+    return try {
+        destination.mkdirs()
+        copyTreeNoFollow(src, target, overwrite = overwrite)
+        null
+    } catch (e: SecurityException) {
+        e.message ?: "permission_denied"
+    } catch (e: IOException) {
+        e.message ?: "io_error"
+    }
+}
+
 fun batchCopyTool(): Tool = Tool(
     name = "batch_copy",
     description = """
@@ -134,25 +153,8 @@ fun batchCopyTool(): Tool = Tool(
         var success = 0
         val failed = mutableListOf<Pair<String, String>>()
         for (path in sources) {
-            val v = PathSafetyGuard.check(path)
-            if (v != null) { failed += path to v.detail; continue }
-            val src = File(path)
-            if (!src.exists()) { failed += path to "not_found"; continue }
-            val target = File(destination, src.name)
-            if (target.exists() && !overwrite) { failed += path to "destination_exists"; continue }
-            try {
-                destination.mkdirs()
-                if (src.isDirectory) {
-                    src.copyRecursively(target, overwrite = overwrite)
-                } else {
-                    src.copyTo(target, overwrite = overwrite)
-                }
-                success++
-            } catch (e: SecurityException) {
-                failed += path to (e.message ?: "permission_denied")
-            } catch (e: IOException) {
-                failed += path to (e.message ?: "io_error")
-            }
+            val error = batchCopyOne(path, destination, overwrite)
+            if (error == null) success++ else failed += path to error
         }
         fmTextPart(batchSummary(success, failed))
     },
@@ -205,7 +207,7 @@ fun batchMoveTool(): Tool = Tool(
                 if (!target.exists()) {
                     // No destination to protect: rename, copy+delete across filesystems.
                     if (!src.renameTo(target)) {
-                        src.copyRecursively(target, overwrite = false)
+                        copyTreeNoFollow(src, target, overwrite = false)
                         if (!removeMovedSource(src)) {
                             failed += path to "io_error"
                             continue
@@ -225,7 +227,7 @@ fun batchMoveTool(): Tool = Tool(
                             success++
                         } else {
                             val tmp = File(destination, "${target.name}.rkmv-new-${System.nanoTime()}")
-                            src.copyRecursively(tmp, overwrite = false)
+                            copyTreeNoFollow(src, tmp, overwrite = false)
                             if (tmp.renameTo(target)) {
                                 if (!removeMovedSource(src)) {
                                     failed += path to "io_error"
@@ -236,7 +238,7 @@ fun batchMoveTool(): Tool = Tool(
                                     AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
                                 }
                             } else {
-                                tmp.deleteRecursively()
+                                deleteRecursivelyNoFollow(tmp)
                                 val rollback = restoreMoveBackup(backup, target)
                                 failed += path to (
                                     "io_error" + (rollback?.let { ": rollback failed, $it" } ?: "")
@@ -250,9 +252,9 @@ fun batchMoveTool(): Tool = Tool(
                         // original target instead of losing it.
                         val tmp = File(destination, "${target.name}.rkmv-new-${System.nanoTime()}")
                         val backup = File(destination, "${target.name}.rkmv-old-${System.nanoTime()}")
-                        src.copyRecursively(tmp, overwrite = false)
+                        copyTreeNoFollow(src, tmp, overwrite = false)
                         if (!target.renameTo(backup)) {
-                            tmp.deleteRecursively()
+                            deleteRecursivelyNoFollow(tmp)
                             failed += path to "io_error"
                         } else if (tmp.renameTo(target)) {
                             if (!removeMovedSource(src)) {
@@ -264,7 +266,7 @@ fun batchMoveTool(): Tool = Tool(
                                 AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
                             }
                         } else {
-                            tmp.deleteRecursively()
+                            deleteRecursivelyNoFollow(tmp)
                             val rollback = restoreMoveBackup(backup, target)
                             failed += path to (
                                 "io_error" + (rollback?.let { ": rollback failed, $it" } ?: "")

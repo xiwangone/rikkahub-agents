@@ -144,8 +144,8 @@ internal fun nodeCheckRunCommand(remotePath: String, isWindows: Boolean?): Strin
     }
 
 /**
- * 把内置体检脚本拼成一条可写进终端的命令：base64 解码落到主机 /tmp 后执行，
- * 跑完删除。脚本只在本机与目标主机之间传输，不经第三方；报告默认打码 IP。
+ * 把内置体检脚本拼成一条可写进终端的命令：base64 解码落到主机单独目录（~/.yao/nodecheck，与 SFTP 缓存同目录）下的随机名文件后执行，
+ * 跑完删除。不落 /tmp 固定名：tmp 会被系统清理，固定名还会让并发两次体检互相覆盖、也给同机其他用户预置同名软链的机会。脚本只在本机与目标主机之间传输，不经第三方；报告默认打码 IP。
  * base64 字母表不含引号，单引号包裹安全。主机需有 bash、python3、base64，
  * 缺失时终端会直接报错，不静默。
  *
@@ -153,12 +153,17 @@ internal fun nodeCheckRunCommand(remotePath: String, isWindows: Boolean?): Strin
  * 这里只作 SFTP 不可用时的 Linux 兜底：能跑，但整段 base64 会被终端回显。
  */
 internal fun nodeCheckShellCommand(scriptBytes: ByteArray): String =
-    remoteScriptShellCommand(scriptBytes, "yao-nodecheck.sh", "--color")
+    remoteScriptShellCommand(
+        scriptBytes,
+        "yao-nodecheck.sh",
+        "--color",
+        dirRelative = nodeCheckCacheDirRelative(false),
+    )
 
 /**
  * Windows 版内置体检命令：cmd 一行式回退链 where pwsh → where powershell →
  * 降级提示，并设 NODECHECK_LAUNCHER=cmd 让脚本报告标注启动档位。
- * 脚本 base64 内嵌，解码落到 %TEMP% 后以 Bypass 跑 ps1，跑完删除；
+ * 脚本 base64 内嵌，解码落到 %LOCALAPPDATA%\Yao\nodecheck（与 SFTP 缓存同目录）下的随机名文件后以 Bypass 跑 ps1，跑完删除；不落 %TEMP% 固定名，理由与 sh 版相同（清理、并发覆盖、同名预置）。
  * 内层用 -EncodedCommand（UTF-16LE base64）包装，远端默认 shell 是 cmd
  * 还是 PowerShell 都能直接执行；Bypass 只作用于本次进程，不改系统执行策略。
  * 默认跑 IP 面（-All）且不自动装依赖（-NoInstall），与 sh 版 chip 同口径。
@@ -166,7 +171,10 @@ internal fun nodeCheckShellCommand(scriptBytes: ByteArray): String =
 internal fun nodeCheckPowerShellCommand(scriptBytes: ByteArray, args: String = "-All -NoInstall"): String {
     val encoded = java.util.Base64.getEncoder().encodeToString(scriptBytes)
     val suffix = if (args.isBlank()) "" else " $args"
-    val inner = "\$p = Join-Path \$env:TEMP 'yao-nodecheck.ps1'; " +
+    val token = java.util.UUID.randomUUID().toString().replace("-", "")
+    val inner = "\$d = Join-Path \$env:LOCALAPPDATA 'Yao\\nodecheck'; " +
+        "New-Item -ItemType Directory -Force -Path \$d | Out-Null; " +
+        "\$p = Join-Path \$d 'yao-nodecheck-$token.ps1'; " +
         "[IO.File]::WriteAllBytes(\$p, [Convert]::FromBase64String('$encoded')); " +
         "try { \$exe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }; " +
         "& \$exe -NoProfile -ExecutionPolicy Bypass -File \$p$suffix; exit \$LASTEXITCODE } " +
@@ -203,16 +211,27 @@ internal fun quickScriptId(command: String): String? =
     }
 
 /**
- * 把脚本拼成一条可写进终端的命令：base64 解码落到主机 /tmp 后用 bash 执行，
- * 跑完删除。脚本只在本机与目标主机之间传输，不经第三方。
+ * 把脚本拼成一条可写进终端的命令：base64 解码落到主机家目录下单独目录（dirRelative，缺省 ~/.yao/scripts）的随机名文件后用 bash 执行，
+ * 跑完删除。不落 /tmp 固定名：tmp 会被系统清理，固定名还会让并发执行互相覆盖、也给同机其他用户预置同名软链的机会。脚本只在本机与目标主机之间传输，不经第三方。
  * base64 字母表不含引号，单引号包裹安全。主机缺 bash/base64 时终端直接报错，不静默。
  */
-internal fun remoteScriptShellCommand(scriptBytes: ByteArray, fileName: String, args: String = ""): String {
+internal fun remoteScriptShellCommand(
+    scriptBytes: ByteArray,
+    fileName: String,
+    args: String = "",
+    dirRelative: String = ".yao/scripts",
+): String {
     val encoded = java.util.Base64.getEncoder().encodeToString(scriptBytes)
     val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "-")
+    val safeDir = dirRelative.split('/')
+        .filter { it.isNotEmpty() && it != "." && it != ".." }
+        .joinToString("/") { it.replace(Regex("[^A-Za-z0-9._-]"), "-") }
+        .ifEmpty { ".yao/scripts" }
+    val token = java.util.UUID.randomUUID().toString().replace("-", "")
     val suffix = if (args.isBlank()) "" else " $args"
-    return "printf %s '$encoded' | base64 -d > /tmp/$safeName && " +
-        "bash /tmp/$safeName$suffix; rm -f /tmp/$safeName"
+    return "d=\"\$HOME/$safeDir\"; f=\"$token-$safeName\"; mkdir -p \"\$d\" && " +
+        "printf %s '$encoded' | base64 -d > \"\$d/\$f\" && " +
+        "bash \"\$d/\$f\"$suffix; rm -f \"\$d/\$f\""
 }
 
 /**

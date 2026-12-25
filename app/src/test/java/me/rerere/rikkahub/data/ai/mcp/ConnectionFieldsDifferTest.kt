@@ -14,10 +14,16 @@ import kotlin.uuid.Uuid
 class ConnectionFieldsDifferTest {
     private val id = Uuid.random()
 
-    private fun sse(url: String, headers: List<Pair<String, String>> = emptyList(), enable: Boolean = true, name: String = "s") =
+    private fun sse(
+        url: String,
+        headers: List<Pair<String, String>> = emptyList(),
+        enable: Boolean = true,
+        name: String = "s",
+        oauth: McpOAuthState? = null,
+    ) =
         McpServerConfig.SseTransportServer(
             id = id,
-            commonOptions = McpCommonOptions(enable = enable, name = name, headers = headers),
+            commonOptions = McpCommonOptions(enable = enable, name = name, headers = headers, oauth = oauth),
             url = url,
         )
 
@@ -56,6 +62,40 @@ class ConnectionFieldsDifferTest {
     @Test
     fun `enable-only toggle is not a connection change`() {
         assertFalse(connectionFieldsDiffer(sse("https://a", enable = true), sse("https://a", enable = false)))
+    }
+
+    @Test
+    fun `oauth token arriving is a connection change`() {
+        // Authorization completes by persisting the token; the collector must
+        // replace the live client or the status stays Authorizing.
+        assertTrue(
+            connectionFieldsDiffer(
+                sse("https://a", oauth = McpOAuthState(enabled = true, clientId = "c")),
+                sse("https://a", oauth = McpOAuthState(enabled = true, clientId = "c", accessToken = "t")),
+            )
+        )
+    }
+
+    @Test
+    fun `oauth token cleared is a connection change`() {
+        assertTrue(
+            connectionFieldsDiffer(
+                sse("https://a", oauth = McpOAuthState(enabled = true, accessToken = "t")),
+                sse("https://a", oauth = null),
+            )
+        )
+    }
+
+    @Test
+    fun `oauth metadata without token change is not a connection change`() {
+        // Pre-authorization persistence (client id / endpoints) must not
+        // bounce the connection while the user is still in the browser.
+        assertFalse(
+            connectionFieldsDiffer(
+                sse("https://a", oauth = null),
+                sse("https://a", oauth = McpOAuthState(enabled = true, clientId = "c")),
+            )
+        )
     }
 
     @Test

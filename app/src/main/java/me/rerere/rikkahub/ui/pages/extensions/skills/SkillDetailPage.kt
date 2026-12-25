@@ -111,6 +111,7 @@ fun SkillDetailPage(skillName: String) {
     val derivedSourceHasUpdate by vm.derivedSourceHasUpdate.collectAsStateWithLifecycle()
     val derivedSourceMissing by vm.derivedSourceMissing.collectAsStateWithLifecycle()
     val secretNames by vm.secretNames.collectAsStateWithLifecycle()
+    val ambiguousSecretCount by vm.ambiguousSecretCount.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val toaster = LocalToaster.current
 
@@ -139,6 +140,7 @@ fun SkillDetailPage(skillName: String) {
     }
     val deleteFailedMsg = stringResource(R.string.skill_detail_page_delete_failed)
     val restoredMsg = stringResource(R.string.skill_store_restored)
+    val restoreFailedTemplate = stringResource(R.string.skill_restore_failed)
     val updateAppliedMsg = stringResource(R.string.skill_update_applied)
     val updateFailedMsg = stringResource(R.string.skill_update_failed, "")
     val rollbackDoneMsg = stringResource(R.string.skill_update_rollback_done)
@@ -345,6 +347,7 @@ fun SkillDetailPage(skillName: String) {
             )
             SkillSecretsSection(
                 secretNames = secretNames,
+                ambiguousSecretCount = ambiguousSecretCount,
                 onSave = { name, value, isNew, onResult ->
                     vm.saveSecret(name, value, isNew, onResult)
                 },
@@ -495,8 +498,11 @@ fun SkillDetailPage(skillName: String) {
         confirmText = stringResource(R.string.skill_store_restore),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
-            skillsVm.restoreBundledSkill(skillName) {
-                toaster.show(restoredMsg)
+            skillsVm.restoreBundledSkill(skillName) { success ->
+                toaster.show(
+                    if (success) restoredMsg
+                    else restoreFailedTemplate.format(skillName),
+                )
             }
             showRestoreConfirm = false
         },

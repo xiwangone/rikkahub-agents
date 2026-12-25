@@ -1323,6 +1323,8 @@
   <string name="skill_detail_page_create">Создать</string>
   <string name="skill_detail_page_delete_confirm">Вы уверены, что хотите удалить файл \"%s\"?</string>
   <string name="skill_detail_page_delete_failed">Не удалось удалить</string>
+  <string name="skills_page_delete_failed">Не удалось удалить навык %1$s. Он может остаться на диске; проверьте список навыков и повторите попытку.</string>
+  <string name="skill_restore_failed">Не удалось восстановить встроенный навык %1$s. Предыдущая копия сохранена; повторите попытку.</string>
   <string name="skill_detail_page_delete_file">Удалить файл</string>
   <string name="skill_detail_page_file_name">Имя файла</string>
   <string name="skill_detail_page_file_name_invalid">Неверное имя файла</string>
@@ -1999,6 +2001,7 @@
   <string name="skill_detail_export_failed">Ошибка экспорта</string>
   <string name="skill_secrets_title">JS-секреты</string>
   <string name="skill_secrets_hint">Значения хранятся в зашифрованном виде и больше не показываются. Скрипт получает секрет, передавая его имя в secret_key. Секреты не входят в экспорт навыка.</string>
+  <string name="skill_secrets_ambiguous_legacy">Старых записей секретов, которые могут относиться к этому навыку: %1$d. Их нельзя безопасно сопоставить, поэтому они не выдаются. Добавьте секрет снова ниже, чтобы привязать его заново.</string>
   <string name="skill_secrets_empty">Секретов пока нет</string>
   <string name="skill_secrets_add">Добавить секрет</string>
   <string name="skill_secrets_name">Имя секрета</string>
@@ -2019,6 +2022,7 @@
   <string name="skill_overwrite_confirm_title">Перезаписать установленный навык?</string>
   <string name="skill_overwrite_confirm_message">Навык %1$s уже установлен. Установка заменит его файлы; текущая копия будет сохранена, откат доступен на странице навыка.</string>
   <string name="skill_import_invalid_package">Пакет навыка недействителен (нет имени/описания, несоответствие или зарезервированные файлы). Ничего не установлено.</string>
+  <string name="skill_import_origin_record_failed">Навык установлен, но запись о происхождении сохранить не удалось.</string>
   <string name="skill_import_from_file_label">Импорт из файла</string>
   <string name="skill_import_from_file_picker_title">Выберите файл навыка .md или .zip</string>
   <string name="skill_import_md_too_large">Файл слишком большой (лимит 1 МБ для файлов .md).</string>
@@ -2500,13 +2504,15 @@
 <string name="setting_page_network_routing_batch_desc">Выберите провайдеров, затем маршрут — он применится ко всем выбранным.</string>
 <string name="setting_page_network_routing_batch_select_all">Выбрать все</string>
 <string name="setting_page_network_routing_provider_rest">Остальные провайдеры (%1$d) следуют маршруту по умолчанию</string>
+<string name="setting_page_network_routing_route_system">Система</string>
+<string name="setting_page_network_routing_route_system_desc">Следовать системным настройкам</string>
 <string name="setting_page_network_routing_route_direct">Напрямую</string>
 <string name="setting_page_network_routing_route_tailscale">Tailscale</string>
 <string name="setting_page_network_routing_route_proxy">Прокси</string>
 <string name="setting_page_network_routing_route_default">По умолчанию</string>
 <string name="setting_page_network_routing_effective">Действует: %1$s</string>
 <string name="setting_page_network_routing_no_proxy">Прокси не настроен — будет прямое подключение.</string>
-<string name="setting_page_network_routing_tailscale_note">Назначения в Tailscale всегда идут через туннель; публичные назначения пока подключаются напрямую (маршрутизация через выходной узел ещё не реализована).</string>
+<string name="setting_page_network_routing_tailscale_note">Назначения в Tailscale всегда идут через туннель; публичные назначения пока подключаются напрямую (маршрутизация через выход ещё не реализована).</string>
 <string name="setting_page_network_routing_force_direct">Вернуть прямые подключения</string>
 <string name="setting_page_network_routing_force_direct_desc">Весь трафик идёт напрямую. Настройки сохраняются, их можно восстановить.</string>
 <string name="setting_page_network_routing_force_direct_on">Прямые подключения восстановлены</string>
@@ -2607,6 +2613,7 @@
   <string name="backup_page_backup_success_partial_credentials">Резервная копия создана, но %1$d учётных данных не удалось расшифровать на этом устройстве, и они не попали в архив.</string>
   <string name="backup_page_database_only_hint">Копия только с базой данных хранит секреты хранилища и SSH в зашифрованном этим устройством виде — на другом устройстве их не восстановить. Выберите элементы по доменам или используйте пакет миграции.</string>
   <string name="backup_page_logical_apply_failed">Часть перенесённых данных не удалось записать. Повторим при следующем запуске; подробности в логе.</string>
+  <string name="backup_page_restore_install_failed">Подготовленное восстановление не удалось применить при запуске, оно отложено. Текущие данные не изменены; импортируйте резервную копию ещё раз.</string>
   <string name="backup_page_restore_partial">Восстановление подготовлено не полностью: пропущено записей: %1$d, в снимке перед восстановлением нет учётных данных: %2$d. Применится после перезапуска.</string>
   <string name="backup_page_backup_excluded_entries">Резервная копия создана, но исключено связанных или выходящих за пределы файлов: %1$d.</string>
   <string name="backup_page_logical_apply_cleanup_pending">Перенесённые данные записаны, но очистка будет повторена при следующем запуске.</string>
@@ -4774,7 +4781,7 @@
   <string name="chat_input_agent_action_surface_prompt">Вызовите tool_surface_report для анализа расхода токенов схем инструментов и предложите рекомендации по оптимизации.</string>
   <string name="tunnel_accept_routes">Маршруты подсетей</string>
   <string name="tunnel_accept_routes_desc">Принимать подсети, анонсируемые пирами. По умолчанию выключено, чтобы LAN пира не попала в туннель.</string>
-  <string name="tunnel_exit_node">Выходной узел</string>
+  <string name="tunnel_exit_node">Выход</string>
   <string name="tunnel_exit_node_none">Нет</string>
   <string name="tunnel_devices_empty">Пока нет пиров</string>
   <string name="tunnel_devices">Устройства</string>
@@ -4863,8 +4870,8 @@
   <string name="tunnel_diag_detail_peers_none">Нет устройств-пиров</string>
   <string name="tunnel_diag_detail_peers_online">%1$d в сети / всего %2$d</string>
   <string name="tunnel_diag_detail_peers_all_offline">Всего %1$d, все не в сети</string>
-  <string name="tunnel_diag_detail_routes_exit_unset">Выходной узел: не задан</string>
-  <string name="tunnel_diag_detail_routes_exit">Выходной узел: %1$s</string>
+  <string name="tunnel_diag_detail_routes_exit_unset">Выход: не задан</string>
+  <string name="tunnel_diag_detail_routes_exit">Выход: %1$s</string>
   <string name="tunnel_diag_detail_routes_accept_on">Принимать маршруты подсети: вкл.</string>
   <string name="tunnel_diag_detail_routes_accept_off">Принимать маршруты подсети: выкл.</string>
   <string name="tunnel_diag_detail_routes">%1$s, %2$s</string>

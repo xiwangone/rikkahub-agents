@@ -530,7 +530,16 @@ internal suspend fun persistSettingsTo(
         preferences[SSH_HOST_SORT] = settings.sshHostSort.preferenceName
         preferences[ACP_SUBAGENT_ENABLED] = settings.acpSubagentEnabled
         preferences[ACP_SUBAGENT_HOST_NAME] = settings.acpSubagentHostName
-        preferences[ACP_SUBAGENT_COMMAND] = settings.acpSubagentCommand
+        // A command equal to the built-in default is stored as "absent" so
+        // the read path supplies the current default; persisting the literal
+        // would freeze today's default into every install that merely saved
+        // any setting once. An explicitly cleared (blank) or custom command
+        // is stored as-is and keeps its meaning.
+        if (settings.acpSubagentCommand == ACP_SUBAGENT_DEFAULT_COMMAND) {
+            preferences.remove(ACP_SUBAGENT_COMMAND)
+        } else {
+            preferences[ACP_SUBAGENT_COMMAND] = settings.acpSubagentCommand
+        }
         preferences[ACP_SUBAGENT_CWD] = settings.acpSubagentCwd
         preferences[ACP_SUBAGENT_MODEL] = settings.acpSubagentModel
         // null（"从未改过"）会被 encode 成字面量 `null` 落盘，重新解码仍是 null，语义不变；

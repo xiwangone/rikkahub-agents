@@ -126,6 +126,27 @@ class SkillExporterTest {
         }
     }
 
+    @Test fun `export through symlinked root still collects inside files only`() {
+        val parent = Files.createTempDirectory("skill-export-rootlink").toFile()
+        try {
+            val realRoot = parent.resolve("demo").apply { mkdirs() }
+            realRoot.resolve("SKILL.md").writeText("---\nname: demo\ndescription: d\n---\nbody")
+            val sibling = parent.resolve("demo-escape").apply { mkdirs() }
+            sibling.resolve("secret.txt").writeText("outside")
+            Files.createSymbolicLink(
+                realRoot.resolve("linked.txt").toPath(),
+                sibling.resolve("secret.txt").toPath(),
+            )
+            val rootLink = parent.resolve("demo-link")
+            Files.createSymbolicLink(rootLink.toPath(), realRoot.toPath())
+            val collected = SkillExporter.collectExportableFiles(rootLink)
+                .map { it.name }
+            assertEquals(listOf("SKILL.md"), collected)
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
     @Test fun `exportable path rejects hidden segments`() {
         assertTrue(SkillExporter.isExportableSkillPath("SKILL.md"))
         assertTrue(SkillExporter.isExportableSkillPath("scripts/run.js"))

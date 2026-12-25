@@ -66,13 +66,20 @@ class AppConfigBackupStores(
         val secrets: SkillSecretsStore,
     )
 
-    suspend fun collect(): AppConfigBackup {
+    suspend fun collect(): AppConfigBackup = collectWithSkippedSkillSecrets().first
+
+    /**
+     * 同 [collect]，另返回因解不开未进备份的技能密钥条数，供备份统计明示。
+     */
+    suspend fun collectWithSkippedSkillSecrets(): Pair<AppConfigBackup, Int> {
         val telegram = dataStores.telegram.current()
         val audit = dataStores.vault.auditSnapshot()
         val browser = dataStores.browser.snapshotConfig()
         val termux = dataStores.termux.snapshot()
         val autoTask = readAutoTaskConfig(context)
         val uiPrefs = context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+        val (skillSecretEntries, skippedSkillSecrets) =
+            skillStores.secrets.exportEntriesWithSkipped()
         return AppConfigBackup(
             telegram = TelegramConfigBackup(
                 botToken = telegram.token,
@@ -115,7 +122,7 @@ class AppConfigBackupStores(
                     enabled = source.enabled,
                 )
             },
-            skillSecrets = skillStores.secrets.exportEntries().map { (skill, name, value) ->
+            skillSecrets = skillSecretEntries.map { (skill, name, value) ->
                 SkillSecretBackup(skillName = skill, secretName = name, value = value)
             },
             appLocaleTag = AppLocale.currentTag(context),
@@ -149,7 +156,7 @@ class AppConfigBackupStores(
                 .getStringSet(KEY_COLLAPSED_PROVIDERS, emptySet())
                 .orEmpty()
                 .toList(),
-        ).sanitized()
+        ).sanitized() to skippedSkillSecrets
     }
 
     /** 整份替换各独立配置存储（恢复语义：以包内配置为准，不与本机合并）。 */

@@ -140,7 +140,11 @@ class CodexOAuthManager(
                             val session = callbackState?.let(sessions::remove)
                             when {
                                 session == null -> {
-                                    _status.value = CodexOAuthStatus.Error("OAuth state mismatch")
+                                    // An unmatched callback must not overwrite the
+                                    // status of a parallel login still in flight.
+                                    if (sessions.isEmpty()) {
+                                        _status.value = CodexOAuthStatus.Error("OAuth state mismatch")
+                                    }
                                     call.respondText(callbackPage(false), ContentType.Text.Html)
                                     stopCallbackServerIfIdle()
                                 }
@@ -180,10 +184,10 @@ class CodexOAuthManager(
                                                 session.returnProviderId,
                                             )
                                         } finally {
-                                            // 登录流程已终结（成功、失败或被取消）：关掉回调服务器并清空
-                                            // 会话表，不让端口整进程周期监听、verifier 驻留内存。
-                                            // 下次 startLogin 时 ensureCallbackServer 会重新起服务器。
-                                            stopCallbackServer()
+                                            // 本次登录已终结：没有并行会话时才关掉回调
+                                            // 服务器。无条件关停会清空并行登录的会话表，
+                                            // 让它的回调无处落、verifier 被误清。
+                                            stopCallbackServerIfIdle()
                                         }
                                     }
                                 }

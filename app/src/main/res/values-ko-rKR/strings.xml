@@ -1328,6 +1328,8 @@
   <string name="skill_detail_page_create">생성</string>
   <string name="skill_detail_page_delete_confirm">파일 \"%s\"을(를) 삭제하시겠습니까?</string>
   <string name="skill_detail_page_delete_failed">삭제 실패</string>
+  <string name="skills_page_delete_failed">스킬 %1$s 삭제에 실패했습니다. 디스크에 남아 있을 수 있습니다. 스킬 목록을 확인하고 다시 시도하세요.</string>
+  <string name="skill_restore_failed">기본 제공 스킬 %1$s 복원에 실패했습니다. 이전 복사본은 유지되었습니다. 다시 시도하세요.</string>
   <string name="skill_detail_page_delete_file">파일 삭제</string>
   <string name="skill_detail_page_file_name">파일 이름</string>
   <string name="skill_detail_page_file_name_invalid">잘못된 파일 이름</string>
@@ -2001,6 +2003,7 @@
   <string name="skill_detail_export_failed">내보내기 실패</string>
   <string name="skill_secrets_title">JS 비밀값</string>
   <string name="skill_secrets_hint">값은 암호화되어 저장되며 다시 표시되지 않습니다. 스크립트는 secret_key에 이름을 전달해 받습니다. 스킬 내보내기에는 비밀값이 포함되지 않습니다.</string>
+  <string name="skill_secrets_ambiguous_legacy">이 스킬에 속할 수 있는 이전 비밀 기록이 %1$d개 있지만 안전하게 특정할 수 없어 전달되지 않습니다. 아래에서 비밀을 다시 추가해 다시 연결하세요.</string>
   <string name="skill_secrets_empty">아직 비밀값이 없습니다</string>
   <string name="skill_secrets_add">비밀값 추가</string>
   <string name="skill_secrets_name">비밀값 이름</string>
@@ -2021,6 +2024,7 @@
   <string name="skill_overwrite_confirm_title">설치된 스킬을 덮어쓸까요?</string>
   <string name="skill_overwrite_confirm_message">스킬 %1$s이(가) 이미 설치되어 있습니다. 설치하면 파일이 교체되며, 현재 복사본은 스냅샷되어 스킬 상세에서 롤백할 수 있습니다.</string>
   <string name="skill_import_invalid_package">스킬 패키지가 유효하지 않습니다(이름/설명 누락 또는 불일치, 예약 파일 포함). 아무것도 설치되지 않았습니다.</string>
+  <string name="skill_import_origin_record_failed">스킬은 설치되었지만 출처 기록을 저장하지 못했습니다.</string>
   <string name="skill_import_from_file_label">파일에서 가져오기</string>
   <string name="skill_import_from_file_picker_title">.md 또는 .zip 스킬 파일 선택</string>
   <string name="skill_import_md_too_large">파일이 너무 큽니다(.md 파일은 상한 1 MB).</string>
@@ -2502,13 +2506,15 @@
 <string name="setting_page_network_routing_batch_desc">제공업체를 선택한 뒤 경로를 선택하면 선택한 모든 제공업체에 적용됩니다.</string>
 <string name="setting_page_network_routing_batch_select_all">모두 선택</string>
 <string name="setting_page_network_routing_provider_rest">나머지 %1$d개 제공업체는 기본값을 따릅니다</string>
+<string name="setting_page_network_routing_route_system">시스템</string>
+<string name="setting_page_network_routing_route_system_desc">시스템 설정 따르기</string>
 <string name="setting_page_network_routing_route_direct">직접</string>
 <string name="setting_page_network_routing_route_tailscale">Tailscale</string>
 <string name="setting_page_network_routing_route_proxy">프록시</string>
 <string name="setting_page_network_routing_route_default">기본값</string>
 <string name="setting_page_network_routing_effective">적용 중: %1$s</string>
 <string name="setting_page_network_routing_no_proxy">프록시가 설정되지 않았습니다. 직접 연결합니다.</string>
-<string name="setting_page_network_routing_tailscale_note">Tailscale 대상은 항상 터널을 사용합니다. 공용 대상은 현재 직접 연결합니다(출구 노드 다이얼은 아직 구현되지 않았습니다).</string>
+<string name="setting_page_network_routing_tailscale_note">Tailscale 대상은 항상 터널을 사용합니다. 공용 대상은 현재 직접 연결합니다(출구 다이얼은 아직 구현되지 않았습니다).</string>
 <string name="setting_page_network_routing_force_direct">직접 연결로 복원</string>
 <string name="setting_page_network_routing_force_direct_desc">모든 트래픽이 직접 연결됩니다. 설정은 유지되며 언제든 복원할 수 있습니다.</string>
 <string name="setting_page_network_routing_force_direct_on">직접 연결로 복원됨</string>
@@ -2612,6 +2618,7 @@
   <string name="backup_page_backup_success_partial_credentials">백업은 완료되었지만 %1$d개의 자격 증명을 이 기기에서 복호화하지 못해 백업 파일에 포함되지 않았습니다.</string>
   <string name="backup_page_database_only_hint">데이터베이스만 백업하면 자격 증명 보관소/SSH 비밀은 이 기기 키로 암호화된 상태라 다른 기기에서 복원할 수 없습니다. 도메인별 항목을 선택하거나 마이그레이션 패키지를 사용하세요.</string>
   <string name="backup_page_logical_apply_failed">일부 마이그레이션 데이터를 기록하지 못했습니다. 다음 실행 시 다시 시도합니다. 자세한 내용은 로그를 확인하세요.</string>
+  <string name="backup_page_restore_install_failed">준비된 복원을 시작 시 적용하지 못해 격리했습니다. 현재 데이터는 변경되지 않았습니다. 백업을 다시 가져오세요.</string>
   <string name="backup_page_restore_partial">복원이 스테이징되었지만 불완전합니다: %1$d개 항목을 건너뛰었고 복원 전 스냅샷에 자격 증명 %2$d개가 없습니다. 다시 시작하면 적용됩니다.</string>
   <string name="backup_page_backup_excluded_entries">백업이 생성되었지만 링크되거나 범위를 벗어난 파일 %1$d개가 제외되었습니다.</string>
   <string name="backup_page_logical_apply_cleanup_pending">마이그레이션 데이터가 기록되었지만 정리는 다음 실행 때 다시 시도합니다.</string>
@@ -4770,7 +4777,7 @@
   <string name="chat_input_agent_action_surface_prompt">tool_surface_report를 호출하여 현재 도구 스키마 토큰 사용량을 분석하고 최적화 방안을 제안해 주세요.</string>
   <string name="tunnel_accept_routes">서브넷 경로</string>
   <string name="tunnel_accept_routes_desc">피어가 광고하는 서브넷을 수락합니다. 기본값은 꺼짐(피어의 LAN이 터널로 유입되지 않도록).</string>
-  <string name="tunnel_exit_node">출구 노드</string>
+  <string name="tunnel_exit_node">출구</string>
   <string name="tunnel_exit_node_none">없음</string>
   <string name="tunnel_devices_empty">피어가 없습니다</string>
   <string name="tunnel_devices">장치</string>
@@ -4859,8 +4866,8 @@
   <string name="tunnel_diag_detail_peers_none">피어 기기 없음</string>
   <string name="tunnel_diag_detail_peers_online">%1$d대 온라인 / 총 %2$d대</string>
   <string name="tunnel_diag_detail_peers_all_offline">총 %1$d대, 모두 오프라인</string>
-  <string name="tunnel_diag_detail_routes_exit_unset">종료 노드: 설정되지 않음</string>
-  <string name="tunnel_diag_detail_routes_exit">종료 노드: %1$s</string>
+  <string name="tunnel_diag_detail_routes_exit_unset">출구: 설정되지 않음</string>
+  <string name="tunnel_diag_detail_routes_exit">출구: %1$s</string>
   <string name="tunnel_diag_detail_routes_accept_on">서브넷 경로 수락: 켜짐</string>
   <string name="tunnel_diag_detail_routes_accept_off">서브넷 경로 수락: 꺼짐</string>
   <string name="tunnel_diag_detail_routes">%1$s, %2$s</string>

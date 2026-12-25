@@ -29,6 +29,7 @@ import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.isSensitiveCredentialPath
 import me.rerere.rikkahub.data.ai.tools.redactCredentialFileText
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 private const val TAG = "FileManagerTool"
 
@@ -918,8 +919,55 @@ fun deleteFileTool(): Tool = Tool(
  */
 internal fun removeMovedSource(
     src: File,
-    delete: (File) -> Boolean = File::deleteRecursively,
-): Boolean = !src.exists() || delete(src)
+    delete: (File) -> Boolean = ::deleteRecursivelyNoFollow,
+): Boolean = (!Files.exists(src.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+    !Files.isSymbolicLink(src.toPath())) || delete(src)
+
+/**
+ * Copy a file or directory tree without following symbolic links: any link
+ * in the source tree, or an existing link at a destination component,
+ * refuses the copy instead of reading or writing through it. Returns bytes
+ * copied.
+ */
+internal fun copyTreeNoFollow(src: File, dst: File, overwrite: Boolean): Long {
+    if (Files.isSymbolicLink(src.toPath())) {
+        throw IOException("refusing to copy symbolic link: ${src.absolutePath}")
+    }
+    if (!src.isDirectory) {
+        if (Files.isSymbolicLink(dst.toPath())) {
+            throw IOException("refusing to write through symbolic link: ${dst.absolutePath}")
+        }
+        dst.parentFile?.mkdirs()
+        src.copyTo(dst, overwrite = overwrite)
+        return src.length()
+    }
+    var bytes = 0L
+    src.walkTopDown().maxDepth(64)
+        .onEnter { dir ->
+            if (dir != src && Files.isSymbolicLink(dir.toPath())) {
+                throw IOException("refusing to copy symbolic link: ${dir.absolutePath}")
+            }
+            true
+        }
+        .forEach { f ->
+            val rel = f.relativeTo(src)
+            val target = File(dst, rel.path)
+            if (Files.isSymbolicLink(f.toPath())) {
+                throw IOException("refusing to copy symbolic link: ${f.absolutePath}")
+            }
+            if (Files.isSymbolicLink(target.toPath())) {
+                throw IOException("refusing to write through symbolic link: ${target.absolutePath}")
+            }
+            if (f.isDirectory) {
+                target.mkdirs()
+            } else {
+                target.parentFile?.mkdirs()
+                f.copyTo(target, overwrite = overwrite)
+                bytes += f.length()
+            }
+        }
+    return bytes
+}
 
 /**
  * Restore the pre-overwrite backup after a failed move swap. Returns null
@@ -993,7 +1041,7 @@ fun moveFileTool(): Tool = Tool(
             if (!dst.exists()) {
                 // No destination to protect: rename directly, copy+delete across filesystems.
                 if (!src.renameTo(dst)) {
-                    src.copyRecursively(dst, overwrite = false)
+                    copyTreeNoFollow(src, dst, overwrite = false)
                     if (!removeMovedSource(src)) {
                         return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
                     }
@@ -1013,9 +1061,9 @@ fun moveFileTool(): Tool = Tool(
                         // into a temp, then swap. Restore the backup if anything fails.
                         val tmp = File(dst.parentFile, "${dst.name}.rkmv-new-${System.nanoTime()}")
                         try {
-                            src.copyRecursively(tmp, overwrite = false)
+                            copyTreeNoFollow(src, tmp, overwrite = false)
                             if (!tmp.renameTo(dst)) {
-                                tmp.deleteRecursively()
+                                deleteRecursivelyNoFollow(tmp)
                                 return@Tool moveRollbackFailure(backup, dst, "Failed to place moved file at destination.")
                             }
                             if (!removeMovedSource(src)) {
@@ -1025,7 +1073,7 @@ fun moveFileTool(): Tool = Tool(
                                 AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
                             }
                         } catch (e: IOException) {
-                            tmp.deleteRecursively()
+                            deleteRecursivelyNoFollow(tmp)
                             return@Tool moveRollbackFailure(backup, dst, e.message ?: "IO error")
                         }
                     }
@@ -1038,13 +1086,13 @@ fun moveFileTool(): Tool = Tool(
                     val tmp = File(dst.parentFile, "${dst.name}.rkmv-new-${System.nanoTime()}")
                     val backup = File(dst.parentFile, "${dst.name}.rkmv-old-${System.nanoTime()}")
                     try {
-                        src.copyRecursively(tmp, overwrite = false)
+                        copyTreeNoFollow(src, tmp, overwrite = false)
                         if (!dst.renameTo(backup)) {
-                            tmp.deleteRecursively()
+                            deleteRecursivelyNoFollow(tmp)
                             return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to place moved file at destination."))
                         }
                         if (!tmp.renameTo(dst)) {
-                            tmp.deleteRecursively()
+                            deleteRecursivelyNoFollow(tmp)
                             return@Tool moveRollbackFailure(backup, dst, "Failed to place moved file at destination.")
                         }
                         if (!removeMovedSource(backup)) {
@@ -1054,8 +1102,8 @@ fun moveFileTool(): Tool = Tool(
                             return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
                         }
                     } catch (e: IOException) {
-                        tmp.deleteRecursively()
-                        if (dst.exists()) backup.deleteRecursively()
+                        deleteRecursivelyNoFollow(tmp)
+                        if (dst.exists()) deleteRecursivelyNoFollow(backup)
                         return@Tool moveRollbackFailure(backup, dst, e.message ?: "IO error")
                     }
                 }
@@ -1121,20 +1169,7 @@ fun copyFileTool(): Tool = Tool(
         var bytesCopied = 0L
         try {
             dst.parentFile?.mkdirs()
-            if (src.isDirectory) {
-                src.walkTopDown().maxDepth(64).forEach { f ->
-                    val rel = f.relativeTo(src)
-                    val target = File(dst, rel.path)
-                    if (f.isDirectory) target.mkdirs()
-                    else {
-                        f.copyTo(target, overwrite = overwrite)
-                        bytesCopied += f.length()
-                    }
-                }
-            } else {
-                src.copyTo(dst, overwrite = overwrite)
-                bytesCopied = src.length()
-            }
+            bytesCopied = copyTreeNoFollow(src, dst, overwrite = overwrite)
         } catch (e: SecurityException) {
             return@Tool fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
         } catch (e: IOException) {

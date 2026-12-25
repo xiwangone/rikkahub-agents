@@ -178,7 +178,7 @@ class ModelCapabilityOverrides(
      */
     private fun writeLocalFileAtomic(content: String) {
         val target = File(context.filesDir, FILE_NAME)
-        val tmp = File(context.filesDir, "$FILE_NAME.tmp")
+        val tmp = File(context.filesDir, "$FILE_NAME.tmp-${java.util.UUID.randomUUID()}")
         tmp.writeText(content)
         if (tmp.renameTo(target)) return
         // rename 失败（个别文件系统目标已存在等）：退化为先删目标再改名

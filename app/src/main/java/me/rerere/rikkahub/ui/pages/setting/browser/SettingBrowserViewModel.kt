@@ -15,6 +15,7 @@ import me.rerere.rikkahub.browser.BrowserSearchEngine
 import me.rerere.rikkahub.browser.BrowserToolDefaults
 import me.rerere.rikkahub.data.log.AppLog
 import java.io.File
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 private const val TAG = "SettingBrowserViewModel"
 
@@ -92,7 +93,7 @@ class SettingBrowserViewModel(
                 // runCatching used to swallow everything here: a failed delete left
                 // the whole profile on disk while onDone() still reported success.
                 if (profileDir.exists() &&
-                    !runCatching { profileDir.deleteRecursively() }.getOrDefault(false)
+                    !runCatching { deleteRecursivelyNoFollow(profileDir) }.getOrDefault(false)
                 ) {
                     AppLog.w(TAG, "clearBrowsingData: could not delete browser profile ${profileDir.absolutePath}")
                 }

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.db.fts
 import android.content.Context
 import java.io.File
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 object SimpleDictManager {
 
@@ -28,7 +29,7 @@ object SimpleDictManager {
 
         // 删失败不能静默：旧版残留文件（v2 已清理的 pos_dict 等）会混进新版词典，
         // 而下面的版本号照写最新，下次启动不再重拷。
-        if (destDir.exists() && !destDir.deleteRecursively()) {
+        if (destDir.exists() && !deleteRecursivelyNoFollow(destDir)) {
             AppLog.w(TAG, "extractDict: could not remove stale dict dir ${destDir.absolutePath}")
         }
         destDir.mkdirs()

@@ -49,33 +49,47 @@ object SettingsJsonMigrator {
                 root["mcpServers"] = JsonInstant.parseToJsonElement(migrated)
             }
 
-            // V2: 修复 assistants 中 UIMessagePart 的 type 字段
+            // V2: 修复 assistants 中 UIMessagePart 的 type 字段。失败时保留
+            // 原值并明确记日志：恢复流程继续走，后续解码对坏数据照常报错，
+            // 不把未迁移的数据冒充已迁移。
             root["assistants"]?.let { element ->
-                val migrated = migrateAssistantsJson(JsonInstant.encodeToString(element))
-                root["assistants"] = JsonInstant.parseToJsonElement(migrated)
+                migrateAssistantsJsonResult(JsonInstant.encodeToString(element))
+                    .onSuccess { migrated ->
+                        root["assistants"] = JsonInstant.parseToJsonElement(migrated)
+                    }
+                    .onFailure {
+                        AppLog.e(TAG, "V2 assistants migration failed; keeping original", it)
+                    }
             }
 
-            // V3: 将 assistants 中内嵌的 quickMessages 提取为全局 quickMessages
+            // V3: 将 assistants 中内嵌的 quickMessages 提取为全局 quickMessages。
+            // 失败口径同 V2：保留原值、明确记日志，不冒充已迁移。
             root["assistants"]?.let { element ->
-                val (migratedAssistants, extractedQuickMessages) =
-                    migrateAssistantsQuickMessages(JsonInstant.encodeToString(element))
-                root["assistants"] = JsonInstant.parseToJsonElement(migratedAssistants)
+                val v3 = migrateAssistantsQuickMessagesResult(
+                    JsonInstant.encodeToString(element)
+                ).onFailure {
+                    AppLog.e(TAG, "V3 quickMessages migration failed; keeping original", it)
+                }.getOrNull()
+                if (v3 != null) {
+                    val (migratedAssistants, extractedQuickMessages) = v3
+                    root["assistants"] = JsonInstant.parseToJsonElement(migratedAssistants)
 
-                if (extractedQuickMessages.isNotEmpty()) {
-                    val existing = root["quickMessages"]
-                    val existingArray = existing?.let {
-                        runCatching { JsonInstant.parseToJsonElement(JsonInstant.encodeToString(it)) as? JsonArray }.getOrNull()
-                    } ?: JsonArray(emptyList())
-                    val existingIds = existingArray.mapNotNull {
-                        (it as? JsonObject)?.get("id")?.toString()?.trim('"')
-                    }.toSet()
-                    val merged = JsonArray(
-                        existingArray + extractedQuickMessages.filter { e ->
-                            val id = (e as? JsonObject)?.get("id")?.toString()?.trim('"')
-                            id != null && id !in existingIds
-                        }
-                    )
-                    root["quickMessages"] = merged
+                    if (extractedQuickMessages.isNotEmpty()) {
+                        val existing = root["quickMessages"]
+                        val existingArray = existing?.let {
+                            runCatching { JsonInstant.parseToJsonElement(JsonInstant.encodeToString(it)) as? JsonArray }.getOrNull()
+                        } ?: JsonArray(emptyList())
+                        val existingIds = existingArray.mapNotNull {
+                            (it as? JsonObject)?.get("id")?.toString()?.trim('"')
+                        }.toSet()
+                        val merged = JsonArray(
+                            existingArray + extractedQuickMessages.filter { e ->
+                                val id = (e as? JsonObject)?.get("id")?.toString()?.trim('"')
+                                id != null && id !in existingIds
+                            }
+                        )
+                        root["quickMessages"] = merged
+                    }
                 }
             }
 

@@ -223,4 +223,17 @@ class PendingDatabaseRestoreTest {
             PendingDatabaseRestore.discardStage(stage)
         }
     }
+
+    @Test
+    fun `invalid staged restore records a failure marker instead of silent success`() {
+        val pending = File(restoreRoot(), "pending").apply { mkdirs() }
+        File(pending, "manifest").writeText("not-a-manifest\n")
+        assertFalse(PendingDatabaseRestore.applyAtStartup(context))
+        assertFalse("invalid pending must be quarantined", pending.exists())
+        assertTrue(
+            "failure must be surfaced once",
+            PendingDatabaseRestore.consumeRestoreFailure(context),
+        )
+        assertFalse(PendingDatabaseRestore.consumeRestoreFailure(context))
+    }
 }

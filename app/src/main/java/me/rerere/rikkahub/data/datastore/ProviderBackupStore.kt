@@ -37,7 +37,7 @@ internal object ProviderBackupStore {
     fun writeBackup(context: Context, providersJson: String): Boolean = runCatching {
         val file = backupFile(context)
         val ciphertext = ProviderCredentialCipher.encrypt(providersJson)
-        val tmp = File(file.parentFile, "${file.name}.tmp")
+        val tmp = File(file.parentFile, "${file.name}.tmp-${java.util.UUID.randomUUID()}")
         FileOutputStream(tmp).use { stream ->
             stream.write(ciphertext.toByteArray())
             stream.fd.sync()

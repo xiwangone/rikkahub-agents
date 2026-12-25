@@ -32,6 +32,15 @@ object ModelInstall {
     private const val LOCAL_MODELS_DIRNAME = "local-models"
 
     /**
+     * 正在下载的目标路径集合（规范化绝对路径）。
+     *
+     * `.partial` 是按目标派生的固定名（断点续传靠它找回上次进度），同一目标
+     * 并发两次下载会往同一个 partial 里交错写、拼出坏文件。同目标第二次下载
+     * 直接以 [Progress.Failed] 明示拒绝，不排队也不覆盖；不同目标互不影响。
+     */
+    private val inFlightTargets = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
      * Progress events emitted by [download]. Terminal events are [Done] and [Failed].
      */
     sealed class Progress {
@@ -269,6 +278,34 @@ object ModelInstall {
         expectedSizeBytes: Long? = null,
         expectedSha256: String? = null,
         mirror: ModelMirrorSource? = null,
+    ): Flow<Progress> = flow {
+        val inFlightKey = target.canonicalPath
+        if (!inFlightTargets.add(inFlightKey)) {
+            emit(
+                Progress.Failed(
+                    IllegalStateException(
+                        "This model is already downloading: ${target.name}. " +
+                            "Wait for it to finish before starting again."
+                    )
+                )
+            )
+            return@flow
+        }
+        try {
+            downloadGuarded(client, url, target, expectedSizeBytes, expectedSha256, mirror)
+                .collect { emit(it) }
+        } finally {
+            inFlightTargets.remove(inFlightKey)
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun downloadGuarded(
+        client: OkHttpClient,
+        url: String,
+        target: File,
+        expectedSizeBytes: Long?,
+        expectedSha256: String?,
+        mirror: ModelMirrorSource?,
     ): Flow<Progress> = flow {
         val mirrorHost = mirror?.let {
             runCatching { java.net.URI(it.baseUrl).host }.getOrNull()

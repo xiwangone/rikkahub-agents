@@ -5,6 +5,7 @@ import android.os.StatFs
 import me.rerere.rikkahub.data.log.AppLog
 import java.io.File
 import java.io.RandomAccessFile
+import me.rerere.workspace.deleteRecursivelyNoFollow
 
 /**
  * 数据库结构版本守卫：在 Room 打开库之前跑。
@@ -96,7 +97,7 @@ internal object DatabaseVersionGuard {
         val dir = File(root, "v${installed}-to-v${codeVersion}-$kind")
         // 只保留最近一次：删失败不能静默——残留的旧快照会被下面的 copyTo 覆写混进新快照，
         // 而目录名仍声称是本次升版的快照。
-        if (dir.exists() && !dir.deleteRecursively()) {
+        if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
             AppLog.w(TAG, "snapshot: could not remove stale snapshot dir ${dir.absolutePath}")
         }
         dir.mkdirs()

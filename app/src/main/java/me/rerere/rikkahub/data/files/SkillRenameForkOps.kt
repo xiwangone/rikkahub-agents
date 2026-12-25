@@ -46,8 +46,15 @@ suspend fun SkillManager.renameSkill(oldName: String, newName: String): me.rerer
         val plan = planSkillMdRewrites(oldDir, targetName)
             ?: return@withContext me.rerere.rikkahub.skills.SkillRenameResult.Failed
 
+        // Secrets move first, while nothing else has changed: a failure here
+        // leaves the skill exactly as it was instead of reporting success
+        // with the secrets still bound to the old name.
+        if (!moveSkillSecrets(oldName, targetName)) {
+            return@withContext me.rerere.rikkahub.skills.SkillRenameResult.Failed
+        }
         if (!oldDir.renameTo(newDir)) {
             AppLog.w(SKILL_RENAME_TAG, "renameSkill: could not move $oldName to $targetName")
+            moveSkillSecrets(targetName, oldName)
             return@withContext me.rerere.rikkahub.skills.SkillRenameResult.Failed
         }
         val applied = applySkillRename(
@@ -61,9 +68,14 @@ suspend fun SkillManager.renameSkill(oldName: String, newName: String): me.rerer
             plan = plan,
         )
         if (!applied) {
+            moveSkillSecrets(targetName, oldName)
             return@withContext me.rerere.rikkahub.skills.SkillRenameResult.Failed
         }
-        syncSkillRenameReferences(oldName, targetName)
+        if (!syncSkillRenameReferences(oldName, targetName)) {
+            rollbackSkillRename(oldName, targetName, oldDir, newDir, oldVersions, newVersions, plan)
+            moveSkillSecrets(targetName, oldName)
+            return@withContext me.rerere.rikkahub.skills.SkillRenameResult.Failed
+        }
         me.rerere.rikkahub.skills.SkillRenameResult.Success
     }
 
@@ -79,9 +91,12 @@ private fun SkillManager.planSkillMdRewrites(dir: File, targetName: String): Ski
     val originals = LinkedHashMap<String, String>()
     for (file in dir.listFiles().orEmpty()) {
         if (!file.isFile || !me.rerere.rikkahub.skills.isSkillMdPath(file.name)) continue
+        // Any root SKILL*.md that cannot be read within the size cap aborts
+        // the rename before anything moves; silently skipping it would leave
+        // the old declared name behind in a localized file.
         val original = runCatching {
             readBoundedSkillText(file, SkillManager.MAX_SKILL_FILE_BYTES)
-        }.getOrNull() ?: continue
+        }.getOrNull() ?: return null
         val rewritten = me.rerere.rikkahub.skills.rewriteSkillMdName(original, targetName)
         if (file.name == "SKILL.md" && rewritten == null) return null
         if (rewritten != null) {
@@ -123,34 +138,68 @@ private fun SkillManager.applySkillRename(
             retargetRollbackSnapshot(newVersions, targetName)
         }
         refreshOriginBaselineHash(targetName)
-        markUserOverrideIfBundled(targetName, newDir)
+        if (!markUserOverrideIfBundled(targetName, newDir)) {
+            throw IOException("could not mark $targetName as user-overridden")
+        }
         return true
     } catch (e: IOException) {
         AppLog.w(SKILL_RENAME_TAG, "renameSkill: rolling back $oldName -> $targetName", e)
-        if (versionsMoved && existsNoFollow(newVersions)) {
-            newVersions.renameTo(oldVersions)
-        }
-        if (newDir.renameTo(oldDir)) {
-            for ((fileName, original) in plan.originals) {
-                saveSkillFile(oldName, fileName, original)
-            }
-        } else {
-            AppLog.e(SKILL_RENAME_TAG, "renameSkill: rollback move failed for $targetName")
-        }
+        rollbackSkillRename(
+            oldName, targetName, oldDir, newDir,
+            if (versionsMoved) oldVersions else null,
+            if (versionsMoved) newVersions else null,
+            plan,
+        )
         return false
     }
 }
 
-/** Move JS secrets and assistant enablement references to the new name. */
-private suspend fun SkillManager.syncSkillRenameReferences(oldName: String, targetName: String) {
+/**
+ * Undo a landed rename: snapshot and directory move back, original
+ * SKILL*.md contents restored. Every step is checked and logged; a failed
+ * rollback is reported in the log instead of passing silently.
+ */
+private fun SkillManager.rollbackSkillRename(
+    oldName: String,
+    targetName: String,
+    oldDir: File,
+    newDir: File,
+    oldVersions: File?,
+    newVersions: File?,
+    plan: SkillMdRewritePlan,
+) {
+    if (oldVersions != null && newVersions != null && existsNoFollow(newVersions)) {
+        if (!newVersions.renameTo(oldVersions)) {
+            AppLog.e(SKILL_RENAME_TAG, "renameSkill: rollback snapshot move failed for $targetName")
+        }
+    }
+    if (newDir.renameTo(oldDir)) {
+        for ((fileName, original) in plan.originals) {
+            if (!saveSkillFile(oldName, fileName, original)) {
+                AppLog.e(SKILL_RENAME_TAG, "renameSkill: rollback restore failed for $fileName")
+            }
+        }
+    } else {
+        AppLog.e(SKILL_RENAME_TAG, "renameSkill: rollback move failed for $targetName")
+    }
+}
+
+/** Move JS secrets between skill names; false when the move failed. */
+private fun SkillManager.moveSkillSecrets(fromName: String, toName: String): Boolean =
     runCatching {
         me.rerere.rikkahub.skills.js.SkillSecretsStore(context)
-            .renameSkill(oldName, targetName)
+            .renameSkill(fromName, toName)
     }.onFailure {
-        AppLog.w(SKILL_RENAME_TAG, "renameSkill: could not move JS secrets for $oldName", it)
-    }
+        AppLog.w(SKILL_RENAME_TAG, "renameSkill: could not move JS secrets for $fromName", it)
+    }.isSuccess
+
+/** Move assistant enablement references to the new name; false on failure. */
+private suspend fun SkillManager.syncSkillRenameReferences(
+    oldName: String,
+    targetName: String,
+): Boolean = runCatching {
     val oldIsBundled = oldName in bundledSkillNames()
-    settingsStore.update { settings ->
+    settingsStore.updateOrThrow { settings ->
         settings.copy(
             deletedBundledSkills = if (oldIsBundled) {
                 settings.deletedBundledSkills + oldName
@@ -169,7 +218,9 @@ private suspend fun SkillManager.syncSkillRenameReferences(oldName: String, targ
             },
         )
     }
-}
+}.onFailure {
+    AppLog.w(SKILL_RENAME_TAG, "renameSkill: could not sync references for $oldName", it)
+}.isSuccess
 
 /**
  * Copy a skill package under a new name, builtins included: the source may
@@ -246,12 +297,15 @@ private fun SkillManager.retargetRollbackSnapshot(versionsDir: File, newName: St
         if (!file.isFile || !me.rerere.rikkahub.skills.isSkillMdPath(file.name)) continue
         val original = runCatching {
             readBoundedSkillText(file, SkillManager.MAX_SKILL_FILE_BYTES)
-        }.getOrNull() ?: continue
+        }.getOrNull() ?: throw IOException("could not read rollback snapshot ${file.name}")
         val rewritten = me.rerere.rikkahub.skills.rewriteSkillMdName(original, newName)
             ?: continue
-        val tmp = File(previousDir, ".${file.name}.save.tmp")
+        val tmp = File(previousDir, ".${file.name}.save.tmp-${java.util.UUID.randomUUID()}")
         tmp.writeText(rewritten)
-        if (!tmp.renameTo(file)) tmp.delete()
+        if (!tmp.renameTo(file)) {
+            tmp.delete()
+            throw IOException("could not retarget rollback snapshot ${file.name}")
+        }
     }
     refreshSidecarHash(
         sidecar = versionsDir.resolve("previous-meta.json"),
@@ -271,15 +325,21 @@ private fun SkillManager.refreshOriginBaselineHash(skillName: String) {
  */
 private fun SkillManager.refreshSidecarHash(sidecar: File, packageDir: File) {
     if (!sidecar.isFile) return
-    runCatching {
-        val raw = readBoundedSkillText(sidecar, SkillManager.MAX_SKILL_FILE_BYTES) ?: return
-        val meta = me.rerere.rikkahub.skills.SkillOriginMeta.decode(raw) ?: return
+    try {
+        val raw = readBoundedSkillText(sidecar, SkillManager.MAX_SKILL_FILE_BYTES)
+            ?: throw IOException("could not read origin sidecar ${sidecar.name}")
+        val meta = me.rerere.rikkahub.skills.SkillOriginMeta.decode(raw)
+            ?: throw IOException("could not decode origin sidecar ${sidecar.name}")
         if (meta.installedHash.isBlank()) return
         val hash = me.rerere.rikkahub.skills.hashSkillFiles(readSkillPackage(packageDir))
-        val temp = File(sidecar.parentFile, sidecar.name + ".tmp")
+        val temp = File(sidecar.parentFile, sidecar.name + ".tmp-" + java.util.UUID.randomUUID())
         temp.writeText(meta.copy(installedHash = hash).encode())
-        if (!temp.renameTo(sidecar)) temp.delete()
-    }.onFailure {
-        AppLog.w(SKILL_RENAME_TAG, "refreshSidecarHash: could not refresh ${sidecar.absolutePath}", it)
+        if (!temp.renameTo(sidecar)) {
+            temp.delete()
+            throw IOException("could not refresh origin sidecar ${sidecar.name}")
+        }
+    } catch (e: IOException) {
+        AppLog.w(SKILL_RENAME_TAG, "refreshSidecarHash: could not refresh ${sidecar.absolutePath}", e)
+        throw e
     }
 }
