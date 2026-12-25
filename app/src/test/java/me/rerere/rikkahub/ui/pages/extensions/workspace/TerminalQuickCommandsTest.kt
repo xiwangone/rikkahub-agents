@@ -4,6 +4,7 @@ import me.rerere.rikkahub.data.datastore.decodePrefOrDefault
 import me.rerere.rikkahub.data.model.TerminalQuickCommand
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -276,6 +277,37 @@ class TerminalQuickCommandsTest {
         assertEquals(100, nodeCheckTransferPercent(100, 100))
         assertEquals(100, nodeCheckTransferPercent(150, 100))
         assertEquals(0, nodeCheckTransferPercent(10, 0))
+    }
+
+    @Test
+    fun `nodecheck cache hit requires identical content not just size`() {
+        val script = "echo hi\n".toByteArray()
+        assertTrue(nodeCheckCacheContentMatches(script, "echo hi\n".toByteArray()))
+        // 同大小、内容不同：不命中，须重新传输覆盖。
+        assertFalse(nodeCheckCacheContentMatches(script, "echo by\n".toByteArray()))
+        assertFalse(nodeCheckCacheContentMatches(script, "echo hi".toByteArray()))
+        assertFalse(nodeCheckCacheContentMatches(script, ByteArray(0)))
+    }
+
+    @Test
+    fun `bounded byte sink caps collection and flags overflow`() {
+        val sink = BoundedByteSink(4)
+        sink.write("abcdef".toByteArray())
+        assertTrue(sink.overflowed)
+        assertEquals("abcd", String(sink.toByteArray()))
+        val exact = BoundedByteSink(4)
+        exact.write("abcd".toByteArray())
+        assertFalse(exact.overflowed)
+        assertEquals("abcd", String(exact.toByteArray()))
+    }
+
+    @Test
+    fun `sftp literal path escapes wildcards`() {
+        assertEquals(
+            "/home/a\\*b\\?c\\[d\\]/nodecheck",
+            "/home/a*b?c[d]/nodecheck".sftpLiteralPath(),
+        )
+        assertEquals("/home/plain/nodecheck", "/home/plain/nodecheck".sftpLiteralPath())
     }
 
     @Test

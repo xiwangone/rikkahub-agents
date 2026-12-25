@@ -213,6 +213,13 @@ private fun WebViewHost(
                     AppLog.w("RikkaWebView", "download dropped: non-http(s) scheme")
                     return@setDownloadListener
                 }
+                // 模型驱动会话的下载与页面请求同一道私网闸：字面量在此同步判，
+                // 解析结果在入队前的后台线程判（见下方），否则页面可借下载通道
+                // 绕过拦截层去连私网地址。
+                if (isPrivateTargetRequestBlocked(Uri.parse(url))) {
+                    AppLog.w("RikkaWebView", "download dropped: private target in model-driven session")
+                    return@setDownloadListener
+                }
                 val fileName = sanitizeDownloadFileName(
                     URLUtil.guessFileName(url, contentDisposition, mimetype),
                 )
@@ -229,8 +236,18 @@ private fun WebViewHost(
                     }
                 }
                 val dm = ctx.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as? DownloadManager
-                dm?.enqueue(request)
-                AppLog.i("RikkaWebView", "download started: $url -> Downloads/$fileName")
+                // 解析结果校验会阻塞，放后台线程；非模型驱动时该校验直接放行。
+                Thread {
+                    if (isPrivateTargetRequestBlocked(Uri.parse(url), checkResolvedAddress = true)) {
+                        AppLog.w(
+                            "RikkaWebView",
+                            "download dropped: host resolves to a private address in model-driven session",
+                        )
+                    } else {
+                        dm?.enqueue(request)
+                        AppLog.i("RikkaWebView", "download started: $url -> Downloads/$fileName")
+                    }
+                }.apply { isDaemon = true; name = "browser-download-guard" }.start()
             }
 
             // Profile dir is informational — the global WebView databases live where the
@@ -276,7 +293,7 @@ private fun WebViewHost(
                     if (!isLocalFileRequestAllowed(request?.url, File(ctx.filesDir, FileFolders.SKILLS))) {
                         return localFileForbiddenResponse(request?.url)
                     }
-                    if (isPrivateTargetRequestBlocked(request?.url)) {
+                    if (isPrivateTargetRequestBlocked(request?.url, checkResolvedAddress = true)) {
                         return privateTargetForbiddenResponse(request?.url)
                     }
                     return super.shouldInterceptRequest(view, request)

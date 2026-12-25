@@ -1077,9 +1077,17 @@ fun SshTerminalPage(hostName: String) {
                                 return@AssistChip
                             }
                             val sshSession = sessionRef.get()
+                            // 记住点击时的终端会话：传输期间终端可能退出或被重开
+                            // 替换，传完先核对仍是同一个活会话再发运行命令，
+                            // 否则明示终端已关闭、历史不记 sent，不静默无反馈。
+                            val terminalAtClick = terminalSession
                             nodeCheckPercent = 0
                             scope.launch {
                                 var historyResult = "transfer_failed"
+                                fun terminalStillLive(): Boolean =
+                                    terminalAtClick != null &&
+                                        terminalSession === terminalAtClick &&
+                                        !terminalFinished
                                 try {
                                     val deployed = withContext(Dispatchers.IO) {
                                         val session = sshSession
@@ -1093,17 +1101,27 @@ fun SshTerminalPage(hostName: String) {
                                             }
                                         }
                                     }
-                                    historyResult = if (deployed.fromCache) "sent_cached" else "sent"
-                                    if (deployed.fromCache) {
+                                    if (!terminalStillLive()) {
+                                        historyResult = "terminal_closed"
                                         Toast.makeText(
                                             appContext,
-                                            R.string.terminal_quick_command_nodecheck_cached,
-                                            Toast.LENGTH_SHORT,
+                                            R.string.terminal_quick_command_nodecheck_terminal_closed,
+                                            Toast.LENGTH_LONG,
                                         ).show()
+                                    } else {
+                                        historyResult =
+                                            if (deployed.fromCache) "sent_cached" else "sent"
+                                        if (deployed.fromCache) {
+                                            Toast.makeText(
+                                                appContext,
+                                                R.string.terminal_quick_command_nodecheck_cached,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                        terminalAtClick?.writeText(
+                                            nodeCheckRunCommand(deployed.remotePath, isWindows) + "\n",
+                                        )
                                     }
-                                    terminalSession?.writeText(
-                                        nodeCheckRunCommand(deployed.remotePath, isWindows) + "\n",
-                                    )
                                 } catch (e: kotlinx.coroutines.CancellationException) {
                                     throw e
                                 } catch (e: IOException) {
@@ -1120,6 +1138,13 @@ fun SshTerminalPage(hostName: String) {
                                             ),
                                             Toast.LENGTH_LONG,
                                         ).show()
+                                    } else if (!terminalStillLive()) {
+                                        historyResult = "terminal_closed"
+                                        Toast.makeText(
+                                            appContext,
+                                            R.string.terminal_quick_command_nodecheck_terminal_closed,
+                                            Toast.LENGTH_LONG,
+                                        ).show()
                                     } else {
                                         // Linux 兜底走旧的终端直传：能跑，但会刷屏，先说清。
                                         historyResult = "sent_fallback"
@@ -1128,7 +1153,9 @@ fun SshTerminalPage(hostName: String) {
                                             R.string.terminal_quick_command_nodecheck_transfer_fallback,
                                             Toast.LENGTH_LONG,
                                         ).show()
-                                        terminalSession?.writeText(nodeCheckShellCommand(scriptBytes) + "\n")
+                                        terminalAtClick?.writeText(
+                                            nodeCheckShellCommand(scriptBytes) + "\n",
+                                        )
                                     }
                                 } finally {
                                     nodeCheckPercent = null
@@ -1166,6 +1193,8 @@ fun SshTerminalPage(hostName: String) {
                                     preset.command,
                                     java.io.File(appContext.filesDir, "quick-scripts"),
                                 )
+                                val liveSession =
+                                    terminalSession?.takeIf { !terminalFinished }
                                 me.rerere.rikkahub.data.files.QuickCommandHistoryStore(
                                     java.io.File(appContext.filesDir, "quick-scripts"),
                                 ).append(
@@ -1174,11 +1203,21 @@ fun SshTerminalPage(hostName: String) {
                                         label = preset.label,
                                         scriptId = quickScriptId(preset.command),
                                         time = System.currentTimeMillis(),
-                                        result = if (resolved != null) "sent" else "load_failed",
+                                        result = when {
+                                            resolved == null -> "load_failed"
+                                            liveSession == null -> "terminal_closed"
+                                            else -> "sent"
+                                        },
                                     ),
                                 )
-                                if (resolved != null) {
-                                    terminalSession?.writeText(resolved + "\n")
+                                if (resolved != null && liveSession != null) {
+                                    liveSession.writeText(resolved + "\n")
+                                } else if (resolved != null) {
+                                    Toast.makeText(
+                                        appContext,
+                                        R.string.terminal_quick_command_nodecheck_terminal_closed,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
                                 } else {
                                     Toast.makeText(
                                         appContext,

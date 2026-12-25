@@ -55,6 +55,53 @@ class OAuthLoopbackCallbackServerTest {
         }
     }
 
+    @Test
+    fun `error callback shows reason and waits before returning`() = runBlocking {
+        val server = OAuthLoopbackCallbackServer()
+        val session = server.openSession("error-state")
+        try {
+            val callbackAndClose = async(Dispatchers.IO) {
+                session.awaitCallback(2.seconds).also { session.close() }
+            }
+            withContext(Dispatchers.IO) {
+                execute(
+                    "${session.redirectUri}?error=access_denied" +
+                        "&error_description=User%20%3Cb%3Edenied%3C%2Fb%3E&state=error-state",
+                ).use { response ->
+                    assertEquals(200, response.code)
+                    val body = response.body.string()
+                    assertTrue(body.contains("Authorization failed"))
+                    // 失败原因写在页面上且已转义，不注入原始 HTML。
+                    assertTrue(body.contains("access_denied"))
+                    assertTrue(body.contains("User &lt;b&gt;denied&lt;/b&gt;"))
+                    assertFalse(body.contains("<b>denied</b>"))
+                    // 错误页停留足够久读完原因再自动返回，按钮仍在。
+                    assertTrue(body.contains("content=\"8; url=rikkahub://open\""))
+                    assertTrue(body.contains(", 8000)"))
+                    assertTrue(body.contains("href=\"rikkahub://open\""))
+                }
+            }
+            val callback = callbackAndClose.await()
+            assertEquals("access_denied", callback?.error)
+            assertEquals("User <b>denied</b>", callback?.errorDescription)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `error detail suffix trims bounds and dedupes`() {
+        assertEquals("", oauthErrorDetailSuffix(null, "  "))
+        assertEquals(" (access_denied)", oauthErrorDetailSuffix(" access_denied ", null))
+        assertEquals(
+            " (access_denied: denied)",
+            oauthErrorDetailSuffix("access_denied", "denied"),
+        )
+        assertEquals(" (same)", oauthErrorDetailSuffix("same", "same"))
+        val long = oauthErrorDetailSuffix("e", "x".repeat(500))
+        assertTrue(long.length < 230)
+    }
+
     private fun execute(url: String) = httpClient.newCall(
         Request.Builder()
             .url(url)

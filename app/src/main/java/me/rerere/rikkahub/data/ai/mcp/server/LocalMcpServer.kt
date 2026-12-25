@@ -29,6 +29,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalPreparation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
 import me.rerere.rikkahub.data.ai.tools.hardlineSupportsTool
 import me.rerere.rikkahub.utils.isBindAvailable
@@ -250,17 +252,31 @@ class LocalMcpServer(
         requestId: String,
         remoteHost: String,
     ): JsonObject {
+        // Freeze approval-bound arguments first, exactly as the chat
+        // loop does: tools whose approval binds a resolved destination
+        // (saved-host identity, configured command) must show and
+        // execute the same values on this surface too, not resolve
+        // them again after the approval tap.
+        val effectiveArguments = when (val preparation = tool.prepareForApproval(arguments)) {
+            is ToolApprovalPreparation.Failed -> return errorContent(
+                preparation.output.filterIsInstance<UIMessagePart.Text>()
+                    .joinToString("\n") { it.text }
+                    .ifBlank { "tool arguments could not be prepared for approval" },
+            )
+            is ToolApprovalPreparation.Prepared ->
+                preparation.input as? JsonObject ?: arguments
+        }
         // Hardline floor first: a standing YOLO / always-allow grant or a tapped
         // approval must not execute a blocked command through this direct surface.
-        LocalMcpHardlineGuard.refusalReason(tool, arguments)?.let { reason ->
+        LocalMcpHardlineGuard.refusalReason(tool, effectiveArguments)?.let { reason ->
             return errorContent("command blocked by hardline policy: $reason")
         }
-        val approved = approvalBridge.requireApproval(tool, arguments, requestId, remoteHost)
+        val approved = approvalBridge.requireApproval(tool, effectiveArguments, requestId, remoteHost)
         if (!approved) {
             return errorContent("tool rejected by user (approval not granted)")
         }
         return try {
-            val parts = tool.execute(arguments)
+            val parts = tool.execute(effectiveArguments)
             buildJsonObject {
                 put("content", JsonArray(parts.map { it.toMcpContent() }))
             }

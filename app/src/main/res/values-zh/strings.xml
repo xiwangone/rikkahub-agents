@@ -2566,6 +2566,7 @@
   <string name="terminal_quick_command_nodecheck_transferring">NodeCheck 传输中 %1$d%%</string>
   <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck 传输中…</string>
   <string name="terminal_quick_command_nodecheck_cached">NodeCheck 脚本已在主机上，直接跑缓存版</string>
+  <string name="terminal_quick_command_nodecheck_terminal_closed">NodeCheck 脚本已传输，但终端已关闭；请重新打开终端后再运行</string>
   <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck 传输失败：%1$s</string>
   <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP 传输失败，改走终端直传（脚本会刷屏）</string>
   <string name="terminal_quick_commands_search">搜索命令</string>

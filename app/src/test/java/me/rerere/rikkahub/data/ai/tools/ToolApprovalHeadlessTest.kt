@@ -200,4 +200,22 @@ class ToolApprovalHeadlessTest {
         assertTrue(detail.contains("can never run unattended"))
         assertFalse(detail.contains("ssh_exec_saved"))
     }
+
+    @Test
+    fun `acp subagent is shell class but never task-scope or blanket approved`() {
+        // The inner agent acts with the saved host's privileges, so the
+        // tool carries shell-class caps; it also requires per-call
+        // confirmation, so neither YOLO, a persistent grant, nor a task
+        // scope may authorise it unattended.
+        assertTrue("acp_subagent" in TaskAuthorization.SHELL_TOOLS)
+        assertTrue(TaskAuthorization.isForbidden("acp_subagent"))
+        assertFalse(ToolApprovalDefaults.isHeadlessAutoApproved("acp_subagent", yolo))
+        val decision = ToolApprovalDefaults.decideHeadless(
+            toolName = "acp_subagent",
+            args = null,
+            snapshot = yolo,
+            taskRunId = "run-acp",
+        )
+        assertFalse(decision.allowed)
+    }
 }

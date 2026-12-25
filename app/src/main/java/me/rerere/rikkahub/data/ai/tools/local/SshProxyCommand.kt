@@ -12,16 +12,18 @@ import java.io.OutputStream
 import java.net.Socket
 
 /**
- * Split a proxy command into an argv list, expanding `%h` (target host) and
- * `%p` (target port) before splitting, the same way OpenSSH substitutes them.
- * Single quotes are literal, double quotes allow `\"` and `\\` escapes, and
- * an unquoted backslash escapes the next character. Throws
+ * Split a proxy command into an argv list, then expand `%h` (target host) and
+ * `%p` (target port) inside each token. Expansion runs after tokenising so a
+ * host value containing spaces or quotes stays a single argv entry and can
+ * never inject extra options (for example a second `-x` endpoint) into the
+ * command. Single quotes are literal, double quotes allow `\"` and `\\`
+ * escapes, and an unquoted backslash escapes the next character. Throws
  * [IllegalArgumentException] on an empty command or an unbalanced quote.
  */
-internal fun splitProxyCommand(command: String, host: String, port: Int): List<String> {
-    val text = command.replace("%h", host).replace("%p", port.toString())
-    return ProxyCommandScanner(text).scan()
-}
+internal fun splitProxyCommand(command: String, host: String, port: Int): List<String> =
+    ProxyCommandScanner(command).scan().map { token ->
+        token.replace("%h", host).replace("%p", port.toString())
+    }
 
 /** Proxy protocol a `nc` proxy command asks for. */
 internal enum class NcProxyKind { HTTP, SOCKS4, SOCKS5 }
@@ -32,13 +34,15 @@ internal data class NcProxyEndpoint(
     val port: Int,
 )
 
+private val NC_VALUE_OPTIONS = setOf("-w", "-W", "-i", "-s")
+
 /**
- * Recognise the OpenSSH-style `nc` proxy spellings (`nc -X connect -x host:port %h %p`,
- * `nc -X 5 -x host:port %h %p`, ...). Android only ships toybox `nc`, which has no
- * `-X` / `-x` options and exits at once when given them, so these spellings are served
- * in-process by JSch's own proxy implementations instead of spawning a process.
+ * First `-X` protocol and `-x` endpoint of an `nc` argv, or null when the
+ * executable is not `nc`/`netcat`. Options end at the first positional (the
+ * target host) and the first occurrence of each option wins, so a host value
+ * that merely looks like an option is never reparsed as one.
  */
-internal fun parseNcProxyArgv(argv: List<String>): NcProxyEndpoint? {
+private fun ncProxyOptions(argv: List<String>): Pair<String?, String?>? {
     if (argv.isEmpty()) return null
     val exe = argv[0].substringAfterLast('/').substringAfterLast('\\').lowercase()
     if (exe != "nc" && exe != "netcat") return null
@@ -48,25 +52,38 @@ internal fun parseNcProxyArgv(argv: List<String>): NcProxyEndpoint? {
     while (i < argv.size) {
         val arg = argv[i]
         when {
+            arg == "--" || !arg.startsWith("-") || arg == "-" -> break
             arg == "-X" -> {
-                protocol = argv.getOrNull(i + 1)
+                if (protocol == null) protocol = argv.getOrNull(i + 1)
                 i += 2
             }
             arg.startsWith("-X") -> {
-                protocol = arg.substring(2)
+                if (protocol == null) protocol = arg.substring(2)
                 i++
             }
             arg == "-x" -> {
-                endpoint = argv.getOrNull(i + 1)
+                if (endpoint == null) endpoint = argv.getOrNull(i + 1)
                 i += 2
             }
             arg.startsWith("-x") -> {
-                endpoint = arg.substring(2)
+                if (endpoint == null) endpoint = arg.substring(2)
                 i++
             }
+            arg in NC_VALUE_OPTIONS -> i += 2
             else -> i++
         }
     }
+    return protocol to endpoint
+}
+
+/**
+ * Recognise the OpenSSH-style `nc` proxy spellings (`nc -X connect -x host:port %h %p`,
+ * `nc -X 5 -x host:port %h %p`, ...). Android only ships toybox `nc`, which has no
+ * `-X` / `-x` options and exits at once when given them, so these spellings are served
+ * in-process by JSch's own proxy implementations instead of spawning a process.
+ */
+internal fun parseNcProxyArgv(argv: List<String>): NcProxyEndpoint? {
+    val (protocol, endpoint) = ncProxyOptions(argv) ?: return null
     val kind = when (protocol?.lowercase()) {
         "connect" -> NcProxyKind.HTTP
         "4" -> NcProxyKind.SOCKS4
@@ -77,9 +94,34 @@ internal fun parseNcProxyArgv(argv: List<String>): NcProxyEndpoint? {
     return NcProxyEndpoint(kind, proxyHost, proxyPort)
 }
 
+/**
+ * Why an `nc -X ... -x ...` spelling cannot be served by the built-in proxy,
+ * or null when it is not that spelling at all. Authenticated endpoints
+ * (`user:pass@host:port`) and malformed endpoints fail here with a clear
+ * message instead of falling through to a local `nc` process that cannot
+ * honour `-X`/`-x` on this platform. The endpoint value itself is never
+ * echoed back: it may carry a password.
+ */
+internal fun ncProxySpellingError(argv: List<String>): String? {
+    val (protocol, endpoint) = ncProxyOptions(argv) ?: return null
+    if (protocol == null || endpoint == null) return null
+    if (protocol.lowercase() !in setOf("connect", "4", "5")) {
+        return "unsupported nc proxy protocol: use -X connect, -X 4 or -X 5"
+    }
+    if ('@' in endpoint) {
+        return "authenticated proxy endpoints (user:pass@host:port) are not supported; " +
+            "remove the credentials from the -x endpoint"
+    }
+    if (parseProxyHostPort(endpoint) == null) {
+        return "invalid proxy endpoint: expected host:port after -x"
+    }
+    return null
+}
+
 /** `host:port` (IPv6 in brackets, e.g. `[::1]:8080`) → host + port; null when malformed. */
 private fun parseProxyHostPort(raw: String): Pair<String, Int>? {
     val text = raw.trim()
+    if (text.any { it.isWhitespace() } || '@' in text) return null
     if (text.startsWith("[")) {
         val close = text.indexOf(']')
         if (close <= 1 || text.getOrNull(close + 1) != ':') return null
@@ -102,6 +144,9 @@ internal fun buildSshProxy(command: String, host: String, port: Int): Proxy {
         splitProxyCommand(command, host, port)
     } catch (e: IllegalArgumentException) {
         throw JSchException("invalid proxy command: ${e.message}", e)
+    }
+    ncProxySpellingError(argv)?.let { reason ->
+        throw JSchException("invalid proxy command: $reason")
     }
     parseNcProxyArgv(argv)?.let { nc ->
         return when (nc.kind) {

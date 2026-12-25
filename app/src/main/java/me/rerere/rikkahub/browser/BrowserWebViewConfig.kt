@@ -110,12 +110,25 @@ internal fun isLocalFileRequestAllowed(url: Uri?, skillsDir: File): Boolean {
  * private literal or local name, the user has not enabled private browser
  * targets, and a model-driven task is driving the WebView. Manual
  * address-bar browsing is never refused by this check.
+ *
+ * With [checkResolvedAddress] the host is also resolved and refused when
+ * the answer contains a private address, closing the public-name-to-
+ * private-address form the literal check cannot see. Resolution blocks,
+ * so only the request-intercept layer (background thread) enables it;
+ * the navigation callback runs on the UI thread and stays literal-only,
+ * and the intercept layer still sees the main-frame request before any
+ * connection is made.
  */
-internal fun isPrivateTargetRequestBlocked(url: Uri?): Boolean {
+internal fun isPrivateTargetRequestBlocked(
+    url: Uri?,
+    checkResolvedAddress: Boolean = false,
+): Boolean {
     if (url == null) return false
     if (BrowserController.allowPrivateTargets) return false
     if (!BrowserController.isModelDrivenSessionActive()) return false
-    return isPrivateBrowserTargetUrl(url.toString())
+    val text = url.toString()
+    if (isPrivateBrowserTargetUrl(text)) return true
+    return checkResolvedAddress && browserUrlResolvesToPrivate(text)
 }
 
 /** Visible 403 page for a refused private-target request; never a silent blank. */

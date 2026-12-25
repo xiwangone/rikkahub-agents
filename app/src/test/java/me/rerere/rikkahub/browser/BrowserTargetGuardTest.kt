@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.browser
 
+import java.net.InetAddress
+import java.net.UnknownHostException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,5 +103,85 @@ class BrowserTargetGuardTest {
         assertTrue(isPrivateBrowserTargetUrl("http://192.168.1.10/app.js"))
         assertFalse(isPrivateBrowserTargetUrl("https://example.com/app.js"))
         assertFalse(isPrivateBrowserTargetUrl("data:text/plain,hello"))
+    }
+
+    private fun cacheReturning(vararg addresses: String): BrowserDnsVerdictCache =
+        BrowserDnsVerdictCache(
+            resolver = { addresses.map { InetAddress.getByName(it) } },
+        )
+
+    @Test
+    fun `hostname resolving to a private address is blocked`() {
+        assertTrue(cacheReturning("192.168.1.10").resolvesToPrivate("evil.example.com"))
+        assertTrue(cacheReturning("127.0.0.1").resolvesToPrivate("evil.example.com"))
+        assertTrue(cacheReturning("169.254.169.254").resolvesToPrivate("evil.example.com"))
+        assertTrue(cacheReturning("fd00::1").resolvesToPrivate("evil.example.com"))
+    }
+
+    @Test
+    fun `mixed answer set is blocked as a whole`() {
+        assertTrue(
+            cacheReturning("93.184.216.34", "10.0.0.5").resolvesToPrivate("evil.example.com"),
+        )
+    }
+
+    @Test
+    fun `public and fake-ip answers are allowed`() {
+        assertFalse(cacheReturning("93.184.216.34").resolvesToPrivate("example.com"))
+        // TUN fake-ip setups resolve public names into 198.18.0.0/15.
+        assertFalse(cacheReturning("198.18.0.7").resolvesToPrivate("example.com"))
+    }
+
+    @Test
+    fun `literals and local names are not resolved by the dns layer`() {
+        var calls = 0
+        val cache = BrowserDnsVerdictCache(
+            resolver = {
+                calls++
+                listOf(InetAddress.getByName("127.0.0.1"))
+            },
+        )
+        assertFalse(cache.resolvesToPrivate("93.184.216.34"))
+        assertFalse(cache.resolvesToPrivate("192.168.1.1"))
+        assertFalse(cache.resolvesToPrivate("localhost"))
+        assertFalse(cache.resolvesToPrivate("nas.local"))
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `resolution failure is not treated as private`() {
+        val cache = BrowserDnsVerdictCache(
+            resolver = { throw UnknownHostException(it) },
+        )
+        assertFalse(cache.resolvesToPrivate("missing.example.com"))
+    }
+
+    @Test
+    fun `verdicts are cached within their ttl and refreshed after`() {
+        var now = 0L
+        var calls = 0
+        val cache = BrowserDnsVerdictCache(
+            resolver = {
+                calls++
+                listOf(InetAddress.getByName(if (calls == 1) "93.184.216.34" else "10.0.0.5"))
+            },
+            clockMs = { now },
+            allowedTtlMs = 1_000L,
+        )
+        assertFalse(cache.resolvesToPrivate("flip.example.com"))
+        now = 500L
+        assertFalse(cache.resolvesToPrivate("flip.example.com"))
+        assertEquals(1, calls)
+        now = 1_500L
+        assertTrue(cache.resolvesToPrivate("flip.example.com"))
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `url level resolution check only applies to http hosts`() {
+        val cache = cacheReturning("192.168.1.10")
+        assertTrue(browserUrlResolvesToPrivate("https://evil.example.com/x", cache))
+        assertFalse(browserUrlResolvesToPrivate("data:text/plain,hello", cache))
+        assertFalse(browserUrlResolvesToPrivate("file:///etc/hosts", cache))
     }
 }

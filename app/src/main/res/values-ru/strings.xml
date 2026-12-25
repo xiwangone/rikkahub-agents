@@ -2185,6 +2185,7 @@
   <string name="terminal_quick_command_nodecheck_transferring">NodeCheck: передача %1$d%%</string>
   <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck: передача…</string>
   <string name="terminal_quick_command_nodecheck_cached">Скрипт NodeCheck уже на хосте, запускается кэшированная копия</string>
+  <string name="terminal_quick_command_nodecheck_terminal_closed">Скрипт NodeCheck передан, но терминал закрыт; откройте терминал снова и запустите ещё раз</string>
   <string name="terminal_quick_command_nodecheck_transfer_failed">Не удалось передать NodeCheck: %1$s</string>
   <string name="terminal_quick_command_nodecheck_transfer_fallback">Передача по SFTP не удалась, отправка через терминал (скрипт прокрутится по экрану)</string>
   <string name="terminal_quick_commands_search">Поиск команд</string>

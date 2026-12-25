@@ -25,6 +25,23 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 
+/** 错误页自动返回前的停留毫秒数：够读完失败原因，成功页仍快速返回。 */
+internal const val OAUTH_ERROR_AUTO_RETURN_DELAY_MS = 8_000
+internal const val OAUTH_SUCCESS_AUTO_RETURN_DELAY_MS = 600
+
+/**
+ * 拼到错误页正文后的失败原因后缀：`error` 与 `error_description` 去空白、
+ * 各截断到 200 字符后以冒号连接；两者都空时返回空串。调用方统一转义，
+ * 这里只做长度与空白规范化。
+ */
+internal fun oauthErrorDetailSuffix(error: String?, errorDescription: String?): String {
+    val parts = listOfNotNull(error, errorDescription)
+        .map { it.trim().take(200) }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    return if (parts.isEmpty()) "" else " (" + parts.joinToString(": ") + ")"
+}
+
 data class OAuthCallback(
     val code: String?,
     val state: String,
@@ -169,7 +186,11 @@ class OAuthLoopbackCallbackServer(
             error = error,
             errorDescription = call.request.queryParameters["error_description"],
         )
-        val responseHtml = if (error == null) successHtml() else errorHtml()
+        val responseHtml = if (error == null) {
+            successHtml()
+        } else {
+            errorHtml(error, result.errorDescription)
+        }
         if (!registration.claimed.compareAndSet(false, true)) {
             call.respondText(
                 text = callbackAlreadyHandledHtml(),
@@ -179,6 +200,9 @@ class OAuthLoopbackCallbackServer(
             return
         }
 
+        // 先把页面写给浏览器、再完成回调：反过来应用侧收到结果后可能立刻
+        // 关闭会话并停掉服务器，页面还没刷出浏览器就只剩空白。respondText
+        // 抛错时 finally 仍完成回调，应用侧不会一直等。
         try {
             call.respondText(
                 text = responseHtml,
@@ -246,14 +270,16 @@ class OAuthLoopbackCallbackServer(
         ),
     )
 
-    private fun errorHtml() = callbackPage(
+    private fun errorHtml(error: String, errorDescription: String?) = callbackPage(
         tone = "error",
         symbol = "&#10005;",
         title = localizedString(R.string.oauth_callback_error_title, "Authorization failed"),
+        // 失败原因直接写在页面上（error 与 error_description，截断后转义）：
+        // 只写一句泛称时用户无从判断是拒绝、过期还是配置问题。
         message = localizedString(
             R.string.oauth_callback_error_message,
             "The authorization provider did not approve this request.",
-        ),
+        ) + oauthErrorDetailSuffix(error, errorDescription),
         hint = localizedString(
             R.string.oauth_callback_error_hint,
             "Returning to Yao. If it does not open automatically, tap the button below and try again.",
@@ -312,9 +338,16 @@ class OAuthLoopbackCallbackServer(
             "Return to Yao",
         ).escapeHtml()
         // 成功、失败与已处理都是终态：自动深链回 App（无路径的 open 入口只把
-        // 既有任务带到前台，不改导航栈，用户回到发起授权的页面）。
+        // 既有任务带到前台，不改导航栈，用户回到发起授权的页面）。失败页
+        // 停留更久，先让用户读完失败原因再跳走，按钮可随时手动返回。
         // 无效回调不自动跳转，避免过期或伪造回调把用户从浏览器拽走，只给按钮。
         val autoReturn = tone != "warning"
+        val autoReturnDelayMs = if (tone == "error") {
+            OAUTH_ERROR_AUTO_RETURN_DELAY_MS
+        } else {
+            OAUTH_SUCCESS_AUTO_RETURN_DELAY_MS
+        }
+        val autoReturnDelaySeconds = (autoReturnDelayMs + 999) / 1000
         val languageTag = localizedContext
             ?.resources
             ?.configuration
@@ -331,7 +364,7 @@ class OAuthLoopbackCallbackServer(
               <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
               <meta name="color-scheme" content="light dark">
               <title>$safeTitle · Yao</title>
-              ${if (autoReturn) "<meta http-equiv=\"refresh\" content=\"1; url=$RETURN_DEEP_LINK\">" else ""}
+              ${if (autoReturn) "<meta http-equiv=\"refresh\" content=\"$autoReturnDelaySeconds; url=$RETURN_DEEP_LINK\">" else ""}
               <style>
                 :root {
                   color-scheme: light dark;
@@ -440,15 +473,15 @@ class OAuthLoopbackCallbackServer(
                 <p class="hint">$safeHint</p>
                 <a class="return" href="$RETURN_DEEP_LINK">$returnLabel</a>
               </main>
-              ${if (autoReturn) autoReturnScript() else ""}
+              ${if (autoReturn) autoReturnScript(autoReturnDelayMs) else ""}
             </body>
             </html>
         """.trimIndent()
     }
 
-    private fun autoReturnScript(): String = """
+    private fun autoReturnScript(delayMs: Int): String = """
         <script>
-          setTimeout(function () { window.location.replace("$RETURN_DEEP_LINK"); }, 600);
+          setTimeout(function () { window.location.replace("$RETURN_DEEP_LINK"); }, $delayMs);
         </script>
     """.trimIndent()
 

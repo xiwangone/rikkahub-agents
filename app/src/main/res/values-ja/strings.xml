@@ -2190,6 +2190,7 @@
   <string name="terminal_quick_command_nodecheck_transferring">NodeCheck 転送中 %1$d%%</string>
   <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck 転送中…</string>
   <string name="terminal_quick_command_nodecheck_cached">NodeCheck スクリプトはホスト上にあります。キャッシュ版を実行します</string>
+  <string name="terminal_quick_command_nodecheck_terminal_closed">NodeCheck スクリプトは転送されましたが、ターミナルが閉じています。ターミナルを開き直して再実行してください</string>
   <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck 転送に失敗しました: %1$s</string>
   <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP 転送に失敗したため、ターミナル経由で送信します（スクリプトが流れます）</string>
   <string name="terminal_quick_commands_search">コマンドを検索</string>

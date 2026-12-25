@@ -7,11 +7,13 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
@@ -21,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optInt
@@ -77,7 +80,7 @@ fun acpSubagentTool(
             "final text. The sub-agent works in the given remote working directory with its " +
             "own tools; this call blocks until it finishes or times out. Use it for " +
             "self-contained coding or investigation tasks on that host. Approval is required " +
-            "for every call and shows the destination host and task.",
+            "for every call and shows the destination endpoint, remote command and task.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -86,11 +89,18 @@ fun acpSubagentTool(
                 put("cwd", buildJsonObject { put("type", "string"); put("description", "Absolute remote working directory for the sub-agent session; omit to use the configured default or the remote login directory") })
                 put("model", buildJsonObject { put("type", "string"); put("description", "Model id offered by the sub-agent; omit to use the configured default or the agent default") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout in seconds (default 600, max 1800)") })
+                put("host_id", buildJsonObject { put("type", "string"); put("description", "Stable saved-host id, filled by approval preparation; when present it must match the entry host resolves to") })
+                put("host_endpoint", buildJsonObject { put("type", "string"); put("description", "Approved destination as user@host:port, filled by approval preparation") })
+                put("command", buildJsonObject { put("type", "string"); put("description", "Configured remote agent command, filled by approval preparation; execution refuses when the configured command changed since approval") })
+                put("target_fingerprint", buildJsonObject { put("type", "string"); put("description", "Fingerprint of the approved destination entry, filled by approval preparation") })
             },
             required = listOf("task"),
         )
     },
     needsApproval = { true },
+    prepareForApproval = { input ->
+        prepareAcpApproval(input, repo, settingsStore)
+    },
     execute = { input ->
         val params = input.jsonObjectOrNull ?: JsonObject(emptyMap())
         listOf(UIMessagePart.Text(runAcpSubagent(context, repo, vaultRepository, settingsStore, params).toString()))
@@ -106,7 +116,151 @@ private data class AcpCall(
     val cwd: String?,
     val model: String?,
     val timeoutSeconds: Int,
+    val snapshot: AcpTargetSnapshot,
 )
+
+/**
+ * Destination frozen at approval time. The approval card shows the
+ * effective host, endpoint and remote command (defaults resolved), and
+ * execution re-verifies all of them: a saved-host entry edited, deleted
+ * and recreated, or a configured command changed between approval and
+ * execution is a different destination than the one approved, so the
+ * call is refused and must be approved again instead of silently
+ * following the new configuration.
+ */
+internal data class AcpTargetSnapshot(
+    val hostId: String,
+    val endpoint: String,
+    val command: String,
+    val fingerprint: String,
+)
+
+internal fun acpSnapshotFromParams(params: JsonObject): AcpTargetSnapshot? {
+    val hostId = params.optString("host_id")?.takeIf { it.isNotBlank() } ?: return null
+    val endpoint = params.optString("host_endpoint")?.takeIf { it.isNotBlank() } ?: return null
+    val command = params.optString("command")?.takeIf { it.isNotBlank() } ?: return null
+    val fingerprint = params.optString("target_fingerprint")
+        ?.takeIf { it.isNotBlank() } ?: return null
+    return AcpTargetSnapshot(hostId, endpoint, command, fingerprint)
+}
+
+/**
+ * Fingerprint of the destination-relevant entry fields, including the
+ * jump entry when one is configured. Credential values are never hashed
+ * into the prepared input (it is persisted on the tool message, where a
+ * value hash would be an offline guessing oracle); only credential
+ * presence and vault reference names are bound, so rotating a value
+ * behind the same reference does not void an approval, while switching
+ * the reference or the credential kind does.
+ */
+internal fun acpTargetFingerprint(host: SshHostEntity, jump: SshHostEntity?): String {
+    val fields = acpHostFingerprintFields(host) +
+        listOf("jump=" + (jump?.let { acpHostFingerprintFields(it).joinToString(",") } ?: ""))
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(fields.joinToString("\n").toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
+private fun acpHostFingerprintFields(host: SshHostEntity): List<String> = listOf(
+    "id=" + host.id,
+    "name=" + host.name,
+    "host=" + host.host,
+    "port=" + host.port,
+    "user=" + host.user,
+    "jumpHost=" + host.jumpHost.orEmpty(),
+    "fallbackAddresses=" + host.fallbackAddressesJson.orEmpty(),
+    "sshOptions=" + host.sshOptions.orEmpty(),
+    "platform=" + host.platform,
+    "allowHostKeyRotation=" + host.allowHostKeyRotation,
+    "proxyCommand=" + host.proxyCommand.orEmpty(),
+    "vaultCredentialRef=" + host.vaultCredentialRef.orEmpty(),
+    "vaultCertificateRef=" + host.vaultCertificateRef.orEmpty(),
+    "hasPassword=" + !host.password.isNullOrEmpty(),
+    "hasPrivateKey=" + !host.privateKey.isNullOrEmpty(),
+    "hasPassphrase=" + !host.passphrase.isNullOrEmpty(),
+    "hasCertificate=" + !host.certificate.isNullOrEmpty(),
+)
+
+/**
+ * Why the current destination no longer matches the approved snapshot,
+ * or null when it still does. [currentCommand] is the configured remote
+ * command at execution time.
+ */
+internal fun acpSnapshotMismatch(
+    snapshot: AcpTargetSnapshot,
+    host: SshHostEntity,
+    jump: SshHostEntity?,
+    currentCommand: String,
+): String? = when {
+    snapshot.hostId != host.id ->
+        "saved host '${host.name}' no longer resolves to the approved host id"
+    snapshot.endpoint != "${host.user}@${host.host}:${host.port}" ->
+        "saved host '${host.name}' endpoint changed since approval"
+    snapshot.command != currentCommand ->
+        "configured ACP command changed since approval"
+    snapshot.fingerprint != acpTargetFingerprint(host, jump) ->
+        "saved host '${host.name}' destination settings changed since approval"
+    else -> null
+}
+
+private fun acpApprovalFailed(error: String, message: String, hint: String) =
+    ToolApprovalPreparation.Failed(
+        listOf(
+            UIMessagePart.Text(
+                ToolErrors.envelopeFor(error = error, message = message, hint = hint).toString(),
+            ),
+        ),
+    )
+
+/**
+ * Freeze the effective destination into the prepared input so the
+ * approval card and execution observe the same values. An input that
+ * already carries a snapshot is kept as approved; execution re-verifies
+ * it against the current entry instead of re-freezing to a changed one.
+ */
+private suspend fun prepareAcpApproval(
+    input: kotlinx.serialization.json.JsonElement,
+    repo: SshHostRepository,
+    settingsStore: SettingsStore,
+): ToolApprovalPreparation {
+    val params = input.jsonObjectOrNull
+        ?: return ToolApprovalPreparation.Prepared(input)
+    if (acpSnapshotFromParams(params) != null) {
+        return ToolApprovalPreparation.Prepared(input)
+    }
+    val settings = settingsStore.settingsFlow.value
+    val hostName = params.optString("host")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: settings.acpSubagentHostName.trim()
+    val command = settings.acpSubagentCommand.trim()
+    if (!settings.acpSubagentEnabled || !acpConfigComplete(hostName, command)) {
+        return acpApprovalFailed(
+            error = "acp_not_configured",
+            message = "ACP sub-agent is not enabled or not configured (saved host and command are required)",
+            hint = "Enable it in Settings after choosing a saved SSH host and command, then retry.",
+        )
+    }
+    val host = runCatching { repo.getByName(hostName) }.getOrNull()
+        ?: return acpApprovalFailed(
+            error = "invalid_argument",
+            message = "no saved host: $hostName",
+            hint = "Pick an existing saved SSH host in Settings or pass host with a saved host name.",
+        )
+    val jump = host.jumpHost?.takeIf { it.isNotBlank() }
+        ?.let { runCatching { repo.getByName(it) }.getOrNull() }
+    val cwd = params.optString("cwd")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: settings.acpSubagentCwd.trim().takeIf { it.isNotEmpty() }
+    val model = params.optString("model")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
+    val frozen = params.toMutableMap()
+    frozen["host"] = JsonPrimitive(hostName)
+    frozen["host_id"] = JsonPrimitive(host.id)
+    frozen["host_endpoint"] = JsonPrimitive("${host.user}@${host.host}:${host.port}")
+    frozen["command"] = JsonPrimitive(command)
+    frozen["target_fingerprint"] = JsonPrimitive(acpTargetFingerprint(host, jump))
+    if (cwd != null) frozen["cwd"] = JsonPrimitive(cwd)
+    if (model != null) frozen["model"] = JsonPrimitive(model)
+    return ToolApprovalPreparation.Prepared(JsonObject(frozen))
+}
 
 private suspend fun runAcpSubagent(
     context: Context,
@@ -157,7 +311,24 @@ private suspend fun runAcpSubagent(
         ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
     val timeoutSeconds = (params.optInt("timeout_seconds") ?: ACP_DEFAULT_TIMEOUT_SECONDS)
         .coerceIn(10, ACP_MAX_TIMEOUT_SECONDS)
-    val call = AcpCall(task, hostName, command, cwd, model, timeoutSeconds)
+    // Execution only runs against the destination frozen at approval
+    // time. A call that never went through approval preparation has no
+    // approved destination to bind to and is refused, not resolved
+    // against whatever the configuration points at now.
+    val snapshot = acpSnapshotFromParams(params)
+        ?: return ToolErrors.envelopeFor(
+            error = "acp_approval_snapshot_missing",
+            message = "ACP sub-agent call has no approved destination snapshot; nothing was executed",
+            hint = "Approve the call in the app so the destination host and command are shown and frozen first.",
+        )
+    if (snapshot.command != command) {
+        return ToolErrors.envelopeFor(
+            error = "acp_target_changed",
+            message = "configured ACP command changed since approval; nothing was executed",
+            hint = "Re-approve the call against the current configuration.",
+        )
+    }
+    val call = AcpCall(task, hostName, command, cwd, model, timeoutSeconds, snapshot)
 
     val sessionRef = AtomicReference<Session?>(null)
     val channelRef = AtomicReference<ChannelExec?>(null)
@@ -166,7 +337,7 @@ private suspend fun runAcpSubagent(
         // enforces the task timeout itself (with session/cancel and partial
         // text); this only fires if something below wedges.
         withTimeoutOrNull(timeoutSeconds * 1000L + 60_000L) {
-            withAcpHostSession(context, repo, vaultRepository, call, sessionRef, channelRef)
+            withAcpHostSession(context, repo, vaultRepository, settingsStore, call, sessionRef, channelRef)
         } ?: acpFailureEnvelope(
             stage = "timeout",
             message = "ACP sub-agent did not finish within ${timeoutSeconds}s",
@@ -179,6 +350,44 @@ private suspend fun runAcpSubagent(
         // already cleared by the session helper.
         channelRef.getAndSet(null)?.let { runCatching { it.disconnect() } }
         sessionRef.getAndSet(null)?.let { sharedSshSessionCache.invalidateSession(it) }
+    }
+}
+
+/**
+ * Continuing-authorisation check for inner permission grants: the outer
+ * approval covers this task on this destination while the feature stays
+ * enabled and the destination stays as approved. Disabling the feature or
+ * editing the entry mid-run revokes the basis for further auto-grants; the
+ * conversation then cancels the pending permission request and stops
+ * visibly instead of granting against a configuration the user already
+ * withdrew. Returns null while the basis still holds, else the reason.
+ */
+private fun acpAuthorizationCheck(
+    repo: SshHostRepository,
+    settingsStore: SettingsStore,
+    call: AcpCall,
+): () -> String? = {
+    val current = settingsStore.settingsFlow.value
+    when {
+        !current.acpSubagentEnabled ->
+            "ACP sub-agent was disabled while the sub-agent was running"
+        current.acpSubagentCommand.trim() != call.snapshot.command ->
+            "configured ACP command changed while the sub-agent was running"
+        else -> runBlocking {
+            val freshHost = runCatching { repo.getByName(call.hostName) }.getOrNull()
+            val freshJump = freshHost?.jumpHost?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { repo.getByName(it) }.getOrNull() }
+            when {
+                freshHost == null ->
+                    "saved host '${call.hostName}' was deleted while the sub-agent was running"
+                else -> acpSnapshotMismatch(
+                    call.snapshot,
+                    freshHost,
+                    freshJump,
+                    current.acpSubagentCommand.trim(),
+                )?.let { "$it (changed while the sub-agent was running)" }
+            }
+        }
     }
 }
 
@@ -196,6 +405,7 @@ private suspend fun withAcpHostSession(
     context: Context,
     repo: SshHostRepository,
     vaultRepository: CredentialVaultRepository,
+    settingsStore: SettingsStore,
     call: AcpCall,
     sessionRef: AtomicReference<Session?>,
     channelRef: AtomicReference<ChannelExec?>,
@@ -206,6 +416,21 @@ private suspend fun withAcpHostSession(
             message = "no saved host: ${call.hostName}",
             hint = "Pick an existing saved SSH host in Settings or pass host with a saved host name.",
         )
+    val jumpEntity = host.jumpHost?.takeIf { it.isNotBlank() }
+        ?.let { runCatching { repo.getByName(it) }.getOrNull() }
+    acpSnapshotMismatch(
+        call.snapshot,
+        host,
+        jumpEntity,
+        settingsStore.settingsFlow.value.acpSubagentCommand.trim(),
+    )?.let { mismatch ->
+        return ToolErrors.envelopeFor(
+            error = "acp_target_changed",
+            message = "$mismatch; nothing was executed",
+            hint = "Re-approve the call against the current saved host entry and configuration.",
+        )
+    }
+    val authorizationCheck = acpAuthorizationCheck(repo, settingsStore, call)
     val auth = when (val r = resolveHostAuthDetailed(host, vaultRepository, context)) {
         is HostAuthResolution.Ready -> r.auth
         is HostAuthResolution.Unusable -> return ToolErrors.envelopeFor(
@@ -234,7 +459,7 @@ private suspend fun withAcpHostSession(
     var lastErrorHost = host.host
     var lastUnreachable: Triple<String, Int, ProbeOutcome>? = null
     var lastChannelFailure: JsonObject? = null
-    val dial = AcpDialContext(context, repo, host, auth, jumpSpec, jumpOutcome, call, sessionRef, channelRef)
+    val dial = AcpDialContext(context, repo, host, auth, jumpSpec, jumpOutcome, call, sessionRef, channelRef, authorizationCheck)
     for ((dialHost, dialPort) in host.dialTargets()) {
         when (val attempted = tryAcpAddress(dial, dialHost, dialPort)) {
             is AcpAddressOutcome.Done -> return attempted.result
@@ -306,6 +531,7 @@ private data class AcpDialContext(
     val call: AcpCall,
     val sessionRef: AtomicReference<Session?>,
     val channelRef: AtomicReference<ChannelExec?>,
+    val authorizationCheck: () -> String?,
 )
 
 /** Try one dial target: probe, lease a cached session, run the conversation. */
@@ -358,7 +584,7 @@ private suspend fun tryAcpAddress(
     dial.sessionRef.set(session)
     val blockOutcome = runCatching {
         runInterruptible(Dispatchers.IO) {
-            runAcpOnSession(session, dial.host, dial.call, dial.channelRef)
+            runAcpOnSession(session, dial.host, dial.call, dial.channelRef, dial.authorizationCheck)
         }
     }
     dial.sessionRef.set(null)
@@ -401,6 +627,7 @@ private class AcpConversation(
     private val host: SshHostEntity,
     private val call: AcpCall,
     private val channelRef: AtomicReference<ChannelExec?>,
+    private val authorizationCheck: () -> String? = { null },
 ) {
     private var channel: ChannelExec? = null
     private var channelConnected = false
@@ -679,6 +906,17 @@ private class AcpConversation(
             is AcpIncoming.Response -> handleResponse(incoming, expectedId)
             is AcpIncoming.ClientRequest -> {
                 val isPermission = incoming.method == "session/request_permission"
+                if (isPermission) {
+                    authorizationCheck()?.let { revoked ->
+                        val (cancelReply, _) = acpClientRequestReply(
+                            incoming,
+                            allowPermissionGrant = false,
+                        )
+                        runCatching { send(cancelReply) }
+                        AppLog.w(TAG_ACP, "acp permission refused: $revoked")
+                        throw AcpStageException("authorization", revoked)
+                    }
+                }
                 if (isPermission && permissionGrants >= ACP_MAX_PERMISSION_GRANTS) {
                     val (cancelReply, _) = acpClientRequestReply(
                         incoming,
@@ -762,7 +1000,8 @@ private fun runAcpOnSession(
     host: SshHostEntity,
     call: AcpCall,
     channelRef: AtomicReference<ChannelExec?>,
-): AcpRunResult = AcpConversation(session, host, call, channelRef).run()
+    authorizationCheck: () -> String? = { null },
+): AcpRunResult = AcpConversation(session, host, call, channelRef, authorizationCheck).run()
 
 /**
  * One conversation outcome. [channelOpenFailed] means the exec channel never

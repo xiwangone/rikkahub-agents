@@ -453,6 +453,7 @@ internal fun acpErrorCode(stage: String, message: String): String {
         stage == "timeout" -> "acp_timeout"
         stage == "connect" -> "acp_connect_failed"
         stage == "permission" -> "acp_permission_limit"
+        stage == "authorization" -> "acp_authorization_revoked"
         else -> "acp_protocol_error"
     }
 }
@@ -473,6 +474,10 @@ internal fun acpErrorHint(code: String): String = when (code) {
     "acp_permission_limit" ->
         "The sub-agent exceeded the per-call permission approval cap. Narrow the task " +
             "or inspect the remote agent's actions before retrying."
+    "acp_authorization_revoked" ->
+        "The authorisation basis changed while the sub-agent was running (feature " +
+            "disabled or destination edited), so further permission grants were refused. " +
+            "Re-approve the call against the current configuration to run it again."
     else ->
         "The agent process returned a protocol error or exited early. Check the " +
             "configured command on the remote host, then retry."

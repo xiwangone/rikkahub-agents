@@ -137,7 +137,7 @@ class HeadlessBrowserSession(private val context: Context) {
                     if (!isLocalFileRequestAllowed(request?.url, File(context.filesDir, FileFolders.SKILLS))) {
                         return localFileForbiddenResponse(request?.url)
                     }
-                    if (isPrivateTargetRequestBlocked(request?.url)) {
+                    if (isPrivateTargetRequestBlocked(request?.url, checkResolvedAddress = true)) {
                         return privateTargetForbiddenResponse(request?.url)
                     }
                     return super.shouldInterceptRequest(view, request)

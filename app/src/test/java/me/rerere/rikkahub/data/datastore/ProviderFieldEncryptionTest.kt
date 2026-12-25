@@ -405,4 +405,47 @@ class ProviderFieldEncryptionTest {
         assertFalse("sanitized backup provider is not stuck in degraded state", restoredOpenAi.isCredentialDegraded)
         assertEquals(backendToken, restoredBackend.token)
     }
+
+    @Test
+    fun `plaintext secret inside providerOverwrite blocks already-encrypted verdict`() {
+        val overwriteSecret = "synthetic-overwrite-plaintext-secret"
+        val provider = ProviderSetting.OpenAI(
+            id = openAiId,
+            name = "OverwritePlain",
+            apiKey = "",
+            models = listOf(
+                Model(
+                    modelId = "gpt-4.1-custom",
+                    id = modelId,
+                    providerOverwrite = ProviderSetting.Claude(
+                        name = "Overwrite",
+                        apiKey = overwriteSecret,
+                        customHeaders = listOf(
+                            CustomHeader("X-Overwrite", "synthetic-overwrite-header-secret"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        // 磁盘 JSON 里只有嵌套 overwrite 的明文：仍须判定为未迁移，
+        // 不能跳过写盘把明文留在磁盘上。
+        assertFalse(
+            isAlreadyFieldEncryptedProvidersJson(
+                "[\"$overwriteSecret\"]",
+                listOf(provider),
+            ),
+        )
+        assertFalse(
+            isAlreadyFieldEncryptedProvidersJson(
+                "[\"synthetic-overwrite-header-secret\"]",
+                listOf(provider),
+            ),
+        )
+        assertTrue(
+            isAlreadyFieldEncryptedProvidersJson(
+                "[\"enc:v1:synthetic-ciphertext\"]",
+                listOf(provider),
+            ),
+        )
+    }
 }

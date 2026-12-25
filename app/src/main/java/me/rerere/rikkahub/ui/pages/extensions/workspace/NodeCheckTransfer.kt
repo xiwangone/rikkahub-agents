@@ -21,8 +21,10 @@ internal data class NodeCheckDeployResult(
  * cmd 上限、卡在输入行里执行不了。SFTP 不经过终端，没有回显；进度经
  * [onProgress] 回报已传字节，调用方显示百分比。
  *
- * 缓存以内容哈希命名（见 nodeCheckCacheFileName）：同版本脚本已在主机上且
- * 大小一致时直接命中、零传输；脚本更新后文件名变化、自动重传新版。
+ * 缓存以内容哈希命名（见 nodeCheckCacheFileName）：同版本脚本已在主机上、
+ * 大小一致且读回内容逐字节一致时才命中；同名同大小但内容被改动或损坏时
+ * 重新上传覆盖，不把来历不明的内容当脚本执行。脚本更新后文件名变化、
+ * 自动重传新版。
  * 上传先落临时名、传完再改名，中途断开只留临时文件，下次命中判定不会把
  * 半截文件当缓存。失败抛异常由调用方明示，不静默。
  */
@@ -48,7 +50,8 @@ internal fun deployNodeCheckScript(
         channel.mkdirsLiteral(dir)
         val target = dir + "/" + nodeCheckCacheFileName(scriptBytes, isWindows)
         val existing = channel.statOrNullLiteral(target)
-        if (existing != null && !existing.isDir && existing.size == total) {
+        val cacheShapeMatches = existing != null && !existing.isDir && existing.size == total
+        if (cacheShapeMatches && channel.cacheContentMatches(target, scriptBytes)) {
             onProgress(total, total)
             return NodeCheckDeployResult(remotePath = target, fromCache = true)
         }
@@ -117,8 +120,67 @@ private fun uploadPart(
     channel.rename(part.sftpLiteralPath(), target.sftpLiteralPath())
 }
 
-/** JSch 的 stat/put/rm/rename 会把路径里的通配符展开，转义后按字面处理。 */
-private fun String.sftpLiteralPath(): String =
+/**
+ * 读回缓存文件并与本地脚本逐字节比对：文件名里的哈希只说明它本应是什么，
+ * 不证明主机上的内容没被改动。读回失败按未命中处理，走重新上传自愈；
+ * 上传再失败时由上传路径抛错明示。读取上限为脚本大小加一字节，
+ * 文件在 stat 之后变大也不会无界读入。
+ */
+private fun ChannelSftp.cacheContentMatches(target: String, scriptBytes: ByteArray): Boolean =
+    runCatching {
+        get(target.sftpLiteralPath()).use { input ->
+            nodeCheckCacheContentMatches(scriptBytes, input.readNBytesBounded(scriptBytes.size + 1))
+        }
+    }.getOrDefault(false)
+
+/** 缓存内容判定：长度与逐字节内容都一致才算命中。 */
+internal fun nodeCheckCacheContentMatches(expected: ByteArray, actual: ByteArray): Boolean =
+    expected.size == actual.size &&
+        java.security.MessageDigest.isEqual(expected, actual)
+
+/**
+ * 有上限的字节收集器：超过 [limit] 的部分丢弃并记溢出，调用方据此判定
+ * 内容不匹配。缓存读回校验用它，避免文件在大小探测后被换成大文件时无界读入。
+ */
+internal class BoundedByteSink(private val limit: Int) : java.io.OutputStream() {
+    private val out = java.io.ByteArrayOutputStream()
+    var overflowed: Boolean = false
+        private set
+
+    override fun write(b: Int) {
+        if (out.size() < limit) out.write(b) else overflowed = true
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        val room = limit - out.size()
+        when {
+            room <= 0 -> overflowed = true
+            len <= room -> out.write(b, off, len)
+            else -> {
+                out.write(b, off, room)
+                overflowed = true
+            }
+        }
+    }
+
+    fun toByteArray(): ByteArray = out.toByteArray()
+}
+
+private fun java.io.InputStream.readNBytesBounded(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var remaining = limit
+    while (remaining > 0) {
+        val read = read(buffer, 0, minOf(buffer.size, remaining))
+        if (read < 0) break
+        out.write(buffer, 0, read)
+        remaining -= read
+    }
+    return out.toByteArray()
+}
+
+/** JSch 的 stat/put/rm/rename/mkdir 会把路径里的通配符展开，转义后按字面处理。 */
+internal fun String.sftpLiteralPath(): String =
     replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
         .replace("[", "\\[").replace("]", "\\]")
 
@@ -135,7 +197,7 @@ private fun ChannelSftp.mkdirsLiteral(dir: String) {
         current += "/$segment"
         val attrs = statOrNullLiteral(current)
         if (attrs == null) {
-            mkdir(current)
+            mkdir(current.sftpLiteralPath())
         } else if (!attrs.isDir) {
             throw IOException("Not a directory: $current")
         }

@@ -414,7 +414,10 @@ private fun MediaModelPickerSheet(
         val filterKeywords = remember(filterText) { filterText.split(" ").filter { it.isNotBlank() } }
         val filteredModels =
             remember(availableModels, filterKeywords) {
-                availableModels.fastFilter { candidate ->
+                // 接口可能返回重复的 kind+modelId：先去重再进 LazyColumn，
+                // 否则重复 key 直接崩溃；选中判定按 modelId 忽略大小写，
+                // 去重口径与之一致。
+                distinctMediaModels(availableModels).fastFilter { candidate ->
                     if (filterKeywords.isEmpty()) {
                         true
                     } else {
@@ -551,6 +554,15 @@ private fun MediaModelPickerSheet(
     }
 }
 
+/**
+ * 按 kind + modelId（忽略大小写）去重、保留首次出现：接口返回重复条目时
+ * 列表 key 不撞、计数与可选条目一致。
+ */
+internal fun distinctMediaModels(
+    models: List<MediaGenerationModel>,
+): List<MediaGenerationModel> =
+    models.distinctBy { it.kind to it.modelId.lowercase() }
+
 /** 可用模型列表 + 来源标记（true = 以下内容是内置回退，不是接口返回）。 */
 internal class MediaAvailableModels(
     val models: List<MediaGenerationModel>,
@@ -565,8 +577,10 @@ internal fun rememberMediaAvailableModels(setting: MediaGenerationProviderSettin
         value = fetchRemoteMediaModels(client, setting)
     }
     return remember(presets, remoteModels, setting.supportedKinds) {
-        val filteredPresets = presets.filter { it.kind in setting.supportedKinds }
-        val filteredRemote = remoteModels.filter { it.kind in setting.supportedKinds }
+        val filteredPresets =
+            distinctMediaModels(presets.filter { it.kind in setting.supportedKinds })
+        val filteredRemote =
+            distinctMediaModels(remoteModels.filter { it.kind in setting.supportedKinds })
         if (filteredRemote.isNotEmpty()) {
             // 接口返回了模型：只列接口返回的。不再把内置清单混进来（混进来会让用户以为
             // 那些模型也被该接口支持，实际调用才发现不支持）。

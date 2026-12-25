@@ -187,7 +187,12 @@ private fun ProviderSetting.plainSecretValues(): List<String> = buildList {
         else -> Unit
     }
     customHeaders.forEach { addIfPlain(it.value) }
-    models.forEach { m -> m.customHeaders.forEach { addIfPlain(it.value) } }
+    models.forEach { m ->
+        m.customHeaders.forEach { addIfPlain(it.value) }
+        // providerOverwrite 是完整的嵌套提供商配置，其密钥与请求头同样参与
+        // 明文判定；漏掉它会把存量明文误判为已加密、跳过迁移写盘。
+        m.providerOverwrite?.plainSecretValues()?.forEach { add(it) }
+    }
 }
 
 /**

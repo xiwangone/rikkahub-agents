@@ -1007,17 +1007,21 @@ private fun WorkspaceTerminalTabContent(
                                             ),
                                             Toast.LENGTH_LONG,
                                         ).show()
+                                    } else if (tab.finished) {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.terminal_quick_command_nodecheck_terminal_closed,
+                                            Toast.LENGTH_LONG,
+                                        ).show()
                                     } else {
                                         Toast.makeText(
                                             context,
                                             R.string.terminal_quick_command_nodecheck_transfer_fallback,
                                             Toast.LENGTH_LONG,
                                         ).show()
-                                        if (!tab.finished) {
-                                            tab.session.writeText(
-                                                nodeCheckShellCommand(scriptBytes) + "\n",
-                                            )
-                                        }
+                                        tab.session.writeText(
+                                            nodeCheckShellCommand(scriptBytes) + "\n",
+                                        )
                                     }
                                 }
                                 try {
@@ -1067,7 +1071,41 @@ private fun WorkspaceTerminalTabContent(
                                             )
                                             null
                                         }
-                                        if (cachedSize == scriptBytes.size.toLong()) {
+                                        // 同名同大小不算命中：读回内容逐字节一致才
+                                        // 用缓存，内容被改动或读回失败都重新传输覆盖。
+                                        val cacheContentMatches = try {
+                                            if (cachedSize != scriptBytes.size.toLong()) {
+                                                false
+                                            } else {
+                                                val sink =
+                                                    BoundedByteSink(scriptBytes.size + 1)
+                                                workspaceRepository.exportAbsoluteFile(
+                                                    id,
+                                                    cachePath,
+                                                    sink,
+                                                )
+                                                !sink.overflowed &&
+                                                    nodeCheckCacheContentMatches(
+                                                        scriptBytes,
+                                                        sink.toByteArray(),
+                                                    )
+                                            }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: java.io.IOException) {
+                                            me.rerere.rikkahub.data.log.AppLog.w(
+                                                "WorkspaceTerm",
+                                                "nodecheck cache verify failed: ${e.message}",
+                                            )
+                                            false
+                                        } catch (e: IllegalArgumentException) {
+                                            me.rerere.rikkahub.data.log.AppLog.w(
+                                                "WorkspaceTerm",
+                                                "nodecheck cache verify failed: ${e.message}",
+                                            )
+                                            false
+                                        }
+                                        if (cacheContentMatches) {
                                             cachePath to true
                                         } else {
                                             workspaceRepository.createAbsoluteFolder(
@@ -1085,14 +1123,21 @@ private fun WorkspaceTerminalTabContent(
                                         }
                                     }
                                     val (cachePath, fromCache) = deployResult
-                                    if (fromCache) {
+                                    if (tab.finished) {
+                                        // 传输期间终端已退出：明示，不静默丢弃。
                                         Toast.makeText(
                                             context,
-                                            R.string.terminal_quick_command_nodecheck_cached,
-                                            Toast.LENGTH_SHORT,
+                                            R.string.terminal_quick_command_nodecheck_terminal_closed,
+                                            Toast.LENGTH_LONG,
                                         ).show()
-                                    }
-                                    if (!tab.finished) {
+                                    } else {
+                                        if (fromCache) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.terminal_quick_command_nodecheck_cached,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
                                         tab.session.writeText(
                                             nodeCheckRunCommand(cachePath, isWindows) + "\n",
                                         )

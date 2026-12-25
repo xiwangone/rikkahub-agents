@@ -53,6 +53,13 @@ object TaskAuthorization {
         "workspace_exec",
         "eval_javascript",
         "browser_eval_js",
+        // Hands a whole task to an agent process on a saved SSH host.
+        // It is also in the per-call-confirmation set, so task-scope
+        // registration rejects it before these caps ever apply; the
+        // shell-class listing keeps the caps attached to the tool if
+        // that policy is ever revisited, instead of letting it enter a
+        // scope as an ordinary tool.
+        "acp_subagent",
     )
 
     enum class Origin { IN_APP, ASSISTANT_DRAFT, EXTERNAL }

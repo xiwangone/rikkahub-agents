@@ -2187,6 +2187,7 @@
   <string name="terminal_quick_command_nodecheck_transferring">NodeCheck 전송 중 %1$d%%</string>
   <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck 전송 중…</string>
   <string name="terminal_quick_command_nodecheck_cached">NodeCheck 스크립트가 이미 호스트에 있어 캐시본을 실행합니다</string>
+  <string name="terminal_quick_command_nodecheck_terminal_closed">NodeCheck 스크립트가 전송되었지만 터미널이 닫혔습니다. 터미널을 다시 열고 실행하세요</string>
   <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck 전송 실패: %1$s</string>
   <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP 전송에 실패해 터미널로 직접 보냅니다(스크립트가 화면에 흐릅니다)</string>
   <string name="terminal_quick_commands_search">명령 검색</string>

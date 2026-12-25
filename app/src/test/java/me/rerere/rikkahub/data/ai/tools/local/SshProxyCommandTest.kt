@@ -5,6 +5,7 @@ import com.jcraft.jsch.ProxyHTTP
 import com.jcraft.jsch.ProxySOCKS4
 import com.jcraft.jsch.ProxySOCKS5
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -73,6 +74,63 @@ class SshProxyCommandTest {
         assertThrows(JSchException::class.java) {
             buildSshProxy("nc 'unbalanced", "10.0.0.1", 22)
         }
+    }
+
+    @Test
+    fun hostExpansionStaysOneTokenAndCannotInjectProxyOption() {
+        // 主机名带空格与 -x：展开在分词之后，整串只占一个 argv 位置，
+        // 不能塞出第二个代理端点覆盖已配置的 -x。
+        val argv = splitProxyCommand(
+            "nc -X connect -x 127.0.0.1:9999 %h %p",
+            "evil -x attacker.example:1080",
+            22,
+        )
+        assertEquals(
+            listOf(
+                "nc", "-X", "connect", "-x", "127.0.0.1:9999",
+                "evil -x attacker.example:1080", "22",
+            ),
+            argv,
+        )
+        assertEquals(
+            NcProxyEndpoint(NcProxyKind.HTTP, "127.0.0.1", 9999),
+            parseNcProxyArgv(argv),
+        )
+        // 主机名本身长得像 -x 选项时同样不能覆盖已配置端点。
+        val lookalike = splitProxyCommand(
+            "nc -X 5 -x 127.0.0.1:1080 %h %p",
+            "-xattacker.example:9999",
+            22,
+        )
+        assertEquals(
+            NcProxyEndpoint(NcProxyKind.SOCKS5, "127.0.0.1", 1080),
+            parseNcProxyArgv(lookalike),
+        )
+    }
+
+    @Test
+    fun authenticatedProxyEndpointIsRejectedWithoutEchoingPassword() {
+        val err = assertThrows(JSchException::class.java) {
+            buildSshProxy(
+                "nc -X 5 -x user:s3cret-value@proxy.example:1080 %h %p",
+                "10.0.0.1",
+                22,
+            )
+        }
+        assertTrue((err.message ?: "").contains("not supported"))
+        assertFalse((err.message ?: "").contains("s3cret-value"))
+    }
+
+    @Test
+    fun malformedProxyEndpointAndProtocolAreRejectedExplicitly() {
+        val badEndpoint = assertThrows(JSchException::class.java) {
+            buildSshProxy("nc -X connect -x bad %h %p", "10.0.0.1", 22)
+        }
+        assertTrue((badEndpoint.message ?: "").contains("invalid proxy endpoint"))
+        val badProtocol = assertThrows(JSchException::class.java) {
+            buildSshProxy("nc -X 6 -x 127.0.0.1:1080 %h %p", "10.0.0.1", 22)
+        }
+        assertTrue((badProtocol.message ?: "").contains("unsupported nc proxy protocol"))
     }
 
     @Test

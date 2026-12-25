@@ -2644,6 +2644,7 @@
   <string name="terminal_quick_command_nodecheck_transferring">NodeCheck transferring %1$d%%</string>
   <string name="terminal_quick_command_nodecheck_transferring_plain">NodeCheck transferring…</string>
   <string name="terminal_quick_command_nodecheck_cached">NodeCheck script already on this host, running the cached copy</string>
+  <string name="terminal_quick_command_nodecheck_terminal_closed">NodeCheck script transferred, but the terminal has closed; reopen the terminal and run it again</string>
   <string name="terminal_quick_command_nodecheck_transfer_failed">NodeCheck transfer failed: %1$s</string>
   <string name="terminal_quick_command_nodecheck_transfer_fallback">SFTP transfer failed, sending via the terminal instead (the script will scroll by)</string>
   <string name="terminal_quick_commands_search">Search commands</string>
