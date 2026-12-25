@@ -101,7 +101,7 @@ fun runJsTool(
                 ?: return@Tool err(
                     "secret_not_found",
                     "no stored secret '$secretKey' for skill '$skillName'; " +
-                        "bind it in Settings or omit secret_key",
+                        "add it on the skill detail page or omit secret_key",
                 )
         }
 
@@ -194,7 +194,7 @@ private fun runJsParameters(): InputSchema.Obj = InputSchema.Obj(
         })
         put("secret_key", buildJsonObject {
             put("type", "string")
-            put("description", "Optional name of a stored secret to pass as the JS function's second argument. Use for skills that need an API key. The user manages secrets via Settings.")
+            put("description", "Optional name of a stored secret to pass as the JS function's second argument. Use for skills that need an API key. The user manages secrets on the skill detail page.")
         })
     },
     required = listOf("skill_name"),

@@ -49,6 +49,30 @@ class SkillSecretsStoreNamingTest {
         assertFalse(encodeSecretKeyBody("fo", "o:key").startsWith(prefix))
     }
 
+    @Test fun `rename moves only the renamed skill secret and iv keys`() {
+        val secretKey = "skill_secret_v2_" + encodeSecretKeyBody("old-skill", "api_key")
+        val ivKey = "skill_iv_v2_" + encodeSecretKeyBody("old-skill", "api_key")
+        assertEquals(
+            "skill_secret_v2_" + encodeSecretKeyBody("new-skill", "api_key"),
+            renamedSecretKey(secretKey, "old-skill", "new-skill"),
+        )
+        assertEquals(
+            "skill_iv_v2_" + encodeSecretKeyBody("new-skill", "api_key"),
+            renamedSecretKey(ivKey, "old-skill", "new-skill"),
+        )
+        // Another skill, a legacy key, and an unrelated pref never move, so a
+        // copy (which never calls rename) cannot inherit secrets either.
+        assertNull(
+            renamedSecretKey(
+                "skill_secret_v2_" + encodeSecretKeyBody("other", "api_key"),
+                "old-skill",
+                "new-skill",
+            )
+        )
+        assertNull(renamedSecretKey("skill_secret_old-skill__api_key", "old-skill", "new-skill"))
+        assertNull(renamedSecretKey("security_degraded", "old-skill", "new-skill"))
+    }
+
     @Test fun `legacy ambiguity is exactly the multi-separator case`() {
         assertFalse(legacyKeyAmbiguous("weather", "owm_key"))
         assertFalse(legacyKeyAmbiguous("iv_foo", "apikey"))

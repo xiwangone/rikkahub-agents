@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Play
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -70,9 +72,14 @@ import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Refresh01
+import me.rerere.hugeicons.stroke.Share01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.skills.SkillNameProblem
+import me.rerere.rikkahub.skills.SkillRenameResult
 import me.rerere.rikkahub.skills.SkillTestRunner
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
@@ -103,6 +110,7 @@ fun SkillDetailPage(skillName: String) {
     val updateCheck by vm.updateCheck.collectAsStateWithLifecycle()
     val derivedSourceHasUpdate by vm.derivedSourceHasUpdate.collectAsStateWithLifecycle()
     val derivedSourceMissing by vm.derivedSourceMissing.collectAsStateWithLifecycle()
+    val secretNames by vm.secretNames.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val toaster = LocalToaster.current
 
@@ -111,6 +119,10 @@ fun SkillDetailPage(skillName: String) {
     var deleteTarget by remember { mutableStateOf<SkillFile?>(null) }
     var showTester by rememberSaveable { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+    var showRenameDialog by rememberSaveable { mutableStateOf(false) }
+    var showDuplicateDialog by rememberSaveable { mutableStateOf(false) }
+    val navController = LocalNavController.current
+    val context = LocalContext.current
     val isBundled = skillsVm.isBundledSkillName(skillName) && !isReadOnly
     val skillMdFile = remember(tree) {
         fun find(nodes: List<SkillFileNode>): SkillFile? {
@@ -132,6 +144,37 @@ fun SkillDetailPage(skillName: String) {
     val rollbackDoneMsg = stringResource(R.string.skill_update_rollback_done)
     val rollbackFailedMsg = stringResource(R.string.skill_update_rollback_failed)
     val bindDoneMsg = stringResource(R.string.skill_origin_bind_done)
+    val nameConflictMsg = stringResource(R.string.skill_detail_name_conflict)
+    val nameInvalidMsg = stringResource(R.string.skill_detail_name_invalid)
+    val nameSameMsg = stringResource(R.string.skill_detail_name_same)
+    val renameFailedMsg = stringResource(R.string.skill_detail_rename_failed)
+    val duplicateFailedMsg = stringResource(R.string.skill_detail_duplicate_failed)
+    // 成功提示带新名：先取模板，回调里再 format（Composable 内不取资源值）
+    val renameSuccessTemplate = stringResource(R.string.skill_detail_rename_success, "%s")
+    val duplicateSuccessTemplate = stringResource(R.string.skill_detail_duplicate_success, "%s")
+    fun nameProblemMessage(problem: SkillNameProblem): String = when (problem) {
+        SkillNameProblem.CONFLICT -> nameConflictMsg
+        SkillNameProblem.SAME_AS_CURRENT -> nameSameMsg
+        SkillNameProblem.BLANK, SkillNameProblem.INVALID -> nameInvalidMsg
+    }
+    val exportSuccessMsg = stringResource(R.string.skill_detail_export_success)
+    val exportFailedMsg = stringResource(R.string.skill_detail_export_failed)
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts
+            .CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            val out = runCatching { context.contentResolver.openOutputStream(uri) }
+                .getOrNull()
+            if (out == null) {
+                toaster.show(exportFailedMsg)
+            } else {
+                vm.exportSkill(out) { ok ->
+                    toaster.show(if (ok) exportSuccessMsg else exportFailedMsg)
+                }
+            }
+        }
+    }
 
     val scrollState = rememberScrollState()
     var previousScrollOffset by remember { mutableIntStateOf(0) }
@@ -220,6 +263,55 @@ fun SkillDetailPage(skillName: String) {
                     )
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!isReadOnly) {
+                    FilledTonalButton(
+                        onClick = { showRenameDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.PencilEdit01,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.skill_detail_rename),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { showDuplicateDialog = true },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Copy01,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.skill_detail_duplicate),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                FilledTonalButton(
+                    onClick = { exportLauncher.launch("$skillName.zip") },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = HugeIcons.Share01,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.skill_detail_export),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
             SkillOriginSection(
                 skillName = skillName,
                 origin = origin,
@@ -250,6 +342,14 @@ fun SkillDetailPage(skillName: String) {
                 onSetAutoUpdate = { vm.setAutoUpdate(it) },
                 derivedSourceHasUpdate = derivedSourceHasUpdate,
                 derivedSourceMissing = derivedSourceMissing,
+            )
+            SkillSecretsSection(
+                secretNames = secretNames,
+                onSave = { name, value, isNew, onResult ->
+                    vm.saveSecret(name, value, isNew, onResult)
+                },
+                onRemove = { name, onResult -> vm.removeSecret(name, onResult) },
+                showMessage = { toaster.show(it) },
             )
             if (tree.isNotEmpty()) {
                 Surface(
@@ -333,6 +433,53 @@ fun SkillDetailPage(skillName: String) {
         onDismiss = { deleteTarget = null },
     ) {
         Text(stringResource(R.string.skill_detail_page_delete_confirm, deleteTarget?.relativePath ?: ""))
+    }
+
+    if (showRenameDialog) {
+        SkillNameDialog(
+            title = stringResource(R.string.skill_detail_rename),
+            hint = stringResource(R.string.skill_detail_rename_hint),
+            initialName = skillName,
+            onDismiss = { showRenameDialog = false },
+            onConfirm = { newName ->
+                vm.renameSkill(newName) { result, targetName ->
+                    when (result) {
+                        is SkillRenameResult.Success -> {
+                            showRenameDialog = false
+                            toaster.show(renameSuccessTemplate.format(targetName))
+                            navController.popBackStack()
+                            navController.navigate(Screen.SkillDetail(targetName))
+                        }
+                        is SkillRenameResult.Rejected ->
+                            toaster.show(nameProblemMessage(result.problem))
+                        SkillRenameResult.Failed -> toaster.show(renameFailedMsg)
+                    }
+                }
+            },
+        )
+    }
+
+    if (showDuplicateDialog) {
+        SkillNameDialog(
+            title = stringResource(R.string.skill_detail_duplicate),
+            hint = stringResource(R.string.skill_detail_duplicate_hint),
+            initialName = remember { vm.suggestedCopyName() },
+            onDismiss = { showDuplicateDialog = false },
+            onConfirm = { newName ->
+                vm.duplicateSkill(newName) { result, targetName ->
+                    when (result) {
+                        is SkillRenameResult.Success -> {
+                            showDuplicateDialog = false
+                            toaster.show(duplicateSuccessTemplate.format(targetName))
+                            navController.navigate(Screen.SkillDetail(targetName))
+                        }
+                        is SkillRenameResult.Rejected ->
+                            toaster.show(nameProblemMessage(result.problem))
+                        SkillRenameResult.Failed -> toaster.show(duplicateFailedMsg)
+                    }
+                }
+            },
+        )
     }
 
     if (showTester) {
@@ -638,6 +785,51 @@ private fun DirItem(
             }
         }
     }
+}
+
+@Composable
+private fun SkillNameDialog(
+    title: String,
+    hint: String,
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.skill_detail_new_name)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable

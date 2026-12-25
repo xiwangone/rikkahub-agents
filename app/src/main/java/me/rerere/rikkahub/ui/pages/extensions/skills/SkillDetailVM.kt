@@ -10,6 +10,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.SkillManager
+import me.rerere.rikkahub.data.files.duplicateSkill
+import me.rerere.rikkahub.data.files.renameSkill
 import me.rerere.rikkahub.data.ai.tools.registry.ToolIndex
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.readBoundedSkillText
@@ -20,8 +22,14 @@ import me.rerere.rikkahub.ui.components.setting.validateSkillMd
 import me.rerere.rikkahub.skills.SkillOriginMeta
 import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillSourceStore
+import me.rerere.rikkahub.skills.recordDerived
+import me.rerere.rikkahub.skills.SkillExporter
 import me.rerere.rikkahub.skills.SkillUpdateCheck
+import me.rerere.rikkahub.skills.js.SkillSecretInputProblem
+import me.rerere.rikkahub.skills.js.SkillSecretsStore
+import me.rerere.rikkahub.skills.js.validateSkillSecretInput
 import java.io.File
+import java.io.OutputStream
 
 data class SkillFile(
     val file: File,
@@ -44,6 +52,7 @@ class SkillDetailVM(
     private val context: Context,
     private val skillManager: SkillManager,
     private val settingsStore: SettingsStore,
+    private val secretsStore: SkillSecretsStore,
 ) : ViewModel() {
     private val _tree = MutableStateFlow<List<SkillFileNode>>(emptyList())
     val tree = _tree.asStateFlow()
@@ -82,6 +91,10 @@ class SkillDetailVM(
     private val _derivedSourceMissing = MutableStateFlow(false)
     val derivedSourceMissing = _derivedSourceMissing.asStateFlow()
 
+    /** JS secret names bound to this skill; values are never exposed to the UI. */
+    private val _secretNames = MutableStateFlow<List<String>>(emptyList())
+    val secretNames = _secretNames.asStateFlow()
+
     private var skillName = ""
 
     fun init(name: String) {
@@ -89,7 +102,64 @@ class SkillDetailVM(
         skillName = name
         _readOnly.value = skillManager.isBuiltinSkillName(name)
         loadFiles()
+        refreshSecrets()
         refreshOrigin(autoCheck = true)
+    }
+
+    fun refreshSecrets() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _secretNames.value = secretsStore.listForSkill(skillName)
+        }
+    }
+
+    /**
+     * Add or replace one JS secret. The value goes straight into encrypted
+     * storage; the callback only reports the validation/storage outcome.
+     */
+    fun saveSecret(
+        name: String,
+        value: String,
+        isNew: Boolean,
+        onResult: (SkillSecretInputProblem, Boolean) -> Unit,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val problem = validateSkillSecretInput(
+                name = name,
+                value = value,
+                existingNames = secretsStore.listForSkill(skillName),
+                isNew = isNew,
+            )
+            var stored = false
+            if (problem == SkillSecretInputProblem.OK) {
+                stored = runCatching {
+                    secretsStore.set(skillName, name.trim(), value)
+                }.isSuccess
+                if (stored) refreshSecrets()
+            }
+            withContext(Dispatchers.Main) { onResult(problem, stored) }
+        }
+    }
+
+    fun removeSecret(name: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = runCatching { secretsStore.remove(skillName, name) }.isSuccess
+            if (removed) refreshSecrets()
+            withContext(Dispatchers.Main) { onResult(removed) }
+        }
+    }
+
+    /**
+     * Write this skill as a zip to [out] (a user-picked document stream).
+     * Internal state and JS secrets are excluded by [SkillExporter].
+     */
+    fun exportSkill(out: OutputStream, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = skillManager.getSkillDir(skillName)
+            val ok = dir != null &&
+                SkillExporter.exportSkillZip(dir, skillName, out).isSuccess
+            runCatching { out.close() }
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
     }
 
     fun refreshOrigin(autoCheck: Boolean = false) {
@@ -271,6 +341,51 @@ class SkillDetailVM(
             }
         }
     }
+
+    /** Rename this skill; the callback receives the trimmed new name on success. */
+    fun renameSkill(
+        newName: String,
+        onResult: (me.rerere.rikkahub.skills.SkillRenameResult, String) -> Unit,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = if (_readOnly.value) {
+                me.rerere.rikkahub.skills.SkillRenameResult.Failed
+            } else {
+                skillManager.renameSkill(skillName, newName)
+            }
+            withContext(Dispatchers.Main) { onResult(result, newName.trim()) }
+        }
+    }
+
+    /**
+     * Copy this skill (builtins included) under [newName] and record it as
+     * derived from the source. JS secrets are not copied. When the origin
+     * record cannot be written the copy is removed again, so a half-recorded
+     * copy never lingers as an unknown-origin skill.
+     */
+    fun duplicateSkill(
+        newName: String,
+        onResult: (me.rerere.rikkahub.skills.SkillRenameResult, String) -> Unit,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targetName = newName.trim()
+            var result = skillManager.duplicateSkill(skillName, targetName)
+            if (result is me.rerere.rikkahub.skills.SkillRenameResult.Success &&
+                !originStore.recordDerived(targetName, skillName, "user")
+            ) {
+                skillManager.deleteSkill(targetName)
+                result = me.rerere.rikkahub.skills.SkillRenameResult.Failed
+            }
+            withContext(Dispatchers.Main) { onResult(result, targetName) }
+        }
+    }
+
+    /** Suggested free name for the copy dialog, e.g. "<name>-copy". */
+    fun suggestedCopyName(): String =
+        me.rerere.rikkahub.skills.suggestedCopyName(
+            skillName,
+            skillManager.listSkills().map { it.name },
+        )
 
     fun deleteFile(
         skillFile: SkillFile,

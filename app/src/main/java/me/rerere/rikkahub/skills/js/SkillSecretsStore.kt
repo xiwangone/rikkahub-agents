@@ -143,6 +143,9 @@ class SkillSecretsStore(context: Context) {
         }.distinct()
     }
 
+    /** Names of the secrets bound to one skill; values stay encrypted. */
+    fun listForSkill(skillName: String): List<String> = secretNamesFor(list(), skillName)
+
     /** 全部密钥的明文形态（备份导出）：解不开的条目跳过并记日志，不静默当空。 */
     fun exportEntries(): List<Triple<String, String, String>> =
         list().mapNotNull { (skillName, secretName) ->
@@ -177,6 +180,28 @@ class SkillSecretsStore(context: Context) {
         }
         if (toRemove.isEmpty()) return
         prefs.edit { toRemove.forEach { remove(it) } }
+    }
+
+    /**
+     * Move every secret of [oldName] onto [newName] keys, raw ciphertext and IV
+     * alike, without decrypting. Used by skill rename, where the skill keeps its
+     * identity under a new name. A copy must never call this: the copied skill
+     * starts with no secrets. Unambiguous legacy records migrate to v2 keys
+     * first (via [list]) so only the length-prefixed form moves; ambiguous
+     * legacy records stay where they are, unattributed as before.
+     */
+    fun renameSkill(oldName: String, newName: String) {
+        if (oldName == newName) return
+        list()
+        val moves = prefs.all.entries.mapNotNull { (key, value) ->
+            val target = renamedSecretKey(key, oldName, newName) ?: return@mapNotNull null
+            Triple(key, target, value as? String ?: return@mapNotNull null)
+        }
+        if (moves.isEmpty()) return
+        prefs.edit {
+            moves.forEach { (_, target, value) -> putString(target, value) }
+            moves.forEach { (key, _, _) -> remove(key) }
+        }
     }
 
     private fun isUnambiguousLegacyKeyFor(key: String, skillName: String): Boolean {
@@ -311,3 +336,23 @@ internal fun countDoubleUnderscore(text: String): Int {
  */
 internal fun legacyKeyAmbiguous(skillName: String, secretName: String): Boolean =
     countDoubleUnderscore(skillName + "__" + secretName) > 1
+
+private const val SECRET_KEY_PREFIX = "skill_secret_v2_"
+private const val IV_KEY_PREFIX = "skill_iv_v2_"
+
+/**
+ * The key [key] moves to when its skill is renamed from [oldName] to [newName],
+ * or null when the key is not a v2 secret/IV key of [oldName]. The secret name
+ * suffix is carried over verbatim.
+ */
+internal fun renamedSecretKey(key: String, oldName: String, newName: String): String? {
+    val prefix = when {
+        key.startsWith(SECRET_KEY_PREFIX) -> SECRET_KEY_PREFIX
+        key.startsWith(IV_KEY_PREFIX) -> IV_KEY_PREFIX
+        else -> return null
+    }
+    val body = key.removePrefix(prefix)
+    val oldBodyPrefix = encodeKeyBodyPrefix(oldName)
+    if (!body.startsWith(oldBodyPrefix)) return null
+    return prefix + encodeKeyBodyPrefix(newName) + body.removePrefix(oldBodyPrefix)
+}

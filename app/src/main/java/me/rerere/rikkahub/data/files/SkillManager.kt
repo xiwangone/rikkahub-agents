@@ -12,8 +12,8 @@ import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.workspace.deleteRecursivelyNoFollow
 
 class SkillManager(
-    private val context: Context,
-    private val settingsStore: SettingsStore,
+    internal val context: Context,
+    internal val settingsStore: SettingsStore,
 ) {
     companion object {
         private const val TAG = "SkillManager"
@@ -43,7 +43,7 @@ class SkillManager(
         private const val USER_OVERRIDE_SENTINEL = ".user-overridden"
 
         /** Rollback snapshots root under the skills dir; must match SkillSourceStore. */
-        private const val VERSIONS_DIR_NAME = ".skill-versions"
+        internal const val VERSIONS_DIR_NAME = ".skill-versions"
     }
 
     /** Thrown by [readCached] when a skill file exceeds [MAX_SKILL_FILE_BYTES]. */
@@ -243,7 +243,7 @@ class SkillManager(
     }
 
     /** 断链也算在盘上：exists() 跟随链接会把断链误判不存在，清理/备份就漏掉它。 */
-    private fun existsNoFollow(file: File): Boolean =
+    internal fun existsNoFollow(file: File): Boolean =
         Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     suspend fun deleteSkill(name: String): Boolean = withContext(Dispatchers.IO) {
@@ -544,7 +544,7 @@ class SkillManager(
      * overwrite-installs of bundled skills (e.g. a localized `agent-core`) used to
      * silently revert to the bundled English version on the next app launch.
      */
-    private fun markUserOverrideIfBundled(skillName: String, targetDir: File) {
+    internal fun markUserOverrideIfBundled(skillName: String, targetDir: File) {
         if (skillName !in bundledSkillNames()) return
         runCatching {
             targetDir.resolve(USER_OVERRIDE_SENTINEL).writeText(System.currentTimeMillis().toString())
@@ -712,9 +712,9 @@ class SkillManager(
         return SkillPaths.resolveSkillFile(skillDir, relativePath)
     }
 
-    private fun resolveUserSkillDir(skillName: String): File? = SkillPaths.resolveSkillDir(getSkillsDir(), skillName)
+    internal fun resolveUserSkillDir(skillName: String): File? = SkillPaths.resolveSkillDir(getSkillsDir(), skillName)
 
-    private fun resolveSkillDir(skillName: String): File? {
+    internal fun resolveSkillDir(skillName: String): File? {
         val userDir = resolveUserSkillDir(skillName)
         if (userDir != null && userDir.resolve("SKILL.md").isFile) return userDir
         return findBuiltinSkillDir(skillName)
