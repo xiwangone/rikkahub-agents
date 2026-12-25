@@ -273,6 +273,7 @@ fun SkillDetailPage(skillName: String) {
                     FilledTonalButton(
                         onClick = { showRenameDialog = true },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Icon(
                             imageVector = HugeIcons.PencilEdit01,
@@ -282,12 +283,15 @@ fun SkillDetailPage(skillName: String) {
                         Text(
                             text = stringResource(R.string.skill_detail_rename),
                             modifier = Modifier.padding(start = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 FilledTonalButton(
                     onClick = { showDuplicateDialog = true },
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(
                         imageVector = HugeIcons.Copy01,
@@ -297,11 +301,14 @@ fun SkillDetailPage(skillName: String) {
                     Text(
                         text = stringResource(R.string.skill_detail_duplicate),
                         modifier = Modifier.padding(start = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 FilledTonalButton(
                     onClick = { exportLauncher.launch("$skillName.zip") },
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(
                         imageVector = HugeIcons.Share01,
@@ -311,6 +318,8 @@ fun SkillDetailPage(skillName: String) {
                     Text(
                         text = stringResource(R.string.skill_detail_export),
                         modifier = Modifier.padding(start = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

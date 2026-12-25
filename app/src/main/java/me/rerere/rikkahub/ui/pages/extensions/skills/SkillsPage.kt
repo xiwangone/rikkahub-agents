@@ -473,6 +473,18 @@ fun SkillsPage() {
                             )
                             message.startsWith("skill_exists:") -> pendingOverwrite =
                                 message.removePrefix("skill_exists:") to { attemptCatalogInstall(true) }
+                            // 内置技能恢复失败与详情页同一文案；其余目录安装失败
+                            // 显示技能名，不把内部错误码透传给用户。
+                            message == "skill_catalog_install_failed" && entry.isBundled ->
+                                toaster.show(
+                                    resources.getString(R.string.skill_restore_failed, entry.name),
+                                )
+                            message == "skill_catalog_install_failed" -> toaster.show(
+                                resources.getString(
+                                    R.string.skill_catalog_install_failed,
+                                    entry.name,
+                                ),
+                            )
                             else -> {
                                 val key = mapImportErrorKeyToString(context, message)
                                 toaster.show(
