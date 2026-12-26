@@ -1,0 +1,61 @@
+name: web-ui 检查
+
+# web-ui 改动时跑格式、lint 与类型检查；路径过滤保证不拖慢全仓 CI。
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'web-ui/**'
+      - '.github/workflows/web-ui-check.yml'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'web-ui/**'
+      - '.github/workflows/web-ui-check.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: web-ui-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: web-ui 格式 / lint / 类型检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web-ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: pnpm（corepack）
+        run: corepack enable && corepack prepare pnpm@10 --activate
+
+      - name: 缓存 web-ui 依赖
+        uses: actions/cache@v4
+        with:
+          path: web-ui/node_modules
+          key: webui-${{ hashFiles('web-ui/pnpm-lock.yaml', 'web-ui/package.json') }}
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 格式检查
+        run: pnpm fmt:check
+
+      # package.json 的 lint 脚本带 --fix（本地用），CI 里只查不改，警告也算失败。
+      - name: lint 检查
+        run: pnpm exec oxlint app --deny-warnings
+
+      - name: 类型检查
+        run: pnpm typecheck
