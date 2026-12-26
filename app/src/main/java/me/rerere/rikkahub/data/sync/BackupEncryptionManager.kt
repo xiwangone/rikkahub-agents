@@ -29,6 +29,14 @@ import java.io.File
 class BackupMissingPassphraseException :
     IllegalStateException("Backup encryption is on, but no passphrase is stored on this device. Please set a passphrase in \"Backup & Restore → Encryption Settings\" first.")
 
+/**
+ * 备份加密未开启（含明文密钥的包因此被拒）。与 [BackupMissingPassphraseException]
+ * 分开类型：消息由调用方给本地化文案；UI 据此弹加密设置框（开启并设口令后
+ * 自动重试），而不是只弹一条转瞬即逝的 toast——用户错过 toast 时看起来像
+ * 点了备份却静默无事发生。
+ */
+class BackupEncryptionNotEnabledException(message: String) : IllegalStateException(message)
+
 class BackupEncryptionManager(
     private val settingsStore: SettingsStore,
 ) {
@@ -55,15 +63,15 @@ class BackupEncryptionManager(
 
     /**
      * 含明文密钥的备份包前置校验（WebDAV / S3 / 迁移包共用同一入口）：
-     * - 未开启加密：抛普通 [IllegalStateException]，消息为调用方给的
-     *   [notEnabledMessage]（提示先开启加密）；
+     * - 未开启加密：抛 [BackupEncryptionNotEnabledException]，消息为调用方给的
+     *   [notEnabledMessage]（提示先开启加密），UI 据此弹加密设置框；
      * - 已开启但无可用口令：抛 [BackupMissingPassphraseException]，
      *   调用方据此弹框让用户设置口令后重试；
      * - 已开启且口令可用：返回本次任务冻结使用的口令，调用方打包后必须用
      *   [encryptRequired] 以该口令加密，不得再读当前开关决定是否加密。
      */
     fun requireUsablePassphrase(notEnabledMessage: String): String {
-        if (!isEnabled) throw IllegalStateException(notEnabledMessage)
+        if (!isEnabled) throw BackupEncryptionNotEnabledException(notEnabledMessage)
         return rememberedPassword ?: throw BackupMissingPassphraseException()
     }
 

@@ -59,6 +59,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemory
 import me.rerere.rikkahub.data.perf.RenderProfile
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.utils.NetworkChangeMonitor
 import me.rerere.rikkahub.data.vault.AuditContext
 import me.rerere.ai.util.redactSecrets
 import kotlin.time.Duration.Companion.milliseconds
@@ -573,6 +574,12 @@ internal class GenerationAgentRun(
         "ThrowingExceptionFromFinally",
     )
     suspend fun start() {
+        // 断网时连接要等 connectTimeout（20 秒）才失败、重试提示更晚，期间只有
+        // 转圈，用户分不清是排队还是断网。开跑即给可见状态；不拦截请求，
+        // 本机/局域网端点无外网时仍照常尝试，首包/重试状态会覆盖这条提示。
+        if (!NetworkChangeMonitor.hasUsableNetwork(context)) {
+            processingStatus.value = context.getString(R.string.chat_page_offline_sending)
+        }
         while (true) {
             val requestStartedAtMs = android.os.SystemClock.elapsedRealtime()
             var skipFinalDelivery = false

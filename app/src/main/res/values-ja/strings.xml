@@ -2461,6 +2461,7 @@
   <string name="setting_page_preferences_network_auto_retry_desc">ネットワークまたはサーバーエラー時にモデルリクエストを自動再試行します</string>
   <string name="setting_page_preferences_network_auto_retry_count_desc">再試行回数：%1$d（0-10）</string>
     <string name="chat_page_retrying">再試行中（%1$d/%2$d）· %3$s · サーバーの原文：%4$s</string>
+    <string name="chat_page_offline_sending">ネットワーク接続が検出されません。送信を試み続けています。回復しない場合は Wi-Fi やモバイルデータを確認してください。</string>
     <string name="error_kind_content_safety">コンテンツ安全チェックでブロックされました（言い換えて再試行）</string>
     <string name="error_kind_auth">キーが無効か期限切れです（API キー設定を確認）</string>
     <string name="error_kind_quota">残高または割り当てが不足しています（チャージ後に再試行）</string>

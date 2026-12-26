@@ -193,12 +193,12 @@ class BackupEncryptionManagerTest {
     @Test
     fun `require usable passphrase when disabled keeps not enabled message`() {
         seedEncryption(enabled = false, passwordEnc = null)
-        val ex = assertThrows(IllegalStateException::class.java) {
+        val ex = assertThrows(BackupEncryptionNotEnabledException::class.java) {
             manager().requireUsablePassphrase("encryption required")
         }
-        // 未开启不是「缺口令」：不能误报成专用异常去弹设口令框。
+        // 未开启与「已开启但缺口令」分开类型，消息保留调用方的本地化文案；
+        // UI 据此弹加密设置框（开启并设口令后自动重试），不再只弹 toast。
         assertEquals("encryption required", ex.message)
-        assertTrue(ex !is BackupMissingPassphraseException)
     }
 
     @Test

@@ -56,6 +56,7 @@
   <string name="chat_page_queue_audio">[音频]</string>
   <string name="chat_page_queue_video">[视频]</string>
   <string name="chat_page_retrying">正在重试（第 %1$d/%2$d 次）· %3$s · 服务端原话：%4$s</string>
+  <string name="chat_page_offline_sending">未检测到网络连接，仍在尝试发送。若长时间无恢复，请检查 Wi-Fi 或移动数据。</string>
   <string name="chat_page_waiting_first_chunk">仍在等待首包…</string>
   <string name="chat_server_tool_title">工具</string>
   <string name="chat_server_tool_in_progress">执行中…</string>

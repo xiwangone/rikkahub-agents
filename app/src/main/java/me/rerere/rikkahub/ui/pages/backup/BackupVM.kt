@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sync.BackupCorruptException
 import me.rerere.rikkahub.data.sync.BackupProgress
 import me.rerere.rikkahub.data.sync.BackupEncryptionManager
+import me.rerere.rikkahub.data.sync.BackupEncryptionNotEnabledException
 import me.rerere.rikkahub.data.sync.BackupMissingPassphraseException
 import me.rerere.rikkahub.data.sync.BackupNeedsPasswordException
 import me.rerere.rikkahub.data.sync.BackupPasswordCipher
@@ -253,9 +254,9 @@ class BackupVM(
                     onState,
                     when {
                         r.isSuccess -> BackupRunState.BackupSucceeded(r.getOrThrow())
-                        // 缺记住口令不是普通失败：弹框让用户设口令后重试（此前只弹 toast，
-                        // 测试环境 toast 不可见时看起来像"加密后静默丢弃"）。
-                        ex is BackupMissingPassphraseException -> BackupRunState.NeedsPassword(null)
+                        // 缺记住口令/未开启加密不是普通失败：弹框让用户开启并设口令后
+                        // 自动重试（此前未开启只弹 toast，错过时看起来像静默无事发生）。
+                        ex is BackupMissingPassphraseException || ex is BackupEncryptionNotEnabledException -> BackupRunState.NeedsPassword(null)
                         else -> BackupRunState.Failed(ex)
                     },
                 )
@@ -636,7 +637,7 @@ class BackupVM(
                     onState,
                     when {
                         r.isSuccess -> BackupRunState.BackupSucceeded(r.getOrThrow())
-                        ex is BackupMissingPassphraseException -> BackupRunState.NeedsPassword(null)
+                        ex is BackupMissingPassphraseException || ex is BackupEncryptionNotEnabledException -> BackupRunState.NeedsPassword(null)
                         else -> BackupRunState.Failed(ex)
                     },
                 )

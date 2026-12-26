@@ -131,6 +131,8 @@ internal fun BackupEncryptionDialog(
     // 口令保存成功时回调：调用方（备份页）据此在口令落盘后自动重试备份。
     // 与 onDismiss 区分开——用户点取消/点空白处关闭时不触发，不会误重试。
     onPasswordSaved: (() -> Unit)? = null,
+    // 备份因未开启加密被拒后弹框时为 true：顶部先说清被拒原因。
+    showRequiredHint: Boolean = false,
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val enabled = settings.backupEncryptionEnabled
@@ -162,6 +164,15 @@ internal fun BackupEncryptionDialog(
         title = { Text(stringResource(R.string.backup_page_encryption_title)) },
         text = {
             ScrollableDialogContent {
+                if (!enabled && showRequiredHint) {
+                    // 备份被拒后弹到这里时先说清原因：含明文密钥的包必须先开启
+                    // 加密并设口令，否则用户只看到一个关着的开关，不知为何被弹框。
+                    Text(
+                        text = stringResource(R.string.backup_encryption_required),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

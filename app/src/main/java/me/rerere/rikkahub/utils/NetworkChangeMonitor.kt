@@ -3,11 +3,16 @@ package me.rerere.rikkahub.utils
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import okhttp3.OkHttpClient
 import java.lang.ref.WeakReference
 import me.rerere.rikkahub.data.log.AppLog
 
 private const val TAG = "NetworkChangeMonitor"
+
+/** 无活动网络、或活动网络不带 INTERNET 能力时，应给用户断网提示（纯判定，便于单测）。 */
+internal fun shouldWarnOffline(hasActiveNetwork: Boolean, hasInternetCapability: Boolean): Boolean =
+    !hasActiveNetwork || !hasInternetCapability
 
 /**
  * Phase-17 stability fix — when the app is backgrounded (e.g. user opens Termux's
@@ -150,6 +155,27 @@ object NetworkChangeMonitor {
             }
         }
     }
+
+    /**
+     * 当前是否有可用的默认网络（有活动网络且带 INTERNET 能力）。
+     *
+     * 只用于给用户即时提示（断网发消息时连接要等 connectTimeout 才失败，
+     * 期间界面只有转圈、看不出是断网），不拦截请求：本机/局域网端点在
+     * 无外网时仍可能可用，照常尝试。查不到状态（异常）时按「有网」处理，
+     * 不误报。不要求 VALIDATED：局域网/VPN/TUN 形态下未验证不等于不可用。
+     */
+    fun hasUsableNetwork(context: Context): Boolean =
+        runCatching {
+            val cm =
+                context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE)
+                    as? ConnectivityManager ?: return true
+            val network = cm.activeNetwork
+            val caps = network?.let { cm.getNetworkCapabilities(it) }
+            !shouldWarnOffline(
+                hasActiveNetwork = network != null,
+                hasInternetCapability = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true,
+            )
+        }.getOrDefault(true)
 
     @Synchronized
     private fun evictAll() {

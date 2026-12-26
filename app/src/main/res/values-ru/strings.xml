@@ -2456,6 +2456,7 @@
   <string name="setting_page_preferences_network_auto_retry_desc">Автоматически повторять запросы модели при ошибках сети или сервера</string>
   <string name="setting_page_preferences_network_auto_retry_count_desc">Количество повторов: %1$d (0-10)</string>
     <string name="chat_page_retrying">Повтор (%1$d/%2$d) · %3$s · Ответ сервера: %4$s</string>
+    <string name="chat_page_offline_sending">Сетевое подключение не обнаружено — отправка всё ещё продолжается. Если связь не восстановится, проверьте Wi-Fi или мобильные данные.</string>
     <string name="error_kind_content_safety">Заблокировано проверкой безопасности (перефразируйте и повторите)</string>
     <string name="error_kind_auth">Ключ недействителен или истёк (проверьте API-ключ)</string>
     <string name="error_kind_quota">Недостаточно средств или квоты (пополните и повторите)</string>

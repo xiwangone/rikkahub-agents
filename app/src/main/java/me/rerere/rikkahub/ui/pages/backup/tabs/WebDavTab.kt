@@ -752,6 +752,7 @@ fun WebDavTab(
             vm = vm,
             onDismiss = { showEncryptionDialog = false },
             onPasswordSaved = { pendingBackupRetryAfterPassword = true },
+            showRequiredHint = true,
         )
     }
 }

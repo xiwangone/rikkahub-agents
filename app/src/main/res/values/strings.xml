@@ -56,6 +56,7 @@
   <string name="chat_page_queue_audio">[Audio]</string>
   <string name="chat_page_queue_video">[Video]</string>
   <string name="chat_page_retrying">Retrying (%1$d/%2$d) · %3$s · Server says: %4$s</string>
+  <string name="chat_page_offline_sending">No network connection detected — still trying to send. Check Wi-Fi or mobile data if this does not recover.</string>
   <string name="chat_page_waiting_first_chunk">Still waiting for the first token…</string>
   <string name="chat_server_tool_title">Tool</string>
   <string name="chat_server_tool_in_progress">Running…</string>

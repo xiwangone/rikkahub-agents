@@ -363,6 +363,7 @@
   <string name="chat_page_compress_done">壓縮完成</string>
   <string name="chat_page_compressing">正在壓縮...</string>
   <string name="chat_page_retrying">正在重試（第 %1$d/%2$d 次）· %3$s · 伺服器原話：%4$s</string>
+  <string name="chat_page_offline_sending">未偵測到網路連線，仍在嘗試傳送。若長時間未恢復，請檢查 Wi-Fi 或行動數據。</string>
   <string name="chat_page_conversation_system_prompt">對話系統提示</string>
   <string name="chat_page_conversation_system_prompt_clear">清除</string>
   <string name="chat_page_conversation_system_prompt_hint">覆蓋此對話的助理系統提示</string>

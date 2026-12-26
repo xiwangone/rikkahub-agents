@@ -779,6 +779,7 @@ fun S3Tab(
             vm = vm,
             onDismiss = { showEncryptionDialog = false },
             onPasswordSaved = { pendingBackupRetryAfterPassword = true },
+            showRequiredHint = true,
         )
     }
 }
