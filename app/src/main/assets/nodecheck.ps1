@@ -58,9 +58,40 @@ param(
   [switch]$Purge,
   [switch]$Yes,
   [switch]$AllowPublicIp,
+  [switch]$Json,
+  [switch]$NoColor,
+  [switch]$Version,
+  [switch]$InitConfig,
+  [int]$FailOnRisk = -1,
   [switch]$Help
 )
 $ErrorActionPreference = "SilentlyContinue"
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
+$script:NodeCheckVersion = "0.1.0"
+if ($Version) { Write-Output "NodeCheck $script:NodeCheckVersion"; exit 0 }
+if ($InitConfig) {
+  $initCfg = Join-Path $HOME ".nodecheck.conf"
+  if (Test-Path $initCfg) { Write-Host "~/.nodecheck.conf 已存在, 不覆盖: $initCfg"; exit 0 }
+  @("modules=basic,quality,unlock,ping,route,speed,ipv6,mail", "history_keep=7") |
+    Set-Content -Path $initCfg -Encoding UTF8
+  Write-Host "已生成 $initCfg"
+  exit 0
+}
+# quiet / no-color: override Write-Host in script scope
+if ($Json) {
+  function Write-Host { param([Parameter(ValueFromRemainingArguments=$true)]$Rest) }
+} elseif ($NoColor) {
+  function Write-Host {
+    param([Parameter(Position=0)]$Object, [Parameter(ValueFromRemainingArguments=$true)]$Rest)
+    $clean = @(); $skipNext = $false
+    foreach ($a in @($Rest)) {
+      if ($skipNext) { $skipNext = $false; continue }
+      if ("$a" -in @('-ForegroundColor','-BackgroundColor')) { $skipNext = $true; continue }
+      $clean += $a
+    }
+    Microsoft.PowerShell.Utility\Write-Host $Object @clean
+  }
+}
 # --- PowerShell edition self-check: pwsh 7 preferred, 5.1 fallback ---
 $script:PsVer = $PSVersionTable.PSVersion
 $script:PsEdition = "$($PSVersionTable.PSEdition)"
@@ -187,6 +218,8 @@ if ($Help) {
   Write-Host "  (Bypass 仅对本次进程生效, 不修改系统执行策略)"
   Write-Host "可选模块: $($AllKeys -join ', ') (另: -Only all=全部, -Only default=默认集)"
   Write-Host "-Full 显示完整出口 IP; -Share masked 强制打码, 不受 -Full 影响"
+  Write-Host "-Json 输出机器可读 JSON (核心字段与 Linux 版 --json 对齐); -NoColor 去色; -Version 版本; -InitConfig 生成默认配置"
+  Write-Host "-FailOnRisk N 风险分达到 N 时退出码 3 (CI 巡检用); 风险口径与 Linux 版一致: 代理/VPN 75 · 机房 45 · 移动 15 · 未检出机房特征 20 · Tor 95 (仅供参考, 非安全评级)"
   Write-Host "-Cleanup 一键清理缓存/历史/配置/临时文件 (交互确认 y/N); -Cleanup -Yes 非交互直接清理; 默认不删脚本本体"
   Write-Host "-Cleanup -Purge 连脚本本体一起删 (二次确认并写明脚本路径)"
   Write-Host "同一台机器反复测不用重传脚本: 脚本留在本机直接重跑即可, 缓存/历史会自动复用与更新"
@@ -195,12 +228,26 @@ if ($Help) {
 }
 $DefaultKeys = @("basic","quality","unlock","ping","route","speed","ipv6","mail")
 # config ~/.nodecheck.conf modules= redefines the default set
+$script:HistoryKeep = 7
+$script:ConfPingNodes = @(); $script:ConfSpeedNodes = @()
 $confPath = Join-Path $HOME ".nodecheck.conf"
 if (Test-Path $confPath) {
   foreach ($line in Get-Content $confPath) {
     if ($line -match '^\s*modules\s*=\s*(.+)$') {
       $cfg = $Matches[1] -split "[,\s]+" | Where-Object { $AllKeys -contains $_ }
       if ($cfg) { $DefaultKeys = @($cfg) }
+    } elseif ($line -match '^\s*history_keep\s*=\s*(\d+)\s*$') {
+      $script:HistoryKeep = [Math]::Max(0, [int]$Matches[1])
+    } elseif ($line -match '^\s*(ping_nodes|speed_nodes)\s*=\s*(.+)$') {
+      $which = $Matches[1]
+      $pairs = @()
+      foreach ($part in ($Matches[2] -split ',')) {
+        $kv = $part.Trim() -split '\|', 2
+        if ($kv.Count -eq 2 -and $kv[0].Trim() -and $kv[1].Trim()) { $pairs += ,@($kv[0].Trim(), $kv[1].Trim()) }
+      }
+      if ($pairs.Count -gt 0) {
+        if ($which -eq 'ping_nodes') { $script:ConfPingNodes = $pairs } else { $script:ConfSpeedNodes = $pairs }
+      }
     }
   }
 }
@@ -260,11 +307,13 @@ if ($Only) {
 function On($k) { return $Selected -contains $k }
 
 # ---- dependency check (never installs silently) ----
+$script:NcWarnings = @()
 $Missing = @()
 foreach ($c in @("curl.exe","ping.exe","tracert.exe")) {
   if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { $Missing += $c }
 }
 if ($Missing.Count -gt 0) {
+  $script:NcWarnings += "缺少组件: $($Missing -join ', ')"
   Write-Host "NodeCheck: 缺少组件: $($Missing -join ', ')（相关模块将降级/跳过）" -ForegroundColor Yellow
   $doInstall = $false
   if ($InstallDeps) { $doInstall = $true }
@@ -358,8 +407,25 @@ $countryTxt = if ($info.country) { $info.country } elseif ($co.country_name) { $
 $regionTxt = if ($info.regionName) { $info.regionName } elseif ($co.region) { $co.region } else { "-" }
 $cityTxt = if ($info.city) { $info.city } elseif ($co.city) { $co.city } elseif ($who.city) { $who.city } else { "-" }
 $ipQueryOk = [bool]($ip -and ($info -or $who -or $co))
-$hosting = [bool]$info.hosting -or [bool]$who.security.hosting
-$proxy = [bool]$info.proxy -or [bool]$who.security.proxy -or [bool]$who.security.vpn -or [bool]$who.security.tor
+# 与 bash 版同口径：多源 hosting 投票 + 组织关键词 + ASN 名单 + Tor
+$hostingVotes = @()
+if ($info -and ($info.PSObject.Properties.Name -contains "hosting")) { $hostingVotes += [bool]$info.hosting }
+if ($who -and $who.security -and ($who.security.PSObject.Properties.Name -contains "hosting")) { $hostingVotes += [bool]$who.security.hosting }
+$orgText = (@("$($co.org)", "$($info.org)", "$($info.isp)", "$($info.as)", "$($who.connection.org)") -join " ").ToLower()
+if ($orgText.Trim()) {
+  $hostingVotes += [bool]($orgText -match 'hosting|host|nap|colo|cloud|server|datacenter|data center|vps|dedicated|amazon|google|microsoft|ovh|hetzner|digitalocean|linode|vultr|frantech|psychz|cogent')
+}
+$asnNum = $null
+if ("$($info.as)" -match 'AS(\d+)') { $asnNum = [int]$Matches[1] }
+elseif ($who -and $who.connection -and $null -ne $who.connection.asn) { $asnNum = [int]$who.connection.asn }
+$dcAsns = @(53340,53667,16509,14618,15169,8075,14061,16276,24940,20473,63949,51167,9009,212238,60781,136787)
+if ($null -ne $asnNum -and $dcAsns -contains $asnNum) { $hostingVotes += $true }
+$hostingTrue = @($hostingVotes | Where-Object { $_ }).Count
+$hostingFalse = @($hostingVotes | Where-Object { -not $_ }).Count
+$proxyFlag = [bool]$info.proxy -or [bool]$who.security.proxy -or [bool]$who.security.vpn -or [bool]$who.security.tor
+$mobileFlag = [bool]$info.mobile
+$hosting = ($hostingTrue -ge 1) -and ($hostingTrue -ge $hostingFalse)
+$proxy = $proxyFlag
 $blListed = $null; $blValid = 0; $script:BlZoneTotal = 6
 $script:BlSoft = 0; $script:BlDetail = @()
 if ((On "mail") -and $ip) {
@@ -404,11 +470,12 @@ if ((On "mail") -and $ip) {
   $blListed = $listed; $blValid = $valid; $script:BlSoft = $soft
 }
 if (-not $script:PublicIpAllowed) { $ipType = "未知 (未查询公网 IP, 未授权)"; $risk = $null }
-elseif (-not $ipQueryOk) { $ipType = "未知 (IP 查询失败)"; $risk = $null }
-elseif ($proxy) { $ipType = "代理/VPN 特征"; $risk = 75 }
+elseif (-not $ipQueryOk -or $hostingVotes.Count -eq 0) { $ipType = "未知 (IP 查询失败)"; $risk = $null }
+elseif ($proxyFlag) { $ipType = "代理/VPN 特征"; $risk = 75 }
 elseif ($hosting) { $ipType = "机房 IP"; $risk = 45 }
-elseif ($info.mobile) { $ipType = "移动网络"; $risk = 15 }
-else { $ipType = "住宅/商业宽带"; $risk = 10 }
+elseif ($mobileFlag) { $ipType = "移动网络"; $risk = 15 }
+else { $ipType = "未检出机房特征"; $risk = 20 }
+if ($who -and $who.security -and [bool]$who.security.tor -and $null -ne $risk) { $risk = 95 }
 
 # completeness sub-item tracking (mirrors bash版: 子项计 + 部分标注)
 $script:UnlockBad = @(); $script:UnlockOkN = 0
@@ -566,7 +633,7 @@ if (On "unlock") {
   }
 }
 
-$Nets = @(@("电信","202.96.209.5"), @("联通","202.106.0.20"), @("移动","211.136.112.50"))
+$Nets = @(if ($script:ConfPingNodes.Count -gt 0) { $script:ConfPingNodes } else { @(@("电信","202.96.209.5"), @("联通","202.106.0.20"), @("移动","211.136.112.50")) })
 if (On "ping") {
   Write-Host "`n▎三网延迟" -ForegroundColor Cyan
   foreach ($n in $Nets) {
@@ -846,9 +913,8 @@ if (On "route") {
 }
 if (On "speed") {
   Write-Host "`n▎国内下载测速  (镜像站 Range 下载 8MiB)" -ForegroundColor Cyan
-  foreach ($m in @(@("清华镜像","https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/"),
-                   @("南大镜像","https://mirror.nju.edu.cn/ubuntu-releases/24.04/"),
-                   @("中科大镜像","https://mirrors.ustc.edu.cn/ubuntu-releases/24.04/"))) {
+  $SpeedNodes = @(if ($script:ConfSpeedNodes.Count -gt 0) { $script:ConfSpeedNodes } else { @(@("清华镜像","https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/"), @("南大镜像","https://mirror.nju.edu.cn/ubuntu-releases/24.04/"), @("中科大镜像","https://mirrors.ustc.edu.cn/ubuntu-releases/24.04/")) })
+  foreach ($m in $SpeedNodes) {
     try {
       # directory URL -> latest live-server ISO in the listing;
       # the point-release version is never hard-coded (old ones 404)
@@ -1165,13 +1231,22 @@ if (@($DefaultKeys | Where-Object { $Selected -notcontains $_ }).Count -eq 0) {
   }
   if ($canWriteHistory) {
     New-Item -ItemType Directory -Force $histDir | Out-Null
-    @{ schema = "nodecheck-history-v2"; ts = Get-Date -Format "yyyy-MM-dd HH:mm"; risk = $risk; ip_type = $ipType
+    $histObj = @{ schema = "nodecheck-history-v2"; platform = "windows"
+       ts = Get-Date -Format "yyyy-MM-dd HH:mm"; risk = $risk; ip_type = $ipType
        asn = $asnTxt
        unlock_ok = [int]$script:UnlockOkN
        ping_hits = [int]$script:PingHits; route_done = [int]$script:RouteHops
        speed_ok = [bool]$script:SpeedOk; speed_mbps = $script:SpeedBest
-       bl = $blListed } |
-      ConvertTo-Json | Set-Content $histPath -Encoding UTF8
+       bl = $blListed }
+    $histObj | ConvertTo-Json | Set-Content $histPath -Encoding UTF8
+    try {
+      $histObj | ConvertTo-Json | Set-Content (Join-Path $histDir ("history-{0}.json" -f (Get-Date -Format "yyyyMMddHHmmss"))) -Encoding UTF8
+      $keepN = [int]$script:HistoryKeep
+      $allHist = @(Get-ChildItem -Path $histDir -Filter 'history-*.json' -ErrorAction SilentlyContinue | Sort-Object Name)
+      if ($keepN -ge 0 -and $allHist.Count -gt $keepN) {
+        $allHist[0..($allHist.Count - $keepN - 1)] | Remove-Item -Force -ErrorAction SilentlyContinue
+      }
+    } catch {}
   }
 }
 # data completeness (selected modules only; 子项计 + 部分标注, 与 bash 版统一口径:
@@ -1253,6 +1328,38 @@ $compTxt = "数据完整度 $okN/$($fields.Count) 字段齐全" +
 Write-Host "  $compTxt"
 Write-Host ("═" * 62) -ForegroundColor Cyan
 
+if ($Json) {
+  $compMissing = @($fields | Where-Object { $_[1] -ne "ok" } | ForEach-Object {
+    [ordered]@{ field = $_[0]; reason = $_[2]; partial = ($_[1] -eq "partial") } })
+  $j = [ordered]@{
+    version = $script:NodeCheckVersion
+    platform = "windows"
+    selected = @($Selected)
+    ip = $(if ($ip) { MaskIp $ip } else { $null })
+    ip_type = $ipType
+    risk = $risk
+    country = $countryTxt; city = $cityTxt; asn = $asnTxt; org = $orgTxt
+    ipv6 = $(if ($script:Ipv6Full) { MaskIpv6 $script:Ipv6Full } else { $null })
+    unlock_ok = [int]$script:UnlockOkN
+    ping_hits = [int]$script:PingHits
+    route_done = [int]$script:RouteHops
+    speed_ok = [bool]$script:SpeedOk
+    speed_mbps = $script:SpeedBest
+    bl_listed = $blListed
+    ip_query_status = $(if (-not $script:PublicIpAllowed) { "not_consented" } elseif ($ipQueryOk) { "success" } else { "failed" })
+    ip_query_skipped = (-not $script:PublicIpAllowed)
+    ip_query_reason = $(if (-not $script:PublicIpAllowed) { "未授权，未发起第三方查询" } elseif ($ipQueryOk) { "查询成功" } else { "已授权但多源查询均无有效响应" })
+    ip_query_hint = $(if (-not $script:PublicIpAllowed) { "未授权；未联系公网 IP 查询服务" } elseif (-not $ipQueryOk) { "查询失败，不要将其当作有效结果；检查网络或服务后再重试" } else { "查询成功" })
+    warnings = @($script:NcWarnings)
+    errors = @($(if ($script:PublicIpAllowed -and -not $ipQueryOk) { "公网 IP/归属查询失败：多源回退均无有效响应" }))
+    completeness = [ordered]@{ ok = $okN; partial = $partN; total = $fields.Count; missing = $compMissing }
+    pings = $null; speeds = $null; routes = @(); ports = @(); risk_factors = @()
+  }
+  $j | ConvertTo-Json -Depth 8 -Compress
+  if ($FailOnRisk -ge 0 -and $null -ne $risk -and $risk -ge $FailOnRisk) { exit 3 }
+  exit 0
+}
+
 
 # share: local text file only, never uploads; report capture starts only after explicit selection.
 # Report text is the captured console output, so every selected module
@@ -1301,3 +1408,5 @@ if ($Share -eq "masked" -or $Share -eq "full") {
   }
   Write-Host "已生成$(if ($Share -eq 'masked') {'打码'} else {'不打码'})版报告: $out (仅本地文件, 未上传)"
 }
+
+if ($FailOnRisk -ge 0 -and $null -ne $risk -and $risk -ge $FailOnRisk) { exit 3 }

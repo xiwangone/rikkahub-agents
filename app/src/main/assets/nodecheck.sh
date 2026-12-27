@@ -40,6 +40,7 @@ IP / network quality check (local only, no upload)
   --no-install     不提示装依赖 skip dependency prompt
   --share=masked|full|none  分享文本: 打码/不打码/不分享 (默认打码; masked 强制打码, 不受 --full 影响, 含全部已选模块)
   --json           结构化 JSON 输出 JSON output
+  --fail-on-risk=N 风险分>=N 时退出码 3 (CI/巡检用) exit 3 when risk >= N
   --png[=path]     导出 PNG 报告 export PNG (needs python PIL)
   --nodes=file     测速/延迟节点配置 (默认 ~/.nodecheck.conf)
   --check-update   检查新版 (只提示不自动更新) check update only
@@ -84,7 +85,7 @@ for arg in "$@"; do
   case "$arg" in
     -h|--help) usage; exit 0;;
     --all|--everything|--full|--no-color|--color|--install-deps|--no-install|-p|--allow-public-ip) ;;
-    --only=*|--share=*|--nodes=*|--png|--png=*) ;;
+    --only=*|--share=*|--nodes=*|--png|--png=*|--fail-on-risk=*) ;;
     --json|--check-update|--version|--init-config|--cleanup|--yes|--purge) ;;
     *) echo "nodecheck: 未知参数 $arg, 看 --help" >&2; exit 2;;
   esac
@@ -365,6 +366,14 @@ NODECHECK_SELF_PATH=$(resolve_self_path 2>/dev/null || true); export NODECHECK_S
 exec python3 - "$@" <<'PYEOF'
 import json, os, platform, re, shutil, socket, subprocess, sys, urllib.request, urllib.error
 ARGS = sys.argv[1:]
+FAIL_ON_RISK = None
+for _a in ARGS:
+    if _a.startswith("--fail-on-risk="):
+        try:
+            FAIL_ON_RISK = int(_a.split("=", 1)[1])
+        except ValueError:
+            print("nodecheck: --fail-on-risk 需要整数 N", file=sys.stderr)
+            sys.exit(2)
 PUBLIC_IP_OPTIN = os.environ.get("NODECHECK_PUBLIC_IP_OPTIN") == "1"
 MISSING_DEPENDENCIES = os.environ.get("NODECHECK_MISSING_DEPENDENCIES", "").strip()
 DEPENDENCY_WARNINGS = ([f"缺少依赖:{MISSING_DEPENDENCIES}，相关模块将降级/跳过"]
@@ -935,7 +944,7 @@ def lookup_operators(hop_ips):
             result[addr] = (ent["op"], ent["region"])
         else:
             todo.append(addr)
-    if todo:
+    if todo and not IP_QUERY_SKIPPED:
         try:
             payload = json.dumps(
                 [{"query": a, "fields": "status,query,as,org,isp,countryCode,regionName,city"} for a in todo]
@@ -2060,7 +2069,7 @@ print(cyan("═" * W))
 # ---------- json / png export ----------
 if JSON_MODE:
     sys.stdout = sys.__stdout__
-    print(json.dumps({"version":"0.1.0","ip":mask_ip(ip),"ip_type":ip_type,"risk":risk,
+    print(json.dumps({"version":"0.1.0","platform":"linux","ip":mask_ip(ip),"ip_type":ip_type,"risk":risk,
       "country":country,"city":city,"asn":asn,"org":org,"ipv6":mask_ipv6(ipv6) if ipv6 else None,
       "unlock_ok":ok_unlock,"pings":cur["pings"],"speeds":cur["speeds"],
       "routes":[{"name":n,"line":classify_line(h, hop_operators),
@@ -2093,7 +2102,7 @@ if JSON_MODE:
                       "total":len(COMPLETENESS),
                       "missing":[{"field":n,"reason":r,"partial":ok == "partial"}
                                  for n,ok,r in COMPLETENESS if ok is not True]},"mail25":{n:bool(b) for n,b in mail25}}, ensure_ascii=False))
-    sys.exit(0)
+    sys.exit(3 if (FAIL_ON_RISK is not None and risk is not None and risk >= FAIL_ON_RISK) else 0)
 if PNG_PATH:
     try:
         from PIL import Image, ImageDraw, ImageFont
@@ -2168,5 +2177,7 @@ if _share in ("masked","full"):
     with open(_out, "w", encoding="utf-8") as _f:
         _f.write(_text)
     print(f"已生成{'打码' if _share=='masked' else '不打码'}版报告: {_out} (仅本地文件, 未上传)")
+if FAIL_ON_RISK is not None and risk is not None and risk >= FAIL_ON_RISK:
+    sys.exit(3)
 
 PYEOF
