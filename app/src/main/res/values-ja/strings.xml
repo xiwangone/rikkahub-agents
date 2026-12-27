@@ -2268,6 +2268,8 @@
   <string name="extensions_page_workspace_desc">エージェントがアクセス可能なローカルの作業ディレクトリを管理します</string>
   <string name="workspace_select">ワークスペースを選択</string>
   <string name="workspace_no_binding">バインドなし</string>
+  <string name="workspace_extra_binding_desc">タップしてメインに設定。リモートはスイッチで追加バインド。</string>
+  <string name="workspace_bound_count">%1$s +%2$d 件</string>
   <string name="workspace_manage">ワークスペースを管理</string>
   <string name="workspace_detail">ワークスペース詳細</string>
   <string name="workspace_terminal">ワークスペースターミナル</string>

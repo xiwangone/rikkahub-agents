@@ -2263,6 +2263,8 @@
   <string name="extensions_page_workspace_desc">Управление локальными рабочими каталогами, доступными для Agent</string>
   <string name="workspace_select">Выберите рабочее пространство</string>
   <string name="workspace_no_binding">Нет привязки</string>
+  <string name="workspace_extra_binding_desc">Нажмите, чтобы сделать основным. Удалённые добавляются переключателем.</string>
+  <string name="workspace_bound_count">%1$s +%2$d ещё</string>
   <string name="workspace_manage">Управление рабочими пространствами</string>
   <string name="workspace_detail">Детали рабочего пространства</string>
   <string name="workspace_terminal">Терминал рабочего пространства</string>

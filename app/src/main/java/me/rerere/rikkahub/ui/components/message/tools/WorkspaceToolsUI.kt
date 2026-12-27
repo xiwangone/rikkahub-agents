@@ -19,6 +19,7 @@ import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.SearchList01
 import me.rerere.rikkahub.R
 
+
 /**
  * 工作区类工具的调用展示。
  *
@@ -49,7 +50,7 @@ internal object WorkspaceApplyEditsToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val entries = fileEntries(context)
-        return stringResource(
+        return workspaceTitlePrefix(context) + stringResource(
             R.string.chat_tool_workspace_edit_title,
             entries.size,
             entries.sumOf { it.second },
@@ -93,7 +94,8 @@ internal object WorkspaceSearchCodeToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String =
-        stringResource(R.string.chat_tool_workspace_search_title, matchedFiles(context).first)
+        workspaceTitlePrefix(context) +
+            stringResource(R.string.chat_tool_workspace_search_title, matchedFiles(context).first)
 
     override fun hasSummary(context: ToolUIContext): Boolean =
         matchedFiles(context).second.isNotEmpty()

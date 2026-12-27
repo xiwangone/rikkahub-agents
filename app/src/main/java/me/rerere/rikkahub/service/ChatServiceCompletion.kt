@@ -411,6 +411,7 @@ private suspend fun ChatService.buildToolsForCompletion(
             invocationCtx = invocationCtx,
             workspaceCwd = conversation.workspaceCwd,
             workspaceIdOverride = conversation.workspaceIdOverride?.toString(),
+            conversationExtraWorkspaceIds = conversation.extraWorkspaceIds.map { it.toString() }.toSet(),
             toolScopeOverride = conversation.toolScopeOverride,
         )
     } catch (error: InvalidMcpServerNamesException) {
@@ -526,6 +527,7 @@ private suspend fun ChatService.runGenerationStream(
             conversationModeInjectionIds = conversation.modeInjectionIds,
             conversationLorebookIds = conversation.lorebookIds,
             workspaceCwd = conversation.workspaceCwd,
+            conversationExtraWorkspaceIds = conversation.extraWorkspaceIds,
             memories = memories,
             inputTransformers =
                 buildList {

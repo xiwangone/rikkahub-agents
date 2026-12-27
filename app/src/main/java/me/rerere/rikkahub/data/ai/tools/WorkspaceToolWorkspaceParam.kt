@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.ai.core.InputSchema
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonElement
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.workspace.WorkspaceLayout
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
 
 /**
@@ -122,4 +124,38 @@ internal class WorkspaceApprovalContext(
         val files = args.jsonObjectOrNull?.get("files")?.jsonArrayOrNull ?: return true
         return files.any { it.pathOutsideWritableRoots(layout, "path") }
     }
+}
+
+/**
+ * 多区绑定时把工具 schema 的 `workspace` 参数必填化并加 enum（绑定集 label）。
+ *
+ * 单区（[boundLabels] 不足两个）原样返回，签名不变。没有 `workspace` 属性的
+ * 工具（如 workspace_list、agent-tools）原样返回——agent-tools 在模块边界外，
+ * 只打主工作区，装配处在描述里明示。enum 只列绑定集 label，但执行期仍接受
+ * 全部已建工作区的 label/id（不收紧可达范围）。
+ */
+internal fun requireWorkspaceParam(schema: InputSchema?, boundLabels: List<String>): InputSchema? {
+    if (boundLabels.size < 2 || schema !is InputSchema.Obj) return schema
+    val workspaceProp = schema.properties["workspace"] as? JsonObject ?: return schema
+    val properties = buildJsonObject {
+        schema.properties.forEach { (key, value) ->
+            if (key == "workspace") {
+                put(key, buildJsonObject {
+                    workspaceProp.forEach { (k, v) -> if (k != "description" && k != "enum") put(k, v) }
+                    put(
+                        "description",
+                        "Required target workspace label. This conversation binds multiple workspaces: " +
+                            boundLabels.joinToString(", ") +
+                            ". Always pass the label of the workspace you mean to operate on; " +
+                            "a plain name is not accepted.",
+                    )
+                    put("enum", buildJsonArray { boundLabels.forEach { add(JsonPrimitive(it)) } })
+                })
+            } else {
+                put(key, value)
+            }
+        }
+    }
+    val required = (schema.required.orEmpty() + "workspace").distinct()
+    return InputSchema.Obj(properties = properties, required = required)
 }

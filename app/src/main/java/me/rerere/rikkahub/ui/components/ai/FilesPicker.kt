@@ -573,7 +573,15 @@ private fun WorkspacePickerListItem(
         },
         supportingContent = {
             Text(
-                text = boundWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
+                text = boundWorkspace?.let { main ->
+                    val extraCount = (assistant.extraWorkspaceIds + conversation.extraWorkspaceIds)
+                        .count { it.toString() != main.id }
+                    if (extraCount > 0) {
+                        stringResource(R.string.workspace_bound_count, main.name, extraCount)
+                    } else {
+                        main.name
+                    }
+                } ?: stringResource(R.string.assistant_page_workspace_unbound),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -627,6 +635,19 @@ private fun WorkspacePickerListItem(
                 onNavigateToCreateWorkspace()
             },
             onDismiss = { showSheet = false },
+            extraWorkspaceIds = conversation.extraWorkspaceIds.map { it.toString() }.toSet(),
+            onToggleExtra = { workspaceId, checked ->
+                val id = Uuid.parse(workspaceId)
+                onUpdateConversation(
+                    conversation.copy(
+                        extraWorkspaceIds = if (checked) {
+                            conversation.extraWorkspaceIds + id
+                        } else {
+                            conversation.extraWorkspaceIds - id
+                        },
+                    ),
+                )
+            },
         )
     }
 }

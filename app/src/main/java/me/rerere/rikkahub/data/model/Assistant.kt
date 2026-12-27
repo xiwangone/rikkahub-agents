@@ -90,6 +90,12 @@ data class Assistant(
      */
     val toolOutputDigestTools: List<String> = emptyList(),
     val workspaceId: Uuid? = null,
+    /**
+     * 额外绑定的远程工作区（主工作区之外）。默认空集，旧数据免迁移。
+     * 绑定集只用于系统提示介绍与多区时工具参数必填化，不收紧可达范围：
+     * workspace_* 工具仍可按 label 打到全部已建工作区，审批按目标区判定。
+     */
+    val extraWorkspaceIds: Set<Uuid> = emptySet(),
     val background: String? = null, // 聊天页背景图地址(本地文件 URI 或网络 URL), 为 null 时无背景
     val backgroundOpacity: Float = 1.0f, // 背景图不透明度(0~1)
     val useGradientBackground: Boolean = false, // 开启后聊天页使用动态渐变背景

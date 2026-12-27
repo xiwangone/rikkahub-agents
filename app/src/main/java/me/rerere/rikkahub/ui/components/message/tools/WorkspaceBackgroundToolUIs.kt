@@ -33,6 +33,7 @@ import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import androidx.compose.foundation.layout.heightIn
 
 
+
 /**
  * `diff_files` 渲染器：把工具输出里的 diff 正文交给 [DiffView]（红绿高亮），
  * 不再回退到默认 JSON 平铺（方案见 `工具输出上限与diff渲染-20260918.md` P28）。
@@ -49,7 +50,8 @@ object DiffFilesToolUI : ToolUIRenderer {
     override fun title(context: ToolUIContext): String {
         val a = context.arguments.getStringContent("a").orEmpty().substringAfterLast('/')
         val b = context.arguments.getStringContent("b").orEmpty().substringAfterLast('/')
-        return if (a.isNotBlank() && b.isNotBlank()) "$a ↔ $b" else stringResource(R.string.tool_ui_diff_files_title)
+        return workspaceTitlePrefix(context) +
+            if (a.isNotBlank() && b.isNotBlank()) "$a ↔ $b" else stringResource(R.string.tool_ui_diff_files_title)
     }
 
     private fun diffOf(context: ToolUIContext): String? {
@@ -96,7 +98,7 @@ object WorkspaceRunBackgroundToolUI : ToolUIRenderer {
     override fun title(context: ToolUIContext): String {
         val command = context.arguments.getStringContent("command")?.replace("\n", " ")?.trim().orEmpty()
         val preview = if (command.length > TITLE_MAX_CHARS) command.take(TITLE_MAX_CHARS) + "…" else command
-        return stringResource(R.string.tool_ui_bg_run, preview.ifBlank { toolName })
+        return workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_bg_run, preview.ifBlank { toolName })
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = context.content.getStringContent("id") != null
@@ -155,7 +157,7 @@ object WorkspaceBackgroundStatusToolUI : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String {
         val taskId = context.arguments.getStringContent("id")
-        return if (taskId.isNullOrBlank()) {
+        return workspaceTitlePrefix(context) + if (taskId.isNullOrBlank()) {
             stringResource(R.string.tool_ui_bg_tasks)
         } else {
             stringResource(R.string.tool_ui_bg_task, taskId)
@@ -276,7 +278,8 @@ object WorkspaceBackgroundKillToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String =
-        stringResource(R.string.tool_ui_bg_kill, context.arguments.getStringContent("id").orEmpty())
+        workspaceTitlePrefix(context) +
+            stringResource(R.string.tool_ui_bg_kill, context.arguments.getStringContent("id").orEmpty())
 
     private fun killed(context: ToolUIContext): Boolean? =
         (context.content as? JsonObject)?.get("killed")?.jsonPrimitiveOrNull?.booleanOrNull

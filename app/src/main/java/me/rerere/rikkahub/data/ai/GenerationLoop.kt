@@ -437,6 +437,7 @@ class GenerationLoop(
         conversationModeInjectionIds: Set<Uuid> = emptySet(),
         conversationLorebookIds: Set<Uuid> = emptySet(),
         workspaceCwd: String? = null,
+        conversationExtraWorkspaceIds: Set<Uuid> = emptySet(),
     ): Flow<GenerationChunk> {
         // 本次生成的归因上下文：flow 体内更新，收尾（onCompletion）时统一落一条记录。
         // 只收集枚举与计数（不含任何内容）；统计开关关闭时记录为空操作。
@@ -517,6 +518,7 @@ class GenerationLoop(
                 conversationModeInjectionIds = conversationModeInjectionIds,
                 conversationLorebookIds = conversationLorebookIds,
                 workspaceCwd = workspaceCwd,
+                conversationExtraWorkspaceIds = conversationExtraWorkspaceIds,
             )
             try {
                 agentRun.start()

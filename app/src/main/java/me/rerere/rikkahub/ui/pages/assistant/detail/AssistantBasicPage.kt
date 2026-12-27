@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -43,7 +44,10 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.ai.ModelField
+import me.rerere.rikkahub.ui.components.ai.WorkspaceSelectSheet
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
@@ -195,21 +199,60 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_workspace)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_workspace_desc)) },
             ) {
+                // 与会话共用选择面板：本地单选主区，远程开关多选额外绑定。
+                var showWorkspaceSheet by remember { mutableStateOf(false) }
+                val navController = LocalNavController.current
                 val selectedWorkspace = workspaces.find { it.id == assistant.workspaceId?.toString() }
-                Select(
-                    options = listOf<WorkspaceEntity?>(null) + workspaces,
-                    selectedOption = selectedWorkspace,
-                    onOptionSelected = { workspace ->
-                        onUpdateAssistant { current -> current.copy(
-                                workspaceId = workspace?.id?.let { Uuid.parse(it) },
-                            )
-                        }
-                    },
+                val extraCount = assistant.extraWorkspaceIds
+                    .count { it.toString() != selectedWorkspace?.id }
+                OutlinedButton(
+                    onClick = { showWorkspaceSheet = true },
                     modifier = Modifier.fillMaxWidth(),
-                    optionToString = { workspace ->
-                        workspace?.name ?: stringResource(R.string.workspace_no_binding)
-                    },
-                )
+                ) {
+                    Text(
+                        text = selectedWorkspace?.let { main ->
+                            if (extraCount > 0) {
+                                stringResource(R.string.workspace_bound_count, main.name, extraCount)
+                            } else {
+                                main.name
+                            }
+                        } ?: stringResource(R.string.workspace_no_binding),
+                    )
+                }
+                if (showWorkspaceSheet) {
+                    WorkspaceSelectSheet(
+                        assistant = assistant,
+                        workspaces = workspaces,
+                        onSelect = { workspaceId ->
+                            onUpdateAssistant { current ->
+                                current.copy(workspaceId = workspaceId?.let { Uuid.parse(it) })
+                            }
+                            showWorkspaceSheet = false
+                        },
+                        onManage = {
+                            showWorkspaceSheet = false
+                            navController.navigate(Screen.Workspaces())
+                        },
+                        onCreate = {
+                            showWorkspaceSheet = false
+                            navController.navigate(Screen.Workspaces(openCreate = true))
+                        },
+                        onDismiss = { showWorkspaceSheet = false },
+                        extraWorkspaceIds = assistant.extraWorkspaceIds.map { it.toString() }.toSet(),
+                        onToggleExtra = { workspaceId, checked ->
+                            onUpdateAssistant { current ->
+                                val id = Uuid.parse(workspaceId)
+                                current.copy(
+                                    extraWorkspaceIds = if (checked) {
+                                        current.extraWorkspaceIds + id
+                                    } else {
+                                        current.extraWorkspaceIds - id
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
             }
             switchItem(
                 checked = assistant.useAssistantAvatar,

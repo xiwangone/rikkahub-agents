@@ -2265,6 +2265,8 @@
   <string name="extensions_page_workspace_desc">Agent가 접근할 수 있는 로컬 작업 디렉토리를 관리합니다.</string>
   <string name="workspace_select">워크스페이스 선택</string>
   <string name="workspace_no_binding">바인딩 없음</string>
+  <string name="workspace_extra_binding_desc">탭하여 메인으로 설정. 원격은 스위치로 추가 바인딩.</string>
+  <string name="workspace_bound_count">%1$s +%2$d개</string>
   <string name="workspace_manage">작업 공간 관리</string>
   <string name="workspace_detail">워크스페이스 상세</string>
   <string name="workspace_terminal">작업 공간 터미널</string>

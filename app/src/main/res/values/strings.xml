@@ -2723,6 +2723,8 @@
   <string name="extensions_page_workspace_desc">Manage local working directories accessible by Agent</string>
   <string name="workspace_select">Select Workspace</string>
   <string name="workspace_no_binding">No binding</string>
+  <string name="workspace_extra_binding_desc">Tap a workspace to set it as the main one. Use the switch on remote workspaces to also bind them.</string>
+  <string name="workspace_bound_count">%1$s +%2$d more</string>
   <string name="workspace_manage">Manage Workspaces</string>
   <string name="workspace_detail">Workspace Details</string>
   <string name="workspace_terminal">Workspace Terminal</string>

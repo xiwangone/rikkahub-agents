@@ -458,6 +458,7 @@ internal class GenerationAgentRun(
     private val conversationModeInjectionIds: Set<Uuid>,
     private val conversationLorebookIds: Set<Uuid>,
     private val workspaceCwd: String?,
+    private val conversationExtraWorkspaceIds: Set<Uuid> = emptySet(),
 ) : AgentHooks {
 
     private val emitter = FailureTrackingCollector(emitter)
@@ -909,6 +910,7 @@ internal class GenerationAgentRun(
             conversationLorebookIds = conversationLorebookIds,
             processingStatus = processingStatus,
             workspaceCwd = workspaceCwd,
+            conversationExtraWorkspaceIds = conversationExtraWorkspaceIds,
             hasReadableFileTool = stepTools.any { it.name in FILE_READ_TOOL_NAMES },
         )
 

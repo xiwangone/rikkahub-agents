@@ -2295,6 +2295,8 @@
   <string name="extensions_page_workspace_desc">管理可由 Agent 存取的本地工作目錄</string>
   <string name="workspace_select">選擇工作區</string>
   <string name="workspace_no_binding">無綁定</string>
+  <string name="workspace_extra_binding_desc">點選設為主工作區；遠端工作區用開關額外綁定。</string>
+  <string name="workspace_bound_count">%1$s +%2$d 個</string>
   <string name="workspace_manage">管理工作區</string>
   <string name="workspace_detail">工作區詳細資訊</string>
   <string name="workspace_terminal">工作區終端</string>

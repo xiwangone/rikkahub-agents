@@ -3873,6 +3873,8 @@
   <string name="extensions_page_workspace_desc">إدارة أدلة العمل المحلية التي يمكن للوكيل الوصول إليها</string>
   <string name="workspace_select">اختيار مساحة عمل</string>
   <string name="workspace_no_binding">غير مرتبطة</string>
+  <string name="workspace_extra_binding_desc">انقر للتعيين كرئيسي. استخدم المفتاح لربط البعيدة إضافيًا.</string>
+  <string name="workspace_bound_count">%1$s +%2$d أخرى</string>
   <string name="workspace_manage">إدارة مساحات العمل</string>
   <string name="workspace_detail">تفاصيل مساحة العمل</string>
   <string name="workspace_terminal">طرفية مساحة العمل</string>

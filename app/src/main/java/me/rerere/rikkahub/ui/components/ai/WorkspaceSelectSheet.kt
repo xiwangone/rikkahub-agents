@@ -14,6 +14,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
@@ -46,6 +47,9 @@ internal fun WorkspaceSelectSheet(
     onManage: () -> Unit,
     onDismiss: () -> Unit,
     onCreate: (() -> Unit)? = null,
+    // 额外绑定（远程多选）：null = 不展示开关（子代理设置等单选场景）。
+    extraWorkspaceIds: Set<String>? = null,
+    onToggleExtra: ((String, Boolean) -> Unit)? = null,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -82,15 +86,33 @@ internal fun WorkspaceSelectSheet(
                     selected = assistant.workspaceId == null,
                     onClick = { onSelect(null) },
                 )
+                if (extraWorkspaceIds != null) {
+                    Text(
+                        text = stringResource(R.string.workspace_extra_binding_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
                 workspaces.forEach { workspace ->
+                    val isMain = workspace.id == assistant.workspaceId?.toString()
                     WorkspaceSelectRow(
                         title = workspace.name,
                         status = workspace.statusLabel(),
                         // 行图标按类型区分，与工作区列表页同口径：SSH 用云服务器、本地用代码文件夹。
                         // 以前全行都是同一个 Codesandbox，同名工作区分不清本地还是 SSH。
                         icon = if (workspace.isSsh()) HugeIcons.CloudServer else HugeIcons.FolderCode,
-                        selected = workspace.id == assistant.workspaceId?.toString(),
+                        selected = isMain,
                         onClick = { onSelect(workspace.id) },
+                        // 远程工作区可开关多选为额外绑定；本地固定单选主区，主区本身不再叠加。
+                        extraChecked = if (extraWorkspaceIds != null && workspace.isSsh() && !isMain) {
+                            workspace.id in extraWorkspaceIds
+                        } else {
+                            null
+                        },
+                        onExtraCheckedChange = { checked ->
+                            onToggleExtra?.invoke(workspace.id, checked)
+                        },
                     )
                 }
             }
@@ -154,6 +176,8 @@ private fun WorkspaceSelectRow(
     onClick: () -> Unit,
     status: String? = null,
     icon: ImageVector = HugeIcons.Codesandbox,
+    extraChecked: Boolean? = null,
+    onExtraCheckedChange: (Boolean) -> Unit = {},
 ) {
     ListItem(
         leadingContent = {
@@ -179,16 +203,27 @@ private fun WorkspaceSelectRow(
                 }
             },
         trailingContent =
-            if (selected) {
-                {
-                    Icon(
-                        imageVector = HugeIcons.Tick02,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+            when {
+                extraChecked != null -> {
+                    {
+                        Switch(
+                            checked = extraChecked,
+                            onCheckedChange = onExtraCheckedChange,
+                        )
+                    }
                 }
-            } else {
-                null
+
+                selected -> {
+                    {
+                        Icon(
+                            imageVector = HugeIcons.Tick02,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                else -> null
             },
         colors =
             ListItemDefaults.colors(

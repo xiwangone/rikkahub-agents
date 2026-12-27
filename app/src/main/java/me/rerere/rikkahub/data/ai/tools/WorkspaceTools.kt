@@ -67,6 +67,7 @@ suspend fun createWorkspaceTools(
     workspaceId: String?,
     workspaceRepository: WorkspaceRepository,
     cwd: String? = null,
+    extraWorkspaceIds: Set<String> = emptySet(),
 ): List<Tool> {
     if (workspaceId.isNullOrBlank()) return emptyList()
     val workspace = workspaceRepository.getById(workspaceId) ?: return emptyList()
@@ -87,11 +88,16 @@ suspend fun createWorkspaceTools(
         labelToIds = allWorkspaces.groupBy({ it.label().lowercase() }, { it.id }),
     )
 
+    // 绑定集 label（主区 + 额外绑定中仍存在的）：多区时 workspace 参数必填化。
+    // 不收紧可达范围，执行期仍接受全部已建工作区的 label/id。
+    val boundLabels = (listOf(workspaceId) + extraWorkspaceIds)
+        .distinct()
+        .mapNotNull { id -> allWorkspaces.firstOrNull { it.id == id }?.label() }
     val shellCwd = cwd?.let(layout::relativeToWorkspace)
     val supportsBackground = workspace.capabilities().backgroundShell
     val isRemote = !workspace.capabilities().rootfs
 
-    return buildList {
+    val workspaceTools = buildList {
         add(createListTool(workspaceRepository))
         add(createReadFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
         add(createWriteFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
@@ -109,15 +115,33 @@ suspend fun createWorkspaceTools(
             add(createBackgroundKillTool(workspaceId, approval, workspaceRepository))
         }
         add(createSearchCodeTool(workspaceId, layout, approval, workspaceRepository, shellCwd))
-    } + me.rerere.agenttools.createAgentTools(
+    }.map { tool ->
+        if (boundLabels.size < 2) {
+            tool
+        } else {
+            tool.copy(parameters = { requireWorkspaceParam(tool.parameters(), boundLabels) })
+        }
+    }
+    return workspaceTools + me.rerere.agenttools.createAgentTools(
         AppAgentWorkspaceIO(workspaceId, workspaceRepository),
         approvalOverrides,
     ).map { t ->
+        // agent-tools 在模块边界外、没有 workspace 参数：多区绑定时明示只打主工作区。
+        val noted = if (boundLabels.size < 2) {
+            t
+        } else {
+            t.copy(
+                description = t.description +
+                    " Note: this tool always operates on the main bound workspace " +
+                    "(${boundLabels.first()}); use the workspace_* tools with an explicit " +
+                    "'workspace' label for the other bound workspaces.",
+            )
+        }
         // Central opt-in, same as LocalTools: the agent-tools module can't see
         // ToolApprovalDefaults (module boundary), so the central gate is
         // applied here. Today none of the 5 names is in ALWAYS_ASK, so this
         // is a no-op — it exists so the central set stays the input.
-        if (ToolApprovalDefaults.requiresApproval(t.name)) t.copy(needsApproval = { true }) else t
+        if (ToolApprovalDefaults.requiresApproval(noted.name)) noted.copy(needsApproval = { true }) else noted
     }
 }
 

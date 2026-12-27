@@ -55,6 +55,7 @@ class ChatToolFactory(
         //  - workspaceIdOverride：workspace_* 工具绑定到哪个工作区
         //  - toolScopeOverride：工具白名单（只减不增）
         workspaceIdOverride: String? = null,
+        conversationExtraWorkspaceIds: Set<String> = emptySet(),
         toolScopeOverride: List<String>? = null,
     ): List<Tool> {
         // 模型未启用 TOOL 能力时不装配工具，避免把 use_skill / 工具指引注入系统提示词却不下发 tools schema
@@ -79,7 +80,7 @@ class ChatToolFactory(
 
         addAll(localTools.getTools(assistant.localTools, invocationCtx, cronExtraKnownToolNames))
 
-        addAll(workspaceAndSkillTools(assistant, workspaceIdOverride, workspaceCwd))
+        addAll(workspaceAndSkillTools(assistant, workspaceIdOverride, workspaceCwd, conversationExtraWorkspaceIds))
 
         val mcpTools = mcpManager.getAllAvailableTools(assistant.id)
         // 服务器名不是纯英文+数字（允许 _ 和 -）时无法组成合法的 mcp__<name>__tool 名，
@@ -270,11 +271,13 @@ class ChatToolFactory(
         assistant: Assistant,
         workspaceIdOverride: String?,
         workspaceCwd: String?,
+        conversationExtraWorkspaceIds: Set<String> = emptySet(),
     ): List<Tool> = buildList {
         addAll(
             createWorkspaceToolsIfReady(
                 workspaceIdOverride ?: assistant.workspaceId?.toString(),
                 workspaceCwd,
+                assistant.extraWorkspaceIds.map { it.toString() }.toSet() + conversationExtraWorkspaceIds,
             )
         )
         // Offered whenever skills are installed, not only when some are enabled:
@@ -290,7 +293,11 @@ class ChatToolFactory(
         )
     }
 
-    private suspend fun createWorkspaceToolsIfReady(workspaceId: String?, cwd: String?): List<Tool> {
+    private suspend fun createWorkspaceToolsIfReady(
+        workspaceId: String?,
+        cwd: String?,
+        extraWorkspaceIds: Set<String> = emptySet(),
+    ): List<Tool> {
         if (workspaceId.isNullOrBlank()) return emptyList()
         val workspace = workspaceRepository.getById(workspaceId) ?: return emptyList()
         if (workspace.shellStatus != WorkspaceShellStatus.READY.name) {
@@ -300,7 +307,7 @@ class ChatToolFactory(
             )
             return emptyList()
         }
-        return createWorkspaceTools(workspaceId, workspaceRepository, cwd)
+        return createWorkspaceTools(workspaceId, workspaceRepository, cwd, extraWorkspaceIds)
     }
 }
 

@@ -42,6 +42,8 @@ data class Conversation(
     //  - workspaceIdOverride：该会话的 workspace_* 工具绑定到哪个工作区（子代理可跑在独立工作区）
     //  - toolScopeOverride：工具白名单（只减不增，未知/失效名字静默丢弃并回显）
     val workspaceIdOverride: Uuid? = null,
+    // 会话级额外绑定的远程工作区，与助手级 extraWorkspaceIds 合并成绑定集；默认空集免迁移。
+    val extraWorkspaceIds: Set<Uuid> = emptySet(),
     val toolScopeOverride: List<String>? = null,
     // 生成循环的步数上限覆盖（子代理会话用 max_trips 映射而来；null = 用全局默认）
     val maxToolStepsOverride: Int? = null,

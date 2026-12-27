@@ -61,6 +61,16 @@ class WorkspaceReminderTransformer(
     ): List<UIMessage> {
         val workspaceId = ctx.assistant.workspaceId?.toString()
         val workspace = workspaceId?.let { workspaceRepository.getById(it) }
+        // 绑定集（主区之外的额外绑定）：逐个介绍 label，多区时工具参数必填。
+        val extraIds = (ctx.assistant.extraWorkspaceIds + ctx.conversationExtraWorkspaceIds)
+            .map { it.toString() }
+            .filter { it != workspaceId }
+            .distinct()
+        val extraWorkspaces = if (extraIds.isEmpty()) {
+            emptyList()
+        } else {
+            workspaceRepository.getAll().filter { it.id in extraIds }
+        }
         // 仅在未解析到绑定的 workspace 时才需要查询是否存在其它 workspace (短路避免多余查询)
         val hasAnyWorkspace = workspace != null || workspaceRepository.getAll().isNotEmpty()
 
@@ -76,6 +86,7 @@ class WorkspaceReminderTransformer(
             shellPath = environment?.shellPath,
             layout = layout,
             hostSummary = environment?.hostSummary,
+            extraWorkspaces = extraWorkspaces,
         ) ?: return messages
         // shell 就绪时附带工作区指令文件 (AGENTS.md)
         val instructions =
@@ -239,13 +250,14 @@ internal fun buildWorkspaceReminder(
     shellPath: String? = null,
     layout: WorkspaceLayout? = null,
     hostSummary: String? = null,
+    extraWorkspaces: List<WorkspaceEntity> = emptyList(),
 ): String? = when {
     workspace != null && workspace.shellStatus == WorkspaceShellStatus.READY.name ->
-        if (workspace.isSsh()) {
+        (if (workspace.isSsh()) {
             buildRemoteWorkspacePrompt(workspace, cwd, distroName, shellPath, layout, hostSummary)
         } else {
             buildWorkspacePrompt(workspace, cwd, distroName, shellPath)
-        }
+        }) + boundWorkspacesIntro(workspace, extraWorkspaces)
 
     workspace != null -> buildWorkspaceNotReadyPrompt(workspace)
 
@@ -397,5 +409,30 @@ internal fun injectWorkspaceContext(
         messages.toMutableList().apply { add(lastUserIndex, injected) }
     } else {
         messages + injected
+    }
+}
+
+/**
+ * 绑定集介绍：主区之外还绑了哪些工作区，逐个给 label。
+ *
+ * 多区时 workspace_* 工具的 `workspace` 参数必填（enum 为绑定集 label），
+ * 模型必须显式选区；不收紧可达范围，绑定集外的 label 仍可传。
+ */
+internal fun boundWorkspacesIntro(
+    main: WorkspaceEntity,
+    extraWorkspaces: List<WorkspaceEntity>,
+): String {
+    val extras = extraWorkspaces.filter { it.id != main.id }.distinctBy { it.id }
+    if (extras.isEmpty()) return ""
+    return buildString {
+        appendLine()
+        appendLine("<bound-workspaces>")
+        appendLine("This conversation binds ${extras.size + 1} workspaces. The main workspace is `${main.label()}` (${if (main.isSsh()) "remote SSH" else "local"}); the working directory, path completion and terminal follow it.")
+        appendLine("Also bound:")
+        extras.forEach { ws ->
+            appendLine("- `${ws.label()}` (${if (ws.isSsh()) "remote SSH" else "local"}, status: ${ws.shellStatus})")
+        }
+        appendLine("The 'workspace' parameter of workspace_* tools is REQUIRED while multiple workspaces are bound: always pass the label of the workspace you mean to operate on, never assume the main one. Agent tools without a 'workspace' parameter always operate on the main workspace.")
+        append("</bound-workspaces>")
     }
 }

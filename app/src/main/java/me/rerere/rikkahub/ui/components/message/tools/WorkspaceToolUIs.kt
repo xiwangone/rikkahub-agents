@@ -48,6 +48,11 @@ import me.rerere.rikkahub.utils.generateUnifiedDiff
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import androidx.compose.foundation.layout.heightIn
 
+/** 多区绑定时标题前显示目标工作区 label，审批时一眼看清打到哪台机器。 */
+internal fun workspaceTitlePrefix(context: ToolUIContext): String =
+    context.arguments.getStringContent("workspace")?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { "[$it] " } ?: ""
+
 /**
  * 工作空间编辑文件: 摘要显示增删统计与精简 diff, 详情为完整 diff view
  */
@@ -66,9 +71,9 @@ object EditFileToolUI : ToolUIRenderer {
         return if (path !=
             null
         ) {
-            stringResource(R.string.tool_ui_edit_file, path)
+            workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_edit_file, path)
         } else {
-            stringResource(R.string.tool_ui_edit_file_default)
+            workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_edit_file_default)
         }
     }
 
@@ -217,9 +222,9 @@ object ReadFileToolUI : ToolUIRenderer {
         return if (path !=
             null
         ) {
-            stringResource(R.string.tool_ui_read_file, path)
+            workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_read_file, path)
         } else {
-            stringResource(R.string.tool_ui_read_file_default)
+            workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_read_file_default)
         }
     }
 
@@ -259,7 +264,7 @@ object ReadFileToolUI : ToolUIRenderer {
 @Composable
 private fun writeLikeTitle(context: ToolUIContext): String {
     val path = context.arguments.getStringContent("path")
-    return if (path != null) {
+    return workspaceTitlePrefix(context) + if (path != null) {
         stringResource(R.string.tool_ui_write_file, path)
     } else {
         stringResource(R.string.tool_ui_write_file_default)
@@ -525,12 +530,13 @@ object ShellToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        shellDescriptionOf(context.arguments)?.let { return it }
+        shellDescriptionOf(context.arguments)?.let { return workspaceTitlePrefix(context) + it }
         val command =
-            context.arguments.getStringContent("command") ?: return stringResource(R.string.tool_ui_shell_default)
+            context.arguments.getStringContent("command")
+                ?: return workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_shell_default)
         val preview = command.replace("\n", " ").trim()
         val truncated = if (preview.length > TITLE_MAX_CHARS) preview.take(TITLE_MAX_CHARS) + "…" else preview
-        return stringResource(R.string.tool_ui_shell, truncated)
+        return workspaceTitlePrefix(context) + stringResource(R.string.tool_ui_shell, truncated)
     }
 
     // 标题换成 description 后命令要在摘要里露出来, 等待审批时用户才看得到要执行什么

@@ -18,6 +18,7 @@ class TransformerContext(
     val conversationLorebookIds: Set<Uuid> = emptySet(),
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
+    val conversationExtraWorkspaceIds: Set<Uuid> = emptySet(),
     // 本轮请求里模型是否真的能按 path 读取文件（下发的工具集中含工作区文件读取工具）。
     // 由请求装配点从**最终工具列表**算出，transformer 不自己猜助手配置。
     val hasReadableFileTool: Boolean = false,
@@ -91,6 +92,7 @@ suspend fun List<UIMessage>.transforms(
     conversationLorebookIds: Set<Uuid> = emptySet(),
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     workspaceCwd: String? = null,
+    conversationExtraWorkspaceIds: Set<Uuid> = emptySet(),
     hasReadableFileTool: Boolean = false,
 ): List<UIMessage> {
     val ctx = TransformerContext(
@@ -102,6 +104,7 @@ suspend fun List<UIMessage>.transforms(
         conversationLorebookIds = conversationLorebookIds,
         processingStatus = processingStatus,
         workspaceCwd = workspaceCwd,
+        conversationExtraWorkspaceIds = conversationExtraWorkspaceIds,
         hasReadableFileTool = hasReadableFileTool,
     )
     return transformers.fold(this) { acc, transformer ->
