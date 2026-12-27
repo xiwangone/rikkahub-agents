@@ -58,8 +58,9 @@ fun skillGetContentTool(
                 message = "Skill '$name' not found.",
                 extra = mapOf(
                     "name" to JsonPrimitive(name),
+                    // Capped: skill_search is the discovery path at scale.
                     "available_skills" to buildJsonArray {
-                        allSkills.forEach { add(JsonPrimitive(it.name)) }
+                        allSkills.take(100).forEach { add(JsonPrimitive(it.name)) }
                     },
                 ),
             ).toString())
@@ -68,7 +69,7 @@ fun skillGetContentTool(
         val name = (json.jsonObjectOrNull?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: return@Tool listOf(
                 UIMessagePart.Text(ToolErrors.envelopeFor(error = "missing_required_arg", message = "skill_get_content requires a 'name' argument.", extra = ToolErrors.extraOf("available_skills" to buildJsonArray {
-                        allSkills.forEach { add(JsonPrimitive(it.name)) }
+                        allSkills.take(100).forEach { add(JsonPrimitive(it.name)) }
                     })).toString())
             )
 

@@ -5609,4 +5609,23 @@
   <string name="skill_export_hidden_excluded_format">تم تصدير المهارة؛ لم يتم تضمين %1$d من الملفات المخفية</string>
   <string name="safe_mode_blocked_suspected_desc">تعذّرت تهيئة الإعدادات ولم يتم تحديد الحقل التالف بدقة. الحقول التالية مشتبه بها. صدّر لقطة الاسترداد أولًا، ثم امسح الحقول واحدًا تلو الآخر وأعد التشغيل.</string>
   <string name="skill_update_remote_declared_name_format">تعلن الحزمة البعيدة الاسم "%1$s"؛ وستُثبَّت بالاسم المحلي الحالي.</string>
+  <string name="skill_selector_filter_all">الكل</string>
+  <string name="skill_selector_filter_enabled">مفعّلة</string>
+  <string name="skill_selector_filter_disabled">معطّلة</string>
+  <string name="skill_selector_count">يُعرض %1$d · مفعّلة %2$d من %3$d</string>
+  <string name="skill_selector_enable_filtered">تفعيل المصفّاة</string>
+  <string name="skill_selector_disable_filtered">تعطيل المصفّاة</string>
+  <string name="skill_selector_enable_all">تفعيل الكل</string>
+  <string name="skill_selector_disable_all">تعطيل الكل</string>
+  <string name="skill_selector_bulk_enable_title">تفعيل %1$d مهارة؟</string>
+  <string name="skill_selector_bulk_enable_message">سيتم تفعيل %1$d مهارة لهذا المساعد. منها %2$d تُحمَّل تلقائيًا: يُضاف نصها الكامل إلى كل طلب ويستهلك السياق. فعّل فقط المهارات من مصادر موثوقة؛ إذ يمكن لتعليمات المهارة توجيه سلوك المساعد.</string>
+  <string name="skill_selector_bulk_disable_title">تعطيل %1$d مهارة؟</string>
+  <string name="skill_selector_bulk_disable_message">سيتم تعطيل %1$d مهارة لهذا المساعد. ستبقى مثبّتة ويمكن تفعيلها مجددًا.</string>
+  <string name="skill_selector_bulk_done">تم تحديث المهارات المفعّلة.</string>
+  <string name="skills_page_count">%1$d مهارة</string>
+  <string name="assistant_page_skill_catalog_budget">ميزانية دليل المهارات</string>
+  <string name="assistant_page_skill_catalog_budget_desc">الحد الأقصى لأحرف أسماء المهارات المفعّلة وأوصافها في كل طلب. المهارات التي تتجاوز الميزانية يمكن العثور عليها عبر بحث المهارات. مهارات التحميل التلقائي تُضاف دائمًا بنصها الكامل ولا تُحسب ضمن هذه الميزانية.</string>
+  <string name="assistant_page_skill_catalog_budget_unlimited">بدون حد</string>
+  <string name="assistant_page_skill_catalog_budget_chars">%1$s حرف</string>
+  <string name="tool_ui_skill_search_title">بحث المهارات: %1$s</string>
 </resources>

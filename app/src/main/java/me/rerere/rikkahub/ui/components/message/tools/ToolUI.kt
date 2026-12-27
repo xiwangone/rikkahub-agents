@@ -64,6 +64,7 @@ import me.rerere.rikkahub.ui.components.message.tools.generic.SmsInboxToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.SshDownloadToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.SshExecSavedToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.SshExecToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.SkillSearchToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.SshUploadToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.SwipeToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.TakePhotoToolUI
@@ -328,6 +329,7 @@ object ToolUIRegistry {
             GetScreenTimeToolUI,
             ChartDisplayToolUI,
             UseSkillToolUI,
+            SkillSearchToolUI,
             RecentChatsToolUI,
             ConversationSearchToolUI,
             EditFileToolUI,

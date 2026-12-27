@@ -227,6 +227,7 @@ Entry("browser_back", "browser/BrowserToolDefaults.kt#ALL_TOOLS", "LocalToolOpti
         Entry("show_location_on_map", "local/SystemIntentTools.kt#showLocationOnMapTool", "LocalToolOption.SystemIntents", "DEVICE_CONTROL", "ShowLocationOnMapToolUI", InvocationKind.STANDARD),
         Entry("show_toast", "local/ToastTool.kt#toastTool", "LocalToolOption.Toast", "DEVICE_CONTROL", null, InvocationKind.STANDARD),
         Entry("skill_get_content", "SkillGetContentTool.kt#skillGetContentTool", "ChatToolFactory.workspaceAndSkillTools", "—", null, InvocationKind.STANDARD),
+        Entry("skill_search", "SkillSearchTool.kt#skillSearchTool", "ChatToolFactory.workspaceAndSkillTools", "—", "SkillSearchToolUI", InvocationKind.STANDARD),
         Entry("skill_install_from_text", "skills/SkillInstallTools.kt#skillInstallFromTextTool", "LocalToolOption.SkillImport", "AUTOMATION", null, InvocationKind.STANDARD),
         Entry("skill_install_from_url", "skills/SkillInstallTools.kt#skillInstallFromUrlTool", "LocalToolOption.SkillImport", "AUTOMATION", null, InvocationKind.STANDARD),
         Entry("skill_bind_source", "skills/SkillInstallTools.kt#skillBindSourceTool", "LocalToolOption.SkillImport", "AUTOMATION", null, InvocationKind.STANDARD),

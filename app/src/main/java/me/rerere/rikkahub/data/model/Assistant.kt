@@ -96,6 +96,13 @@ data class Assistant(
     val modeInjectionIds: Set<Uuid> = emptySet(),      // 关联的模式注入 ID
     val lorebookIds: Set<Uuid> = emptySet(),            // 关联的 Lorebook ID
     val enabledSkills: Set<String> = emptySet(),        // 启用的 skill 名称列表
+    /**
+     * Character budget for the lazy-skill catalog injected into the system prompt.
+     * Entries keep their existing order and only the tail is truncated (omitted
+     * skills stay discoverable via skill_search); 0 means unlimited. Auto-load
+     * skill bodies are inlined in full and are not charged against this budget.
+     */
+    val skillCatalogBudgetChars: Int = 8_000,
     val enableTimeReminder: Boolean = false,            // 时间间隔提醒注入
     // Phase 11 — Sub-agents settings. Defaults to "inherit from main" (null model id +
     // empty system prompt → built-in focused-sub-agent prompt). Each assistant has its

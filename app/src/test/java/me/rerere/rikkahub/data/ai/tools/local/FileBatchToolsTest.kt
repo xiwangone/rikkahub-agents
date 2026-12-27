@@ -230,6 +230,51 @@ class FileBatchToolsTest {
         assertEquals("old", File(dst, "resid.txt").readText())
     }
 
+    @Test fun `batch_move new-target staging cleanup failure reports residual path`() {
+        // No existing target: rename fails, copy to the target fails, and
+        // the partial target cannot be removed. Its path must reach residuals.
+        val src = tmp.newFile("newtarget.txt").apply { writeText("new") }
+        val dst = tmp.newFolder("newtargetdest")
+        val outcome = batchMoveOne(
+            path = src.absolutePath,
+            destination = dst,
+            overwrite = false,
+            copyTree = { _, temp ->
+                temp.writeText("partial")
+                throw IOException("synthetic copy failure")
+            },
+            rename = { _, _ -> false },
+            deleteTree = { false },
+        )
+        assertEquals("synthetic copy failure", outcome.error)
+        assertEquals(listOf(File(dst, "newtarget.txt").absolutePath), outcome.residuals)
+        assertEquals("new", src.readText())
+    }
+
+    @Test fun `batch_move late-backup staging cleanup failure reports residual path`() {
+        // Existing target cannot be moved aside first: copy to temp fails,
+        // and temp cleanup also fails. The staging path must reach residuals.
+        val src = tmp.newFile("latebackup.txt").apply { writeText("new") }
+        val dst = tmp.newFolder("latebackupdest")
+        val target = File(dst, "latebackup.txt").apply { writeText("old") }
+        val outcome = batchMoveOne(
+            path = src.absolutePath,
+            destination = dst,
+            overwrite = true,
+            copyTree = { _, temp ->
+                temp.writeText("partial")
+                throw IOException("synthetic copy failure")
+            },
+            rename = { from, _ -> from != target },
+            deleteTree = { false },
+        )
+        assertEquals("synthetic copy failure", outcome.error)
+        assertEquals(1, outcome.residuals.size)
+        assertTrue(outcome.residuals.single().contains(".rkmv-new-"))
+        assertEquals("old", target.readText())
+        assertEquals("new", src.readText())
+    }
+
     @Test fun `batch_move backup cleanup failure reports residual on success`() {
         val src = tmp.newFile("bk.txt").apply { writeText("new") }
         val dst = tmp.newFolder("bkdest")

@@ -202,6 +202,9 @@ fun ExtensionSelector(
                                     }
                                 onUpdate(assistant.copy(enabledSkills = newSkills))
                             },
+                            onBulkUpdate = { newSkills ->
+                                onUpdate(assistant.copy(enabledSkills = newSkills))
+                            },
                             onManage = onNavigateToSkills,
                         )
                     } else {

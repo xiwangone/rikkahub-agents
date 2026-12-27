@@ -216,11 +216,27 @@ internal fun batchMoveOne(
             moveOverwriting(src, target, destination, copyTree, rename, deleteTree)
         }
     } catch (e: SecurityException) {
-        BatchMoveOutcome(e.message ?: "permission_denied")
+        BatchMoveOutcome(
+            error = e.message ?: "permission_denied",
+            residuals = cleanupResidualsFromSuppressed(e),
+        )
     } catch (e: IOException) {
-        BatchMoveOutcome(e.message ?: "io_error")
+        BatchMoveOutcome(
+            error = e.message ?: "io_error",
+            residuals = cleanupResidualsFromSuppressed(e),
+        )
     }
 }
+
+private val STAGING_RESIDUAL_PATTERN = Regex("^staging residual left at (.*)$")
+
+/** Extract staging paths recorded by [copyCleaningOnFailure] on suppressed exceptions. */
+private fun cleanupResidualsFromSuppressed(e: Throwable): List<String> =
+    e.suppressed.mapNotNull { suppressed ->
+        suppressed.message?.let { message ->
+            STAGING_RESIDUAL_PATTERN.matchEntire(message)?.groupValues?.get(1)
+        }
+    }
 
 /** Delete a staging path; its absolute path when cleanup fails, else null. */
 private fun cleanupResidual(file: File, deleteTree: (File) -> Boolean): String? =

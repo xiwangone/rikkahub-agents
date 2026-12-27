@@ -56,8 +56,58 @@ class SkillManager(
         return dir
     }
 
+    // Metadata list cache: scanning every skill directory and parsing each
+    // frontmatter on every call is O(installed skills) file reads per turn.
+    // The fingerprint below only stats directory entries and SKILL.md files,
+    // so external edits (install/delete/rename/content change) still miss
+    // the cache, while an unchanged library is served from memory. Mutating
+    // methods also invalidate explicitly.
+    private val skillListCache = SkillListCache()
+
+    internal fun invalidateSkillListCache() = skillListCache.invalidate()
+
     fun listSkills(localeTag: String? = null): List<SkillMetadata> {
         val tag = localeTag ?: SkillLocale.currentLocaleTag()
+        return skillListCache.get(skillListFingerprint(tag)) { loadSkills(tag) }
+    }
+
+    /**
+     * Cheap change fingerprint for [listSkills]: locale, user skill directory
+     * names, and SKILL.md (plus localized variant) mtime/length, and the same
+     * for the builtin cache mirror. Stats only, no file reads.
+     */
+    private fun skillListFingerprint(localeTag: String): String {
+        val out = StringBuilder(localeTag)
+        fun stat(file: File?) {
+            if (file == null) {
+                out.append("|-")
+            } else {
+                out.append('|').append(file.name).append(':')
+                    .append(file.lastModified()).append(':').append(file.length())
+            }
+        }
+        getSkillsDir().listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith(".") && !Files.isSymbolicLink(it.toPath()) }
+            .sortedBy { it.name }
+            .forEach { dir ->
+                out.append('\n').append(dir.name)
+                stat(dir.resolve("SKILL.md").takeIf { it.isFile })
+                stat(SkillPaths.resolveLocalizedSkillFile(dir, "SKILL.md", localeTag))
+            }
+        out.append("\n#builtins")
+        val builtinNames = runCatching {
+            context.assets.list("builtin-skills").orEmpty()
+        }.getOrDefault(emptyArray())
+        builtinNames.sorted().forEach { name ->
+            out.append('\n').append(name)
+            val dir = builtinCacheDir().resolve(name)
+            stat(dir.resolve("SKILL.md").takeIf { it.isFile })
+            stat(SkillPaths.resolveLocalizedSkillFile(dir, "SKILL.md", localeTag))
+        }
+        return out.toString()
+    }
+
+    private fun loadSkills(tag: String): List<SkillMetadata> {
         val userSkills = getSkillsDir().listFiles()
             // Hidden entries are app-internal state (version backups, staging dirs),
             // never user skills; a symlinked directory is not followed either, so a
@@ -247,6 +297,7 @@ class SkillManager(
         Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     suspend fun deleteSkill(name: String): Boolean = withContext(Dispatchers.IO) {
+        invalidateSkillListCache()
         val skillDir = resolveUserSkillDir(name)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile }
             ?: return@withContext false
         // 目录一删，里面的 .seeded 哨兵也没了，单看磁盘分不清「没装过」和「装过又删」。
@@ -305,6 +356,7 @@ class SkillManager(
      * 没落地同样返回 false，调用方必须明示失败。
      */
     suspend fun reinstallBundledSkill(name: String): Boolean {
+        invalidateSkillListCache()
         val targetDir = resolveUserSkillDir(name) ?: return false
         if (existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
             AppLog.w(TAG, "reinstallBundledSkill: could not remove old copy of $name")
@@ -383,6 +435,7 @@ class SkillManager(
      * the delete-recorded set — archived skills are not part of the seed loop.
      */
     fun installArchivedSkill(name: String): Boolean {
+        invalidateSkillListCache()
         if (name !in archivedSkillNames()) return false
         val targetDir = SkillPaths.resolveSkillDir(getSkillsDir(), name) ?: return false
         return try {
@@ -402,6 +455,7 @@ class SkillManager(
     }
 
     fun saveSkillFile(skillName: String, relativePath: String, content: String): Boolean {
+        invalidateSkillListCache()
         if (SkillPaths.isReservedFilePath(relativePath)) return false
         // The read path refuses files over the cap, so accepting a larger save
         // would strand the skill in a state that can neither open nor edit back.
@@ -436,6 +490,7 @@ class SkillManager(
     }
 
     fun saveSkillFileBytesAtomically(skillName: String, files: Map<String, ByteArray>): Boolean {
+        invalidateSkillListCache()
         // Reject an oversized SKILL.md before writing: the body read path
         // refuses it later anyway, so storing it would only create a skill
         // that lists but cannot be used.
@@ -548,6 +603,7 @@ class SkillManager(
     }
 
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
+        invalidateSkillListCache()
         if (SkillPaths.isReservedFilePath(relativePath)) return false
         val skillDir = resolveUserSkillDir(skillName)?.takeIf { it.isDirectory && it.resolve("SKILL.md").isFile } ?: return false
         // 删除按末级字面分量定位：末级是软链时只删链接本身，不删目标文件。
@@ -580,6 +636,7 @@ class SkillManager(
      * delete a default skill and we will not silently re-install it.
      */
     fun seedDefaultSkillsIfNeeded() {
+        invalidateSkillListCache()
         val assetRoot = "default-skills"
         val assetMgr = context.assets
         // 用户显式删除过的内置技能不再种回（删除记录存放在技能目录之外，不随目录被删）
@@ -970,4 +1027,30 @@ internal fun readSkillFilePrefix(file: File, limitBytes: Long): String {
         out.toByteArray()
     }
     return String(bytes, Charsets.UTF_8)
+}
+
+/**
+ * Single-entry cache for the skill metadata list, keyed by a caller-computed
+ * change fingerprint. The loader runs under the lock so concurrent callers
+ * share one scan instead of stampeding the disk.
+ */
+internal class SkillListCache {
+    private var fingerprint: String? = null
+    private var skills: List<SkillMetadata>? = null
+
+    @Synchronized
+    fun get(fingerprint: String, loader: () -> List<SkillMetadata>): List<SkillMetadata> {
+        val hit = skills
+        if (hit != null && this.fingerprint == fingerprint) return hit
+        val loaded = loader()
+        this.fingerprint = fingerprint
+        skills = loaded
+        return loaded
+    }
+
+    @Synchronized
+    fun invalidate() {
+        fingerprint = null
+        skills = null
+    }
 }

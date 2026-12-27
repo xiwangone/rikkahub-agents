@@ -277,15 +277,17 @@ class ChatToolFactory(
                 workspaceCwd,
             )
         )
-        if (assistant.enabledSkills.isNotEmpty()) {
-            addAll(
-                createSkillTools(
-                    enabledSkills = assistant.enabledSkills,
-                    allSkills = skillManager.listSkills(),
-                    skillManager = skillManager,
-                )
+        // Offered whenever skills are installed, not only when some are enabled:
+        // skill_search discovery must work for disabled and catalog-truncated
+        // skills. createSkillTools returns empty when nothing is installed.
+        addAll(
+            createSkillTools(
+                enabledSkills = assistant.enabledSkills,
+                allSkills = skillManager.listSkills(),
+                skillManager = skillManager,
+                skillCatalogBudgetChars = assistant.skillCatalogBudgetChars,
             )
-        }
+        )
     }
 
     private suspend fun createWorkspaceToolsIfReady(workspaceId: String?, cwd: String?): List<Tool> {

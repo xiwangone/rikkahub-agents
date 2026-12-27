@@ -5599,4 +5599,23 @@ Changed: %3$s</string>
   <string name="skill_export_hidden_excluded_format">Skill exported; %1$d hidden file(s) were not included</string>
   <string name="safe_mode_blocked_suspected_desc">Settings could not initialize and the damaged field could not be pinpointed. The fields below are suspects. Export the recovery snapshot first, then clear fields one by one and restart.</string>
   <string name="skill_update_remote_declared_name_format">The remote package declares the name "%1$s"; it will be installed under the current local name.</string>
+  <string name="skill_selector_filter_all">All</string>
+  <string name="skill_selector_filter_enabled">Enabled</string>
+  <string name="skill_selector_filter_disabled">Disabled</string>
+  <string name="skill_selector_count">%1$d shown · %2$d of %3$d enabled</string>
+  <string name="skill_selector_enable_filtered">Enable filtered</string>
+  <string name="skill_selector_disable_filtered">Disable filtered</string>
+  <string name="skill_selector_enable_all">Enable all</string>
+  <string name="skill_selector_disable_all">Disable all</string>
+  <string name="skill_selector_bulk_enable_title">Enable %1$d skills?</string>
+  <string name="skill_selector_bulk_enable_message">Enabling %1$d skills for this assistant. %2$d of them load automatically: their full text is added to every request, which uses context. Only enable skills from sources you trust; a skill\'s instructions can steer the assistant.</string>
+  <string name="skill_selector_bulk_disable_title">Disable %1$d skills?</string>
+  <string name="skill_selector_bulk_disable_message">Disabling %1$d skills for this assistant. They stay installed and can be enabled again.</string>
+  <string name="skill_selector_bulk_done">Enabled skills updated.</string>
+  <string name="skills_page_count">%1$d skills</string>
+  <string name="assistant_page_skill_catalog_budget">Skill catalog budget</string>
+  <string name="assistant_page_skill_catalog_budget_desc">Maximum characters of enabled-skill names and descriptions added to every request. Skills past the budget stay findable through skill search. Auto-load skills always add their full text and are not counted here.</string>
+  <string name="assistant_page_skill_catalog_budget_unlimited">Unlimited</string>
+  <string name="assistant_page_skill_catalog_budget_chars">%1$s characters</string>
+  <string name="tool_ui_skill_search_title">Skill search: %1$s</string>
 </resources>

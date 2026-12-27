@@ -212,6 +212,16 @@ fun SkillsPage() {
             }
 
             if (skills.isNotEmpty()) {
+                item(key = "skill_count") {
+                    Text(
+                        text = stringResource(R.string.skills_page_count, visibleSkills.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (skills.isNotEmpty()) {
                 item(key = "check_all_updates") {
                     OutlinedButton(
                         onClick = { vm.batchChecker.checkAllUpdates() },

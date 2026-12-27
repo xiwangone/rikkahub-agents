@@ -5602,4 +5602,23 @@
   <string name="skill_export_hidden_excluded_format">スキルをエクスポートしました。隠しファイル %1$d 件は含まれていません</string>
   <string name="safe_mode_blocked_suspected_desc">設定を初期化できず、破損したフィールドを特定できませんでした。以下は疑いのあるフィールドです。まず復旧スナップショットをエクスポートし、1つずつ消去して再起動してください。</string>
   <string name="skill_update_remote_declared_name_format">リモートパッケージの宣言名は「%1$s」です。現在のローカル名でインストールされます。</string>
+  <string name="skill_selector_filter_all">すべて</string>
+  <string name="skill_selector_filter_enabled">有効</string>
+  <string name="skill_selector_filter_disabled">無効</string>
+  <string name="skill_selector_count">%1$d 件表示 · %3$d 件中 %2$d 件有効</string>
+  <string name="skill_selector_enable_filtered">絞り込み結果を有効化</string>
+  <string name="skill_selector_disable_filtered">絞り込み結果を無効化</string>
+  <string name="skill_selector_enable_all">すべて有効化</string>
+  <string name="skill_selector_disable_all">すべて無効化</string>
+  <string name="skill_selector_bulk_enable_title">%1$d 件のスキルを有効化しますか？</string>
+  <string name="skill_selector_bulk_enable_message">このアシスタントで %1$d 件のスキルを有効化します。うち %2$d 件は自動読み込みされ、全文が毎回のリクエストに追加されてコンテキストを消費します。信頼できる提供元のスキルだけを有効化してください。スキルの指示はアシスタントの動作を誘導できます。</string>
+  <string name="skill_selector_bulk_disable_title">%1$d 件のスキルを無効化しますか？</string>
+  <string name="skill_selector_bulk_disable_message">このアシスタントで %1$d 件のスキルを無効化します。インストールは残り、再度有効化できます。</string>
+  <string name="skill_selector_bulk_done">有効なスキルを更新しました。</string>
+  <string name="skills_page_count">スキル %1$d 件</string>
+  <string name="assistant_page_skill_catalog_budget">スキルカタログ予算</string>
+  <string name="assistant_page_skill_catalog_budget_desc">リクエストごとに含める有効なスキルの名前と説明の最大文字数。予算を超えたスキルはスキル検索で見つけられます。自動読み込みスキルは常に全文が含まれ、この予算には数えません。</string>
+  <string name="assistant_page_skill_catalog_budget_unlimited">無制限</string>
+  <string name="assistant_page_skill_catalog_budget_chars">%1$s 文字</string>
+  <string name="tool_ui_skill_search_title">スキル検索: %1$s</string>
 </resources>

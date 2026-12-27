@@ -5601,4 +5601,23 @@
   <string name="skill_export_hidden_excluded_format">技能已匯出；%1$d 個隱藏檔案未包含在內</string>
   <string name="safe_mode_blocked_suspected_desc">設定無法初始化，且未能定位損壞欄位。以下為疑似欄位。先匯出復原快照，再逐個清除並重新啟動。</string>
   <string name="skill_update_remote_declared_name_format">遠端套件宣告的名稱為「%1$s」，將按目前本機名稱安裝。</string>
+  <string name="skill_selector_filter_all">全部</string>
+  <string name="skill_selector_filter_enabled">已啟用</string>
+  <string name="skill_selector_filter_disabled">未啟用</string>
+  <string name="skill_selector_count">顯示 %1$d 個 · 已啟用 %2$d/%3$d</string>
+  <string name="skill_selector_enable_filtered">啟用篩選結果</string>
+  <string name="skill_selector_disable_filtered">停用篩選結果</string>
+  <string name="skill_selector_enable_all">全部啟用</string>
+  <string name="skill_selector_disable_all">全部停用</string>
+  <string name="skill_selector_bulk_enable_title">啟用 %1$d 個技能？</string>
+  <string name="skill_selector_bulk_enable_message">將為此助手啟用 %1$d 個技能。其中 %2$d 個會自動載入：全文會加入每次請求，佔用上下文。只啟用可信來源的技能；技能指令可以引導助手行為。</string>
+  <string name="skill_selector_bulk_disable_title">停用 %1$d 個技能？</string>
+  <string name="skill_selector_bulk_disable_message">將為此助手停用 %1$d 個技能。技能仍保留安裝，可再次啟用。</string>
+  <string name="skill_selector_bulk_done">已更新啟用技能。</string>
+  <string name="skills_page_count">共 %1$d 個技能</string>
+  <string name="assistant_page_skill_catalog_budget">技能目錄預算</string>
+  <string name="assistant_page_skill_catalog_budget_desc">每次請求中加入的已啟用技能名稱與描述的字元上限。超出預算的技能仍可透過技能搜尋找到。自動載入技能始終加入全文，不計入此預算。</string>
+  <string name="assistant_page_skill_catalog_budget_unlimited">不限制</string>
+  <string name="assistant_page_skill_catalog_budget_chars">%1$s 字元</string>
+  <string name="tool_ui_skill_search_title">技能搜尋：%1$s</string>
 </resources>

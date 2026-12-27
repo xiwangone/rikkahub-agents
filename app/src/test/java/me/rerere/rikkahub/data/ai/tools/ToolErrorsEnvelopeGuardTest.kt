@@ -29,6 +29,8 @@ class ToolErrorsEnvelopeGuardTest {
         "FileBatchTools.kt" to 2,
         // 嵌套数据：逐路径删除结果每项的 error
         "FileManagerTool.kt" to 6,
+        // Nested per-item error in the move result object (split out of FileManagerTool)
+        "FileManagerMoveOps.kt" to 1,
         // 嵌套数据：batch_read 每项与删除预览对象的 error
         "FileAuditTools.kt" to 7,
         // 嵌套数据：tried_hosts 数组元素的 error

@@ -190,6 +190,9 @@ fun AssistantExtensionsPage(id: String) {
                                         }
                                     vm.updateAssistant { it.copy(enabledSkills = newSkills) }
                                 },
+                                onBulkUpdate = { newSkills ->
+                                    vm.updateAssistant { it.copy(enabledSkills = newSkills) }
+                                },
                                 onManage = { navController.navigate(Screen.Skills) },
                             )
                         }

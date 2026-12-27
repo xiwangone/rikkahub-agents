@@ -553,6 +553,40 @@ internal fun AssistantBasicContent(
                 }
             }
             formItem(
+                headlineContent = { Text(stringResource(R.string.assistant_page_skill_catalog_budget)) },
+                supportingContent = { Text(stringResource(R.string.assistant_page_skill_catalog_budget_desc)) },
+            ) {
+                // Preset picker: 0 is the unlimited escape hatch. A stored
+                // custom value (from backup/import) stays selectable as-is.
+                val budgetPresets = listOf(4_000, 8_000, 16_000, 0)
+                val budgetOptions =
+                    if (assistant.skillCatalogBudgetChars in budgetPresets) {
+                        budgetPresets
+                    } else {
+                        listOf(assistant.skillCatalogBudgetChars) + budgetPresets
+                    }
+                Select(
+                    options = budgetOptions,
+                    selectedOption = assistant.skillCatalogBudgetChars,
+                    onOptionSelected = { budget ->
+                        onUpdateAssistant { current ->
+                            current.copy(skillCatalogBudgetChars = budget)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    optionToString = { budget ->
+                        if (budget <= 0) {
+                            stringResource(R.string.assistant_page_skill_catalog_budget_unlimited)
+                        } else {
+                            stringResource(
+                                R.string.assistant_page_skill_catalog_budget_chars,
+                                "%,d".format(budget),
+                            )
+                        }
+                    },
+                )
+            }
+            formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_token_budget)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_token_budget_desc)) },
             ) {

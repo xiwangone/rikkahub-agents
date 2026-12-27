@@ -5606,4 +5606,23 @@
   <string name="skill_export_hidden_excluded_format">Навык экспортирован; скрытых файлов не включено: %1$d</string>
   <string name="safe_mode_blocked_suspected_desc">Не удалось инициализировать настройки и точно определить повреждённое поле. Ниже — подозреваемые поля. Сначала экспортируйте снимок восстановления, затем очищайте поля по одному и перезапускайте приложение.</string>
   <string name="skill_update_remote_declared_name_format">Удалённый пакет заявляет имя «%1$s»; он будет установлен под текущим локальным именем.</string>
+  <string name="skill_selector_filter_all">Все</string>
+  <string name="skill_selector_filter_enabled">Включённые</string>
+  <string name="skill_selector_filter_disabled">Отключённые</string>
+  <string name="skill_selector_count">Показано: %1$d · включено %2$d из %3$d</string>
+  <string name="skill_selector_enable_filtered">Включить отфильтрованные</string>
+  <string name="skill_selector_disable_filtered">Отключить отфильтрованные</string>
+  <string name="skill_selector_enable_all">Включить все</string>
+  <string name="skill_selector_disable_all">Отключить все</string>
+  <string name="skill_selector_bulk_enable_title">Включить навыки (%1$d)?</string>
+  <string name="skill_selector_bulk_enable_message">Для этого ассистента будут включены навыки: %1$d. Из них %2$d загружаются автоматически: их полный текст добавляется в каждый запрос и занимает контекст. Включайте только навыки из доверенных источников; инструкции навыка могут направлять поведение ассистента.</string>
+  <string name="skill_selector_bulk_disable_title">Отключить навыки (%1$d)?</string>
+  <string name="skill_selector_bulk_disable_message">Для этого ассистента будут отключены навыки: %1$d. Они останутся установленными и их можно включить снова.</string>
+  <string name="skill_selector_bulk_done">Включённые навыки обновлены.</string>
+  <string name="skills_page_count">Навыков: %1$d</string>
+  <string name="assistant_page_skill_catalog_budget">Бюджет каталога навыков</string>
+  <string name="assistant_page_skill_catalog_budget_desc">Максимум символов названий и описаний включённых навыков в каждом запросе. Навыки сверх бюджета можно найти поиском навыков. Автозагружаемые навыки всегда добавляются полностью и в этот бюджет не входят.</string>
+  <string name="assistant_page_skill_catalog_budget_unlimited">Без ограничений</string>
+  <string name="assistant_page_skill_catalog_budget_chars">%1$s символов</string>
+  <string name="tool_ui_skill_search_title">Поиск навыков: %1$s</string>
 </resources>
