@@ -136,6 +136,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingsSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingTTSPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
+import me.rerere.rikkahub.ui.pages.agy.AgyClientPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAcpSubagentPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSubAgentsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingTelegramPage
@@ -179,6 +180,8 @@ class RouteActivity : ComponentActivity() {
         const val EXTRA_CHATGPT_PROVIDER_ID = "chatgpt_provider_id"
         const val EXTRA_OPEN_GEMINI_SETTINGS = "open_gemini_settings"
         const val EXTRA_OPEN_WEB_SERVER_SETTINGS = "open_web_server_settings"
+        const val EXTRA_OPEN_AGY_CLIENT = "open_agy_client"
+        const val EXTRA_AGY_CLIENT_HOST = "agy_client_host"
 
         /** 保存/恢复导航栈中的会话 id，避免界面重建后落到新会话。 */
         private const val KEY_CHAT_STACK = "rikkahub_chat_stack"
@@ -500,6 +503,14 @@ class RouteActivity : ComponentActivity() {
                 if (backStack.lastOrNull() != destination) backStack.add(destination)
                 intent.removeExtra(EXTRA_OPEN_WEB_SERVER_SETTINGS)
             }
+            if (intent.getBooleanExtra(EXTRA_OPEN_AGY_CLIENT, false)) {
+                val destination = Screen.AgyClient(
+                    intent.getStringExtra(EXTRA_AGY_CLIENT_HOST).orEmpty(),
+                )
+                if (backStack.lastOrNull() != destination) backStack.add(destination)
+                intent.removeExtra(EXTRA_OPEN_AGY_CLIENT)
+                intent.removeExtra(EXTRA_AGY_CLIENT_HOST)
+            }
             // Deep link was already consumed into the initial back stack above; clear it so a
             // future recreation with the same Intent doesn't re-push it (mirrors how
             // EXTRA_OPEN_CODEX_SETTINGS is cleared above).
@@ -759,6 +770,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SettingAcpSubagent> {
                                 SettingAcpSubagentPage()
+                            }
+
+                            entry<Screen.AgyClient> { key ->
+                                AgyClientPage(hostName = key.hostName)
                             }
 
                             entry<Screen.SettingFiles> {
@@ -1122,6 +1137,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingAcpSubagent : Screen
+
+    @Serializable
+    data class AgyClient(val hostName: String) : Screen
 
 
     @Serializable

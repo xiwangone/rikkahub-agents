@@ -47,6 +47,8 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.SelectTextField
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -94,6 +96,7 @@ fun SettingAcpSubagentPage() {
     val sshHostRepository: SshHostRepository = koinInject()
     val vaultRepo: me.rerere.rikkahub.data.vault.CredentialVaultRepository = koinInject()
     val settings = LocalSettings.current
+    val navigator = LocalNavController.current
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -255,6 +258,15 @@ fun SettingAcpSubagentPage() {
                         }
                     }
                 }
+            }
+
+            item {
+                AgyBindSection(
+                    hostName = settings.acpSubagentHostName,
+                    onOpenClient = {
+                        navigator.navigate(Screen.AgyClient(settings.acpSubagentHostName))
+                    },
+                )
             }
 
             item {

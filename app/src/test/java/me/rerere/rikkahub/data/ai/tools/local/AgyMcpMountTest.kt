@@ -1,0 +1,99 @@
+package me.rerere.rikkahub.data.ai.tools.local
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgyMcpMountTest {
+    private class FakeTools : AgyMcpTools {
+        override suspend fun memorySearch(query: String, limit: Int): String =
+            "memory:$query:$limit"
+
+        override suspend fun vaultList(query: String): String = "vault-list:$query"
+
+        override suspend fun vaultDescribe(name: String): String = "vault-describe:$name"
+    }
+
+    private fun request(json: String): JsonObject =
+        Json.parseToJsonElement(json).jsonObject
+
+    @Test
+    fun initializeAndToolsList() = runBlocking {
+        val init = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"""),
+            FakeTools(),
+        )
+        val result = init?.get("result")?.jsonObject
+        assertEquals("yao", result?.get("serverInfo")?.jsonObject?.get("name")?.jsonPrimitive?.content)
+        val list = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}"""),
+            FakeTools(),
+        )
+        val tools = list?.get("result")?.jsonObject?.get("tools")?.jsonArray
+        assertEquals(3, tools?.size)
+        val names = tools?.map { it.jsonObject["name"]?.jsonPrimitive?.content }
+        assertEquals(listOf("memory_search", "vault_list", "vault_describe"), names)
+    }
+
+    @Test
+    fun toolsCallRoutesAndCapsLimit() = runBlocking {
+        val call = agyMcpHandle(
+            request(
+                """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"eos","limit":999}}}""",
+            ),
+            FakeTools(),
+        )
+        val text = call?.get("result")?.jsonObject?.get("content")?.jsonArray
+            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content
+        assertEquals("memory:eos:20", text)
+    }
+
+    @Test
+    fun unknownToolAndNotification() = runBlocking {
+        val unknown = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"vault_value"}}"""),
+            FakeTools(),
+        )
+        assertTrue(unknown?.containsKey("error") == true)
+        val notification = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","method":"notifications/initialized"}"""),
+            FakeTools(),
+        )
+        assertNull(notification)
+    }
+
+    @Test
+    fun serversEntryCarriesBearerHeader() {
+        val entry = agyMcpServersEntry("http://127.0.0.1:1234/mcp", "tok")
+        assertEquals("http", entry["type"]?.jsonPrimitive?.content)
+        val header = (entry["headers"] as JsonArray).first().jsonObject
+        assertEquals("Bearer tok", header["value"]?.jsonPrimitive?.content)
+        val params = acpSessionNewParams("cwd", JsonArray(listOf(entry)))
+        assertEquals(1, (params["mcpServers"] as JsonArray).size)
+        val bare = acpSessionNewParams("cwd")
+        assertEquals(0, (bare["mcpServers"] as JsonArray).size)
+    }
+
+    @Test
+    fun tokenMatchesConstantTimeShape() {
+        assertTrue(agyMcpTokenMatches("Bearer abc", "abc"))
+        assertFalse(agyMcpTokenMatches("Bearer abd", "abc"))
+        assertFalse(agyMcpTokenMatches("", "abc"))
+    }
+
+    @Test
+    fun trashedDetectionFromMeta() {
+        assertTrue(agyMcpIsTrashed("""{"trashed_at":"123"}"""))
+        assertFalse(agyMcpIsTrashed("""{"endpoint":"https://example.com"}"""))
+        assertFalse(agyMcpIsTrashed(""))
+    }
+}

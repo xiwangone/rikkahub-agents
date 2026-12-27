@@ -1,0 +1,601 @@
+package me.rerere.rikkahub.ui.pages.setting
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Robot01
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.local.AgyBindState
+import me.rerere.rikkahub.data.ai.tools.local.AgyLoginHandle
+import me.rerere.rikkahub.data.ai.tools.local.AgyUsageBucket
+import me.rerere.rikkahub.data.ai.tools.local.agyChannelFor
+import me.rerere.rikkahub.data.ai.tools.local.agyLoginFormUnsupported
+import me.rerere.rikkahub.data.ai.tools.local.agyMcpConfigSnippet
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.workspace.WorkspaceManager
+import me.rerere.rikkahub.data.repository.SshHostRepository
+import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.context.LocalToaster
+import org.koin.compose.koinInject
+
+private const val AGY_BIND_TIMEOUT_MS = 10 * 60 * 1000L
+private const val AGY_INSTALL_COMMAND =
+    "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+
+/**
+ * agy sign-in binding card for the selected host. State is measured live on
+ * the host every time; nothing about the account is stored in the app. The
+ * client entry opens the ACP client page for the same host.
+ */
+@Composable
+internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val repo: SshHostRepository = koinInject()
+    val vaultRepo: CredentialVaultRepository = koinInject()
+    val settingsStore: SettingsStore = koinInject()
+    val workspaceManager: WorkspaceManager = koinInject()
+    val workspaceRepository: WorkspaceRepository = koinInject()
+    val settings = LocalSettings.current
+    val client = remember(
+        context, repo, vaultRepo, settings.agyChannel, hostName,
+        settings.agySandboxRoot, settings.agyDirectHost,
+        settings.agyDirectPort, settings.agyDirectTokenRef,
+    ) {
+        agyChannelFor(
+            me.rerere.rikkahub.data.ai.tools.local.AgyChannelConfig(
+            channel = settings.agyChannel,
+            sshHostName = hostName,
+            sandboxRoot = settings.agySandboxRoot,
+            directHost = settings.agyDirectHost,
+            directPort = settings.agyDirectPort,
+            directTokenRef = settings.agyDirectTokenRef,
+            context = context.applicationContext,
+            repo = repo,
+            vaultRepository = vaultRepo,
+            workspaceManager = workspaceManager,
+            workspaceRepository = workspaceRepository,
+        )
+        )
+    }
+    val scope = rememberCoroutineScope()
+    val toaster = LocalToaster.current
+    var state by remember(hostName) { mutableStateOf<AgyBindState>(AgyBindState.Unknown) }
+    var loginHandle by remember { mutableStateOf<AgyLoginHandle?>(null) }
+    var showRebindConfirm by remember { mutableStateOf(false) }
+    var usageBuckets by remember { mutableStateOf<List<AgyUsageBucket>?>(null) }
+    var usageError by remember { mutableStateOf<String?>(null) }
+    var usageLoading by remember { mutableStateOf(false) }
+
+    fun refreshUsage() {
+        usageLoading = true
+        scope.launch {
+            runCatching { client.usageBuckets() }
+                .onSuccess { buckets ->
+                    usageBuckets = buckets
+                    usageError = null
+                }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    usageError = e.message ?: e.javaClass.simpleName
+                }
+            usageLoading = false
+        }
+    }
+
+    fun refresh() {
+        if (settings.agyChannel == "ssh" && hostName.isBlank()) {
+            state = AgyBindState.Unknown
+            return
+        }
+        state = AgyBindState.Checking
+        scope.launch {
+            state = client.probeBindState()
+        }
+    }
+
+    LaunchedEffect(hostName, settings.agyChannel, settings.agyDirectHost) { refresh() }
+
+    fun startBind() {
+        scope.launch {
+            runCatching { client.startLogin() }
+                .onSuccess { loginHandle = it }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    state = AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
+                }
+        }
+    }
+
+    CardGroup(
+        modifier = Modifier.fillMaxWidth(),
+        title = { Text(stringResource(R.string.agy_bind_title)) },
+    ) {
+        formItem(
+            leadingContent = { CardGroupIcon(HugeIcons.Robot01) },
+            headlineContent = { Text(stringResource(R.string.agy_bind_desc)) },
+            supportingContent = {
+                Text(
+                    when (val s = state) {
+                        AgyBindState.Unknown -> stringResource(R.string.agy_bind_desc)
+                        AgyBindState.Checking -> stringResource(R.string.agy_status_checking)
+                        is AgyBindState.NotInstalled ->
+                            stringResource(R.string.agy_status_not_installed)
+                        is AgyBindState.SignedOut ->
+                            stringResource(R.string.agy_status_signed_out)
+                        is AgyBindState.SignedIn -> stringResource(
+                            R.string.agy_status_signed_in,
+                            s.maskedEmail ?: s.version ?: "",
+                        )
+                        is AgyBindState.Failed ->
+                            stringResource(R.string.agy_status_failed, s.message)
+                    },
+                )
+            },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    "ssh" to R.string.agy_channel_ssh,
+                    "sandbox" to R.string.agy_channel_sandbox,
+                    "direct" to R.string.agy_channel_direct,
+                ).forEach { (value, labelRes) ->
+                    if (settings.agyChannel == value) {
+                        Button(onClick = {}, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(labelRes))
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    settingsStore.update { it.copy(agyChannel = value) }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(stringResource(labelRes)) }
+                    }
+                }
+            }
+            if (settings.agyChannel == "direct") {
+                OutlinedTextField(
+                    value = settings.agyDirectHost,
+                    onValueChange = { text ->
+                        scope.launch {
+                            settingsStore.update { it.copy(agyDirectHost = text.trim()) }
+                        }
+                    },
+                    label = { Text(stringResource(R.string.agy_direct_host)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = settings.agyDirectPort.toString(),
+                    onValueChange = { text ->
+                        text.toIntOrNull()?.let { port ->
+                            scope.launch {
+                                settingsStore.update { it.copy(agyDirectPort = port) }
+                            }
+                        }
+                    },
+                    label = { Text(stringResource(R.string.agy_direct_port)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = settings.agyDirectTokenRef,
+                    onValueChange = { text ->
+                        scope.launch {
+                            settingsStore.update { it.copy(agyDirectTokenRef = text.trim()) }
+                        }
+                    },
+                    label = { Text(stringResource(R.string.agy_direct_token_ref)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.agy_direct_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state is AgyBindState.NotInstalled) {
+                Text(
+                    text = stringResource(R.string.agy_install_hint, AGY_INSTALL_COMMAND),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (state) {
+                    is AgyBindState.SignedIn -> {
+                        Button(onClick = onOpenClient, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.agy_open_client))
+                        }
+                        OutlinedButton(
+                            onClick = { showRebindConfirm = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.agy_rebind_button))
+                        }
+                    }
+                    AgyBindState.Checking -> {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    }
+                    else -> {
+                        Button(
+                            onClick = { startBind() },
+                            enabled = loginHandle == null,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.agy_bind_button))
+                        }
+                        OutlinedButton(onClick = { refresh() }, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.agy_status_recheck))
+                        }
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.agy_bind_credential_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.agy_mcp_mount_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = settings.agyMcpMountEnabled,
+                    onCheckedChange = { wanted ->
+                        scope.launch {
+                            settingsStore.update { it.copy(agyMcpMountEnabled = wanted) }
+                        }
+                    },
+                )
+            }
+            Text(
+                text = stringResource(R.string.agy_mcp_mount_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (settings.agyMcpMountEnabled) {
+                Text(
+                    text = stringResource(
+                        R.string.agy_mcp_config_hint,
+                        agyMcpConfigSnippet("http://127.0.0.1:<port>/mcp"),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.agy_usage_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                OutlinedButton(onClick = { refreshUsage() }, enabled = !usageLoading) {
+                    Text(stringResource(R.string.agy_usage_refresh))
+                }
+            }
+            when {
+                usageLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                usageError != null -> Text(
+                    text = stringResource(R.string.agy_usage_failed, usageError.orEmpty()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                usageBuckets != null && usageBuckets.orEmpty().isEmpty() -> Text(
+                    text = stringResource(R.string.agy_usage_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> usageBuckets.orEmpty().forEach { bucket ->
+                    val percent = bucket.remainingFraction
+                        ?.let { (it * 100).toInt().toString() } ?: "-"
+                    Text(
+                        text = stringResource(
+                            R.string.agy_usage_remaining,
+                            bucket.group, bucket.name, percent,
+                        ) + (bucket.resetTime?.let {
+                            " · " + stringResource(R.string.agy_usage_reset, it)
+                        } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showRebindConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRebindConfirm = false },
+            title = { Text(stringResource(R.string.agy_rebind_confirm_title)) },
+            text = { Text(stringResource(R.string.agy_rebind_confirm_desc)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRebindConfirm = false
+                    startBind()
+                }) { Text(stringResource(R.string.agy_rebind_button)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRebindConfirm = false }) {
+                    Text(stringResource(R.string.agy_bind_cancel))
+                }
+            },
+        )
+    }
+
+    loginHandle?.let { handle ->
+        AgyLoginDialog(
+            handle = handle,
+            onDismiss = { success ->
+                loginHandle = null
+                if (success) {
+                    toaster.show(resources.getString(R.string.agy_bind_success))
+                }
+                refresh()
+            },
+            onUnsupportedForm = {
+                // Older CLI builds reject `acp --login`; retry once with the
+                // plain no-browser sign-in form.
+                loginHandle = null
+                scope.launch {
+                    runCatching { client.startLoginFallback() }
+                        .onSuccess { loginHandle = it }
+                        .onFailure { e ->
+                            if (e is CancellationException) throw e
+                            state = AgyBindState.Failed(
+                                e.message ?: e.javaClass.simpleName,
+                            )
+                        }
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Sign-in dialog: QR code and browser button for the login URL, then a
+ * password-style field for the authorization code. The code is forwarded to
+ * the agent process and cleared from state immediately after submission.
+ */
+@Composable
+private fun AgyLoginDialog(
+    handle: AgyLoginHandle,
+    onDismiss: (Boolean) -> Unit,
+    onUnsupportedForm: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val loginUrl by handle.loginUrl.collectAsState()
+    val exitCode by handle.exitCode.collectAsState()
+    var code by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
+    var timedOut by remember { mutableStateOf(false) }
+    var remainingSeconds by remember { mutableStateOf(AGY_BIND_TIMEOUT_MS / 1000) }
+
+    DisposableEffect(handle) {
+        onDispose { /* Handle lifetime is owned by the caller callbacks. */ }
+    }
+
+    // Overall binding budget; expiry cancels the remote login process.
+    LaunchedEffect(handle) {
+        val deadline = System.currentTimeMillis() + AGY_BIND_TIMEOUT_MS
+        while (handle.exitCode.value == null) {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) {
+                timedOut = true
+                handle.cancel()
+                break
+            }
+            remainingSeconds = (left + 999) / 1000
+            delay(500)
+        }
+    }
+
+    LaunchedEffect(exitCode) {
+        val codeValue = exitCode ?: return@LaunchedEffect
+        if (codeValue == 0) {
+            handle.close()
+            onDismiss(true)
+        } else if (loginUrl == null &&
+            agyLoginFormUnsupported(handle.stderrTail() + handle.outputTail.value)
+        ) {
+            handle.cancel()
+            onUnsupportedForm()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            handle.cancel()
+            onDismiss(false)
+        },
+        title = { Text(stringResource(R.string.agy_bind_title)) },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val url = loginUrl
+                when {
+                    timedOut -> Text(stringResource(R.string.agy_bind_timeout))
+                    exitCode != null && exitCode != 0 -> Text(
+                        stringResource(
+                            R.string.agy_bind_failed,
+                            handle.stderrTail().ifBlank { "exit $exitCode" },
+                        ),
+                    )
+                    url == null -> {
+                        CircularProgressIndicator()
+                        Text(stringResource(R.string.agy_bind_waiting_url))
+                    }
+                    else -> {
+                        Text(stringResource(R.string.agy_bind_scan_hint))
+                        Text(
+                            text = stringResource(
+                                R.string.agy_bind_expires_in,
+                                remainingSeconds / 60,
+                                remainingSeconds % 60,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        QrCodeImage(url)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                                )
+                            }) { Text(stringResource(R.string.agy_bind_open_browser)) }
+                            OutlinedButton(onClick = {
+                                val clipboard = context.getSystemService(
+                                    Context.CLIPBOARD_SERVICE,
+                                ) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText(url, url))
+                            }) { Text(stringResource(R.string.agy_bind_copy_link)) }
+                        }
+                        OutlinedTextField(
+                            value = code,
+                            onValueChange = { code = it },
+                            label = { Text(stringResource(R.string.agy_bind_code_label)) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            enabled = !submitted,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (submitted) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                Text(stringResource(R.string.agy_bind_verifying))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (loginUrl != null && exitCode == null && !timedOut) {
+                TextButton(
+                    enabled = code.isNotBlank() && !submitted,
+                    onClick = {
+                        val pasted = code
+                        code = ""
+                        submitted = true
+                        scope.launch {
+                            runCatching { handle.submitCode(pasted) }
+                                .onFailure { submitted = false }
+                        }
+                    },
+                ) { Text(stringResource(R.string.agy_bind_code_submit)) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                handle.cancel()
+                onDismiss(false)
+            }) { Text(stringResource(R.string.agy_bind_cancel)) }
+        },
+    )
+}
+
+/** QR bitmap for one URL, generated locally with the bundled zxing core. */
+@Composable
+private fun QrCodeImage(content: String) {
+    var bitmap by remember(content) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(content) {
+        bitmap = withContext(Dispatchers.Default) {
+            runCatching {
+                val size = 640
+                val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+                for (x in 0 until size) {
+                    for (y in 0 until size) {
+                        bmp.setPixel(
+                            x,
+                            y,
+                            if (matrix[x, y]) android.graphics.Color.BLACK
+                            else android.graphics.Color.WHITE,
+                        )
+                    }
+                }
+                bmp
+            }.getOrNull()
+        }
+    }
+    bitmap?.let {
+        Image(
+            bitmap = it.asImageBitmap(),
+            contentDescription = null,
+            modifier = Modifier
+                .size(220.dp)
+                .padding(4.dp),
+        )
+    }
+}

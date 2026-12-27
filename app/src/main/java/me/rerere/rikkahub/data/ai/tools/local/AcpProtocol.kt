@@ -96,11 +96,18 @@ internal fun acpInitializeParams(clientName: String, clientVersion: String): Jso
         )
     }
 
-/** `session/new` params for a working directory; no MCP servers are offered. */
-internal fun acpSessionNewParams(cwd: String): JsonObject =
+/**
+ * `session/new` params for a working directory. [mcpServers] offers MCP
+ * servers through the agent's supported extension mechanism; empty by
+ * default so sessions mount nothing unless the user enabled it.
+ */
+internal fun acpSessionNewParams(
+    cwd: String,
+    mcpServers: JsonArray = JsonArray(emptyList()),
+): JsonObject =
     buildJsonObject {
         put("cwd", cwd)
-        put("mcpServers", JsonArray(emptyList()))
+        put("mcpServers", mcpServers)
     }
 
 /** `session/prompt` params carrying one plain-text prompt block. */

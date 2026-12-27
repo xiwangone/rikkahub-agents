@@ -266,6 +266,18 @@ data class Settings(
     val acpSubagentCwd: String = "",
     /** ACP 子代理默认模型 id（空 = 远端代理默认模型）。 */
     val acpSubagentModel: String = "",
+    /** agy client channel: "ssh" (saved host), "sandbox" (local workspace) or "direct" (LAN bridge). */
+    val agyChannel: String = "ssh",
+    /** Local workspace root used by the sandbox channel (empty = first local workspace). */
+    val agySandboxRoot: String = "",
+    /** LAN bridge host for the direct channel. Plaintext is private-network only. */
+    val agyDirectHost: String = "",
+    /** LAN bridge port for the direct channel. */
+    val agyDirectPort: Int = 8765,
+    /** Vault credential name holding the LAN bridge token (never the token itself). */
+    val agyDirectTokenRef: String = "",
+    /** Offer memory search and the credential catalogue to the agent over MCP. Default off. */
+    val agyMcpMountEnabled: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     /** 备份包整包口令加密总开关（WebDAV/S3/本地全通道生效；默认关=明文兼容旧包）。 */
     val backupEncryptionEnabled: Boolean = false,

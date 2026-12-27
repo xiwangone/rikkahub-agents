@@ -1,0 +1,423 @@
+package me.rerere.rikkahub.data.ai.tools.local
+
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.vault.CredentialMeta
+import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+
+private const val TAG_AGY_MCP = "AgyMcpMount"
+private const val AGY_MCP_MAX_BODY_BYTES = 256 * 1024
+private const val AGY_MCP_MEMORY_LIMIT = 20
+private const val AGY_MCP_VAULT_LIMIT = 50
+private const val AGY_MCP_TEXT_CAP = 12_000
+
+/**
+ * MCP mount for the external-agent client: the app offers its memory and
+ * credential catalogue to the agent over the agent's supported MCP
+ * extension mechanism. The agent loop, tools and context stay the agent's;
+ * this surface is read-only. Memory search returns matching entries.
+ * Credential tools return names, references and usage-posture summaries
+ * only: values are never decrypted here, never enter MCP responses, and
+ * stay behind the existing approval and session-authorization paths.
+ * The endpoint exists only while a client session is open and the user
+ * has enabled the mount; every request needs the per-session token.
+ */
+
+/** Tool implementations behind the MCP surface; text results, capped. */
+internal interface AgyMcpTools {
+    suspend fun memorySearch(query: String, limit: Int): String
+    suspend fun vaultList(query: String): String
+    suspend fun vaultDescribe(name: String): String
+}
+
+/** MCP `mcpServers` entry offered to the agent in session params. */
+internal fun agyMcpServersEntry(url: String, token: String): JsonObject =
+    buildJsonObject {
+        put("name", "yao")
+        put("type", "http")
+        put("url", url)
+        put(
+            "headers",
+            JsonArray(
+                listOf(
+                    buildJsonObject {
+                        put("name", "Authorization")
+                        put("value", "Bearer $token")
+                    },
+                ),
+            ),
+        )
+    }
+
+/** Manual configuration fallback for hosts reached outside a session. */
+internal fun agyMcpConfigSnippet(url: String): String =
+    "agy mcp add --type http --header \"Authorization: Bearer <session-token>\" yao $url"
+
+/** Handle one MCP JSON-RPC message; null for notifications. */
+internal suspend fun agyMcpHandle(request: JsonObject, tools: AgyMcpTools): JsonObject? {
+    val id: JsonElement = request["id"] ?: return null
+    val method = request.optString("method") ?: return agyMcpError(id, -32600, "missing method")
+    val params = request["params"]?.jsonObjectOrNull ?: JsonObject(emptyMap())
+    val outcome = runCatching {
+        when (method) {
+            "initialize" -> agyMcpResult(
+                id,
+                buildJsonObject {
+                    put("protocolVersion", params.optString("protocolVersion") ?: "2025-03-26")
+                    put("capabilities", buildJsonObject { put("tools", buildJsonObject {}) })
+                    put(
+                        "serverInfo",
+                        buildJsonObject {
+                            put("name", "yao")
+                            put("version", "1")
+                        },
+                    )
+                    put(
+                        "instructions",
+                        "Read-only memory search and credential catalogue. " +
+                            "Credential values are never returned; use the \$\$name reference " +
+                            "with the app's approval flow to inject a value.",
+                    )
+                },
+            )
+            "ping" -> agyMcpResult(id, buildJsonObject {})
+            "tools/list" -> agyMcpResult(
+                id,
+                buildJsonObject { put("tools", agyMcpToolDefinitions()) },
+            )
+            "tools/call" -> agyMcpCallTool(id, params, tools)
+            else -> agyMcpError(id, -32601, "method not found: $method")
+        }
+    }
+    return outcome.getOrElse { e ->
+        if (e is CancellationException) throw e
+        AppLog.w(TAG_AGY_MCP, "tool call failed: ${e.javaClass.simpleName}")
+        agyMcpError(id, -32603, "internal error")
+    }
+}
+
+private suspend fun agyMcpCallTool(
+    id: JsonElement,
+    params: JsonObject,
+    tools: AgyMcpTools,
+): JsonObject {
+    val name = params.optString("name") ?: return agyMcpError(id, -32602, "missing tool name")
+    val args = params["arguments"]?.jsonObjectOrNull ?: JsonObject(emptyMap())
+    val text = when (name) {
+        "memory_search" -> tools.memorySearch(
+            args.optString("query").orEmpty(),
+            (args["limit"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                ?.coerceIn(1, AGY_MCP_MEMORY_LIMIT) ?: 10,
+        )
+        "vault_list" -> tools.vaultList(args.optString("query").orEmpty())
+        "vault_describe" -> tools.vaultDescribe(args.optString("name").orEmpty())
+        else -> return agyMcpError(id, -32602, "unknown tool: $name")
+    }
+    return agyMcpResult(
+        id,
+        buildJsonObject {
+            put(
+                "content",
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("type", "text")
+                            put("text", text.take(AGY_MCP_TEXT_CAP))
+                        },
+                    ),
+                ),
+            )
+            put("isError", false)
+        },
+    )
+}
+
+private fun agyMcpToolDefinitions(): JsonArray = JsonArray(
+    listOf(
+        agyMcpTool(
+            "memory_search",
+            "Search the user's stored memories (read-only). Returns matching entries with tier.",
+            listOf("query" to "string", "limit" to "integer"),
+            required = listOf("query"),
+        ),
+        agyMcpTool(
+            "vault_list",
+            "List credential catalogue entries matching a query: name, type, group, " +
+                "description and usage posture. Values are never returned.",
+            listOf("query" to "string"),
+            required = emptyList(),
+        ),
+        agyMcpTool(
+            "vault_describe",
+            "Describe one credential by name: reference, type, endpoint and injection " +
+                "posture summary. The value is never returned.",
+            listOf("name" to "string"),
+            required = listOf("name"),
+        ),
+    ),
+)
+
+private fun agyMcpTool(
+    name: String,
+    description: String,
+    properties: List<Pair<String, String>>,
+    required: List<String>,
+): JsonObject = buildJsonObject {
+    put("name", name)
+    put("description", description)
+    put(
+        "inputSchema",
+        buildJsonObject {
+            put("type", "object")
+            put(
+                "properties",
+                buildJsonObject {
+                    properties.forEach { (key, type) ->
+                        put(key, buildJsonObject { put("type", type) })
+                    }
+                },
+            )
+            put("required", JsonArray(required.map { JsonPrimitive(it) }))
+        },
+    )
+}
+
+private fun agyMcpResult(id: JsonElement, result: JsonObject): JsonObject =
+    buildJsonObject {
+        put("jsonrpc", "2.0")
+        put("id", id)
+        put("result", result)
+    }
+
+private fun agyMcpError(id: JsonElement, code: Int, message: String): JsonObject =
+    buildJsonObject {
+        put("jsonrpc", "2.0")
+        put("id", id)
+        put(
+            "error",
+            buildJsonObject {
+                put("code", code)
+                put("message", message)
+            },
+        )
+    }
+
+/**
+ * Read-only tool provider over the app repositories. Credential summaries
+ * are built from catalogue fields and whitelisted posture metadata only;
+ * account-like identifiers and the encrypted value are never read out.
+ */
+internal class AgyMcpToolProvider(
+    private val memoryRepository: MemoryRepository,
+    private val vaultRepository: CredentialVaultRepository,
+) : AgyMcpTools {
+    override suspend fun memorySearch(query: String, limit: Int): String {
+        val needle = query.trim()
+        if (needle.isEmpty()) return "query is empty"
+        val global = memoryRepository.getGlobalMemories()
+        val hits = global.filter { it.content.contains(needle, ignoreCase = true) }
+            .take(limit.coerceIn(1, AGY_MCP_MEMORY_LIMIT))
+        if (hits.isEmpty()) return "no memories match"
+        return hits.joinToString("\n") { "- [${it.tier}] ${it.content}" }
+    }
+
+    override suspend fun vaultList(query: String): String {
+        val needle = query.trim()
+        val entries = vaultRepository.getAll()
+            .filter { !agyMcpIsTrashed(it.metaJson) }
+            .filter {
+                needle.isEmpty() ||
+                    it.name.contains(needle, ignoreCase = true) ||
+                    it.description.contains(needle, ignoreCase = true) ||
+                    it.type.contains(needle, ignoreCase = true) ||
+                    it.grp.contains(needle, ignoreCase = true)
+            }
+            .take(AGY_MCP_VAULT_LIMIT)
+        if (entries.isEmpty()) return "no credentials match"
+        return entries.joinToString("\n") { entry ->
+            "- \$\$${entry.name} type=${entry.type.ifBlank { "unknown" }} " +
+                "group=${entry.grp} ${entry.description}".trim()
+        }
+    }
+
+    override suspend fun vaultDescribe(name: String): String {
+        val entry = vaultRepository.getByName(name.trim())
+            ?: return "no credential named ${name.trim()}"
+        if (agyMcpIsTrashed(entry.metaJson)) return "no credential named ${name.trim()}"
+        val meta = CredentialMeta.decode(entry.metaJson)
+        val posture = AGY_MCP_POSTURE_KEYS.mapNotNull { key ->
+            meta[key]?.takeIf { it.isNotBlank() }?.let { "$key=$it" }
+        }
+        return buildString {
+            appendLine("reference: \$\$${entry.name}")
+            appendLine("type: ${entry.type.ifBlank { "unknown" }}")
+            appendLine("group: ${entry.grp}")
+            if (entry.description.isNotBlank()) appendLine("description: ${entry.description}")
+            if (posture.isNotEmpty()) appendLine("posture: ${posture.joinToString(", ")}")
+            append("value: not exposed over MCP; injection needs app approval")
+        }
+    }
+}
+
+private val AGY_MCP_POSTURE_KEYS = listOf(
+    "endpoint", "path", "header", "prefix", "query_param",
+    "preset_id", "posture_name", "posture_mode", "sign_profile",
+    "field_names",
+)
+
+internal fun agyMcpIsTrashed(metaJson: String): Boolean =
+    CredentialMeta.decode(metaJson)["trashed_at"]?.isNotBlank() == true
+
+/**
+ * Minimal streamable-HTTP MCP endpoint for one client session. Binds
+ * loopback unless the direct channel needs LAN reachability; the
+ * per-session bearer token is required either way and compared in
+ * constant time. Request and response bodies are never logged.
+ */
+internal class AgyMcpHttpServer(
+    private val tools: AgyMcpTools,
+    bindAllInterfaces: Boolean,
+) {
+    val token: String = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(it) }
+    private val socket = ServerSocket(
+        0,
+        16,
+        if (bindAllInterfaces) null else InetAddress.getByName("127.0.0.1"),
+    )
+    val port: Int get() = socket.localPort
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun start() {
+        scope.launch {
+            while (!socket.isClosed) {
+                val client = try {
+                    socket.accept()
+                } catch (e: java.io.IOException) {
+                    if (!socket.isClosed) {
+                        AppLog.w(TAG_AGY_MCP, "accept failed: ${e.javaClass.simpleName}")
+                    }
+                    break
+                }
+                launch { handle(client) }
+            }
+        }
+    }
+
+    fun close() {
+        runCatching { socket.close() }
+        scope.cancel()
+    }
+
+    private data class HttpRequest(
+        val requestLine: String,
+        val contentLength: Int,
+        val authorized: Boolean,
+        val reader: BufferedReader,
+    )
+
+    private fun readRequestHead(conn: Socket): HttpRequest? {
+        val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.UTF_8))
+        val requestLine = reader.readLine() ?: return null
+        var contentLength = 0
+        var authorized = false
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val header = line.substring(0, colon).trim().lowercase()
+            val value = line.substring(colon + 1).trim()
+            when (header) {
+                "content-length" -> contentLength = value.toIntOrNull() ?: 0
+                "authorization" -> authorized = agyMcpTokenMatches(value, token)
+            }
+        }
+        return HttpRequest(requestLine, contentLength, authorized, reader)
+    }
+
+    private fun handle(client: Socket) {
+        client.use { conn ->
+            conn.soTimeout = 30_000
+            val head = readRequestHead(conn) ?: return
+            val requestLine = head.requestLine
+            val contentLength = head.contentLength
+            val reader = head.reader
+            val out = conn.getOutputStream()
+            fun respond(status: String, body: String) {
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                out.write(
+                    ("HTTP/1.1 $status\r\nContent-Type: application/json\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+                        .toByteArray(Charsets.UTF_8),
+                )
+                out.write(bytes)
+                out.flush()
+            }
+            if (!requestLine.startsWith("POST ")) {
+                respond("405 Method Not Allowed", "{}")
+                return
+            }
+            if (!head.authorized) {
+                respond("401 Unauthorized", "{}")
+                return
+            }
+            if (contentLength <= 0 || contentLength > AGY_MCP_MAX_BODY_BYTES) {
+                respond("413 Payload Too Large", "{}")
+                return
+            }
+            val buffer = CharArray(contentLength)
+            var read = 0
+            while (read < contentLength) {
+                val n = reader.read(buffer, read, contentLength - read)
+                if (n < 0) break
+                read += n
+            }
+            val request = runCatching {
+                Json.parseToJsonElement(String(buffer, 0, read)).jsonObjectOrNull
+            }.getOrNull()
+            if (request == null) {
+                respond("400 Bad Request", "{}")
+                return
+            }
+            val response = runBlocking { agyMcpHandle(request, tools) }
+            if (response == null) {
+                respond("202 Accepted", "")
+            } else {
+                respond("200 OK", response.toString())
+            }
+        }
+    }
+}
+
+internal fun agyMcpTokenMatches(headerValue: String, token: String): Boolean {
+    val presented = headerValue.removePrefix("Bearer ").trim()
+    return MessageDigest.isEqual(
+        presented.toByteArray(Charsets.UTF_8),
+        token.toByteArray(Charsets.UTF_8),
+    )
+}

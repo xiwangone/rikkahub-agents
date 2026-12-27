@@ -394,6 +394,12 @@ class SettingsStore(
         val ACP_SUBAGENT_COMMAND = stringPreferencesKey("acp_subagent_command")
         val ACP_SUBAGENT_CWD = stringPreferencesKey("acp_subagent_cwd")
         val ACP_SUBAGENT_MODEL = stringPreferencesKey("acp_subagent_model")
+        val AGY_CHANNEL = stringPreferencesKey("agy_channel")
+        val AGY_SANDBOX_ROOT = stringPreferencesKey("agy_sandbox_root")
+        val AGY_DIRECT_HOST = stringPreferencesKey("agy_direct_host")
+        val AGY_DIRECT_PORT = intPreferencesKey("agy_direct_port")
+        val AGY_DIRECT_TOKEN_REF = stringPreferencesKey("agy_direct_token_ref")
+        val AGY_MCP_MOUNT_ENABLED = booleanPreferencesKey("agy_mcp_mount_enabled")
 
         // 终端快捷命令：全局默认套（JSON：List<TerminalQuickCommand>?，null = 未改过用预设）
         val TERMINAL_QUICK_COMMANDS_DEFAULT = stringPreferencesKey("terminal_quick_commands_default")
@@ -644,6 +650,12 @@ class SettingsStore(
                     acpSubagentCommand = prefs[ACP_SUBAGENT_COMMAND] ?: ACP_SUBAGENT_DEFAULT_COMMAND,
                     acpSubagentCwd = prefs[ACP_SUBAGENT_CWD] ?: "",
                     acpSubagentModel = prefs[ACP_SUBAGENT_MODEL] ?: "",
+                    agyChannel = prefs[AGY_CHANNEL] ?: "ssh",
+                    agySandboxRoot = prefs[AGY_SANDBOX_ROOT] ?: "",
+                    agyDirectHost = prefs[AGY_DIRECT_HOST] ?: "",
+                    agyDirectPort = prefs[AGY_DIRECT_PORT] ?: 8765,
+                    agyDirectTokenRef = prefs[AGY_DIRECT_TOKEN_REF] ?: "",
+                    agyMcpMountEnabled = prefs[AGY_MCP_MOUNT_ENABLED] ?: false,
                     terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),
                     terminalQuickCommandsByWorkspace = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(prefs[TERMINAL_QUICK_COMMANDS_BY_WORKSPACE], emptyMap()),
                     terminalCustomKeys = decodePrefOrDefault<List<TerminalCustomKey>>(prefs[TERMINAL_CUSTOM_KEYS], emptyList()),

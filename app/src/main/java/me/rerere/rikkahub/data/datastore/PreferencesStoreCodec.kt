@@ -19,6 +19,12 @@ import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_CW
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_ENABLED
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_HOST_NAME
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACP_SUBAGENT_MODEL
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_CHANNEL
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_DIRECT_HOST
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_DIRECT_PORT
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_DIRECT_TOKEN_REF
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_MCP_MOUNT_ENABLED
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_SANDBOX_ROOT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACTIVE_S3_CONFIG_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACTIVE_WEBDAV_CONFIG_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AI_LOG_LEVEL
@@ -542,6 +548,12 @@ internal suspend fun persistSettingsTo(
         }
         preferences[ACP_SUBAGENT_CWD] = settings.acpSubagentCwd
         preferences[ACP_SUBAGENT_MODEL] = settings.acpSubagentModel
+        preferences[AGY_CHANNEL] = settings.agyChannel
+        preferences[AGY_SANDBOX_ROOT] = settings.agySandboxRoot
+        preferences[AGY_DIRECT_HOST] = settings.agyDirectHost
+        preferences[AGY_DIRECT_PORT] = settings.agyDirectPort
+        preferences[AGY_DIRECT_TOKEN_REF] = settings.agyDirectTokenRef
+        preferences[AGY_MCP_MOUNT_ENABLED] = settings.agyMcpMountEnabled
         // null（"从未改过"）会被 encode 成字面量 `null` 落盘，重新解码仍是 null，语义不变；
         // 所以"恢复默认"不需要删键，也不该改成删键——Settings 里 null 与空表含义不同：
         // null = 回落到系统预设，空表 = 用户主动清空。
