@@ -67,6 +67,17 @@ internal fun cleartextApprovalDisplay(key: String): String {
  * that needs it, so a cold start cannot mistake "not loaded yet" for
  * "not approved" and prompt for a host the user already approved.
  */
+/**
+ * Normalize a persisted always-approved set for the synchronous snapshot:
+ * trimmed, lowercased, blanks dropped. Pure so the grant/revoke snapshot
+ * sync can be unit-tested without a DataStore.
+ */
+internal fun cleartextSnapshotFrom(stored: Set<String>?): Set<String> =
+    stored.orEmpty()
+        .map { it.trim().lowercase(java.util.Locale.ROOT) }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
 class CleartextApprovalStore(private val context: Context) {
     private val store = context.cleartextApprovalDataStore
     private val keyAlwaysHosts = stringSetPreferencesKey("always_approved_cleartext_hosts")
@@ -91,11 +102,22 @@ class CleartextApprovalStore(private val context: Context) {
         }
     }
 
-    /** Blocking first load for network threads; no-op once loaded. */
+    /**
+     * Blocking first load for network threads; no-op once loaded. The main
+     * thread never blocks here: it fails closed (not approved) until the
+     * collector started in [start] warms the snapshot, and the caller then
+     * refuses main-thread requests explicitly instead of freezing the UI
+     * on a DataStore decode.
+     */
     fun ensureLoaded() {
         if (alwaysSnapshot != null) return
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return
         val loaded = kotlinx.coroutines.runBlocking { alwaysApprovedFlow.first() }
         if (alwaysSnapshot == null) alwaysSnapshot = loaded
+    }
+
+    private fun syncSnapshot(prefs: androidx.datastore.preferences.core.Preferences) {
+        alwaysSnapshot = cleartextSnapshotFrom(prefs[keyAlwaysHosts])
     }
 
     fun isApproved(host: String, port: Int): Boolean {
@@ -122,18 +144,21 @@ class CleartextApprovalStore(private val context: Context) {
         // grants anything, and leaving it listed would imply coverage
         // the port-scoped key does not have.
         val legacy = CleartextGate.normalizeHost(host)
-        store.edit { prefs ->
+        // Sync the snapshot from the edit result before returning: the
+        // collector refresh is asynchronous, and a request arriving right
+        // after this grant must not prompt again against a stale snapshot.
+        syncSnapshot(store.edit { prefs ->
             prefs[keyAlwaysHosts] = prefs[keyAlwaysHosts].orEmpty() - legacy + key
-        }
+        })
         AppLog.i(TAG, "cleartext host approved permanently: ${cleartextApprovalDisplay(key)}")
     }
 
     /** Revoke one stored approval [key] exactly as listed (legacy bare hosts included). */
     suspend fun revokeAlways(key: String) {
         val normalized = key.trim().lowercase(java.util.Locale.ROOT)
-        store.edit { prefs ->
+        syncSnapshot(store.edit { prefs ->
             prefs[keyAlwaysHosts] = prefs[keyAlwaysHosts].orEmpty() - normalized
-        }
+        })
         AppLog.i(TAG, "cleartext host approval revoked: ${cleartextApprovalDisplay(normalized)}")
     }
 
@@ -146,7 +171,7 @@ class CleartextApprovalStore(private val context: Context) {
     }
 
     suspend fun revokeAllAlways() {
-        store.edit { prefs -> prefs.remove(keyAlwaysHosts) }
+        syncSnapshot(store.edit { prefs -> prefs.remove(keyAlwaysHosts) })
         AppLog.i(TAG, "all permanent cleartext host approvals revoked")
     }
 

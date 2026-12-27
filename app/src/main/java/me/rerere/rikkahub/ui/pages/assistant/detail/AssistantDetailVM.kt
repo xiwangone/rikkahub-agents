@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemory
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.repository.MemoryImportPlan
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import kotlin.uuid.Uuid
@@ -259,12 +260,7 @@ class AssistantDetailVM(
 
     fun addMemory(memory: AssistantMemory) {
         viewModelScope.launch {
-            val memoryAssistantId =
-                if (assistant.value.useGlobalMemory) {
-                    MemoryRepository.GLOBAL_MEMORY_ID
-                } else {
-                    assistantId.toString()
-                }
+            val memoryAssistantId = memoryScopeId()
             memoryRepository.addMemory(
                 assistantId = memoryAssistantId,
                 content = memory.content,
@@ -275,11 +271,7 @@ class AssistantDetailVM(
 
     fun updateMemory(memory: AssistantMemory) {
         viewModelScope.launch {
-            val memoryAssistantId = if (assistant.value.useGlobalMemory) {
-                MemoryRepository.GLOBAL_MEMORY_ID
-            } else {
-                assistantId.toString()
-            }
+            val memoryAssistantId = memoryScopeId()
             runCatching {
                 memoryRepository.updateContent(
                     assistantId = memoryAssistantId,
@@ -298,17 +290,61 @@ class AssistantDetailVM(
 
     fun deleteMemory(memory: AssistantMemory) {
         viewModelScope.launch {
-            val memoryAssistantId = if (assistant.value.useGlobalMemory) {
-                MemoryRepository.GLOBAL_MEMORY_ID
-            } else {
-                assistantId.toString()
-            }
+            val memoryAssistantId = memoryScopeId()
             runCatching {
                 memoryRepository.deleteMemory(memoryAssistantId, memory.id)
             }.onFailure {
                 if (it is CancellationException) throw it
                 AppLog.e(TAG, "Failed to delete memory #${memory.id}", it)
             }
+        }
+    }
+
+    /** 当前记忆库 scope：开启全局记忆时读写全局库，否则读写本助手库。 */
+    private fun memoryScopeId(): String =
+        if (assistant.value.useGlobalMemory) {
+            MemoryRepository.GLOBAL_MEMORY_ID
+        } else {
+            assistantId.toString()
+        }
+
+    /** 导出当前记忆库为明文 JSON；失败回调 null，调用方明示。 */
+    fun exportMemories(onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val text = runCatching { memoryRepository.exportMemoriesJson(memoryScopeId()) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    AppLog.e(TAG, "Failed to export memories", it)
+                }
+                .getOrNull()
+            onResult(text)
+        }
+    }
+
+    /** 解析导入文件生成合并计划供预览确认；文件损坏回调 null。 */
+    fun previewMemoryImport(jsonText: String, onResult: (MemoryImportPlan?) -> Unit) {
+        viewModelScope.launch {
+            val plan = runCatching { memoryRepository.planMemoryImport(memoryScopeId(), jsonText) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    AppLog.e(TAG, "Failed to preview memory import", it)
+                }
+                .getOrNull()
+                ?.getOrNull()
+            onResult(plan)
+        }
+    }
+
+    /** 落库已确认的导入计划，回调实际新增条数；失败回调 null。 */
+    fun applyMemoryImport(plan: MemoryImportPlan, onResult: (Int?) -> Unit) {
+        viewModelScope.launch {
+            val added = runCatching { memoryRepository.applyMemoryImport(memoryScopeId(), plan) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    AppLog.e(TAG, "Failed to apply memory import", it)
+                }
+                .getOrNull()
+            onResult(added)
         }
     }
 

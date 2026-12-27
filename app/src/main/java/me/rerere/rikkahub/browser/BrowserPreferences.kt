@@ -52,11 +52,17 @@ class BrowserPreferences(private val context: Context) {
      * shareIn 收成单上游后，DataStore 只被一个协程消费。
      */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Latest emitted preferences, for the synchronous snapshot fast path. */
+    @Volatile
+    private var cachedPrefs: Preferences? = null
+
     private val data: SharedFlow<Preferences> =
         store.data
             // 读取失败（文件损坏/磁盘满）时给空偏好：单上游一旦抛异常会终止整个 SharedFlow，
             // 所有订阅者都收不到值，比原来的各自订阅更脆弱。
             .catch { emit(emptyPreferences()) }
+            .onEach { cachedPrefs = it }
             .shareIn(scope, SharingStarted.Eagerly, replay = 1)
 
     private fun keyFor(toolName: String) = booleanPreferencesKey("tool_$toolName")
@@ -147,6 +153,9 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setToolEnabled(toolName: String, enabled: Boolean) {
         store.edit { it[keyFor(toolName)] = enabled }
+        // Refresh the synchronous cache before returning, so a tool call made
+        // right after toggling never registers against the pre-toggle map.
+        cachedPrefs = data.first()
     }
 
     /**
@@ -175,13 +184,19 @@ class BrowserPreferences(private val context: Context) {
      * Used by [me.rerere.rikkahub.data.ai.tools.LocalTools.getTools] which is non-suspend
      * (called from ChatService / CronJobWorker / etc — all already on background dispatchers).
      *
-     * DataStore caches the latest [Preferences] instance after the first read, so steady-state
-     * cost is a flow `.first()` against an in-memory replay — measured in microseconds. The
-     * ONLY scenario this could stall is the very first read after process start before the
-     * file is decoded; the alternative (forcing every getTools caller to be suspend) ripples
-     * through the entire generation path for what is, at most, a single-digit-millisecond hit.
+     * Steady state reads the eagerly warmed [cachedPrefs] snapshot without blocking.
+     * Before the first emission lands, fall back to one blocking read instead of
+     * guessing defaults: a tool the user disabled must not reappear for one turn
+     * just because registration raced the first DataStore decode. Callers are on
+     * background dispatchers, so that one-time wait cannot stall the UI.
      */
-    fun snapshotBlocking(): Map<String, Boolean> = kotlinx.coroutines.runBlocking { snapshot() }
+    fun snapshotBlocking(): Map<String, Boolean> {
+        val prefs = cachedPrefs
+            ?: return kotlinx.coroutines.runBlocking { snapshot() }
+        return BrowserToolDefaults.ALL_TOOLS.associateWith { tool ->
+            prefs[keyFor(tool)] ?: (BrowserToolDefaults.DEFAULT_ENABLED[tool] ?: false)
+        }
+    }
 
     /** 全部浏览器配置快照（备份导出）：工具开关、双超时与搜索引擎。 */
     suspend fun snapshotConfig(): BrowserConfigSnapshot {

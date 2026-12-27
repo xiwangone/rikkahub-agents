@@ -11,10 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.ai.limits.ToolRuntimeLimits
 
@@ -45,86 +43,65 @@ class TermuxPreferences(private val context: Context) {
     private val aptWrapKey        = booleanPreferencesKey("apt_wrap_enabled")
     private val lastVerifiedMsKey = longPreferencesKey("last_verified_ms")
 
+    /** Latest hydrated config, for the synchronous snapshot fast path. */
+    @Volatile
+    private var cachedConfig: TermuxRuntimeConfig? = null
+
     init {
-        // Seed the runtime holders SYNCHRONOUSLY from DataStore before starting the async
-        // collectors. Without this, a Termux tool call in a session that never opened
-        // Settings -> Termux would use compile-time defaults rather than saved values,
-        // because Koin singles are lazy and the collectors below wouldn't have emitted yet.
-        // Matches the approach BrowserPreferences uses (snapshotBlocking at the LocalTools
-        // registration site). The one-time blocking read is acceptable — DataStore caches the
-        // latest Preferences instance after its first decode, so steady-state cost is
-        // a flow .first() against an in-memory replay.
+        // Seed the runtime holders SYNCHRONOUSLY from DataStore when constructed
+        // off the main thread. Without this, a Termux tool call in a session that
+        // never opened Settings -> Termux would use compile-time defaults rather
+        // than saved values, because Koin singles are lazy and the collector
+        // below may not have emitted yet. Main-thread construction (the eager
+        // app-start path) skips the blocking seed and hydrates asynchronously;
+        // snapshotBlocking() still falls back to one blocking read before the
+        // first emission, so no caller ever sees guessed defaults.
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            val initial = snapshotBlocking()
-            TermuxRuntime.commandTimeoutMs   = initial.commandTimeoutMs
-            TermuxRuntime.verifyTimeoutMs    = initial.verifyTimeoutMs
-            TermuxRuntime.defaultWorkingDir  = initial.defaultWorkingDir
-            TermuxRuntime.maxStdoutBytes     = initial.maxStdoutBytes
-            TermuxRuntime.maxStderrBytes     = initial.maxStderrBytes
-            TermuxRuntime.aptWrapEnabled     = initial.aptWrapEnabled
-            ToolRuntimeLimits.turnBudgetMs   = initial.turnBudgetMs
-            // Issue #14: restore the "verified/connected" indicator across app restarts.
-            me.rerere.rikkahub.data.ai.tools.local.TermuxIntegration.restoreVerifiedAt(initial.lastVerifiedMs)
+            applyConfig(snapshotBlocking())
         }
 
-        // Async collectors keep the holders live on subsequent user edits. This scope is
-        // intentionally NOT stored as a field — it is process-lived and we want it to stay
-        // alive as long as the singleton itself. SupervisorJob means one failing collector
-        // doesn't kill the others.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        // Main-thread construction skips the blocking seed above, so restore the verified
-        // timestamp asynchronously; only fill it if nothing has been verified meanwhile, so a
-        // verify that lands first is never overwritten by the stale persisted value.
+        // One collector keeps the cache and runtime holders live on subsequent
+        // user edits. A single store.data subscription also avoids several
+        // collectors concurrently reading the same MutablePreferences instance
+        // during cold start. This scope is intentionally NOT stored as a field
+        // — it is process-lived, like the singleton itself.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
-            val persisted = store.data.first()[lastVerifiedMsKey] ?: 0L
-            val integration = me.rerere.rikkahub.data.ai.tools.local.TermuxIntegration
-            if (integration.lastVerifiedOkAtMs == 0L) integration.restoreVerifiedAt(persisted)
+            store.data.collect { prefs -> applyConfig(configFrom(prefs)) }
         }
         // Wire the write-back path so every future markVerifiedOk()/clearVerified() persists.
         me.rerere.rikkahub.data.ai.tools.local.TermuxIntegration.persister = { ms ->
             scope.launch { setLastVerifiedMs(ms) }
         }
-        scope.launch {
-            commandTimeoutFlow()
-                .distinctUntilChanged()
-                .onEach { TermuxRuntime.commandTimeoutMs = it }
-                .collect {}
-        }
-        scope.launch {
-            turnBudgetFlow()
-                .distinctUntilChanged()
-                .onEach { ToolRuntimeLimits.turnBudgetMs = it }
-                .collect {}
-        }
-        scope.launch {
-            verifyTimeoutFlow()
-                .distinctUntilChanged()
-                .onEach { TermuxRuntime.verifyTimeoutMs = it }
-                .collect {}
-        }
-        scope.launch {
-            defaultWorkingDirFlow()
-                .distinctUntilChanged()
-                .onEach { TermuxRuntime.defaultWorkingDir = it }
-                .collect {}
-        }
-        scope.launch {
-            maxStdoutFlow()
-                .distinctUntilChanged()
-                .onEach { TermuxRuntime.maxStdoutBytes = it }
-                .collect {}
-        }
-        scope.launch {
-            maxStderrFlow()
-                .distinctUntilChanged()
-                .onEach { TermuxRuntime.maxStderrBytes = it }
-                .collect {}
-        }
-        scope.launch {
-            aptWrapEnabledFlow()
-                .distinctUntilChanged()
-                .onEach { TermuxRuntime.aptWrapEnabled = it }
-                .collect {}
+    }
+
+    private fun configFrom(prefs: androidx.datastore.preferences.core.Preferences) =
+        TermuxRuntimeConfig(
+            commandTimeoutMs   = TermuxDefaults.clampCommandTimeoutMs(prefs[commandTimeoutKey] ?: TermuxDefaults.DEFAULT_COMMAND_TIMEOUT_MS),
+            turnBudgetMs       = TermuxDefaults.clampTurnBudgetMs(prefs[turnBudgetKey]         ?: TermuxDefaults.DEFAULT_TURN_BUDGET_MS),
+            verifyTimeoutMs    = TermuxDefaults.clampVerifyTimeoutMs(prefs[verifyTimeoutKey]    ?: TermuxDefaults.DEFAULT_VERIFY_TIMEOUT_MS),
+            defaultWorkingDir  = TermuxDefaults.clampWorkingDir(prefs[workingDirKey]           ?: TermuxDefaults.DEFAULT_WORKING_DIR),
+            maxStdoutBytes     = TermuxDefaults.clampMaxStdout(prefs[maxStdoutKey]             ?: TermuxDefaults.DEFAULT_MAX_STDOUT),
+            maxStderrBytes     = TermuxDefaults.clampMaxStderr(prefs[maxStderrKey]             ?: TermuxDefaults.DEFAULT_MAX_STDERR),
+            aptWrapEnabled     = prefs[aptWrapKey]                                             ?: TermuxDefaults.DEFAULT_APT_WRAP_ENABLED,
+            lastVerifiedMs     = prefs[lastVerifiedMsKey]                                      ?: 0L,
+        )
+
+    private fun applyConfig(cfg: TermuxRuntimeConfig) {
+        cachedConfig = cfg
+        TermuxRuntime.commandTimeoutMs   = cfg.commandTimeoutMs
+        TermuxRuntime.verifyTimeoutMs    = cfg.verifyTimeoutMs
+        TermuxRuntime.defaultWorkingDir  = cfg.defaultWorkingDir
+        TermuxRuntime.maxStdoutBytes     = cfg.maxStdoutBytes
+        TermuxRuntime.maxStderrBytes     = cfg.maxStderrBytes
+        TermuxRuntime.aptWrapEnabled     = cfg.aptWrapEnabled
+        ToolRuntimeLimits.turnBudgetMs   = cfg.turnBudgetMs
+        // Issue #14: restore the "verified/connected" indicator across app
+        // restarts. Only fill it if nothing has been verified meanwhile, so a
+        // verify that lands first is never overwritten by a stale value.
+        val integration = me.rerere.rikkahub.data.ai.tools.local.TermuxIntegration
+        if (integration.lastVerifiedOkAtMs == 0L && cfg.lastVerifiedMs != 0L) {
+            integration.restoreVerifiedAt(cfg.lastVerifiedMs)
         }
     }
 
@@ -174,53 +151,50 @@ class TermuxPreferences(private val context: Context) {
 
     suspend fun setCommandTimeoutMs(ms: Long) {
         store.edit { it[commandTimeoutKey] = TermuxDefaults.clampCommandTimeoutMs(ms) }
+        snapshot()
     }
 
     suspend fun setTurnBudgetMs(ms: Long) {
         store.edit { it[turnBudgetKey] = TermuxDefaults.clampTurnBudgetMs(ms) }
+        snapshot()
     }
 
     suspend fun setVerifyTimeoutMs(ms: Long) {
         store.edit { it[verifyTimeoutKey] = TermuxDefaults.clampVerifyTimeoutMs(ms) }
+        snapshot()
     }
 
     suspend fun setDefaultWorkingDir(dir: String) {
         store.edit { it[workingDirKey] = TermuxDefaults.clampWorkingDir(dir) }
+        snapshot()
     }
 
     suspend fun setMaxStdoutBytes(bytes: Int) {
         store.edit { it[maxStdoutKey] = TermuxDefaults.clampMaxStdout(bytes) }
+        snapshot()
     }
 
     suspend fun setMaxStderrBytes(bytes: Int) {
         store.edit { it[maxStderrKey] = TermuxDefaults.clampMaxStderr(bytes) }
+        snapshot()
     }
 
     suspend fun setAptWrapEnabled(enabled: Boolean) {
         store.edit { it[aptWrapKey] = enabled }
+        snapshot()
     }
 
     suspend fun setLastVerifiedMs(ms: Long) {
         store.edit { it[lastVerifiedMsKey] = ms }
+        snapshot()
     }
 
     /**
      * One-shot suspend snapshot for callers that need all fields at once (e.g. the VM's
      * combined state flow). Fields are clamped on read, same as the individual flow accessors.
      */
-    suspend fun snapshot(): TermuxRuntimeConfig {
-        val prefs = store.data.first()
-        return TermuxRuntimeConfig(
-            commandTimeoutMs   = TermuxDefaults.clampCommandTimeoutMs(prefs[commandTimeoutKey] ?: TermuxDefaults.DEFAULT_COMMAND_TIMEOUT_MS),
-            turnBudgetMs       = TermuxDefaults.clampTurnBudgetMs(prefs[turnBudgetKey]         ?: TermuxDefaults.DEFAULT_TURN_BUDGET_MS),
-            verifyTimeoutMs    = TermuxDefaults.clampVerifyTimeoutMs(prefs[verifyTimeoutKey]    ?: TermuxDefaults.DEFAULT_VERIFY_TIMEOUT_MS),
-            defaultWorkingDir  = TermuxDefaults.clampWorkingDir(prefs[workingDirKey]            ?: TermuxDefaults.DEFAULT_WORKING_DIR),
-            maxStdoutBytes     = TermuxDefaults.clampMaxStdout(prefs[maxStdoutKey]              ?: TermuxDefaults.DEFAULT_MAX_STDOUT),
-            maxStderrBytes     = TermuxDefaults.clampMaxStderr(prefs[maxStderrKey]              ?: TermuxDefaults.DEFAULT_MAX_STDERR),
-            aptWrapEnabled     = prefs[aptWrapKey]                                              ?: TermuxDefaults.DEFAULT_APT_WRAP_ENABLED,
-            lastVerifiedMs     = prefs[lastVerifiedMsKey]                                       ?: 0L,
-        )
-    }
+    suspend fun snapshot(): TermuxRuntimeConfig =
+        configFrom(store.data.first()).also { applyConfig(it) }
 
     /** 整份替换配置（备份恢复）：验证时间戳是运行时状态，保持本机现状。 */
     suspend fun restoreConfig(config: TermuxRuntimeConfig) {
@@ -233,10 +207,17 @@ class TermuxPreferences(private val context: Context) {
             prefs[maxStderrKey] = TermuxDefaults.clampMaxStderr(config.maxStderrBytes)
             prefs[aptWrapKey] = config.aptWrapEnabled
         }
+        snapshot()
     }
 
-    /** Blocking variant used by non-suspend callers. See [me.rerere.rikkahub.browser.BrowserPreferences.snapshotBlocking]. */
-    fun snapshotBlocking(): TermuxRuntimeConfig = kotlinx.coroutines.runBlocking { snapshot() }
+    /**
+     * Synchronous snapshot for non-suspend callers: the hydrated cache when
+     * available, otherwise one blocking first read. Returning guessed
+     * defaults before hydration would silently drop saved timeouts and the
+     * working directory for the first tool call after process start.
+     */
+    fun snapshotBlocking(): TermuxRuntimeConfig =
+        cachedConfig ?: kotlinx.coroutines.runBlocking { snapshot() }
 }
 
 /**

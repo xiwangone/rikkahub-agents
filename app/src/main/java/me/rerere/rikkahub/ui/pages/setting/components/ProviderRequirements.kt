@@ -85,17 +85,20 @@ data class ProviderRequirement(
 
 /**
  * Signed-in OAuth account count for a provider, from the per-type account
- * repositories (each type keeps one app-wide pool: ChatGPT shares the Codex
- * layer). Null for providers that do not sign in through OAuth.
+ * repositories (each type keeps its own app-wide pool; ChatGPT registrations
+ * are separate from the Codex pool). Null for providers that do not sign in
+ * through OAuth.
  */
 internal fun oauthAccountCountFor(
     providerKey: String,
     codexCount: Int,
     geminiCount: Int,
     grokCount: Int,
+    chatgptCount: Int = 0,
 ): Int? =
     when (providerKey) {
-        "codex", "chatgpt" -> codexCount
+        "codex" -> codexCount
+        "chatgpt" -> chatgptCount
         "gemini_oauth" -> geminiCount
         "grok" -> grokCount
         else -> null

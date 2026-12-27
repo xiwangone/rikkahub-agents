@@ -58,6 +58,26 @@ data class WorkspaceEntity(
 ) {
     fun isSsh(): Boolean = type == WorkspaceType.SSH.name
 
+    /**
+     * 模型用来指代这个工作区的标识：`name#id前8位`。
+     *
+     * 只用名称的话，工作区改名或删除后名称可被另一个工作区复用，历史消息里
+     * 的旧调用与等待审批的调用会静默落到另一台机器上。label 把名称与 id
+     * 前缀绑在一起：对不上就明确报错，不执行。
+     */
+    fun label(): String = "$name#${id.take(WORKSPACE_LABEL_ID_LENGTH)}"
+
+    /** [requested] 是否为本工作区的 label（名称大小写不敏感，前缀须与 id 对上）。 */
+    fun matchesLabel(requested: String): Boolean {
+        val hashIndex = requested.lastIndexOf('#')
+        if (hashIndex <= 0) return false
+        val namePart = requested.substring(0, hashIndex)
+        val prefixPart = requested.substring(hashIndex + 1)
+        if (prefixPart.length != minOf(WORKSPACE_LABEL_ID_LENGTH, id.length)) return false
+        return name.equals(namePart, ignoreCase = true) &&
+            id.startsWith(prefixPart, ignoreCase = true)
+    }
+
     fun capabilities(): WorkspaceCapabilities =
         runCatching { WorkspaceType.valueOf(type) }.getOrDefault(WorkspaceType.LOCAL).capabilities
 
@@ -115,3 +135,6 @@ data class WorkspaceEntity(
         lastAccessAt = lastAccessAt,
     )
 }
+
+/** label 中 id 前缀的长度，见 [WorkspaceEntity.label]。 */
+const val WORKSPACE_LABEL_ID_LENGTH = 8

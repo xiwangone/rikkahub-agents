@@ -174,7 +174,8 @@ fun providerEndpointHosts(provider: ProviderSetting): List<String> = when (provi
     is ProviderSetting.Backend -> listOfNotNull(VaultProviderKeyRefs.resolveValue(provider.baseUrl).toHostOrNull())
     // Account-based providers use fixed SaaS domains (no user-configurable baseUrl).
     is ProviderSetting.Codex -> listOf("chatgpt.com", "api.openai.com")
-    is ProviderSetting.ChatGPT -> listOf("chatgpt.com", "api.openai.com")
+    // ChatGPT sign-in and token endpoints live on auth.openai.com.
+    is ProviderSetting.ChatGPT -> listOf("chatgpt.com", "api.openai.com", "auth.openai.com")
     is ProviderSetting.Grok -> listOf("api.x.ai")
     is ProviderSetting.GeminiOAuth -> listOf(".googleapis.com")
     // On-device providers: no network endpoint.

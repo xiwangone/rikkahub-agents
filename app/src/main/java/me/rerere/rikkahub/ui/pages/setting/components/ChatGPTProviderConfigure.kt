@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,10 +36,13 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.diagnoseFailure
+import me.rerere.rikkahub.data.chatgpt.ChatGPTAccountEntry
+import me.rerere.rikkahub.data.chatgpt.ChatGPTAccountRepository
+import me.rerere.rikkahub.data.chatgpt.ChatGPTOAuthManager
+import me.rerere.rikkahub.data.chatgpt.ChatGPTOAuthStatus
+import me.rerere.rikkahub.data.chatgpt.ChatGPTSiwc
+import me.rerere.rikkahub.data.chatgpt.chatGPTRegistrationLabel
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
-import me.rerere.rikkahub.data.codex.CodexOAuthManager
-import me.rerere.rikkahub.data.codex.CodexOAuthStatus
-import me.rerere.rikkahub.data.codex.CodexTokenStatus
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.UiSpacing
@@ -45,11 +51,11 @@ import org.koin.compose.koinInject
 private const val TAG = "ChatGPTProviderConfigure"
 
 /**
- * ChatGPT subscription detail page. It shares the Codex backend and the same
- * ChatGPT account OAuth login as the Codex provider, so the account card and
- * the model merge logic are reused from
- * [CodexProviderConfigure]; this page only differs in copy and in telling
- * the OAuth manager to deep-link back to this provider after login.
+ * ChatGPT subscription detail page. Sign-in runs through this provider's
+ * own registration store, separate from the Codex account pool: stored
+ * registrations are listed most recently used first, each with its own
+ * continue action, plus a different-account action that registers a new
+ * client. Usage is managed in ChatGPT settings, not queried here.
  */
 @Composable
 fun ChatGPTProviderConfigure(
@@ -57,25 +63,27 @@ fun ChatGPTProviderConfigure(
     onEdit: (ProviderSetting.ChatGPT) -> Unit,
 ) {
     val context = LocalContext.current
-    // 资源取值走 LocalResources（configuration-aware）：Composable 作用域内用 context.getString 会被 lint 判为配置变化后取到过期值。
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val repository: CodexAccountRepository = koinInject()
-    val oauthManager: CodexOAuthManager = koinInject()
+    val repository: ChatGPTAccountRepository = koinInject()
+    val oauthManager: ChatGPTOAuthManager = koinInject()
+    val codexRepository: CodexAccountRepository = koinInject()
     val providerManager: ProviderManager = koinInject()
     val toaster = LocalToaster.current
-    val accounts by repository.accounts.collectAsStateWithLifecycle()
+    val entries by repository.entries.collectAsStateWithLifecycle()
+    val codexAccounts by codexRepository.accounts.collectAsStateWithLifecycle()
     val oauthStatus by oauthManager.status.collectAsStateWithLifecycle()
-    // 与 Codex 页一致：token 已失效的账号不算可用
-    val canEnable = accounts.any { it.enabled && it.tokenStatus != CodexTokenStatus.INVALID }
+    val signedInCount = entries.count { it.credential != null }
+    val canEnable = signedInCount > 0
+    // Accounts from the previous shared login remain in the Codex pool and
+    // keep working there; this page must say plainly that ChatGPT needs a
+    // fresh sign-in instead of silently having no usable account.
+    val showReloginNotice = codexAccounts.isNotEmpty() && !canEnable
 
     LaunchedEffect(oauthStatus) {
         when (val status = oauthStatus) {
-            is CodexOAuthStatus.Success -> {
-                // 按归属消费：本页只处理自己发起的登录（startLogin 传了本页 provider id），
-                // Codex 页发起的（returnProviderId 为 null）由那边消费，避免共享状态流
-                // 被先到一方置 Idle 后另一方错过。
-                if (status.returnProviderId != provider.id) return@LaunchedEffect
+            is ChatGPTOAuthStatus.Success -> {
+                if (status.providerId != provider.id) return@LaunchedEffect
                 val outcome = applyOAuthModelRefresh(
                     existing = provider.models,
                     result = runCatching {
@@ -85,9 +93,10 @@ fun ChatGPTProviderConfigure(
                 )
                 outcome.error?.let { error ->
                     if (error is CancellationException) throw error
-                    // 登录本身已成功，模型列表拉取失败不能静默吞掉：记日志 + 弹错，
-                    // 否则用户看到提供商已启用却没有任何模型可用，也不知道为什么。
-                    AppLog.e(TAG, "OAuth login succeeded but listModels failed", error)
+                    // Sign-in itself succeeded; a failed model refresh must
+                    // not be silent or the provider looks enabled with no
+                    // models and no explanation.
+                    AppLog.e(TAG, "ChatGPT sign-in succeeded but listModels failed", error)
                     toaster.show(
                         resources.getString(
                             R.string.setting_provider_page_refresh_catalog_failed,
@@ -96,36 +105,32 @@ fun ChatGPTProviderConfigure(
                         type = ToastType.Error,
                     )
                 }
-                val merged = outcome.models
-                onEdit(provider.copy(enabled = true, models = merged))
+                onEdit(provider.copy(enabled = true, models = outcome.models))
                 oauthManager.consumeResult()
             }
 
-            is CodexOAuthStatus.Error -> {
-                if (status.returnProviderId != provider.id) return@LaunchedEffect
+            is ChatGPTOAuthStatus.Error -> {
+                if (status.providerId != provider.id) return@LaunchedEffect
                 toaster.show(status.message, type = ToastType.Error)
                 oauthManager.consumeResult()
             }
 
-            CodexOAuthStatus.Waiting, CodexOAuthStatus.Idle -> Unit
+            is ChatGPTOAuthStatus.Waiting, ChatGPTOAuthStatus.Idle -> Unit
         }
     }
 
-    // 账号多了会超出一屏：根 Column 自己滚动并留边距（外层 pager 页不滚动、无 padding）
     Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(UiSpacing.group),
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors =
-                CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -136,11 +141,33 @@ fun ChatGPTProviderConfigure(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                    onClick = { oauthManager.startLogin(provider.id) },
+                if (showReloginNotice) {
+                    Text(
+                        text = stringResource(R.string.chatgpt_relogin_required),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (entries.isEmpty()) {
+                    Button(
+                        onClick = { oauthManager.startLogin(provider.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.chatgpt_continue_with_chatgpt))
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse(ChatGPTSiwc.USAGE_SETTINGS_URL),
+                            ),
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.codex_sign_in))
+                    Text(stringResource(R.string.chatgpt_manage_usage))
                 }
             }
         }
@@ -155,16 +182,13 @@ fun ChatGPTProviderConfigure(
                     text = stringResource(R.string.chatgpt_enable),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(
-                    text =
-                        if (canEnable) {
-                            stringResource(R.string.codex_round_robin_description)
-                        } else {
-                            stringResource(R.string.codex_sign_in_required)
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!canEnable) {
+                    Text(
+                        text = stringResource(R.string.codex_sign_in_required),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Switch(
                 checked = provider.enabled,
@@ -173,34 +197,17 @@ fun ChatGPTProviderConfigure(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.codex_accounts_count, accounts.size),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        repository.refreshAll()
-                    }
-                },
-                enabled = accounts.isNotEmpty(),
-            ) {
-                Text(stringResource(R.string.codex_check_status))
-            }
-        }
+        Text(
+            text = stringResource(R.string.codex_accounts_count, entries.size),
+            style = MaterialTheme.typography.titleMedium,
+        )
 
-        if (accounts.isEmpty()) {
+        if (entries.isEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors =
-                    CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
             ) {
                 Text(
                     text = stringResource(R.string.chatgpt_no_accounts),
@@ -209,37 +216,106 @@ fun ChatGPTProviderConfigure(
                 )
             }
         } else {
-            accounts.forEach { account ->
-                CodexAccountCard(
-                    account = account,
-                    removeTitle = stringResource(R.string.chatgpt_remove_account_title),
-                    onEnabledChange = { enabled ->
-                        scope.launch { repository.setEnabled(account.id, enabled) }
+            entries.forEach { entry ->
+                ChatGPTRegistrationCard(
+                    entry = entry,
+                    label = chatGPTRegistrationLabel(entry, entries),
+                    onContinue = {
+                        oauthManager.startLogin(
+                            provider.id,
+                            entry.registration.clientId,
+                        )
                     },
-                    onRefresh = {
+                    onSignOut = {
                         scope.launch {
-                            runCatching { repository.refreshAccount(account.id) }
-                                .onFailure {
-                                    if (it is CancellationException) throw it
-                                    toaster.show(
-                                        it.message ?: resources.getString(
-                                            R.string.codex_refresh_failed,
-                                        ),
-                                        type = ToastType.Error,
-                                    )
-                                }
-                        }
-                    },
-                    onReauthenticate = { oauthManager.startLogin(provider.id) },
-                    onDelete = {
-                        scope.launch {
-                            repository.delete(account.id)
-                            if (repository.accounts.value.isEmpty() && provider.enabled) {
+                            val revoked = repository.logout(
+                                entry.registration.clientId,
+                            )
+                            if (!revoked) {
+                                toaster.show(
+                                    resources.getString(
+                                        R.string.chatgpt_session_not_revoked,
+                                    ),
+                                    type = ToastType.Error,
+                                )
+                            }
+                            if (repository.entries.value.none {
+                                    it.credential != null
+                                } && provider.enabled
+                            ) {
                                 onEdit(provider.copy(enabled = false))
                             }
                         }
                     },
                 )
+            }
+            OutlinedButton(
+                onClick = { oauthManager.startLogin(provider.id) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.chatgpt_other_account))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatGPTRegistrationCard(
+    entry: ChatGPTAccountEntry,
+    label: String,
+    onContinue: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(UiSpacing.field),
+        ) {
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            entry.registration.email
+                ?.takeIf { it.isNotBlank() && it != label }
+                ?.let { email ->
+                    Text(
+                        email,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            when {
+                entry.credential != null -> Text(
+                    text = stringResource(R.string.chatgpt_signed_in),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+
+                entry.registration.subject != null &&
+                    !entry.registration.planUsageGranted -> Text(
+                    text = stringResource(R.string.chatgpt_plan_not_granted),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (entry.credential != null) {
+                    TextButton(onClick = onSignOut) {
+                        Text(
+                            stringResource(R.string.chatgpt_sign_out),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                Button(onClick = onContinue) {
+                    Text(stringResource(R.string.chatgpt_continue_with_chatgpt))
+                }
             }
         }
     }

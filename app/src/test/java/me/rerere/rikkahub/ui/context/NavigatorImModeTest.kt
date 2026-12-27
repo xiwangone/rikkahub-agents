@@ -129,4 +129,24 @@ class NavigatorImModeTest {
         assertFalse(closeTemporaryChatInStack(stack))
         assertEquals(listOf<NavKey>(chatA, chatB), stack)
     }
+
+    @Test
+    fun popBackStackRunsBeforePopHookBeforeRemoving() {
+        val stack = mutableListOf<NavKey>(chatA, Screen.Setting)
+        var sizeAtHook = -1
+        val navigator = Navigator(stack, onBeforePop = { sizeAtHook = stack.size })
+        navigator.popBackStack()
+        assertEquals(2, sizeAtHook)
+        assertEquals(listOf<NavKey>(chatA), stack)
+    }
+
+    @Test
+    fun popBackStackAtRootSkipsHookAndKeepsStack() {
+        val stack = mutableListOf<NavKey>(chatA)
+        var hookCalls = 0
+        val navigator = Navigator(stack, onBeforePop = { hookCalls++ })
+        navigator.popBackStack()
+        assertEquals(0, hookCalls)
+        assertEquals(listOf<NavKey>(chatA), stack)
+    }
 }

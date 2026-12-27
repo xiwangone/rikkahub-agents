@@ -262,6 +262,7 @@ private fun buildWorkspacePrompt(
 ): String = buildString {
     appendLine("<workspace>")
     appendLine("You have access to a persistent Linux workspace named \"${workspace.name}\", running in a sandboxed proot rootfs environment.")
+    appendLine("- Its label is `${workspace.label()}`; use that label (not the plain name) as the 'workspace' parameter when targeting a workspace explicitly. Use workspace_list to see other workspaces and their labels.")
     appendLine("- The workspace files area is mounted at `/workspace`. Use it as your working directory; files written there persist across turns of this conversation.")
     distroName?.takeIf { it.isNotBlank() }?.let { appendLine("- Rootfs distribution: $it.") }
     shellPath?.takeIf { it.isNotBlank() }?.let { appendLine("- The selected shell is `$it`; use POSIX-compatible commands when it is `/bin/sh` and do not assume bash-only syntax.") }
@@ -318,6 +319,7 @@ private fun buildRemoteWorkspacePrompt(
     val address = settings?.let { "${it.username}@${it.host}:${it.port}" } ?: "a remote host"
     appendLine("<workspace>")
     appendLine("You have access to a persistent workspace named \"${workspace.name}\" on a real machine, reached over SSH as `$address`.")
+    appendLine("- Its label is `${workspace.label()}`; use that label (not the plain name) as the 'workspace' parameter when targeting a workspace explicitly. Use workspace_list to see other workspaces and their labels.")
     appendLine("- The workspace directory is `$filesDir`. Use it as your working directory; files written there persist across turns of this conversation.")
     appendLine("- All paths passed to workspace tools must be absolute paths on that remote machine (for example `$filesDir/notes.md`). Local Rootfs mount paths (`/workspace`, `/upload`, `/skills`) do NOT exist on the remote host: chat uploads live on the phone at `/upload/<file>` (read with `read_file` or transfer with `ssh_upload`), enabled skills can be read with `skill_get_content`, and other device files (`/sdcard`) use device tools (`read_file`, `write_text_file`, `list_files`).")
     appendLine("- This is NOT a sandbox: commands run with the SSH user's real permissions and can affect other data and services on that machine. Do not make destructive or system-wide changes unless the user asks for them.")

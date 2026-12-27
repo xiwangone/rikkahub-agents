@@ -27,7 +27,8 @@ internal data class VaultWorkspaceTarget(
 )
 
 /**
- * @param requested 用户/调用方显式指定的工作区（名字或 id）；null / 空白 = 用第一个
+ * @param requested 用户/调用方显式指定的工作区（label 或完整 id，纯名称不接受：
+ * 名称可被复用，旧调用不能静默落到另一台机器）；null / 空白 = 用第一个
  * @return 成功时给出目标工作区；失败时 message 里带上可选工作区名，便于调用方纠正参数
  */
 internal suspend fun resolveVaultWorkspace(
@@ -44,15 +45,16 @@ internal suspend fun resolveVaultWorkspace(
             ?: return Result.failure(
                 IllegalStateException(
                     "No local workspace: refusing to write plaintext credentials to a remote workspace by default. " +
-                        "Pass workspace=<ssh workspace name|id> with confirm=true to target it explicitly.",
+                        "Pass workspace=<ssh workspace label|id> with confirm=true to target it explicitly.",
                 ),
             )
         return Result.success(VaultWorkspaceTarget(ws.id, ws.name, isFallback = true, isSsh = false))
     }
-    val hit = all.firstOrNull { it.id == want || it.name.equals(want, ignoreCase = true) }
+    val hit = all.firstOrNull { it.id == want || it.matchesLabel(want) }
         ?: return Result.failure(
             IllegalStateException(
-                "Workspace not found: $want. Available: " + all.joinToString(", ") { it.name },
+                "Workspace not found: $want (a plain name is not an identifier; use the label). " +
+                    "Available: " + all.joinToString(", ") { it.label() },
             ),
         )
     return Result.success(VaultWorkspaceTarget(hit.id, hit.name, isFallback = false, isSsh = hit.isSsh()))
@@ -78,7 +80,7 @@ internal fun remoteTargetNeedsConfirm(target: VaultWorkspaceTarget, confirm: Boo
 internal fun vaultTargetNote(target: VaultWorkspaceTarget, virtualPath: String): String {
     val fallback =
         if (target.isFallback) {
-            " [default: first local workspace; pass workspace=<name|id> to target another]"
+            " [default: first local workspace; pass workspace=<label|id> to target another]"
         } else {
             ""
         }

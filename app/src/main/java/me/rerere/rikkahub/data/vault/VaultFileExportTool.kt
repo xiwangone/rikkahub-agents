@@ -147,7 +147,7 @@ fun vaultExportFileTool(
                 })
                 put("workspace", buildJsonObject {
                     put("type", "string")
-                    put("description", "Target workspace name or id; default = first local workspace")
+                    put("description", "Target workspace label (name#id-prefix, from workspace_list) or full id; a plain name is not accepted; default = first local workspace")
                 })
                 put("confirm", buildJsonObject {
                     put("type", "boolean")

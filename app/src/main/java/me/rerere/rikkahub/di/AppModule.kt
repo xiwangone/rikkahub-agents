@@ -126,31 +126,29 @@ val appModule =
             TelegramBotClient(
                 tokenProvider = {
                     runCatching {
-                        kotlinx.coroutines.runBlocking {
-                            // 字面量或 $$引用统一严格解析；未命中给空串，
-                            // TelegramBotClient 据此报配置错误、不发请求。
-                            when (
-                                val r = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
-                                    .resolveStrict(get<TelegramBotPreferences>().current().token)
-                            ) {
-                                is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Literal ->
-                                    r.value
-                                is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Resolved ->
-                                    r.value
-                                is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Unresolved -> {
-                                    me.rerere.rikkahub.data.log.AppLog.w(
-                                        "TelegramBotClient",
-                                        "bot token credential reference unresolved: $$${r.ref}",
-                                    )
-                                    ""
-                                }
-                                me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Empty -> ""
+                        // 字面量或 $$引用统一严格解析；未命中给空串，
+                        // TelegramBotClient 据此报配置错误、不发请求。
+                        when (
+                            val r = me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
+                                .resolveStrict(get<TelegramBotPreferences>().currentCached().token)
+                        ) {
+                            is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Literal ->
+                                r.value
+                            is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Resolved ->
+                                r.value
+                            is me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Unresolved -> {
+                                me.rerere.rikkahub.data.log.AppLog.w(
+                                    "TelegramBotClient",
+                                    "bot token credential reference unresolved: $$${r.ref}",
+                                )
+                                ""
                             }
+                            me.rerere.rikkahub.data.vault.VaultProviderKeyRefs.Resolution.Empty -> ""
                         }
                     }.getOrDefault("")
                 },
                 configProvider = {
-                    runCatching { kotlinx.coroutines.runBlocking { get<TelegramBotPreferences>().current() } }
+                    runCatching { get<TelegramBotPreferences>().currentCached() }
                         .getOrDefault(me.rerere.rikkahub.data.telegram.TelegramBotConfig())
                 },
             )

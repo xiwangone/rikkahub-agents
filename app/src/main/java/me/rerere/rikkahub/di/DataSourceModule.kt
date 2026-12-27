@@ -35,6 +35,9 @@ import me.rerere.rikkahub.data.tunnel.TsnetSocketFactory
 import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.buildTemplateEngine
+import me.rerere.rikkahub.data.chatgpt.ChatGPTAccountRepository
+import me.rerere.rikkahub.data.chatgpt.ChatGPTCredentialStore
+import me.rerere.rikkahub.data.chatgpt.ChatGPTOAuthManager
 import me.rerere.rikkahub.data.chatgpt.ChatGPTProvider
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.codex.CodexCredentialStore
@@ -425,6 +428,24 @@ val dataSourceModule =
         }
 
         single {
+            ChatGPTAccountRepository(
+                store = ChatGPTCredentialStore(context = get(), json = get()),
+                client = get(named("codex")),
+                json = get(),
+            )
+        }
+
+        single {
+            ChatGPTOAuthManager(
+                context = get(),
+                scope = get<AppScope>(),
+                client = get(named("codex")),
+                repository = get(),
+                json = get(),
+            )
+        }
+
+        single {
             val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = get()
             val codexRepository: CodexAccountRepository = get()
             val json: Json = get()
@@ -458,22 +479,26 @@ val dataSourceModule =
                         prefs = get(),
                     ),
                 )
-                // ChatGPT subscription shares the Codex backend and the same
-                // ChatGPT account OAuth login, so one CodexProvider instance
-                // backs both provider types.
-                val codexProvider = CodexProvider(
-                    client = get(named("codex")),
-                    repository = codexRepository,
-                    json = json,
-                    scope = get<AppScope>(),
-                )
                 pm.registerProvider(
                     "codex",
-                    codexProvider,
+                    CodexProvider(
+                        client = get(named("codex")),
+                        repository = codexRepository,
+                        json = json,
+                        scope = get<AppScope>(),
+                    ),
                 )
+                // ChatGPT subscription is independent from Codex: its own
+                // registration, credential store and api.openai.com line.
+                // It reuses the account-provider client so the configured
+                // proxy applies the same way.
                 pm.registerProvider(
                     "chatgpt",
-                    ChatGPTProvider(codexProvider),
+                    ChatGPTProvider(
+                        client = get(named("codex")),
+                        repository = get<ChatGPTAccountRepository>(),
+                        json = json,
+                    ),
                 )
                 pm.registerProvider(
                     "grok",

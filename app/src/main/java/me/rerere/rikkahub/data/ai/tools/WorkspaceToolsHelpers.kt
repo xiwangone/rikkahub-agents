@@ -399,7 +399,7 @@ internal fun shellToolSchema(defaultCwd: String?, presetsPath: String): JsonObje
         })
         put("workspace", buildJsonObject {
             put("type", "string")
-            put("description", "Optional target workspace name (or id). When set, runs the command in that workspace's environment instead of the current one. Prefer the name; use workspace_list to see available workspaces.")
+            put("description", "Optional target workspace label (name#id-prefix, from workspace_list) or full id. When set, runs the command in that workspace's environment instead of the current one. A plain name is not accepted.")
         })
         put("env", buildJsonObject {
             put("type", "object")

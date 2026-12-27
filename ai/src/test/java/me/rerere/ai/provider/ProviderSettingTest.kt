@@ -21,7 +21,7 @@ class ProviderSettingTest {
         assertFalse(ProviderSetting.LiteRtLocal().supportsBuiltInSearch)
         assertFalse(ProviderSetting.LlamaCppLocal().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Codex().supportsBuiltInSearch)
-        assertFalse(ProviderSetting.ChatGPT().supportsBuiltInSearch)
+        assertTrue(ProviderSetting.ChatGPT().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Grok().supportsBuiltInSearch)
         assertFalse(ProviderSetting.DeepSeek().supportsBuiltInSearch)
         assertFalse(ProviderSetting.Backend().supportsBuiltInSearch)

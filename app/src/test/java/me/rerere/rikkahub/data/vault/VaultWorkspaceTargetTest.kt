@@ -103,7 +103,7 @@ class VaultWorkspaceTargetTest {
             entity("local-1", "home", ssh = false),
             entity("ssh-1", "remote", ssh = true),
         )
-        val target = resolveVaultWorkspace(repo.repository, "remote").getOrThrow()
+        val target = resolveVaultWorkspace(repo.repository, "remote#ssh-1").getOrThrow()
         assertEquals("ssh-1", target.id)
         assertFalse(target.isFallback)
         assertTrue(target.isSsh)
@@ -118,9 +118,29 @@ class VaultWorkspaceTargetTest {
             entity("ssh-1", "remote", ssh = true),
             entity("local-1", "home", ssh = false),
         )
-        val target = resolveVaultWorkspace(repo.repository, "home").getOrThrow()
+        val target = resolveVaultWorkspace(repo.repository, "home#local-1").getOrThrow()
         assertFalse(target.isSsh)
         assertNull(remoteTargetNeedsConfirm(target, confirm = false))
+    }
+
+    @Test
+    fun `explicit plain name fails with label hint`() = runBlocking {
+        // 纯名称不是标识：改名后名称可被复用，凭证落点不能靠名称确认。
+        val repo = openHarness(entity("local-1", "home", ssh = false))
+        val failure = resolveVaultWorkspace(repo.repository, "home").exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(failure?.message.orEmpty().contains("plain name is not an identifier"))
+        assertTrue(failure?.message.orEmpty().contains("home#local-1"))
+    }
+
+    @Test
+    fun `explicit reused name with old label fails`() = runBlocking {
+        // 当前 home 是复用名称的新工作区（id local-9），旧 label 对不上必须拒绝。
+        val repo = openHarness(entity("local-9", "home", ssh = false))
+        val failure = resolveVaultWorkspace(repo.repository, "home#local-1").exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(failure?.message.orEmpty().contains("not found"))
+        assertTrue(failure?.message.orEmpty().contains("home#local-9"))
     }
 
     @Test

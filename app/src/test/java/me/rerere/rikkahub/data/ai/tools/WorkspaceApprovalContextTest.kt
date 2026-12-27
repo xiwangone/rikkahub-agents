@@ -38,9 +38,9 @@ class WorkspaceApprovalContextTest {
                 mapOf("workspace_write_file" to true),
             ),
         ),
-        nameToIds = mapOf(
-            "alpha" to listOf("id-a"),
-            "beta" to listOf("id-b"),
+        labelToIds = mapOf(
+            "alpha#id-a" to listOf("id-a"),
+            "beta#id-b" to listOf("id-b"),
         ),
     )
 
@@ -58,11 +58,18 @@ class WorkspaceApprovalContextTest {
         }
         assertTrue(context.needsApprovalForPath("workspace_write_file", byId))
 
-        val byName = buildJsonObject {
+        val byLabel = buildJsonObject {
+            put("workspace", "Beta#id-b")
+            put("path", "/b/notes.txt")
+        }
+        assertTrue(context.needsApprovalForPath("workspace_write_file", byLabel))
+
+        // 纯名称不是标识：审批层 fail-closed（执行期会报错并给出 label）。
+        val byPlainName = buildJsonObject {
             put("workspace", "Beta")
             put("path", "/b/notes.txt")
         }
-        assertTrue(context.needsApprovalForPath("workspace_write_file", byName))
+        assertTrue(context.needsApprovalForPath("workspace_write_file", byPlainName))
     }
 
     @Test

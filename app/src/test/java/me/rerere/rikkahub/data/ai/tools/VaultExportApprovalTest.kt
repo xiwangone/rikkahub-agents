@@ -67,7 +67,7 @@ class VaultExportApprovalTest {
         assertEquals(expectedPath, details.targetPath)
         assertFalse(details.toString().contains(secretCanary))
         val loadCredsRaw = buildJsonObject {
-            put("workspace", "Synthetic Vault")
+            put("workspace", "Synthetic Vault#syntheti")
             put("credential_value", secretCanary)
         }
         val loadCredsPrepared = prepareVaultExportApprovalInput(

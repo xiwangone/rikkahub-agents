@@ -237,7 +237,7 @@ class WorkspaceApplyEditsAtomicityTest {
                         overrides = emptyMap(),
                     ),
                 ),
-                nameToIds = emptyMap(),
+                labelToIds = emptyMap(),
             ),
             workspaceRepository = repository,
         )

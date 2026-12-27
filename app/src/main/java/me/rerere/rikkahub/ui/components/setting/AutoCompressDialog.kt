@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.utils.parseDecimalDoubleOrNull
 
 /**
  * 自动压缩设置弹窗。
@@ -236,6 +237,6 @@ private fun formatThousands(value: Long): String {
 
 /** 从 K 单位的输入解析为原始 token 数（×1e3），非法输入按 0 处理 */
 private fun parseThousands(text: String): Long {
-    val v = text.toDoubleOrNull() ?: 0.0
+    val v = text.parseDecimalDoubleOrNull() ?: 0.0
     return (v * 1_000).toLong().coerceAtLeast(0L)
 }

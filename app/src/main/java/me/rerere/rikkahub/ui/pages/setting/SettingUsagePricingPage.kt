@@ -56,6 +56,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.parseDecimalDoubleOrNull
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.androidx.compose.koinViewModel
@@ -65,7 +66,7 @@ private const val UNKNOWN_PROVIDER_KEY = "unknown"
 
 /** 小数输入：空白 = 清除；非法输入不写入（避免敲字中途误删已存值）；负数按 0 计。 */
 private fun parseDecimalOrNull(text: String): Double? =
-    if (text.isBlank()) null else text.toDoubleOrNull()?.coerceAtLeast(0.0)
+    if (text.isBlank()) null else text.parseDecimalDoubleOrNull()?.coerceAtLeast(0.0)
 
 private fun parseHourOrNull(text: String): Int? =
     text.toIntOrNull()?.coerceIn(0, 23)

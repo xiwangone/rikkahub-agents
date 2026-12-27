@@ -290,12 +290,13 @@ class SubAgentEngine(
         }
         val validated = (validation as SubAgentRequestValidator.Result.Ok).request
 
-        // 【工作区参数名字兜底】模型常把 workspace_list 里的 **name** 当 id 传给
+        // 【工作区参数 label 解析】模型把 workspace_list 里的 **label** 传给
         // `subagent_dispatch(workspace=…)`。老路径只认 uuid：非 uuid 的值在
         // resolveRunTargets 里仅记一行日志，随后 executeRun 的
         // `Uuid.parse(workspaceIdOverride)` 把它吞成 null ⇒ 子代理会话丢工作区绑定，
         // createWorkspaceToolsIfReady 直接返回空集 ⇒ 模型「无法完成就只回一段说明」。
-        // 这里同步解析：唯一名字命中就地改写为 uuid；解析不了同步 Reject 并列出候选，
+        // 这里同步解析：label 唯一命中就地改写为 uuid；纯名称或对不上的 label
+        // 同步 Reject 并列出候选（名称可被复用，旧调用不能静默落到另一台机器），
         // 父模型立刻能看到错误换个 id 重试（对照 agent 参数的未知名处理）。
         val cleaned = validated.workspaceId
             ?.takeIf { it.isNotBlank() }
@@ -304,7 +305,7 @@ class SubAgentEngine(
                 workspaceRepository.resolveWorkspaceId(raw)?.let { validated.copy(workspaceId = it) }
                     ?: return@withContext DispatchResult.Reject(
                         "unknown_workspace",
-                        "unknown workspace id or name: $raw. known: ${workspaceRepository.describeWorkspaces()}",
+                        "unknown workspace label or id: $raw. known: ${workspaceRepository.describeWorkspaces()}",
                     )
             }
             ?: validated

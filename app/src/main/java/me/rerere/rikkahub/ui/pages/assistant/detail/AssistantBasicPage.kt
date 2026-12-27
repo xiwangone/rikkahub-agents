@@ -57,7 +57,7 @@ import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.hooks.heroAnimation
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.toFixed
+import me.rerere.rikkahub.utils.parseDecimalFloatOrNull
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 import kotlin.math.roundToInt
@@ -335,12 +335,12 @@ internal fun AssistantBasicContent(
                     var temperatureInput by remember(assistant.id) {
                         mutableStateOf(assistant.temperature.toString())
                     }
-                    val temperatureValue = temperatureInput.toFloatOrNull()
+                    val temperatureValue = temperatureInput.parseDecimalFloatOrNull()
                     OutlinedTextField(
                         value = temperatureInput,
                         onValueChange = { value ->
                             temperatureInput = value
-                            value.toFloatOrNull()?.takeIf { it in 0f..2f }?.let { temperature ->
+                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..2f }?.let { temperature ->
                                 onUpdateAssistant { current -> current.copy(
                                         temperature = temperature,
                                     )
@@ -376,12 +376,12 @@ internal fun AssistantBasicContent(
                     var topPInput by remember(assistant.id) {
                         mutableStateOf((assistant.topP ?: 1.0f).toString())
                     }
-                    val topPValue = topPInput.toFloatOrNull()
+                    val topPValue = topPInput.parseDecimalFloatOrNull()
                     OutlinedTextField(
                         value = topPInput,
                         onValueChange = { value ->
                             topPInput = value
-                            value.toFloatOrNull()?.takeIf { it in 0f..1f }?.let { nextTopP ->
+                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..1f }?.let { nextTopP ->
                                 onUpdateAssistant { current -> current.copy(
                                         topP = nextTopP,
                                     )
@@ -417,12 +417,12 @@ internal fun AssistantBasicContent(
                     var frequencyPenaltyInput by remember(assistant.id) {
                         mutableStateOf((assistant.frequencyPenalty ?: 0.5f).toString())
                     }
-                    val frequencyPenaltyValue = frequencyPenaltyInput.toFloatOrNull()
+                    val frequencyPenaltyValue = frequencyPenaltyInput.parseDecimalFloatOrNull()
                     OutlinedTextField(
                         value = frequencyPenaltyInput,
                         onValueChange = { value ->
                             frequencyPenaltyInput = value
-                            value.toFloatOrNull()?.takeIf { it in 0f..2f }?.let { next ->
+                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..2f }?.let { next ->
                                 onUpdateAssistant { current -> current.copy(
                                         frequencyPenalty = next,
                                     )
@@ -458,12 +458,12 @@ internal fun AssistantBasicContent(
                     var presencePenaltyInput by remember(assistant.id) {
                         mutableStateOf((assistant.presencePenalty ?: 0.3f).toString())
                     }
-                    val presencePenaltyValue = presencePenaltyInput.toFloatOrNull()
+                    val presencePenaltyValue = presencePenaltyInput.parseDecimalFloatOrNull()
                     OutlinedTextField(
                         value = presencePenaltyInput,
                         onValueChange = { value ->
                             presencePenaltyInput = value
-                            value.toFloatOrNull()?.takeIf { it in 0f..2f }?.let { next ->
+                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..2f }?.let { next ->
                                 onUpdateAssistant { current -> current.copy(
                                         presencePenalty = next,
                                     )
@@ -777,7 +777,7 @@ internal fun AssistantBasicContent(
                     Slider(
                         value = opacityDraft,
                         onValueChange = {
-                            opacityDraft = it.toFixed(2).toFloatOrNull()?.coerceIn(0f, 1f) ?: 1.0f
+                            opacityDraft = (it * 100).roundToInt() / 100f
                         },
                         onValueChangeFinished = {
                             onUpdateAssistant { current -> current.copy(backgroundOpacity = opacityDraft) }

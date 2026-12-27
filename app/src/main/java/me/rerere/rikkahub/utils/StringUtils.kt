@@ -37,6 +37,17 @@ fun String.unescapeHtml(): String = StringEscapeUtils.unescapeHtml4(this)
 
 fun Number.toFixed(digits: Int = 0) = "%.${digits}f".format(this)
 
+/**
+ * 解析用户输入的小数，同时接受句点和逗号作小数点。
+ *
+ * 部分语言的数字键盘只给出逗号，而 [String.toFloatOrNull] 只认句点，
+ * 这类输入会被误判为非法。仅用于用户手输的数值，不用于协议/文件格式解析。
+ */
+fun String.parseDecimalFloatOrNull(): Float? = replace(',', '.').toFloatOrNull()
+
+/** [parseDecimalFloatOrNull] 的 Double 版本。 */
+fun String.parseDecimalDoubleOrNull(): Double? = replace(',', '.').toDoubleOrNull()
+
 fun String.applyPlaceholders(vararg placeholders: Pair<String, String>): String {
     var result = this
     for ((placeholder, replacement) in placeholders) {

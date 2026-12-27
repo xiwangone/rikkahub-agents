@@ -192,7 +192,20 @@ private const val IMAGE_UNSUPPORTED_PLACEHOLDER =
 
 class ResponseAPI(
     private val client: OkHttpClient,
-    private val keyRoulette: KeyRoulette = KeyRoulette.default()
+    private val keyRoulette: KeyRoulette = KeyRoulette.default(),
+    /**
+     * Last word on the assembled request body, applied after custom body
+     * merging. Account-based providers whose endpoint needs a different
+     * body shape (tool placement, dropped sampling fields) reshape here
+     * instead of forking the whole request builder.
+     */
+    private val requestBodyTransform: (JsonObject) -> JsonObject = { it },
+    /**
+     * Skip the generic X-Session-ID header. Providers that carry the
+     * session in the body (prompt_cache_key) and must send no session
+     * headers set this.
+     */
+    private val suppressSessionHeaders: Boolean = false,
 ) : OpenAIImpl {
     override suspend fun generateText(
         providerSetting: ProviderSetting.OpenAI,
@@ -216,7 +229,11 @@ class ResponseAPI(
             )
             .addHeader("Content-Type", "application/json")
             .configureReferHeaders(baseUrl)
-            .configureSessionHeaders(baseUrl, params.sessionId)
+            .apply {
+                if (!suppressSessionHeaders) {
+                    configureSessionHeaders(baseUrl, params.sessionId)
+                }
+            }
             .build()
 
         if (Logging.isDebugLoggingEnabled()) {
@@ -258,7 +275,11 @@ class ResponseAPI(
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
             )
             .configureReferHeaders(baseUrl)
-            .configureSessionHeaders(baseUrl, params.sessionId)
+            .apply {
+                if (!suppressSessionHeaders) {
+                    configureSessionHeaders(baseUrl, params.sessionId)
+                }
+            }
             .build()
 
         if (Logging.isDebugLoggingEnabled()) {
@@ -532,7 +553,7 @@ class ResponseAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.mergeCustomBody(params.customBody).let(requestBodyTransform)
     }
 
     fun buildMessages(

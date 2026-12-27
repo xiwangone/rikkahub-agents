@@ -77,6 +77,7 @@ import me.rerere.rikkahub.ui.components.ui.FormItem
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.pages.setting.components.label
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
+import me.rerere.rikkahub.utils.parseDecimalFloatOrNull
 import java.io.File
 import kotlin.uuid.Uuid
 
@@ -452,8 +453,8 @@ internal fun AspectRatioIcon(value: String) {
 internal fun parseAspectRatio(value: String): Float? {
     val parts = value.split(':')
     if (parts.size != 2) return null
-    val width = parts[0].trim().toFloatOrNull() ?: return null
-    val height = parts[1].trim().toFloatOrNull() ?: return null
+    val width = parts[0].trim().parseDecimalFloatOrNull() ?: return null
+    val height = parts[1].trim().parseDecimalFloatOrNull() ?: return null
     if (width <= 0 || height <= 0) return null
     if (!width.isFinite() || !height.isFinite()) return null
     val ratio = width / height

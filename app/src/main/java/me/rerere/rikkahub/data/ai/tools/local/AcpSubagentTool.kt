@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -401,23 +401,29 @@ private fun acpAuthorizationCheck(
     repo: SshHostRepository,
     settingsStore: SettingsStore,
     call: AcpCall,
-): () -> String? = {
+): suspend () -> String? = { checkAcpAuthorization(repo, settingsStore, call) }
+
+private suspend fun checkAcpAuthorization(
+    repo: SshHostRepository,
+    settingsStore: SettingsStore,
+    call: AcpCall,
+): String? {
     val current = settingsStore.settingsFlow.value
-    when {
+    return when {
         !current.acpSubagentEnabled ->
             "ACP sub-agent was disabled while the sub-agent was running"
         current.acpSubagentCommand.trim() != call.snapshot.command ->
             "configured ACP command changed while the sub-agent was running"
-        else -> runBlocking {
+        else -> {
             val freshHost = loadHostForReverify(repo, call.hostName).getOrElse { e ->
                 AppLog.w(TAG_ACP, "failed to re-verify saved host '${call.hostName}' during ACP run", e)
-                return@runBlocking "could not verify saved host '${call.hostName}' while the sub-agent was running (${e.javaClass.simpleName})"
+                return "could not verify saved host '${call.hostName}' while the sub-agent was running (${e.javaClass.simpleName})"
             }
             val jumpName = freshHost?.jumpHost?.takeIf { it.isNotBlank() }
             val freshJump = if (jumpName != null) {
                 loadHostForReverify(repo, jumpName).getOrElse { e ->
                     AppLog.w(TAG_ACP, "failed to re-verify jump host '$jumpName' during ACP run", e)
-                    return@runBlocking "could not verify jump host '$jumpName' while the sub-agent was running (${e.javaClass.simpleName})"
+                    return "could not verify jump host '$jumpName' while the sub-agent was running (${e.javaClass.simpleName})"
                 }
             } else {
                 null
@@ -639,7 +645,7 @@ private data class AcpDialContext(
     val call: AcpCall,
     val sessionRef: AtomicReference<Session?>,
     val channelRef: AtomicReference<ChannelExec?>,
-    val authorizationCheck: () -> String?,
+    val authorizationCheck: suspend () -> String?,
 )
 
 /** Try one dial target: probe, lease a cached session, run the conversation. */
@@ -690,8 +696,10 @@ private suspend fun tryAcpAddress(
     }
     val session = leased.session
     dial.sessionRef.set(session)
+    // The conversation's blocking channel IO stays on Dispatchers.IO; the
+    // suspend authorization check inside it no longer needs runBlocking.
     val blockOutcome = runCatching {
-        runInterruptible(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             runAcpOnSession(session, dial.host, dial.call, dial.channelRef, dial.authorizationCheck)
         }
     }
@@ -727,7 +735,8 @@ internal class AcpStageException(val stage: String, message: String) : Exception
 /**
  * One ACP conversation over an exec channel on an already-leased SSH session:
  * initialize, session/new, optional session/set_model, session/prompt, then
- * aggregate streamed text until the prompt reply arrives. Blocking; call on IO.
+ * aggregate streamed text until the prompt reply arrives. Blocking channel
+ * IO runs on Dispatchers.IO; call from any dispatcher.
  * Closing the channel (in [run]'s finally) ends the remote agent process.
  */
 private class AcpConversation(
@@ -735,7 +744,7 @@ private class AcpConversation(
     private val host: SshHostEntity,
     private val call: AcpCall,
     private val channelRef: AtomicReference<ChannelExec?>,
-    private val authorizationCheck: () -> String? = { null },
+    private val authorizationCheck: suspend () -> String? = { null },
 ) {
     private var channel: ChannelExec? = null
     private var channelConnected = false
@@ -750,12 +759,12 @@ private class AcpConversation(
     private var writer: BufferedWriter? = null
     private var deadlineNanos = 0L
 
-    fun run(): AcpRunResult {
+    suspend fun run(): AcpRunResult {
         // The deadline covers the working-directory probe as well, and uses a
         // monotonic clock so wall-clock changes cannot extend or cut it.
         deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(call.timeoutSeconds.toLong())
         return try {
-            openChannel()
+            runInterruptible(Dispatchers.IO) { openChannel() }
             AcpRunResult(converse())
         } catch (e: com.jcraft.jsch.JSchException) {
             // Includes opening the exec channel itself: a cached session that
@@ -892,7 +901,7 @@ private class AcpConversation(
         }
     }
 
-    private fun converse(): JsonObject {
+    private suspend fun converse(): JsonObject {
         send(acpRequestLine(1, "initialize", acpInitializeParams("rikkahub-agents", "1")))
         awaitResult(1, "initialize")
 
@@ -913,7 +922,7 @@ private class AcpConversation(
     }
 
     /** Apply the requested model when it differs; returns the effective model id. */
-    private fun selectModel(sessionId: String, sessionResult: JsonObject): String? {
+    private suspend fun selectModel(sessionId: String, sessionResult: JsonObject): String? {
         val current = acpCurrentModelId(sessionResult)
         val wanted = call.model ?: return current
         if (wanted == current) return current
@@ -930,7 +939,7 @@ private class AcpConversation(
     }
 
     /** Prompt reply, or null after a timeout that was cancelled and drained. */
-    private fun awaitPrompt(sessionId: String): JsonObject? {
+    private suspend fun awaitPrompt(sessionId: String): JsonObject? {
         return try {
             awaitResult(4, "session/prompt")
         } catch (e: AcpStageException) {
@@ -974,22 +983,28 @@ private class AcpConversation(
         permissionGrantSummaries = permissionGrantSummaries,
     )
 
-    private fun send(line: String) {
+    private suspend fun send(line: String) {
         val out = writer ?: throw AcpStageException("connect", "ACP channel is not open")
-        out.write(line)
-        out.write("\n")
-        out.flush()
+        // Interruptible so cancellation can break a write wedged on a remote
+        // process that stopped reading, instead of parking the IO thread.
+        runInterruptible(Dispatchers.IO) {
+            out.write(line)
+            out.write("\n")
+            out.flush()
+        }
     }
 
     /**
      * Wait for the reply to [expectedId], handling notifications and agent
      * requests in between. Returns the result object.
      */
-    private fun awaitResult(expectedId: Int, stage: String): JsonObject {
+    private suspend fun awaitResult(expectedId: Int, stage: String): JsonObject {
         while (true) {
             val remainingNanos = deadlineNanos - System.nanoTime()
             if (remainingNanos <= 0L) throw AcpStageException("timeout", "timed out during $stage")
-            val line = lines.poll(remainingNanos, TimeUnit.NANOSECONDS)
+            val line = runInterruptible(Dispatchers.IO) {
+                lines.poll(remainingNanos, TimeUnit.NANOSECONDS)
+            }
                 ?: throw AcpStageException("timeout", "timed out during $stage")
             if (line === EOF_MARKER) {
                 readerError.get()?.let { throw it }
@@ -1009,7 +1024,7 @@ private class AcpConversation(
     }
 
     /** Handle one incoming message; non-null only for the awaited reply. */
-    private fun handleIncoming(incoming: AcpIncoming, expectedId: Int): JsonObject? =
+    private suspend fun handleIncoming(incoming: AcpIncoming, expectedId: Int): JsonObject? =
         when (incoming) {
             is AcpIncoming.Response -> handleResponse(incoming, expectedId)
             is AcpIncoming.ClientRequest -> {
@@ -1103,12 +1118,12 @@ private class AcpConversation(
 }
 
 /** Run one ACP conversation on [session]; see [AcpConversation]. */
-private fun runAcpOnSession(
+private suspend fun runAcpOnSession(
     session: Session,
     host: SshHostEntity,
     call: AcpCall,
     channelRef: AtomicReference<ChannelExec?>,
-    authorizationCheck: () -> String? = { null },
+    authorizationCheck: suspend () -> String? = { null },
 ): AcpRunResult = AcpConversation(session, host, call, channelRef, authorizationCheck).run()
 
 /**

@@ -166,12 +166,16 @@ class CodexProvider(
         val reasoningEffort = params.model.abilities
             .takeIf { it.contains(ModelAbility.REASONING) }
             ?.let { codexReasoningEffort(params.reasoningLevel) }
+        val sessionHeaders = codexSessionHeaders(params.sessionId)
         return params.copy(
-            customHeaders = params.customHeaders + buildList {
+            customHeaders = params.customHeaders.filter { header ->
+                sessionHeaders.none { it.name.equals(header.name, ignoreCase = true) }
+            } + buildList {
                 add(CustomHeader("ChatGPT-Account-Id", account.chatgptAccountId))
                 add(CustomHeader("OpenAI-Beta", "responses=experimental"))
                 add(CustomHeader("originator", "codex_cli_rs"))
                 add(CustomHeader("User-Agent", CODEX_USER_AGENT))
+                addAll(sessionHeaders)
                 if (stream) add(CustomHeader("Accept", "text/event-stream"))
             },
             customBody = params.customBody + listOfNotNull(
@@ -238,6 +242,20 @@ class CodexProvider(
                 "${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"})"
         const val DEFAULT_INSTRUCTIONS = "You are a helpful assistant."
     }
+}
+
+/**
+ * 会话路由头：套餐后端靠它们把同一会话的请求送到持有提示缓存的机器，
+ * 缺失时缓存几乎不命中。三个头的值均为会话 ID，同会话多轮保持一致。
+ * ChatGPT 订阅与 Codex 共用本 provider，两条线一并生效。
+ */
+internal fun codexSessionHeaders(sessionId: String?): List<CustomHeader> {
+    val id = sessionId?.takeIf { it.isNotBlank() } ?: return emptyList()
+    return listOf(
+        CustomHeader("session-id", id),
+        CustomHeader("thread-id", id),
+        CustomHeader("x-client-request-id", id),
+    )
 }
 
 internal fun codexReasoningEffort(level: ReasoningLevel): String? {

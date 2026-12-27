@@ -94,6 +94,30 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         )
     }
 
+    /** 导出单个记忆库为明文 JSON 文本，内容与分层原样保留。 */
+    suspend fun exportMemoriesJson(assistantId: String): String =
+        MemoryTransfer.encode(getMemoriesOfAssistant(assistantId))
+
+    /** 解析导入文件并对照当前库生成合并计划；文件损坏时返回 failure 不落库。 */
+    suspend fun planMemoryImport(assistantId: String, jsonText: String): Result<MemoryImportPlan> =
+        MemoryTransfer.decode(jsonText).map { incoming ->
+            MemoryTransfer.planImport(getMemoriesOfAssistant(assistantId), incoming)
+        }
+
+    /**
+     * 落库导入计划。落库前按当前库再去重一次，预览后库里新增的同内容条目不会被重复插入；
+     * 返回实际新增条数。
+     */
+    suspend fun applyMemoryImport(assistantId: String, plan: MemoryImportPlan): Int {
+        if (plan.toAdd.isEmpty()) return 0
+        val fresh = MemoryTransfer.planImport(getMemoriesOfAssistant(assistantId), plan.toAdd).toAdd
+        if (fresh.isEmpty()) return 0
+        memoryDAO.insertMemories(
+            fresh.map { MemoryEntity(assistantId = assistantId, content = it.content, tier = it.tier) },
+        )
+        return fresh.size
+    }
+
     suspend fun deleteMemory(assistantId: String, id: Int) {
         if (memoryDAO.deleteMemory(id, assistantId) != 1) {
             error("Memory record #$id not found in the requested scope")

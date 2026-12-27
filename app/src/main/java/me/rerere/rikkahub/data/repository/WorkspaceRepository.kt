@@ -467,30 +467,32 @@ class WorkspaceRepository(
     suspend fun getAll(): List<WorkspaceEntity> = dao.getAll()
 
     /**
-     * 把「工作区 id 或名字」解析成工作区 id；解析不了返回 null。
+     * 把「工作区 id 或 label」解析成工作区 id；解析不了返回 null。
      *
-     * 模型在 `subagent_dispatch(workspace=…)` / `workspace_shell(workspace=…)` 里经常把
-     * `workspace_list` 返回的 **name**（乃至发行版名）当 id 传。只认 id 的老逻辑会让这种
-     * 调用直接失败：子代理路径上 uuid 解析再把名字吞成 null ⇒ 一个工作区工具都注入不了，
-     * 模型按「无法完成就只回一段说明」收尾 —— 用户看到的就是「零产物 + 一句话」。
+     * 模型在 `subagent_dispatch(workspace=…)` / `workspace_shell(workspace=…)` 里用
+     * `workspace_list` 返回的 **label**（`name#id前8位`，见
+     * [WorkspaceEntity.label]）指代目标工作区。只用名称的话，工作区改名或删除
+     * 后名称可被另一个工作区复用，旧调用会静默落到另一台机器上；label 把名称
+     * 与 id 前缀绑在一起，对不上返回 null，由调用方明确报错并列候选
+     * （[describeWorkspaces]），不执行、不猜。纯名称同样返回 null——它无法
+     * 区分复用前后的两个工作区。
      *
-     * 顺序：id 精确命中 → 名字大小写不敏感唯一命中。名字不唯一时返回 null，由调用方
-     * 报错并列候选（[describeWorkspaces]）—— UI 创建时名字唯一（[create] 有
-     * isNameTaken 校验），重名只可能是外部导入的数据，防御性不猜。
+     * 顺序：id 精确命中 → label 唯一命中。label 不唯一（同名且 id 前缀相同，
+     * 只可能是外部导入的数据）返回 null，防御性不猜。
      */
     suspend fun resolveWorkspaceId(requested: String): String? {
         val query = requested.trim()
         if (query.isEmpty()) return null
         getById(query)?.let { return it.id }
         return getAll()
-            .filter { it.name.equals(query, ignoreCase = true) }
+            .filter { it.matchesLabel(query) }
             .singleOrNull()
             ?.id
     }
 
-    /** `name (id)` 清单，供「未知工作区」报错时给模型/用户列候选。 */
+    /** `label (id)` 清单，供「未知工作区」报错时给模型/用户列候选。 */
     suspend fun describeWorkspaces(): String =
-        getAll().joinToString(", ") { "${it.name} (${it.id})" }
+        getAll().joinToString(", ") { "${it.label()} (${it.id})" }
 
     suspend fun create(name: String): WorkspaceEntity {
         val id = Uuid.random().toString()

@@ -37,6 +37,7 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.oauth.OAuthCallbackPortLock
 import me.rerere.rikkahub.utils.isBindAvailable
 
 class CodexOAuthManager(
@@ -63,6 +64,12 @@ class CodexOAuthManager(
             // 只清超过 10 分钟的，避免误伤理论上并行的第二次登录。
             val now = System.currentTimeMillis()
             sessions.entries.removeIf { now - it.value.createdAt > ORPHAN_SESSION_TTL_MS }
+            // An abandoned login leaves the callback server (and the shared
+            // port lock) held; with no live session left, close it so the
+            // next sign-in on either flow can bind again.
+            if (sessions.isEmpty() && server != null) {
+                stopCallbackServer()
+            }
             val verifier = randomUrlSafe(64)
             val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(verifier.encodeToByteArray())
@@ -116,6 +123,7 @@ class CodexOAuthManager(
         server = null
         callbackPort = null
         sessions.clear()
+        OAuthCallbackPortLock.release(LOCK_OWNER)
     }
 
     /** 回调异常分支终结登录后关服务器；仍有并行会话时不误关。 */
@@ -126,6 +134,11 @@ class CodexOAuthManager(
     @Synchronized
     private fun ensureCallbackServer(): Int {
         callbackPort?.let { return it }
+        // The ChatGPT sign-in flow binds the same loopback port; only one
+        // callback server may run at a time.
+        if (!OAuthCallbackPortLock.tryAcquire(LOCK_OWNER)) {
+            throw IllegalStateException(CALLBACK_PORTS_UNAVAILABLE)
+        }
         var lastError: Throwable? = null
         for (port in CALLBACK_PORTS) {
             // 与引擎同语义预检：端口不可用就换下一个，不让 BindException 抛在引擎协程里
@@ -201,6 +214,7 @@ class CodexOAuthManager(
                 lastError = error
             }
         }
+        OAuthCallbackPortLock.release(LOCK_OWNER)
         throw IllegalStateException(CALLBACK_PORTS_UNAVAILABLE, lastError)
     }
 
@@ -288,6 +302,7 @@ class CodexOAuthManager(
 
     companion object {
         private const val TAG = "CodexOAuthManager"
+        private const val LOCK_OWNER = "codex"
         private const val CALLBACK_PORTS_UNAVAILABLE = "OAuth callback ports are unavailable"
         const val CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
         const val TOKEN_URL = "https://auth.openai.com/oauth/token"

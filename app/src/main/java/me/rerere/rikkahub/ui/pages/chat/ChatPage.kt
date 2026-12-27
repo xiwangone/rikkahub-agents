@@ -212,8 +212,10 @@ fun ChatPage(
     }
 
     // Clear input focus so popup transitions cannot reopen the keyboard.
-    LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen) {
+    // isOpen only flips after the open animation ends; targetValue flips when it
+    // starts, so the keyboard and selection handles do not cover the drawer.
+    LaunchedEffect(drawerState.targetValue) {
+        if (drawerState.targetValue == DrawerValue.Open) {
             focusManager.clearFocus(force = true)
             softwareKeyboardController?.hide()
         }

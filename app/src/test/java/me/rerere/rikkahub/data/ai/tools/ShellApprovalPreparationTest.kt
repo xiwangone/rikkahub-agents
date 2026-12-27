@@ -84,7 +84,7 @@ class ShellApprovalPreparationTest {
         val model = Model(modelId = "shell-approval-preparation-test")
         val setting = ProviderSetting.OpenAI()
         val rawInput = buildJsonObject {
-            put("workspace", "Synthetic")
+            put("workspace", "Synthetic#syntheti")
             put("preset", "show-value")
             put("command", "printf '%s' this-command-is-ignored")
             put("preset_args", buildJsonObject { put("VALUE", "shown-after-expansion") })
@@ -193,7 +193,7 @@ class ShellApprovalPreparationTest {
         val tool = createWorkspaceTools(workspaceId, repository).single { it.name == "workspace_shell" }
         val result = tool.prepareForApproval(
             buildJsonObject {
-                put("workspace", "Synthetic")
+                put("workspace", "Synthetic#syntheti")
                 put("preset", "needs-value")
             },
         )
@@ -241,7 +241,7 @@ class ShellApprovalPreparationTest {
         val writeTool = createWorkspaceTools(workspaceId, repository).single { it.name == "workspace_write_file" }
         val parts = writeTool.execute(
             buildJsonObject {
-                put("workspace", "Synthetic")
+                put("workspace", "Synthetic#syntheti")
                 put("path", layout.workspaceDir + "/note.txt")
                 put("text", "replacement")
             },

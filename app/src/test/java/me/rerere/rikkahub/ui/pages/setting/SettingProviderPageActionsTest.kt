@@ -77,9 +77,10 @@ class SettingProviderPageActionsTest {
     }
 
     @Test
-    fun `oauth account count is per type and chatgpt shares the codex pool`() {
-        assertEquals(2, oauthAccountCountFor("codex", 2, 0, 0))
-        assertEquals(2, oauthAccountCountFor("chatgpt", 2, 0, 0))
+    fun `oauth account count is per type and chatgpt has its own pool`() {
+        assertEquals(2, oauthAccountCountFor("codex", 2, 0, 0, chatgptCount = 1))
+        assertEquals(1, oauthAccountCountFor("chatgpt", 2, 0, 0, chatgptCount = 1))
+        assertEquals(0, oauthAccountCountFor("chatgpt", 2, 0, 0))
         assertEquals(1, oauthAccountCountFor("gemini_oauth", 0, 1, 0))
         assertEquals(0, oauthAccountCountFor("grok", 0, 0, 0))
     }

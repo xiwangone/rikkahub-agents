@@ -9,8 +9,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
 
 private val Context.telegramDataStore by preferencesDataStore(name = "telegram_bot")
@@ -82,7 +86,26 @@ class TelegramBotPreferences(private val context: Context) {
 
     val flow = store.data.map { p -> readConfig(p) }
 
-    suspend fun current(): TelegramBotConfig = flow.first()
+    /** Latest hydrated config, for synchronous client providers. */
+    @Volatile
+    private var cachedConfig: TelegramBotConfig? = null
+
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            flow.collect { cachedConfig = it }
+        }
+    }
+
+    suspend fun current(): TelegramBotConfig = flow.first().also { cachedConfig = it }
+
+    /**
+     * Synchronous config for the bot client's token/config providers: the
+     * hydrated cache when available, otherwise one blocking first read.
+     * Returning a default config before hydration would bake an empty token
+     * and no proxy into the client singleton until process death.
+     */
+    fun currentCached(): TelegramBotConfig =
+        cachedConfig ?: kotlinx.coroutines.runBlocking { current() }
 
     /** 整份替换配置（备份恢复）：轮询偏移一并清掉，避免新配置跳过未确认更新。 */
     suspend fun restore(config: TelegramBotConfig) {
@@ -90,6 +113,7 @@ class TelegramBotPreferences(private val context: Context) {
             writeConfig(p, config)
             p.remove(K_LAST_OFFSET)
         }
+        current()
     }
 
     suspend fun update(fn: (TelegramBotConfig) -> TelegramBotConfig) {
@@ -101,6 +125,9 @@ class TelegramBotPreferences(private val context: Context) {
             // confirmed against the old server must not skip updates on the new one.
             if (next.apiBaseUrl != cur.apiBaseUrl) p.remove(K_LAST_OFFSET)
         }
+        // Refresh the synchronous cache before returning, so a bot restart
+        // right after saving never reads the pre-edit token or endpoint.
+        current()
     }
 
     private fun writeConfig(p: MutablePreferences, config: TelegramBotConfig) {

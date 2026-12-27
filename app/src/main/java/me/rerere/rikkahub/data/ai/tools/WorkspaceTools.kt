@@ -84,7 +84,7 @@ suspend fun createWorkspaceTools(
                 overrides = ws.toolApprovalOverrides(),
             )
         } + (workspaceId to WorkspaceApprovalTarget(layout, approvalOverrides)),
-        nameToIds = allWorkspaces.groupBy({ it.name.lowercase() }, { it.id }),
+        labelToIds = allWorkspaces.groupBy({ it.label().lowercase() }, { it.id }),
     )
 
     val shellCwd = cwd?.let(layout::relativeToWorkspace)
@@ -929,9 +929,9 @@ private fun createListTool(
 ): Tool = Tool(
     name = "workspace_list",
     description = buildString {
-        append("List all available workspaces with their id, name, type (local or ssh), workspaceDir, backgroundShell support, and shell status. ")
-        append("Use a workspace name (or id) as the 'workspace' parameter of workspace_shell / workspace_read_file / workspace_write_file / workspace_edit_file ")
-        append("to run commands or access files in that workspace instead of the current one. Prefer the name. ")
+        append("List all available workspaces with their label, id, name, type (local or ssh), workspaceDir, backgroundShell support, and shell status. ")
+        append("Use a workspace label (name#id-prefix, or the full id) as the 'workspace' parameter of workspace_shell / workspace_read_file / workspace_write_file / workspace_edit_file ")
+        append("to run commands or access files in that workspace instead of the current one. A plain name is not accepted. ")
         append("Set include_orphans to also list directories under the workspace root that have no database record ")
         append("(left over by a failed create or a restored database; invisible in the UI). ")
         append("Pass delete_orphans with names reported by include_orphans to remove them.")
@@ -988,6 +988,7 @@ private fun createListTool(
                         workspaces.forEach { w ->
                             add(
                                 buildJsonObject {
+                                    put("label", w.label())
                                     put("id", w.id)
                                     put("name", w.name)
                                     put("type", if (w.isSsh()) "ssh" else "local")

@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.log.AppLog
 
 class Navigator(
     private val backStack: MutableList<NavKey>,
+    private val onBeforePop: () -> Unit = {},
 ) {
     fun navigate(
         screen: Screen,
@@ -77,7 +78,10 @@ class Navigator(
     fun closeTemporaryChat(): Boolean = closeTemporaryChatInStack(backStack)
 
     fun popBackStack() {
-        if (backStack.size > 1) backStack.removeLastOrNull()
+        if (backStack.size <= 1) return
+        // 退场动画期间旧页面还在组合里，输入框不会自己失焦，出栈前先收键盘
+        onBeforePop()
+        backStack.removeLastOrNull()
     }
 }
 

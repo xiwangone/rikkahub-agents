@@ -33,7 +33,7 @@ private fun vaultExportParameters(): InputSchema.Obj =
                             "workspace",
                             buildJsonObject {
                                 put("type", "string")
-                                put("description", "Target workspace name or id; default = first local workspace")
+                                put("description", "Target workspace label (name#id-prefix, from workspace_list) or full id; a plain name is not accepted; default = first local workspace")
                             },
                         )
                         put(
@@ -722,7 +722,7 @@ fun vaultImportLoadCredsTool(
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("path", buildJsonObject { put("type", "string"); put("description", "Workspace path of the script, default /workspace/tmp/load-creds-export.sh") })
-                put("workspace", buildJsonObject { put("type", "string"); put("description", "Target workspace name or id; default = first local workspace") })
+                put("workspace", buildJsonObject { put("type", "string"); put("description", "Target workspace label (name#id-prefix, from workspace_list) or full id; a plain name is not accepted; default = first local workspace") })
                 put("confirm", buildJsonObject { put("type", "boolean"); put("description", "Set true to confirm a remote (SSH) workspace as the source or destination for plaintext credentials. Required when workspace names an SSH workspace; ignored for local workspaces. Default false (remote targets are refused without it).") })
                 put("dry_run", buildJsonObject { put("type", "boolean"); put("description", "Preview only: report new / same-value / different-value overwrites by fingerprint without importing. Recommended before a real import. Default false.") })
             },
@@ -800,7 +800,7 @@ fun vaultCompareLoadCredsTool(
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("path", buildJsonObject { put("type", "string"); put("description", "Workspace path of the script, default /workspace/tmp/load-creds.sh") })
-                put("workspace", buildJsonObject { put("type", "string"); put("description", "Target workspace name or id; default = first local workspace") })
+                put("workspace", buildJsonObject { put("type", "string"); put("description", "Target workspace label (name#id-prefix, from workspace_list) or full id; a plain name is not accepted; default = first local workspace") })
                 put("confirm", buildJsonObject { put("type", "boolean"); put("description", "Set true to confirm a remote (SSH) workspace as the source or destination for plaintext credentials. Required when workspace names an SSH workspace; ignored for local workspaces. Default false (remote targets are refused without it).") })
             },
             required = emptyList(),

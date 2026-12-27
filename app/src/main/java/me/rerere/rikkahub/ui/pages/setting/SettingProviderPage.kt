@@ -70,6 +70,7 @@ import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.chatgpt.ChatGPTAccountRepository
 import me.rerere.rikkahub.data.codex.CodexAccountRepository
 import me.rerere.rikkahub.data.datastore.ProviderDescriptors
 import me.rerere.rikkahub.data.gemini.GeminiAccountRepository
@@ -191,11 +192,13 @@ private fun duplicateProvider(vm: SettingVM, target: ProviderSetting, copySuffix
 fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     // 订阅类提供商的账号数：每种 OAuth 类型全应用只有一个账号池
-    //（ChatGPT 与 Codex 共用同一层），列表卡片的"未登录"标签就读这三份数据。
+    //（ChatGPT 与 Codex 各自独立），列表卡片的"未登录"标签就读这几份数据。
     val codexAccountRepository = koinInject<CodexAccountRepository>()
+    val chatgptAccountRepository = koinInject<ChatGPTAccountRepository>()
     val geminiAccountRepository = koinInject<GeminiAccountRepository>()
     val grokAccountRepository = koinInject<GrokAccountRepository>()
     val codexAccounts by codexAccountRepository.accounts.collectAsStateWithLifecycle()
+    val chatgptEntries by chatgptAccountRepository.entries.collectAsStateWithLifecycle()
     val geminiAccounts by geminiAccountRepository.accounts.collectAsStateWithLifecycle()
     val grokAccounts by grokAccountRepository.accounts.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
@@ -400,6 +403,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                                             codexAccounts.size,
                                             geminiAccounts.size,
                                             grokAccounts.size,
+                                            chatgptEntries.count { it.credential != null },
                                         ),
                                     dragHandle = {
                                         val haptic = LocalHapticFeedback.current
