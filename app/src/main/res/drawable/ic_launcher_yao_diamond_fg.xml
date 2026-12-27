@@ -1,26 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Upper sky-blue diamond (bold, crisp within 72dp safe zone) -->
-  <path
-      android:pathData="M54,21 L78,45 L54,69 L30,45 Z"
-      android:strokeColor="#FF93D5FF"
-      android:strokeWidth="6.8"
-      android:strokeLineJoin="round"/>
-  <!-- Lower crisp white diamond overlapping upper diamond -->
-  <path
-      android:pathData="M54,39 L78,63 L54,87 L30,63 Z"
-      android:strokeColor="#FFFFFFFF"
-      android:strokeWidth="6.8"
-      android:strokeLineJoin="round"/>
-  <!-- Center luminous cyan core dot with bright inner highlight -->
-  <path
-      android:pathData="M54,48 A6,6 0 1,1 54,60 A6,6 0 1,1 54,48 Z"
-      android:fillColor="#FF38BDF8"/>
-  <path
-      android:pathData="M54,51.2 A2.8,2.8 0 1,1 54,56.8 A2.8,2.8 0 1,1 54,51.2 Z"
-      android:fillColor="#FFE0F2FE"/>
+  <group
+      android:pivotX="54"
+      android:pivotY="54"
+      android:scaleX="0.82"
+      android:scaleY="0.82">
+    <!-- Upper sky-blue diamond -->
+    <path
+        android:pathData="M54,21 L78,45 L54,69 L30,45 Z"
+        android:strokeColor="#FF93D5FF"
+        android:strokeWidth="6.8"
+        android:strokeLineJoin="round"/>
+    <!-- Lower crisp white diamond overlapping upper diamond -->
+    <path
+        android:pathData="M54,39 L78,63 L54,87 L30,63 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6.8"
+        android:strokeLineJoin="round"/>
+    <!-- Soft cyan core aura -->
+    <path android:pathData="M54,42 A12,12 0 1,1 54,66 A12,12 0 1,1 54,42 Z">
+      <aapt:attr name="android:fillColor">
+        <gradient
+            android:centerX="54"
+            android:centerY="54"
+            android:gradientRadius="12"
+            android:type="radial">
+          <item android:offset="0" android:color="#AA38BDF8"/>
+          <item android:offset="1" android:color="#0038BDF8"/>
+        </gradient>
+      </aapt:attr>
+    </path>
+    <!-- Center luminous cyan core dot with bright inner highlight -->
+    <path
+        android:pathData="M54,48.2 A5.8,5.8 0 1,1 54,59.8 A5.8,5.8 0 1,1 54,48.2 Z"
+        android:fillColor="#FF38BDF8"/>
+    <path
+        android:pathData="M54,51.3 A2.7,2.7 0 1,1 54,56.7 A2.7,2.7 0 1,1 54,51.3 Z"
+        android:fillColor="#FFE0F2FE"/>
+  </group>
 </vector>

@@ -4,31 +4,37 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Crisp orbital ring + 4 cardinal anchor dots -->
-  <path
-      android:pathData="M54,19 A35,35 0 1,1 53.99,19 Z"
-      android:strokeColor="#5593D5FF"
-      android:strokeWidth="1.6"/>
-  <path android:pathData="M54,17 A2,2 0 1,1 54,21 A2,2 0 1,1 54,17 Z" android:fillColor="#FF7DD3FC"/>
-  <path android:pathData="M54,87 A2,2 0 1,1 54,91 A2,2 0 1,1 54,87 Z" android:fillColor="#FF7DD3FC"/>
-  <path android:pathData="M19,52 A2,2 0 1,1 19,56 A2,2 0 1,1 19,52 Z" android:fillColor="#FF7DD3FC"/>
-  <path android:pathData="M89,52 A2,2 0 1,1 89,56 A2,2 0 1,1 89,52 Z" android:fillColor="#FF7DD3FC"/>
-  <!-- Translucent layered upper diamond -->
-  <path
-      android:pathData="M54,22 L76,44 L54,66 L32,44 Z"
-      android:fillColor="#307DD3FC"
-      android:strokeColor="#FF7DD3FC"
-      android:strokeWidth="5.6"
-      android:strokeLineJoin="round"/>
-  <!-- Translucent layered lower diamond -->
-  <path
-      android:pathData="M54,42 L76,64 L54,86 L32,64 Z"
-      android:fillColor="#26FFFFFF"
-      android:strokeColor="#FFFFFFFF"
-      android:strokeWidth="5.6"
-      android:strokeLineJoin="round"/>
-  <!-- Bright glowing intersection diamond core -->
-  <path
-      android:pathData="M54,42 L66,54 L54,66 L42,54 Z"
-      android:fillColor="#EEFFFFFF"/>
+  <group
+      android:pivotX="54"
+      android:pivotY="54"
+      android:scaleX="0.80"
+      android:scaleY="0.80">
+    <!-- Crisp orbital ring + 4 cardinal anchor dots (safe inside circular mask) -->
+    <path
+        android:pathData="M54,19 A35,35 0 1,1 53.99,19 Z"
+        android:strokeColor="#665EEAD4"
+        android:strokeWidth="1.6"/>
+    <path android:pathData="M54,16.9 A2.1,2.1 0 1,1 54,21.1 A2.1,2.1 0 1,1 54,16.9 Z" android:fillColor="#FF99F6E4"/>
+    <path android:pathData="M54,86.9 A2.1,2.1 0 1,1 54,91.1 A2.1,2.1 0 1,1 54,86.9 Z" android:fillColor="#FF99F6E4"/>
+    <path android:pathData="M19,51.9 A2.1,2.1 0 1,1 19,56.1 A2.1,2.1 0 1,1 19,51.9 Z" android:fillColor="#FF99F6E4"/>
+    <path android:pathData="M89,51.9 A2.1,2.1 0 1,1 89,56.1 A2.1,2.1 0 1,1 89,51.9 Z" android:fillColor="#FF99F6E4"/>
+    <!-- Translucent layered upper teal diamond -->
+    <path
+        android:pathData="M54,22 L76,44 L54,66 L32,44 Z"
+        android:fillColor="#2B5EEAD4"
+        android:strokeColor="#FF5EEAD4"
+        android:strokeWidth="5.6"
+        android:strokeLineJoin="round"/>
+    <!-- Translucent layered lower white diamond -->
+    <path
+        android:pathData="M54,42 L76,64 L54,86 L32,64 Z"
+        android:fillColor="#26FFFFFF"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5.6"
+        android:strokeLineJoin="round"/>
+    <!-- Bright glowing intersection diamond core -->
+    <path
+        android:pathData="M54,42 L66,54 L54,66 L42,54 Z"
+        android:fillColor="#EEFFFFFF"/>
+  </group>
 </vector>

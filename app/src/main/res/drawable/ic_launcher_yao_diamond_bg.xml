@@ -15,7 +15,7 @@
           android:type="linear">
         <item android:offset="0" android:color="#FF2563EB"/>
         <item android:offset="0.55" android:color="#FF1E40AF"/>
-        <item android:offset="1" android:color="#FF172554"/>
+        <item android:offset="1" android:color="#FF121E45"/>
       </gradient>
     </aapt:attr>
   </path>

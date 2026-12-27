@@ -5,22 +5,38 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+  <!-- Deep obsidian-indigo background for crisp solo contrast on any wallpaper -->
   <path android:pathData="M0,0h108v108h-108z">
     <aapt:attr name="android:fillColor">
       <gradient
-          android:startX="10"
-          android:startY="10"
-          android:endX="98"
-          android:endY="98"
+          android:startX="0"
+          android:startY="0"
+          android:endX="108"
+          android:endY="108"
           android:type="linear">
-        <item android:offset="0" android:color="#FF1D4ED8"/>
-        <item android:offset="1" android:color="#FF1E3A8A"/>
+        <item android:offset="0" android:color="#FF1E1B4B"/>
+        <item android:offset="0.55" android:color="#FF0D1226"/>
+        <item android:offset="1" android:color="#FF060913"/>
+      </gradient>
+    </aapt:attr>
+  </path>
+  <!-- Soft ambient glow behind the prism -->
+  <path android:pathData="M0,0h108v108h-108z">
+    <aapt:attr name="android:fillColor">
+      <gradient
+          android:centerX="54"
+          android:centerY="52"
+          android:gradientRadius="38"
+          android:type="radial">
+        <item android:offset="0" android:color="#556366F1"/>
+        <item android:offset="0.6" android:color="#1E38BDF8"/>
+        <item android:offset="1" android:color="#00000000"/>
       </gradient>
     </aapt:attr>
   </path>
   <!-- Subtle inner architectural frame -->
   <path
-      android:pathData="M30,22 H78 A8,8 0 0,1 86,30 V78 A8,8 0 0,1 78,86 H30 A8,8 0 0,1 22,78 V30 A8,8 0 0,1 30,22 Z"
-      android:strokeColor="#48BAE6FD"
+      android:pathData="M31,22 H77 A9,9 0 0,1 86,31 V77 A9,9 0 0,1 77,86 H31 A9,9 0 0,1 22,77 V31 A9,9 0 0,1 31,22 Z"
+      android:strokeColor="#40C4B5FD"
       android:strokeWidth="1.6"/>
 </vector>

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,27 +27,29 @@ internal fun BoxScope.RouteMigrationAndDebugOverlay(
     migrationState: MigrationState,
     aiAutomationEnabled: Boolean = false,
 ) {
-                    if (BuildConfig.DEBUG) {
-                        Text(
-                            text = stringResource(R.string.dev_mode_badge),
+                    if (BuildConfig.DEBUG || aiAutomationEnabled) {
+                        Row(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .statusBarsPadding()
                                 .padding(top = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                        )
-                    }
-                    if (aiAutomationEnabled) {
-                        Text(
-                            text = stringResource(R.string.ai_automation_badge),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .statusBarsPadding()
-                                .padding(top = 4.dp, end = 8.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                        )
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (BuildConfig.DEBUG) {
+                                Text(
+                                    text = stringResource(R.string.dev_mode_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                )
+                            }
+                            if (aiAutomationEnabled) {
+                                Text(
+                                    text = stringResource(R.string.ai_automation_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                )
+                            }
+                        }
                     }
                     AnimatedVisibility(
                         visible = migrationState is MigrationState.Migrating,

@@ -1,23 +1,83 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <!-- Upper solid sky-blue diamond -->
-  <path
-      android:pathData="M54,21 L79,41 L54,61 L29,41 Z"
-      android:fillColor="#FF7DD3FC"/>
-  <!-- Lower solid crisp white diamond -->
-  <path
-      android:pathData="M54,47 L79,67 L54,87 L29,67 Z"
-      android:fillColor="#FFFFFFFF"/>
-  <!-- Central deep-indigo eye diamond -->
-  <path
-      android:pathData="M54,43 L68,54 L54,65 L40,54 Z"
-      android:fillColor="#FF1E3A8A"/>
-  <!-- Center luminous cyan core dot -->
-  <path
-      android:pathData="M54,48.5 A5.5,5.5 0 1,1 54,59.5 A5.5,5.5 0 1,1 54,48.5 Z"
-      android:fillColor="#FF38BDF8"/>
+  <group
+      android:pivotX="54"
+      android:pivotY="54"
+      android:scaleX="0.86"
+      android:scaleY="0.86">
+    <!-- Upper faceted crystal: ice-cyan to soft lavender -->
+    <path android:pathData="M54,21 L79,41 L54,61 L29,41 Z">
+      <aapt:attr name="android:fillColor">
+        <gradient
+            android:startX="29"
+            android:startY="21"
+            android:endX="79"
+            android:endY="61"
+            android:type="linear">
+          <item android:offset="0" android:color="#FF7DD3FC"/>
+          <item android:offset="0.52" android:color="#FFA5B4FC"/>
+          <item android:offset="1" android:color="#FFD8B4FE"/>
+        </gradient>
+      </aapt:attr>
+    </path>
+    <!-- Upper left facet specular bevel -->
+    <path android:pathData="M54,21 L54,61 L29,41 Z">
+      <aapt:attr name="android:fillColor">
+        <gradient
+            android:startX="29"
+            android:startY="21"
+            android:endX="54"
+            android:endY="61"
+            android:type="linear">
+          <item android:offset="0" android:color="#55FFFFFF"/>
+          <item android:offset="1" android:color="#00FFFFFF"/>
+        </gradient>
+      </aapt:attr>
+    </path>
+    <!-- Lower faceted crystal: crisp white to cool pearl slate -->
+    <path android:pathData="M54,47 L79,67 L54,87 L29,67 Z">
+      <aapt:attr name="android:fillColor">
+        <gradient
+            android:startX="29"
+            android:startY="47"
+            android:endX="79"
+            android:endY="87"
+            android:type="linear">
+          <item android:offset="0" android:color="#FFFFFFFF"/>
+          <item android:offset="0.58" android:color="#FFE2E8F0"/>
+          <item android:offset="1" android:color="#FFCBD5E1"/>
+        </gradient>
+      </aapt:attr>
+    </path>
+    <!-- Lower left facet specular bevel -->
+    <path android:pathData="M54,47 L54,87 L29,67 Z">
+      <aapt:attr name="android:fillColor">
+        <gradient
+            android:startX="29"
+            android:startY="47"
+            android:endX="54"
+            android:endY="87"
+            android:type="linear">
+          <item android:offset="0" android:color="#66FFFFFF"/>
+          <item android:offset="1" android:color="#00FFFFFF"/>
+        </gradient>
+      </aapt:attr>
+    </path>
+    <!-- Central deep indigo-violet eye diamond -->
+    <path
+        android:pathData="M54,43 L68,54 L54,65 L40,54 Z"
+        android:fillColor="#FF1E1B4B"/>
+    <!-- Luminous specular core dot -->
+    <path
+        android:pathData="M54,48.8 A5.2,5.2 0 1,1 54,59.2 A5.2,5.2 0 1,1 54,48.8 Z"
+        android:fillColor="#FF7DD3FC"/>
+    <path
+        android:pathData="M53.2,50.7 A2.3,2.3 0 1,1 53.2,55.3 A2.3,2.3 0 1,1 53.2,50.7 Z"
+        android:fillColor="#FFFFFFFF"/>
+  </group>
 </vector>
