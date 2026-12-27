@@ -17,8 +17,9 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
@@ -42,7 +43,7 @@ fun cameraPhotoTool(context: Context, buffer: CameraResultBuffer): Tool = Tool(
             )
         }
 
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.now())
         val displayName = "Yao_${timestamp}_${UUID.randomUUID().toString().take(8)}.jpg"
 
         val useMediaStore = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q

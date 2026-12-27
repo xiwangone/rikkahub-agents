@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  NodeCheck — 节点体检 (IP / 网络质量) (本地运行 · 不上报) / IP network quality check, local only.
+  NodeCheck — 节点体检 (IP / 网络质量) (本地运行) / IP network quality check, local only. Public IP lookup needs -AllowPublicIp.
 .DESCRIPTION
   默认 IP 面: basic, quality, unlock, ping, route, speed, ipv6, mail.
   机器可选(菜单勾选/-Only): hw, specs 机器规格(宿主机/实际分配), ports, dns, time, security.
@@ -28,7 +28,8 @@
   .\nodecheck.ps1 -Cleanup -Yes
 #>
 # nodecheck.ps1 - IP / network quality report (Windows PowerShell 5.1+ / pwsh 7+)
-# Local only, no upload. Usage:
+# Local only. Public IP / attribution lookup is opt-in via -AllowPublicIp
+# (interactive runs ask, default No; the lookup services see the public IP). Usage:
 #   .\nodecheck.ps1                      interactive module menu (Enter/a = all)
 #   .\nodecheck.ps1 -All                 default IP modules
 #   .\nodecheck.ps1 -Everything          all incl. optional machine modules
@@ -56,6 +57,7 @@ param(
   [switch]$Cleanup,
   [switch]$Purge,
   [switch]$Yes,
+  [switch]$AllowPublicIp,
   [switch]$Help
 )
 $ErrorActionPreference = "SilentlyContinue"
@@ -176,7 +178,8 @@ function Invoke-NodeCheckCleanup {
 }
 if ($Cleanup -or $Purge) { exit (Invoke-NodeCheckCleanup) }
 if ($Help) {
-  Write-Host "NodeCheck 节点体检 v0.1.0 (本地运行 · 不上报)"
+  Write-Host "NodeCheck 节点体检 v0.1.0 (本地运行)"
+  Write-Host "-AllowPublicIp 允许向第三方查询公网 IP/归属 (服务方会看到公网 IP); 不加则交互询问、默认不查, 非交互不查"
   Write-Host "用法: .\nodecheck.ps1 [-All|-Everything|-Only basic,route] [-Full] [-Share masked|full|none]"
   Write-Host "执行回退链 pwsh 7 -> Windows PowerShell 5.1 -> cmd 启动器 (cmd 只能拉起 PowerShell 或降级提示); 当前运行: $script:PsLabel · 启动档 $script:LauncherTier"
   Write-Host "  pwsh -NoProfile -ExecutionPolicy Bypass -File .\nodecheck.ps1 -All"
@@ -303,7 +306,13 @@ function GetJson($url) {
   catch { return $null }
 }
 
-$ip = ""; $script:IpSourcesTried = 0
+$script:PublicIpAllowed = [bool]$AllowPublicIp
+if (-not $script:PublicIpAllowed -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+  $ansIp = Read-Host "允许向第三方查询公网 IP/归属? 服务方会看到你的公网 IP [y/N]"
+  if ($ansIp -match '^[yY]') { $script:PublicIpAllowed = $true }
+}
+$ip = ""; $script:IpSourcesTried = 0; $info = $null; $who = $null; $co = $null
+if ($script:PublicIpAllowed) {
 foreach ($u in @("https://api.ipify.org","https://ident.me","https://ifconfig.me/ip",
                  "https://icanhazip.com","https://api.ip.sb/ip")) {
   $script:IpSourcesTried++
@@ -330,6 +339,7 @@ if (-not $ip -or -not ($info -or $who -or $co)) {
     if (-not $ip) { $ip = if ($d.query) { $d.query } else { $d.ip } }
     if ($ip -and ($info -or $who -or $co)) { break }
   }
+}
 }
 # a source that answered with an error payload is not evidence:
 # drop it so type/risk fall back to unknown instead of a fake conclusion
@@ -393,7 +403,8 @@ if ((On "mail") -and $ip) {
   }
   $blListed = $listed; $blValid = $valid; $script:BlSoft = $soft
 }
-if (-not $ipQueryOk) { $ipType = "未知 (IP 查询失败)"; $risk = $null }
+if (-not $script:PublicIpAllowed) { $ipType = "未知 (未查询公网 IP, 未授权)"; $risk = $null }
+elseif (-not $ipQueryOk) { $ipType = "未知 (IP 查询失败)"; $risk = $null }
 elseif ($proxy) { $ipType = "代理/VPN 特征"; $risk = 75 }
 elseif ($hosting) { $ipType = "机房 IP"; $risk = 45 }
 elseif ($info.mobile) { $ipType = "移动网络"; $risk = 15 }
@@ -420,7 +431,7 @@ if ($Share -eq "masked" -or $Share -eq "full") {
   } catch { $script:TranscriptPath = $null }
 }
 Write-Host ("═" * 62) -ForegroundColor Cyan
-Write-Host "  NodeCheck 节点体检   v0.1.0 · 本地运行 · 不上报 · 无在线报告" -ForegroundColor White
+Write-Host "  NodeCheck 节点体检   v0.1.0 · 本地运行 · 无在线报告" -ForegroundColor White
 Write-Host "  运行环境   $script:PsLabel · 启动档 $script:LauncherTier" -ForegroundColor DarkGray
 Write-Host ("═" * 62) -ForegroundColor Cyan
 # vendor cloud PC / NAT environment label (CIM model + local vs public IP)
@@ -473,7 +484,7 @@ if ((On "basic") -or (On "quality") -or (On "ipv6") -or (On "mail")) {
     elseif (On "ipv6") { "▎IPv6" } else { "▎邮箱端口/黑名单" }
   Write-Host "`n$secTitle" -ForegroundColor Cyan
   if (-not $ipQueryOk -and ((On "basic") -or (On "quality"))) {
-    Write-Host "  IP 查询失败: 网络/源不可达 (已试 $script:IpSourcesTried 源), 类型/风险未知" -ForegroundColor Yellow
+    Write-Host $(if (-not $script:PublicIpAllowed) { "  公网 IP 未查询 (未授权): 加 -AllowPublicIp 或交互答 y 后可查, 类型/风险未知" } else { "  IP 查询失败: 网络/源不可达 (已试 $script:IpSourcesTried 源), 类型/风险未知" }) -ForegroundColor Yellow
   }
   if (On "basic") {
     Write-Host "  出口 IP    $(if ($ip) { MaskIp $ip } else { '-' })"
@@ -497,7 +508,7 @@ if ((On "basic") -or (On "quality") -or (On "ipv6") -or (On "mail")) {
     )
     $hitNames = @($factors | Where-Object { $_[1] } | ForEach-Object { $_[0] })
     if (-not $ipQueryOk) {
-      Write-Host "  主要风险   未知 (IP 查询失败, 不下结论)" -ForegroundColor Yellow
+      Write-Host $(if (-not $script:PublicIpAllowed) { "  主要风险   未知 (未查询公网 IP, 不下结论)" } else { "  主要风险   未知 (IP 查询失败, 不下结论)" }) -ForegroundColor Yellow
     } elseif ($hitNames.Count -gt 0) {
       Write-Host "  主要风险   $($hitNames -join ' · ')" -ForegroundColor Red
     } else {
@@ -511,9 +522,9 @@ if ((On "basic") -or (On "quality") -or (On "ipv6") -or (On "mail")) {
   }
   if (On "ipv6") {
     $v6 = ""
-    try { $v6 = (Invoke-RestMethod -Uri "https://api6.ipify.org" -TimeoutSec 6).Trim() } catch {}
+    if ($script:PublicIpAllowed) { try { $v6 = (Invoke-RestMethod -Uri "https://api6.ipify.org" -TimeoutSec 6).Trim() } catch {} }
     $script:Ipv6Full = $v6
-    Write-Host "  IPv6       $(if ($v6) { MaskIpv6 $v6 } else {'无 / 不通'})"
+    Write-Host "  IPv6       $(if ($v6) { MaskIpv6 $v6 } elseif (-not $script:PublicIpAllowed) {'未查询 (未授权)'} else {'无 / 不通'})"
   }
   if (On "mail") {
     if (-not (Get-Command Test-NetConnection -ErrorAction SilentlyContinue)) {
@@ -691,7 +702,7 @@ if (On "route") {
         $operators[$addr] = $ent.op; $regions[$addr] = $ent.region
       } else { $todo += $addr }
     }
-    if ($todo.Count -gt 0) {
+    if ($todo.Count -gt 0 -and $script:PublicIpAllowed) {
       try {
         $payload = @($todo | ForEach-Object {
           @{ query = $_; fields = "status,query,as,org,isp,countryCode,regionName,city" } }) | ConvertTo-Json
@@ -1171,14 +1182,14 @@ function AddField($name, $ok, $reason, $partialReason = "") {
   $script:fields += ,@($name, $status, $(if ($status -eq "partial") { $partialReason } else { $reason }))
 }
 if ((On "basic") -or (On "quality")) {
-  AddField "出口IP" ([bool]$ip) "已试 $script:IpSourcesTried 源"
-  AddField "ASN" ($asnTxt -ne "-") "已试 $script:IpSourcesTried 源"
-  AddField "组织" ($orgTxt -ne "-") "已试 $script:IpSourcesTried 源"
-  AddField "地区" ($countryTxt -ne "-" -and $cityTxt -ne "-") "已试 $script:IpSourcesTried 源"
+  AddField "出口IP" ([bool]$ip) $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "已试 $script:IpSourcesTried 源" })
+  AddField "ASN" ($asnTxt -ne "-") $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "已试 $script:IpSourcesTried 源" })
+  AddField "组织" ($orgTxt -ne "-") $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "已试 $script:IpSourcesTried 源" })
+  AddField "地区" ($countryTxt -ne "-" -and $cityTxt -ne "-") $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "已试 $script:IpSourcesTried 源" })
 }
 if (On "quality") {
-  AddField "IP类型" ($null -ne $risk) "查询失败标未知"
-  AddField "风险评分" ($null -ne $risk) "查询失败标未知"
+  AddField "IP类型" ($null -ne $risk) $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "查询失败标未知" })
+  AddField "风险评分" ($null -ne $risk) $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "查询失败标未知" })
 }
 if (On "unlock") {
   $bad = @($script:UnlockBad)
@@ -1200,7 +1211,7 @@ if (On "speed") {
   AddField "国内测速" ($bad.Count -eq 0) "镜像均失败" `
     $(if ($bad.Count -gt 0 -and $bad.Count -lt 3) { "$($bad -join '/') 失败" } else { "" })
 }
-if (On "ipv6") { AddField "IPv6" ([bool]$script:Ipv6Full) "无 IPv6/不通" }
+if (On "ipv6") { AddField "IPv6" ([bool]$script:Ipv6Full) $(if (-not $script:PublicIpAllowed) { "未查询 (未授权)" } else { "无 IPv6/不通" }) }
 if (On "mail") {
   AddField "邮箱黑名单" ($null -ne $blListed -and $blValid -ge $script:BlZoneTotal) "DNSBL 无有效库" `
     $(if ($null -ne $blListed -and $blValid -lt $script:BlZoneTotal) {
@@ -1281,9 +1292,9 @@ if ($Share -eq "masked" -or $Share -eq "full") {
   } else {
     # transcript unavailable (some hosts): summary fallback
     $shownIp = if ($Share -eq "full") { $ip } else { MaskIp $ip -Force }
-    @("NodeCheck 节点体检 v0.1.0 (本地运行 · 不上报)", "运行环境  $script:PsLabel · 启动档 $script:LauncherTier",
+    @("NodeCheck 节点体检 v0.1.0 (本地运行)", "运行环境  $script:PsLabel · 启动档 $script:LauncherTier",
       "结论  $ipType · 风险($(if ($null -eq $risk) {'-'} else {$risk})) · $countryTxt $cityTxt",
-      $(if (-not $ipQueryOk) { "IP 查询失败: 网络/源不可达 (已试 $script:IpSourcesTried 源)" }),
+      $(if (-not $script:PublicIpAllowed) { "公网 IP 未查询 (未授权)" } elseif (-not $ipQueryOk) { "IP 查询失败: 网络/源不可达 (已试 $script:IpSourcesTried 源)" }),
       "出口 IP  $(if ($shownIp) {$shownIp} else {'-'})", "ASN  $asnTxt", "组织  $orgTxt",
       $compTxt) | Where-Object { $_ } |
       Set-Content $out -Encoding UTF8

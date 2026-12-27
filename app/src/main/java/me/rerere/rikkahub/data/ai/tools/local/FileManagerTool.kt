@@ -300,18 +300,45 @@ object PathSafetyGuard {
 // ---------- Scoped-storage gate ----------
 
 /**
- * Read-side tools (list_files / find_files / read_file) need MANAGE_EXTERNAL_STORAGE
- * to see files the app didn't create itself when the path is under shared storage
- * (/storage/emulated/...). Without it, File.listFiles() silently strips foreign
- * files even though stat() and own-creation reads still work.
+ * True when [canonicalPath] is inside this app's own app-specific external
+ * directory (Android/data/<package>, Android/media/<package> or
+ * Android/obb/<package>). Scoped storage lets the app read/write those
+ * without MANAGE_EXTERNAL_STORAGE, so the gate below must not block them.
+ * Other apps' directories do not match: the package segment must be exact.
+ */
+internal fun isOwnAppExternalDir(
+    canonicalPath: String,
+    packageName: String = BuildConfig.APPLICATION_ID,
+): Boolean {
+    val segments = canonicalPath.split('/')
+    val androidIdx = segments.indexOf("Android")
+    if (androidIdx < 0 || androidIdx + 2 >= segments.size) return false
+    val kind = segments[androidIdx + 1]
+    if (kind != "data" && kind != "media" && kind != "obb") return false
+    return segments[androidIdx + 2] == packageName
+}
+
+/**
+ * Tools touching shared storage (/storage/emulated/...) need
+ * MANAGE_EXTERNAL_STORAGE to see and modify files the app didn't create
+ * itself. Without it, File.listFiles() silently strips foreign files and
+ * writes/deletes fail or partially apply instead of explaining themselves.
  *
  * Returns null when access is OK; otherwise an envelope string the caller can
- * return verbatim. Paths outside shared storage (app-private, /sdcard/Android/...
- * which is also app-scoped) bypass the gate so they keep working without the
- * special permission.
+ * return verbatim. Paths outside shared storage (app-private dirs) and this
+ * app's own app-specific external directories bypass the gate so they keep
+ * working without the special permission.
+ *
+ * [sdkInt], [packageName] and [isManager] are injectable for JVM unit tests,
+ * where Build/Environment are stub-jar values.
  */
-internal fun allFilesAccessGuard(rawPath: String): String? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+internal fun allFilesAccessGuard(
+    rawPath: String,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    packageName: String = BuildConfig.APPLICATION_ID,
+    isManager: () -> Boolean = { Environment.isExternalStorageManager() },
+): String? {
+    if (sdkInt < Build.VERSION_CODES.R) return null
     // Path-shape check first so JVM unit tests on /tmp paths never call
     // Environment.isExternalStorageManager() (which is a stub-jar method that
     // throws on standard `:app:testDebugUnitTest`).
@@ -320,9 +347,10 @@ internal fun allFilesAccessGuard(rawPath: String): String? {
         canonical.startsWith("/sdcard/") ||
         canonical.startsWith("/storage/self/")
     if (!isSharedStorage) return null
-    val granted = try { Environment.isExternalStorageManager() } catch (_: Throwable) { false }
+    if (isOwnAppExternalDir(canonical, packageName)) return null
+    val granted = try { isManager() } catch (_: Throwable) { false }
     if (granted) return null
-    return ToolErrors.envelopeFor(error = "permission_denied", message = "All files access is required to enumerate or read files in shared storage. Open Settings → Apps → Yao → Permissions → All files access, or have the user re-toggle the Files tool on the assistant Local Tools page to be prompted.", hint = "Grant the required permission or choose a different target.", extra = ToolErrors.extraOf("settings_action" to "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")).toString()
+    return ToolErrors.envelopeFor(error = "permission_denied", message = "All files access is required to enumerate or modify files in shared storage. Open Settings → Apps → Yao → Permissions → All files access, or have the user re-toggle the Files tool on the assistant Local Tools page to be prompted.", hint = "Grant the required permission or choose a different target.", extra = ToolErrors.extraOf("settings_action" to "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")).toString()
 }
 
 // ---------- MIME helper ----------
@@ -423,15 +451,16 @@ fun listFilesTool(): Tool = Tool(
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
-        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
-            return@Tool listFilesContent(fmContext(), rawArg!!, obj)
+        if (rawArg != null && ContentUriSafetyGuard.isContentUri(rawArg)) {
+            return@Tool listFilesContent(fmContext(), rawArg, obj)
         }
         val rawPath = rawArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
-        allFilesAccessGuard(rawPath!!)?.let { return@Tool fmTextPart(it) }
-        val dir = File(rawPath)
+        val safePath = rawPath ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "path is required"))
+        allFilesAccessGuard(safePath)?.let { return@Tool fmTextPart(it) }
+        val dir = File(safePath)
         if (!dir.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Path does not exist: $rawPath"))
         if (!dir.isDirectory) return@Tool fmTextPart(fmErrEnvelope("not_a_directory", "Path is not a directory: $rawPath"))
 
@@ -483,7 +512,112 @@ private fun collectFilesForList(
 // ---------- read_file ----------
 
 private const val DEFAULT_READ_BYTES = 65536
-private const val MAX_READ_BYTES = 1048576
+internal const val MAX_READ_BYTES = 1048576
+internal const val MAX_WRITE_BINARY_BYTES = 16L * 1024 * 1024
+internal const val MAX_WRITE_BINARY_BASE64_CHARS = ((MAX_WRITE_BINARY_BYTES + 2L) / 3L) * 4L
+
+/**
+ * Shared 16 MiB pre-check for write_binary_file, applied identically to the
+ * file:// and content:// branches before any base64 decoding happens.
+ * Returns a payload_too_large envelope, or null when the write may proceed.
+ * allow_large=true is the explicit escape hatch and is logged, not silent.
+ */
+internal fun writeBinarySizeGuard(base64Chars: Int, allowLarge: Boolean): String? {
+    if (base64Chars <= MAX_WRITE_BINARY_BASE64_CHARS) return null
+    if (!allowLarge) {
+        return ToolErrors.envelopeFor(
+            error = "payload_too_large",
+            message = "base64_content exceeds the ${MAX_WRITE_BINARY_BYTES / (1024 * 1024)} MiB safety cap ($base64Chars base64 chars)",
+            hint = "Prefer streaming via download/workspace tools, or pass allow_large=true to override the memory guard.",
+        ).toString()
+    }
+    AppLog.w("FileManagerTool", "write_binary_file: allow_large=true bypassing 16 MiB cap ($base64Chars base64 chars)")
+    return null
+}
+
+/**
+ * Create a fresh temp file next to [target] and write [bytes] into it.
+ * The name carries a random UUID and the file is opened with CREATE_NEW, so
+ * a pre-planted symlink at a guessed name is never followed: creation fails
+ * with FileAlreadyExistsException and a new name is tried instead.
+ */
+private fun writeTempSibling(target: File, bytes: ByteArray): File {
+    val parent = target.parentFile ?: throw IOException("no parent directory: ${target.absolutePath}")
+    repeat(16) {
+        val tmp = File(parent, ".${target.name}.rkwr-${java.util.UUID.randomUUID()}")
+        try {
+            java.nio.file.Files.newOutputStream(
+                tmp.toPath(),
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE,
+            ).use { it.write(bytes) }
+            return tmp
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            // Name collision (or a planted entry): retry with a fresh name.
+        } catch (e: IOException) {
+            tmp.delete()
+            throw e
+        } catch (e: SecurityException) {
+            tmp.delete()
+            throw e
+        }
+    }
+    throw IOException("could not create a temp file next to ${target.absolutePath}")
+}
+
+/**
+ * Atomically replace [file] with [bytes]: write a random-named temp sibling,
+ * then rename it over the target so an interrupted write never leaves a
+ * half-written file.
+ *
+ * Semantics kept from the plain writeBytes behaviour this replaced:
+ * - A symlink target is followed: the real file behind the link is replaced
+ *   and the link itself stays in place (rename alone would silently swap
+ *   the link for a regular file).
+ * - A directory target (or a symlink to one) is refused with IOException
+ *   instead of being silently replaced when empty.
+ *
+ * Filesystems that refuse rename-over-existing fall back to moving the old
+ * target aside to a backup name first; the backup is restored if the swap
+ * then fails, so a failed write never loses the original file. Returns
+ * false when the target could not be replaced (original left intact).
+ * [rename] is injectable so the fallback branches are unit-testable.
+ */
+internal fun atomicWriteBinaryFile(
+    file: File,
+    bytes: ByteArray,
+    rename: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+): Boolean {
+    val target = if (Files.isSymbolicLink(file.toPath())) file.canonicalFile else file
+    if (target.isDirectory) {
+        throw IOException("target is a directory: ${file.absolutePath}")
+    }
+    val parent = target.parentFile ?: return false
+    val tmp = writeTempSibling(target, bytes)
+    try {
+        if (rename(tmp, target)) return true
+        if (!target.exists()) return false
+        // Rename-over-existing refused: move the original aside, swap, and
+        // only drop the backup once the new content is in place.
+        val backup = File(parent, ".${target.name}.rkwr-old-${java.util.UUID.randomUUID()}")
+        if (!rename(target, backup)) return false
+        if (rename(tmp, target)) {
+            backup.delete()
+            return true
+        }
+        // Swap failed after the original was moved aside: put it back.
+        if (!rename(backup, target)) {
+            AppLog.w(
+                "FileManagerTool",
+                "atomic write failed and the original could not be restored; kept at ${backup.absolutePath}",
+            )
+            return false
+        }
+        return false
+    } finally {
+        tmp.delete()
+    }
+}
 
 /** 设备侧读凭证类文件同样要掩，与 workspace_read_file 同口径（抽成函数也避开 LongMethod）。 */
 private fun redactSensitiveIfNeeded(path: String, text: String): String =
@@ -526,46 +660,20 @@ fun readFileTool(): Tool = Tool(
         NOTE: use workspace_read_file instead when reading files inside the assistant's
         bound workspace Rootfs (paths under /workspace).
     """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
-    parameters = {
-        InputSchema.Obj(
-            properties = buildJsonObject {
-                put("path", buildJsonObject {
-                    put("type", "string")
-                    put("description", "File to read (absolute, or content:// URI)")
-                })
-                put("max_bytes", buildJsonObject {
-                    put("type", "integer"); put("minimum", 1); put("maximum", MAX_READ_BYTES)
-                    put("description", "Cap on bytes returned; larger files are truncated (response carries truncated=true)")
-                })
-                put("start_line", buildJsonObject {
-                    put("type", "integer"); put("description", "Optional 1-based first line to return (inclusive). Omit to start at line 1.")
-                })
-                put("end_line", buildJsonObject {
-                    put("type", "integer"); put("description", "Optional 1-based last line to return (inclusive). Omit to read to the end.")
-                })
-                put("with_line_numbers", buildJsonObject {
-                    put("type", "boolean"); put("description", "Prefix each returned line with its line number (e.g. \"12| ...\"). Defaults to false.")
-                })
-                put("encoding", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Charset name (e.g. UTF-8, GBK); defaults to UTF-8")
-                })
-            },
-            required = listOf("path"),
-        )
-    },
+    parameters = { readFileParameters() },
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
-        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
-            return@Tool readFileContent(fmContext(), rawArg!!, obj)
+        if (rawArg != null && ContentUriSafetyGuard.isContentUri(rawArg)) {
+            return@Tool readFileContent(fmContext(), rawArg, obj)
         }
         val rawPath = rawArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
-        allFilesAccessGuard(rawPath!!)?.let { return@Tool fmTextPart(it) }
-        val file = File(rawPath)
+        val safePath = rawPath ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "path is required"))
+        allFilesAccessGuard(safePath)?.let { return@Tool fmTextPart(it) }
+        val file = File(safePath)
         if (!file.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "File not found: $rawPath"))
         if (file.isDirectory) return@Tool fmTextPart(fmErrEnvelope("is_directory", "Path is a directory, not a file."))
 
@@ -669,6 +777,10 @@ fun writeBinaryFileTool(): Tool = Tool(
                     put("type", "boolean")
                     put("description", "Replace the target if it exists; defaults to false (refuses on existing file)")
                 })
+                put("allow_large", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Bypass the 16 MiB decoded size guard when explicitly intended; may increase memory usage")
+                })
             },
             required = listOf("path", "base64_content"),
         )
@@ -676,20 +788,24 @@ fun writeBinaryFileTool(): Tool = Tool(
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
-        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
-            return@Tool writeBinaryFileContent(fmContext(), rawArg!!, obj)
+        if (rawArg != null && ContentUriSafetyGuard.isContentUri(rawArg)) {
+            return@Tool writeBinaryFileContent(fmContext(), rawArg, obj)
         }
         val rawPath = rawArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
-        val file = File(rawPath!!)
+        val safePath = rawPath ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "path is required"))
+        allFilesAccessGuard(safePath)?.let { return@Tool fmTextPart(it) }
+        val file = File(safePath)
         val overwrite = obj.optBoolean("overwrite") ?: false
         if (file.exists() && !overwrite) {
             return@Tool fmTextPart(fmErrEnvelope("file_exists", "File already exists. Pass overwrite=true to replace it."))
         }
         val b64 = obj.optString("base64_content")
             ?: return@Tool fmTextPart(fmErrEnvelope("missing_content", "base64_content is required"))
+        val allowLarge = obj.optBoolean("allow_large") ?: false
+        writeBinarySizeGuard(b64.length, allowLarge)?.let { return@Tool fmTextPart(it) }
         val bytes = try {
             JBase64.getDecoder().decode(b64)
         } catch (_: IllegalArgumentException) {
@@ -697,7 +813,9 @@ fun writeBinaryFileTool(): Tool = Tool(
         }
         try {
             file.parentFile?.mkdirs()
-            file.writeBytes(bytes)
+            if (!atomicWriteBinaryFile(file, bytes)) {
+                return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to atomically replace ${file.absolutePath}"))
+            }
         } catch (e: SecurityException) {
             return@Tool fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
         } catch (e: IOException) {
@@ -748,6 +866,7 @@ internal fun deleteOneLocalPath(
             put("detail", v.detail)
         }
     }
+    deleteGuardViolation(rawArg, rawPath, dryRun)?.let { return it }
     val file = File(rawPath)
     if (!file.existsNoFollow()) {
         return buildJsonObject {
@@ -769,17 +888,7 @@ internal fun deleteOneLocalPath(
     val preview = previewDelete(file, recursive)
     val bytesFreed = (preview["bytes"] as? kotlinx.serialization.json.JsonPrimitive)
         ?.content?.toLongOrNull() ?: 0L
-    if (dryRun) {
-        return buildJsonObject {
-            put("success", true)
-            put("dry_run", true)
-            put("path", rawArg)
-            put("resolved_path", rawPath)
-            put("would_delete", true)
-            put("file_count", (preview["file_count"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0)
-            put("bytes_freed", bytesFreed)
-        }
-    }
+    if (dryRun) return deleteDryRunResult(rawArg, rawPath, preview, bytesFreed)
     var count = 0
     fun deleteRecursive(f: File) {
         // 软链（顶层或嵌套）只删链接本身，绝不进入目标目录。
@@ -816,6 +925,7 @@ internal fun deleteOneLocalPath(
         put("bytes_freed", bytesFreed)
     }
 }
+
 
 fun deleteFileTool(): Tool = Tool(
     name = "delete_file",
@@ -1029,90 +1139,18 @@ fun moveFileTool(): Tool = Tool(
         val rawDst = rawDstArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawSrc)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
         PathSafetyGuard.check(rawDst)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
-        val src = File(rawSrc!!)
-        val dst = File(rawDst!!)
-        if (!src.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $rawSrc"))
+        val safeSrc = rawSrc ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "source is required"))
+        val safeDst = rawDst ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "destination is required"))
+        allFilesAccessGuard(safeSrc)?.let { return@Tool fmTextPart(it) }
+        allFilesAccessGuard(safeDst)?.let { return@Tool fmTextPart(it) }
+        val src = File(safeSrc)
+        val dst = File(safeDst)
+        if (!src.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $safeSrc"))
         val overwrite = obj.optBoolean("overwrite") ?: false
         if (dst.exists() && !overwrite) {
             return@Tool fmTextPart(fmErrEnvelope("destination_exists", "Destination already exists. Pass overwrite=true to replace it."))
         }
-        try {
-            dst.parentFile?.mkdirs()
-            if (!dst.exists()) {
-                // No destination to protect: rename directly, copy+delete across filesystems.
-                if (!src.renameTo(dst)) {
-                    copyTreeNoFollow(src, dst, overwrite = false)
-                    if (!removeMovedSource(src)) {
-                        return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
-                    }
-                }
-            } else {
-                // Overwriting: never delete the old dst until the new content is in place,
-                // so a failed move can't lose the destination. Rename src to a temp sibling
-                // and swap; the old dst is deleted only AFTER the new one lands.
-                val backup = File(dst.parentFile, "${dst.name}.rkmv-old-${System.nanoTime()}")
-                if (dst.renameTo(backup)) {
-                    if (src.renameTo(dst)) {
-                        if (!removeMovedSource(backup)) {
-                            AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
-                        }
-                    } else {
-                        // Same-filesystem rename of src failed; fall back to a verified copy
-                        // into a temp, then swap. Restore the backup if anything fails.
-                        val tmp = File(dst.parentFile, "${dst.name}.rkmv-new-${System.nanoTime()}")
-                        try {
-                            copyTreeNoFollow(src, tmp, overwrite = false)
-                            if (!tmp.renameTo(dst)) {
-                                deleteRecursivelyNoFollow(tmp)
-                                return@Tool moveRollbackFailure(backup, dst, "Failed to place moved file at destination.")
-                            }
-                            if (!removeMovedSource(src)) {
-                                return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
-                            }
-                            if (!removeMovedSource(backup)) {
-                                AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
-                            }
-                        } catch (e: IOException) {
-                            deleteRecursivelyNoFollow(tmp)
-                            return@Tool moveRollbackFailure(backup, dst, e.message ?: "IO error")
-                        }
-                    }
-                } else {
-                    // Couldn't move the old dst aside (e.g. cross-fs): copy src to a temp
-                    // beside dst first. Only AFTER the copy lands do we move the old dst to a
-                    // backup, swap the temp into place, and drop the backup. The old dst is
-                    // never deleted before the replacement bytes exist, so a failed swap
-                    // leaves the original destination intact (restored from the backup).
-                    val tmp = File(dst.parentFile, "${dst.name}.rkmv-new-${System.nanoTime()}")
-                    val backup = File(dst.parentFile, "${dst.name}.rkmv-old-${System.nanoTime()}")
-                    try {
-                        copyTreeNoFollow(src, tmp, overwrite = false)
-                        if (!dst.renameTo(backup)) {
-                            deleteRecursivelyNoFollow(tmp)
-                            return@Tool fmTextPart(fmErrEnvelope("io_error", "Failed to place moved file at destination."))
-                        }
-                        if (!tmp.renameTo(dst)) {
-                            deleteRecursivelyNoFollow(tmp)
-                            return@Tool moveRollbackFailure(backup, dst, "Failed to place moved file at destination.")
-                        }
-                        if (!removeMovedSource(backup)) {
-                            AppLog.w(TAG, "move_file: could not remove backup ${backup.absolutePath}")
-                        }
-                        if (!removeMovedSource(src)) {
-                            return@Tool fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))
-                        }
-                    } catch (e: IOException) {
-                        deleteRecursivelyNoFollow(tmp)
-                        if (dst.exists()) deleteRecursivelyNoFollow(backup)
-                        return@Tool moveRollbackFailure(backup, dst, e.message ?: "IO error")
-                    }
-                }
-            }
-        } catch (e: SecurityException) {
-            return@Tool fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
-        } catch (e: IOException) {
-            return@Tool fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
-        }
+        moveLocalFile(src, dst, rawSrc)?.let { return@Tool it }
         fmTextPart(buildJsonObject {
             put("success", true)
             put("from", src.absolutePath)
@@ -1159,9 +1197,13 @@ fun copyFileTool(): Tool = Tool(
         val rawDst = rawDstArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawSrc)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
         PathSafetyGuard.check(rawDst)?.let { v -> return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail)) }
-        val src = File(rawSrc!!)
-        val dst = File(rawDst!!)
-        if (!src.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $rawSrc"))
+        val safeSrc = rawSrc ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "source is required"))
+        val safeDst = rawDst ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "destination is required"))
+        allFilesAccessGuard(safeSrc)?.let { return@Tool fmTextPart(it) }
+        allFilesAccessGuard(safeDst)?.let { return@Tool fmTextPart(it) }
+        val src = File(safeSrc)
+        val dst = File(safeDst)
+        if (!src.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $safeSrc"))
         val overwrite = obj.optBoolean("overwrite") ?: false
         if (dst.exists() && !overwrite) {
             return@Tool fmTextPart(fmErrEnvelope("destination_exists", "Destination already exists. Pass overwrite=true to replace it."))
@@ -1215,7 +1257,9 @@ fun createDirectoryTool(): Tool = Tool(
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
-        val dir = File(rawPath!!)
+        val safePath = rawPath ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "path is required"))
+        allFilesAccessGuard(safePath)?.let { return@Tool fmTextPart(it) }
+        val dir = File(safePath)
         val alreadyExisted = dir.exists()
         try {
             val ok = dir.mkdirs()
@@ -1289,14 +1333,16 @@ fun fileInfoTool(): Tool = Tool(
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawArg = obj.optString("path")
-        if (ContentUriSafetyGuard.isContentUri(rawArg)) {
-            return@Tool fileInfoContent(fmContext(), rawArg!!, obj)
+        if (rawArg != null && ContentUriSafetyGuard.isContentUri(rawArg)) {
+            return@Tool fileInfoContent(fmContext(), rawArg, obj)
         }
         val rawPath = rawArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawPath)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
-        val file = File(rawPath!!)
+        val safePath = rawPath ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "path is required"))
+        allFilesAccessGuard(safePath)?.let { return@Tool fmTextPart(it) }
+        val file = File(safePath)
         if (!file.exists()) {
             return@Tool fmTextPart(buildJsonObject {
                 put("path", rawPath)
@@ -1372,15 +1418,16 @@ fun findFilesTool(): Tool = Tool(
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val rawRootArg = obj.optString("root")
-        if (ContentUriSafetyGuard.isContentUri(rawRootArg)) {
-            return@Tool findFilesContent(fmContext(), rawRootArg!!, obj)
+        if (rawRootArg != null && ContentUriSafetyGuard.isContentUri(rawRootArg)) {
+            return@Tool findFilesContent(fmContext(), rawRootArg, obj)
         }
         val rawRoot = rawRootArg?.let(::resolveAgentReadPath)
         PathSafetyGuard.check(rawRoot)?.let { v ->
             return@Tool fmTextPart(fmErrEnvelope(v.code, v.detail))
         }
-        allFilesAccessGuard(rawRoot!!)?.let { return@Tool fmTextPart(it) }
-        val rootDir = File(rawRoot)
+        val safeRoot = rawRoot ?: return@Tool fmTextPart(fmErrEnvelope("invalid_path", "root is required"))
+        allFilesAccessGuard(safeRoot)?.let { return@Tool fmTextPart(it) }
+        val rootDir = File(safeRoot)
         if (!rootDir.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Root does not exist: $rawRoot"))
         if (!rootDir.isDirectory) return@Tool fmTextPart(fmErrEnvelope("not_a_directory", "Root is not a directory."))
 

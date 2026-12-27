@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +66,42 @@ class PendingToolSummaryTest {
         assertFalse("嵌套的短凭证值不得原样出现在摘要里", line.contains("abc123"))
         assertTrue("脱敏后应留掩码标记", line.contains("***"))
         assertTrue("非敏感键仍应保留", line.contains("config"))
+    }
+
+    @Test
+    fun `acp summary keeps endpoint and command visible behind a long task`() {
+        val longTask = "x".repeat(2_000)
+        val input = Json.parseToJsonElement(
+            """{"task":"$longTask","host":"fl","host_id":"host-uuid-1",""" +
+                """"host_endpoint":"deploy@example.invalid:22","command":"agy acp",""" +
+                """"cwd":"/srv/app","model":"model-x","target_fingerprint":"abc123fingerprint"}""",
+        ) as JsonObject
+        val lines = acpApprovalSummaryLines(input)
+        assertEquals(
+            listOf(
+                "host_endpoint: deploy@example.invalid:22",
+                "command: agy acp",
+                "cwd: /srv/app",
+                "model: model-x",
+            ),
+            lines.dropLast(1),
+        )
+        val taskLine = lines.last()
+        assertTrue("task is truncated separately", taskLine.startsWith("task: "))
+        assertTrue(
+            "task line stays bounded",
+            taskLine.length <= "task: ".length + ACP_APPROVAL_TASK_MAX_CHARS + 1,
+        )
+        assertTrue("task truncation is marked", taskLine.endsWith("…"))
+        val joined = lines.joinToString("\n")
+        assertFalse("host id stays out of the approval summary", joined.contains("host-uuid-1"))
+        assertFalse("fingerprint stays out of the approval summary", joined.contains("abc123fingerprint"))
+    }
+
+    @Test
+    fun `acp summary is empty when nothing displayable is present`() {
+        val input = Json.parseToJsonElement("""{"host_id":"host-uuid-1"}""") as JsonObject
+        assertTrue(acpApprovalSummaryLines(input).isEmpty())
     }
 
     @Test

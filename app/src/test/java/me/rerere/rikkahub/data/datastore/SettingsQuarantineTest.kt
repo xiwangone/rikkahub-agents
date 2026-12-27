@@ -234,6 +234,81 @@ class SettingsQuarantineTest {
         }
     }
 
+    /**
+     * 两个坏字段的解码失败文案相同时，逐个拿掉任一个失败原因都不变，
+     * 探针定位不到具体字段；此时仍须给出候选入口（盘上现存键）与快照，
+     * 不能让设置永不初始化且安全模式无从下手。
+     */
+    @Test
+    fun `two corrupt fields with identical errors still expose suspected blocked entries`() {
+        val store =
+            openStore("quarantine-same-error-pair.preferences_pb") { values ->
+                values[SettingsStore.FAVORITE_MODELS] = "not-json"
+                values[SettingsStore.ASSISTANT_TAGS] = "not-json"
+            }
+        try {
+            assertTrue("store must fail initialization", perform { store.awaitInitialized() }.isFailure)
+            val blocked =
+                perform {
+                    store.blockedFields.first { it.isNotEmpty() }
+                }.getOrThrow()
+            val names = blocked.map { it.keyName }
+            assertTrue("both corrupt fields are listed as suspects: $names", "favorite_models" in names)
+            assertTrue("both corrupt fields are listed as suspects: $names", "assistant_tags" in names)
+            assertTrue("unpinpointed entries are marked suspected", blocked.all { it.suspected })
+            val snapshot =
+                perform {
+                    store.quarantineSnapshot.first { it != null }
+                }.getOrThrow()
+            assertTrue("snapshot keeps the raw corrupt value", snapshot?.readText()?.contains("not-json") == true)
+        } finally {
+            teardown()
+        }
+    }
+
+    /**
+     * 坏字段超过逐字段隔离上限（8）时隔离救不回来，同样须给出候选入口：
+     * 全部坏字段都应在阻断清单里，安全模式可逐个清除。
+     */
+    @Test
+    fun `more corrupt fields than the quarantine cap still expose blocked entries`() {
+        val corruptKeys = listOf(
+            SettingsStore.SELECT_MODEL,
+            SettingsStore.FAST_MODEL,
+            SettingsStore.TITLE_MODEL,
+            SettingsStore.TRANSLATE_MODEL,
+            SettingsStore.SUGGESTION_MODEL,
+            SettingsStore.IMAGE_GENERATION_MODEL,
+            SettingsStore.OCR_MODEL,
+            SettingsStore.COMPRESS_MODEL,
+            SettingsStore.SELECT_ASSISTANT,
+        )
+        val store =
+            openStore("quarantine-over-cap.preferences_pb") { values ->
+                corruptKeys.forEachIndexed { index, key ->
+                    values[key] = "not-a-uuid-$index"
+                }
+            }
+        try {
+            assertTrue("store must fail initialization", perform { store.awaitInitialized() }.isFailure)
+            val blocked =
+                perform {
+                    store.blockedFields.first { it.isNotEmpty() }
+                }.getOrThrow()
+            val names = blocked.map { it.keyName }.toSet()
+            corruptKeys.forEach { key ->
+                assertTrue("corrupt field ${key.name} has a blocked entry: $names", key.name in names)
+            }
+            val snapshot =
+                perform {
+                    store.quarantineSnapshot.first { it != null }
+                }.getOrThrow()
+            assertTrue("snapshot file exists", snapshot?.exists() == true)
+        } finally {
+            teardown()
+        }
+    }
+
     @Test
     fun `persistSettings refuses a warm-seed baseline instead of overwriting real settings`() {
         val store = openStore("quarantine-guard.preferences_pb")

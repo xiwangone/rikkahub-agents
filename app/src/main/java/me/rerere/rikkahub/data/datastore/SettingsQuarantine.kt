@@ -57,11 +57,16 @@ private val QUARANTINE_EXCLUDED_KEYS: Set<Preferences.Key<*>> =
         SettingsStore.WEB_SERVER_ACCESS_PASSWORD,
     )
 
-/** 一个被隔离的损坏字段：键名 + 解码失败原因 + 隔离时间。 */
+/**
+ * 一个被隔离的损坏字段：键名 + 解码失败原因 + 隔离时间。
+ * [suspected] 为 true 表示未能定位到具体坏字段、只是盘上现存键的候选清单
+ * （见 recordBlockedFields 的兜底），文案须与已定位区分。
+ */
 data class QuarantinedField(
     val keyName: String,
     val error: String,
     val quarantinedAtMs: Long,
+    val suspected: Boolean = false,
 )
 
 /**
@@ -148,6 +153,13 @@ internal class SettingsQuarantineState(
      * 识别阻断初始化的加密字段并记录（不隔离、不改盘上值）：逐个拿掉候选键重解，
      * 拿掉后能解出来、或失败原因变了，就认定该键在阻断；多个坏字段逐轮识别，
      * 上限同隔离。识别本身失败只记日志，绝不掩盖原始解码失败。
+     *
+     * 定位不到具体坏字段时也不能留空：两个坏字段的失败文案相同时，拿掉任一个
+     * 失败原因都不变，探针认不出是谁；坏字段超过隔离上限时同样定位不完。
+     * 这两种情况下把盘上现存键整体列为候选（[QuarantinedField.suspected]），
+     * 非加密的 String 键排在前面（解码失败最可能出在这类键上），安全模式里
+     * 用户可逐个清除并重启，原始值先快照留底。留空则设置永不初始化且
+     * App 内没有任何人工恢复入口。
      */
     private fun <T> recordBlockedFields(
         preferences: Preferences,
@@ -155,7 +167,8 @@ internal class SettingsQuarantineState(
         failure: Throwable,
     ) {
         runCatching {
-            val blocked = identifyBlockedKeys(preferences, decode, failure)
+            val identified = identifyBlockedKeys(preferences, decode, failure)
+            val blocked = identified.ifEmpty { suspectedBlockedFields(preferences, failure) }
             if (blocked.isEmpty()) return
             _blockedFields.value = blocked
             if (_quarantineSnapshot.value == null) {
@@ -164,6 +177,7 @@ internal class SettingsQuarantineState(
             AppLog.e(
                 TAG,
                 "Settings decode blocked by fields: ${blocked.map { it.keyName }}; " +
+                    "suspected=${blocked.any { it.suspected }}; " +
                     "snapshot=${_quarantineSnapshot.value?.path}",
             )
         }.onFailure {
@@ -205,6 +219,31 @@ private fun <T> identifyBlockedKeys(
             )
     }
     return blocked
+}
+
+/**
+ * 定位失败时的候选清单：盘上现存的全部键，非加密 String 键优先、其余按名排序。
+ * 只列入口不改盘上值；清除仍走安全模式的单字段确认。
+ */
+private fun suspectedBlockedFields(
+    preferences: Preferences,
+    failure: Throwable,
+): List<QuarantinedField> {
+    val now = System.currentTimeMillis()
+    return preferences.asMap().entries
+        .sortedWith(
+            compareBy<Map.Entry<Preferences.Key<*>, Any>> {
+                if (it.value is String && it.key !in QUARANTINE_EXCLUDED_KEYS) 0 else 1
+            }.thenBy { it.key.name },
+        )
+        .map { (key, _) ->
+            QuarantinedField(
+                keyName = key.name,
+                error = failure.toString(),
+                quarantinedAtMs = now,
+                suspected = true,
+            )
+        }
 }
 
 /** 一次隔离解码的结果：解码出的设置 + 被隔离的字段 + 原始值快照（未隔离时为空 / null）。 */

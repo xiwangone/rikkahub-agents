@@ -367,8 +367,16 @@ class CleartextGateTest {
         assertTrue(isCredentialHeaderName("x_session_id"))
         assertTrue(isCredentialHeaderName("authToken"))
         assertTrue(isCredentialHeaderName("accessToken"))
+        assertTrue(isCredentialHeaderName("X-Amz-Signature"))
+        assertTrue(isCredentialHeaderName("X-TC3-Signature"))
+        assertTrue(isCredentialHeaderName("X-JWT"))
+        assertTrue(isCredentialHeaderName("X-CSRF-Token"))
+        assertTrue(isCredentialHeaderName("authtoken"))
+        assertTrue(isCredentialHeaderName("sessionid"))
+        assertTrue(isCredentialHeaderName("X-AccessKey"))
         assertFalse(isCredentialHeaderName("Content-Type"))
         assertFalse(isCredentialHeaderName("X-Custom"))
+        assertFalse(isCredentialHeaderName("X-Request-Id"))
     }
 
 }

@@ -553,6 +553,7 @@ object ToolApprovalDefaults {
         snapshot: HeadlessApprovalSnapshot,
         taskRunId: String? = null,
         commandId: String? = null,
+        resourceVersion: String? = null,
     ): HeadlessDecision {
         if (toolName == "ask_user" || !isAutoApprovable(toolName)) {
             return HeadlessDecision(ApprovalDecision.DENY, headlessSkipReason(toolName))
@@ -561,7 +562,7 @@ object ToolApprovalDefaults {
             return HeadlessDecision(ApprovalDecision.ALLOW_BLANKET, "covered by YOLO or persistent grant")
         }
         if (taskRunId != null) {
-            return when (val scoped = TaskAuthorization.decide(taskRunId, toolName, args, commandId)) {
+            return when (val scoped = TaskAuthorization.decide(taskRunId, toolName, args, commandId, resourceVersion)) {
                 is TaskAuthorization.Decision.Allow ->
                     HeadlessDecision(ApprovalDecision.ALLOW_TASK_SCOPE, "covered by task scope $taskRunId")
                 is TaskAuthorization.Decision.Deny ->

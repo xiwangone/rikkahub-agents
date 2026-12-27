@@ -16,6 +16,14 @@ sealed class SkillRenameResult {
     data object Success : SkillRenameResult()
     data class Rejected(val problem: SkillNameProblem) : SkillRenameResult()
     data object Failed : SkillRenameResult()
+
+    /**
+     * The rename failed and rolling it back also failed, so on-disk
+     * state may be split between the old and new names. Distinct from
+     * [Failed] (nothing changed / fully rolled back): the user must
+     * review the skill directory instead of assuming it is untouched.
+     */
+    data class RecoveryRequired(val detail: String) : SkillRenameResult()
 }
 
 private const val MAX_SKILL_NAME_LENGTH = 64
@@ -63,6 +71,26 @@ fun suggestedCopyName(sourceName: String, existingNames: Collection<String>): St
 private val FrontmatterNameLine = Regex("""(?m)^name[ \t]*:.*$""")
 
 /**
+ * Quote a scalar for YAML frontmatter output. Always double-quoted: a plain
+ * scalar such as `null`, `true`, or a date is typed by YAML parsers as a
+ * non-string value, so an unquoted name would not round-trip as text.
+ */
+internal fun yamlDoubleQuote(value: String): String = buildString {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> append(ch)
+        }
+    }
+    append('"')
+}
+
+/**
  * Rewrite the `name:` line inside the leading YAML frontmatter of [content]
  * to [newName], leaving the body and every other frontmatter field untouched.
  * Returns null when there is no frontmatter or no name line to rewrite, so a
@@ -73,13 +101,7 @@ fun rewriteSkillMdName(content: String, newName: String): String? {
     val end = Regex("""\r?\n---(?:\r?\n|$)""").find(content, startIndex = 3) ?: return null
     val frontmatter = content.substring(3, end.range.first)
     val match = FrontmatterNameLine.find(frontmatter) ?: return null
-    val needsQuoting = newName.any { it in ":#\"'" }
-    val quoted = if (needsQuoting) {
-        "\"" + newName.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-    } else {
-        newName
-    }
-    val rewritten = frontmatter.replaceRange(match.range, "name: $quoted")
+    val rewritten = frontmatter.replaceRange(match.range, "name: ${yamlDoubleQuote(newName)}")
     return "---" + rewritten + content.substring(end.range.first)
 }
 

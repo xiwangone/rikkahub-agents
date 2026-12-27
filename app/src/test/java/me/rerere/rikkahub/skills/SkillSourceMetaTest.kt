@@ -268,6 +268,105 @@ class SkillSourceMetaTest {
     }
 
     @Test
+    fun `remote declared name round trips and old sidecar decodes without it`() {
+        val meta = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/SKILL.md",
+            remoteDeclaredName = "original-name",
+        )
+        assertEquals(meta, SkillOriginMeta.decode(meta.encode()))
+        val legacy = SkillOriginMeta.decode(
+            """{"type":"REMOTE_URL","source_url":"https://example.com/SKILL.md"}""",
+        )
+        assertNull(legacy?.remoteDeclaredName)
+    }
+
+    @Test
+    fun `renaming a remote skill records the old name as remote declared name`() {
+        val remote = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_GITHUB,
+            githubRepo = "acme/skills",
+        )
+        assertEquals("original", remote.withRenamedLocalName("original").remoteDeclaredName)
+        // A further rename keeps the name the remote package declares.
+        val renamed = remote.copy(remoteDeclaredName = "original")
+        assertEquals("original", renamed.withRenamedLocalName("first-rename").remoteDeclaredName)
+        // Local origins carry no remote name.
+        val local = SkillOriginMeta(type = SkillOriginType.LOCAL_CREATED)
+        assertNull(local.withRenamedLocalName("original").remoteDeclaredName)
+    }
+
+    @Test
+    fun `update candidate validates against recorded remote name and retargets to local`() {
+        val meta = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/SKILL.md",
+            remoteDeclaredName = "original",
+        )
+        val candidate = mapOf(
+            "SKILL.md" to "---\nname: original\ndescription: x\n---\nnew body".toByteArray(),
+            "SKILL.zh.md" to "---\nname: original\ndescription: x\n---\nbody".toByteArray(),
+        )
+        val resolution = resolveSkillUpdateCandidate(candidate, "renamed-local", meta)
+        assertTrue(resolution is SkillUpdateCandidateResolution.Accepted)
+        val accepted = resolution as SkillUpdateCandidateResolution.Accepted
+        assertEquals("original", accepted.remoteDeclaredName)
+        assertNull(accepted.healedRemoteDeclaredName)
+        val parsed = me.rerere.rikkahub.data.files.SkillFrontmatterParser.parse(
+            accepted.files.getValue("SKILL.md").toString(Charsets.UTF_8),
+        )
+        assertEquals("renamed-local", parsed["name"])
+        assertTrue(
+            accepted.files.getValue("SKILL.zh.md").toString(Charsets.UTF_8)
+                .contains("name: \"renamed-local\""),
+        )
+        // Hash and diff see the retargeted package, matching the renamed local copy.
+        assertEquals(null, skillPackageProblem(accepted.files, "renamed-local"))
+    }
+
+    @Test
+    fun `legacy record heals pure name mismatch and reports it`() {
+        val meta = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/SKILL.md",
+        )
+        val candidate = mapOf(
+            "SKILL.md" to "---\nname: original\ndescription: x\n---\nbody".toByteArray(),
+        )
+        val resolution = resolveSkillUpdateCandidate(candidate, "renamed-local", meta)
+        assertTrue(resolution is SkillUpdateCandidateResolution.Accepted)
+        val accepted = resolution as SkillUpdateCandidateResolution.Accepted
+        assertEquals("original", accepted.remoteDeclaredName)
+        assertEquals("original", accepted.healedRemoteDeclaredName)
+        assertEquals(null, skillPackageProblem(accepted.files, "renamed-local"))
+    }
+
+    @Test
+    fun `candidate declaring a third name is rejected not healed over`() {
+        val recorded = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/SKILL.md",
+            remoteDeclaredName = "original",
+        )
+        val third = mapOf(
+            "SKILL.md" to "---\nname: third\ndescription: x\n---\nbody".toByteArray(),
+        )
+        assertTrue(
+            resolveSkillUpdateCandidate(third, "renamed-local", recorded)
+                is SkillUpdateCandidateResolution.Rejected,
+        )
+        // A name mismatch plus another defect is not a pure rename either.
+        val legacy = recorded.copy(remoteDeclaredName = null)
+        val broken = mapOf(
+            "SKILL.md" to "---\nname: original\n---\nbody".toByteArray(),
+        )
+        assertTrue(
+            resolveSkillUpdateCandidate(broken, "renamed-local", legacy)
+                is SkillUpdateCandidateResolution.Rejected,
+        )
+    }
+
+    @Test
     fun `source key distinguishes remote sources and is null for local`() {
         val url = SkillOriginMeta(
             type = SkillOriginType.REMOTE_URL,
@@ -278,6 +377,28 @@ class SkillSourceMetaTest {
         assertEquals(
             null,
             SkillOriginMeta(type = SkillOriginType.LOCAL_CREATED).sourceKey(),
+        )
+    }
+
+    @Test
+    fun `stock frontmatter heal records differing declared name only`() {
+        val remote = SkillOriginMeta(
+            type = SkillOriginType.REMOTE_URL,
+            sourceUrl = "https://example.com/skill.zip",
+        )
+        assertEquals("orig-name", healedRemoteDeclaredName(remote, "local-name", "orig-name"))
+        assertNull(healedRemoteDeclaredName(remote, "local-name", "local-name"))
+        assertNull(healedRemoteDeclaredName(remote, "local-name", "  "))
+        assertNull(healedRemoteDeclaredName(remote, "local-name", null))
+        assertNull(
+            healedRemoteDeclaredName(
+                remote.copy(remoteDeclaredName = "recorded"), "local-name", "other",
+            ),
+        )
+        assertNull(
+            healedRemoteDeclaredName(
+                SkillOriginMeta(type = SkillOriginType.LOCAL_CREATED), "local-name", "orig-name",
+            ),
         )
     }
 }

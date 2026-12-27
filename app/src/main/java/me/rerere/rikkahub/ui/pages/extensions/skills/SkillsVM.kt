@@ -39,10 +39,12 @@ import me.rerere.rikkahub.skills.SkillZipImporter
 import me.rerere.rikkahub.skills.loadCatalogFromAssets
 import java.io.File
 import java.nio.file.Files
+import me.rerere.common.http.addCleartextGate
 import me.rerere.rikkahub.data.ai.net.withEgressGuard
 import me.rerere.rikkahub.skills.skillPackageProblem
 import me.rerere.workspace.deleteRecursivelyNoFollow
 import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import okhttp3.Request
 import java.util.LinkedHashMap
 import kotlin.collections.iterator
@@ -183,7 +185,7 @@ class SkillsVM(
 
                 // Collect all files with one recursive tree request (see fetcher)
                 val files = mutableListOf<Pair<String, String>>() // relativePath -> downloadUrl
-                val listed = listFilesRecursively(info.owner, info.repo, info.branch, info.path, info.path, files)
+                val listed = listFilesRecursively(info.owner, info.repo, info.branch, info.path, files)
                 if (!listed) {
                     withContext(Dispatchers.Main) { onResult(false, "Failed to list GitHub directory contents") }
                     return@launch
@@ -618,22 +620,29 @@ class SkillsVM(
      * spend one API request per directory. A rate-limit answer propagates so
      * the user sees when the quota resets instead of a generic failure.
      */
+    // Shared across skill imports/checks so connection and thread pools are reused.
+    // Plain http stays approval-gated via addCleartextGate (not silently bypassed).
+    private val skillApiClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addCleartextGate()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val skillDownloadClient: OkHttpClient by lazy {
+        skillApiClient.withEgressGuard()
+    }
+
     private fun listFilesRecursively(
         owner: String,
         repo: String,
         branch: String,
-        dirPath: String,
         basePath: String,
         result: MutableList<Pair<String, String>>,
-        depth: Int = 0,
-        dirCounter: IntArray = intArrayOf(0),
     ): Boolean {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
         val listed = try {
-            GitHubSkillPackageFetcher(client).listFiles("$owner/$repo", branch, basePath)
+            GitHubSkillPackageFetcher(skillApiClient).listFiles("$owner/$repo", branch, basePath)
         } catch (e: SkillRateLimitException) {
             throw e
         } catch (e: Exception) {
@@ -669,15 +678,10 @@ class SkillsVM(
 
     private fun downloadBytes(url: String): ByteArray? {
         // Guarded client: download URLs come from the API response, so every hop
-        // is checked against private targets before connecting.
-        val client = OkHttpClient.Builder()
-            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-            .withEgressGuard()
+        // is checked against private targets and plain-http approval before connecting.
         val request = Request.Builder().url(url).header("User-Agent", "RikkaHub").build()
         return runCatching {
-            client.newCall(request).execute().use { response ->
+            skillDownloadClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
                 response.body.byteStream().use { readLimited(it) }
             }

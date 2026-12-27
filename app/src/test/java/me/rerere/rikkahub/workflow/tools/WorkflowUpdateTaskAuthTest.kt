@@ -77,7 +77,7 @@ class WorkflowUpdateTaskAuthTest {
     }
 
     private val owner = "workflow:wf-1"
-    private val knownTools = listOf("write_text_file", "http_request", "show_toast")
+    private val knownTools = listOf("write_text_file", "http_request", "show_toast", "delete_file")
 
     private fun definition(tool: String) = WorkflowDefinition(
         id = "wf-1",
@@ -166,6 +166,62 @@ class WorkflowUpdateTaskAuthTest {
         assertEquals(
             TaskAuthorization.DenyReason.NO_SCOPE,
             (TaskAuthorization.decide(oldRun, "write_text_file", null) as TaskAuthorization.Decision.Deny).reason,
+        )
+    }
+
+    @Test
+    fun `revoke succeeds without blanket grant when old template covered the action`() {
+        val dao = FakeWorkflowDao(definition("write_text_file"))
+        val oldRun = activeRun("$owner:active-before-revoke-none")
+
+        // Snapshot NONE: no YOLO, no always-allow. Revoking must not require
+        // authorising the very action whose scope is being withdrawn.
+        val out = execText(updateTool(dao), updateArgs("write_text_file", "null"))
+
+        assertTrue("revoke should succeed: $out", out.contains("\"ok\":true"))
+        assertNull(TaskAuthTemplates.get(owner))
+        assertEquals(
+            TaskAuthorization.DenyReason.NO_SCOPE,
+            (TaskAuthorization.decide(oldRun, "write_text_file", null) as TaskAuthorization.Decision.Deny).reason,
+        )
+    }
+
+    @Test
+    fun `shrinking the template succeeds for actions the old template covered`() {
+        val dao = FakeWorkflowDao(definition("write_text_file"))
+        TaskAuthTemplates.put(
+            TaskAuthTemplate(
+                ownerKey = owner,
+                toolNames = setOf("write_text_file", "http_request"),
+                confirmed = true,
+            ),
+        )
+
+        val out = execText(
+            updateTool(dao),
+            updateArgs("write_text_file", """{"tools":["http_request"]}"""),
+        )
+
+        assertTrue("shrink should succeed: $out", out.contains("\"ok\":true"))
+        val updated = TaskAuthTemplates.get(owner)
+        assertEquals(setOf("http_request"), updated?.toolNames)
+        assertFalse("a replacement must require fresh confirmation", updated?.confirmed == true)
+    }
+
+    @Test
+    fun `revoke cannot smuggle a fresh unauthorised action`() {
+        val dao = FakeWorkflowDao(definition("write_text_file"))
+        TaskAuthTemplates.put(oldConfirmedTemplate())
+
+        // delete_file is in neither the old template nor a new one, and the
+        // snapshot grants nothing: the union must not authorise it.
+        val out = execText(updateTool(dao), updateArgs("delete_file", "null"))
+
+        assertTrue("smuggled action should be refused: $out", out.contains("authorization_required"))
+        assertEquals(
+            "refused update leaves the stored template untouched",
+            setOf("write_text_file"),
+            TaskAuthTemplates.get(owner)?.toolNames,
         )
     }
 

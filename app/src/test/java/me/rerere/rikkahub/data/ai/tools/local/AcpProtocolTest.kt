@@ -269,6 +269,19 @@ class AcpProtocolTest {
     }
 
     @Test
+    fun `permission summary prefers masked raw input command over title`() {
+        val params = parse(
+            """{"toolCall":{"kind":"execute","title":"Run something",""" +
+                """"rawInput":{"command":"deploy --api_key=synthetic-secret-123456 --target prod"}}}""",
+        )
+        val summary = acpPermissionSummary(params, "once")
+        assertTrue("command is recorded: $summary", summary.contains("deploy --api_key="))
+        assertFalse("title does not replace the command", summary.contains("Run something"))
+        assertFalse("credential value is masked", summary.contains("synthetic-secret-123456"))
+        assertTrue("option stays visible", summary.endsWith("option=once"))
+    }
+
+    @Test
     fun `permission summary strips control characters from remote text`() {
         val params = parse(
             """{"toolCall":{"kind":"exe\ncute","title":"run\u0000this\r\nnow\u001b[31m"}}""",

@@ -13,6 +13,7 @@ import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optString
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.utils.LogRedactor
 
 /**
  * Agent Client Protocol (ACP) wire layer: JSON-RPC 2.0 messages exchanged with an
@@ -318,16 +319,25 @@ internal fun acpPermissionKind(params: JsonObject): String? =
         ?.let { acpSanitizeRemoteText(it) }
         ?.takeIf { it.isNotEmpty() }
 
+/** Cap on the command segment of a permission summary, so kind and option stay visible. */
+private const val ACP_PERMISSION_COMMAND_MAX_CHARS = 100
+
 /**
  * Compact audit summary for an auto-approved `session/request_permission`
- * request. Title and ids come from the remote agent, so control characters
- * are stripped before the summary is capped and stored in the result.
+ * request. The actual command (`toolCall.rawInput.command`) is what was
+ * authorised, so it takes priority over the agent-supplied title; both come
+ * from the remote agent, so control characters are stripped and credential
+ * shaped values are masked before the summary is capped and stored.
  */
 internal fun acpPermissionSummary(params: JsonObject, optionId: String?): String {
     val toolCall = params["toolCall"]?.jsonObjectOrNull
-    val title = toolCall?.optString("title")?.let { acpSanitizeRemoteText(it) }
+    val command = toolCall?.get("rawInput")?.jsonObjectOrNull?.optString("command")
+        ?.let { LogRedactor.maskText(acpSanitizeRemoteText(it)) }
         ?.takeIf { it.isNotEmpty() }
-        ?: params.optString("title")?.let { acpSanitizeRemoteText(it) }
+        ?.let { if (it.length > ACP_PERMISSION_COMMAND_MAX_CHARS) it.take(ACP_PERMISSION_COMMAND_MAX_CHARS) + "…" else it }
+    val title = toolCall?.optString("title")?.let { LogRedactor.maskText(acpSanitizeRemoteText(it)) }
+        ?.takeIf { it.isNotEmpty() }
+        ?: params.optString("title")?.let { LogRedactor.maskText(acpSanitizeRemoteText(it)) }
             ?.takeIf { it.isNotEmpty() }
     val toolCallId = toolCall?.optString("toolCallId")
         ?.let { acpSanitizeRemoteText(it) }
@@ -335,8 +345,11 @@ internal fun acpPermissionSummary(params: JsonObject, optionId: String?): String
     val cleanOption = optionId?.let { acpSanitizeRemoteText(it) }?.takeIf { it.isNotEmpty() }
     val parts = buildList {
         acpPermissionKind(params)?.let { add(it) }
-        if (title != null) add(title)
-        else if (toolCallId != null) add(toolCallId)
+        when {
+            command != null -> add(command)
+            title != null -> add(title)
+            toolCallId != null -> add(toolCallId)
+        }
         if (cleanOption != null) add("option=$cleanOption")
     }
     val summary = if (parts.isEmpty()) "session/request_permission" else parts.joinToString(": ")

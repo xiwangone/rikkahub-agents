@@ -485,6 +485,44 @@ class SshHostRepositoryTest {
     }
 
     @Test
+    fun `retrying a rename after sync failure reruns sync when row already has new name`() = runBlocking {
+        val workspaceRenames = mutableListOf<Pair<String, String>>()
+        val acpRenames = mutableListOf<Pair<String, String>>()
+        var workspaceAttempts = 0
+        val flakyRepo = SshHostRepository(
+            dao,
+            workspaceJumpHostRenamer = { old, new ->
+                workspaceAttempts++
+                if (workspaceAttempts == 1) error("synthetic workspace sync failure")
+                workspaceRenames += old to new
+            },
+            acpHostRenamer = { old, new -> acpRenames += old to new },
+        )
+        val original = SshHostEntity(
+            id = "host-1",
+            name = "old",
+            host = "10.0.0.1",
+            user = "tester",
+            createdAtMs = 1L,
+        )
+        flakyRepo.upsert(original)
+        val renamed = original.copy(name = "new")
+        val failure = runCatching {
+            flakyRepo.upsert(renamed, previousName = "old")
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertNull(flakyRepo.getByName("old"))
+        assertEquals("10.0.0.1", flakyRepo.getByName("new")?.host)
+        // Retry with the same previousName and stable id: the row already
+        // carries the new name, but both reference syncs must run again.
+        flakyRepo.upsert(renamed, previousName = "old")
+        assertEquals(2, workspaceAttempts)
+        assertEquals(listOf("old" to "new"), workspaceRenames)
+        assertEquals(listOf("old" to "new", "old" to "new"), acpRenames)
+        assertEquals("host-1", flakyRepo.getByName("new")?.id)
+    }
+
+    @Test
     fun `rename syncs ACP host reference through the repository`() = runBlocking {
         val acpRenames = mutableListOf<Pair<String, String>>()
         val syncingRepo = SshHostRepository(

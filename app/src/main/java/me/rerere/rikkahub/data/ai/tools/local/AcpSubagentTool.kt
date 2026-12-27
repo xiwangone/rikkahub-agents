@@ -1,12 +1,15 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.Session
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -93,6 +96,9 @@ fun acpSubagentTool(
                 put("host_endpoint", buildJsonObject { put("type", "string"); put("description", "Approved destination as user@host:port, filled by approval preparation") })
                 put("command", buildJsonObject { put("type", "string"); put("description", "Configured remote agent command, filled by approval preparation; execution refuses when the configured command changed since approval") })
                 put("target_fingerprint", buildJsonObject { put("type", "string"); put("description", "Fingerprint of the approved destination entry, filled by approval preparation") })
+                put("cwd_frozen", buildJsonObject { put("type", "string"); put("description", "Resolved cwd frozen by approval preparation (empty string means remote default)") })
+                put("model_frozen", buildJsonObject { put("type", "string"); put("description", "Resolved model frozen by approval preparation (empty string means agent default)") })
+                put("approval_prepared", buildJsonObject { put("type", "boolean"); put("description", "Marker set by approval preparation when it froze the destination snapshot; inputs carrying snapshot fields without it are re-frozen") })
             },
             required = listOf("task"),
         )
@@ -133,7 +139,34 @@ internal data class AcpTargetSnapshot(
     val endpoint: String,
     val command: String,
     val fingerprint: String,
+    /** Frozen resolved cwd at approval time ("" = approved remote default; null = pre-freeze legacy snapshot). */
+    val cwdFrozen: String? = null,
+    /** Frozen resolved model at approval time ("" = approved agent default; null = pre-freeze legacy snapshot). */
+    val modelFrozen: String? = null,
 )
+
+/** Marker approval preparation stamps next to the frozen snapshot fields. */
+internal const val ACP_APPROVAL_PREPARED_FIELD = "approval_prepared"
+
+/** Snapshot fields only approval preparation may author. */
+internal val ACP_SNAPSHOT_FIELDS = listOf(
+    "host_id", "host_endpoint", "command", "target_fingerprint",
+    "cwd_frozen", "model_frozen", ACP_APPROVAL_PREPARED_FIELD,
+)
+
+/**
+ * True only when [params] carries a snapshot stamped by approval
+ * preparation. Snapshot fields supplied without the marker are treated
+ * as caller-authored and re-frozen from the current configuration, so
+ * a caller cannot pre-fill a destination the approval card never saw.
+ */
+internal fun acpSnapshotIsPrepared(params: JsonObject): Boolean =
+    acpSnapshotFromParams(params) != null &&
+        (params[ACP_APPROVAL_PREPARED_FIELD] as? JsonPrimitive)?.content == "true"
+
+/** [params] with every preparation-authored snapshot field removed. */
+internal fun acpStripSnapshotFields(params: JsonObject): JsonObject =
+    JsonObject(params.filterKeys { it !in ACP_SNAPSHOT_FIELDS })
 
 internal fun acpSnapshotFromParams(params: JsonObject): AcpTargetSnapshot? {
     val hostId = params.optString("host_id")?.takeIf { it.isNotBlank() } ?: return null
@@ -141,7 +174,9 @@ internal fun acpSnapshotFromParams(params: JsonObject): AcpTargetSnapshot? {
     val command = params.optString("command")?.takeIf { it.isNotBlank() } ?: return null
     val fingerprint = params.optString("target_fingerprint")
         ?.takeIf { it.isNotBlank() } ?: return null
-    return AcpTargetSnapshot(hostId, endpoint, command, fingerprint)
+    val cwdFrozen = params.optString("cwd_frozen")
+    val modelFrozen = params.optString("model_frozen")
+    return AcpTargetSnapshot(hostId, endpoint, command, fingerprint, cwdFrozen, modelFrozen)
 }
 
 /**
@@ -225,7 +260,7 @@ private suspend fun prepareAcpApproval(
 ): ToolApprovalPreparation {
     val params = input.jsonObjectOrNull
         ?: return ToolApprovalPreparation.Prepared(input)
-    if (acpSnapshotFromParams(params) != null) {
+    if (acpSnapshotIsPrepared(params)) {
         return ToolApprovalPreparation.Prepared(input)
     }
     val settings = settingsStore.settingsFlow.value
@@ -251,7 +286,10 @@ private suspend fun prepareAcpApproval(
         ?: settings.acpSubagentCwd.trim().takeIf { it.isNotEmpty() }
     val model = params.optString("model")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
-    val frozen = params.toMutableMap()
+    // Caller-authored snapshot fields (no preparation marker) never
+    // survive: the frozen values below are the only ones execution
+    // will bind to, including cwd_frozen/model_frozen.
+    val frozen = acpStripSnapshotFields(params).toMutableMap()
     frozen["host"] = JsonPrimitive(hostName)
     frozen["host_id"] = JsonPrimitive(host.id)
     frozen["host_endpoint"] = JsonPrimitive("${host.user}@${host.host}:${host.port}")
@@ -259,6 +297,9 @@ private suspend fun prepareAcpApproval(
     frozen["target_fingerprint"] = JsonPrimitive(acpTargetFingerprint(host, jump))
     if (cwd != null) frozen["cwd"] = JsonPrimitive(cwd)
     if (model != null) frozen["model"] = JsonPrimitive(model)
+    frozen["cwd_frozen"] = JsonPrimitive(cwd.orEmpty())
+    frozen["model_frozen"] = JsonPrimitive(model.orEmpty())
+    frozen[ACP_APPROVAL_PREPARED_FIELD] = JsonPrimitive(true)
     return ToolApprovalPreparation.Prepared(JsonObject(frozen))
 }
 
@@ -321,13 +362,7 @@ private suspend fun runAcpSubagent(
             message = "ACP sub-agent call has no approved destination snapshot; nothing was executed",
             hint = "Approve the call in the app so the destination host and command are shown and frozen first.",
         )
-    if (snapshot.command != command) {
-        return ToolErrors.envelopeFor(
-            error = "acp_target_changed",
-            message = "configured ACP command changed since approval; nothing was executed",
-            hint = "Re-approve the call against the current configuration.",
-        )
-    }
+    acpFrozenMismatchEnvelope(snapshot, command, cwd, model)?.let { return it }
     val call = AcpCall(task, hostName, command, cwd, model, timeoutSeconds, snapshot)
 
     val sessionRef = AtomicReference<Session?>(null)
@@ -374,9 +409,19 @@ private fun acpAuthorizationCheck(
         current.acpSubagentCommand.trim() != call.snapshot.command ->
             "configured ACP command changed while the sub-agent was running"
         else -> runBlocking {
-            val freshHost = runCatching { repo.getByName(call.hostName) }.getOrNull()
-            val freshJump = freshHost?.jumpHost?.takeIf { it.isNotBlank() }
-                ?.let { runCatching { repo.getByName(it) }.getOrNull() }
+            val freshHost = loadHostForReverify(repo, call.hostName).getOrElse { e ->
+                AppLog.w(TAG_ACP, "failed to re-verify saved host '${call.hostName}' during ACP run", e)
+                return@runBlocking "could not verify saved host '${call.hostName}' while the sub-agent was running (${e.javaClass.simpleName})"
+            }
+            val jumpName = freshHost?.jumpHost?.takeIf { it.isNotBlank() }
+            val freshJump = if (jumpName != null) {
+                loadHostForReverify(repo, jumpName).getOrElse { e ->
+                    AppLog.w(TAG_ACP, "failed to re-verify jump host '$jumpName' during ACP run", e)
+                    return@runBlocking "could not verify jump host '$jumpName' while the sub-agent was running (${e.javaClass.simpleName})"
+                }
+            } else {
+                null
+            }
             when {
                 freshHost == null ->
                     "saved host '${call.hostName}' was deleted while the sub-agent was running"
@@ -389,6 +434,69 @@ private fun acpAuthorizationCheck(
             }
         }
     }
+}
+
+
+/**
+ * Refusal envelope when the resolved command/cwd/model drifted from the
+ * values frozen at approval time; null when execution may proceed. A null
+ * frozen cwd/model means a pre-freeze legacy snapshot: log and continue
+ * with current defaults.
+ */
+private fun acpFrozenMismatchEnvelope(
+    snapshot: AcpTargetSnapshot,
+    command: String,
+    cwd: String?,
+    model: String?,
+): JsonObject? {
+    if (snapshot.command != command) {
+        return ToolErrors.envelopeFor(
+            error = "acp_target_changed",
+            message = "configured ACP command changed since approval; nothing was executed",
+            hint = "Re-approve the call against the current configuration.",
+        )
+    }
+    if (snapshot.cwdFrozen != null && snapshot.cwdFrozen != cwd.orEmpty()) {
+        return ToolErrors.envelopeFor(
+            error = "acp_target_changed",
+            message = "resolved ACP cwd changed since approval; nothing was executed",
+            hint = "Re-approve the call against the current cwd configuration.",
+        )
+    }
+    if (snapshot.modelFrozen != null && snapshot.modelFrozen != model.orEmpty()) {
+        return ToolErrors.envelopeFor(
+            error = "acp_target_changed",
+            message = "resolved ACP model changed since approval; nothing was executed",
+            hint = "Re-approve the call against the current model configuration.",
+        )
+    }
+    if (snapshot.cwdFrozen == null || snapshot.modelFrozen == null) {
+        AppLog.w(TAG_ACP, "ACP snapshot lacks cwd_frozen/model_frozen (legacy approval); continuing with current defaults")
+    }
+    return null
+}
+
+/**
+ * Load a saved host for mid-run re-verification. A null success means the
+ * host was deleted; a failure means the lookup itself could not be done
+ * (database or secret-decryption error) and must not be reported as a
+ * deletion. Cancellation always propagates.
+ */
+private suspend fun loadHostForReverify(
+    repo: SshHostRepository,
+    name: String,
+): Result<SshHostEntity?> = try {
+    Result.success(repo.getByName(name))
+} catch (e: CancellationException) {
+    throw e
+} catch (e: SQLiteException) {
+    Result.failure(e)
+} catch (e: IllegalStateException) {
+    Result.failure(e)
+} catch (e: GeneralSecurityException) {
+    Result.failure(e)
+} catch (e: IOException) {
+    Result.failure(e)
 }
 
 /**

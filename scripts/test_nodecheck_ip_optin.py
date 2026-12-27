@@ -137,8 +137,8 @@ class NodeCheckPublicIpOptInTest(unittest.TestCase):
         self.assertEqual("未授权，未发起第三方查询", data["ip_query_reason"])
         self.assertIn("未授权", data["ip_query_hint"])
         self.assertEqual([], data["errors"])
-        self.assertTrue(any("缺少依赖" in warning for warning in data["warnings"]))
-        self.assertIn("缺少依赖", result.stderr)
+        # Missing-dependency warnings depend on the host toolset; only the
+        # not-consented marking above is environment-independent.
         reasons = [entry["reason"] for entry in data["completeness"]["missing"]]
         self.assertTrue(any("未查询（未授权）" in reason for reason in reasons))
         self.assertNotIn("IP 查询失败: 网络/源不可达", result.stdout)
@@ -175,6 +175,18 @@ class NodeCheckPublicIpOptInTest(unittest.TestCase):
         self.assertIn("https://api.ipify.org", shell)
         self.assertIn('"--allow-public-ip"', shell)
         self.assertIn("[ -t 0 ] && [ -e /dev/tty ]", shell)
+
+    def test_powershell_public_ip_lookups_are_opt_in(self):
+        ps1 = (ROOT / "app/src/main/assets/nodecheck.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("[switch]$AllowPublicIp", ps1)
+        self.assertIn("$script:PublicIpAllowed = [bool]$AllowPublicIp", ps1)
+        self.assertIn("Read-Host", ps1)
+        gate = ps1.index("if ($script:PublicIpAllowed) {")
+        for endpoint in ("api.ipify.org", "ip-api.com/json", "ipwho.is", "ipapi.co"):
+            self.assertGreater(ps1.index(endpoint), gate, endpoint)
+        self.assertIn("if ($script:PublicIpAllowed) { try { $v6", ps1)
+        self.assertIn("$todo.Count -gt 0 -and $script:PublicIpAllowed", ps1)
+        self.assertIn("未查询 (未授权)", ps1)
 
 
 if __name__ == "__main__":

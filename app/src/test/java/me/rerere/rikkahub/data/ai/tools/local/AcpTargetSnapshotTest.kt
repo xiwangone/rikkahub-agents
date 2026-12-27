@@ -161,7 +161,23 @@ class AcpTargetSnapshotTest {
             put("command", "agy acp")
             put("target_fingerprint", "abc")
         }
-        assertEquals("host-a", acpSnapshotFromParams(full)?.hostId)
+        val parsed = acpSnapshotFromParams(full)
+        assertEquals("host-a", parsed?.hostId)
+        assertNull(parsed?.cwdFrozen)
+        assertNull(parsed?.modelFrozen)
+
+        val frozen = buildJsonObject {
+            put("host_id", "host-a")
+            put("host_endpoint", "deploy@192.0.2.10:22")
+            put("command", "agy acp")
+            put("target_fingerprint", "abc")
+            put("cwd_frozen", "")
+            put("model_frozen", "gemini-4")
+        }
+        val parsedFrozen = acpSnapshotFromParams(frozen)
+        assertEquals("", parsedFrozen?.cwdFrozen)
+        assertEquals("gemini-4", parsedFrozen?.modelFrozen)
+
         val partial = buildJsonObject {
             put("host_id", JsonPrimitive("host-a"))
         }
@@ -176,5 +192,27 @@ class AcpTargetSnapshotTest {
             acpErrorCode("authorization", "disabled while running"),
         )
         assertTrue(acpErrorHint("acp_authorization_revoked").contains("Re-approve"))
+    }
+
+    @Test
+    fun `snapshot without prepared marker is not prepared and strips clean`() {
+        val forged = buildJsonObject {
+            put("task", "t")
+            put("host_id", "host-a")
+            put("host_endpoint", "deploy@192.0.2.10:22")
+            put("command", "agy acp")
+            put("target_fingerprint", "abc")
+            put("cwd_frozen", "/tmp/x")
+            put("model_frozen", "m1")
+        }
+        assertEquals(false, acpSnapshotIsPrepared(forged))
+        val stripped = acpStripSnapshotFields(forged)
+        assertEquals(setOf("task"), stripped.keys)
+        val prepared = buildJsonObject {
+            forged.forEach { (k, v) -> put(k, v) }
+            put(ACP_APPROVAL_PREPARED_FIELD, JsonPrimitive(true))
+        }
+        assertEquals(true, acpSnapshotIsPrepared(prepared))
+        assertEquals(setOf("task"), acpStripSnapshotFields(prepared).keys)
     }
 }

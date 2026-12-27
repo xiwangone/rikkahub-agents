@@ -1921,6 +1921,7 @@
   <string name="skill_detail_rename_success">أُعيدت التسمية إلى %1$s</string>
   <string name="skill_detail_duplicate_success">نُسخت باسم %1$s</string>
   <string name="skill_detail_rename_failed">فشلت إعادة التسمية</string>
+    <string name="skill_detail_rename_recovery_required">فشلت إعادة التسمية ولم يكتمل التراجع؛ يرجى مراجعة ملفات المهارة</string>
   <string name="skill_detail_duplicate_failed">فشل التكرار</string>
   <string name="skill_detail_export">تصدير المهارة</string>
   <string name="skill_detail_export_success">تم تصدير المهارة</string>
@@ -5601,4 +5602,11 @@
     <string name="setting_page_security_exceptions">استثناءات الأمان</string>
     <string name="setting_page_security_exceptions_desc">مفاتيح تخفيف فحوصات الصادر والحقن، جميعها متوقفة افتراضيًا</string>
     <string name="setting_security_exceptions_note">هذه المفاتيح متوقفة افتراضيًا. تشغيل أي منها يخفف فحصًا أمنيًا واحدًا؛ يوضح كل بند ما الذي يُسمح به وما هو الخطر. تظهر المفاتيح نفسها أيضًا في صفحات الإعدادات المرتبطة.</string>
+  <string name="browser_download_blocked_scheme">نوع رابط تنزيل غير مدعوم</string>
+  <string name="browser_download_blocked_private">تم حظر التنزيل: عنوان الهدف غير مسموح</string>
+  <string name="browser_download_failed">تعذّر بدء التنزيل</string>
+  <string name="local_llm_already_downloading_format">هذا النموذج قيد التنزيل بالفعل: %1$s. انتظر حتى ينتهي ثم ابدأ من جديد.</string>
+  <string name="skill_export_hidden_excluded_format">تم تصدير المهارة؛ لم يتم تضمين %1$d من الملفات المخفية</string>
+  <string name="safe_mode_blocked_suspected_desc">تعذّرت تهيئة الإعدادات ولم يتم تحديد الحقل التالف بدقة. الحقول التالية مشتبه بها. صدّر لقطة الاسترداد أولًا، ثم امسح الحقول واحدًا تلو الآخر وأعد التشغيل.</string>
+  <string name="skill_update_remote_declared_name_format">تعلن الحزمة البعيدة الاسم "%1$s"؛ وستُثبَّت بالاسم المحلي الحالي.</string>
 </resources>

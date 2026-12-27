@@ -20,14 +20,35 @@ import me.rerere.rikkahub.data.files.SkillManager
  * Symlinks pointing outside the skill directory are skipped instead of
  * followed.
  */
+
+/**
+ * Outcome of a successful export: how many files were packed, and which
+ * hidden (dot-prefixed) paths were left out. App-reserved markers and the
+ * rollback snapshot directory are internal state, not user content, so they
+ * are excluded silently and never listed here; a hidden file the package
+ * itself ships (for example `.gitignore`) is listed so the caller can tell
+ * the user it was not included instead of dropping it without a word.
+ */
+data class SkillExportResult(
+    val exportedFileCount: Int,
+    val excludedHiddenPaths: List<String>,
+) {
+    val excludedHiddenCount: Int get() = excludedHiddenPaths.size
+}
+
 object SkillExporter {
 
-    /** Number of files written, or failure when the directory is not exportable. */
-    fun exportSkillZip(skillDir: File, skillName: String, out: OutputStream): Result<Int> =
+    /** Export outcome, or failure when the directory is not exportable. */
+    fun exportSkillZip(
+        skillDir: File,
+        skillName: String,
+        out: OutputStream,
+    ): Result<SkillExportResult> =
         runCatching {
             require(skillDir.isDirectory) { "skill directory missing" }
             val root = skillDir.canonicalFile
             val files = collectExportableFiles(root)
+            val excludedHiddenPaths = collectExcludedHiddenPaths(root)
             require(files.any { it.relativeTo(root).path == "SKILL.md" }) {
                 "skill directory has no SKILL.md"
             }
@@ -48,7 +69,10 @@ object SkillExporter {
                     zip.closeEntry()
                 }
             }
-            files.size
+            SkillExportResult(
+                exportedFileCount = files.size,
+                excludedHiddenPaths = excludedHiddenPaths,
+            )
         }
 
     internal fun collectExportableFiles(root: File): List<File> {
@@ -67,10 +91,51 @@ object SkillExporter {
             .toList()
     }
 
+    /**
+     * Hidden paths the export leaves out, relative and sorted: files under a
+     * dot-prefixed segment that are not app-reserved markers. Reserved
+     * directories are pruned instead of walked, and a symlinked directory
+     * escaping the skill root is never entered.
+     */
+    internal fun collectExcludedHiddenPaths(root: File): List<String> {
+        val canonicalRoot = root.canonicalFile
+        val rootPath = canonicalRoot.toPath()
+        return canonicalRoot.walkTopDown()
+            .onEnter { dir ->
+                dir == canonicalRoot ||
+                    (!isReservedSegment(dir.name) &&
+                        dir.canonicalFile.toPath().startsWith(rootPath))
+            }
+            .filter { it.isFile }
+            .map { it.relativeTo(canonicalRoot).path.replace(File.separatorChar, '/') }
+            .filter { relative ->
+                isExcludedHiddenPath(relative) &&
+                    canonicalRoot.resolve(relative).canonicalFile.toPath().startsWith(rootPath)
+            }
+            .sorted()
+            .toList()
+    }
+
     /** A relative skill path is exportable when no segment is hidden/internal. */
     internal fun isExportableSkillPath(relativePath: String): Boolean =
         relativePath.split('/', '\\').all { isExportableSegment(it) }
 
+    /**
+     * True when [relativePath] is left out only for being hidden: some segment
+     * is dot-prefixed and no segment is an app-reserved marker.
+     */
+    internal fun isExcludedHiddenPath(relativePath: String): Boolean {
+        val segments = relativePath.split('/', '\\').filter { it.isNotEmpty() }
+        return segments.any { it.startsWith(".") } &&
+            segments.none { isReservedSegment(it) }
+    }
+
+    private fun isReservedSegment(segment: String): Boolean =
+        segment in RESERVED_SKILL_FILE_NAMES || segment == VERSIONS_DIR_NAME
+
     private fun isExportableSegment(segment: String): Boolean =
         segment.isNotEmpty() && !segment.startsWith(".")
+
+    /** Rollback snapshot directory name; internal state, never user content. */
+    private const val VERSIONS_DIR_NAME = ".skill-versions"
 }

@@ -66,8 +66,9 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.LogRedactor
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import androidx.compose.material3.TopAppBar
 
@@ -303,7 +304,7 @@ private fun RequestLogCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val dateFormat = remember { DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault()).withZone(ZoneId.systemDefault()) }
 
     Surface(
         modifier =
@@ -329,7 +330,7 @@ private fun RequestLogCard(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = dateFormat.format(Date(log.timestamp)),
+                    text = dateFormat.format(Instant.ofEpochMilli(log.timestamp)),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -379,7 +380,7 @@ private fun RequestLogCard(
 
 @Composable
 private fun RequestLogDetail(log: LogEntry.RequestLog) {
-    val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()) }
+    val dateFormat = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()).withZone(ZoneId.systemDefault()) }
 
     SelectionContainer {
         LazyColumn(
@@ -396,7 +397,7 @@ private fun RequestLogDetail(log: LogEntry.RequestLog) {
             }
 
             item {
-                DetailSection(stringResource(R.string.log_page_label_time), dateFormat.format(Date(log.timestamp)))
+                DetailSection(stringResource(R.string.log_page_label_time), dateFormat.format(Instant.ofEpochMilli(log.timestamp)))
             }
 
             item {
@@ -536,7 +537,7 @@ private fun TextLogCard(
     shape: Shape,
     modifier: Modifier = Modifier,
 ) {
-    val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val dateFormat = remember { DateTimeFormatter.ofPattern("HH:mm:ss", Locale.getDefault()).withZone(ZoneId.systemDefault()) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -556,7 +557,7 @@ private fun TextLogCard(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = dateFormat.format(Date(log.timestamp)),
+                        text = dateFormat.format(Instant.ofEpochMilli(log.timestamp)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

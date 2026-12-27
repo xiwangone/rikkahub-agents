@@ -157,7 +157,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 | Networking | OkHttp 5.5.1 · Ktor 3.6.3 |
 | Images / DI / Coroutines | Coil 3.7.0 · Koin 4.2.2 · kotlinx.coroutines 1.11.0 |
 | Build | Gradle 9.6.0 + AGP 9.4.1 + Version Catalog |
-| Requirements | Android 8.0+ (API 26), Compile/Target SDK 37; `arm64-v8a` / `x86_64` / `universal`; ~80 MB |
+| Requirements | Android 8.0+ (API 26), Compile/Target SDK 37; ~64 MB `arm64-v8a` / ~67 MB `x86_64` / ~104 MB `universal` |
 | Languages | English, 简体中文, 繁體中文, 日本語, 한국어, Русский, العربية (7 languages) |
 
 </details>

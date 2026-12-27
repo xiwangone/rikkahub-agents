@@ -197,6 +197,51 @@ internal fun pendingToolSummaryLine(tool: UIMessagePart.Tool): String {
     return "${tool.toolName}: $truncated"
 }
 
+/** ACP 审批摘要里 task 单独截断的上限；其余字段逐行展示、不被长 task 挤掉。 */
+internal const val ACP_APPROVAL_TASK_MAX_CHARS = 300
+
+/** ACP 审批摘要单个字段值的上限（endpoint / command / cwd / model）。 */
+internal const val ACP_APPROVAL_FIELD_MAX_CHARS = 240
+
+/**
+ * acp_subagent 的专用审批摘要：目标与命令是审批决策的关键信息，必须逐行可见。
+ * 通用摘要是整份入参 JSON 截断，长 task 会把排在后面的 host_endpoint / command
+ * 挤出可见范围，且会带出 host_id / target_fingerprint 这类对决策无用、
+ * 只应留在冻结入参里的标识。这里只抽 host_endpoint / command / cwd / model
+ * 逐行展示，task 单独截断放在最后；值先过自由文本脱敏。
+ * 入参里一个可展示字段都没有时返回空，调用方回退通用摘要。
+ */
+internal fun acpApprovalSummaryLines(input: JsonObject): List<String> {
+    fun fieldLine(key: String, maxChars: Int): String? {
+        val raw = input.getStringContent(key)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val masked = LogRedactor.maskText(raw)
+        val value = if (masked.length > maxChars) masked.take(maxChars) + "…" else masked
+        return "$key: $value"
+    }
+    return buildList {
+        listOf("host_endpoint", "command", "cwd", "model").forEach { key ->
+            fieldLine(key, ACP_APPROVAL_FIELD_MAX_CHARS)?.let { add(it) }
+        }
+        fieldLine("task", ACP_APPROVAL_TASK_MAX_CHARS)?.let { add(it) }
+    }
+}
+
+@Composable
+private fun AcpApprovalSummary(lines: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        lines.forEach { line ->
+            Text(
+                text = line,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ShellApprovalCommandSummary(command: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -441,9 +486,21 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             } else {
                                 null
                             }
+                        // acp_subagent 有专用摘要（目标/命令逐行、task 单独截断）：
+                        // 通用 JSON 摘要会被长 task 挤掉关键字段并带出冻结标识，
+                        // 有专用行时抑制通用摘要。
+                        val acpSummaryLines =
+                            if (tool.toolName == "acp_subagent") {
+                                (tool.inputAsJson() as? JsonObject)
+                                    ?.let { acpApprovalSummaryLines(it) }
+                                    .orEmpty()
+                            } else {
+                                emptyList()
+                            }
                         val showGenericSummary =
                             !isScheduleJob && !isVaultPlaintextExport && shellCommand.isNullOrBlank() &&
-                                mcpRendered.isNullOrBlank() && workflowRendered.isNullOrBlank()
+                                mcpRendered.isNullOrBlank() && workflowRendered.isNullOrBlank() &&
+                                acpSummaryLines.isEmpty()
                         if (showGenericSummary) {
                             Text(
                                 text = pendingToolSummaryLine(tool),
@@ -458,6 +515,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         }
                         if (!shellCommand.isNullOrBlank()) {
                             ShellApprovalCommandSummary(shellCommand)
+                        }
+                        if (acpSummaryLines.isNotEmpty()) {
+                            AcpApprovalSummary(acpSummaryLines)
                         }
                         // schedule_job family is the one approval that AUTHORISES future autonomous
                         // execution, not just one tool. Surface the consequence here so the

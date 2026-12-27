@@ -43,6 +43,11 @@ object ModelInstall {
     /**
      * Progress events emitted by [download]. Terminal events are [Done] and [Failed].
      */
+    /** Same-target concurrent download refusal; UI maps this to localized text. */
+    class AlreadyDownloadingException(val fileName: String) : IllegalStateException(
+        "This model is already downloading: $fileName. Wait for it to finish before starting again."
+    )
+
     sealed class Progress {
         data class Started(val totalBytes: Long?) : Progress()
         data class Tick(val bytesRead: Long, val totalBytes: Long?) : Progress()
@@ -282,12 +287,7 @@ object ModelInstall {
         val inFlightKey = target.canonicalPath
         if (!inFlightTargets.add(inFlightKey)) {
             emit(
-                Progress.Failed(
-                    IllegalStateException(
-                        "This model is already downloading: ${target.name}. " +
-                            "Wait for it to finish before starting again."
-                    )
-                )
+                Progress.Failed(AlreadyDownloadingException(target.name))
             )
             return@flow
         }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -27,7 +28,9 @@ import me.rerere.ai.provider.providers.backend.BackendInteractionHandler
 import me.rerere.ai.ui.AskQuestion
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.security.AppLockManager
 import me.rerere.rikkahub.data.vault.VaultProviderKeyRefs
+import org.koin.java.KoinJavaComponent
 import kotlinx.coroutines.SupervisorJob
 
 /**
@@ -78,6 +81,13 @@ class BackendInteractionNotifier(
     private val pendingApprovals = mutableMapOf<String, PendingApproval>()
     private val pendingAsks = mutableMapOf<String, PendingAsk>()
 
+    // Decisions / answers tapped while the app lock is engaged. They are not
+    // delivered until unlock; the pending request and its notification stay
+    // in place meanwhile, and each request gets at most one unlock watcher.
+    private val lockedDecisions = mutableMapOf<String, Boolean>()
+    private val lockedReplies = mutableMapOf<String, String>()
+    private val lockedWatchers = mutableSetOf<String>()
+
     /** 当前仍待应答的请求 id 集合（供对话卡片与通知栏状态同步）。 */
     private val _pendingIds = MutableStateFlow<Set<String>>(emptySet())
     val pendingIds: kotlinx.coroutines.flow.StateFlow<Set<String>> = _pendingIds.asStateFlow()
@@ -92,56 +102,121 @@ class BackendInteractionNotifier(
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val requestId = intent?.getStringExtra(EXTRA_REQUEST_ID) ?: return
-            when (intent.action) {
-                ACTION_APPROVE, ACTION_DENY -> {
-                    val approved = intent.getBooleanExtra(EXTRA_APPROVED, false)
-                    val p = synchronized(lock) { pendingApprovals.remove(requestId) } ?: return
-                    syncPendingIds()
-                    cancelNotification(requestId)
-                    ioScope.launch {
-                        runCatching {
-                            api(p.setting).approve(id = requestId, allow = approved)
-                        }.onFailure {
-                            if (it is CancellationException) throw it
-                            AppLog.e(TAG, "approve($requestId, $approved) failed", it)
-                            // 投递失败不丢决策：放回待处理并重发通知，用户可重试。
-                            synchronized(lock) { pendingApprovals[requestId] = p }
-                            syncPendingIds()
-                            postApprovalNotification(requestId, p.tool, p.subject)
-                        }
-                    }
-                }
+            // Extract the typed reply before any lock check: it only exists
+            // in this broadcast and would otherwise be discarded while locked.
+            val reply = RemoteInput.getResultsFromIntent(intent)
+                ?.getCharSequence(KEY_REPLY)?.toString()?.trim().orEmpty()
+            val isDecision = intent.action == ACTION_APPROVE || intent.action == ACTION_DENY
+            val approved = intent.getBooleanExtra(EXTRA_APPROVED, false)
 
-                else -> {
-                    val reply = RemoteInput.getResultsFromIntent(intent)
-                        ?.getCharSequence(KEY_REPLY)?.toString()?.trim().orEmpty()
-                    val p = synchronized(lock) { pendingAsks.remove(requestId) } ?: return
-                    syncPendingIds()
-                    cancelNotification(requestId)
-                    if (reply.isEmpty()) return
-                    ioScope.launch {
-                        runCatching {
-                            api(p.setting).answer(
-                                id = requestId,
-                                answers =
-                                    p.questions.map { q ->
-                                        buildJsonObject {
-                                            put("id", JsonPrimitive(q.id))
-                                            put("answers", JsonPrimitive(reply))
-                                        }
-                                    },
-                            )
-                        }.onFailure {
-                            if (it is CancellationException) throw it
-                            AppLog.e(TAG, "answer($requestId) failed", it)
-                            // 投递失败不丢回答：放回待处理并重发通知，用户可重试。
-                            synchronized(lock) { pendingAsks[requestId] = p }
-                            syncPendingIds()
-                            postAskNotification(requestId, p.questions)
-                        }
+            // Notification actions must not execute while the app lock is
+            // engaged: stash the decision / reply, open the unlock flow, and
+            // deliver once after unlock. The pending request and its
+            // notification stay in place until then.
+            val appLockManager = runCatching {
+                KoinJavaComponent.getKoin().get<AppLockManager>()
+            }.getOrElse {
+                AppLog.w(TAG, "app lock manager unavailable for backend notification action", it)
+                return
+            }
+            if (appLockManager.isLockedNow()) {
+                synchronized(lock) {
+                    if (isDecision) {
+                        lockedDecisions[requestId] = approved
+                    } else if (reply.isNotEmpty()) {
+                        lockedReplies[requestId] = reply
                     }
                 }
+                watchForUnlock(appLockManager, requestId)
+                launchUnlockFlow()
+                return
             }
+
+            if (isDecision) {
+                deliverApproval(requestId, approved)
+            } else {
+                deliverAnswer(requestId, reply)
+            }
+        }
+    }
+
+    /** Deliver an approval decision now; failure re-queues and re-notifies for retry. */
+    private fun deliverApproval(requestId: String, approved: Boolean) {
+        val p = synchronized(lock) { pendingApprovals.remove(requestId) } ?: return
+        syncPendingIds()
+        cancelNotification(requestId)
+        ioScope.launch {
+            runCatching {
+                api(p.setting).approve(id = requestId, allow = approved)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                AppLog.e(TAG, "approve($requestId, $approved) failed", it)
+                // 投递失败不丢决策：放回待处理并重发通知，用户可重试。
+                synchronized(lock) { pendingApprovals[requestId] = p }
+                syncPendingIds()
+                postApprovalNotification(requestId, p.tool, p.subject)
+            }
+        }
+    }
+
+    /** Deliver an ask answer now; failure re-queues and re-notifies for retry. */
+    private fun deliverAnswer(requestId: String, reply: String) {
+        val p = synchronized(lock) { pendingAsks.remove(requestId) } ?: return
+        syncPendingIds()
+        cancelNotification(requestId)
+        if (reply.isEmpty()) return
+        ioScope.launch {
+            runCatching {
+                api(p.setting).answer(
+                    id = requestId,
+                    answers =
+                        p.questions.map { q ->
+                            buildJsonObject {
+                                put("id", JsonPrimitive(q.id))
+                                put("answers", JsonPrimitive(reply))
+                            }
+                        },
+                )
+            }.onFailure {
+                if (it is CancellationException) throw it
+                AppLog.e(TAG, "answer($requestId) failed", it)
+                // 投递失败不丢回答：放回待处理并重发通知，用户可重试。
+                synchronized(lock) { pendingAsks[requestId] = p }
+                syncPendingIds()
+                postAskNotification(requestId, p.questions)
+            }
+        }
+    }
+
+    /**
+     * Wait for the next unlock and replay whatever was stashed for this
+     * request, at most once: the stash is removed before delivery, and a
+     * request already resolved through the in-chat card delivers nothing.
+     */
+    private fun watchForUnlock(appLockManager: AppLockManager, requestId: String) {
+        val shouldWatch = synchronized(lock) { lockedWatchers.add(requestId) }
+        if (!shouldWatch) return
+        ioScope.launch {
+            appLockManager.isLocked.first { locked -> !locked }
+            val (decision, reply) = synchronized(lock) {
+                lockedWatchers.remove(requestId)
+                lockedDecisions.remove(requestId) to lockedReplies.remove(requestId)
+            }
+            if (decision != null) deliverApproval(requestId, decision)
+            if (reply != null) deliverAnswer(requestId, reply)
+        }
+    }
+
+    private fun launchUnlockFlow() {
+        runCatching {
+            context.startActivity(
+                Intent().apply {
+                    setClassName(context, "me.rerere.rikkahub.RouteActivity")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        }.onFailure {
+            AppLog.w(TAG, "failed to open unlock flow for backend notification action", it)
         }
     }
 

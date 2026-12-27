@@ -49,9 +49,24 @@ class SkillRenameForkTest {
         val content = "---\nname: old-name\ndescription: keep me\nauto_load: true\n---\n\n# Body\nname: not-frontmatter\n"
         val rewritten = rewriteSkillMdName(content, "new-name")
         assertEquals(
-            "---\nname: new-name\ndescription: keep me\nauto_load: true\n---\n\n# Body\nname: not-frontmatter\n",
+            "---\nname: \"new-name\"\ndescription: keep me\nauto_load: true\n---\n\n# Body\nname: not-frontmatter\n",
             rewritten,
         )
+    }
+
+    @Test
+    fun `frontmatter name rewrite round trips yaml typed names as text`() {
+        // Unquoted, YAML types these names as null / boolean / date values and
+        // the parsed name disappears; the rewrite always double-quotes.
+        for (name in listOf("null", "true", "2026-01-01")) {
+            val content = "---\nname: old-name\ndescription: keep me\n---\nbody\n"
+            val rewritten = rewriteSkillMdName(content, name)
+            assertTrue(rewritten != null)
+            val parsed = me.rerere.rikkahub.data.files.SkillFrontmatterParser
+                .parse(rewritten.orEmpty())
+            assertEquals(name, parsed["name"])
+            assertTrue(rewritten.orEmpty().contains("name: \"$name\""))
+        }
     }
 
     @Test
@@ -74,8 +89,8 @@ class SkillRenameForkTest {
         assertTrue(retargeted != null)
         val result = retargeted ?: emptyMap()
         assertEquals(setOf("SKILL.md", "SKILL.zh.md", "scripts/run.js"), result.keys)
-        assertTrue(result.getValue("SKILL.md").toString(Charsets.UTF_8).contains("name: new-name"))
-        assertTrue(result.getValue("SKILL.zh.md").toString(Charsets.UTF_8).contains("name: new-name"))
+        assertTrue(result.getValue("SKILL.md").toString(Charsets.UTF_8).contains("name: \"new-name\""))
+        assertTrue(result.getValue("SKILL.zh.md").toString(Charsets.UTF_8).contains("name: \"new-name\""))
         // No secret material rides along: secrets live outside the package and
         // the transform only carries the listed package files.
         assertFalse(result.keys.any { it.contains("secret", ignoreCase = true) })

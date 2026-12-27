@@ -186,6 +186,7 @@ class RouteActivity : ComponentActivity() {
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private val appLockManager by inject<me.rerere.rikkahub.data.security.AppLockManager>()
+    private val chatService by inject<me.rerere.rikkahub.service.ChatService>()
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
     private val widgetDictationTracker = WidgetDictationRequestTracker()
@@ -314,8 +315,45 @@ class RouteActivity : ComponentActivity() {
         else -> validConversationIdOrNull(intent.getStringExtra("conversationId"))?.let { Screen.Chat(it) }
     }
 
+    /**
+     * Replay a quick reply typed while locked, exactly once: the handoff
+     * token is consumed (a re-delivered intent finds nothing) and removed
+     * from the intent before navigation may queue it again. The originating
+     * notification is cancelled only after the send is handed off.
+     */
+    private fun replayPendingNotificationReply(intent: Intent) {
+        val token = intent.getStringExtra(
+            me.rerere.rikkahub.service.ChatNotificationActionReceiver.EXTRA_PENDING_REPLY_TOKEN,
+        ) ?: return
+        intent.removeExtra(
+            me.rerere.rikkahub.service.ChatNotificationActionReceiver.EXTRA_PENDING_REPLY_TOKEN,
+        )
+        val reply = me.rerere.rikkahub.service.NotificationReplyHandoff.consume(token) ?: return
+        val conversationId = Uuid.parseOrNull(reply.conversationId) ?: return
+        chatService.sendMessage(
+            conversationId,
+            listOf(me.rerere.ai.ui.UIMessagePart.Text(reply.text)),
+        )
+        if (reply.notificationId != 0) {
+            androidx.core.app.NotificationManagerCompat.from(this).cancel(reply.notificationId)
+        }
+    }
+
+    /**
+     * Drain queued intents once unlocked. Works on a snapshot: handleIntent
+     * re-queues while locked or before the nav stack exists, so draining the
+     * live deque in a while loop would spin on the same intent forever.
+     */
+    private fun drainPendingIntents() {
+        if (appLockManager.isLockedNow()) return
+        val batch = pendingIntents.toList()
+        pendingIntents.clear()
+        batch.forEach { handleIntent(it) }
+    }
+
     private fun handleIntent(intent: Intent) {
         if (appLockManager.isLockedNow()) { pendingIntents.addLast(intent); return }
+        replayPendingNotificationReply(intent)
         val backStack = navStack ?: run {
             // Compose 尚未创建导航栈，待就绪后处理。
             pendingIntents.addLast(intent)
@@ -431,9 +469,7 @@ class RouteActivity : ComponentActivity() {
         }
         SideEffect {
             navStack = backStack
-            while (pendingIntents.isNotEmpty()) {
-                handleIntent(pendingIntents.removeFirst())
-            }
+            drainPendingIntents()
         }
 
         LaunchedEffect(backStack) {
@@ -497,7 +533,7 @@ class RouteActivity : ComponentActivity() {
                         .semantics { testTagsAsResourceId = true }
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    me.rerere.rikkahub.ui.pages.security.AppLockGateHost(appLockManager, window, { while (pendingIntents.isNotEmpty()) handleIntent(pendingIntents.removeFirst()) }) { NavDisplay(
+                    me.rerere.rikkahub.ui.pages.security.AppLockGateHost(appLockManager, window, { drainPendingIntents() }) { NavDisplay(
                         backStack = backStack,
                         entryDecorators = listOf(
                             rememberSaveableStateHolderNavEntryDecorator(),

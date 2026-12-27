@@ -45,6 +45,12 @@ sealed class SkillUpdateCheck {
         val localHash: String = "",
         /** Hash of [files] at check time. */
         val candidateHash: String = "",
+        /**
+         * Name the remote package declares when it differs from the local
+         * name (renamed local copy); the preview shows it explicitly and
+         * [files] is already retargeted to the local name.
+         */
+        val remoteDeclaredName: String? = null,
     ) : SkillUpdateCheck()
 
     data class Failed(val code: String, val detail: String) : SkillUpdateCheck()
@@ -106,7 +112,7 @@ class SkillSourceStore(
                 me.rerere.rikkahub.data.files.readBoundedSkillText(sidecar, MAX_SIDECAR_BYTES)
                     ?.let { SkillOriginMeta.decode(it) }
             }.getOrNull()
-            if (decoded != null) return decoded
+            if (decoded != null) return healStockFrontmatterName(skillManager, skillName, decoded) { writeMeta(skillName, it) }
             AppLog.w(TAG, "readMeta: unreadable origin sidecar for $skillName")
         }
         val legacyUrl = dir?.let { skillManager.resolveSkillFile(skillName, "SKILL.md") }
@@ -121,7 +127,9 @@ class SkillSourceStore(
             }
             ?.let { SkillFrontmatterParser.parse(it)["source-url"] }
             ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-        if (legacyUrl != null) return remoteOriginFor(legacyUrl, lastEditor = "")
+        if (legacyUrl != null) {
+            return healStockFrontmatterName(skillManager, skillName, remoteOriginFor(legacyUrl, lastEditor = "")) { writeMeta(skillName, it) }
+        }
         if (metadata != null && skillName in skillManager.bundledSkillNames() &&
             metadata.source != SkillSource.USER_OVERRIDE
         ) {
@@ -129,6 +137,7 @@ class SkillSourceStore(
         }
         return SkillOriginMeta(type = SkillOriginType.UNKNOWN)
     }
+
 
     fun writeMeta(skillName: String, meta: SkillOriginMeta): Boolean {
         val dir = skillManager.getSkillDir(skillName) ?: return false
@@ -275,7 +284,7 @@ class SkillSourceStore(
     suspend fun checkUpdate(skillName: String): SkillUpdateCheck = withContext(Dispatchers.IO) {
         val meta = readMeta(skillName)
         if (!meta.isRemote) return@withContext SkillUpdateCheck.NotRemote
-        val candidate = try {
+        val fetched = try {
             fetchRemotePackage(meta)
         } catch (e: SkillSourceGoneException) {
             recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
@@ -303,12 +312,30 @@ class SkillSourceStore(
             return@withContext SkillUpdateCheck.Failed("fetch_failed", e.message ?: "network error")
         }
         // The candidate is validated as a whole before preview: same file set is
-        // diffed, hashed, and later installed, and SKILL.md must declare this
-        // skill with a description, so an error page can never become an update.
-        val problem = skillPackageProblem(candidate, skillName)
-        if (problem != null) {
-            recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
-            return@withContext SkillUpdateCheck.Failed("invalid_package", problem)
+        // diffed, hashed, and later installed, and SKILL.md must declare the
+        // recorded remote name (the local name when none is recorded) with a
+        // description, so an error page can never become an update. An accepted
+        // candidate from a renamed local copy is retargeted to the local name
+        // first, so diff and hash compare like with like.
+        val accepted = when (val resolution = resolveSkillUpdateCandidate(fetched, skillName, meta)) {
+            is SkillUpdateCandidateResolution.Rejected -> {
+                recordCheckOutcome(skillName, updateAvailable = null, remoteHash = null)
+                return@withContext SkillUpdateCheck.Failed("invalid_package", resolution.problem)
+            }
+            is SkillUpdateCandidateResolution.Accepted -> resolution
+        }
+        val candidate = accepted.files
+        accepted.healedRemoteDeclaredName?.let { healedName ->
+            // Legacy record without a remote name: persist the declared name
+            // this check validated against, and surface it in the preview, so
+            // the rename is explicit instead of failing every future check.
+            AppLog.i(
+                TAG,
+                "checkUpdate: recording remote declared name '$healedName' for renamed skill $skillName",
+            )
+            if (!writeMeta(skillName, meta.copy(remoteDeclaredName = healedName))) {
+                AppLog.w(TAG, "checkUpdate: could not persist remote declared name for $skillName")
+            }
         }
         val current = try {
             currentFiles(skillName)
@@ -347,6 +374,7 @@ class SkillSourceStore(
             sourceKey = meta.sourceKey().orEmpty(),
             localHash = hashSkillFiles(current),
             candidateHash = hashSkillFiles(candidate),
+            remoteDeclaredName = accepted.remoteDeclaredName,
         )
     }
 
@@ -729,3 +757,40 @@ private fun backupDir(skillsDir: File, skillName: String): File =
 
 private fun backupMetaFile(skillsDir: File, skillName: String): File =
     skillsDir.resolve(VERSIONS_DIR).resolve(skillName).resolve("previous-meta.json")
+
+/**
+ * Stock self-heal for skills renamed before the remote name was
+ * recorded: a remote record without [SkillOriginMeta.remoteDeclaredName]
+ * whose installed SKILL.md still declares a different name gets that
+ * declared name persisted as the remote name, so update checks
+ * validate against it instead of failing on every check. The
+ * package itself is untouched, so the baseline hash stays valid.
+ * A recorded remote name is never healed over.
+ */
+private fun healStockFrontmatterName(
+    skillManager: SkillManager,
+    skillName: String,
+    meta: SkillOriginMeta,
+    writeMeta: (SkillOriginMeta) -> Boolean,
+): SkillOriginMeta {
+    val declared = skillManager.getSkillDir(skillName)
+        ?.let { skillManager.resolveSkillFile(skillName, "SKILL.md") }
+        ?.takeIf { it.isFile }
+        ?.let {
+            runCatching {
+                me.rerere.rikkahub.data.files.readBoundedSkillText(
+                    it,
+                    SkillManager.MAX_SKILL_FILE_BYTES,
+                )
+            }.getOrNull()
+        }
+        ?.let { SkillFrontmatterParser.parse(it)["name"] }
+    val healedName = healedRemoteDeclaredName(meta, skillName, declared) ?: return meta
+    val healed = meta.copy(remoteDeclaredName = healedName)
+    if (writeMeta(healed)) {
+        AppLog.i(TAG, "readMeta: healed remote declared name '$healedName' for $skillName")
+        return healed
+    }
+    AppLog.w(TAG, "readMeta: could not persist healed remote name for $skillName")
+    return meta
+}

@@ -198,6 +198,138 @@ class FileManagerToolTest {
         assertEquals("bad_base64", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
     }
 
+    @Test fun `write_binary_file rejects oversized base64 without allow_large`() {
+        val path = "${tmp.root.absolutePath}/huge.bin"
+        val oversized = "A".repeat((((16L * 1024 * 1024 + 2L) / 3L) * 4L + 4L).toInt())
+        val result = invokeTool(writeBinaryFileTool(),
+            """{"path":"${jp(path)}","base64_content":"$oversized"}""")
+        assertEquals("payload_too_large", result["data"]?.jsonObject["error"]?.jsonPrimitive?.content)
+        assertFalse(File(path).exists())
+    }
+
+    @Test fun `write_binary_file overwrite leaves no temp files`() {
+        val f = tmp.newFile("atomic.bin")
+        f.writeText("old")
+        val result = invokeTool(writeBinaryFileTool(),
+            """{"path":"${jp(f.absolutePath)}","base64_content":"bmV3","overwrite":true}""")
+        assertTrue(result["success"]?.jsonPrimitive?.boolean == true)
+        assertEquals("new", f.readText())
+        assertTrue(tmp.root.listFiles().orEmpty().none { it.name.contains(".rkwr-") })
+    }
+
+    // ========== all-files-access guard: own app-specific dirs exempt ==========
+
+    @Test fun `own app external dir matches data media obb only for own package`() {
+        val pkg = "excp.rikkahub.agents"
+        assertTrue(isOwnAppExternalDir("/storage/emulated/0/Android/data/$pkg/files/a.bin", pkg))
+        assertTrue(isOwnAppExternalDir("/storage/emulated/0/Android/media/$pkg/a.bin", pkg))
+        assertTrue(isOwnAppExternalDir("/sdcard/Android/obb/$pkg/main.obb", pkg))
+        assertFalse(isOwnAppExternalDir("/storage/emulated/0/Android/data/com.other.app/a.bin", pkg))
+        assertFalse(isOwnAppExternalDir("/storage/emulated/0/Android/data/$pkg.evil/a.bin", pkg))
+        assertFalse(isOwnAppExternalDir("/storage/emulated/0/Download/a.bin", pkg))
+    }
+
+    @Test fun `all files guard exempts own app dir but blocks shared storage`() {
+        assumePosix()
+        val pkg = "excp.rikkahub.agents"
+        val own = "/storage/emulated/0/Android/data/$pkg/files/a.bin"
+        assertNull(allFilesAccessGuard(own, sdkInt = 30, packageName = pkg) { false })
+        val shared = "/storage/emulated/0/Download/a.bin"
+        val blocked = allFilesAccessGuard(shared, sdkInt = 30, packageName = pkg) { false }
+        assertTrue(blocked?.contains("permission_denied") == true)
+        assertNull(allFilesAccessGuard(shared, sdkInt = 30, packageName = pkg) { true })
+        assertNull(allFilesAccessGuard(shared, sdkInt = 29, packageName = pkg) { false })
+    }
+
+    // ========== atomic write: directory / symlink / fallback ==========
+
+    @Test fun `atomic write refuses directory target`() {
+        val dir = tmp.newFolder("target-dir")
+        var threw = false
+        try {
+            atomicWriteBinaryFile(dir, "new".toByteArray())
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertTrue(dir.isDirectory)
+    }
+
+    @Test fun `atomic write follows symlink target and keeps the link`() {
+        assumePosix()
+        val real = tmp.newFile("real.bin")
+        real.writeText("old")
+        val link = File(tmp.root, "link.bin")
+        Files.createSymbolicLink(link.toPath(), real.toPath())
+        assertTrue(atomicWriteBinaryFile(link, "new".toByteArray()))
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+        assertEquals("new", real.readText())
+        assertEquals("new", link.readText())
+    }
+
+    @Test fun `atomic write refuses symlink to directory`() {
+        assumePosix()
+        val dir = tmp.newFolder("real-dir")
+        val link = File(tmp.root, "dir-link")
+        Files.createSymbolicLink(link.toPath(), dir.toPath())
+        var threw = false
+        try {
+            atomicWriteBinaryFile(link, "new".toByteArray())
+        } catch (_: IOException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertTrue(dir.isDirectory)
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+    }
+
+    @Test fun `atomic write rename failure keeps original file`() {
+        val f = tmp.newFile("keep.bin")
+        f.writeText("original")
+        val ok = atomicWriteBinaryFile(f, "new".toByteArray()) { _, _ -> false }
+        assertFalse(ok)
+        assertEquals("original", f.readText())
+        assertTrue(tmp.root.listFiles().orEmpty().none { it.name.contains(".rkwr-") })
+    }
+
+    @Test fun `atomic write fallback restores original when swap fails`() {
+        val f = tmp.newFile("restore.bin")
+        f.writeText("original")
+        var calls = 0
+        val ok = atomicWriteBinaryFile(f, "new".toByteArray()) { src, dst ->
+            calls++
+            // tmp->target fails, target->backup succeeds, tmp->target fails
+            // again, backup->target (restore) succeeds.
+            if (calls == 1 || calls == 3) false else src.renameTo(dst)
+        }
+        assertFalse(ok)
+        assertEquals("original", f.readText())
+        assertTrue(tmp.root.listFiles().orEmpty().none { it.name.contains(".rkwr-") })
+    }
+
+    @Test fun `atomic write fallback succeeds when rename over existing refused`() {
+        val f = tmp.newFile("fallback.bin")
+        f.writeText("old")
+        var calls = 0
+        val ok = atomicWriteBinaryFile(f, "new".toByteArray()) { src, dst ->
+            calls++
+            if (calls == 1) false else src.renameTo(dst)
+        }
+        assertTrue(ok)
+        assertEquals("new", f.readText())
+        assertTrue(tmp.root.listFiles().orEmpty().none { it.name.contains(".rkwr-") })
+    }
+
+    // ========== write_binary_file size guard (shared file/content) ==========
+
+    @Test fun `write binary size guard caps and allow_large bypasses`() {
+        val cap = MAX_WRITE_BINARY_BASE64_CHARS.toInt()
+        assertNull(writeBinarySizeGuard(cap, allowLarge = false))
+        val blocked = writeBinarySizeGuard(cap + 4, allowLarge = false)
+        assertTrue(blocked?.contains("payload_too_large") == true)
+        assertNull(writeBinarySizeGuard(cap + 4, allowLarge = true))
+    }
+
     // ========== write_text_file ==========
 
     @Test fun `write_text_file auto creates Yao shared-storage parents`() {

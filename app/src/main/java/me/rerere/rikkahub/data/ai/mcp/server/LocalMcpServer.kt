@@ -32,6 +32,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.HardlineCommandGuard
+import me.rerere.rikkahub.data.ai.tools.local.ACP_SUBAGENT_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.local.acpStripSnapshotFields
 import me.rerere.rikkahub.data.ai.tools.hardlineSupportsTool
 import me.rerere.rikkahub.utils.isBindAvailable
 import me.rerere.rikkahub.utils.isRemoteHostAllowed
@@ -257,14 +259,24 @@ class LocalMcpServer(
         // (saved-host identity, configured command) must show and
         // execute the same values on this surface too, not resolve
         // them again after the approval tap.
-        val effectiveArguments = when (val preparation = tool.prepareForApproval(arguments)) {
+        // External callers never author approval snapshot fields: on
+        // this surface a pre-filled acp_subagent destination (including
+        // cwd_frozen/model_frozen and the prepared marker) is stripped
+        // and re-frozen from the current configuration, so the
+        // notification summary and execution bind to the same values.
+        val callerArguments = if (tool.name == ACP_SUBAGENT_TOOL_NAME) {
+            acpStripSnapshotFields(arguments)
+        } else {
+            arguments
+        }
+        val effectiveArguments = when (val preparation = tool.prepareForApproval(callerArguments)) {
             is ToolApprovalPreparation.Failed -> return errorContent(
                 preparation.output.filterIsInstance<UIMessagePart.Text>()
                     .joinToString("\n") { it.text }
                     .ifBlank { "tool arguments could not be prepared for approval" },
             )
             is ToolApprovalPreparation.Prepared ->
-                preparation.input as? JsonObject ?: arguments
+                preparation.input as? JsonObject ?: callerArguments
         }
         // Hardline floor first: a standing YOLO / always-allow grant or a tapped
         // approval must not execute a blocked command through this direct surface.

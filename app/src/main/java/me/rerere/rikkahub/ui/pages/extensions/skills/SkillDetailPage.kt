@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -124,6 +125,7 @@ fun SkillDetailPage(skillName: String) {
     var showDuplicateDialog by rememberSaveable { mutableStateOf(false) }
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val resources = LocalResources.current
     val isBundled = skillsVm.isBundledSkillName(skillName) && !isReadOnly
     val skillMdFile = remember(tree) {
         fun find(nodes: List<SkillFileNode>): SkillFile? {
@@ -150,6 +152,7 @@ fun SkillDetailPage(skillName: String) {
     val nameInvalidMsg = stringResource(R.string.skill_detail_name_invalid)
     val nameSameMsg = stringResource(R.string.skill_detail_name_same)
     val renameFailedMsg = stringResource(R.string.skill_detail_rename_failed)
+    val renameRecoveryMsg = stringResource(R.string.skill_detail_rename_recovery_required)
     val duplicateFailedMsg = stringResource(R.string.skill_detail_duplicate_failed)
     // 成功提示带新名：先取模板，回调里再 format（Composable 内不取资源值）
     val renameSuccessTemplate = stringResource(R.string.skill_detail_rename_success, "%s")
@@ -171,8 +174,17 @@ fun SkillDetailPage(skillName: String) {
             if (out == null) {
                 toaster.show(exportFailedMsg)
             } else {
-                vm.exportSkill(out) { ok ->
-                    toaster.show(if (ok) exportSuccessMsg else exportFailedMsg)
+                vm.exportSkill(out) { result ->
+                    toaster.show(
+                        when {
+                            result == null -> exportFailedMsg
+                            result.excludedHiddenCount > 0 -> resources.getString(
+                                R.string.skill_export_hidden_excluded_format,
+                                result.excludedHiddenCount,
+                            )
+                            else -> exportSuccessMsg
+                        },
+                    )
                 }
             }
         }
@@ -465,6 +477,7 @@ fun SkillDetailPage(skillName: String) {
                         is SkillRenameResult.Rejected ->
                             toaster.show(nameProblemMessage(result.problem))
                         SkillRenameResult.Failed -> toaster.show(renameFailedMsg)
+                        is SkillRenameResult.RecoveryRequired -> toaster.show(renameRecoveryMsg)
                     }
                 }
             },
@@ -488,6 +501,7 @@ fun SkillDetailPage(skillName: String) {
                         is SkillRenameResult.Rejected ->
                             toaster.show(nameProblemMessage(result.problem))
                         SkillRenameResult.Failed -> toaster.show(duplicateFailedMsg)
+                        is SkillRenameResult.RecoveryRequired -> toaster.show(renameRecoveryMsg)
                     }
                 }
             },

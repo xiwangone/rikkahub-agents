@@ -46,6 +46,59 @@ internal fun notificationActionLockDecision(isLockedNow: Boolean): NotificationA
     if (isLockedNow) NotificationActionLockDecision.RequireUnlock
     else NotificationActionLockDecision.Execute
 
+/** One quick-reply typed while the app was locked, waiting for unlock to be sent. */
+internal data class PendingNotificationReply(
+    val conversationId: String,
+    val text: String,
+    val notificationId: Int,
+)
+
+/**
+ * In-memory handoff for quick replies typed while locked. The RemoteInput
+ * text only exists in the broadcast intent, so it is extracted before the
+ * lock check and stashed here under a one-time token; the unlock flow
+ * consumes the token and sends exactly once. Re-stashing the identical
+ * reply (duplicate broadcast) returns the existing token instead of
+ * queueing a second send. Bounded: the oldest entry is evicted past the cap.
+ */
+internal class NotificationReplyHandoffStore(
+    private val tokenProvider: () -> String = { Uuid.random().toString() },
+) {
+    private val lock = Any()
+    private val pending = LinkedHashMap<String, PendingNotificationReply>()
+
+    fun stash(reply: PendingNotificationReply): String = synchronized(lock) {
+        pending.entries.firstOrNull { it.value == reply }?.let { return@synchronized it.key }
+        while (pending.size >= MAX_PENDING_REPLIES) {
+            pending.remove(pending.keys.first())
+        }
+        val token = tokenProvider()
+        pending[token] = reply
+        token
+    }
+
+    /** Remove and return the reply for [token]; a second consume returns null. */
+    fun consume(token: String?): PendingNotificationReply? {
+        if (token.isNullOrBlank()) return null
+        return synchronized(lock) { pending.remove(token) }
+    }
+
+    internal fun pendingCount(): Int = synchronized(lock) { pending.size }
+
+    private companion object {
+        const val MAX_PENDING_REPLIES = 8
+    }
+}
+
+/** Process-wide handoff shared by the receiver and the unlock flow. */
+internal object NotificationReplyHandoff {
+    private val store = NotificationReplyHandoffStore()
+
+    fun stash(reply: PendingNotificationReply): String = store.stash(reply)
+
+    fun consume(token: String?): PendingNotificationReply? = store.consume(token)
+}
+
 /**
  * 通知栏动作入口：审批按钮与完成通知的快捷回复。
  * 接收器不导出，动作只能由本应用发出的通知触发。
@@ -55,6 +108,16 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
         val conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID)
             ?.let { Uuid.parseOrNull(it) } ?: return
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
+        // Extract the quick-reply text before the lock check: it only exists
+        // in this broadcast, so checking the lock first would discard what
+        // the user already typed.
+        val replyText = if (intent.action == ACTION_REPLY) {
+            RemoteInput.getResultsFromIntent(intent)
+                ?.getCharSequence(KEY_REPLY)?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         val appLockManager = runCatching {
             KoinJavaComponent.getKoin().get<AppLockManager>()
         }.getOrElse {
@@ -64,13 +127,25 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
         if (notificationActionLockDecision(appLockManager.isLockedNow()) ==
             NotificationActionLockDecision.RequireUnlock
         ) {
+            // A typed reply is stashed under a one-time token and replayed by
+            // the unlock flow; approval actions keep the notification so they
+            // can be retried after auth.
+            val replyToken = replyText?.let { text ->
+                NotificationReplyHandoff.stash(
+                    PendingNotificationReply(
+                        conversationId = conversationId.toString(),
+                        text = text,
+                        notificationId = notificationId,
+                    ),
+                )
+            }
             context.startActivity(
                 Intent(context, RouteActivity::class.java).apply {
                     putExtra(EXTRA_CONVERSATION_ID, conversationId.toString())
+                    if (replyToken != null) putExtra(EXTRA_PENDING_REPLY_TOKEN, replyToken)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 },
             )
-            // Keep the notification and its action available so it can be retried after auth.
             return
         }
         val chatService = runCatching {
@@ -108,9 +183,7 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
                 )
             }
             ACTION_REPLY -> {
-                val text = RemoteInput.getResultsFromIntent(intent)
-                    ?.getCharSequence(KEY_REPLY)?.toString()?.trim()
-                    ?.takeIf { it.isNotEmpty() } ?: return
+                val text = replyText ?: return
                 chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text)))
             }
             else -> return
@@ -130,6 +203,7 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
         const val EXTRA_NOTIFICATION_ID = "notificationId"
         const val EXTRA_TOOL_CALL_ID = "toolCallId"
         const val EXTRA_TOOL_NAME = "toolName"
+        const val EXTRA_PENDING_REPLY_TOKEN = "pendingReplyToken"
         const val KEY_REPLY = "reply_text"
     }
 }

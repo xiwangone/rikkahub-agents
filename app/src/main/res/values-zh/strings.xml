@@ -2361,6 +2361,7 @@
   <string name="skill_detail_rename_success">已重命名为 %1$s</string>
   <string name="skill_detail_duplicate_success">已复制为 %1$s</string>
   <string name="skill_detail_rename_failed">重命名失败</string>
+    <string name="skill_detail_rename_recovery_required">改名失败且回滚未完成，请检查技能文件</string>
   <string name="skill_detail_duplicate_failed">复制失败</string>
   <string name="skill_detail_export">导出技能</string>
   <string name="skill_detail_export_success">技能已导出</string>
@@ -5591,4 +5592,11 @@
     <string name="setting_page_security_exceptions">安全例外</string>
     <string name="setting_page_security_exceptions_desc">默认关闭的出站与注入放宽开关</string>
     <string name="setting_security_exceptions_note">以下开关默认关闭。开启任一都会放宽一道安全校验；每条下方写明了它放行什么、风险是什么。同样的开关在各自相关设置页也能找到。</string>
+  <string name="browser_download_blocked_scheme">不支持的下载链接类型</string>
+  <string name="browser_download_blocked_private">下载已被拦截：目标地址不允许</string>
+  <string name="browser_download_failed">无法开始下载</string>
+  <string name="local_llm_already_downloading_format">该模型已在下载中：%1$s。请等它下载完成后再开始。</string>
+  <string name="skill_export_hidden_excluded_format">技能已导出；%1$d 个隐藏文件未包含在内</string>
+  <string name="safe_mode_blocked_suspected_desc">设置无法初始化，且未能定位损坏字段。以下为疑似字段。先导出恢复快照，再逐个清除并重启。</string>
+  <string name="skill_update_remote_declared_name_format">远程包声明的名称为“%1$s”，将按当前本地名称安装。</string>
 </resources>

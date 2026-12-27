@@ -154,6 +154,49 @@ class SkillUrlImporterTest {
         assertEquals("renamed", (r as SkillUrlImporter.Result.Ok).metadata.name)
     }
 
+    @Test fun `yaml typed override names round trip as text`() {
+        // Unquoted, YAML types these names as null / boolean / date values;
+        // every generated or rewritten name line must be double-quoted.
+        for (name in listOf("null", "true", "2026-01-01")) {
+            val saver = TempDirSkillSaver()
+            val localImporter = SkillUrlImporter(skillManager = saver)
+            val md = "---\nname: original\ndescription: x\n---\nbody"
+            val r = localImporter.importFromText(md, sourceLabel = null, overrideName = name)
+            assertTrue("expected Ok for $name, got $r", r is SkillUrlImporter.Result.Ok)
+            assertEquals(name, (r as SkillUrlImporter.Result.Ok).metadata.name)
+            val written = saver.tmpDir.resolve("$name/SKILL.md").readText()
+            assertTrue(written.contains("name: \"$name\""))
+            val parsed = me.rerere.rikkahub.data.files.SkillFrontmatterParser.parse(written)
+            assertEquals(name, parsed["name"])
+        }
+    }
+
+    @Test fun `yaml typed generated names round trip as text`() {
+        val openclawSaver = TempDirSkillSaver()
+        val openclaw = SkillUrlImporter(skillManager = openclawSaver).importFromText(
+            "# true\n\nDo the thing.\n\n## Steps\n1. Go.\n",
+            sourceLabel = null,
+        )
+        assertTrue("expected Ok, got $openclaw", openclaw is SkillUrlImporter.Result.Ok)
+        assertEquals("true", (openclaw as SkillUrlImporter.Result.Ok).metadata.name)
+        assertTrue(
+            openclawSaver.tmpDir.resolve("true/SKILL.md").readText()
+                .contains("name: \"true\""),
+        )
+
+        val hermesSaver = TempDirSkillSaver()
+        val hermes = SkillUrlImporter(skillManager = hermesSaver).importFromText(
+            """{"name": "null", "description": "x", "prompt": "Go."}""",
+            sourceLabel = null,
+        )
+        assertTrue("expected Ok, got $hermes", hermes is SkillUrlImporter.Result.Ok)
+        assertEquals("null", (hermes as SkillUrlImporter.Result.Ok).metadata.name)
+        assertTrue(
+            hermesSaver.tmpDir.resolve("null/SKILL.md").readText()
+                .contains("name: \"null\""),
+        )
+    }
+
     @Test fun `native skill body with tool words in prose is stored verbatim`() {
         // A native skill (has frontmatter `name:`) must never be run through the transcoder.
         // Its prose mentions Read / Edit / Bash as ordinary words and must survive untouched.

@@ -483,7 +483,15 @@ private fun BlockedFieldsSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = stringResource(R.string.safe_mode_blocked_desc),
+            // 候选清单（未能定位到具体坏字段）与已定位的阻断字段文案不同：
+            // 前者要说明是逐个清除试错，后者是确认后清除该字段。
+            text = stringResource(
+                if (blockedFields.any { it.suspected }) {
+                    R.string.safe_mode_blocked_suspected_desc
+                } else {
+                    R.string.safe_mode_blocked_desc
+                },
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error,
         )

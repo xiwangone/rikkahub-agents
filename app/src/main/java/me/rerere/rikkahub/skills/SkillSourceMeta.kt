@@ -45,6 +45,14 @@ enum class SkillOriginType {
  * without re-fetching. A check never overwrites skill files; applying an update,
  * rolling back, or re-checking as up to date clears [updateAvailable]. Sidecars
  * written before these fields existed decode with the defaults (never checked).
+ *
+ * [remoteDeclaredName] is the name the remote package declares in its SKILL.md
+ * when it differs from the local skill name (the local copy was renamed after
+ * install). Update checks validate the candidate against this name and then
+ * retarget it to the local name before diffing or hashing. Null means the
+ * remote name is assumed to match the local name; sidecars written before
+ * this field existed decode as null and are healed by the first check whose
+ * candidate differs only by the declared name.
  */
 data class SkillOriginMeta(
     val type: SkillOriginType = SkillOriginType.UNKNOWN,
@@ -64,6 +72,7 @@ data class SkillOriginMeta(
     val lastCheckedAtMs: Long = 0L,
     val updateAvailable: Boolean = false,
     val remoteHash: String = "",
+    val remoteDeclaredName: String? = null,
 ) {
     val isRemote: Boolean get() = type.isRemote
 
@@ -108,6 +117,7 @@ data class SkillOriginMeta(
         put("last_checked_at_ms", lastCheckedAtMs)
         put("update_available", updateAvailable)
         put("remote_hash", remoteHash)
+        remoteDeclaredName?.takeIf { it.isNotBlank() }?.let { put("remote_declared_name", it) }
     }.toString()
 
     companion object {
@@ -136,6 +146,7 @@ data class SkillOriginMeta(
                 lastCheckedAtMs = (obj["last_checked_at_ms"] as? JsonPrimitive)?.longOrNull ?: 0L,
                 updateAvailable = (obj["update_available"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 remoteHash = str("remote_hash").orEmpty(),
+                remoteDeclaredName = str("remote_declared_name"),
             )
         }
     }
@@ -241,6 +252,108 @@ fun skillPackageProblem(files: Map<String, ByteArray>, expectedName: String): St
         return "SKILL.md is missing the required 'description' field"
     }
     return null
+}
+
+/**
+ * Origin record after the local copy is renamed away from [oldLocalName]: a
+ * remote origin remembers the name the remote package declares, keeping an
+ * already recorded remote name across further renames. Local origins carry
+ * no remote name and are returned unchanged.
+ */
+fun SkillOriginMeta.withRenamedLocalName(oldLocalName: String): SkillOriginMeta =
+    if (!isRemote) {
+        this
+    } else {
+        copy(
+            remoteDeclaredName = remoteDeclaredName?.takeIf { it.isNotBlank() }
+                ?: oldLocalName.takeIf { it.isNotBlank() },
+        )
+    }
+
+/**
+ * Stock self-heal decision: the remote name to record for a remote
+ * origin that has none recorded yet, taken from the installed
+ * SKILL.md declared name when it differs from the local name.
+ * Null when nothing should change (not remote, already recorded,
+ * or declared name blank / matching the local name).
+ */
+fun healedRemoteDeclaredName(
+    meta: SkillOriginMeta,
+    localName: String,
+    declaredName: String?,
+): String? {
+    if (!meta.isRemote || !meta.remoteDeclaredName.isNullOrBlank()) return null
+    return declaredName?.trim()?.takeIf {
+        it.isNotBlank() && !it.equals(localName, ignoreCase = true)
+    }
+}
+
+/** Outcome of validating a fetched update candidate against its origin record. */
+sealed class SkillUpdateCandidateResolution {
+    /**
+     * Candidate accepted. [files] is retargeted to the local name, so diff,
+     * hash, preview, and install all see the package as it will land.
+     * [remoteDeclaredName] is the name the remote package declared when it
+     * differs from the local name, for explicit display in the preview.
+     * [healedRemoteDeclaredName] is set when the record carried no remote
+     * name and this candidate supplied it, so the caller can persist it.
+     */
+    data class Accepted(
+        val files: Map<String, ByteArray>,
+        val remoteDeclaredName: String? = null,
+        val healedRemoteDeclaredName: String? = null,
+    ) : SkillUpdateCandidateResolution()
+
+    data class Rejected(val problem: String) : SkillUpdateCandidateResolution()
+}
+
+/**
+ * Validate [candidate] for the skill installed as [localName] under [meta].
+ * The candidate must declare the recorded remote name (or [localName] when
+ * none is recorded); an accepted candidate is retargeted to [localName]
+ * before any diff or hash is computed over it.
+ *
+ * A record without a remote name whose candidate is valid in every respect
+ * except that it declares a different name is accepted as a renamed local
+ * copy: the declared name is reported for persistence and preview display
+ * instead of failing every future check. A recorded remote name is never
+ * healed over: a candidate declaring yet another name is rejected.
+ */
+fun resolveSkillUpdateCandidate(
+    candidate: Map<String, ByteArray>,
+    localName: String,
+    meta: SkillOriginMeta,
+): SkillUpdateCandidateResolution {
+    val recordedRemoteName = meta.remoteDeclaredName?.takeIf { it.isNotBlank() }
+    val expectedName = recordedRemoteName ?: localName
+    val problem = skillPackageProblem(candidate, expectedName)
+    val declaredName = candidate["SKILL.md"]
+        ?.let { SkillFrontmatterParser.parse(it.toString(Charsets.UTF_8))["name"] }
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+    if (problem != null) {
+        val healable = recordedRemoteName == null &&
+            declaredName != null &&
+            !declaredName.equals(localName, ignoreCase = true) &&
+            skillPackageProblem(candidate, declaredName) == null
+        if (!healable) return SkillUpdateCandidateResolution.Rejected(problem)
+    }
+    val retargeted = if (declaredName == localName) {
+        candidate
+    } else {
+        retargetSkillPackage(candidate, localName)
+            ?: return SkillUpdateCandidateResolution.Rejected(
+                "SKILL.md name could not be retargeted to '$localName'",
+            )
+    }
+    val differingRemoteName = declaredName?.takeIf {
+        !it.equals(localName, ignoreCase = true)
+    }
+    return SkillUpdateCandidateResolution.Accepted(
+        files = retargeted,
+        remoteDeclaredName = differingRemoteName,
+        healedRemoteDeclaredName = differingRemoteName?.takeIf { recordedRemoteName == null },
+    )
 }
 
 /**

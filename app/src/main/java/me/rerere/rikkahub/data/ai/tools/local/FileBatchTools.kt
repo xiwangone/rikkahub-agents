@@ -60,6 +60,11 @@ private fun resolveBatchSources(obj: JsonObject): Result<List<String>> {
     PathSafetyGuard.check(root)?.let { v ->
         return Result.failure(IllegalArgumentException(v.detail))
     }
+    // Enumerating a shared-storage root without all-files access silently
+    // strips foreign files, so the glob would match an incomplete set.
+    allFilesAccessGuard(root)?.let { envelope ->
+        return Result.failure(IllegalArgumentException(envelope))
+    }
     val rootDir = File(root)
     if (!rootDir.isDirectory) {
         return Result.failure(IllegalArgumentException("root is not a directory: $root"))
@@ -102,10 +107,12 @@ private fun batchErr(detail: String) =
 /** Copy one batch source into [destination]; error detail or null on success. */
 private fun batchCopyOne(path: String, destination: File, overwrite: Boolean): String? {
     PathSafetyGuard.check(path)?.let { return it.detail }
+    allFilesAccessGuard(path)?.let { return it }
     val src = File(path)
     if (!src.exists()) return "not_found"
     val target = File(destination, src.name)
     PathSafetyGuard.check(target.absolutePath)?.let { return it.detail }
+    allFilesAccessGuard(target.absolutePath)?.let { return it }
     if (target.exists() && !overwrite) return "destination_exists"
     return try {
         destination.mkdirs()
@@ -146,6 +153,7 @@ fun batchCopyTool(): Tool = Tool(
             ?.let(::resolveAgentReadPath)
             ?: return@Tool batchErr("dst_dir is required")
         PathSafetyGuard.check(dstDir)?.let { v -> return@Tool batchErr(v.detail) }
+        allFilesAccessGuard(dstDir)?.let { return@Tool fmTextPart(it) }
         val overwrite = obj.optBoolean("overwrite") ?: false
         val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
 
@@ -161,6 +169,226 @@ fun batchCopyTool(): Tool = Tool(
 )
 
 // ---------- batch_move ----------
+
+/**
+ * Move one batch source into [destination]; error detail or null on success.
+ * [copyTree] and [rename] are injectable so the overwrite recovery branches
+ * are unit-testable: a real cross-filesystem rename failure or a mid-copy
+ * failure cannot be staged reliably on a local filesystem.
+ *
+ * Overwrite never deletes the old target until the new content is in place.
+ * When the copy step throws, the partial temp copy is removed and, in the
+ * branch where the old target was already moved aside, the original target
+ * is restored from its backup before the error is reported.
+ */
+/**
+ * Outcome of one batch_move item: [error] is null on success;
+ * [residuals] lists staging paths (temp copy / old-target backup)
+ * whose cleanup failed, so leftovers are reported to the caller
+ * instead of only reaching the log. A successful move can still
+ * carry residuals.
+ */
+internal data class BatchMoveOutcome(
+    val error: String? = null,
+    val residuals: List<String> = emptyList(),
+)
+
+internal fun batchMoveOne(
+    path: String,
+    destination: File,
+    overwrite: Boolean,
+    copyTree: (File, File) -> Unit = { src, dst -> copyTreeNoFollow(src, dst, overwrite = false) },
+    rename: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+    deleteTree: (File) -> Boolean = { deleteRecursivelyNoFollow(it) },
+): BatchMoveOutcome {
+    PathSafetyGuard.check(path)?.let { return BatchMoveOutcome(it.detail) }
+    allFilesAccessGuard(path)?.let { return BatchMoveOutcome(it) }
+    val src = File(path)
+    if (!src.exists()) return BatchMoveOutcome("not_found")
+    val target = File(destination, src.name)
+    allFilesAccessGuard(target.absolutePath)?.let { return BatchMoveOutcome(it) }
+    if (target.exists() && !overwrite) return BatchMoveOutcome("destination_exists")
+    return try {
+        destination.mkdirs()
+        if (!target.exists()) {
+            moveToNewTarget(src, target, copyTree, rename, deleteTree)
+        } else {
+            moveOverwriting(src, target, destination, copyTree, rename, deleteTree)
+        }
+    } catch (e: SecurityException) {
+        BatchMoveOutcome(e.message ?: "permission_denied")
+    } catch (e: IOException) {
+        BatchMoveOutcome(e.message ?: "io_error")
+    }
+}
+
+/** Delete a staging path; its absolute path when cleanup fails, else null. */
+private fun cleanupResidual(file: File, deleteTree: (File) -> Boolean): String? =
+    if (deleteTree(file)) {
+        null
+    } else {
+        AppLog.w(TAG, "batch_move: could not remove staging ${file.absolutePath}")
+        file.absolutePath
+    }
+
+/**
+ * No destination to protect: rename, copy+delete across filesystems.
+ * A failed copy removes its partial target so no truncated file is
+ * left behind under the destination name.
+ */
+private fun moveToNewTarget(
+    src: File,
+    target: File,
+    copyTree: (File, File) -> Unit,
+    rename: (File, File) -> Boolean,
+    deleteTree: (File) -> Boolean,
+): BatchMoveOutcome {
+    if (rename(src, target)) return BatchMoveOutcome()
+    copyCleaningOnFailure(src, target, copyTree, deleteTree)
+    return if (removeMovedSource(src)) BatchMoveOutcome() else BatchMoveOutcome("io_error")
+}
+
+/** Copy [src] to [dst]; on failure remove the partial copy and rethrow. */
+private fun copyCleaningOnFailure(
+    src: File,
+    dst: File,
+    copyTree: (File, File) -> Unit,
+    deleteTree: (File) -> Boolean,
+) {
+    try {
+        copyTree(src, dst)
+    } catch (e: IOException) {
+        cleanupResidual(dst, deleteTree)?.let {
+            e.addSuppressed(IOException("staging residual left at $it"))
+        }
+        throw e
+    } catch (e: SecurityException) {
+        cleanupResidual(dst, deleteTree)?.let {
+            e.addSuppressed(IOException("staging residual left at $it"))
+        }
+        throw e
+    }
+}
+
+/** Copy [src] to [dst]; error detail or null on success (no cleanup). */
+private fun copyErrorOrNull(src: File, dst: File, copyTree: (File, File) -> Unit): String? =
+    try {
+        copyTree(src, dst)
+        null
+    } catch (e: IOException) {
+        e.message ?: "io_error"
+    } catch (e: SecurityException) {
+        e.message ?: "permission_denied"
+    }
+
+private fun moveTempSibling(destination: File, target: File, kind: String): File =
+    File(destination, "${target.name}.rkmv-$kind-${System.nanoTime()}")
+
+private fun removeBackupOrResidual(backup: File, deleteTree: (File) -> Boolean): String? =
+    cleanupResidual(backup, deleteTree)
+
+/** [base] error detail, annotated when restoring [backup] also fails. */
+private fun rollbackError(base: String, backup: File, target: File): String =
+    base + (restoreMoveBackup(backup, target)?.let { ": rollback failed, $it" } ?: "")
+
+/**
+ * Swap the copied [tmp] into [target]'s place (the old target already sits
+ * in [backup]): on success drop the source and the backup; on failure
+ * remove [tmp] and restore the original target from [backup].
+ */
+private fun finishMoveSwap(
+    src: File,
+    tmp: File,
+    target: File,
+    backup: File,
+    rename: (File, File) -> Boolean,
+    deleteTree: (File) -> Boolean,
+): BatchMoveOutcome {
+    if (rename(tmp, target)) {
+        val moved = removeMovedSource(src)
+        val residual = removeBackupOrResidual(backup, deleteTree)
+        return BatchMoveOutcome(
+            error = if (moved) null else "io_error",
+            residuals = listOfNotNull(residual),
+        )
+    }
+    val residual = cleanupResidual(tmp, deleteTree)
+    return BatchMoveOutcome(
+        error = rollbackError("io_error", backup, target),
+        residuals = listOfNotNull(residual),
+    )
+}
+
+/**
+ * Overwriting an existing [target]: move the old target aside, swap, and
+ * only then drop the backup. Restore it if the swap or the copy fails.
+ */
+private fun moveOverwriting(
+    src: File,
+    target: File,
+    destination: File,
+    copyTree: (File, File) -> Unit,
+    rename: (File, File) -> Boolean,
+    deleteTree: (File) -> Boolean,
+): BatchMoveOutcome {
+    val backup = moveTempSibling(destination, target, "old")
+    return if (rename(target, backup)) {
+        moveOverwritingWithBackup(src, target, destination, backup, copyTree, rename, deleteTree)
+    } else {
+        moveOverwritingLateBackup(src, target, destination, copyTree, rename, deleteTree)
+    }
+}
+
+/** Old target already moved aside to [backup]; swap [src] into place. */
+private fun moveOverwritingWithBackup(
+    src: File,
+    target: File,
+    destination: File,
+    backup: File,
+    copyTree: (File, File) -> Unit,
+    rename: (File, File) -> Boolean,
+    deleteTree: (File) -> Boolean,
+): BatchMoveOutcome {
+    if (rename(src, target)) {
+        return BatchMoveOutcome(
+            residuals = listOfNotNull(removeBackupOrResidual(backup, deleteTree)),
+        )
+    }
+    val tmp = moveTempSibling(destination, target, "new")
+    val copyError = copyErrorOrNull(src, tmp, copyTree)
+    if (copyError != null) {
+        val residual = cleanupResidual(tmp, deleteTree)
+        return BatchMoveOutcome(
+            error = rollbackError(copyError, backup, target),
+            residuals = listOfNotNull(residual),
+        )
+    }
+    return finishMoveSwap(src, tmp, target, backup, rename, deleteTree)
+}
+
+/**
+ * Couldn't move the old target aside (e.g. cross-fs): copy src to a
+ * temp beside target first. The old target is dropped only AFTER the
+ * copy lands and is moved to a backup, so a failed copy or swap
+ * leaves or restores the original target instead of losing it.
+ */
+private fun moveOverwritingLateBackup(
+    src: File,
+    target: File,
+    destination: File,
+    copyTree: (File, File) -> Unit,
+    rename: (File, File) -> Boolean,
+    deleteTree: (File) -> Boolean,
+): BatchMoveOutcome {
+    val tmp = moveTempSibling(destination, target, "new")
+    val lateBackup = moveTempSibling(destination, target, "old")
+    copyCleaningOnFailure(src, tmp, copyTree, deleteTree)
+    if (!rename(target, lateBackup)) {
+        val residual = cleanupResidual(tmp, deleteTree)
+        return BatchMoveOutcome(error = "io_error", residuals = listOfNotNull(residual))
+    }
+    return finishMoveSwap(src, tmp, target, lateBackup, rename, deleteTree)
+}
 
 fun batchMoveTool(): Tool = Tool(
     name = "batch_move",
@@ -189,98 +417,20 @@ fun batchMoveTool(): Tool = Tool(
             ?.let(::resolveAgentReadPath)
             ?: return@Tool batchErr("dst_dir is required")
         PathSafetyGuard.check(dstDir)?.let { v -> return@Tool batchErr(v.detail) }
+        allFilesAccessGuard(dstDir)?.let { return@Tool fmTextPart(it) }
         val overwrite = obj.optBoolean("overwrite") ?: false
         val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
 
         val destination = File(dstDir)
         var success = 0
         val failed = mutableListOf<Pair<String, String>>()
+        val residuals = mutableListOf<String>()
         for (path in sources) {
-            val v = PathSafetyGuard.check(path)
-            if (v != null) { failed += path to v.detail; continue }
-            val src = File(path)
-            if (!src.exists()) { failed += path to "not_found"; continue }
-            val target = File(destination, src.name)
-            if (target.exists() && !overwrite) { failed += path to "destination_exists"; continue }
-            try {
-                destination.mkdirs()
-                if (!target.exists()) {
-                    // No destination to protect: rename, copy+delete across filesystems.
-                    if (!src.renameTo(target)) {
-                        copyTreeNoFollow(src, target, overwrite = false)
-                        if (!removeMovedSource(src)) {
-                            failed += path to "io_error"
-                            continue
-                        }
-                    }
-                    success++
-                } else {
-                    // Overwriting: never delete the old target until the new content is in
-                    // place, so a failed move can't lose it. Move the old target aside, swap,
-                    // and only then drop the backup. Restore it if the swap fails.
-                    val backup = File(destination, "${target.name}.rkmv-old-${System.nanoTime()}")
-                    if (target.renameTo(backup)) {
-                        if (src.renameTo(target)) {
-                            if (!removeMovedSource(backup)) {
-                                AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
-                            }
-                            success++
-                        } else {
-                            val tmp = File(destination, "${target.name}.rkmv-new-${System.nanoTime()}")
-                            copyTreeNoFollow(src, tmp, overwrite = false)
-                            if (tmp.renameTo(target)) {
-                                if (!removeMovedSource(src)) {
-                                    failed += path to "io_error"
-                                } else {
-                                    success++
-                                }
-                                if (!removeMovedSource(backup)) {
-                                    AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
-                                }
-                            } else {
-                                deleteRecursivelyNoFollow(tmp)
-                                val rollback = restoreMoveBackup(backup, target)
-                                failed += path to (
-                                    "io_error" + (rollback?.let { ": rollback failed, $it" } ?: "")
-                                    )
-                            }
-                        }
-                    } else {
-                        // Couldn't move the old target aside (e.g. cross-fs): copy src to a
-                        // temp beside target first. The old target is dropped only AFTER the
-                        // copy lands and is moved to a backup, so a failed swap restores the
-                        // original target instead of losing it.
-                        val tmp = File(destination, "${target.name}.rkmv-new-${System.nanoTime()}")
-                        val backup = File(destination, "${target.name}.rkmv-old-${System.nanoTime()}")
-                        copyTreeNoFollow(src, tmp, overwrite = false)
-                        if (!target.renameTo(backup)) {
-                            deleteRecursivelyNoFollow(tmp)
-                            failed += path to "io_error"
-                        } else if (tmp.renameTo(target)) {
-                            if (!removeMovedSource(src)) {
-                                failed += path to "io_error"
-                            } else {
-                                success++
-                            }
-                            if (!removeMovedSource(backup)) {
-                                AppLog.w(TAG, "batch_move: could not remove backup ${backup.absolutePath}")
-                            }
-                        } else {
-                            deleteRecursivelyNoFollow(tmp)
-                            val rollback = restoreMoveBackup(backup, target)
-                            failed += path to (
-                                "io_error" + (rollback?.let { ": rollback failed, $it" } ?: "")
-                                )
-                        }
-                    }
-                }
-            } catch (e: SecurityException) {
-                failed += path to (e.message ?: "permission_denied")
-            } catch (e: IOException) {
-                failed += path to (e.message ?: "io_error")
-            }
+            val outcome = batchMoveOne(path, destination, overwrite)
+            residuals += outcome.residuals
+            if (outcome.error == null) success++ else failed += path to outcome.error
         }
-        fmTextPart(batchSummary(success, failed))
+        fmTextPart(batchSummary(success, failed, residuals))
     },
 )
 
@@ -326,8 +476,17 @@ private class BatchDeleteRun(private val recursive: Boolean, private val dryRun:
     val failed = mutableListOf<Pair<String, String>>()
 
     fun runOne(path: String) {
+        // Recursive deletion also refuses ancestors of protected internal
+        // directories, checked before any preview walks the tree.
         val violation = PathSafetyGuard.check(path)
+            ?: if (recursive) PathSafetyGuard.checkRecursiveDelete(path) else null
         if (violation != null) { failed += path to violation.detail; return }
+        if (!dryRun) {
+            allFilesAccessGuard(path)?.let { envelope ->
+                failed += path to envelope
+                return
+            }
+        }
         val file = File(path)
         // 存在性与目录判定不跟随软链：断链可删，指向目录的链接只删链接
         // 本身（不要求 recursive、不展开目标内容）。
@@ -388,9 +547,16 @@ private suspend fun runBatchDelete(sources: List<String>, recursive: Boolean, dr
     }
 }
 
-private fun batchSummary(success: Int, failed: List<Pair<String, String>>): String =
+private fun batchSummary(
+    success: Int,
+    failed: List<Pair<String, String>>,
+    residuals: List<String> = emptyList(),
+): String =
     buildJsonObject {
         put("success", success)
+        if (residuals.isNotEmpty()) {
+            put("residuals", buildJsonArray { residuals.forEach { add(it) } })
+        }
         put("failed", buildJsonArray {
             failed.forEach { (path, error) ->
                 addJsonObject {

@@ -9,7 +9,9 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
-import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -45,7 +47,7 @@ class BugReportBuilder(
 ) {
     suspend fun build(): File =
         withContext(Dispatchers.IO) {
-            val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val ts = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.now())
             val outDir = File(context.cacheDir, "bug_reports").apply { mkdirs() }
             val zipFile = File(outDir, "rikkahub-agent-bug-$ts.zip")
 

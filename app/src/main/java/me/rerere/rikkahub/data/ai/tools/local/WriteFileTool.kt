@@ -119,6 +119,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             }
             val editPath = AgentWorkspace.expand(rawPath)
             PathSafetyGuard.check(editPath)?.let { v -> return@Tool errEnvelope(v.code, v.detail) }
+            allFilesAccessGuard(editPath)?.let { return@Tool listOf(UIMessagePart.Text(it)) }
             val editFile = File(editPath)
             if (!editFile.exists()) {
                 return@Tool errEnvelope(
@@ -163,7 +164,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             }
             val editBytes = replaced.updated.toByteArray(Charsets.UTF_8)
             return@Tool try {
-                if (!atomicWriteText(editFile, editBytes)) {
+                if (!atomicWriteBinaryFile(editFile, editBytes)) {
                     return@Tool errEnvelope("write_failed", "could not place edited file at '$editPath'")
                 }
                 listOf(UIMessagePart.Text(buildJsonObject {
@@ -219,6 +220,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
         PathSafetyGuard.check(path)?.let { v ->
             return@Tool errEnvelope(v.code, v.detail)
         }
+        allFilesAccessGuard(path)?.let { return@Tool listOf(UIMessagePart.Text(it)) }
 
         val file = File(path)
         // Auto-mkdir parent for app workspace writes and normal shared-storage user data
@@ -254,7 +256,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
         return@Tool try {
             if (append) {
                 file.appendBytes(bytes)
-            } else if (!atomicWriteText(file, bytes)) {
+            } else if (!atomicWriteBinaryFile(file, bytes)) {
                 return@Tool errEnvelope("write_failed", "could not place written file at '$path'")
             }
             listOf(UIMessagePart.Text(buildJsonObject {
@@ -276,28 +278,6 @@ private fun errEnvelope(code: String, detail: String): List<UIMessagePart> =
 
 /** Edit-mode size cap: above this, a full read+replace risks OOM on a phone. */
 private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
-
-/**
- * Atomic replace: write to a temp file in the SAME directory, then rename over the target, so an
- * interrupted write can't leave the file half written (or empty). Same-dir keeps the rename on one
- * filesystem. The temp file must never outlive this call — it is deleted on every failure path.
- * Returns false when the target could not be replaced.
- */
-private fun atomicWriteText(file: File, bytes: ByteArray): Boolean {
-    val tmp = File(file.parentFile, "${file.name}.rkwr-${System.nanoTime()}")
-    return try {
-        tmp.writeBytes(bytes)
-        if (tmp.renameTo(file)) return true
-        // Some filesystems won't rename onto an existing target; delete + retry.
-        file.delete()
-        if (tmp.renameTo(file)) return true
-        tmp.delete()
-        false
-    } catch (e: Throwable) {
-        tmp.delete()
-        throw e
-    }
-}
 
 internal fun shouldAutoCreateParent(rawPath: String, expandedPath: String): Boolean =
     rawPath.startsWith("~/") ||

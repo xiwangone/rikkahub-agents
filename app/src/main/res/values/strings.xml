@@ -2507,6 +2507,7 @@
   <string name="skill_detail_rename_success">Renamed to %1$s</string>
   <string name="skill_detail_duplicate_success">Copied as %1$s</string>
   <string name="skill_detail_rename_failed">Rename failed</string>
+    <string name="skill_detail_rename_recovery_required">Rename failed and rollback was incomplete; please review the skill files</string>
   <string name="skill_detail_duplicate_failed">Duplicate failed</string>
   <string name="skill_detail_export">Export skill</string>
   <string name="skill_detail_export_success">Skill exported</string>
@@ -5591,4 +5592,11 @@ Changed: %3$s</string>
     <string name="setting_page_security_exceptions">Security exceptions</string>
     <string name="setting_page_security_exceptions_desc">Switches that relax egress and injection checks, all off by default</string>
     <string name="setting_security_exceptions_note">These switches are off by default. Turning one on relaxes one security check; each entry describes what it allows and what the risk is. The same switches also appear on their related settings pages.</string>
+  <string name="browser_download_blocked_scheme">Unsupported download link type</string>
+  <string name="browser_download_blocked_private">Download blocked: the target address is not allowed</string>
+  <string name="browser_download_failed">Could not start the download</string>
+  <string name="local_llm_already_downloading_format">This model is already downloading: %1$s. Wait for it to finish before starting again.</string>
+  <string name="skill_export_hidden_excluded_format">Skill exported; %1$d hidden file(s) were not included</string>
+  <string name="safe_mode_blocked_suspected_desc">Settings could not initialize and the damaged field could not be pinpointed. The fields below are suspects. Export the recovery snapshot first, then clear fields one by one and restart.</string>
+  <string name="skill_update_remote_declared_name_format">The remote package declares the name "%1$s"; it will be installed under the current local name.</string>
 </resources>

@@ -208,17 +208,26 @@ private class CleartextPreviousHopTag(val scheme: String)
  */
 private val camelCaseBoundary = Regex("(?<=[a-z0-9])(?=[A-Z])")
 
+private val CREDENTIAL_HEADER_SEGMENTS = setOf(
+    "auth", "authorization", "bearer", "token", "secret", "password", "passwd",
+    "credential", "credentials", "key", "apikey", "cookie", "session",
+    "signature", "jwt", "csrf", "xsrf",
+)
+
+private val CREDENTIAL_HEADER_COMPOUNDS = setOf(
+    "authtoken", "accesstoken", "refreshtoken", "apitoken", "sessionid",
+    "accesskey", "secretkey", "privatekey", "xauth", "xcsrf",
+)
+
 internal fun isCredentialHeaderName(name: String): Boolean {
+    val lower = name.lowercase(Locale.ROOT)
     val segments = name
         .replace(camelCaseBoundary, "-")
         .lowercase(Locale.ROOT)
         .split('-', '_')
-    return segments.any {
-        it in setOf(
-            "auth", "authorization", "bearer", "token", "secret", "password", "passwd",
-            "credential", "credentials", "key", "apikey", "cookie", "session",
-        )
-    }
+    if (segments.any { it in CREDENTIAL_HEADER_SEGMENTS }) return true
+    val compact = lower.replace("-", "").replace("_", "")
+    return CREDENTIAL_HEADER_COMPOUNDS.any { compact.contains(it) }
 }
 
 /**

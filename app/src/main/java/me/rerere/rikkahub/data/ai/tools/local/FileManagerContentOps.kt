@@ -139,6 +139,10 @@ internal fun writeBinaryFileContent(context: Context, raw: String, obj: JsonObje
     guardOrNull(raw)?.let { return it }
     val b64 = obj.optString("base64_content")
         ?: return fmTextPart(fmErrEnvelope("missing_content", "base64_content is required"))
+    // Same 16 MiB pre-check (and allow_large escape hatch) as the file://
+    // branch, before decoding allocates the byte array.
+    val allowLarge = obj.optBoolean("allow_large") ?: false
+    writeBinarySizeGuard(b64.length, allowLarge)?.let { return fmTextPart(it) }
     val bytes = try {
         JBase64.getDecoder().decode(b64)
     } catch (_: IllegalArgumentException) {

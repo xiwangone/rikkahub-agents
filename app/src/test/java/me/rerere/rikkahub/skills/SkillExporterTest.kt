@@ -147,6 +147,35 @@ class SkillExporterTest {
         }
     }
 
+    @Test fun `export result lists excluded hidden paths but not reserved markers`() {
+        write(".gitignore", "*.log")
+        write(".hidden/inner.txt", "inner")
+        val out = ByteArrayOutputStream()
+        val result = SkillExporter.exportSkillZip(skillDir, "demo", out)
+        assertTrue(result.isSuccess)
+        val outcome = result.getOrThrow()
+        assertEquals(3, outcome.exportedFileCount)
+        // Reserved markers (.skill-origin.json, .seeded, .core-bundled-hash,
+        // .user-overridden) and the rollback snapshot directory are internal
+        // state and stay unlisted; user hidden files are named.
+        assertEquals(
+            listOf(".gitignore", ".hidden/inner.txt", "scripts/.hidden"),
+            outcome.excludedHiddenPaths,
+        )
+        assertEquals(3, outcome.excludedHiddenCount)
+    }
+
+    @Test fun `excluded hidden path classification skips reserved segments`() {
+        assertTrue(SkillExporter.isExcludedHiddenPath(".gitignore"))
+        assertTrue(SkillExporter.isExcludedHiddenPath("scripts/.hidden"))
+        assertTrue(SkillExporter.isExcludedHiddenPath(".hidden/inner.txt"))
+        assertFalse(SkillExporter.isExcludedHiddenPath(".skill-origin.json"))
+        assertFalse(SkillExporter.isExcludedHiddenPath(".seeded"))
+        assertFalse(SkillExporter.isExcludedHiddenPath(".skill-versions/v1/SKILL.md"))
+        assertFalse(SkillExporter.isExcludedHiddenPath("scripts/run.js"))
+        assertFalse(SkillExporter.isExcludedHiddenPath("SKILL.md"))
+    }
+
     @Test fun `exportable path rejects hidden segments`() {
         assertTrue(SkillExporter.isExportableSkillPath("SKILL.md"))
         assertTrue(SkillExporter.isExportableSkillPath("scripts/run.js"))

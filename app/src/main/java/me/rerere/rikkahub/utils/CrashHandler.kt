@@ -84,7 +84,7 @@ object CrashHandler {
         val dir = context.getDir("crash", Context.MODE_PRIVATE)
         dir.mkdirs()
         val appLogTail = me.rerere.rikkahub.data.log.AppLog.getLogs().take(50).asReversed().joinToString("\n") {
-            java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(it.timestamp) +
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss.SSS", java.util.Locale.getDefault()).withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(it.timestamp)) +
                 " ${it.level} ${it.tag}: ${it.message}"
         }
         val requestTail = me.rerere.common.android.Logging.getRecentLogs().filterIsInstance<me.rerere.common.android.LogEntry.RequestLog>().take(20).joinToString("\n") {
@@ -96,7 +96,7 @@ object CrashHandler {
         )
         val content =
             buildString {
-                appendLine("=== Crash Snapshot ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} ===")
+                appendLine("=== Crash Snapshot ${java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.now())} ===")
                 appendLine("Thread: ${thread.name}")
                 appendLine()
                 // Stack traces carry exception messages that may embed URLs, file
@@ -115,8 +115,9 @@ object CrashHandler {
         runCatching {
             // 快照按时间归档：crash-<时间戳>.txt，便于按日期回溯多起崩溃现场；
             // 清理 7 天前的旧快照，避免目录无限增长
-            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-                .format(java.util.Date())
+            val stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .withZone(java.time.ZoneId.systemDefault())
+                .format(java.time.Instant.now())
             val file = java.io.File(dir, "crash-$stamp.txt")
             val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
             dir.listFiles { f -> f.name.startsWith("crash-") && f.lastModified() < cutoff }

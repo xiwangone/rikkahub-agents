@@ -234,6 +234,21 @@ class LocalApprovalBridge(
     }
 
     private fun summarizeInput(tool: Tool, input: JsonElement, remoteHost: String? = null): String {
+        // acp_subagent gets the same dedicated summary as the in-app
+        // approval card: destination and command first, task last and
+        // truncated, frozen identifiers never shown. The generic
+        // first-four-entries summary would let a long task push the
+        // command out of the notification.
+        if (tool.name == "acp_subagent" && input is JsonObject) {
+            mcpAcpApprovalSummary(input)?.let { lines ->
+                val body = context.resources.getString(R.string.mcp_approval_body, tool.name, lines)
+                return if (remoteHost.isNullOrBlank()) {
+                    body
+                } else {
+                    body + "\n" + context.resources.getString(R.string.mcp_approval_caller, remoteHost)
+                }
+            }
+        }
         val args = try {
             (input as? JsonObject)?.entries?.take(4)?.joinToString(", ") { (k, v) ->
                 val raw = v.jsonPrimitive.contentOrNull ?: v.toString()
@@ -250,4 +265,25 @@ class LocalApprovalBridge(
             body + "\n" + context.resources.getString(R.string.mcp_approval_caller, remoteHost)
         }
     }
+}
+/**
+ * Dedicated MCP notification summary for acp_subagent: endpoint,
+ * command, frozen cwd/model (falling back to the raw cwd/model), then
+ * the task truncated last. Snapshot identifiers (host_id,
+ * target_fingerprint, the prepared marker) are decision-irrelevant
+ * and never shown. Null when no displayable field is present, so the
+ * caller falls back to the generic summary.
+ */
+internal fun mcpAcpApprovalSummary(input: JsonObject): String? {
+    fun field(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
+        (input[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+            ?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    val lines = mutableListOf<String>()
+    field("host_endpoint")?.let { lines += "host_endpoint: ${it.take(240)}" }
+    field("command")?.let { lines += "command: ${it.take(240)}" }
+    field("cwd_frozen", "cwd")?.let { lines += "cwd: ${it.take(240)}" }
+    field("model_frozen", "model")?.let { lines += "model: ${it.take(240)}" }
+    field("task")?.let { lines += "task: ${it.take(200)}" }
+    return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
 }

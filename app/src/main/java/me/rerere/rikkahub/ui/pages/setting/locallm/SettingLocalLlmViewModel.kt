@@ -605,7 +605,13 @@ class SettingLocalLlmViewModel(
 
                 is ModelInstall.Progress.Failed -> {
                     _downloadProgress.value = null
-                    _errorMessage.value = p.cause.message.orEmpty()
+                    _errorMessage.value = when (val cause = p.cause) {
+                        is ModelInstall.AlreadyDownloadingException -> context.getString(
+                            R.string.local_llm_already_downloading_format,
+                            cause.fileName,
+                        )
+                        else -> cause.message.orEmpty()
+                    }
                 }
             }
         }

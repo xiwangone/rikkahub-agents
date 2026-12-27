@@ -23,6 +23,7 @@ import me.rerere.rikkahub.skills.SkillOriginMeta
 import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillSourceStore
 import me.rerere.rikkahub.skills.recordDerived
+import me.rerere.rikkahub.skills.SkillExportResult
 import me.rerere.rikkahub.skills.SkillExporter
 import me.rerere.rikkahub.skills.SkillUpdateCheck
 import me.rerere.rikkahub.skills.js.SkillSecretInputProblem
@@ -163,15 +164,18 @@ class SkillDetailVM(
 
     /**
      * Write this skill as a zip to [out] (a user-picked document stream).
-     * Internal state and JS secrets are excluded by [SkillExporter].
+     * Internal state and JS secrets are excluded by [SkillExporter]; the
+     * result carries the excluded hidden paths so the success message can
+     * name their count instead of dropping them silently. Null on failure.
      */
-    fun exportSkill(out: OutputStream, onResult: (Boolean) -> Unit) {
+    fun exportSkill(out: OutputStream, onResult: (SkillExportResult?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val dir = skillManager.getSkillDir(skillName)
-            val ok = dir != null &&
-                SkillExporter.exportSkillZip(dir, skillName, out).isSuccess
+            val result = dir?.let {
+                SkillExporter.exportSkillZip(it, skillName, out).getOrNull()
+            }
             runCatching { out.close() }
-            withContext(Dispatchers.Main) { onResult(ok) }
+            withContext(Dispatchers.Main) { onResult(result) }
         }
     }
 

@@ -21,8 +21,9 @@ import me.rerere.rikkahub.service.ActionLogEntry
 import me.rerere.rikkahub.service.RikkaAccessibilityService
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val SCREENSHOT_CACHE_DIR = "screenshots"
@@ -73,7 +74,7 @@ fun takeScreenshotTool(context: Context): Tool = Tool(
 
                 is RikkaAccessibilityService.ScreenshotOutcome.Success -> {
                     val ts = System.currentTimeMillis()
-                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(ts))
+                    val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ts))
                     val displayName = "Screenshot_${timestamp}.png"
 
                     // 1) Always write a cache copy — this is the path attached to the LLM as

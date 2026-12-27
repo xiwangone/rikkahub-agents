@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /** JSON-escape a path before embedding it in a hand-written JSON literal:
  *  Windows absolute paths contain backslashes, which are illegal JSON escapes. */
@@ -153,7 +155,95 @@ class FileBatchToolsTest {
         assertEquals(1, res.success())
         assertFalse(a.exists())
         assertEquals("new", File(dst, "ow.txt").readText())
-        assertFalse(dst.listFiles()!!.any { it.name.contains(".rkmv-") })
+        assertFalse(dst.listFiles().orEmpty().any { it.name.contains(".rkmv-") })
+    }
+
+    @Test fun `batch_move overwrite copy failure restores original target and removes temp`() {
+        // Branch where the old target was already moved aside and the source
+        // rename fails, so the copy step runs and throws mid-copy.
+        val src = tmp.newFile("swap.txt").apply { writeText("new") }
+        val dst = tmp.newFolder("swapdest")
+        File(dst, "swap.txt").writeText("old")
+        val error = batchMoveOne(
+            path = src.absolutePath,
+            destination = dst,
+            overwrite = true,
+            copyTree = { _, temp ->
+                temp.writeText("partial")
+                throw IOException("synthetic copy failure")
+            },
+            rename = { from, to ->
+                if (from == src) false else from.renameTo(to)
+            },
+        )
+        assertEquals("synthetic copy failure", error.error)
+        assertEquals(emptyList<String>(), error.residuals)
+        assertEquals("old", File(dst, "swap.txt").readText())
+        assertEquals("new", src.readText())
+        assertFalse(dst.listFiles().orEmpty().any { it.name.contains(".rkmv-") })
+    }
+
+    @Test fun `batch_move overwrite copy failure before backup removes temp and keeps target`() {
+        // Branch where the old target cannot be moved aside first, so the
+        // copy to a temp runs while the original target is still in place.
+        val src = tmp.newFile("late.txt").apply { writeText("new") }
+        val dst = tmp.newFolder("latedest")
+        val target = File(dst, "late.txt").apply { writeText("old") }
+        val error = batchMoveOne(
+            path = src.absolutePath,
+            destination = dst,
+            overwrite = true,
+            copyTree = { _, temp ->
+                temp.writeText("partial")
+                throw IOException("synthetic copy failure")
+            },
+            rename = { from, to ->
+                if (from == target) false else from.renameTo(to)
+            },
+        )
+        assertEquals("synthetic copy failure", error.error)
+        assertEquals("old", target.readText())
+        assertEquals("new", src.readText())
+        assertFalse(dst.listFiles().orEmpty().any { it.name.contains(".rkmv-") })
+    }
+
+    @Test fun `batch_move staging cleanup failure reports residual path`() {
+        // Copy fails and removing the partial temp also fails: the
+        // leftover staging path must be reported, not only logged.
+        val src = tmp.newFile("resid.txt").apply { writeText("new") }
+        val dst = tmp.newFolder("residdest")
+        File(dst, "resid.txt").writeText("old")
+        val outcome = batchMoveOne(
+            path = src.absolutePath,
+            destination = dst,
+            overwrite = true,
+            copyTree = { _, temp ->
+                temp.writeText("partial")
+                throw IOException("synthetic copy failure")
+            },
+            rename = { from, to -> if (from == src) false else from.renameTo(to) },
+            deleteTree = { false },
+        )
+        assertEquals("synthetic copy failure", outcome.error)
+        assertEquals(1, outcome.residuals.size)
+        assertTrue(outcome.residuals.single().contains(".rkmv-new-"))
+        assertEquals("old", File(dst, "resid.txt").readText())
+    }
+
+    @Test fun `batch_move backup cleanup failure reports residual on success`() {
+        val src = tmp.newFile("bk.txt").apply { writeText("new") }
+        val dst = tmp.newFolder("bkdest")
+        File(dst, "bk.txt").writeText("old")
+        val outcome = batchMoveOne(
+            path = src.absolutePath,
+            destination = dst,
+            overwrite = true,
+            deleteTree = { false },
+        )
+        assertEquals(null, outcome.error)
+        assertEquals("new", File(dst, "bk.txt").readText())
+        assertEquals(1, outcome.residuals.size)
+        assertTrue(outcome.residuals.single().contains(".rkmv-old-"))
     }
 
     // ---------- batch_delete ----------
@@ -206,6 +296,18 @@ class FileBatchToolsTest {
         assertFalse(java.nio.file.Files.exists(alias.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
         assertFalse(java.nio.file.Files.exists(dangling.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
         assertEquals("keep", File(real, "keep.txt").readText())
+    }
+
+    @Test fun `batch_delete recursive blocks app sandbox ancestor before preview`() {
+        assumePosix()
+        val appRoot = "/data/data/${BuildConfig.APPLICATION_ID}"
+        val res = invoke(
+            batchDeleteTool(),
+            """{"paths":["$appRoot"],"recursive":true,"dry_run":true}""",
+        )
+        assertEquals(0, res.success())
+        assertEquals(listOf(appRoot), res.failedPaths())
+        assertTrue(res["preview"]?.jsonArray?.isEmpty() == true)
     }
 
     @Test fun `batch_delete blocks a system path`() {

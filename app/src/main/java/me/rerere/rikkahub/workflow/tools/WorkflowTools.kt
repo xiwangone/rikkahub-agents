@@ -333,6 +333,11 @@ fun workflowUpdateTool(
                     // replaces it, while explicit null revokes it. Replacements are always
                     // parsed as fresh drafts and are not auto-confirmed.
                     val taskAuthOwner = "workflow:${parsed.definition.id}"
+                    // Read the bound template before any replacement: revoking or
+                    // shrinking it must stay possible for actions the old template
+                    // already covered, even when no blanket grant covers them.
+                    val previousTaskAuth = me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
+                        .get(taskAuthOwner)
                     val taskAuthSpecified = json.jsonObjectOrNull?.containsKey("task_auth") == true
                     val taskAuthRaw = json.jsonObjectOrNull?.get("task_auth")
                     val revokeTaskAuth = taskAuthRaw == JsonNull
@@ -348,12 +353,14 @@ fun workflowUpdateTool(
                     if (taskAuthError != null) {
                         return@Tool errorResponse("bad_task_auth", taskAuthError)
                     }
-                    val covered = when {
-                        taskAuth != null -> taskAuth.toolNames
-                        revokeTaskAuth -> emptySet()
-                        else -> me.rerere.rikkahub.data.ai.tools.TaskAuthTemplates
-                            .get(taskAuthOwner)?.toolNames.orEmpty()
-                    }
+                    // Covered = new template union previous template. The union only
+                    // grandfathers actions already authorised before this update; a
+                    // tool in neither template still needs a blanket grant, so a
+                    // fresh unauthorised action cannot ride along with a revoke or
+                    // a shrink. The stored binding itself is still replaced/revoked
+                    // below, so future runs only get the new (or no) scope.
+                    val covered = taskAuth?.toolNames.orEmpty() +
+                        previousTaskAuth?.toolNames.orEmpty()
                     me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.headlessAuthorizationDetail(
                         parsed.definition.actions.map { it.tool }.filter { it !in covered },
                         approvalSnapshot(), "workflow",

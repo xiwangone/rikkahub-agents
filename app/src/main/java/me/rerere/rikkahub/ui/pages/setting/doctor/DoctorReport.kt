@@ -1,8 +1,9 @@
 package me.rerere.rikkahub.ui.pages.setting.doctor
 
 import android.content.Context
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import me.rerere.rikkahub.R
 
@@ -19,7 +20,7 @@ object DoctorReport {
     ): String =
         buildString {
             appendLine(header)
-            appendLine(context.getString(R.string.doctor_report_generated_at, SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())))
+            appendLine(context.getString(R.string.doctor_report_generated_at, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US).withZone(ZoneId.systemDefault()).format(Instant.now())))
             val counts = mutableMapOf<Severity, Int>()
             checks.forEach { counts[it.severity] = (counts[it.severity] ?: 0) + 1 }
             val summary =

@@ -208,17 +208,23 @@ object TaskAuthorization {
     /** In-app confirmation: PENDING -> ACTIVE. Returns false when unknown or not pending. */
     fun activate(taskRunId: String): Boolean {
         val entry = entries[taskRunId] ?: return false
-        if (entry.scope.state != State.PENDING) return false
-        entry.scope = entry.scope.copy(state = State.ACTIVE)
-        entry.outOfScopeNotified = false
+        val newRevision = synchronized(entry) {
+            if (entry.scope.state != State.PENDING) return false
+            val updated = entry.scope.copy(state = State.ACTIVE)
+            entry.scope = updated
+            entry.outOfScopeNotified = false
+            updated.revision
+        }
         publishScopes()
-        AppLog.i(TAG, "activated task scope $taskRunId revision=${entry.scope.revision}")
+        AppLog.i(TAG, "activated task scope $taskRunId revision=$newRevision")
         return true
     }
 
     fun revoke(taskRunId: String): Boolean {
         val entry = entries.remove(taskRunId) ?: return false
-        entry.scope = entry.scope.copy(state = State.REVOKED)
+        synchronized(entry) {
+            entry.scope = entry.scope.copy(state = State.REVOKED)
+        }
         publishScopes()
         AppLog.i(TAG, "revoked task scope $taskRunId")
         return true
@@ -228,10 +234,15 @@ object TaskAuthorization {
     fun revokeForOwner(ownerKey: String): Int {
         var revoked = 0
         entries.forEach { (taskRunId, entry) ->
-            if (entry.scope.ownerKey == ownerKey) {
-                entry.scope = entry.scope.copy(state = State.REVOKED)
-                if (entries.remove(taskRunId, entry)) revoked++
+            val matched = synchronized(entry) {
+                if (entry.scope.ownerKey == ownerKey) {
+                    entry.scope = entry.scope.copy(state = State.REVOKED)
+                    true
+                } else {
+                    false
+                }
             }
+            if (matched && entries.remove(taskRunId, entry)) revoked++
         }
         if (revoked > 0) {
             publishScopes()
@@ -263,20 +274,23 @@ object TaskAuthorization {
         nowWallMs: Long = System.currentTimeMillis(),
     ): ScopeDiff? {
         val entry = entries[revised.taskRunId] ?: return null
-        val current = entry.scope
         if (validate(revised, nowWallMs).isNotEmpty()) return null
-        val diff = diffOf(current, revised)
-        if (diff.isExpansion && current.expansions >= MAX_EXPANSIONS) {
-            AppLog.w(TAG, "task scope ${revised.taskRunId} expansion budget spent")
-            return null
+        val diff = synchronized(entry) {
+            val current = entry.scope
+            val computed = diffOf(current, revised)
+            if (computed.isExpansion && current.expansions >= MAX_EXPANSIONS) {
+                AppLog.w(TAG, "task scope ${revised.taskRunId} expansion budget spent")
+                return null
+            }
+            entry.scope = revised.copy(
+                revision = current.revision + 1,
+                expansions = current.expansions + if (computed.isExpansion) 1 else 0,
+                state = if (computed.isExpansion) State.PENDING else current.state,
+                origin = current.origin,
+            )
+            entry.outOfScopeNotified = false
+            computed
         }
-        entry.scope = revised.copy(
-            revision = current.revision + 1,
-            expansions = current.expansions + if (diff.isExpansion) 1 else 0,
-            state = if (diff.isExpansion) State.PENDING else current.state,
-            origin = current.origin,
-        )
-        entry.outOfScopeNotified = false
         publishScopes()
         return diff
     }
@@ -325,41 +339,68 @@ fun TaskAuthorization.decide(
     }
     val entry = entries[taskRunId]
         ?: return TaskAuthorization.Decision.Deny(TaskAuthorization.DenyReason.NO_SCOPE, "no task scope for run $taskRunId")
-    val scope = entry.scope
-    taskAuthStateDeny(scope, nowWallMs, nowElapsedMs)?.let { return it }
-    if (toolName !in scope.toolNames) {
-        return taskAuthOutOfScope(entry, TaskAuthorization.DenyReason.TOOL_NOT_IN_SCOPE, "$toolName is outside the task scope")
+    var notifyPair: Pair<TaskAuthorization.Scope, String>? = null
+    val decision: TaskAuthorization.Decision = synchronized(entry) {
+        val scope = entry.scope
+        val stateDeny = taskAuthStateDeny(scope, nowWallMs, nowElapsedMs)
+        if (stateDeny != null) {
+            stateDeny
+        } else if (toolName !in scope.toolNames) {
+            val detail = "$toolName is outside the task scope"
+            if (!entry.outOfScopeNotified) {
+                entry.outOfScopeNotified = true
+                notifyPair = scope to detail
+            }
+            TaskAuthorization.Decision.Deny(TaskAuthorization.DenyReason.TOOL_NOT_IN_SCOPE, detail)
+        } else {
+            val boundVersion = scope.resourceVersions[toolName]
+            if (boundVersion != null && boundVersion != resourceVersion) {
+                val detail = if (resourceVersion == null) {
+                    "$toolName approval is bound to resource version $boundVersion, but caller did not supply a current version"
+                } else {
+                    "$toolName target changed since approval (version $boundVersion -> $resourceVersion)"
+                }
+                if (!entry.outOfScopeNotified) {
+                    entry.outOfScopeNotified = true
+                    notifyPair = scope to detail
+                }
+                TaskAuthorization.Decision.Deny(TaskAuthorization.DenyReason.RESOURCE_VERSION_CHANGED, detail)
+            } else {
+                val rules = scope.rules[toolName].orEmpty()
+                if (rules.isNotEmpty() && rules.none { it is TaskAuthorization.DestinationRule.Unrestricted } &&
+                    rules.none { taskAuthRuleMatches(it, args) }
+                ) {
+                    val detail = "$toolName destination is outside the approved rules"
+                    if (!entry.outOfScopeNotified) {
+                        entry.outOfScopeNotified = true
+                        notifyPair = scope to detail
+                    }
+                    TaskAuthorization.Decision.Deny(TaskAuthorization.DenyReason.DESTINATION_OUT_OF_SCOPE, detail)
+                } else {
+                    val cap = scope.maxUses
+                    if (cap != null && entry.usedCount.get() >= cap) {
+                        TaskAuthorization.Decision.Deny(
+                            TaskAuthorization.DenyReason.EXHAUSTED,
+                            "task scope use cap $cap reached",
+                        )
+                    } else if (commandId != null && !entry.intents.add(commandId)) {
+                        TaskAuthorization.Decision.Deny(
+                            TaskAuthorization.DenyReason.DUPLICATE_COMMAND,
+                            "command $commandId already recorded; outcome unknown, not re-run",
+                        )
+                    } else {
+                        entry.usedCount.incrementAndGet()
+                        TaskAuthorization.Decision.Allow
+                    }
+                }
+            }
+        }
     }
-    val boundVersion = scope.resourceVersions[toolName]
-    if (boundVersion != null && resourceVersion != null && boundVersion != resourceVersion) {
-        return taskAuthOutOfScope(
-            entry,
-            TaskAuthorization.DenyReason.RESOURCE_VERSION_CHANGED,
-            "$toolName target changed since approval (version $boundVersion -> $resourceVersion)",
-        )
+    notifyPair?.let { (scope, detail) ->
+        AppLog.w(TAG, "task scope ${scope.taskRunId} out-of-scope call held: $detail")
+        onOutOfScope?.invoke(scope, detail)
     }
-    val rules = scope.rules[toolName].orEmpty()
-    if (rules.isNotEmpty() && rules.none { it is TaskAuthorization.DestinationRule.Unrestricted } &&
-        rules.none { taskAuthRuleMatches(it, args) }
-    ) {
-        return taskAuthOutOfScope(
-            entry,
-            TaskAuthorization.DenyReason.DESTINATION_OUT_OF_SCOPE,
-            "$toolName destination is outside the approved rules",
-        )
-    }
-    val cap = scope.maxUses
-    if (cap != null && entry.usedCount.get() >= cap) {
-        return TaskAuthorization.Decision.Deny(TaskAuthorization.DenyReason.EXHAUSTED, "task scope use cap $cap reached")
-    }
-    if (commandId != null && !entry.intents.add(commandId)) {
-        return TaskAuthorization.Decision.Deny(
-            TaskAuthorization.DenyReason.DUPLICATE_COMMAND,
-            "command $commandId already recorded; outcome unknown, not re-run",
-        )
-    }
-    entry.usedCount.incrementAndGet()
-    return TaskAuthorization.Decision.Allow
+    return decision
 }
 
 /** Monotonic clock; falls back to wall time where the platform clock is unavailable. */
@@ -387,19 +428,7 @@ private fun taskAuthStateDeny(
             }
     }
 
-private fun TaskAuthorization.taskAuthOutOfScope(
-    entry: TaskAuthorization.Entry,
-    reason: TaskAuthorization.DenyReason,
-    detail: String,
-): TaskAuthorization.Decision.Deny {
-    // One visible reminder per scope revision, not one per blocked call.
-    if (!entry.outOfScopeNotified) {
-        entry.outOfScopeNotified = true
-        AppLog.w(TAG, "task scope ${entry.scope.taskRunId} out-of-scope call held: $detail")
-        onOutOfScope?.invoke(entry.scope, detail)
-    }
-    return TaskAuthorization.Decision.Deny(reason, detail)
-}
+// Out-of-scope notifications are emitted outside synchronized(entry) in decide().
 
 private fun taskAuthRuleMatches(
     rule: TaskAuthorization.DestinationRule,

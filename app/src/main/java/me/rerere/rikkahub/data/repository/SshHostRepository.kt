@@ -78,7 +78,9 @@ class SshHostRepository(
      * 已先拦，这里是并发兜底；唯一索引是最后一道，冲突同样抛错可见）。
      * 改名时其余主机里指向旧名的引用改写为新名，与改名行同一事务提交
      * （[SshHostDao.renameHost]）；被改名主机自身的 jumpHost/fallback 里若
-     * 还指着旧名（改名前自指），同样改写为新名。
+     * 还指着旧名（改名前自指），同样改写为新名。改名行已落新名、但引用
+     * 同步失败后以同一 [previousName] 重试保存时，即使已有行已是新名也
+     * 重跑引用同步，不退化为普通保存报成功。
      * 改名与删除语义不同：删除清掉引用，改名把引用改写为新名。
      */
     suspend fun upsert(host: SshHostEntity, previousName: String? = null) {
@@ -92,34 +94,67 @@ class SshHostRepository(
         }
         AppLog.i("SshHostRepo", "upsert: ${host.name} (${host.host}:${host.port})")
         val resolved = if (existing != null) host.copy(id = existing.id) else host
-        val oldName = existing?.name
-        if (oldName != null && oldName != resolved.name) {
-            val rewrittenHost = rewriteHostReferences(resolved, oldName, resolved.name) ?: resolved
-            val rewrittenOthers = getAll()
-                .filter { it.id != resolved.id }
-                .mapNotNull { rewriteHostReferences(it, oldName, resolved.name) }
-            dao.renameHost(
-                rewrittenHost.withSecretsEncrypted(),
-                rewrittenOthers.map { it.withSecretsEncrypted() },
-            )
-            // ssh_hosts 内部的 jumpHost/fallback 名已改写；远程工作区的 ssh_config.jumpHost
-            // 与 ACP 子代理所选主机名存的也是主机名，不在这一层改就会静默悬空
-            // （连接时才报不存在）。两处都尝试同步，任一失败聚合抛错明示：
-            // 主机行已改名，但引用没跟上不能报保存成功。
-            val syncFailures = mutableListOf<Throwable>()
-            runCatching { rewriteWorkspaceJumpHostReferences(oldName, resolved.name) }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else syncFailures += it }
-            runCatching { rewriteAcpHostReference(oldName, resolved.name) }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else syncFailures += it }
-            if (syncFailures.isNotEmpty()) {
-                throw IllegalStateException(
-                    "SSH host renamed to ${resolved.name}, but name references could not be " +
-                        "synced: " + syncFailures.joinToString { it.message ?: it.javaClass.simpleName },
-                    syncFailures.first(),
-                )
-            }
+        val renameFrom = resolveRenameFrom(existing, previousName, resolved.name)
+        if (renameFrom != null) {
+            renameAndSyncReferences(resolved, renameFrom)
         } else {
             dao.upsert(resolved.withSecretsEncrypted())
+        }
+    }
+
+    /**
+     * The old name references must be rewritten from, or null for a plain
+     * save. A rename whose row already landed under the new name but whose
+     * reference sync failed is retried with the same previousName: the
+     * existing row is found by id and already carries the new name, yet
+     * the sync must run again instead of degrading to a plain upsert
+     * that reports success with stale references.
+     */
+    private fun resolveRenameFrom(
+        existing: SshHostEntity?,
+        previousName: String?,
+        resolvedName: String,
+    ): String? {
+        val oldName = existing?.name
+        return when {
+            oldName != null && oldName != resolvedName -> oldName
+            existing != null && previousName != null && previousName != resolvedName ->
+                previousName
+            else -> null
+        }
+    }
+
+    /** Commit the renamed row plus rewritten in-table references, then sync external references. */
+    private suspend fun renameAndSyncReferences(resolved: SshHostEntity, renameFrom: String) {
+        val rewrittenHost = rewriteHostReferences(resolved, renameFrom, resolved.name) ?: resolved
+        val rewrittenOthers = getAll()
+            .filter { it.id != resolved.id }
+            .mapNotNull { rewriteHostReferences(it, renameFrom, resolved.name) }
+        dao.renameHost(
+            rewrittenHost.withSecretsEncrypted(),
+            rewrittenOthers.map { it.withSecretsEncrypted() },
+        )
+        syncExternalRenameReferences(renameFrom, resolved.name)
+    }
+
+    /**
+     * ssh_hosts 内部的 jumpHost/fallback 名已改写；远程工作区的 ssh_config.jumpHost
+     * 与 ACP 子代理所选主机名存的也是主机名，不在这一层改就会静默悬空
+     * （连接时才报不存在）。两处都尝试同步，任一失败聚合抛错明示：
+     * 主机行已改名，但引用没跟上不能报保存成功。
+     */
+    private suspend fun syncExternalRenameReferences(renameFrom: String, newName: String) {
+        val syncFailures = mutableListOf<Throwable>()
+        runCatching { rewriteWorkspaceJumpHostReferences(renameFrom, newName) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else syncFailures += it }
+        runCatching { rewriteAcpHostReference(renameFrom, newName) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else syncFailures += it }
+        if (syncFailures.isNotEmpty()) {
+            throw IllegalStateException(
+                "SSH host renamed to $newName, but name references could not be " +
+                    "synced: " + syncFailures.joinToString { it.message ?: it.javaClass.simpleName },
+                syncFailures.first(),
+            )
         }
     }
 

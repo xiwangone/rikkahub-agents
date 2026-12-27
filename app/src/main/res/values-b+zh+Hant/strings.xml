@@ -2027,6 +2027,7 @@
   <string name="skill_detail_rename_success">已重新命名為 %1$s</string>
   <string name="skill_detail_duplicate_success">已複製為 %1$s</string>
   <string name="skill_detail_rename_failed">重新命名失敗</string>
+    <string name="skill_detail_rename_recovery_required">改名失敗且回滾未完成，請檢查技能檔案</string>
   <string name="skill_detail_duplicate_failed">複製失敗</string>
   <string name="skill_detail_export">匯出技能</string>
   <string name="skill_detail_export_success">技能已匯出</string>
@@ -5593,4 +5594,11 @@
     <string name="setting_page_security_exceptions">安全例外</string>
     <string name="setting_page_security_exceptions_desc">預設關閉的出站與注入放寬開關</string>
     <string name="setting_security_exceptions_note">以下開關預設關閉。開啟任一都會放寬一道安全校驗；每條下方寫明了它放行什麼、風險是什麼。同樣的開關在各自相關設定頁也能找到。</string>
+  <string name="browser_download_blocked_scheme">不支援的下載連結類型</string>
+  <string name="browser_download_blocked_private">下載已被攔截：目標位址不允許</string>
+  <string name="browser_download_failed">無法開始下載</string>
+  <string name="local_llm_already_downloading_format">該模型已在下載中：%1$s。請等它下載完成後再開始。</string>
+  <string name="skill_export_hidden_excluded_format">技能已匯出；%1$d 個隱藏檔案未包含在內</string>
+  <string name="safe_mode_blocked_suspected_desc">設定無法初始化，且未能定位損壞欄位。以下為疑似欄位。先匯出復原快照，再逐個清除並重新啟動。</string>
+  <string name="skill_update_remote_declared_name_format">遠端套件宣告的名稱為「%1$s」，將按目前本機名稱安裝。</string>
 </resources>

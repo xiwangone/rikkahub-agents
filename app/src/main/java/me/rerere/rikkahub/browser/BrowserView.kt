@@ -49,6 +49,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.utils.showToastOnMainThread
 
 /**
  * Top-level Compose root for [BrowserActivity]. Lays out:
@@ -205,12 +206,11 @@ private fun WebViewHost(
             // DownloadManager 发起下载（通知栏可见、保存到公开 Downloads 目录），
             // 不自己写文件 IO。
             setDownloadListener { url, _, contentDisposition, mimetype, _ ->
-                // 只接受 http(s) 下载：下载 URL 由页面控制，可能混进 file://、
-                // intent://、javascript: 等 scheme，交给 DownloadManager 既无
-                // 意义也可能被利用来探测本地路径；非 http(s) 直接丢弃，只记
-                // 一条 WARN，不弹任何提示。
+                // Only http(s) downloads are accepted: the page controls the
+                // URL and other schemes must not reach DownloadManager.
                 if (!isHttpOrHttpsUrl(url)) {
                     AppLog.w("RikkaWebView", "download dropped: non-http(s) scheme")
+                    ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_blocked_scheme))
                     return@setDownloadListener
                 }
                 // 模型驱动会话的下载与页面请求同一道私网闸：字面量在此同步判，
@@ -218,6 +218,7 @@ private fun WebViewHost(
                 // 绕过拦截层去连私网地址。
                 if (isPrivateTargetRequestBlocked(Uri.parse(url))) {
                     AppLog.w("RikkaWebView", "download dropped: private target in model-driven session")
+                    ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_blocked_private))
                     return@setDownloadListener
                 }
                 val fileName = sanitizeDownloadFileName(
@@ -243,9 +244,19 @@ private fun WebViewHost(
                             "RikkaWebView",
                             "download dropped: host resolves to a private address in model-driven session",
                         )
+                        ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_blocked_private))
+                    } else if (dm == null) {
+                        AppLog.w("RikkaWebView", "download dropped: DownloadManager unavailable")
+                        ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_failed))
                     } else {
-                        dm?.enqueue(request)
-                        AppLog.i("RikkaWebView", "download started: $url -> Downloads/$fileName")
+                        runCatching { dm.enqueue(request) }
+                            .onSuccess {
+                                AppLog.i("RikkaWebView", "download started: $url -> Downloads/$fileName")
+                            }
+                            .onFailure { error ->
+                                AppLog.w("RikkaWebView", "download enqueue failed: ${error.message}")
+                                ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_failed))
+                            }
                     }
                 }.apply { isDaemon = true; name = "browser-download-guard" }.start()
             }

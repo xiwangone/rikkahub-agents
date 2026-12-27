@@ -2000,6 +2000,7 @@
   <string name="skill_detail_rename_success">%1$s に名前を変更しました</string>
   <string name="skill_detail_duplicate_success">%1$s として複製しました</string>
   <string name="skill_detail_rename_failed">名前の変更に失敗しました</string>
+    <string name="skill_detail_rename_recovery_required">名前の変更に失敗し、ロールバックも完了しませんでした。スキルファイルを確認してください</string>
   <string name="skill_detail_duplicate_failed">複製に失敗しました</string>
   <string name="skill_detail_export">スキルをエクスポート</string>
   <string name="skill_detail_export_success">スキルをエクスポートしました</string>
@@ -5594,4 +5595,11 @@
     <string name="setting_page_security_exceptions">セキュリティ例外</string>
     <string name="setting_page_security_exceptions_desc">既定でオフの送信・注入チェック緩和スイッチ</string>
     <string name="setting_security_exceptions_note">以下のスイッチは既定でオフです。いずれかをオンにするとセキュリティチェックが一つ緩みます。何を許可し、どのようなリスクがあるかは各項目の説明に記載しています。同じスイッチは関連する設定ページにもあります。</string>
+  <string name="browser_download_blocked_scheme">対応していないダウンロードリンクの種類です</string>
+  <string name="browser_download_blocked_private">ダウンロードがブロックされました: 宛先アドレスは許可されていません</string>
+  <string name="browser_download_failed">ダウンロードを開始できませんでした</string>
+  <string name="local_llm_already_downloading_format">このモデルはすでにダウンロード中です: %1$s。完了してから再度開始してください。</string>
+  <string name="skill_export_hidden_excluded_format">スキルをエクスポートしました。隠しファイル %1$d 件は含まれていません</string>
+  <string name="safe_mode_blocked_suspected_desc">設定を初期化できず、破損したフィールドを特定できませんでした。以下は疑いのあるフィールドです。まず復旧スナップショットをエクスポートし、1つずつ消去して再起動してください。</string>
+  <string name="skill_update_remote_declared_name_format">リモートパッケージの宣言名は「%1$s」です。現在のローカル名でインストールされます。</string>
 </resources>

@@ -299,7 +299,7 @@ class SkillUrlImporter(
         val frontmatter = body.substring(0, end)
         val rest = body.substring(end)
         val rewritten = frontmatter.lines().joinToString("\n") { line ->
-            if (line.trimEnd('\r').startsWith("name:")) "name: $newName" else line
+            if (line.trimEnd('\r').startsWith("name:")) "name: ${yamlQuote(newName)}" else line
         }
         return rewritten + rest
     }
@@ -359,12 +359,12 @@ class SkillUrlImporter(
         Regex("""(?im)^#{1,6}\s+(when to use|steps|tools used)\b""")
 
     /**
-     * Quote a free-text value for the YAML frontmatter we generate. A plain scalar containing
-     * ": " (or another YAML indicator) makes the whole block unparseable — which surfaced as a
-     * bogus "missing_name" on import even though the skill was fine.
+     * Quote a value for the YAML frontmatter we generate. A plain scalar containing
+     * ": " (or another YAML indicator) makes the whole block unparseable, and a plain
+     * `null` / `true` / date scalar is typed as a non-string value, so every generated
+     * name, description, and source address is double-quoted.
      */
-    private fun yamlQuote(value: String): String =
-        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\""
+    private fun yamlQuote(value: String): String = yamlDoubleQuote(value)
 
     private fun transcodeFromOpenclaw(raw: String, sourceUrl: String, override: String?): String? {
         // Pull the first H1 as name (if missing, fall back to first non-blank line).
@@ -388,7 +388,7 @@ class SkillUrlImporter(
         val transcodedBody = ToolNameTranscoder.transcode(raw)
         val frontmatterBlock = buildString {
             appendLine("---")
-            appendLine("name: $sanitisedName")
+            appendLine("name: ${yamlQuote(sanitisedName)}")
             appendLine("description: ${yamlQuote(descCandidate)}")
             appendLine("source-format: openclaw")
             appendLine("source-url: ${yamlQuote(sourceUrl)}")
@@ -417,7 +417,7 @@ class SkillUrlImporter(
         val sanitisedName = slugify(name)
         val body = buildString {
             appendLine("---")
-            appendLine("name: $sanitisedName")
+            appendLine("name: ${yamlQuote(sanitisedName)}")
             appendLine("description: ${yamlQuote(description)}")
             appendLine("source-format: hermes")
             appendLine("source-url: ${yamlQuote(sourceUrl)}")

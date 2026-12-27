@@ -156,6 +156,17 @@ fun SkillOriginSection(
                     )
                 }
             }
+            // Renamed local copy: name the identity the remote package still
+            // declares, so update checks against that name are not a surprise.
+            origin.remoteDeclaredName
+                ?.takeIf { it.isNotBlank() && !it.equals(skillName, ignoreCase = true) }
+                ?.let { remoteName ->
+                    Text(
+                        text = stringResource(R.string.skill_update_remote_declared_name_format, remoteName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             if (localModified && origin.type != SkillOriginType.BUILTIN) {
                 Text(
                     text = stringResource(R.string.skill_origin_local_modified),
@@ -409,6 +420,12 @@ private fun UpdatePreviewDialog(
                         check.skillMdRemovedLines,
                     ),
                 )
+                check.remoteDeclaredName?.let { remoteName ->
+                    Text(
+                        text = stringResource(R.string.skill_update_remote_declared_name_format, remoteName),
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
                 if (check.newTools.isNotEmpty()) {
                     Text(
                         text = stringResource(

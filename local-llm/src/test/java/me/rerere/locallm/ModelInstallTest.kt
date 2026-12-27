@@ -1019,7 +1019,8 @@ class ModelInstallTest {
         assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
         val second = ModelInstall.download(client, "https://example.com/model.gguf", target).toList()
         val failed = second.single() as ModelInstall.Progress.Failed
-        assertTrue(failed.cause.message.orEmpty().contains("already downloading"))
+        assertTrue(failed.cause is ModelInstall.AlreadyDownloadingException)
+        assertEquals("model.gguf", (failed.cause as ModelInstall.AlreadyDownloadingException).fileName)
         release.countDown()
         first.join(15_000)
         assertTrue(firstEvents.get().last() is ModelInstall.Progress.Done)

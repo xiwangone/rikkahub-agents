@@ -1198,7 +1198,7 @@
   <string name="setting_provider_page_import_success">Импорт выполнен успешно</string>
   <string name="setting_provider_page_input_modality">Режим ввода</string>
   <string name="setting_provider_page_location">Расположение (например, us-central1)</string>
-  <string name="setting_provider_page_model_count">%1$d моделей</string>
+  <string name="setting_provider_page_model_count">%d моделей</string>
   <string name="setting_provider_page_model_display_name">Отображаемое имя модели</string>
   <string name="setting_provider_page_model_display_name_placeholder">например: GPT-3.5, для отображения в интерфейсе</string>
   <string name="setting_provider_page_model_id">ID модели</string>
@@ -1995,6 +1995,7 @@
   <string name="skill_detail_rename_success">Переименовано в %1$s</string>
   <string name="skill_detail_duplicate_success">Скопировано как %1$s</string>
   <string name="skill_detail_rename_failed">Не удалось переименовать</string>
+    <string name="skill_detail_rename_recovery_required">Не удалось переименовать, откат не завершён; проверьте файлы навыка</string>
   <string name="skill_detail_duplicate_failed">Не удалось дублировать</string>
   <string name="skill_detail_export">Экспорт навыка</string>
   <string name="skill_detail_export_success">Навык экспортирован</string>
@@ -5598,4 +5599,11 @@
     <string name="setting_page_security_exceptions">Исключения безопасности</string>
     <string name="setting_page_security_exceptions_desc">Переключатели, ослабляющие проверки исходящих запросов и внедрения; все по умолчанию выключены</string>
     <string name="setting_security_exceptions_note">Эти переключатели по умолчанию выключены. Включение любого ослабляет одну проверку безопасности; в каждом пункте описано, что именно разрешается и в чём риск. Те же переключатели есть и на соответствующих страницах настроек.</string>
+  <string name="browser_download_blocked_scheme">Неподдерживаемый тип ссылки для загрузки</string>
+  <string name="browser_download_blocked_private">Загрузка заблокирована: целевой адрес не разрешён</string>
+  <string name="browser_download_failed">Не удалось начать загрузку</string>
+  <string name="local_llm_already_downloading_format">Эта модель уже загружается: %1$s. Дождитесь завершения и повторите.</string>
+  <string name="skill_export_hidden_excluded_format">Навык экспортирован; скрытых файлов не включено: %1$d</string>
+  <string name="safe_mode_blocked_suspected_desc">Не удалось инициализировать настройки и точно определить повреждённое поле. Ниже — подозреваемые поля. Сначала экспортируйте снимок восстановления, затем очищайте поля по одному и перезапускайте приложение.</string>
+  <string name="skill_update_remote_declared_name_format">Удалённый пакет заявляет имя «%1$s»; он будет установлен под текущим локальным именем.</string>
 </resources>

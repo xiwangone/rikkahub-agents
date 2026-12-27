@@ -66,9 +66,15 @@ data class TaskAuthTemplate(
 
 object TaskAuthTemplates {
 
+    // One monitor guards every template read/write and fire-time
+    // materialisation (TaskAuthFire.begin synchronizes on this object),
+    // so a confirm/replace/remove can never interleave with a fire
+    // reading a half-updated template. Hardening only: the map itself
+    // was already concurrent.
     private val templates = ConcurrentHashMap<String, TaskAuthTemplate>()
     @Volatile private var prefs: SharedPreferences? = null
 
+    @Synchronized
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -82,8 +88,10 @@ object TaskAuthTemplates {
         AppLog.i(TAG, "restored ${templates.size} task auth templates")
     }
 
+    @Synchronized
     fun get(ownerKey: String): TaskAuthTemplate? = templates[ownerKey]
 
+    @Synchronized
     fun all(): List<TaskAuthTemplate> = templates.values.sortedBy { it.ownerKey }
 
     @Synchronized
@@ -116,6 +124,7 @@ object TaskAuthTemplates {
         return true
     }
 
+    @Synchronized
     fun clearAllForTest() {
         templates.clear()
     }

@@ -288,17 +288,61 @@ class TaskAuthorizationTest {
     }
 
     @Test
-    fun `changed resource version voids the grant`() {
+    fun `changed or missing resource version voids a version-bound grant`() {
         TaskAuthorization.register(
             scope(resourceVersions = mapOf("workspace_write_file" to "v3")),
             now,
         )
         assertEquals(TaskAuthorization.Decision.Allow, decide(resourceVersion = "v3"))
+        val missing = decide(resourceVersion = null)
+        assertEquals(
+            TaskAuthorization.DenyReason.RESOURCE_VERSION_CHANGED,
+            (missing as TaskAuthorization.Decision.Deny).reason,
+        )
+        assertTrue(missing.detail.contains("did not supply"))
         val denied = decide(resourceVersion = "v4")
         assertEquals(
             TaskAuthorization.DenyReason.RESOURCE_VERSION_CHANGED,
             (denied as TaskAuthorization.Decision.Deny).reason,
         )
+    }
+
+    @Test
+    fun `concurrent decide never exceeds maxUses cap`() {
+        TaskAuthorization.register(scope(maxUses = 5), now)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val allowed = java.util.concurrent.atomic.AtomicInteger(0)
+        val threads = (1..24).map { idx ->
+            Thread {
+                latch.await()
+                val d = decide(commandId = "c-$idx")
+                if (d == TaskAuthorization.Decision.Allow) allowed.incrementAndGet()
+            }.also { it.start() }
+        }
+        latch.countDown()
+        threads.forEach { it.join() }
+        assertEquals(5, allowed.get())
+    }
+
+    @Test
+    fun `concurrent proposeRevision never exceeds MAX_EXPANSIONS`() {
+        TaskAuthorization.register(scope(), now)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val succeeded = java.util.concurrent.atomic.AtomicInteger(0)
+        val threads = (1..16).map { idx ->
+            Thread {
+                latch.await()
+                val diff = TaskAuthorization.proposeRevision(
+                    scope(tools = setOf("workspace_write_file", "workspace_tool_$idx")),
+                    now,
+                )
+                if (diff != null) succeeded.incrementAndGet()
+            }.also { it.start() }
+        }
+        latch.countDown()
+        threads.forEach { it.join() }
+        assertEquals(TaskAuthorization.MAX_EXPANSIONS, succeeded.get())
+        assertEquals(TaskAuthorization.MAX_EXPANSIONS, TaskAuthorization.scopeOf("run-1")?.expansions)
     }
 
     @Test
