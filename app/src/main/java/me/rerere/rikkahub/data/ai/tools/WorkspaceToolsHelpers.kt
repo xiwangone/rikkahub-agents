@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -201,7 +202,31 @@ internal suspend fun workspaceEnvDestination(
     workspaceId: String,
 ): CredentialDestination? {
     val entity = workspaceRepository.getById(workspaceId) ?: return null
-    if (!entity.isSsh()) return null
+    if (!entity.isSsh() && !entity.isSandbox()) return null
+    if (entity.isSandbox() && entity.sshSettings() == null) {
+        // 外部云沙箱：凭证注入默认禁。未开启许可时直接拒绝（不解析任何
+        // 凭证值）；开启后按控制面 endpoint 做目的地绑定，实际注入仍走
+        // 既有 ENV_INJECT 会话授权审批。
+        val config = entity.sandboxSettings()
+        if (!config.credentialInjectionAllowed) {
+            error(
+                "Credential injection into a cloud sandbox is disabled for this workspace " +
+                    "(files and commands run on a third-party cloud). " +
+                    "Enable it in the workspace detail page first if you accept that boundary.",
+            )
+        }
+        val endpoint = config.endpoint ?: when (config.providerType) {
+            me.rerere.workspace.sandbox.SandboxProviderType.E2B ->
+                me.rerere.workspace.sandbox.SandboxConfig.E2B_DEFAULT_ENDPOINT
+
+            me.rerere.workspace.sandbox.SandboxProviderType.QWEN ->
+                me.rerere.workspace.sandbox.SandboxConfig.QWEN_DEFAULT_ENDPOINT
+
+            else -> error("Cloud sandbox endpoint is missing; env injection refused")
+        }
+        return CredentialDestination.Http(endpoint)
+    }
+    // 自托管沙箱的 env 同样落到宿主机器，按同一目的地校验。
     val settings = entity.sshSettings()
         ?: error("SSH workspace config is unreadable; env injection refused")
     return CredentialDestination.Ssh(settings.host, settings.port, settings.username)
@@ -242,6 +267,28 @@ internal fun envWithSecretKeyNames(
     return env + (REMOTE_SECRET_KEYS_VAR to entries.joinToString(","))
 }
 
+
+/**
+ * workspace_list 的沙箱字段：类型、公网状态、已声明端口、会话是否已建、
+ * 凭证注入许可。非沙箱不写这些键，模型据此判断链接拼法与边界。
+ */
+internal fun JsonObjectBuilder.putSandboxListFields(
+    workspace: me.rerere.rikkahub.data.db.entity.WorkspaceEntity,
+) {
+    if (!workspace.isSandbox()) return
+    val sandboxConfig = runCatching { workspace.sandboxSettings() }.getOrNull()
+    put("sandboxProvider", sandboxConfig?.providerType?.name ?: "unknown")
+    put("allowPublicTraffic", sandboxConfig?.allowPublicTraffic ?: false)
+    put(
+        "declaredPorts",
+        buildJsonArray {
+            sandboxConfig?.declaredPorts?.sorted()?.forEach { add(JsonPrimitive(it)) }
+        },
+    )
+    put("sandboxSessionCreated", workspace.sandboxId != null)
+    put("credentialInjectionAllowed", sandboxConfig?.credentialInjectionAllowed ?: false)
+}
+
 /**
  * 构造 `workspace_shell` 的工具描述：远程工作区不支持 `workspace_run_background` 等后台工具，
  * 在此显式提供 POSIX 标准命令（`setsid` / `nohup` / `pgrep` / `tail` / `pkill`）的后台脱离范式。
@@ -250,6 +297,7 @@ internal fun buildShellToolDescription(
     layout: WorkspaceLayout,
     defaultCwd: String?,
     supportsBackground: Boolean = true,
+    sandboxNote: String? = null,
 ): String = buildString {
     append("Run a shell command in the assistant's bound workspace. The workspace files area is at ${layout.workspaceDir}. ")
     append("Use cwd for a path relative to the workspace files root. ")
@@ -257,6 +305,7 @@ internal fun buildShellToolDescription(
         append("Defaults to '$defaultCwd'. ")
     }
     append("Requires the workspace environment to be installed and ready.")
+    sandboxNote?.let { append(" ").append(it) }
     if (!supportsBackground) {
         append(
             " This workspace runs commands on a remote host and has NO background-task tools. " +
@@ -308,7 +357,7 @@ internal suspend fun validateWorkspaceTargetPath(
     path: String,
 ) {
     val ws = workspaceRepository.getById(workspaceId) ?: return
-    if (ws.isSsh()) {
+    if (ws.isSsh() || ws.isSandbox()) {
         val remoteDir = ws.workspaceDir() ?: "/workspace"
         val hitsLocalRoot = LOCAL_ONLY_ROOTS.firstOrNull { root ->
             (path == root || path.startsWith("$root/")) &&

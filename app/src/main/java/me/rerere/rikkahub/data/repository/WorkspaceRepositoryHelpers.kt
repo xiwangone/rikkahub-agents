@@ -167,7 +167,10 @@ internal suspend fun WorkspaceRepository.probeSshImpl(id: String?, draft: SshWor
      */
 internal suspend fun WorkspaceRepository.saveSshImpl(id: String?, draft: SshWorkspaceDraft): WorkspaceEntity {
         val existing = id?.let { dao.getById(it) ?: error("Workspace not found: $id") }
-        require(existing == null || existing.isSsh()) { "Not an SSH workspace: $id" }
+        // 自托管沙箱的宿主连接配置同样走这个编辑面，保存时保留 SANDBOX 类型与沙箱配置。
+        require(existing == null || existing.isSsh() || existing.isSandbox()) {
+            "Not an SSH workspace: $id"
+        }
         val finalName = draft.name.trim().ifBlank { "Workspace" }
         require(!isNameTaken(finalName, excludeId = id)) {
             "Workspace name already exists: $finalName"
@@ -738,7 +741,9 @@ internal suspend fun <T> WorkspaceRepository.withBackend(workspace: WorkspaceEnt
         withContext(Dispatchers.IO) { block(backendOf(workspace)) }
 
 internal suspend fun WorkspaceRepository.backendOf(workspace: WorkspaceEntity): WorkspaceBackend =
-        if (workspace.isSsh()) {
+        if (workspace.isSandbox()) {
+            sandboxBackendOf(workspace)
+        } else if (workspace.isSsh()) {
             val settings = workspace.sshSettings() ?: error("SSH workspace config is missing: ${workspace.id}")
             SshWorkspaceBackend(
                 sshPool,

@@ -178,11 +178,15 @@ import me.rerere.rikkahub.workflow.db.WorkflowRunEntity
         AutoMigration(from = 53, to = 54),
         // v55: conversationentity adds is_archived (non-null with default 0) for conversation archiving.
         AutoMigration(from = 54, to = 55),
+        // v56: workspaces adds sandbox_config / sandbox_id (both nullable, no
+        // default) for sandbox workspaces; pure column addition, existing rows
+        // keep null and need no data migration.
+        AutoMigration(from = 55, to = 56),
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
 abstract class AppDatabase : RoomDatabase() {
-    companion object { const val VERSION = 55 }
+    companion object { const val VERSION = 56 }
     abstract fun conversationDao(): ConversationDAO
 
     abstract fun conversationCompactionDao(): ConversationCompactionDAO

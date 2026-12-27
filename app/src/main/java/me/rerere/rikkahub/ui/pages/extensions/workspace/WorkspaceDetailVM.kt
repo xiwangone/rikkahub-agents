@@ -26,6 +26,8 @@ import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceShellBackend
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.workspace.WorkspaceStats
+import me.rerere.workspace.sandbox.SandboxPortMapping
+import me.rerere.workspace.sandbox.SandboxSessionState
 import me.rerere.workspace.ssh.SshAuthType
 import java.io.File
 import java.io.OutputStream
@@ -129,6 +131,176 @@ class WorkspaceDetailVM(
 
     fun dismissSettingsError() {
         _settingsError.value = null
+    }
+
+    private val _sandboxState = MutableStateFlow<SandboxSessionState?>(null)
+
+    /** 沙箱会话状态（null = 尚未创建会话或非沙箱工作区）。 */
+    val sandboxState = _sandboxState.asStateFlow()
+
+    private val _sandboxActionFailure = MutableStateFlow<String?>(null)
+
+    /** 沙箱动作（暂停/恢复/重置）失败原因，页面弹提示后清零，不静默吞掉。 */
+    val sandboxActionFailure = _sandboxActionFailure.asStateFlow()
+
+    fun dismissSandboxActionFailure() {
+        _sandboxActionFailure.value = null
+    }
+
+    fun refreshSandboxState() {
+        viewModelScope.launch {
+            runCatching { repository.sandboxState(id) }
+                .onSuccess {
+                    _sandboxState.value = it
+                    refreshSandboxPorts()
+                }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
+    }
+
+    /** 立即暂停沙箱会话保文件（停计费表），下次使用自动唤醒。 */
+    fun pauseSandbox() {
+        viewModelScope.launch {
+            runCatching { repository.pauseSandbox(id) }
+                .onSuccess { session -> _sandboxState.value = session?.state }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
+    }
+
+    fun resumeSandbox() {
+        viewModelScope.launch {
+            runCatching { repository.resumeSandbox(id) }
+                .onSuccess { session -> _sandboxState.value = session?.state }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
+    }
+
+    /** 重置沙箱会话：旧会话终止、文件删除后新建（UI 已明示并确认）。 */
+    fun resetSandbox() {
+        viewModelScope.launch {
+            runCatching { repository.resetSandboxSession(id) }
+                .onSuccess { session ->
+                    _sandboxState.value = session.state
+                    refresh()
+                }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
+    }
+
+    private val _sandboxPortMappings =
+        MutableStateFlow<List<SandboxPortMapping>>(emptyList())
+
+    /** 已声明端口映射（详情页列表与链接复制）。 */
+    val sandboxPortMappings = _sandboxPortMappings.asStateFlow()
+
+    private val _sandboxIdleRemainingMillis = MutableStateFlow<Long?>(null)
+
+    /** 距闲置暂停剩余毫秒；未知为 null（页面明示，不冒充）。 */
+    val sandboxIdleRemainingMillis = _sandboxIdleRemainingMillis.asStateFlow()
+
+    /** 刷新端口映射列表与闲置倒计时（不为此建会话、不解析云档 key）。 */
+    fun refreshSandboxPorts() {
+        viewModelScope.launch {
+            runCatching { repository.sandboxPortMappings(id) }
+                .onSuccess { _sandboxPortMappings.value = it }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+            tickSandboxIdle()
+        }
+    }
+
+    /** 倒计时每秒刷新（页面 LaunchedEffect 驱动）。 */
+    fun tickSandboxIdle() {
+        viewModelScope.launch {
+            runCatching { repository.sandboxIdleRemaining(id) }
+                .onSuccess { _sandboxIdleRemainingMillis.value = it }
+        }
+    }
+
+    /**
+     * 改公网开关：云档已有会话须 [resetConfirmed]（页面二次确认重置删文件），
+     * 自托管热开关。失败明示，不静默保持旧状态假装成功。
+     */
+    fun setSandboxPublicTraffic(allowed: Boolean, resetConfirmed: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setSandboxPublicTraffic(id, allowed, resetConfirmed) }
+                .onSuccess {
+                    refresh()
+                    refreshSandboxState()
+                    refreshSandboxPorts()
+                }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
+    }
+
+    /** 设置自托管自有反代/隧道域名后缀（热生效）。 */
+    fun setSandboxPublicHostBase(publicHostBase: String?) {
+        viewModelScope.launch {
+            runCatching { repository.setSandboxPublicHostBase(id, publicHostBase) }
+                .onSuccess {
+                    refresh()
+                    refreshSandboxPorts()
+                }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
+    }
+
+    /** 声明端口映射；登记失败明示，声明保留可移除。 */
+    fun declareSandboxPort(containerPort: Int) {
+        viewModelScope.launch {
+            runCatching { repository.declareSandboxPort(id, containerPort) }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+            refresh()
+            refreshSandboxPorts()
+        }
+    }
+
+    /** 移除端口声明（自托管同时断映射）。 */
+    fun removeSandboxPort(containerPort: Int) {
+        viewModelScope.launch {
+            runCatching { repository.removeSandboxPort(id, containerPort) }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+            refresh()
+            refreshSandboxPorts()
+        }
+    }
+
+    /** 开关凭证注入许可（默认禁；开启后实际注入仍走既有审批）。 */
+    fun setSandboxCredentialInjection(allowed: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setSandboxCredentialInjection(id, allowed) }
+                .onSuccess { refresh() }
+                .onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    _sandboxActionFailure.value = failure.message ?: failure.toString()
+                }
+        }
     }
 
     /** 把系统 CA 合并写入已安装 rootfs（修复缺 CA bundle 导致 https 不可用）。 */

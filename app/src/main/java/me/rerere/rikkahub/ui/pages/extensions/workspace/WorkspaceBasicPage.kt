@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -34,9 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,6 +97,9 @@ import me.rerere.workspace.WorkspaceShellBackend
 import me.rerere.workspace.WorkspaceStats
 import me.rerere.workspace.measureMirrorSpeeds
 import me.rerere.workspace.resolveMirrorProbeUrl
+import me.rerere.workspace.sandbox.SandboxPortMapping
+import me.rerere.workspace.sandbox.SandboxProviderType
+import me.rerere.workspace.sandbox.SandboxSessionState
 
 @Composable
 internal fun WorkspaceBasicPage(
@@ -123,6 +129,17 @@ internal fun WorkspaceBasicPage(
     onBackendChange: (WorkspaceShellBackend) -> Unit = { target ->
         onChrootEnabledChange(target == WorkspaceShellBackend.ROOT_CHROOT)
     },
+    sandboxState: SandboxSessionState? = null,
+    onPauseSandbox: () -> Unit = {},
+    onResumeSandbox: () -> Unit = {},
+    onResetSandbox: () -> Unit = {},
+    onSandboxCredentialInjectionChange: (Boolean) -> Unit = {},
+    sandboxPortMappings: List<SandboxPortMapping> = emptyList(),
+    sandboxIdleRemainingMillis: Long? = null,
+    onSandboxPublicTrafficChange: (Boolean, Boolean) -> Unit = { _, _ -> },
+    onSandboxPublicHostBaseChange: (String?) -> Unit = {},
+    onDeclareSandboxPort: (Int) -> Unit = {},
+    onRemoveSandboxPort: (Int) -> Unit = {},
 ) {
     var mirrorPicker by remember { mutableStateOf<MirrorPick?>(null) }
     val scope = rememberCoroutineScope()
@@ -132,6 +149,7 @@ internal fun WorkspaceBasicPage(
     var showChrootConfirm by remember { mutableStateOf(false) }
     val shellStatus = workspace?.shellStatus
     val remote = workspace?.isSsh() == true
+    val sandbox = workspace?.isSandbox() == true
     val remoteSettings = if (remote) workspace?.sshSettings() else null
     val installing = installProgress != null || shellStatus == WorkspaceShellStatus.INSTALLING.name || upgradingPackages
     val rootfsReady = shellStatus == WorkspaceShellStatus.READY.name
@@ -211,7 +229,7 @@ internal fun WorkspaceBasicPage(
                             )
                         },
                     )
-                } else {
+                } else if (!sandbox) {
                     item(
                         leadingContent = { CardGroupIcon(HugeIcons.Database02) },
                         headlineContent = { Text(stringResource(R.string.workspace_detail_stats_disk)) },
@@ -281,7 +299,7 @@ internal fun WorkspaceBasicPage(
             }
         }
 
-        if (!remote) {
+        if (!remote && !sandbox) {
             item {
                 CardGroup(
                     title = { Text(stringResource(R.string.workspace_detail_enable_shell)) },
@@ -510,6 +528,25 @@ internal fun WorkspaceBasicPage(
             }
         }
 
+        if (sandbox && workspace != null) {
+            item {
+                SandboxDetailCard(
+                    workspace = workspace,
+                    sandboxState = sandboxState,
+                    onPauseSandbox = onPauseSandbox,
+                    onResumeSandbox = onResumeSandbox,
+                    onResetSandbox = onResetSandbox,
+                    onCredentialInjectionChange = onSandboxCredentialInjectionChange,
+                    portMappings = sandboxPortMappings,
+                    idleRemainingMillis = sandboxIdleRemainingMillis,
+                    onPublicTrafficChange = onSandboxPublicTrafficChange,
+                    onPublicHostBaseChange = onSandboxPublicHostBaseChange,
+                    onDeclarePort = onDeclareSandboxPort,
+                    onRemovePort = onRemoveSandboxPort,
+                )
+            }
+        }
+
         item {
             WorkspaceToolApprovalCard(
                 workspace = workspace,
@@ -698,4 +735,396 @@ private fun RootfsProgress(progress: RootfsInstallProgress) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * 沙箱详情卡：provider / 会话状态（运行/暂停/丢失）/ 计费与数据边界 /
+ * 闲置倒计时 / 公网开关（云档改动重置确认、自托管热开关）/
+ * 自有反代域名 / 端口列表与链接复制 / 丢失恢复入口（重建确认，
+ * 不自动重跑）/ 凭证注入开关（默认禁）/ 立即暂停 / 恢复 / 重置。
+ */
+@Composable
+private fun SandboxDetailCard(
+    workspace: WorkspaceEntity,
+    sandboxState: SandboxSessionState?,
+    portMappings: List<SandboxPortMapping>,
+    idleRemainingMillis: Long?,
+    onPauseSandbox: () -> Unit,
+    onResumeSandbox: () -> Unit,
+    onResetSandbox: () -> Unit,
+    onCredentialInjectionChange: (Boolean) -> Unit,
+    onPublicTrafficChange: (Boolean, Boolean) -> Unit,
+    onPublicHostBaseChange: (String?) -> Unit,
+    onDeclarePort: (Int) -> Unit,
+    onRemovePort: (Int) -> Unit,
+) {
+    val config = runCatching { workspace.sandboxSettings() }.getOrNull()
+    val provider = config?.providerType
+    val isCloud = provider != null && provider != SandboxProviderType.SELF_HOSTED
+    val hasSession = workspace.sandboxId != null
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var pendingPublicTraffic by remember { mutableStateOf<Boolean?>(null) }
+    var hostBaseDraft by remember(config?.publicHostBase) {
+        mutableStateOf(config?.publicHostBase.orEmpty())
+    }
+    var portDraft by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    val stateLabel = when (sandboxState) {
+        null -> stringResource(R.string.workspace_sandbox_state_not_created)
+        SandboxSessionState.CREATING -> stringResource(R.string.workspace_sandbox_state_creating)
+        SandboxSessionState.RUNNING -> stringResource(R.string.workspace_sandbox_state_running)
+        SandboxSessionState.PAUSED -> stringResource(R.string.workspace_sandbox_state_paused)
+        SandboxSessionState.TERMINATED -> stringResource(R.string.workspace_sandbox_state_terminated)
+        SandboxSessionState.LOST -> stringResource(R.string.workspace_sandbox_state_lost)
+    }
+    CardGroup(
+        title = { Text(stringResource(R.string.workspace_sandbox_detail_title)) },
+    ) {
+        item(
+            leadingContent = { CardGroupIcon(HugeIcons.CloudServer) },
+            headlineContent = {
+                Text(
+                    stringResource(
+                        R.string.workspace_sandbox_detail_provider,
+                        provider?.name ?: "-",
+                    ),
+                )
+            },
+            supportingContent = {
+                Column {
+                    Text(stringResource(R.string.workspace_sandbox_detail_state, stateLabel))
+                    Text(
+                        stringResource(
+                            if (isCloud) {
+                                R.string.workspace_sandbox_billing_cloud
+                            } else {
+                                R.string.workspace_sandbox_billing_self
+                            },
+                        ),
+                    )
+                    if (config?.allowPublicTraffic == true) {
+                        Text(stringResource(R.string.workspace_sandbox_public_traffic_on))
+                    }
+                }
+            },
+        )
+        item(
+            leadingContent = { CardGroupIcon(HugeIcons.Shield01) },
+            headlineContent = {
+                Text(
+                    stringResource(
+                        if (isCloud) {
+                            R.string.workspace_sandbox_cloud_boundary
+                        } else {
+                            R.string.workspace_sandbox_boundary
+                        },
+                    ),
+                )
+            },
+        )
+        if (sandboxState == SandboxSessionState.LOST ||
+            sandboxState == SandboxSessionState.TERMINATED
+        ) {
+            item(
+                leadingContent = { CardGroupIcon(HugeIcons.Refresh01) },
+                headlineContent = {
+                    Text(stringResource(R.string.workspace_sandbox_lost_title))
+                },
+                supportingContent = {
+                    Column {
+                        Text(stringResource(R.string.workspace_sandbox_lost_body))
+                        OutlinedButton(onClick = { showResetConfirm = true }) {
+                            Text(stringResource(R.string.workspace_sandbox_lost_rebuild))
+                        }
+                    }
+                },
+            )
+        }
+        if (config != null) {
+            item(
+                leadingContent = { CardGroupIcon(HugeIcons.Clock02) },
+                headlineContent = {
+                    Text(
+                        stringResource(
+                            R.string.workspace_sandbox_idle_config,
+                            config.idleTimeoutSeconds,
+                        ),
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        when {
+                            config.idleTimeoutSeconds <= 0 ->
+                                stringResource(R.string.workspace_sandbox_idle_off)
+
+                            sandboxState == SandboxSessionState.RUNNING &&
+                                idleRemainingMillis != null ->
+                                stringResource(
+                                    R.string.workspace_sandbox_idle_countdown,
+                                    formatSandboxCountdown(idleRemainingMillis),
+                                )
+
+                            else -> stringResource(R.string.workspace_sandbox_idle_unknown)
+                        },
+                    )
+                },
+            )
+            switchItem(
+                checked = config.allowPublicTraffic,
+                onCheckedChange = { requested ->
+                    // 云档已有会话：开关创建时生效，改动先二次确认重置删文件；
+                    // 自托管热开关、云档未建会话直接生效。
+                    if (isCloud && hasSession) {
+                        pendingPublicTraffic = requested
+                    } else {
+                        onPublicTrafficChange(requested, false)
+                    }
+                },
+                leadingContent = { CardGroupIcon(HugeIcons.Earth) },
+                supportingContent = {
+                    Text(
+                        stringResource(
+                            if (isCloud) {
+                                R.string.workspace_sandbox_public_traffic_desc
+                            } else {
+                                R.string.workspace_sandbox_public_traffic_hot_desc
+                            },
+                        ),
+                    )
+                },
+                headlineContent = {
+                    Text(stringResource(R.string.workspace_sandbox_public_traffic))
+                },
+            )
+            if (!isCloud) {
+                formItem {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = hostBaseDraft,
+                            onValueChange = { hostBaseDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.workspace_sandbox_public_host_base_label,
+                                    ),
+                                )
+                            },
+                            supportingText = {
+                                Text(
+                                    stringResource(
+                                        R.string.workspace_sandbox_public_host_base_hint,
+                                    ),
+                                )
+                            },
+                            singleLine = true,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                onPublicHostBaseChange(
+                                    hostBaseDraft.trim().takeIf { it.isNotEmpty() },
+                                )
+                            },
+                            enabled = hostBaseDraft.trim() != config.publicHostBase.orEmpty(),
+                        ) {
+                            Text(stringResource(R.string.common_save))
+                        }
+                    }
+                }
+            }
+            item(
+                leadingContent = { CardGroupIcon(HugeIcons.LeftToRightListBullet) },
+                headlineContent = {
+                    Text(stringResource(R.string.workspace_sandbox_ports_title))
+                },
+                supportingContent = {
+                    if (portMappings.isEmpty()) {
+                        Text(stringResource(R.string.workspace_sandbox_ports_empty))
+                    } else if (config.allowPublicTraffic) {
+                        Text(stringResource(R.string.workspace_sandbox_port_link_hint))
+                    }
+                },
+            )
+            portMappings.forEach { mapping ->
+                item(
+                    headlineContent = { Text(mapping.containerPort.toString()) },
+                    supportingContent = {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val url = mapping.publicUrl
+                            if (url != null) {
+                                Text(url)
+                            } else {
+                                Text(
+                                    stringResource(
+                                        when {
+                                            !config.allowPublicTraffic ->
+                                                R.string.workspace_sandbox_port_no_link_off
+
+                                            !hasSession ->
+                                                R.string.workspace_sandbox_port_no_session
+
+                                            !isCloud && config.publicHostBase.isNullOrBlank() ->
+                                                R.string.workspace_sandbox_port_no_link_no_host
+
+                                            else ->
+                                                R.string.workspace_sandbox_port_no_link_unknown
+                                        },
+                                    ),
+                                )
+                            }
+                            mapping.tunnelState?.let { tunnelState ->
+                                Text(
+                                    stringResource(
+                                        R.string.workspace_sandbox_port_state,
+                                        tunnelState.name,
+                                    ),
+                                )
+                            }
+                            mapping.reason?.let { Text(it) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (url != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(url))
+                                        },
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                R.string.workspace_sandbox_port_copy,
+                                            ),
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { onRemovePort(mapping.containerPort) },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.workspace_sandbox_port_remove,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+            formItem {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = portDraft,
+                        onValueChange = { value ->
+                            portDraft = value.filter { it.isDigit() }.take(5)
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = {
+                            Text(stringResource(R.string.workspace_sandbox_port_label))
+                        },
+                        singleLine = true,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            portDraft.toIntOrNull()?.let { port ->
+                                onDeclarePort(port)
+                                portDraft = ""
+                            }
+                        },
+                        enabled = portDraft.toIntOrNull() in 1..65535,
+                    ) {
+                        Text(stringResource(R.string.workspace_sandbox_port_add))
+                    }
+                }
+            }
+        }
+        if (isCloud && config != null) {
+            switchItem(
+                checked = config.credentialInjectionAllowed,
+                onCheckedChange = onCredentialInjectionChange,
+                leadingContent = { CardGroupIcon(HugeIcons.Key01) },
+                supportingContent = {
+                    Text(stringResource(R.string.workspace_sandbox_credential_injection_desc))
+                },
+                headlineContent = {
+                    Text(stringResource(R.string.workspace_sandbox_credential_injection))
+                },
+            )
+        }
+        formItem {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (sandboxState == SandboxSessionState.PAUSED) {
+                    OutlinedButton(onClick = onResumeSandbox) {
+                        Text(stringResource(R.string.workspace_sandbox_resume_now))
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onPauseSandbox,
+                        enabled = sandboxState == SandboxSessionState.RUNNING,
+                    ) {
+                        Text(stringResource(R.string.workspace_sandbox_pause_now))
+                    }
+                }
+                OutlinedButton(onClick = { showResetConfirm = true }) {
+                    Text(stringResource(R.string.workspace_sandbox_reset))
+                }
+            }
+        }
+    }
+    pendingPublicTraffic?.let { requested ->
+        AlertDialog(
+            onDismissRequest = { pendingPublicTraffic = null },
+            title = { Text(stringResource(R.string.workspace_sandbox_public_reset_title)) },
+            text = { Text(stringResource(R.string.workspace_sandbox_public_reset_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingPublicTraffic = null
+                        onPublicTrafficChange(requested, true)
+                    },
+                ) {
+                    Text(stringResource(R.string.workspace_sandbox_public_reset_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPublicTraffic = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text(stringResource(R.string.workspace_sandbox_reset_confirm_title)) },
+            text = { Text(stringResource(R.string.workspace_sandbox_reset_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirm = false
+                        onResetSandbox()
+                    },
+                ) {
+                    Text(stringResource(R.string.workspace_sandbox_reset))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+}
+
+/** 闲置倒计时 mm:ss 展示（纯格式化，不冒充剩余时间来源）。 */
+internal fun formatSandboxCountdown(remainingMillis: Long): String {
+    val totalSeconds = (remainingMillis.coerceAtLeast(0) + 999) / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%d:%02d".format(minutes, seconds)
 }

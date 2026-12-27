@@ -208,4 +208,62 @@ class WorkspaceReminderTransformerTest {
         assertTrue(remotePrompt.contains("skill_get_content"))
         assertTrue(remotePrompt.contains("/upload/"))
     }
+
+    private fun sandboxWorkspace(allowPublic: Boolean) = WorkspaceEntity(
+        id = "sb-1",
+        name = "cloud-box",
+        root = "sb-1",
+        type = me.rerere.workspace.WorkspaceType.SANDBOX.name,
+        sandboxConfig = me.rerere.workspace.sandbox.SandboxConfig(
+            providerType = me.rerere.workspace.sandbox.SandboxProviderType.E2B,
+            allowPublicTraffic = allowPublic,
+            apiKeyRef = "\$\$SANDBOX_KEY",
+            declaredPorts = listOf(8000),
+        ).encode(),
+        sandboxId = "abc123",
+        shellStatus = WorkspaceShellStatus.READY.name,
+        createdAt = 0L,
+        updatedAt = 0L,
+    )
+
+    @Test
+    fun `sandbox prompt with public on explains SANDBOX_HOST link form`() {
+        val prompt = buildWorkspaceReminder(
+            workspace = sandboxWorkspace(allowPublic = true),
+            hasAnyWorkspace = true,
+        )
+        requireNotNull(prompt)
+        assertTrue(prompt.contains("sandbox type: E2B"))
+        assertTrue(prompt.contains("SANDBOX_HOST"))
+        assertTrue(prompt.contains("https://<port>-\$SANDBOX_HOST"))
+        assertTrue(prompt.contains("Anyone with the link"))
+        assertTrue(prompt.contains("billed by running time"))
+        assertTrue(prompt.contains("Declared public ports: 8000"))
+        assertTrue(prompt.contains("nothing is re-run automatically"))
+    }
+
+    @Test
+    fun `sandbox prompt with public off states no public address`() {
+        val prompt = buildWorkspaceReminder(
+            workspace = sandboxWorkspace(allowPublic = false),
+            hasAnyWorkspace = true,
+        )
+        requireNotNull(prompt)
+        assertTrue(prompt.contains("Public port access is OFF"))
+        assertTrue(prompt.contains("no public address"))
+        assertTrue(prompt.contains("Do not invent"))
+        assertFalse(prompt.contains("Declared public ports"))
+    }
+
+    @Test
+    fun `bound workspaces intro carries sandbox type and public state`() {
+        val main = workspace(WorkspaceShellStatus.READY, "main")
+        val prompt = buildWorkspaceReminder(
+            workspace = main,
+            hasAnyWorkspace = true,
+            extraWorkspaces = listOf(sandboxWorkspace(allowPublic = true)),
+        )
+        requireNotNull(prompt)
+        assertTrue(prompt.contains("sandbox/E2B, public port access ON"))
+    }
 }

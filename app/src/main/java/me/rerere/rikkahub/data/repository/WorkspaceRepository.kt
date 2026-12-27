@@ -529,6 +529,67 @@ class WorkspaceRepository(
 
     suspend fun saveSsh(id: String?, draft: SshWorkspaceDraft): WorkspaceEntity = saveSshImpl(id, draft)
 
+    /** 创建自托管沙箱工作区，宿主复用已有 SSH 工作区的连接配置。 */
+    suspend fun createSandboxSelfHosted(
+        name: String,
+        sourceWorkspaceId: String,
+        config: me.rerere.workspace.sandbox.SandboxConfig =
+            me.rerere.workspace.sandbox.SandboxConfig(
+                providerType = me.rerere.workspace.sandbox.SandboxProviderType.SELF_HOSTED,
+            ),
+    ): WorkspaceEntity = createSandboxSelfHostedImpl(name, sourceWorkspaceId, config)
+
+    /** 创建外部云沙箱工作区（E2B / 千问 / 自定义），只建档、会话首次使用时创建。 */
+    suspend fun createSandboxCloud(
+        name: String,
+        config: me.rerere.workspace.sandbox.SandboxConfig,
+    ): WorkspaceEntity = createSandboxCloudImpl(name, config)
+
+    /** 凭证库条目名清单（只回名字），供创建云沙箱时选择 apiKeyRef。 */
+    suspend fun sandboxCredentialNames(): List<String> = sandboxCredentialNamesImpl()
+
+    /** 沙箱会话当前状态；无会话返回 null，不为查状态而建会话。 */
+    suspend fun sandboxState(id: String) = sandboxStateImpl(id)
+
+    /** 开关云沙箱凭证注入许可（默认禁；开启后仍走既有 env 注入审批）。 */
+    suspend fun setSandboxCredentialInjection(id: String, allowed: Boolean) =
+        setSandboxCredentialInjectionImpl(id, allowed)
+
+    suspend fun pauseSandbox(id: String) = pauseSandboxImpl(id)
+
+    suspend fun resumeSandbox(id: String) = resumeSandboxImpl(id)
+
+    /** 显式重置沙箱会话（会话丢失后的恢复入口，不自动重跑旧命令）。 */
+    suspend fun resetSandboxSession(id: String) = resetSandboxSessionImpl(id)
+
+    /**
+     * 改公网端口开关：自托管热开关（关闭即断映射），云档创建时生效、
+     * 已有会话时须重置删文件（未确认时返回 REQUIRES_RESET 不改动）。
+     */
+    suspend fun setSandboxPublicTraffic(
+        id: String,
+        allowed: Boolean,
+        resetConfirmed: Boolean = false,
+    ) = setSandboxPublicTrafficImpl(id, allowed, resetConfirmed)
+
+    /** 设置自托管档自有反代/隧道域名后缀。 */
+    suspend fun setSandboxPublicHostBase(id: String, publicHostBase: String?) =
+        setSandboxPublicHostBaseImpl(id, publicHostBase)
+
+    /** 声明端口映射（持久化 + 会话存在时立即登记）。 */
+    suspend fun declareSandboxPort(id: String, containerPort: Int) =
+        declareSandboxPortImpl(id, containerPort)
+
+    /** 移除端口声明（自托管同时断映射）。 */
+    suspend fun removeSandboxPort(id: String, containerPort: Int) =
+        removeSandboxPortImpl(id, containerPort)
+
+    /** 已声明端口映射列表（链接复制来源）。 */
+    suspend fun sandboxPortMappings(id: String) = sandboxPortMappingsImpl(id)
+
+    /** 距闲置自动暂停剩余毫秒；未知为 null。 */
+    suspend fun sandboxIdleRemaining(id: String) = sandboxIdleRemainingImpl(id)
+
     suspend fun rename(id: String, name: String): Boolean {
         val workspace = dao.getById(id) ?: return false
         val finalName = name.trim().ifBlank { workspace.name }
@@ -729,10 +790,12 @@ class WorkspaceRepository(
 
     /** 工作区在执行环境内的目录约定, 工作区不存在时返回 null; 不解密凭据也不建立连接 */
     suspend fun layout(id: String): WorkspaceLayout? = dao.getById(id)?.let { workspace ->
-        if (workspace.isSsh()) {
-            workspace.sshSettings()?.let { SshWorkspaceBackend.layoutOf(it.remoteDir) }
-        } else {
-            manager.layout(workspace.extraBindMounts())
+        when {
+            workspace.isSsh() ->
+                workspace.sshSettings()?.let { SshWorkspaceBackend.layoutOf(it.remoteDir) }
+
+            workspace.isSandbox() -> workspace.workspaceDir()?.let { SshWorkspaceBackend.layoutOf(it) }
+            else -> manager.layout(workspace.extraBindMounts())
         }
     }
 
@@ -913,7 +976,9 @@ class WorkspaceRepository(
     /** 执行命令实际使用的 shell 路径; 远程工作区要先连接, 没有 Rootfs 的本地工作区返回 null */
     suspend fun readShellPath(id: String): String? = withContext(Dispatchers.IO) {
         val workspace = dao.getById(id) ?: return@withContext null
-        if (!workspace.isSsh() && !manager.hasRootfs(workspace.root)) return@withContext null
+        if (!workspace.isSsh() && !workspace.isSandbox() && !manager.hasRootfs(workspace.root)) {
+            return@withContext null
+        }
         runCatching { backendOf(workspace).shell() }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
@@ -995,7 +1060,8 @@ class WorkspaceRepository(
         // runInterruptible 让协程取消转化为线程中断，从而打断阻塞的 Process.waitFor 并杀掉进程
         // ⚠ backendOf 是 suspend（可能要解析 SSH 凭证），必须在 runInterruptible 之外先取好；
         //   后端方法本身都是阻塞调用，所以 lambda 里只放非 suspend 的调用。
-        val sshBackend = if (workspace.isSsh()) backendOf(workspace) else null
+        // 沙箱同样走 backendOf（会话隔离包装），不能落到本地 manager。
+        val sshBackend = if (workspace.isSsh() || workspace.isSandbox()) backendOf(workspace) else null
         return runInterruptible(Dispatchers.IO) {
             if (sshBackend != null) {
                 sshBackend.executeCommand(command, cwd, timeoutMillis, stdin, env)
@@ -1178,8 +1244,16 @@ class WorkspaceRepository(
         return renamed.size
     }
 
-    suspend fun delete(id: String): Boolean {
+    /**
+     * 删除工作区。沙箱工作区连带终止会话；终止失败且 [force] 为 false 时抛
+     * SandboxTerminationException 明示并保留记录，force=true 时仍然删除
+     * （宿主上可能残留会话目录）。
+     */
+    suspend fun delete(id: String, force: Boolean = false): Boolean {
         val workspace = dao.getById(id) ?: return false
+        if (workspace.isSandbox()) {
+            terminateSandboxForDelete(workspace, force)
+        }
         sshPool.close(id)
         // 远程后台任务：工作区删掉时顺带杀掉它的远端任务（尽力而为，杀不掉只记日志
         // 不阻断删除）；无论杀没杀掉，指向已删工作区的记录都清掉，不留悬空记录。

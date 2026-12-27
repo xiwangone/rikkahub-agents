@@ -104,6 +104,26 @@ fun WorkspaceDetailPage(id: String) {
     val chrootBackendReady = vm.chrootBackendReady
     val stats by vm.stats.collectAsStateWithLifecycle()
     val needsCredential by vm.needsCredential.collectAsStateWithLifecycle()
+    val sandboxState by vm.sandboxState.collectAsStateWithLifecycle()
+    val sandboxActionFailure by vm.sandboxActionFailure.collectAsStateWithLifecycle()
+    val sandboxPortMappings by vm.sandboxPortMappings.collectAsStateWithLifecycle()
+    val sandboxIdleRemainingMillis by vm.sandboxIdleRemainingMillis
+        .collectAsStateWithLifecycle()
+    LaunchedEffect(state.workspace?.id, state.workspace?.isSandbox()) {
+        if (state.workspace?.isSandbox() == true) {
+            vm.refreshSandboxState()
+            vm.refreshSandboxPorts()
+        }
+    }
+    // 闲置倒计时每秒刷新；非沙箱不跑。
+    LaunchedEffect(state.workspace?.isSandbox()) {
+        if (state.workspace?.isSandbox() == true) {
+            while (true) {
+                kotlinx.coroutines.delay(1_000)
+                vm.tickSandboxIdle()
+            }
+        }
+    }
     // 一次性凭据随进程失效：直接请用户重输，不把异常文案塞进文件页
     if (needsCredential) {
         val authType = state.workspace?.sshSettings()?.authType ?: SshAuthType.PASSWORD
@@ -130,6 +150,15 @@ fun WorkspaceDetailPage(id: String) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    LaunchedEffect(sandboxActionFailure) {
+        sandboxActionFailure?.let {
+            toaster.show(
+                message = resources.getString(R.string.workspace_sandbox_action_failed, it),
+                type = ToastType.Error,
+            )
+            vm.dismissSandboxActionFailure()
+        }
+    }
     // 导入目标在点导入按钮时固定：选完文件后即使切换目录/存储区，文件仍落到当时所在目录。
     var pendingImportTarget by remember {
         mutableStateOf<Pair<me.rerere.workspace.WorkspaceStorageArea, String>?>(null)
@@ -505,6 +534,18 @@ fun WorkspaceDetailPage(id: String) {
                             backendFallbackReason = backendFallbackReason,
                             onBackendChange = vm::setShellBackend,
                             onSetTags = vm::setTags,
+                            sandboxState = sandboxState,
+                            onPauseSandbox = vm::pauseSandbox,
+                            onResumeSandbox = vm::resumeSandbox,
+                            onResetSandbox = vm::resetSandbox,
+                            onSandboxCredentialInjectionChange =
+                                vm::setSandboxCredentialInjection,
+                            sandboxPortMappings = sandboxPortMappings,
+                            sandboxIdleRemainingMillis = sandboxIdleRemainingMillis,
+                            onSandboxPublicTrafficChange = vm::setSandboxPublicTraffic,
+                            onSandboxPublicHostBaseChange = vm::setSandboxPublicHostBase,
+                            onDeclareSandboxPort = vm::declareSandboxPort,
+                            onRemoveSandboxPort = vm::removeSandboxPort,
                         )
                     }
 

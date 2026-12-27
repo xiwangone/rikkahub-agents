@@ -253,10 +253,11 @@ internal fun buildWorkspaceReminder(
     extraWorkspaces: List<WorkspaceEntity> = emptyList(),
 ): String? = when {
     workspace != null && workspace.shellStatus == WorkspaceShellStatus.READY.name ->
-        (if (workspace.isSsh()) {
-            buildRemoteWorkspacePrompt(workspace, cwd, distroName, shellPath, layout, hostSummary)
-        } else {
-            buildWorkspacePrompt(workspace, cwd, distroName, shellPath)
+        (when {
+            workspace.isSandbox() -> buildSandboxWorkspacePrompt(workspace, cwd, layout)
+            workspace.isSsh() ->
+                buildRemoteWorkspacePrompt(workspace, cwd, distroName, shellPath, layout, hostSummary)
+            else -> buildWorkspacePrompt(workspace, cwd, distroName, shellPath)
         }) + boundWorkspacesIntro(workspace, extraWorkspaces)
 
     workspace != null -> buildWorkspaceNotReadyPrompt(workspace)
@@ -264,6 +265,67 @@ internal fun buildWorkspaceReminder(
     hasAnyWorkspace -> buildWorkspaceUnboundPrompt()
 
     else -> null
+}
+
+/**
+ * 沙箱工作区提示：写明沙箱类型、计费/数据边界与公网状态。
+ * 公网开启时命令环境注入 SANDBOX_HOST，链接拼法 https://<port>-$SANDBOX_HOST，
+ * 链接人人可开、闲置暂停即失效；关闭时明示无公网地址、不要编造链接。
+ */
+private fun buildSandboxWorkspacePrompt(
+    workspace: WorkspaceEntity,
+    cwd: String? = null,
+    layout: WorkspaceLayout? = null,
+): String = buildString {
+    val config = runCatching { workspace.sandboxSettings() }.getOrNull()
+    val provider = config?.providerType
+    val isCloud = provider != null &&
+        provider != me.rerere.workspace.sandbox.SandboxProviderType.SELF_HOSTED
+    val filesDir = layout?.workspaceDir ?: workspace.workspaceDir() ?: "the workspace directory"
+    appendLine("<workspace>")
+    appendLine(
+        "You have access to a sandbox workspace named \"${workspace.name}\" " +
+            "(sandbox type: ${provider?.name ?: "unknown"}).",
+    )
+    appendLine("- Its label is `${workspace.label()}`; use that label (not the plain name) as the 'workspace' parameter when targeting a workspace explicitly. Use workspace_list to see other workspaces, their sandbox type and public-traffic state.")
+    appendLine("- The workspace directory is `$filesDir`. Use it as your working directory; files written there persist while the sandbox session exists.")
+    if (isCloud) {
+        appendLine("- This sandbox runs on a third-party cloud and is billed by running time. Files, commands and output leave the user's own machines. Idle sessions pause automatically (files kept) and wake on next use.")
+    } else {
+        appendLine("- This is a self-hosted sandbox on the user's own machine: files and commands stay on that machine, with no per-second billing. Idle sessions may pause automatically (files kept) and wake on next use.")
+    }
+    appendLine("- If the session is lost (reclaimed by the provider or deleted on the host), tools fail explicitly and nothing is re-run automatically. Tell the user and let them reset the session from the workspace detail page; do not assume files still exist.")
+    if (config?.allowPublicTraffic == true) {
+        appendLine("- Public port access is ON for this sandbox. Shell commands get a SANDBOX_HOST environment variable; a service listening on port <port> inside the sandbox is reachable at https://<port>-\$SANDBOX_HOST (for example https://8000-\$SANDBOX_HOST). Anyone with the link can open it with no authentication, so never put secrets or admin interfaces behind it, and warn the user before sharing a link. Links stop working when the session pauses (idle timeout) or is reset.")
+        if (config.declaredPorts.isNotEmpty()) {
+            appendLine("- Declared public ports: ${config.declaredPorts.sorted().joinToString(", ")}.")
+        }
+    } else {
+        appendLine("- Public port access is OFF for this sandbox: there is no public address, SANDBOX_HOST is not set, and services inside the sandbox are not reachable from the internet. Do not invent or guess a public URL. The user can enable public port access in the workspace detail page" + if (isCloud) " (cloud sandboxes apply it at session creation; changing it requires a reset that deletes files)." else " (self-hosted sandboxes apply it immediately).")
+    }
+    appendLine("- Available tools: `workspace_read_file`, `workspace_write_file` / `workspace_edit_file` / `workspace_apply_edits`, `workspace_create_folder`, `workspace_read_folder`, `workspace_search_code`, `workspace_shell`. Background-task tools are NOT available in a sandbox; run long-lived services detached in a single shell command (setsid nohup ... >/tmp/task.log 2>&1 </dev/null &) and check them with pgrep/tail.")
+    appendLine("- Credential files (`.env`, private keys, `*.p12` / `*.pfx` / `*.jks` / `*.keystore`) come back redacted or with the content withheld: never re-read one through the shell (`cat`, `base64`) to bypass that, and ask the user if the content is genuinely needed.")
+    if (!cwd.isNullOrBlank()) {
+        appendLine("- Current working directory: `$cwd`. Use this as the default context for file operations and shell commands.")
+    }
+    append("</workspace>")
+}
+
+/** 绑定集介绍里的类型描述：沙箱带类型与公网状态，不只写 local/ssh。 */
+internal fun workspaceKindLabel(workspace: WorkspaceEntity): String = when {
+    workspace.isSandbox() -> {
+        val config = runCatching { workspace.sandboxSettings() }.getOrNull()
+        val provider = config?.providerType?.name ?: "unknown"
+        val publicState = if (config?.allowPublicTraffic == true) {
+            "public port access ON"
+        } else {
+            "public port access off"
+        }
+        "sandbox/$provider, $publicState"
+    }
+
+    workspace.isSsh() -> "remote SSH"
+    else -> "local"
 }
 
 private fun buildWorkspacePrompt(
@@ -365,6 +427,8 @@ private fun buildWorkspaceNotReadyPrompt(workspace: WorkspaceEntity): String = b
     appendLine("<workspace-setup>")
     appendLine("A workspace named \"${workspace.name}\" is bound to this assistant, but its Linux shell is not ready (status: ${workspace.shellStatus}), so the workspace tools (workspace_read_file, workspace_write_file, workspace_edit_file, workspace_create_folder, workspace_read_folder, workspace_shell, workspace_run_background, workspace_background_status, workspace_background_kill) are NOT available right now.")
     val howto = when {
+        workspace.isSandbox() ->
+            "this is a sandbox workspace whose session is not ready; ask them to open Extensions > Workspace, open this sandbox, check its session state (running/paused/lost) and provider settings, and reset the session there if it is lost (reset deletes files and is never done automatically)."
         workspace.isSsh() ->
             "this is a remote SSH workspace whose connection is not ready; ask them to open Extensions > Workspace, open this SSH workspace, verify the host/credentials, and save/test until the status shows Ready."
         workspace.shellStatus == WorkspaceShellStatus.INSTALLING.name ->
@@ -427,10 +491,10 @@ internal fun boundWorkspacesIntro(
     return buildString {
         appendLine()
         appendLine("<bound-workspaces>")
-        appendLine("This conversation binds ${extras.size + 1} workspaces. The main workspace is `${main.label()}` (${if (main.isSsh()) "remote SSH" else "local"}); the working directory, path completion and terminal follow it.")
+        appendLine("This conversation binds ${extras.size + 1} workspaces. The main workspace is `${main.label()}` (${workspaceKindLabel(main)}); the working directory, path completion and terminal follow it.")
         appendLine("Also bound:")
         extras.forEach { ws ->
-            appendLine("- `${ws.label()}` (${if (ws.isSsh()) "remote SSH" else "local"}, status: ${ws.shellStatus})")
+            appendLine("- `${ws.label()}` (${workspaceKindLabel(ws)}, status: ${ws.shellStatus})")
         }
         appendLine("The 'workspace' parameter of workspace_* tools is REQUIRED while multiple workspaces are bound: always pass the label of the workspace you mean to operate on, never assume the main one. Agent tools without a 'workspace' parameter always operate on the main workspace.")
         append("</bound-workspaces>")

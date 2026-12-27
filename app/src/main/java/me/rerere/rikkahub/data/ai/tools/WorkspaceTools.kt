@@ -95,6 +95,22 @@ suspend fun createWorkspaceTools(
         .mapNotNull { id -> allWorkspaces.firstOrNull { it.id == id }?.label() }
     val shellCwd = cwd?.let(layout::relativeToWorkspace)
     val supportsBackground = workspace.capabilities().backgroundShell
+    // 沙箱主区的类型与公网状态写进 shell 工具描述，模型不用猜链接拼法。
+    val sandboxNote = if (workspace.isSandbox()) {
+        val sandboxConfig = runCatching { workspace.sandboxSettings() }.getOrNull()
+        val provider = sandboxConfig?.providerType?.name ?: "unknown"
+        if (sandboxConfig?.allowPublicTraffic == true) {
+            "This workspace is a sandbox ($provider) with public port access ON: commands get " +
+                "SANDBOX_HOST in their environment and a service on port <port> is reachable at " +
+                "https://<port>-\$SANDBOX_HOST. Anyone with the link can open it; links die when " +
+                "the session pauses (idle) or is reset."
+        } else {
+            "This workspace is a sandbox ($provider) with public port access OFF: there is no " +
+                "public address and SANDBOX_HOST is not set. Do not invent a public URL."
+        }
+    } else {
+        null
+    }
     val isRemote = !workspace.capabilities().rootfs
 
     val workspaceTools = buildList {
@@ -104,7 +120,7 @@ suspend fun createWorkspaceTools(
         add(createEditFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createApplyEditsTool(workspaceId, approval, workspaceRepository))
         add(createDiffFileTool(workspaceId, layout, approval, workspaceRepository))
-        add(createShellTool(workspaceId, layout, approval, workspaceRepository, shellCwd, supportsBackground))
+        add(createShellTool(workspaceId, layout, approval, workspaceRepository, shellCwd, supportsBackground, sandboxNote))
         add(createCreateFolderTool(workspaceId, layout, approval, workspaceRepository))
         add(createReadFolderTool(workspaceId, layout, approval, workspaceRepository))
         // 后台任务：本地跑在本机进程里，远程走 SSH detached 进程（见 RemoteBackgroundTasks）；
@@ -612,9 +628,10 @@ private fun createShellTool(
     workspaceRepository: WorkspaceRepository,
     defaultCwd: String? = null,
     supportsBackground: Boolean = true,
+    sandboxNote: String? = null,
 ) = Tool(
     name = "workspace_shell",
-    description = buildShellToolDescription(layout, defaultCwd, supportsBackground),
+    description = buildShellToolDescription(layout, defaultCwd, supportsBackground, sandboxNote),
     parameters = {
         InputSchema.Obj(
             properties = shellToolSchema(defaultCwd, shellPresetsPath(layout)),
@@ -953,11 +970,14 @@ private fun createListTool(
 ): Tool = Tool(
     name = "workspace_list",
     description = buildString {
-        append("List all available workspaces with their label, id, name, type (local or ssh), workspaceDir, backgroundShell support, and shell status. ")
+        append("List all available workspaces with their label, id, name, type (local, ssh or sandbox), workspaceDir, backgroundShell support, and shell status. ")
         append("Use a workspace label (name#id-prefix, or the full id) as the 'workspace' parameter of workspace_shell / workspace_read_file / workspace_write_file / workspace_edit_file ")
         append("to run commands or access files in that workspace instead of the current one. A plain name is not accepted. ")
         append("Set include_orphans to also list directories under the workspace root that have no database record ")
         append("(left over by a failed create or a restored database; invisible in the UI). ")
+        append("Sandbox workspaces also report sandboxProvider, allowPublicTraffic, declaredPorts and whether a session exists; ")
+        append("when allowPublicTraffic is true, shell commands in that sandbox get SANDBOX_HOST and a service on port <port> is reachable at https://<port>-\$SANDBOX_HOST (anyone with the link can open it; links die when the session pauses). ")
+        append("When it is false there is no public address; do not invent one. ")
         append("Pass delete_orphans with names reported by include_orphans to remove them.")
     },
     parameters = {
@@ -1015,11 +1035,11 @@ private fun createListTool(
                                     put("label", w.label())
                                     put("id", w.id)
                                     put("name", w.name)
-                                    put("type", if (w.isSsh()) "ssh" else "local")
+                                    put("type", w.typeLabel())
                                     put("workspaceDir", w.workspaceDir() ?: WorkspaceManager.ROOTFS_WORKSPACE_DIR)
                                     put("backgroundShell", w.capabilities().backgroundShell)
                                     put("shellStatus", w.shellStatus)
-                                    w.lastAccessAt?.let { put("lastAccessAt", it) }
+                                    putSandboxListFields(w)
                                 }
                             )
                         }

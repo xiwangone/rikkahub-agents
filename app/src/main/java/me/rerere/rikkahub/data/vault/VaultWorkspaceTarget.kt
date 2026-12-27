@@ -41,7 +41,8 @@ internal suspend fun resolveVaultWorkspace(
     if (want == null) {
         // 缺省只允许本地工作区：列表第一个若是 SSH 工作区，明文导出会直接落到远端。
         // 没有本地工作区时报错、要求显式指定目标（+ confirm=true 二次确认），不静默回退到远程。
-        val ws = all.firstOrNull { !it.isSsh() }
+        // 沙箱文件同样不在本机（自托管在宿主机器上），缺省目标同样排除。
+        val ws = all.firstOrNull { it.capabilities().localFiles }
             ?: return Result.failure(
                 IllegalStateException(
                     "No local workspace: refusing to write plaintext credentials to a remote workspace by default. " +
@@ -57,7 +58,14 @@ internal suspend fun resolveVaultWorkspace(
                     "Available: " + all.joinToString(", ") { it.label() },
             ),
         )
-    return Result.success(VaultWorkspaceTarget(hit.id, hit.name, isFallback = false, isSsh = hit.isSsh()))
+    return Result.success(
+        VaultWorkspaceTarget(
+            hit.id,
+            hit.name,
+            isFallback = false,
+            isSsh = hit.isSsh() || hit.isSandbox(),
+        )
+    )
 }
 
 /**

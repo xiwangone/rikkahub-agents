@@ -396,15 +396,34 @@ internal fun String.toShellStatusLabel(): String =
         else -> lowercase()
     }
 
-/** 列表里的一行状态：远程工作区显示连的是哪台机器，本地显示 Rootfs 状态 */
+/**
+ * 列表里的一行状态：远程工作区显示连的是哪台机器，本地显示 Rootfs 状态。
+ * 沙箱公网开启时常驻标识贯穿列表与绑定选择面板（共用本函数），不只详情页。
+ */
 @Composable
 internal fun WorkspaceEntity.statusLabel(): String =
-    if (isSsh()) {
-        sshSettings()?.let { settings ->
+    when {
+        isSandbox() -> {
+            val base = sshSettings()?.let { settings ->
+                stringResource(R.string.workspace_status_sandbox, settings.username, settings.host)
+            } ?: stringResource(
+                R.string.workspace_status_sandbox_cloud,
+                runCatching { sandboxSettings().providerType.name }.getOrDefault("SANDBOX"),
+            )
+            val publicOn = runCatching { sandboxSettings().allowPublicTraffic }
+                .getOrDefault(false)
+            if (publicOn) {
+                base + " · " + stringResource(R.string.workspace_sandbox_public_badge)
+            } else {
+                base
+            }
+        }
+
+        isSsh() -> sshSettings()?.let { settings ->
             stringResource(R.string.workspace_status_ssh, settings.username, settings.host)
         } ?: stringResource(R.string.workspace_type_ssh)
-    } else {
-        shellStatus.toShellStatusLabel()
+
+        else -> shellStatus.toShellStatusLabel()
     }
 
 private val DEFAULT_ROOTFS_URL: String

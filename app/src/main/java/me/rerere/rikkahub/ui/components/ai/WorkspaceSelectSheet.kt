@@ -101,7 +101,11 @@ internal fun WorkspaceSelectSheet(
                         status = workspace.statusLabel(),
                         // 行图标按类型区分，与工作区列表页同口径：SSH 用云服务器、本地用代码文件夹。
                         // 以前全行都是同一个 Codesandbox，同名工作区分不清本地还是 SSH。
-                        icon = if (workspace.isSsh()) HugeIcons.CloudServer else HugeIcons.FolderCode,
+                        icon = if (workspace.isSsh() || workspace.isSandbox()) {
+                            HugeIcons.CloudServer
+                        } else {
+                            HugeIcons.FolderCode
+                        },
                         selected = isMain,
                         onClick = { onSelect(workspace.id) },
                         // 远程工作区可开关多选为额外绑定；本地固定单选主区，主区本身不再叠加。

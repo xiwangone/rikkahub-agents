@@ -13,6 +13,8 @@ import me.rerere.workspace.WorkspaceCapabilities
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceType
+import me.rerere.workspace.sandbox.SandboxConfig
+import me.rerere.workspace.sandbox.parseSandboxConfig
 import me.rerere.workspace.ssh.SshWorkspaceBackend
 import java.io.File
 import me.rerere.rikkahub.data.log.AppLog
@@ -55,8 +57,30 @@ data class WorkspaceEntity(
     // 挂载进 Rootfs 的共享存储目录 (WorkspaceStorageMount 列表的 JSON), 只对本地工作区生效
     @ColumnInfo("storage_mounts", defaultValue = "[]")
     val storageMounts: String = "[]",
+    // 沙箱工作区的通用配置 (SandboxConfig 的 JSON)；apiKeyRef 只存凭证库引用名，
+    // 自托管档的连接参数复用 ssh_config 列。非沙箱工作区为 null，旧数据免迁移。
+    @ColumnInfo("sandbox_config")
+    val sandboxConfig: String? = null,
+    // 当前沙箱会话 id；为空表示尚未创建会话，首次使用时创建并回填。
+    @ColumnInfo("sandbox_id")
+    val sandboxId: String? = null,
 ) {
     fun isSsh(): Boolean = type == WorkspaceType.SSH.name
+
+    fun isSandbox(): Boolean = type == WorkspaceType.SANDBOX.name
+
+    /** 工具面展示用的类型标签：local / ssh / sandbox。 */
+    fun typeLabel(): String = when {
+        isSandbox() -> "sandbox"
+        isSsh() -> "ssh"
+        else -> "local"
+    }
+
+    /**
+     * 解析沙箱配置。缺失或损坏抛 SandboxConfigException 明示，
+     * 不回退到本地/SSH 语义——回退会让命令悄悄跑到别处。
+     */
+    fun sandboxSettings(): SandboxConfig = parseSandboxConfig(sandboxConfig)
 
     /**
      * 模型用来指代这个工作区的标识：`name#id前8位`。
@@ -87,10 +111,21 @@ data class WorkspaceEntity(
 
     /** 工作区文件目录在执行环境内的绝对路径, 不需要连接即可得到, 供界面展示；SSH 配置解析失败时返回 null（调用方显示占位），不回退根目录。 */
     fun workspaceDir(): String? =
-        if (isSsh()) {
-            sshSettings()?.let { SshWorkspaceBackend.layoutOf(it.remoteDir).workspaceDir }
-        } else {
-            WorkspaceManager.ROOTFS_WORKSPACE_DIR
+        when {
+            isSsh() -> sshSettings()?.let { SshWorkspaceBackend.layoutOf(it.remoteDir).workspaceDir }
+            isSandbox() -> {
+                val ssh = sshSettings()
+                if (ssh != null) {
+                    // 自托管沙箱会话目录在宿主 remoteDir 下；会话未创建时只展示宿主目录。
+                    val hostDir = SshWorkspaceBackend.layoutOf(ssh.remoteDir).workspaceDir
+                    sandboxId?.let { "$hostDir/.sandbox/$it/workspace" } ?: hostDir
+                } else {
+                    // 外部云沙箱无 SSH 配置，文件区根为会话内固定目录。
+                    me.rerere.workspace.sandbox.SandboxConfig.CLOUD_WORKSPACE_DIR
+                }
+            }
+
+            else -> WorkspaceManager.ROOTFS_WORKSPACE_DIR
         }
 
     fun storageMountList(): List<WorkspaceStorageMount> {
