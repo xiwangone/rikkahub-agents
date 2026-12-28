@@ -2264,7 +2264,12 @@
   <string name="extensions_page_workspace_desc">Управление локальными рабочими каталогами, доступными для Agent</string>
   <string name="workspace_select">Выберите рабочее пространство</string>
   <string name="workspace_no_binding">Нет привязки</string>
-  <string name="workspace_extra_binding_desc">Нажмите, чтобы сделать основным. Удалённые добавляются переключателем.</string>
+  <string name="workspace_extra_binding_desc">Нажмите, чтобы сделать основным. Остальные добавляются переключателем.</string>
+  <string name="workspace_tools_need_main_ready">Инструменты рабочей области доступны только когда основная задана и готова; одних дополнительных привязок недостаточно.</string>
+  <string name="workspace_exclude">Исключить рабочую область</string>
+  <string name="workspace_excluded">Исключено</string>
+  <string name="workspace_excluded_desc">Исключено для этого ассистента</string>
+  <string name="workspace_binding_counts">Дополнительно: %1$d · Исключено: %2$d</string>
   <string name="workspace_bound_count">%1$s +%2$d ещё</string>
   <string name="workspace_manage">Управление рабочими пространствами</string>
   <string name="workspace_detail">Детали рабочего пространства</string>
@@ -5493,7 +5498,7 @@
   <string name="setting_acp_subagent_title">Внешний агент</string>
   <string name="setting_acp_subagent_switch">Включить</string>
   <string name="setting_acp_subagent_switch_desc">Подключать инструмент acp_subagent</string>
-  <string name="setting_acp_subagent_switch_ready">Настроено. Выберите ассистентов ниже (или в «Права ассистентов») — тогда инструмент будет добавлен.</string>
+  <string name="setting_acp_subagent_switch_ready">Имя хоста и команда заполнены (это значит только, что форма заполнена, а не что агент установлен или выполнен вход на хосте). Выберите ассистентов ниже — тогда инструмент будет добавлен; состояние входа отображается в карточке внешнего агента ниже.</string>
   <string name="setting_acp_subagent_not_configured">Перед включением выберите сохранённый SSH-хост и задайте команду агента ниже.</string>
   <string name="setting_acp_subagent_connection">Подключение</string>
   <string name="setting_acp_subagent_host">Сохранённый SSH-хост</string>
@@ -5512,6 +5517,7 @@
   <string name="setting_acp_subagent_assistants">Права ассистентов</string>
   <string name="setting_acp_subagent_assistants_all">Все ассистенты</string>
   <string name="setting_acp_subagent_assistants_desc">Выберите ассистентов, которым разрешён этот инструмент (то же, что одноимённый переключатель в разделе «Права ассистентов»).</string>
+  <string name="setting_acp_subagent_assistants_partial">Включено ассистентов: %1$d из %2$d (частичный выбор). Главный переключатель включён, только когда включены все.</string>
   <string name="setting_acp_subagent_setup_hint">Настройка: сначала установите программу агента на удалённом хосте и один раз войдите там (запустите её интерактивно по SSH), затем укажите команду выше, например agy acp. Если программы нет в удалённом PATH, укажите полный путь, например /root/.local/bin/agy acp. Каждая делегированная задача по-прежнему требует вашего подтверждения перед запуском.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">Отмена</string>
@@ -5726,6 +5732,7 @@
   <string name="agy_status_signed_out">На этом хосте вход не выполнен</string>
   <string name="agy_status_not_installed">agy не установлен на этом хосте</string>
   <string name="agy_status_failed">Проверка не удалась: %1$s</string>
+  <string name="agy_connect_button">Подключить</string>
   <string name="agy_status_recheck">Проверить снова</string>
   <string name="agy_bind_button">Привязать аккаунт</string>
   <string name="agy_rebind_button">Привязать заново</string>
@@ -5799,7 +5806,7 @@
     <string name="agy_usage_resets">сброс</string>
     <string name="agy_auto_connect_title">Автоподключение при открытии</string>
     <string name="agy_auto_connect_desc">Проверять хост и состояние входа при открытии страницы. По умолчанию выключено; при выключенном — подключение вручную кнопкой повторной проверки.</string>
-    <string name="agy_status_not_connected">Автоматически не подключено. Нажмите повторную проверку, чтобы проверить хост.</string>
+    <string name="agy_status_not_connected">Ещё не проверялось. Нажмите «Подключить», чтобы проверить цель.</string>
     <string name="agy_bind_expires_in">Истекает через %1$d:%2$02d</string>
     <string name="agy_mcp_mount_title">Подключить память и учётные данные через MCP</string>
     <string name="agy_mcp_mount_desc">По умолчанию выключено. Когда включено, сессии agy могут искать глобальную память и перечислять имена учётных данных и способ использования через MCP. Значения никогда не раскрываются; для внедрения нужно одобрение в приложении.</string>

@@ -27,21 +27,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.Alignment
@@ -82,6 +85,7 @@ import me.rerere.rikkahub.data.model.AssistantRegex
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
@@ -174,15 +178,28 @@ private fun AssistantPromptContent(
                     remember {
                         TextFieldState(initialText = assistant.systemPrompt)
                     }
+                // 本地状态即时响应，停顿后防抖落盘，离开页面兜底提交：
+                // 逐键落盘会让长提示词每次按键都走设置全量写与回流重组。
+                val latestOnUpdate by rememberUpdatedState(onUpdate)
                 LaunchedEffect(assistant.id) {
+                    @OptIn(FlowPreview::class)
                     snapshotFlow { systemPromptValue.text.toString() }
                         .drop(1)
                         .distinctUntilChanged()
+                        .debounce(SYSTEM_PROMPT_SAVE_DEBOUNCE_MS)
                         .collect { latestText ->
                             onUpdate { current ->
                                 if (current.systemPrompt == latestText) current else current.copy(systemPrompt = latestText)
                             }
                         }
+                }
+                DisposableEffect(assistant.id) {
+                    onDispose {
+                        val latestText = systemPromptValue.text.toString()
+                        latestOnUpdate { current ->
+                            if (current.systemPrompt == latestText) current else current.copy(systemPrompt = latestText)
+                        }
+                    }
                 }
 
                 TextArea(
@@ -299,13 +316,11 @@ private fun AssistantPromptContent(
                 },
             ) {
                 val missingMessage = "{{ message }}" !in assistant.messageTemplate
-                OutlinedTextField(
+                DeferredTextField(
                     value = assistant.messageTemplate,
-                    onValueChange = {
-                        onUpdate { current -> current.copy(
-                                messageTemplate = it,
-                            )
-                        }
+                    onCommit = { template ->
+                        onUpdate { current -> current.copy(messageTemplate = template) }
+                        true
                     },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 5,
@@ -458,24 +473,27 @@ private fun AssistantPromptContent(
                             Icon(HugeIcons.Cancel01, stringResource(R.string.delete))
                         }
                     }
-                    OutlinedTextField(
-                        value = presetMessage.toText(),
-                        onValueChange = { text ->
-                            onUpdate { current -> current.copy(
-                                    presetMessages =
-                                        current.presetMessages.mapIndexed { i, msg ->
-                                            if (i == index) {
-                                                msg.copy(parts = listOf(UIMessagePart.Text(text)))
-                                            } else {
-                                                msg
-                                            }
-                                        },
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 6,
-                    )
+                    key(presetMessage.id) {
+                        DeferredTextField(
+                            value = presetMessage.toText(),
+                            onCommit = { text ->
+                                onUpdate { current -> current.copy(
+                                        presetMessages =
+                                            current.presetMessages.map { msg ->
+                                                if (msg.id == presetMessage.id) {
+                                                    msg.copy(parts = listOf(UIMessagePart.Text(text)))
+                                                } else {
+                                                    msg
+                                                }
+                                            },
+                                    )
+                                }
+                                true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 6,
+                        )
+                    }
                 }
             }
         }
@@ -622,13 +640,13 @@ private fun AssistantRegexCard(
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    DeferredTextField(
                         value = regex.name,
-                        onValueChange = { name ->
+                        onCommit = { name ->
                             onUpdate { current -> current.copy(
                                     regexes =
-                                        current.regexes.mapIndexed { i, reg ->
-                                            if (i == index) {
+                                        current.regexes.map { reg ->
+                                            if (reg.id == regex.id) {
                                                 reg.copy(name = name)
                                             } else {
                                                 reg
@@ -636,18 +654,19 @@ private fun AssistantRegexCard(
                                         },
                                 )
                             }
+                            true
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.assistant_page_regex_name)) },
                     )
 
-                    OutlinedTextField(
+                    DeferredTextField(
                         value = regex.findRegex,
-                        onValueChange = { findRegex ->
+                        onCommit = { findRegex ->
                             onUpdate { current -> current.copy(
                                     regexes =
-                                        current.regexes.mapIndexed { i, reg ->
-                                            if (i == index) {
+                                        current.regexes.map { reg ->
+                                            if (reg.id == regex.id) {
                                                 reg.copy(findRegex = findRegex)
                                             } else {
                                                 reg
@@ -655,19 +674,20 @@ private fun AssistantRegexCard(
                                         },
                                 )
                             }
+                            true
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.assistant_page_regex_find_regex)) },
                         placeholder = { Text(stringResource(R.string.assistant_page_regex_find_placeholder)) },
                     )
 
-                    OutlinedTextField(
+                    DeferredTextField(
                         value = regex.replaceString,
-                        onValueChange = { replaceString ->
+                        onCommit = { replaceString ->
                             onUpdate { current -> current.copy(
                                     regexes =
-                                        current.regexes.mapIndexed { i, reg ->
-                                            if (i == index) {
+                                        current.regexes.map { reg ->
+                                            if (reg.id == regex.id) {
                                                 reg.copy(replaceString = replaceString)
                                             } else {
                                                 reg
@@ -675,6 +695,7 @@ private fun AssistantRegexCard(
                                         },
                                 )
                             }
+                            true
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.assistant_page_regex_replace_string)) },
@@ -777,3 +798,5 @@ private fun AssistantRegexCard(
         Text(stringResource(R.string.common_delete_confirm_message, regex.name))
     }
 }
+
+private const val SYSTEM_PROMPT_SAVE_DEBOUNCE_MS = 500L

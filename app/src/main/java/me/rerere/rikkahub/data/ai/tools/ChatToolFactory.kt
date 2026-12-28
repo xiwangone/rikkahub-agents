@@ -278,6 +278,7 @@ class ChatToolFactory(
                 workspaceIdOverride ?: assistant.workspaceId?.toString(),
                 workspaceCwd,
                 assistant.extraWorkspaceIds.map { it.toString() }.toSet() + conversationExtraWorkspaceIds,
+                assistant.excludedWorkspaceIds.map { it.toString() }.toSet(),
             )
         )
         // Offered whenever skills are installed, not only when some are enabled:
@@ -297,8 +298,11 @@ class ChatToolFactory(
         workspaceId: String?,
         cwd: String?,
         extraWorkspaceIds: Set<String> = emptySet(),
+        excludedWorkspaceIds: Set<String> = emptySet(),
     ): List<Tool> {
         if (workspaceId.isNullOrBlank()) return emptyList()
+        // 主区被排除：排除优先，工作区工具整组不下发。
+        if (workspaceId in excludedWorkspaceIds) return emptyList()
         val workspace = workspaceRepository.getById(workspaceId) ?: return emptyList()
         if (workspace.shellStatus != WorkspaceShellStatus.READY.name) {
             AppLog.d(
@@ -307,7 +311,7 @@ class ChatToolFactory(
             )
             return emptyList()
         }
-        return createWorkspaceTools(workspaceId, workspaceRepository, cwd, extraWorkspaceIds)
+        return createWorkspaceTools(workspaceId, workspaceRepository, cwd, extraWorkspaceIds, excludedWorkspaceIds)
     }
 }
 

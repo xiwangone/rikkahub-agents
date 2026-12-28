@@ -9,17 +9,18 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import me.rerere.rikkahub.ui.components.setting.DeferredTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +79,7 @@ private const val AGY_INSTALL_COMMAND =
  * the host every time; nothing about the account is stored in the app. The
  * client entry opens the ACP client page for the same host.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     val context = LocalContext.current
@@ -110,12 +113,20 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     }
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
-    var state by remember(hostName) { mutableStateOf<AgyBindState>(AgyBindState.Unknown) }
+    // Everything that identifies the probe target. Switching channel, host
+    // or direct endpoint must drop the previous target's signed-in/failed
+    // state and quota instead of showing them for the new target.
+    val targetKey = listOf(
+        settings.agyChannel, hostName, settings.agySandboxRoot,
+        settings.agyDirectHost, settings.agyDirectPort, settings.agyDirectTokenRef,
+    )
+    val currentTargetKey by rememberUpdatedState(targetKey)
+    var state by remember(targetKey) { mutableStateOf<AgyBindState>(AgyBindState.Unknown) }
     var loginHandle by remember { mutableStateOf<AgyLoginHandle?>(null) }
     var showRebindConfirm by remember { mutableStateOf(false) }
-    var usageBuckets by remember { mutableStateOf<List<AgyUsageBucket>?>(null) }
-    var usageError by remember { mutableStateOf<String?>(null) }
-    var usageLoading by remember { mutableStateOf(false) }
+    var usageBuckets by remember(targetKey) { mutableStateOf<List<AgyUsageBucket>?>(null) }
+    var usageError by remember(targetKey) { mutableStateOf<String?>(null) }
+    var usageLoading by remember(targetKey) { mutableStateOf(false) }
 
     fun refreshUsage() {
         usageLoading = true
@@ -139,14 +150,19 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
             return
         }
         state = AgyBindState.Checking
+        val probedKey = targetKey
+        val probedClient = client
         scope.launch {
             // A dead cached SSH session surfaces here; land in the failed
             // state with a recheck button instead of crashing settings.
-            state = runCatching { client.probeBindState() }
+            val result = runCatching { probedClient.probeBindState() }
                 .getOrElse { e ->
                     if (e is CancellationException) throw e
                     AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
                 }
+            // A slow probe for the previous target must not overwrite the
+            // state of the target the user has since switched to.
+            if (currentTargetKey == probedKey) state = result
         }
     }
 
@@ -178,13 +194,8 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
             supportingContent = {
                 Text(
                     when (val s = state) {
-                        AgyBindState.Unknown -> stringResource(
-                            if (settings.agyAutoConnect) {
-                                R.string.agy_bind_desc
-                            } else {
-                                R.string.agy_status_not_connected
-                            },
-                        )
+                        AgyBindState.Unknown ->
+                            stringResource(R.string.agy_status_not_connected)
                         AgyBindState.Checking -> stringResource(R.string.agy_status_checking)
                         is AgyBindState.NotInstalled ->
                             stringResource(R.string.agy_status_not_installed)
@@ -200,9 +211,10 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                 )
             },
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 listOf(
                     "ssh" to R.string.agy_channel_ssh,
@@ -211,7 +223,7 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                 ).forEach { (value, labelRes) ->
                     if (settings.agyChannel == value) {
                         Button(onClick = {}) {
-                            Text(stringResource(labelRes), maxLines = 1, softWrap = false)
+                            Text(stringResource(labelRes), maxLines = 2)
                         }
                     } else {
                         OutlinedButton(
@@ -220,41 +232,45 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                                     settingsStore.update { it.copy(agyChannel = value) }
                                 }
                             },
-                        ) { Text(stringResource(labelRes), maxLines = 1, softWrap = false) }
+                        ) { Text(stringResource(labelRes), maxLines = 2) }
                     }
                 }
             }
             if (settings.agyChannel == "direct") {
-                OutlinedTextField(
+                DeferredTextField(
                     value = settings.agyDirectHost,
-                    onValueChange = { text ->
-                        scope.launch {
-                            settingsStore.update { it.copy(agyDirectHost = text.trim()) }
+                    onCommit = { text ->
+                        val host = text.trim()
+                        if (host.isEmpty()) false else {
+                            scope.launch { settingsStore.update { it.copy(agyDirectHost = host) } }
+                            true
                         }
                     },
                     label = { Text(stringResource(R.string.agy_direct_host)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                DeferredTextField(
                     value = settings.agyDirectPort.toString(),
-                    onValueChange = { text ->
-                        text.toIntOrNull()?.let { port ->
-                            scope.launch {
-                                settingsStore.update { it.copy(agyDirectPort = port) }
-                            }
+                    onCommit = { text ->
+                        val port = text.toIntOrNull()
+                        if (port == null || port !in 1..65535) false else {
+                            scope.launch { settingsStore.update { it.copy(agyDirectPort = port) } }
+                            true
                         }
                     },
                     label = { Text(stringResource(R.string.agy_direct_port)) },
                     singleLine = true,
+                    inputFilter = { it.filter(Char::isDigit) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                DeferredTextField(
                     value = settings.agyDirectTokenRef,
-                    onValueChange = { text ->
+                    onCommit = { text ->
                         scope.launch {
                             settingsStore.update { it.copy(agyDirectTokenRef = text.trim()) }
                         }
+                        true
                     },
                     label = { Text(stringResource(R.string.agy_direct_token_ref)) },
                     singleLine = true,
@@ -292,15 +308,29 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     }
                     else -> {
-                        Button(
-                            onClick = { startBind() },
-                            enabled = loginHandle == null,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(stringResource(R.string.agy_bind_button))
-                        }
-                        OutlinedButton(onClick = { refresh() }, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.agy_status_recheck))
+                        // The primary action follows the measured state:
+                        // unchecked/not-installed/failed lead with checking,
+                        // only a signed-out host leads with sign-in.
+                        if (agyBindPrimaryAction(state) == AgyBindPrimaryAction.SignIn) {
+                            Button(
+                                onClick = { startBind() },
+                                enabled = loginHandle == null,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(stringResource(R.string.agy_bind_button))
+                            }
+                            OutlinedButton(onClick = { refresh() }, modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.agy_status_recheck))
+                            }
+                        } else {
+                            // Not connected yet: a plain Connect button is
+                            // the primary action, recheck stays secondary.
+                            Button(onClick = { refresh() }, modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.agy_connect_button))
+                            }
+                            OutlinedButton(onClick = { refresh() }, modifier = Modifier.weight(1f)) {
+                                Text(stringResource(R.string.agy_status_recheck))
+                            }
                         }
                     }
                 }
@@ -656,3 +686,12 @@ internal fun agyFormatResetTime(
     val pattern = if (at.year == currentYear) "MM-dd HH:mm" else "yyyy-MM-dd HH:mm"
     at.format(java.time.format.DateTimeFormatter.ofPattern(pattern))
 }.getOrDefault(raw)
+
+/** Primary button for a measured bind state; signed-in opens the client. */
+internal enum class AgyBindPrimaryAction { Check, SignIn, OpenClient }
+
+internal fun agyBindPrimaryAction(state: AgyBindState): AgyBindPrimaryAction = when (state) {
+    is AgyBindState.SignedOut -> AgyBindPrimaryAction.SignIn
+    is AgyBindState.SignedIn -> AgyBindPrimaryAction.OpenClient
+    else -> AgyBindPrimaryAction.Check
+}

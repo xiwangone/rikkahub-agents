@@ -636,6 +636,21 @@ private fun WorkspacePickerListItem(
             },
             onDismiss = { showSheet = false },
             extraWorkspaceIds = conversation.extraWorkspaceIds.map { it.toString() }.toSet(),
+            excludedWorkspaceIds = assistant.excludedWorkspaceIds.map { it.toString() }.toSet(),
+            onToggleExcluded = { workspaceId, excluded ->
+                val id = Uuid.parse(workspaceId)
+                onUpdateAssistant(
+                    if (excluded) {
+                        assistant.copy(
+                            excludedWorkspaceIds = assistant.excludedWorkspaceIds + id,
+                            extraWorkspaceIds = assistant.extraWorkspaceIds - id,
+                            workspaceId = if (assistant.workspaceId == id) null else assistant.workspaceId,
+                        )
+                    } else {
+                        assistant.copy(excludedWorkspaceIds = assistant.excludedWorkspaceIds - id)
+                    },
+                )
+            },
             onToggleExtra = { workspaceId, checked ->
                 val id = Uuid.parse(workspaceId)
                 onUpdateConversation(

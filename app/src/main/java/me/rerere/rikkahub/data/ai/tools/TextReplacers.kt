@@ -230,7 +230,7 @@ private fun closestSnippetHint(content: String, oldText: String): String {
         }
     }
     // 阈值放宽到 0.2：常见失配是拼写/缩进的小差异，而 2-gram 相似度天然偏低
-    // （实测 `alhpa` vs `alpha` 仅 0.25），阈值过严会出现「该提示时不提示」。
+    // （`alhpa` vs `alpha` 仅 0.25），阈值过严会出现「该提示时不提示」。
     if (bestIndex < 0 || bestScore < 0.2) return ""
     val from = (bestIndex - 2).coerceAtLeast(0)
     val to = (bestIndex + 3).coerceAtMost(lines.size)

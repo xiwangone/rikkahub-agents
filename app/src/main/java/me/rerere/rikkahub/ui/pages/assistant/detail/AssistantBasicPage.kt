@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -172,13 +173,13 @@ internal fun AssistantBasicContent(
             formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_name)) },
             ) {
-                OutlinedTextField(
+                // 本地草稿即时响应，失焦/离开才落盘：直绑 assistant.name 时每键都走
+                // 设置落盘全流程，Flow 回流的旧值会把快速连删的输入顶回来。
+                DeferredTextField(
                     value = assistant.name,
-                    onValueChange = {
-                        onUpdateAssistant { current -> current.copy(
-                                name = it,
-                            )
-                        }
+                    onCommit = { name ->
+                        onUpdateAssistant { current -> current.copy(name = name) }
+                        true
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -199,7 +200,7 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_workspace)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_workspace_desc)) },
             ) {
-                // 与会话共用选择面板：本地单选主区，远程开关多选额外绑定。
+                // 与会话共用选择面板：点选主区，开关多选额外绑定（本地/远程/沙箱一致）。
                 var showWorkspaceSheet by remember { mutableStateOf(false) }
                 val navController = LocalNavController.current
                 val selectedWorkspace = workspaces.find { it.id == assistant.workspaceId?.toString() }
@@ -239,6 +240,21 @@ internal fun AssistantBasicContent(
                         },
                         onDismiss = { showWorkspaceSheet = false },
                         extraWorkspaceIds = assistant.extraWorkspaceIds.map { it.toString() }.toSet(),
+                        excludedWorkspaceIds = assistant.excludedWorkspaceIds.map { it.toString() }.toSet(),
+                        onToggleExcluded = { workspaceId, excluded ->
+                            onUpdateAssistant { current ->
+                                val id = Uuid.parse(workspaceId)
+                                if (excluded) {
+                                    current.copy(
+                                        excludedWorkspaceIds = current.excludedWorkspaceIds + id,
+                                        extraWorkspaceIds = current.extraWorkspaceIds - id,
+                                        workspaceId = if (current.workspaceId == id) null else current.workspaceId,
+                                    )
+                                } else {
+                                    current.copy(excludedWorkspaceIds = current.excludedWorkspaceIds - id)
+                                }
+                            }
+                        },
                         onToggleExtra = { workspaceId, checked ->
                             onUpdateAssistant { current ->
                                 val id = Uuid.parse(workspaceId)
@@ -375,27 +391,15 @@ internal fun AssistantBasicContent(
                 },
             ) {
                 AnimatedVisibility(visible = assistant.temperature != null) {
-                    var temperatureInput by remember(assistant.id) {
-                        mutableStateOf(assistant.temperature.toString())
-                    }
-                    val temperatureValue = temperatureInput.parseDecimalFloatOrNull()
-                    OutlinedTextField(
-                        value = temperatureInput,
-                        onValueChange = { value ->
-                            temperatureInput = value
-                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..2f }?.let { temperature ->
-                                onUpdateAssistant { current -> current.copy(
-                                        temperature = temperature,
-                                    )
-                                }
+                    AssistantDecimalField(
+                        assistantId = assistant.id,
+                        value = assistant.temperature,
+                        range = 0f..2f,
+                        hint = "0 - 2",
+                        onCommit = { next ->
+                            onUpdateAssistant { current ->
+                                if (current.temperature == null) current else current.copy(temperature = next)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        isError = temperatureValue == null || temperatureValue !in 0f..2f,
-                        supportingText = {
-                            Text("0 - 2")
                         },
                     )
                 }
@@ -416,27 +420,15 @@ internal fun AssistantBasicContent(
                 },
             ) {
                 AnimatedVisibility(visible = assistant.topP != null) {
-                    var topPInput by remember(assistant.id) {
-                        mutableStateOf((assistant.topP ?: 1.0f).toString())
-                    }
-                    val topPValue = topPInput.parseDecimalFloatOrNull()
-                    OutlinedTextField(
-                        value = topPInput,
-                        onValueChange = { value ->
-                            topPInput = value
-                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..1f }?.let { nextTopP ->
-                                onUpdateAssistant { current -> current.copy(
-                                        topP = nextTopP,
-                                    )
-                                }
+                    AssistantDecimalField(
+                        assistantId = assistant.id,
+                        value = assistant.topP,
+                        range = 0f..1f,
+                        hint = "0 - 1",
+                        onCommit = { next ->
+                            onUpdateAssistant { current ->
+                                if (current.topP == null) current else current.copy(topP = next)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        isError = topPValue == null || topPValue !in 0f..1f,
-                        supportingText = {
-                            Text("0 - 1")
                         },
                     )
                 }
@@ -457,27 +449,15 @@ internal fun AssistantBasicContent(
                 },
             ) {
                 AnimatedVisibility(visible = assistant.frequencyPenalty != null) {
-                    var frequencyPenaltyInput by remember(assistant.id) {
-                        mutableStateOf((assistant.frequencyPenalty ?: 0.5f).toString())
-                    }
-                    val frequencyPenaltyValue = frequencyPenaltyInput.parseDecimalFloatOrNull()
-                    OutlinedTextField(
-                        value = frequencyPenaltyInput,
-                        onValueChange = { value ->
-                            frequencyPenaltyInput = value
-                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..2f }?.let { next ->
-                                onUpdateAssistant { current -> current.copy(
-                                        frequencyPenalty = next,
-                                    )
-                                }
+                    AssistantDecimalField(
+                        assistantId = assistant.id,
+                        value = assistant.frequencyPenalty,
+                        range = 0f..2f,
+                        hint = "0 - 2",
+                        onCommit = { next ->
+                            onUpdateAssistant { current ->
+                                if (current.frequencyPenalty == null) current else current.copy(frequencyPenalty = next)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        isError = frequencyPenaltyValue == null || frequencyPenaltyValue !in 0f..2f,
-                        supportingText = {
-                            Text("0 - 2")
                         },
                     )
                 }
@@ -498,27 +478,15 @@ internal fun AssistantBasicContent(
                 },
             ) {
                 AnimatedVisibility(visible = assistant.presencePenalty != null) {
-                    var presencePenaltyInput by remember(assistant.id) {
-                        mutableStateOf((assistant.presencePenalty ?: 0.3f).toString())
-                    }
-                    val presencePenaltyValue = presencePenaltyInput.parseDecimalFloatOrNull()
-                    OutlinedTextField(
-                        value = presencePenaltyInput,
-                        onValueChange = { value ->
-                            presencePenaltyInput = value
-                            value.parseDecimalFloatOrNull()?.takeIf { it in 0f..2f }?.let { next ->
-                                onUpdateAssistant { current -> current.copy(
-                                        presencePenalty = next,
-                                    )
-                                }
+                    AssistantDecimalField(
+                        assistantId = assistant.id,
+                        value = assistant.presencePenalty,
+                        range = 0f..2f,
+                        hint = "0 - 2",
+                        onCommit = { next ->
+                            onUpdateAssistant { current ->
+                                if (current.presencePenalty == null) current else current.copy(presencePenalty = next)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        isError = presencePenaltyValue == null || presencePenaltyValue !in 0f..2f,
-                        supportingText = {
-                            Text("0 - 2")
                         },
                     )
                 }
@@ -833,4 +801,56 @@ internal fun AssistantBasicContent(
             }
         }
     }
+}
+
+/**
+ * 小数参数输入框：本地草稿即时响应并实时校验，失焦或离开时才提交落盘。
+ * 逐键提交会让每次按键都走一遍设置落盘与全页回流重组。
+ * 提交回调须自行处理参数已被开关关闭（值为 null）时不复活的情形。
+ */
+@Composable
+private fun AssistantDecimalField(
+    assistantId: Uuid,
+    value: Float?,
+    range: ClosedFloatingPointRange<Float>,
+    hint: String,
+    onCommit: (Float) -> Unit,
+) {
+    var draft by remember(assistantId, value == null) {
+        mutableStateOf(value?.toString().orEmpty())
+    }
+    var focused by remember(assistantId) { mutableStateOf(false) }
+    val parsed = draft.parseDecimalFloatOrNull()
+    val latestValue by rememberUpdatedState(value)
+    val latestCommit by rememberUpdatedState(onCommit)
+
+    fun commit() {
+        val next = draft.parseDecimalFloatOrNull()?.takeIf { it in range }
+        if (next == null) {
+            draft = latestValue?.toString().orEmpty()
+        } else if (next != latestValue) {
+            latestCommit(next)
+        }
+    }
+
+    DisposableEffect(assistantId) {
+        onDispose { commit() }
+    }
+
+    OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it },
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focusState ->
+                if (focused && !focusState.isFocused) commit()
+                focused = focusState.isFocused
+            },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        isError = parsed == null || parsed !in range,
+        supportingText = {
+            Text(hint)
+        },
+    )
 }

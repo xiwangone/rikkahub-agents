@@ -617,7 +617,10 @@ fun AgyClientPage(hostName: String) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
                     OutlinedButton(onClick = {
                         val active = session
                         val id = sessionId
@@ -804,7 +807,10 @@ fun AgyClientPage(hostName: String) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
                     Text(
                         if (reconnectAttempt > 0) {
                             stringResource(R.string.agy_client_reconnecting, reconnectAttempt)

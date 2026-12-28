@@ -347,7 +347,24 @@ fun SettingAcpSubagentPage() {
                             }
                         },
                         headlineContent = { Text(stringResource(R.string.setting_acp_subagent_assistants_all)) },
-                        supportingContent = { Text(stringResource(R.string.setting_acp_subagent_assistants_desc)) },
+                        supportingContent = {
+                            // The master switch reads off unless every
+                            // assistant is on; say so when only some are.
+                            val enabledCount = settings.assistants.count {
+                                LocalToolOption.AcpSubagent in it.localTools
+                            }
+                            Text(
+                                if (enabledCount in 1 until settings.assistants.size) {
+                                    stringResource(
+                                        R.string.setting_acp_subagent_assistants_partial,
+                                        enabledCount,
+                                        settings.assistants.size,
+                                    )
+                                } else {
+                                    stringResource(R.string.setting_acp_subagent_assistants_desc)
+                                },
+                            )
+                        },
                     )
                     settings.assistants.forEach { assistant ->
                         switchItem(
@@ -367,7 +384,7 @@ fun SettingAcpSubagentPage() {
                                     }
                                 }
                             },
-                            headlineContent = { Text(assistant.name.ifBlank { assistant.id.toString() }) },
+                            headlineContent = { Text(assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }) },
                         )
                     }
                 }

@@ -3874,7 +3874,12 @@
   <string name="extensions_page_workspace_desc">إدارة أدلة العمل المحلية التي يمكن للوكيل الوصول إليها</string>
   <string name="workspace_select">اختيار مساحة عمل</string>
   <string name="workspace_no_binding">غير مرتبطة</string>
-  <string name="workspace_extra_binding_desc">انقر للتعيين كرئيسي. استخدم المفتاح لربط البعيدة إضافيًا.</string>
+  <string name="workspace_extra_binding_desc">انقر للتعيين كرئيسي. استخدم المفتاح لربط الأخرى إضافيًا.</string>
+  <string name="workspace_tools_need_main_ready">أدوات مساحة العمل متاحة فقط عند تعيين الرئيسية وجاهزيتها؛ الربط الإضافي وحده لا يفعّلها.</string>
+  <string name="workspace_exclude">استبعاد مساحة العمل</string>
+  <string name="workspace_excluded">مستبعدة</string>
+  <string name="workspace_excluded_desc">مستبعدة لهذا المساعد</string>
+  <string name="workspace_binding_counts">مربوطة إضافيًا: %1$d · مستبعدة: %2$d</string>
   <string name="workspace_bound_count">%1$s +%2$d أخرى</string>
   <string name="workspace_manage">إدارة مساحات العمل</string>
   <string name="workspace_detail">تفاصيل مساحة العمل</string>
@@ -5496,7 +5501,7 @@
   <string name="setting_acp_subagent_title">الوكيل الخارجي</string>
   <string name="setting_acp_subagent_switch">تفعيل</string>
   <string name="setting_acp_subagent_switch_desc">حقن أداة acp_subagent</string>
-  <string name="setting_acp_subagent_switch_ready">تم الإعداد. اختر المساعدين أدناه (أو في صلاحيات المساعدين) ليتم حقن الأداة.</string>
+  <string name="setting_acp_subagent_switch_ready">اسم المضيف والأمر مُدخلان (هذا يعني فقط أن النموذج مكتمل، ولا يعني أن الوكيل مثبّت أو مسجّل الدخول على المضيف). اختر المساعدين أدناه ليتم حقن الأداة؛ تُعرض حالة تسجيل الدخول في بطاقة الوكيل الخارجي أدناه.</string>
   <string name="setting_acp_subagent_not_configured">اختر مضيف SSH محفوظا وعيّن أمر الوكيل أدناه قبل التفعيل.</string>
   <string name="setting_acp_subagent_connection">الاتصال</string>
   <string name="setting_acp_subagent_host">مضيف SSH المحفوظ</string>
@@ -5515,6 +5520,7 @@
   <string name="setting_acp_subagent_assistants">صلاحيات المساعدين</string>
   <string name="setting_acp_subagent_assistants_all">جميع المساعدين</string>
   <string name="setting_acp_subagent_assistants_desc">اختر المساعدين المسموح لهم باستخدام هذه الأداة (مثل مفتاح ACP الفرعي في صفحة صلاحيات المساعدين).</string>
+  <string name="setting_acp_subagent_assistants_partial">تم تمكين %1$d من %2$d مساعدين (اختيار جزئي). لا يعمل المفتاح الرئيسي إلا عند تمكين الجميع.</string>
   <string name="setting_acp_subagent_setup_hint">الإعداد: ثبّت برنامج الوكيل على المضيف البعيد أولا وسجّل الدخول هناك مرة واحدة (شغّله تفاعليا عبر SSH)، ثم املأ الأمر أعلاه، مثلا agy acp. إذا لم يكن البرنامج في PATH البعيد فاستخدم مساره الكامل، مثلا /root/.local/bin/agy acp. كل مهمة مفوضة ما تزال تحتاج إلى موافقتك قبل التشغيل.</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">إلغاء</string>
@@ -5729,6 +5735,7 @@
   <string name="agy_status_signed_out">غير مسجل الدخول على هذا المضيف</string>
   <string name="agy_status_not_installed">agy غير مثبت على هذا المضيف</string>
   <string name="agy_status_failed">فشل التحقق: %1$s</string>
+  <string name="agy_connect_button">اتصال</string>
   <string name="agy_status_recheck">إعادة التحقق</string>
   <string name="agy_bind_button">ربط الحساب</string>
   <string name="agy_rebind_button">إعادة الربط</string>
@@ -5802,7 +5809,7 @@
     <string name="agy_usage_resets">يُعاد تعيينه</string>
     <string name="agy_auto_connect_title">الاتصال التلقائي عند الفتح</string>
     <string name="agy_auto_connect_desc">فحص المضيف وحالة تسجيل الدخول عند فتح هذه الصفحة. متوقف افتراضيًا؛ عند إيقافه اتصل يدويًا بإعادة الفحص.</string>
-    <string name="agy_status_not_connected">غير متصل تلقائيًا. اضغط إعادة الفحص للتحقق من المضيف.</string>
+    <string name="agy_status_not_connected">لم يتم الفحص بعد. اضغط اتصال لفحص الهدف.</string>
     <string name="agy_bind_expires_in">ينتهي خلال %1$d:%2$02d</string>
     <string name="agy_mcp_mount_title">تركيب الذاكرة وبيانات الاعتماد عبر MCP</string>
     <string name="agy_mcp_mount_desc">متوقف افتراضيًا. عند التشغيل يمكن لجلسات agy البحث في الذاكرة العامة وسرد أسماء بيانات الاعتماد وطريقة الاستخدام عبر MCP. لا تُكشف القيم أبدًا؛ ويظل الحقن بحاجة إلى موافقة التطبيق.</string>

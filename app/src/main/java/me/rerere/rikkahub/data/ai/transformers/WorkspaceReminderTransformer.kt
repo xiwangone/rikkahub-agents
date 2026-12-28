@@ -62,9 +62,10 @@ class WorkspaceReminderTransformer(
         val workspaceId = ctx.assistant.workspaceId?.toString()
         val workspace = workspaceId?.let { workspaceRepository.getById(it) }
         // 绑定集（主区之外的额外绑定）：逐个介绍 label，多区时工具参数必填。
+        val excludedIds = ctx.assistant.excludedWorkspaceIds.map { it.toString() }.toSet()
         val extraIds = (ctx.assistant.extraWorkspaceIds + ctx.conversationExtraWorkspaceIds)
             .map { it.toString() }
-            .filter { it != workspaceId }
+            .filter { it != workspaceId && it !in excludedIds }
             .distinct()
         val extraWorkspaces = if (extraIds.isEmpty()) {
             emptyList()
@@ -74,7 +75,7 @@ class WorkspaceReminderTransformer(
         // 仅在未解析到绑定的 workspace 时才需要查询是否存在其它 workspace (短路避免多余查询)
         val hasAnyWorkspace = workspace != null || workspaceRepository.getAll().isNotEmpty()
 
-        val ready = workspace?.takeIf { it.shellStatus == WorkspaceShellStatus.READY.name }
+        val ready = workspace?.takeIf { it.shellStatus == WorkspaceShellStatus.READY.name && it.id !in excludedIds }
         // layout 不含凭据、也不建连接, 远程工作区用它拿到工作区目录
         val layout = ready?.let { workspaceRepository.layout(it.id) }
         val environment = ready?.let { workspaceRepository.readEnvironmentInfo(it.id) }

@@ -45,12 +45,21 @@ internal suspend fun resolveTargetWorkspaceId(
     workspaceRepository: WorkspaceRepository,
     args: JsonObject,
     boundId: String,
+    excludedIds: Set<String> = emptySet(),
 ): String {
     val requested = (args["workspace"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-    if (requested.isEmpty() || requested == boundId) return boundId
-    workspaceRepository.resolveWorkspaceId(requested)?.let { return it }
+    if (requested.isEmpty() || requested == boundId) {
+        // 主区被排除时工具本不下发；兜底拒绝，不静默放行。
+        if (boundId in excludedIds) error("workspace is excluded for this assistant")
+        return boundId
+    }
+    workspaceRepository.resolveWorkspaceId(requested)?.let { resolved ->
+        // 排除的工作区对助手不可达，错误里不泄露其 label。
+        if (resolved in excludedIds) error("unknown workspace label or id: $requested")
+        return resolved
+    }
 
-    val all = workspaceRepository.getAll()
+    val all = workspaceRepository.getAll().filter { it.id !in excludedIds }
     val known = all.joinToString(", ") { "${it.label()} (${it.id})" }
     val byName = all.filter { it.name.equals(requested, ignoreCase = true) }
     error(
@@ -87,6 +96,8 @@ internal class WorkspaceApprovalContext(
     private val boundId: String,
     private val targets: Map<String, WorkspaceApprovalTarget>,
     private val labelToIds: Map<String, List<String>>,
+    /** 助手级排除的工作区 id：执行期解析拒绝、审批 fail-closed。 */
+    val excludedIds: Set<String> = emptySet(),
 ) {
     private fun targetFor(args: JsonElement): WorkspaceApprovalTarget? {
         val obj = args.jsonObjectOrNull ?: return null

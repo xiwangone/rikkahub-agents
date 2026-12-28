@@ -2649,7 +2649,12 @@
   <string name="extensions_page_workspace_desc">管理可由Agent访问的本地工作目录</string>
   <string name="workspace_select">选择工作区</string>
   <string name="workspace_no_binding">未绑定</string>
-  <string name="workspace_extra_binding_desc">点选设为主工作区；远程工作区用开关额外绑定。</string>
+  <string name="workspace_extra_binding_desc">点选设为主工作区；其他工作区用开关额外绑定。</string>
+  <string name="workspace_tools_need_main_ready">工作区工具需先设主工作区且主区就绪才可用，仅额外绑定不生效。</string>
+  <string name="workspace_exclude">排除工作区</string>
+  <string name="workspace_excluded">已排除</string>
+  <string name="workspace_excluded_desc">已对该助手排除</string>
+  <string name="workspace_binding_counts">额外绑定 %1$d 个 · 已排除 %2$d 个</string>
   <string name="workspace_bound_count">%1$s +%2$d 个</string>
   <string name="workspace_manage">管理工作区</string>
   <string name="workspace_detail">工作空间详情</string>
@@ -5486,7 +5491,7 @@
   <string name="setting_acp_subagent_title">外部 Agent</string>
   <string name="setting_acp_subagent_switch">启用</string>
   <string name="setting_acp_subagent_switch_desc">注入 acp_subagent 工具</string>
-  <string name="setting_acp_subagent_switch_ready">已配置完整，在下方勾选助手（或到「助手权限」页）后即会注入该工具。</string>
+  <string name="setting_acp_subagent_switch_ready">主机名与命令已填写（仅表示配置已填，不代表远端已安装或已登录）。在下方勾选助手后即会注入该工具；登录状态见下方外部 Agent 卡片。</string>
   <string name="setting_acp_subagent_not_configured">先在下方选择已保存 SSH 主机并填写代理命令，才能开启。</string>
   <string name="setting_acp_subagent_connection">连接</string>
   <string name="setting_acp_subagent_host">已保存 SSH 主机</string>
@@ -5505,6 +5510,7 @@
   <string name="setting_acp_subagent_assistants">助手权限</string>
   <string name="setting_acp_subagent_assistants_all">全选助手</string>
   <string name="setting_acp_subagent_assistants_desc">选择允许使用该工具的助手（等同于「助手权限」页里的同名开关）。</string>
+  <string name="setting_acp_subagent_assistants_partial">已启用 %1$d/%2$d 个助手（部分选中），全部启用时总开关才显示开启。</string>
   <string name="setting_acp_subagent_setup_hint">配置方法：先在远程主机装好代理程序并在那台机器上登录一次（SSH 交互运行一次），再填写上面的命令，例如 agy acp。程序不在远程 PATH 里时填全路径，例如 /root/.local/bin/agy acp。每次委派任务运行前仍需你审批。</string>
   <string name="setting_acp_subagent_command_placeholder">agy acp</string>
     <string name="backup_page_cancel_operation">取消</string>
@@ -5719,6 +5725,7 @@
   <string name="agy_status_signed_out">此主机尚未登录</string>
   <string name="agy_status_not_installed">此主机未安装 agy</string>
   <string name="agy_status_failed">检测失败：%1$s</string>
+  <string name="agy_connect_button">连接</string>
   <string name="agy_status_recheck">重新检测</string>
   <string name="agy_bind_button">绑定账号</string>
   <string name="agy_rebind_button">重新绑定</string>
@@ -5792,7 +5799,7 @@
     <string name="agy_usage_resets">重置于</string>
     <string name="agy_auto_connect_title">进入页面自动连接</string>
     <string name="agy_auto_connect_desc">打开本页时自动探测主机并检查登录状态。默认关，关时点「重新检查」手动连接。</string>
-    <string name="agy_status_not_connected">未自动连接，点「重新检查」探测主机。</string>
+    <string name="agy_status_not_connected">尚未检查，点「连接」探测当前目标。</string>
     <string name="agy_bind_expires_in">%1$d:%2$02d 后过期</string>
     <string name="agy_mcp_mount_title">通过 MCP 挂载记忆与凭证库</string>
     <string name="agy_mcp_mount_desc">默认关闭。开启后 agy 会话可通过 MCP 检索全局记忆、列出凭证名称与使用姿势。凭证值永不暴露，注入仍需 App 内审批。</string>

@@ -76,7 +76,7 @@ object PgpCrypto {
         val privateKey = extractPrivateKey(secretKey, passphrase)
         val hashAlg =
             if (secretKey.publicKey.algorithm == PublicKeyAlgorithmTags.EDDSA) {
-                HashAlgorithmTags.SHA512 // EdDSA 在 OpenPGP 中要求 SHA-512（3a 踩坑表）
+                HashAlgorithmTags.SHA512 // EdDSA 在 OpenPGP 中要求 SHA-512
             } else {
                 HashAlgorithmTags.SHA256
             }

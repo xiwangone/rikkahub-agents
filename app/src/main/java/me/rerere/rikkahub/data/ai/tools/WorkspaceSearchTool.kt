@@ -36,7 +36,7 @@ internal fun createSearchCodeTool(
     needsApproval = { approval.needsApproval("workspace_search_code", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
         val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, wsId, layout)
         val pattern =
             params.string("pattern")?.takeIf { s -> s.isNotBlank() }

@@ -47,6 +47,7 @@ internal fun createApplyEditsTool(
                 workspaceRepository,
                 (args.jsonObjectOrNull ?: JsonObject(emptyMap())),
                 workspaceId,
+                approval.excludedIds,
             ),
             workspaceRepository,
             args,

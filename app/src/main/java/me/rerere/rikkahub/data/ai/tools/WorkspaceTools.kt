@@ -68,6 +68,7 @@ suspend fun createWorkspaceTools(
     workspaceRepository: WorkspaceRepository,
     cwd: String? = null,
     extraWorkspaceIds: Set<String> = emptySet(),
+    excludedWorkspaceIds: Set<String> = emptySet(),
 ): List<Tool> {
     if (workspaceId.isNullOrBlank()) return emptyList()
     val workspace = workspaceRepository.getById(workspaceId) ?: return emptyList()
@@ -76,7 +77,7 @@ suspend fun createWorkspaceTools(
     // 预载全部工作区的 layout/overrides：审批判定按调用参数里的目标工作区走，
     // 不能只看绑定区——否则切到另一个工作区写入时，目标区的开关与可写区
     // 都不生效，等于绕过审批。
-    val allWorkspaces = workspaceRepository.getAll()
+    val allWorkspaces = workspaceRepository.getAll().filter { it.id !in excludedWorkspaceIds }
     val approval = WorkspaceApprovalContext(
         boundId = workspaceId,
         targets = allWorkspaces.associate { ws ->
@@ -86,15 +87,20 @@ suspend fun createWorkspaceTools(
             )
         } + (workspaceId to WorkspaceApprovalTarget(layout, approvalOverrides)),
         labelToIds = allWorkspaces.groupBy({ it.label().lowercase() }, { it.id }),
+        excludedIds = excludedWorkspaceIds,
     )
 
     // 绑定集 label（主区 + 额外绑定中仍存在的）：多区时 workspace 参数必填化。
     // 不收紧可达范围，执行期仍接受全部已建工作区的 label/id。
-    val boundLabels = (listOf(workspaceId) + extraWorkspaceIds)
+    val boundLabels = (listOf(workspaceId) + extraWorkspaceIds.filter { it !in excludedWorkspaceIds })
         .distinct()
         .mapNotNull { id -> allWorkspaces.firstOrNull { it.id == id }?.label() }
     val shellCwd = cwd?.let(layout::relativeToWorkspace)
-    val supportsBackground = workspace.capabilities().backgroundShell
+    // 后台工具按绑定集任一支持即下发（主区沙箱不支持、额外绑本地/SSH 时仍可用）；
+    // 目标区不支持时执行期仓库层报错明示。
+    val supportsBackground = allWorkspaces
+        .filter { it.id == workspaceId || it.id in extraWorkspaceIds }
+        .any { it.capabilities().backgroundShell }
     // 沙箱主区的类型与公网状态写进 shell 工具描述，模型不用猜链接拼法。
     val sandboxNote = if (workspace.isSandbox()) {
         val sandboxConfig = runCatching { workspace.sandboxSettings() }.getOrNull()
@@ -114,7 +120,7 @@ suspend fun createWorkspaceTools(
     val isRemote = !workspace.capabilities().rootfs
 
     val workspaceTools = buildList {
-        add(createListTool(workspaceRepository))
+        add(createListTool(workspaceRepository, excludedWorkspaceIds))
         add(createReadFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
         add(createWriteFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
         add(createEditFileTool(workspaceId, layout, approval, workspaceRepository))
@@ -216,7 +222,7 @@ private fun createReadFileTool(
     execute = {
         val args = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val path = args.absolutePath("path")
-        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, args, workspaceId)
+        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, args, workspaceId, approval.excludedIds)
         if (path.isImagePath()) {
             workspaceRepository.readImageInRootfs(targetWorkspaceId, path)
         } else {
@@ -325,7 +331,7 @@ private fun createWriteFileTool(
     needsApproval = { approval.needsApprovalForPath("workspace_write_file", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
         val path = params.absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val text = params.string("text") ?: error("text is required")
@@ -412,7 +418,7 @@ private fun createEditFileTool(
     needsApproval = { approval.needsApprovalForPath("workspace_edit_file", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
         val path = params.absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val replaceAll = params.boolean("replace_all") ?: false
@@ -522,7 +528,7 @@ private fun createDiffFileTool(
     needsApproval = { approval.needsApproval("diff_files", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
         val a = params.absolutePath("a")
         val b = params.absolutePath("b")
         val aText = workspaceRepository.readAbsoluteText(wsId, a)
@@ -572,6 +578,7 @@ private suspend fun prepareShellApprovalInput(
     workspaceId: String,
     layout: WorkspaceLayout,
     workspaceRepository: WorkspaceRepository,
+    excludedIds: Set<String> = emptySet(),
 ): ToolApprovalPreparation {
     val params = input.jsonObjectOrNull ?: JsonObject(emptyMap())
     if (params.string("preset").isNullOrBlank()) {
@@ -582,7 +589,7 @@ private suspend fun prepareShellApprovalInput(
     }
 
     return try {
-        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, excludedIds)
         val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, targetWorkspaceId, layout)
         val presetsPath = shellPresetsPath(targetLayout)
         val (resolvedCommand, presetError) =
@@ -640,11 +647,11 @@ private fun createShellTool(
     },
     needsApproval = { approval.needsApproval("workspace_shell", it) },
     prepareForApproval = { input ->
-        prepareShellApprovalInput(input, workspaceId, layout, workspaceRepository)
+        prepareShellApprovalInput(input, workspaceId, layout, workspaceRepository, approval.excludedIds)
     },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val targetWorkspaceId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
         val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, targetWorkspaceId, layout)
         val presetsPath = shellPresetsPath(targetLayout)
         // 预设模式：`preset` 指向工作区内的预设库条目（模板 + ${占位符}），由 preset_args 填值。
@@ -755,7 +762,7 @@ private fun createCreateFolderTool(
     },
     needsApproval = { approval.needsApprovalForPath("workspace_create_folder", it) },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId, approval.excludedIds)
         val path = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val entry = workspaceRepository.createAbsoluteFolder(wsId, path)
@@ -782,7 +789,7 @@ private fun createReadFolderTool(
     },
     needsApproval = { approval.needsApproval("workspace_read_folder", it) },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId, approval.excludedIds)
         val path = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val result = workspaceRepository.readFolderTree(wsId, path)
@@ -833,7 +840,7 @@ private fun createRunBackgroundTool(
     needsApproval = { approval.needsApproval("workspace_run_background", it) },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
         val rawCommand = params.string("command") ?: error("command is required")
         val trimmedCmd = rawCommand.trimEnd()
         val strippedAmpersand = trimmedCmd.endsWith("&") && !trimmedCmd.endsWith("&&")
@@ -899,7 +906,7 @@ private fun createBackgroundStatusTool(
     },
     needsApproval = { approval.needsApproval("workspace_background_status", it) },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId, approval.excludedIds)
         val taskId = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).string("id")
         val statuses = if (taskId != null) {
             listOfNotNull(workspaceRepository.backgroundStatus(wsId, taskId))
@@ -946,7 +953,7 @@ private fun createBackgroundKillTool(
     },
     needsApproval = { approval.needsApproval("workspace_background_kill", it) },
     execute = {
-        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId)
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, (it.jsonObjectOrNull ?: JsonObject(emptyMap())), workspaceId, approval.excludedIds)
         val taskId = (it.jsonObjectOrNull ?: JsonObject(emptyMap())).string("id") ?: error("id is required")
         val killed = workspaceRepository.killBackground(wsId, taskId)
         // 任务已从进程表移除：其注入值登记一并丢弃
@@ -967,6 +974,7 @@ private fun createBackgroundKillTool(
 
 private fun createListTool(
     workspaceRepository: WorkspaceRepository,
+    excludedWorkspaceIds: Set<String> = emptySet(),
 ): Tool = Tool(
     name = "workspace_list",
     description = buildString {
@@ -1002,7 +1010,7 @@ private fun createListTool(
     },
     execute = { params ->
         val json = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val workspaces = workspaceRepository.getAll()
+        val workspaces = workspaceRepository.getAll().filter { it.id !in excludedWorkspaceIds }
         val includeOrphans = (json["include_orphans"] as? JsonPrimitive)?.content?.toBoolean() == true
         val wanted =
             (json["delete_orphans"] as? JsonArray)
