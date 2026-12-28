@@ -445,6 +445,12 @@ object ToolUIRegistry {
             WorkspaceListToolUI,
             FileInfoToolUI,
             SubagentDispatchToolUI,
+            AcpSubagentToolUI,
+            AcpKindReadToolUI,
+            AcpKindEditToolUI,
+            AcpKindWriteToolUI,
+            AcpKindExecuteToolUI,
+            AcpKindDeleteToolUI,
             ScheduleJobDirectToolUI,
             ScheduleJobLlmToolUI,
             // 上下文压缩卡片：合成工具，只出现在消息里，不会被注入给模型

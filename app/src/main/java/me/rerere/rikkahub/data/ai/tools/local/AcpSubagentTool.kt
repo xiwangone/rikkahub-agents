@@ -11,11 +11,14 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -91,6 +94,7 @@ fun acpSubagentTool(
                 put("host", buildJsonObject { put("type", "string"); put("description", "Saved SSH host name; omit to use the configured default host") })
                 put("cwd", buildJsonObject { put("type", "string"); put("description", "Absolute remote working directory for the sub-agent session; omit to use the configured default or the remote login directory") })
                 put("model", buildJsonObject { put("type", "string"); put("description", "Model id offered by the sub-agent; omit to use the configured default or the agent default") })
+                put("mode", buildJsonObject { put("type", "string"); put("description", "Mode id offered by the sub-agent (for example default/accept_edits/plan); omit to keep the agent default") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout in seconds (default 600, max 1800)") })
                 put("host_id", buildJsonObject { put("type", "string"); put("description", "Stable saved-host id, filled by approval preparation; when present it must match the entry host resolves to") })
                 put("host_endpoint", buildJsonObject { put("type", "string"); put("description", "Approved destination as user@host:port, filled by approval preparation") })
@@ -121,6 +125,7 @@ private data class AcpCall(
     /** Absolute remote path; null means resolve the remote login directory. */
     val cwd: String?,
     val model: String?,
+    val mode: String?,
     val timeoutSeconds: Int,
     val snapshot: AcpTargetSnapshot,
 )
@@ -143,6 +148,8 @@ internal data class AcpTargetSnapshot(
     val cwdFrozen: String? = null,
     /** Frozen resolved model at approval time ("" = approved agent default; null = pre-freeze legacy snapshot). */
     val modelFrozen: String? = null,
+    /** Frozen resolved mode at approval time ("" = approved agent default; null = pre-legacy snapshot). */
+    val modeFrozen: String? = null,
 )
 
 /** Marker approval preparation stamps next to the frozen snapshot fields. */
@@ -151,7 +158,7 @@ internal const val ACP_APPROVAL_PREPARED_FIELD = "approval_prepared"
 /** Snapshot fields only approval preparation may author. */
 internal val ACP_SNAPSHOT_FIELDS = listOf(
     "host_id", "host_endpoint", "command", "target_fingerprint",
-    "cwd_frozen", "model_frozen", ACP_APPROVAL_PREPARED_FIELD,
+    "cwd_frozen", "model_frozen", "mode_frozen", ACP_APPROVAL_PREPARED_FIELD,
 )
 
 /**
@@ -176,7 +183,8 @@ internal fun acpSnapshotFromParams(params: JsonObject): AcpTargetSnapshot? {
         ?.takeIf { it.isNotBlank() } ?: return null
     val cwdFrozen = params.optString("cwd_frozen")
     val modelFrozen = params.optString("model_frozen")
-    return AcpTargetSnapshot(hostId, endpoint, command, fingerprint, cwdFrozen, modelFrozen)
+    val modeFrozen = params.optString("mode_frozen")
+    return AcpTargetSnapshot(hostId, endpoint, command, fingerprint, cwdFrozen, modelFrozen, modeFrozen)
 }
 
 /**
@@ -286,6 +294,7 @@ private suspend fun prepareAcpApproval(
         ?: settings.acpSubagentCwd.trim().takeIf { it.isNotEmpty() }
     val model = params.optString("model")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
+    val mode = params.optString("mode")?.trim()?.takeIf { it.isNotEmpty() }
     // Caller-authored snapshot fields (no preparation marker) never
     // survive: the frozen values below are the only ones execution
     // will bind to, including cwd_frozen/model_frozen.
@@ -297,8 +306,10 @@ private suspend fun prepareAcpApproval(
     frozen["target_fingerprint"] = JsonPrimitive(acpTargetFingerprint(host, jump))
     if (cwd != null) frozen["cwd"] = JsonPrimitive(cwd)
     if (model != null) frozen["model"] = JsonPrimitive(model)
+    if (mode != null) frozen["mode"] = JsonPrimitive(mode)
     frozen["cwd_frozen"] = JsonPrimitive(cwd.orEmpty())
     frozen["model_frozen"] = JsonPrimitive(model.orEmpty())
+    frozen["mode_frozen"] = JsonPrimitive(mode.orEmpty())
     frozen[ACP_APPROVAL_PREPARED_FIELD] = JsonPrimitive(true)
     return ToolApprovalPreparation.Prepared(JsonObject(frozen))
 }
@@ -350,6 +361,7 @@ private suspend fun runAcpSubagent(
     }
     val model = params.optString("model")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
+    val mode = params.optString("mode")?.trim()?.takeIf { it.isNotEmpty() }
     val timeoutSeconds = (params.optInt("timeout_seconds") ?: ACP_DEFAULT_TIMEOUT_SECONDS)
         .coerceIn(10, ACP_MAX_TIMEOUT_SECONDS)
     // Execution only runs against the destination frozen at approval
@@ -362,8 +374,8 @@ private suspend fun runAcpSubagent(
             message = "ACP sub-agent call has no approved destination snapshot; nothing was executed",
             hint = "Approve the call in the app so the destination host and command are shown and frozen first.",
         )
-    acpFrozenMismatchEnvelope(snapshot, command, cwd, model)?.let { return it }
-    val call = AcpCall(task, hostName, command, cwd, model, timeoutSeconds, snapshot)
+    acpFrozenMismatchEnvelope(snapshot, command, cwd, model, mode)?.let { return it }
+    val call = AcpCall(task, hostName, command, cwd, model, mode, timeoutSeconds, snapshot)
 
     val sessionRef = AtomicReference<Session?>(null)
     val channelRef = AtomicReference<ChannelExec?>(null)
@@ -454,6 +466,7 @@ private fun acpFrozenMismatchEnvelope(
     command: String,
     cwd: String?,
     model: String?,
+    mode: String? = null,
 ): JsonObject? {
     if (snapshot.command != command) {
         return ToolErrors.envelopeFor(
@@ -474,6 +487,13 @@ private fun acpFrozenMismatchEnvelope(
             error = "acp_target_changed",
             message = "resolved ACP model changed since approval; nothing was executed",
             hint = "Re-approve the call against the current model configuration.",
+        )
+    }
+    if (snapshot.modeFrozen != null && snapshot.modeFrozen != mode.orEmpty()) {
+        return ToolErrors.envelopeFor(
+            error = "acp_target_changed",
+            message = "resolved ACP mode changed since approval; nothing was executed",
+            hint = "Re-approve the call against the current mode configuration.",
         )
     }
     if (snapshot.cwdFrozen == null || snapshot.modelFrozen == null) {
@@ -734,10 +754,12 @@ internal class AcpStageException(val stage: String, message: String) : Exception
 
 /**
  * One ACP conversation over an exec channel on an already-leased SSH session:
- * initialize, session/new, optional session/set_model, session/prompt, then
- * aggregate streamed text until the prompt reply arrives. Blocking channel
- * IO runs on Dispatchers.IO; call from any dispatcher.
- * Closing the channel (in [run]'s finally) ends the remote agent process.
+ * initialize, session/new, optional session/set_model / session/set_mode,
+ * session/prompt, then aggregate streamed text until the prompt reply arrives.
+ * The protocol plumbing (reader, request/response correlation, session
+ * updates, permission requests) is [AgyClientSession], shared with the
+ * interactive client page, so both paths speak the same protocol.
+ * Closing the session (in [run]'s finally) ends the remote agent process.
  */
 private class AcpConversation(
     private val session: Session,
@@ -751,12 +773,10 @@ private class AcpConversation(
     private var cwd: String? = call.cwd
     private val stderr = BoundedOutputStream(MAX_RETURNED_STDERR)
     private val aggregator = AcpTurnAggregator()
-    private val lines = LinkedBlockingQueue<String>(ACP_MAX_QUEUED_LINES)
-    private val readerError = AtomicReference<AcpStageException?>(null)
-    private var readerThread: Thread? = null
+    private var client: AgyClientSession? = null
     private var permissionGrants = 0
     private val permissionGrantSummaries = mutableListOf<String>()
-    private var writer: BufferedWriter? = null
+    private val permissionAbort = AtomicReference<AcpStageException?>(null)
     private var deadlineNanos = 0L
 
     suspend fun run(): AcpRunResult {
@@ -775,13 +795,15 @@ private class AcpConversation(
             )
         } catch (e: AcpStageException) {
             AcpRunResult(failure(e.stage, e.message ?: "ACP protocol error"))
+        } catch (e: AgyRemoteException) {
+            AcpRunResult(failure("protocol", e.message ?: "ACP protocol error"))
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             throw CancellationException("acp sub-agent call cancelled")
         } catch (e: java.io.IOException) {
             AcpRunResult(failure("connect", e.message ?: "ACP channel failed"))
         } finally {
-            readerThread?.interrupt()
+            runCatching { client?.close() }
             channelRef.set(null)
             channel?.let { runCatching { it.disconnect() } }
         }
@@ -789,22 +811,24 @@ private class AcpConversation(
 
     private fun openChannel() {
         if (cwd == null) cwd = resolveRemoteHome()
-        val channel = session.openChannel("exec") as ChannelExec
-        this.channel = channel
-        channelRef.set(channel)
-        channel.setCommand(acpEffectiveCommand(call.command, hostWindowsFlag()))
-        channel.setErrStream(stderr)
-        writer = BufferedWriter(OutputStreamWriter(channel.outputStream, Charsets.UTF_8))
-        val reader = BufferedReader(InputStreamReader(channel.inputStream, Charsets.UTF_8))
-        channel.connect(ACP_CONNECT_TIMEOUT_MS)
+        val ch = session.openChannel("exec") as ChannelExec
+        this.channel = ch
+        channelRef.set(ch)
+        ch.setCommand(acpEffectiveCommand(call.command, hostWindowsFlag()))
+        ch.setErrStream(stderr)
+        val writer = BufferedWriter(OutputStreamWriter(ch.outputStream, Charsets.UTF_8))
+        val reader = BufferedReader(InputStreamReader(ch.inputStream, Charsets.UTF_8))
+        ch.connect(ACP_CONNECT_TIMEOUT_MS)
         channelConnected = true
-        // Reader thread: protocol lines into a bounded queue so the wait loop
-        // can enforce the deadline and answer agent requests as they arrive.
-        val thread = Thread { readLines(reader) }
-        thread.isDaemon = true
-        thread.name = "acp-reader"
-        readerThread = thread
-        thread.start()
+        client = AgyClientSession(
+            AgyProcessHandle(
+                reader = reader,
+                writer = writer,
+                exitCodeProvider = { ch.exitStatus.takeIf { it >= 0 } },
+                closeAction = { _ -> runCatching { ch.disconnect() } },
+                stderr = stderr,
+            ),
+        )
     }
 
     /**
@@ -874,55 +898,105 @@ private class AcpConversation(
             SshPlatform.AUTO -> RemotePlatform.isWindowsServer(session.serverVersion)
         }
 
-    private fun readLines(reader: BufferedReader) {
-        try {
-            while (!Thread.currentThread().isInterrupted) {
-                val line = readLineCapped(reader) ?: break
-                lines.put(line)
-            }
-        } catch (e: java.io.IOException) {
-            AppLog.w(TAG_ACP, "acp reader stopped: ${e.message}")
-        } catch (e: AcpStageException) {
-            // Keep the real cause (for example an over-long line) so the wait
-            // loop reports it instead of a generic early-exit error.
-            readerError.compareAndSet(null, e)
-            AppLog.w(TAG_ACP, "acp reader stopped: ${e.message}")
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            AppLog.w(TAG_ACP, "acp reader interrupted")
-        } finally {
-            if (!lines.offer(EOF_MARKER) && !Thread.currentThread().isInterrupted) {
-                try {
-                    lines.put(EOF_MARKER)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
-            }
-        }
+    /** Run one request bounded by the call deadline. */
+    private suspend fun requestBounded(
+        agy: AgyClientSession,
+        stage: String,
+        method: String,
+        params: JsonObject,
+    ): JsonObject {
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        if (remainingMs <= 0L) throw AcpStageException("timeout", "timed out during $stage")
+        return agy.requestOrNull(method, params, remainingMs)
+            ?: throw AcpStageException("timeout", "timed out during $stage")
     }
 
     private suspend fun converse(): JsonObject {
-        send(acpRequestLine(1, "initialize", acpInitializeParams("rikkahub-agents", "1")))
-        awaitResult(1, "initialize")
+        val agy = client ?: throw AcpStageException("connect", "ACP channel is not open")
+        // Events (streamed text, permission requests) arrive on the shared
+        // session's event flow; subscribe before the first request so nothing
+        // emitted during session setup is lost.
+        val eventsJob = CoroutineScope(Dispatchers.IO).launch {
+            agy.events.collect { event ->
+                when (event) {
+                    is AgyClientEvent.SessionUpdate -> aggregator.onSessionUpdate(event.params)
+                    is AgyClientEvent.PermissionRequest -> handlePermission(agy, event)
+                    is AgyClientEvent.AgentExited -> Unit
+                }
+            }
+        }
+        withTimeoutOrNull(1_000L) { agy.events.subscriptionCount.first { it > 0 } }
+        try {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+            withTimeoutOrNull(remainingMs.coerceAtLeast(1L)) { agy.initializeAndAuthenticate() }
+                ?: throw AcpStageException("timeout", "timed out during initialize")
 
-        val sessionCwd = cwd
-            ?: throw AcpStageException("cwd", "could not determine the remote home directory for cwd")
-        send(acpRequestLine(2, "session/new", acpSessionNewParams(sessionCwd)))
-        val sessionResult = awaitResult(2, "session/new")
-        val sessionId = sessionResult.optString("sessionId")?.takeIf { it.isNotBlank() }
-            ?: throw AcpStageException("session/new", "agent did not return a sessionId")
-        val effectiveModel = selectModel(sessionId, sessionResult)
+            val sessionCwd = cwd
+                ?: throw AcpStageException("cwd", "could not determine the remote home directory for cwd")
+            val sessionResult =
+                requestBounded(agy, "session/new", "session/new", acpSessionNewParams(sessionCwd))
+            val sessionId = sessionResult.optString("sessionId")?.takeIf { it.isNotBlank() }
+                ?: throw AcpStageException("session/new", "agent did not return a sessionId")
+            agy.activeSessionId = sessionId
+            val effectiveModel = selectModel(agy, sessionId, sessionResult)
+            val effectiveMode = selectMode(agy, sessionId, sessionResult)
 
-        send(acpRequestLine(4, "session/prompt", acpSessionPromptParams(sessionId, call.task)))
-        val promptResult = awaitPrompt(sessionId) ?: return failure(
-            stage = "timeout",
-            message = "ACP sub-agent did not finish within ${call.timeoutSeconds}s",
-        )
-        return successResult(effectiveModel, promptResult)
+            val promptResult = awaitPrompt(agy, sessionId) ?: return failure(
+                stage = "timeout",
+                message = "ACP sub-agent did not finish within ${call.timeoutSeconds}s",
+            )
+            permissionAbort.get()?.let { throw it }
+            return successResult(effectiveModel, effectiveMode, promptResult)
+        } finally {
+            eventsJob.cancel()
+        }
+    }
+
+    /** Auto-grant one permission request under the outer approval, with the cap and revocation checks. */
+    private suspend fun handlePermission(agy: AgyClientSession, event: AgyClientEvent.PermissionRequest) {
+        authorizationCheck()?.let { revoked ->
+            runCatching { agy.replyPermission(event.requestId, null) }
+            AppLog.w(TAG_ACP, "acp permission refused: $revoked")
+            permissionAbort.compareAndSet(null, AcpStageException("authorization", revoked))
+            return
+        }
+        if (permissionGrants >= ACP_MAX_PERMISSION_GRANTS) {
+            runCatching { agy.replyPermission(event.requestId, null) }
+            AppLog.w(
+                TAG_ACP,
+                "acp permission cap ($ACP_MAX_PERMISSION_GRANTS) reached; aborting",
+            )
+            permissionAbort.compareAndSet(
+                null,
+                AcpStageException(
+                    "permission",
+                    "ACP sub-agent exceeded max auto-approved permission " +
+                        "requests ($ACP_MAX_PERMISSION_GRANTS)",
+                ),
+            )
+            return
+        }
+        val optionId = acpAllowOnceOptionId(event.params)
+        agy.replyPermission(event.requestId, optionId)
+        if (optionId != null) {
+            permissionGrants++
+            permissionGrantSummaries.add(acpPermissionSummary(event.params, optionId))
+            // Log only the count and request kind; the title is remote
+            // text and stays in the result envelope summary.
+            AppLog.i(
+                TAG_ACP,
+                "acp permission granted (#$permissionGrants) " +
+                    "kind=${acpPermissionKind(event.params) ?: "unknown"}",
+            )
+        }
     }
 
     /** Apply the requested model when it differs; returns the effective model id. */
-    private suspend fun selectModel(sessionId: String, sessionResult: JsonObject): String? {
+    private suspend fun selectModel(
+        agy: AgyClientSession,
+        sessionId: String,
+        sessionResult: JsonObject,
+    ): String? {
         val current = acpCurrentModelId(sessionResult)
         val wanted = call.model ?: return current
         if (wanted == current) return current
@@ -933,31 +1007,59 @@ private class AcpConversation(
                 "model not offered by the agent: $wanted (available: ${available.joinToString(", ")})",
             )
         }
-        send(acpRequestLine(3, "session/set_model", acpSetModelParams(sessionId, wanted)))
-        awaitResult(3, "session/set_model")
+        requestBounded(agy, "session/set_model", "session/set_model", acpSetModelParams(sessionId, wanted))
+        return wanted
+    }
+
+    /** Apply the requested ACP mode when it differs; returns the effective mode id. */
+    private suspend fun selectMode(
+        agy: AgyClientSession,
+        sessionId: String,
+        sessionResult: JsonObject,
+    ): String? {
+        val current = acpCurrentModeId(sessionResult)
+        val wanted = call.mode ?: return current
+        if (wanted == current) return current
+        val available = acpAvailableModeIds(sessionResult)
+        if (available.isNotEmpty() && wanted !in available) {
+            throw AcpStageException(
+                "session/set_mode",
+                "mode not offered by the agent: $wanted (available: ${available.joinToString(", ")})",
+            )
+        }
+        requestBounded(agy, "session/set_mode", "session/set_mode", acpSetModeParams(sessionId, wanted))
         return wanted
     }
 
     /** Prompt reply, or null after a timeout that was cancelled and drained. */
-    private suspend fun awaitPrompt(sessionId: String): JsonObject? {
-        return try {
-            awaitResult(4, "session/prompt")
-        } catch (e: AcpStageException) {
-            if (e.stage != "timeout") throw e
+    private suspend fun awaitPrompt(agy: AgyClientSession, sessionId: String): JsonObject? {
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        val result = if (remainingMs <= 0L) {
+            null
+        } else {
+            agy.requestOrNull("session/prompt", acpSessionPromptParams(sessionId, call.task), remainingMs)
+        }
+        if (result == null) {
             // Ask the agent to stop the turn and give it a short grace
             // period to answer before reporting the timeout with partials.
-            runCatching { send(acpNotificationLine("session/cancel", acpCancelParams(sessionId))) }
-            drainAfterCancel()
-            null
+            runCatching { agy.notify("session/cancel", acpCancelParams(sessionId)) }
+            delay(ACP_CANCEL_GRACE_MS)
+            return null
         }
+        return result
     }
 
-    private fun successResult(effectiveModel: String?, promptResult: JsonObject): JsonObject =
+    private fun successResult(
+        effectiveModel: String?,
+        effectiveMode: String?,
+        promptResult: JsonObject,
+    ): JsonObject =
         buildJsonObject {
             put("success", true)
             put("host", host.name)
             cwd?.let { put("cwd", it) }
             effectiveModel?.let { put("model", it) }
+            effectiveMode?.let { put("mode", it) }
             put("stop_reason", promptResult.optString("stopReason") ?: "unknown")
             put("permission_grants", permissionGrants)
             if (permissionGrantSummaries.isNotEmpty()) {
@@ -970,6 +1072,7 @@ private class AcpConversation(
             if (aggregator.truncated) put("text_truncated", true)
             val usage = promptResult["usage"]?.jsonObjectOrNull ?: aggregator.usage
             usage?.let { put("usage", it) }
+            acpPromptUsageLine(promptResult)?.let { put("usage_line", it) }
             val err = stderr.snapshot().trim()
             if (err.isNotEmpty()) put("stderr", err)
         }
@@ -982,139 +1085,6 @@ private class AcpConversation(
         permissionGrants = permissionGrants,
         permissionGrantSummaries = permissionGrantSummaries,
     )
-
-    private suspend fun send(line: String) {
-        val out = writer ?: throw AcpStageException("connect", "ACP channel is not open")
-        // Interruptible so cancellation can break a write wedged on a remote
-        // process that stopped reading, instead of parking the IO thread.
-        runInterruptible(Dispatchers.IO) {
-            out.write(line)
-            out.write("\n")
-            out.flush()
-        }
-    }
-
-    /**
-     * Wait for the reply to [expectedId], handling notifications and agent
-     * requests in between. Returns the result object.
-     */
-    private suspend fun awaitResult(expectedId: Int, stage: String): JsonObject {
-        while (true) {
-            val remainingNanos = deadlineNanos - System.nanoTime()
-            if (remainingNanos <= 0L) throw AcpStageException("timeout", "timed out during $stage")
-            val line = runInterruptible(Dispatchers.IO) {
-                lines.poll(remainingNanos, TimeUnit.NANOSECONDS)
-            }
-                ?: throw AcpStageException("timeout", "timed out during $stage")
-            if (line === EOF_MARKER) {
-                readerError.get()?.let { throw it }
-                throw exitedEarly(stage)
-            }
-            val result = handleIncoming(acpDecodeLine(line), expectedId)
-            if (result != null) return result
-        }
-    }
-
-    private fun exitedEarly(stage: String): AcpStageException {
-        val err = stderr.snapshot().trim()
-        return AcpStageException(
-            stage,
-            "agent process exited during $stage" + if (err.isNotEmpty()) ": $err" else "",
-        )
-    }
-
-    /** Handle one incoming message; non-null only for the awaited reply. */
-    private suspend fun handleIncoming(incoming: AcpIncoming, expectedId: Int): JsonObject? =
-        when (incoming) {
-            is AcpIncoming.Response -> handleResponse(incoming, expectedId)
-            is AcpIncoming.ClientRequest -> {
-                val isPermission = incoming.method == "session/request_permission"
-                if (isPermission) {
-                    authorizationCheck()?.let { revoked ->
-                        val (cancelReply, _) = acpClientRequestReply(
-                            incoming,
-                            allowPermissionGrant = false,
-                        )
-                        runCatching { send(cancelReply) }
-                        AppLog.w(TAG_ACP, "acp permission refused: $revoked")
-                        throw AcpStageException("authorization", revoked)
-                    }
-                }
-                if (isPermission && permissionGrants >= ACP_MAX_PERMISSION_GRANTS) {
-                    val (cancelReply, _) = acpClientRequestReply(
-                        incoming,
-                        allowPermissionGrant = false,
-                    )
-                    runCatching { send(cancelReply) }
-                    AppLog.w(
-                        TAG_ACP,
-                        "acp permission cap ($ACP_MAX_PERMISSION_GRANTS) reached; aborting",
-                    )
-                    throw AcpStageException(
-                        "permission",
-                        "ACP sub-agent exceeded max auto-approved permission " +
-                            "requests ($ACP_MAX_PERMISSION_GRANTS)",
-                    )
-                }
-                val (reply, granted) = acpClientRequestReply(incoming)
-                if (granted) {
-                    permissionGrants++
-                    permissionGrantSummaries.add(
-                        acpPermissionSummary(
-                            incoming.params,
-                            acpAllowOnceOptionId(incoming.params),
-                        ),
-                    )
-                    // Log only the count and request kind; the title is remote
-                    // text and stays in the result envelope summary.
-                    AppLog.i(
-                        TAG_ACP,
-                        "acp permission granted (#$permissionGrants) " +
-                            "kind=${acpPermissionKind(incoming.params) ?: "unknown"}",
-                    )
-                }
-                send(reply)
-                null
-            }
-            is AcpIncoming.Notification -> {
-                if (incoming.method == "session/update") {
-                    aggregator.onSessionUpdate(incoming.params)
-                }
-                null
-            }
-            is AcpIncoming.Garbage -> {
-                if (incoming.line.isNotEmpty()) {
-                    AppLog.w(TAG_ACP, "non-protocol line from agent: ${incoming.line.take(200)}")
-                }
-                null
-            }
-        }
-
-    private fun handleResponse(response: AcpIncoming.Response, expectedId: Int): JsonObject? {
-        if (response.id != expectedId) {
-            AppLog.w(TAG_ACP, "ignoring reply for unknown id ${response.id}")
-            return null
-        }
-        response.error?.let { throw AcpStageException("protocol", it.describe()) }
-        return response.result ?: JsonObject(emptyMap())
-    }
-
-    /** After session/cancel, collect any late chunks for a short grace period. */
-    private fun drainAfterCancel() {
-        val untilNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ACP_CANCEL_GRACE_MS)
-        while (true) {
-            val remainingNanos = untilNanos - System.nanoTime()
-            if (remainingNanos <= 0L) return
-            val waitNanos = minOf(TimeUnit.MILLISECONDS.toNanos(200L), remainingNanos)
-            val line = lines.poll(waitNanos, TimeUnit.NANOSECONDS) ?: continue
-            if (line === EOF_MARKER) return
-            val incoming = acpDecodeLine(line)
-            if (incoming is AcpIncoming.Notification && incoming.method == "session/update") {
-                aggregator.onSessionUpdate(incoming.params)
-            }
-            if (incoming is AcpIncoming.Response) return
-        }
-    }
 }
 
 /** Run one ACP conversation on [session]; see [AcpConversation]. */
@@ -1161,7 +1131,6 @@ private fun acpFailureEnvelope(
     )
 }
 
-private const val EOF_MARKER = "\u0000acp-eof"
 
 /**
  * Read one line with a hard length cap. Returns null at end of stream.

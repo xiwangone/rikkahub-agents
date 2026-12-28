@@ -32,6 +32,10 @@ import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.CoinsDollar
 import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.Delete03
+import me.rerere.hugeicons.stroke.ComputerTerminal01
+import me.rerere.hugeicons.stroke.FileAdd
+import me.rerere.hugeicons.stroke.FileEdit
+import me.rerere.hugeicons.stroke.FileView
 import me.rerere.hugeicons.stroke.Edit02
 import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Key01
@@ -166,6 +170,26 @@ internal val FileInfoToolUI =
 
 internal val SubagentDispatchToolUI =
     TitledToolUI("subagent_dispatch", R.string.tool_ui_subagent_dispatch, HugeIcons.AiBrain01)
+
+internal val AcpSubagentToolUI =
+    TitledToolUI("acp_subagent", R.string.mcp_tool_acp_subagent, HugeIcons.AiBrain01)
+
+// ACP agent tool-call kinds (read/edit/write/execute/delete) reuse the same
+// card family as the app's own tools so both render like chat-page tools.
+internal val AcpKindReadToolUI =
+    TitledToolUI("read", R.string.tool_ui_read_file_default, HugeIcons.FileView)
+
+internal val AcpKindEditToolUI =
+    TitledToolUI("edit", R.string.tool_ui_edit_file_default, HugeIcons.FileEdit)
+
+internal val AcpKindWriteToolUI =
+    TitledToolUI("write", R.string.tool_ui_write_file_default, HugeIcons.FileAdd)
+
+internal val AcpKindExecuteToolUI =
+    TitledToolUI("execute", R.string.tool_ui_shell_default, HugeIcons.ComputerTerminal01)
+
+internal val AcpKindDeleteToolUI =
+    TitledToolUI("delete", R.string.tool_ui_delete_file_default, HugeIcons.Delete03)
 
 internal val ScheduleJobDirectToolUI: ToolUIRenderer =
     object : ToolUIRenderer by TitledToolUI("schedule_job_direct", R.string.tool_ui_schedule_job_direct, HugeIcons.AlarmClock) {
