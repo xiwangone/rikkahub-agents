@@ -10,6 +10,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -96,6 +98,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.foundation.layout.imePadding
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun SkillDetailPage(skillName: String) {
     val vm = koinViewModel<SkillDetailVM>()
     val skillsVm = koinViewModel<SkillsVM>()
@@ -278,14 +281,14 @@ fun SkillDetailPage(skillName: String) {
                     )
                 }
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!isReadOnly) {
                     FilledTonalButton(
                         onClick = { showRenameDialog = true },
-                        modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Icon(
@@ -296,14 +299,11 @@ fun SkillDetailPage(skillName: String) {
                         Text(
                             text = stringResource(R.string.skill_detail_rename),
                             modifier = Modifier.padding(start = 8.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 FilledTonalButton(
                     onClick = { showDuplicateDialog = true },
-                    modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(
@@ -314,13 +314,10 @@ fun SkillDetailPage(skillName: String) {
                     Text(
                         text = stringResource(R.string.skill_detail_duplicate),
                         modifier = Modifier.padding(start = 8.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 FilledTonalButton(
                     onClick = { exportLauncher.launch("$skillName.zip") },
-                    modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(
@@ -331,8 +328,6 @@ fun SkillDetailPage(skillName: String) {
                     Text(
                         text = stringResource(R.string.skill_detail_export),
                         modifier = Modifier.padding(start = 8.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
