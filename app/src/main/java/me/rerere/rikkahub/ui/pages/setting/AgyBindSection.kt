@@ -374,6 +374,30 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
+                    text = stringResource(R.string.agy_turbo_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = settings.agyTurboEnabled,
+                    onCheckedChange = { wanted ->
+                        scope.launch {
+                            settingsStore.update { it.copy(agyTurboEnabled = wanted) }
+                        }
+                    },
+                )
+            }
+            Text(
+                text = stringResource(R.string.agy_turbo_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
                     text = stringResource(R.string.agy_mcp_mount_title),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),

@@ -600,6 +600,22 @@ internal fun acpReconnectDelayMillis(attempt: Int): Long? = when (attempt) {
     else -> null
 }
 
+/** Canonical label key for a well-known slash command, or null to show the
+ * agent's own command name. Display only: tapping a chip still fills the
+ * original "/name" text, unchanged. */
+internal fun acpKnownSlashCommandKey(name: String): String? {
+    val normalized = name.trim().removePrefix("/").lowercase()
+        .filter { it.isLetterOrDigit() }
+    val known = setOf(
+        "goal", "compact", "schedule", "background", "usage", "clear",
+        "help", "resume", "model", "mode", "status", "context",
+        "memory", "review", "new", "exit",
+        "browser", "permissions", "agents", "settings", "login", "logout",
+        "plan", "grillme", "boost",
+    )
+    return normalized.takeIf { it in known }
+}
+
 internal fun acpKnownOptionLabelKey(id: String?, name: String?, kind: String? = null): String? {
     fun norm(value: String?): String = value.orEmpty().lowercase()
         .filter { it.isLetterOrDigit() }
@@ -612,6 +628,7 @@ internal fun acpKnownOptionLabelKey(id: String?, name: String?, kind: String? = 
         "auto" to "mode_auto",
         "bypasspermissions" to "mode_bypass_permissions",
         "dontask" to "mode_dont_ask",
+        "yolo" to "mode_yolo",
         "allow" to "allow",
         "allowonce" to "allow_once",
         "allowalways" to "allow_always",

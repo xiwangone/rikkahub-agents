@@ -414,11 +414,23 @@ internal fun Settings.withAcpSubagentHostRenamed(oldName: String?, newName: Stri
  * back to the per-user install location when PATH lookup misses. Windows
  * hosts, unknown platforms and any customised command run unchanged.
  */
+internal const val ACP_TURBO_FLAG = "--dangerously-skip-permissions"
+
+/** Append the Turbo flag once when enabled; custom commands keep their form. */
+internal fun acpCommandWithTurbo(command: String, turbo: Boolean): String {
+    val trimmed = command.trim()
+    if (!turbo || trimmed.isEmpty() || ACP_TURBO_FLAG in trimmed) return command
+    return "$trimmed $ACP_TURBO_FLAG"
+}
+
 internal fun acpEffectiveCommand(command: String, windows: Boolean?): String {
     val normalized = command.trim().replace(Regex("\\s+"), " ")
-    if (windows != false || normalized != ACP_DEFAULT_COMMAND) return command
-    return "if command -v agy >/dev/null 2>&1; then exec agy acp; " +
-        "else exec \"\$HOME/.local/bin/agy\" acp; fi"
+    val turbo = normalized.endsWith(" $ACP_TURBO_FLAG")
+    val base = if (turbo) normalized.removeSuffix(" $ACP_TURBO_FLAG") else normalized
+    if (windows != false || base != ACP_DEFAULT_COMMAND) return command
+    val suffix = if (turbo) " $ACP_TURBO_FLAG" else ""
+    return "if command -v agy >/dev/null 2>&1; then exec agy acp$suffix; " +
+        "else exec \"\$HOME/.local/bin/agy\" acp$suffix; fi"
 }
 
 /**

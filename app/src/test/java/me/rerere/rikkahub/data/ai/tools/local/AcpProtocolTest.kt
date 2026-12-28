@@ -176,6 +176,27 @@ class AcpProtocolTest {
     }
 
     @Test
+    fun `turbo flag appended once and survives posix fallback`() {
+        assertEquals("agy acp", acpCommandWithTurbo("agy acp", turbo = false))
+        assertEquals(
+            "agy acp --dangerously-skip-permissions",
+            acpCommandWithTurbo("agy acp", turbo = true),
+        )
+        assertEquals(
+            "agy acp --dangerously-skip-permissions",
+            acpCommandWithTurbo("agy acp --dangerously-skip-permissions", turbo = true),
+        )
+        val wrapped = acpEffectiveCommand(
+            acpCommandWithTurbo("agy acp", turbo = true),
+            windows = false,
+        )
+        assertTrue(wrapped.contains("exec agy acp --dangerously-skip-permissions"))
+        assertTrue(
+            wrapped.contains("exec \"\$HOME/.local/bin/agy\" acp --dangerously-skip-permissions"),
+        )
+    }
+
+    @Test
     fun `error mapping separates auth timeout connect protocol`() {
         assertEquals("acp_not_authenticated", acpErrorCode("initialize", "authentication required"))
         assertEquals("acp_timeout", acpErrorCode("timeout", "timed out"))

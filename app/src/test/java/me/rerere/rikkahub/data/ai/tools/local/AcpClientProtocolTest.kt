@@ -256,6 +256,15 @@ session.events.first { it is AgyClientEvent.AgentExited }
     }
 
     @Test
+    fun knownSlashCommandsMapAndUnknownPassesThrough() {
+        assertEquals("goal", acpKnownSlashCommandKey("goal"))
+        assertEquals("compact", acpKnownSlashCommandKey("/compact"))
+        assertEquals("schedule", acpKnownSlashCommandKey("Schedule"))
+        assertNull(acpKnownSlashCommandKey("custom-command"))
+        assertNull(acpKnownSlashCommandKey(""))
+    }
+
+    @Test
     fun renderMessagesGroupsAgentPartsAndCapsOutput() {
         val items = listOf(
             AcpClientItem.UserText("u1", "hi"),

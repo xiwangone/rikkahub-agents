@@ -192,7 +192,7 @@ internal suspend fun loadTerminalHost(repo: SshHostRepository, name: String): Te
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Suppress("LocalContextGetResourceValueCall")
 @Composable
-fun SshTerminalPage(hostName: String, initialCwd: String? = null) {
+fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() -> Unit)? = null) {
     val hostRepo: SshHostRepository = koinInject()
     val vaultRepo: CredentialVaultRepository = koinInject()
     val settingsStore: SettingsStore = koinInject()
@@ -695,7 +695,7 @@ fun SshTerminalPage(hostName: String, initialCwd: String? = null) {
                         }
                     }
                 },
-                navigationIcon = { BackButton() },
+                navigationIcon = { BackButton(onBack = onBack) },
                 actions = {
                     if (connected) {
                         IconButton(onClick = { showDeploySheet = true }) {

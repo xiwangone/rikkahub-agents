@@ -401,6 +401,7 @@ class SettingsStore(
         val AGY_DIRECT_TOKEN_REF = stringPreferencesKey("agy_direct_token_ref")
         val AGY_MCP_MOUNT_ENABLED = booleanPreferencesKey("agy_mcp_mount_enabled")
         val AGY_AUTO_CONNECT = booleanPreferencesKey("agy_auto_connect")
+        val AGY_TURBO_ENABLED = booleanPreferencesKey("agy_turbo_enabled")
 
         // 终端快捷命令：全局默认套（JSON：List<TerminalQuickCommand>?，null = 未改过用预设）
         val TERMINAL_QUICK_COMMANDS_DEFAULT = stringPreferencesKey("terminal_quick_commands_default")
@@ -658,6 +659,7 @@ class SettingsStore(
                     agyDirectTokenRef = prefs[AGY_DIRECT_TOKEN_REF] ?: "",
                     agyMcpMountEnabled = prefs[AGY_MCP_MOUNT_ENABLED] ?: false,
                     agyAutoConnect = prefs[AGY_AUTO_CONNECT] ?: false,
+                    agyTurboEnabled = prefs[AGY_TURBO_ENABLED] ?: false,
                     terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),
                     terminalQuickCommandsByWorkspace = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(prefs[TERMINAL_QUICK_COMMANDS_BY_WORKSPACE], emptyMap()),
                     terminalCustomKeys = decodePrefOrDefault<List<TerminalCustomKey>>(prefs[TERMINAL_CUSTOM_KEYS], emptyList()),

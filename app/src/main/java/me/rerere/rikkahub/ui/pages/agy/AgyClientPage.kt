@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,7 +69,10 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowUp02
+import me.rerere.hugeicons.stroke.ComputerTerminal01
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.AcpClientItem
 import me.rerere.rikkahub.data.ai.tools.local.AcpClientItemFolder
@@ -80,8 +84,10 @@ import me.rerere.rikkahub.data.ai.tools.local.agyChannelFor
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.rikkahub.data.ai.tools.local.acpCancelParams
+import me.rerere.rikkahub.data.ai.tools.local.acpCommandWithTurbo
 import me.rerere.rikkahub.data.ai.tools.local.acpPermissionOptions
 import me.rerere.rikkahub.data.ai.tools.local.acpKnownOptionLabelKey
+import me.rerere.rikkahub.data.ai.tools.local.acpKnownSlashCommandKey
 import me.rerere.rikkahub.data.ai.tools.local.acpPermissionSummary
 import me.rerere.rikkahub.data.ai.tools.local.AcpUsageLabels
 import me.rerere.rikkahub.data.ai.tools.local.acpGroupModels
@@ -114,9 +120,7 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.ui.components.message.MessagePartsBlock
-import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
-import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.NotificationUtil
 import me.rerere.rikkahub.utils.plus
@@ -148,8 +152,9 @@ fun AgyClientPage(hostName: String) {
     val workspaceManager: WorkspaceManager = koinInject()
     val workspaceRepository: WorkspaceRepository = koinInject()
     val settings = LocalSettings.current
-    val navController = LocalNavController.current
     var showTerminalUnavailable by remember { mutableStateOf(false) }
+    var showTerminal by remember { mutableStateOf(false) }
+    var showTopMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val listState = rememberLazyListState()
@@ -261,14 +266,14 @@ fun AgyClientPage(hostName: String) {
                 is AgyBindState.SignedIn -> Unit
                 is AgyBindState.NotInstalled ->
                     throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
-                        bind.detail.ifBlank { "agent not installed" },
+                        bind.detail.ifBlank { resources.getString(R.string.agy_client_not_installed) },
                     )
                 is AgyBindState.Failed ->
                     throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
                         bind.message,
                     )
                 else -> throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
-                    "not signed in; bind first in ACP settings",
+                    resources.getString(R.string.agy_client_not_signed_in),
                 )
             }
             if (cwd.isBlank()) cwd = client.remoteHome()
@@ -292,7 +297,10 @@ fun AgyClientPage(hostName: String) {
             }
             mcpServer = mount
             val opened = client.openClientSession(
-                settings.acpSubagentCommand.trim().ifBlank { "agy acp --process-per-session" },
+                acpCommandWithTurbo(
+                    settings.acpSubagentCommand.trim().ifBlank { "agy acp --process-per-session" },
+                    settings.agyTurboEnabled,
+                ),
                 mount?.port,
             )
             if (mount != null) {
@@ -310,7 +318,7 @@ fun AgyClientPage(hostName: String) {
                     folder.addNotice(resources.getString(R.string.agy_mcp_mounted))
                 } else {
                     folder.addNotice(
-                        resources.getString(R.string.agy_mcp_mount_failed, "channel"),
+                        resources.getString(R.string.agy_mcp_mount_failed, resources.getString(R.string.agy_client_channel)),
                     )
                     mount.close()
                     mcpServer = null
@@ -335,7 +343,7 @@ fun AgyClientPage(hostName: String) {
                             notifyPermission(acpPermissionSummary(event.params, null))
                         }
                         is AgyClientEvent.AgentExited -> {
-                            errorText = event.detail.ifBlank { "agent exited" }
+                            errorText = event.detail.ifBlank { resources.getString(R.string.agy_client_agent_exited) }
                             busy = false
                             disconnected = true
                             val resumeId = sessionId
@@ -548,37 +556,67 @@ fun AgyClientPage(hostName: String) {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(stringResource(R.string.agy_client_title, hostName))
+                    Text(
+                        stringResource(R.string.agy_client_title, hostName),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 navigationIcon = { BackButton() },
                 actions = {
-                    TextButton(onClick = { showSessions = true }, enabled = session != null) {
-                        Text(stringResource(R.string.agy_client_sessions))
+                    IconButton(
+                        onClick = { newSession() },
+                        enabled = session != null && !busy,
+                    ) {
+                        Icon(
+                            HugeIcons.Add01,
+                            contentDescription = stringResource(
+                                R.string.agy_client_new_session_full,
+                            ),
+                        )
                     }
-                    TextButton(onClick = { newSession() }, enabled = session != null && !busy) {
-                        Text(stringResource(R.string.agy_client_new_session))
-                    }
-                    TextButton(
+                    IconButton(
                         onClick = {
                             if (settings.agyChannel == "ssh" && hostName.isNotBlank()) {
-                                navController.navigate(
-                                    Screen.SshTerminal(hostName, cwd.ifBlank { null }),
-                                )
+                                showTerminal = true
                             } else {
                                 showTerminalUnavailable = true
                             }
                         },
                     ) {
-                        Text(stringResource(R.string.workspace_detail_terminal))
+                        Icon(
+                            HugeIcons.ComputerTerminal01,
+                            contentDescription = stringResource(
+                                R.string.workspace_detail_terminal,
+                            ),
+                        )
                     }
-                    TextButton(
-                        onClick = {
-                            input = "/usage"
-                            sendPrompt()
-                        },
-                        enabled = session != null && !busy,
-                    ) {
-                        Text(stringResource(R.string.agy_client_usage))
+                    Box {
+                        IconButton(onClick = { showTopMenu = true }) {
+                            Icon(
+                                HugeIcons.MoreVertical,
+                                contentDescription = stringResource(R.string.more_options),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showTopMenu,
+                            onDismissRequest = { showTopMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.agy_client_sessions)) },
+                                enabled = session != null,
+                                onClick = { showTopMenu = false; showSessions = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.agy_client_usage)) },
+                                enabled = session != null && !busy,
+                                onClick = {
+                                    showTopMenu = false
+                                    input = "/usage"
+                                    sendPrompt()
+                                },
+                            )
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -612,7 +650,7 @@ fun AgyClientPage(hostName: String) {
                         OutlinedButton(
                             onClick = { input = "/" + command.name + " " },
                         ) {
-                            Text("/" + command.name, maxLines = 1, softWrap = false)
+                            Text(acpSlashCommandLabel(command.name), maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -900,6 +938,22 @@ fun AgyClientPage(hostName: String) {
         }
     }
 
+    if (showTerminal) {
+        // Terminal as an in-page layer: the client page stays composed
+        // underneath, so closing the terminal returns to the live ACP
+        // session instead of disposing it and reconnecting.
+        BackHandler { showTerminal = false }
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            me.rerere.rikkahub.ui.pages.setting.SshTerminalPage(
+                hostName = hostName,
+                initialCwd = cwd.ifBlank { null },
+                onBack = { showTerminal = false },
+            )
+        }
+    }
     if (showTerminalUnavailable) {
         AlertDialog(
             onDismissRequest = { showTerminalUnavailable = false },
@@ -1084,6 +1138,7 @@ private fun acpOptionLabel(id: String?, name: String, kind: String? = null): Str
         "mode_auto" -> stringResource(R.string.agy_option_mode_auto)
         "mode_bypass_permissions" -> stringResource(R.string.agy_option_mode_bypass_permissions)
         "mode_dont_ask" -> stringResource(R.string.agy_option_mode_dont_ask)
+        "mode_yolo" -> stringResource(R.string.agy_option_mode_yolo)
         "allow" -> stringResource(R.string.agy_option_allow)
         "allow_once" -> stringResource(R.string.agy_option_allow_once)
         "allow_always" -> stringResource(R.string.agy_option_allow_always)
@@ -1105,3 +1160,39 @@ private fun agyMcpLanUrl(port: Int): String? {
         ?: return null
     return "http://" + address.hostAddress + ":" + port + "/mcp"
 }
+
+/**
+ * Localized chip label for a well-known slash command; unknown commands
+ * keep the agent's own "/name". Display only: tapping still fills the
+ * original command text.
+ */
+@Composable
+private fun acpSlashCommandLabel(name: String): String =
+    when (acpKnownSlashCommandKey(name)) {
+        "goal" -> stringResource(R.string.agy_cmd_goal)
+        "compact" -> stringResource(R.string.agy_cmd_compact)
+        "schedule" -> stringResource(R.string.agy_cmd_schedule)
+        "background" -> stringResource(R.string.agy_cmd_background)
+        "usage" -> stringResource(R.string.agy_cmd_usage)
+        "clear" -> stringResource(R.string.agy_cmd_clear)
+        "help" -> stringResource(R.string.agy_cmd_help)
+        "resume" -> stringResource(R.string.agy_cmd_resume)
+        "model" -> stringResource(R.string.agy_cmd_model)
+        "mode" -> stringResource(R.string.agy_cmd_mode)
+        "status" -> stringResource(R.string.agy_cmd_status)
+        "context" -> stringResource(R.string.agy_cmd_context)
+        "memory" -> stringResource(R.string.agy_cmd_memory)
+        "review" -> stringResource(R.string.agy_cmd_review)
+        "new" -> stringResource(R.string.agy_cmd_new)
+        "exit" -> stringResource(R.string.agy_cmd_exit)
+        "browser" -> stringResource(R.string.agy_cmd_browser)
+        "permissions" -> stringResource(R.string.agy_cmd_permissions)
+        "agents" -> stringResource(R.string.agy_cmd_agents)
+        "settings" -> stringResource(R.string.agy_cmd_settings)
+        "login" -> stringResource(R.string.agy_cmd_login)
+        "logout" -> stringResource(R.string.agy_cmd_logout)
+        "plan" -> stringResource(R.string.agy_cmd_plan)
+        "grillme" -> stringResource(R.string.agy_cmd_grillme)
+        "boost" -> stringResource(R.string.agy_cmd_boost)
+        else -> "/" + name
+    }
