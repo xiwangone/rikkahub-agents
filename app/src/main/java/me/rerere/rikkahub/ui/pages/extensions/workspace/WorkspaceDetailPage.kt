@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.content.Intent
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -294,7 +295,7 @@ fun WorkspaceDetailPage(id: String) {
             onDismissRequest = { },
             title = { Text(stringResource(R.string.workspace_detail_import_progress_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     LinearProgressIndicator(
                         progress = {
                             (progress.done.toFloat() / progress.total.coerceAtLeast(1))
@@ -338,7 +339,7 @@ fun WorkspaceDetailPage(id: String) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     LinearProgressIndicator(
                         progress = {
                             (progress.done.toFloat() / progress.total.coerceAtLeast(1))
@@ -376,7 +377,7 @@ fun WorkspaceDetailPage(id: String) {
             onDismissRequest = { pendingFolderExport = null },
             title = { Text(stringResource(R.string.workspace_detail_folder_exists_title, pending.entry.name)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         text = stringResource(R.string.workspace_detail_folder_exists_body),
                         style = MaterialTheme.typography.bodyMedium,

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.os.Build
 import me.rerere.rikkahub.ui.components.ui.CappedLazyColumn
 import androidx.compose.foundation.clickable
@@ -556,7 +557,7 @@ private fun AppIconPickerDialog(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         title = { Text(stringResource(R.string.setting_app_icon_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.inline)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.inline)) {
                 // 切换延到切后台才执行，桌面/侧边栏又是按组件自己缓存的；
                 // 在网格上方说明一句，省得用户以为是“没生效”
                 Text(

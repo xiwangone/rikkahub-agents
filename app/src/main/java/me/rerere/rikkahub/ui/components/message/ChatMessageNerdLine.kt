@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -451,7 +452,7 @@ fun ChatMessageNerdLine(
                         onDismissRequest = { showWindowDialog = false },
                         title = { Text(stringResource(R.string.chat_context_window_title)) },
                         text = {
-                            Column {
+                            ScrollableDialogContent {
                                 Text(stringResource(R.string.chat_context_window_hint))
                                 OutlinedTextField(
                                     value = windowInput,

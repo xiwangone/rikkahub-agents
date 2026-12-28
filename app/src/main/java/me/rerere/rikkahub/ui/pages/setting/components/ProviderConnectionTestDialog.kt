@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,7 +84,7 @@ fun ProviderConnectionTestDialog(
                 Text(stringResource(R.string.setting_provider_page_test_connection))
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.section)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.section)) {
                     ModelSelector(
                         modelId = model?.id,
                         providers = listOf(internalProvider),

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -879,7 +880,7 @@ private fun ToolDenyReasonDialog(
             Text(stringResource(R.string.chat_message_tool_deny_dialog_title))
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth().imePadding()) {
+            ScrollableDialogContent(modifier = Modifier.fillMaxWidth().imePadding()) {
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },

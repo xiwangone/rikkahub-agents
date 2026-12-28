@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
@@ -125,7 +126,7 @@ fun AssistantMemoryPage(id: String) {
                 Text(stringResource(R.string.assistant_page_manage_memory_title))
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextField(
                         value = memory.content,
                         onValueChange = {

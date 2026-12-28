@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.net.Uri
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -286,7 +287,7 @@ fun UIAvatar(
                 Text(text = stringResource(id = R.string.avatar_change_avatar))
             },
             text = {
-                Column(
+                ScrollableDialogContent(
                     verticalArrangement = Arrangement.spacedBy(AvatarTokens.optionSpacing),
                 ) {
                     Button(

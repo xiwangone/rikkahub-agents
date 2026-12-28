@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.net.Uri
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -460,7 +461,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+                    ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                         OutlinedButton(
                             onClick = {
                                 pinProviderToTop(vm, target)
@@ -589,7 +590,7 @@ private fun ImportProviderButton(onAdd: (ProviderSetting) -> Unit) {
                 )
             },
             text = {
-                Column(
+                ScrollableDialogContent(
                     verticalArrangement = Arrangement.spacedBy(UiSpacing.section),
                 ) {
                     Text(

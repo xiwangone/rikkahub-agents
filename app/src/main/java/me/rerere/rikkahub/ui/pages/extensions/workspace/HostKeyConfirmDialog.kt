@@ -1,7 +1,7 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -46,7 +46,7 @@ fun HostKeyConfirmDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(
                         if (expected == null) R.string.workspace_ssh_host_key_unknown_desc

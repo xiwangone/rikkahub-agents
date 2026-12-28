@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +59,7 @@ fun ProviderIconPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.setting_provider_icon_pick_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.section)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.section)) {
                 SettingTextField(
                     value = query,
                     onValueChange = { query = it },

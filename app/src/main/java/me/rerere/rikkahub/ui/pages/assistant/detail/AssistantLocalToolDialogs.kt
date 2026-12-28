@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -472,7 +473,7 @@ internal fun AssistantLocalToolDialogs(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.assistant_page_local_tools_import_scope))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = true, onCheckedChange = null, enabled = false)

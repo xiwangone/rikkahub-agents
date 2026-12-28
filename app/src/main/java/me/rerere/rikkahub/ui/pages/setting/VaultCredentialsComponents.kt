@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1568,7 +1569,7 @@ internal fun VaultKeyExportDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.vault_keyexport_warning_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.compact)) {
                 if (!encrypt) {
                     Text(
                         stringResource(R.string.vault_keyexport_warning_text),

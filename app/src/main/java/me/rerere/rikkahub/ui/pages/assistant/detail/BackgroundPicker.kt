@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.net.Uri
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -151,7 +152,7 @@ fun BackgroundPicker(
                 Text(stringResource(R.string.assistant_page_select_background))
             },
             text = {
-                Column(
+                ScrollableDialogContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(

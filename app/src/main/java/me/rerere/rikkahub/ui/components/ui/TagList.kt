@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,7 +110,7 @@ fun TagsInput(
         }, title = {
             Text(stringResource(R.string.tag_input_dialog_title))
         }, text = {
-            Column {
+            ScrollableDialogContent {
                 // 显示现有标签列表（如果有未选择的标签）
                 if (unselectedTags.isNotEmpty()) {
                     Text(

@@ -416,7 +416,12 @@ fun AgyClientPage(hostName: String) {
         }
     }
 
-    LaunchedEffect(hostName) { connect() }
+    // 换通道 / 换直连端点必须重连，否则会继续挂在旧目标的会话上。
+    val targetKey = listOf(
+        settings.agyChannel, hostName, settings.agySandboxRoot,
+        settings.agyDirectHost, settings.agyDirectPort, settings.agyDirectTokenRef,
+    )
+    LaunchedEffect(targetKey) { connect() }
     DisposableEffect(Unit) {
         onDispose {
             runCatching { session?.close() }

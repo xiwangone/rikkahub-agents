@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -768,7 +769,7 @@ fun TunnelSettingSection(vm: SettingVM) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                     when (field) {
                         TunnelField.ControlUrl -> {
                             SettingTextField(

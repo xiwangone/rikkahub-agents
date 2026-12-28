@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.provider.OpenableColumns
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -145,7 +146,7 @@ internal fun VaultFileImportDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.vault_file_import)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(UiSpacing.field)) {
                 Text(
                     stringResource(R.string.vault_file_import_desc),
                     style = MaterialTheme.typography.bodySmall,

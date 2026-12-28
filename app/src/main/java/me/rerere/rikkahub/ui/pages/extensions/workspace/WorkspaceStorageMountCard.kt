@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -210,7 +211,7 @@ private fun StorageMountDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = path,
                     onValueChange = {

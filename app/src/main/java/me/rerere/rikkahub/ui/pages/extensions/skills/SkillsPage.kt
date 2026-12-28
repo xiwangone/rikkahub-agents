@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -269,7 +270,7 @@ fun SkillsPage() {
             onDismissRequest = { vm.batchChecker.dismiss() },
             title = { Text(stringResource(R.string.skill_update_check_all)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
                         batchCheck.running -> {
                             Text(
@@ -698,7 +699,7 @@ private fun ImportSkillDialog(
         onDismissRequest = { if (!loading) onDismiss() },
         title = { Text(stringResource(R.string.skills_page_import_from_github)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = stringResource(R.string.skills_page_import_description),
                     style = MaterialTheme.typography.bodySmall,

@@ -1,7 +1,7 @@
 package me.rerere.rikkahub.ui.components.setting
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -42,7 +42,7 @@ fun ToolOutputDialog(
             Text(stringResource(R.string.setting_model_page_tool_output))
         },
         text = {
-            Column(
+            ScrollableDialogContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.padding(horizontal = 16.dp),
             ) {

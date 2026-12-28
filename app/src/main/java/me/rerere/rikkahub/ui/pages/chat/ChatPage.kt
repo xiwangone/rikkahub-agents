@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -934,7 +935,7 @@ private fun ChatPageContent(
                 onDismissRequest = { showVaultAuthDialog = false },
                 title = { Text(stringResource(R.string.vault_authorize_dialog_title)) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScrollableDialogContent(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         vaultAuthMsg?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
