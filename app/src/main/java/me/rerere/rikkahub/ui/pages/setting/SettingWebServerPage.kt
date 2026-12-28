@@ -23,7 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -288,11 +288,11 @@ fun SettingWebServerPage() {
                                 enabled = !serverState.isRunning,
                                 shape = CircleShape,
                                 colors =
-                                    TextFieldDefaults.colors(
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        errorIndicatorColor = Color.Transparent,
-                                        disabledIndicatorColor = Color.Transparent,
+                                    OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = Color.Transparent,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        errorBorderColor = Color.Transparent,
+                                        disabledBorderColor = Color.Transparent,
                                     ),
                             )
                         },

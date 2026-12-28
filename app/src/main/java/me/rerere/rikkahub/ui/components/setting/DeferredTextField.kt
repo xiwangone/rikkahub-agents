@@ -1,11 +1,12 @@
 package me.rerere.rikkahub.ui.components.setting
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +19,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
+import me.rerere.rikkahub.ui.theme.UiSpacing
 
 /**
  * 延迟写回的输入框：与 [SettingTextField] 同形签名，但只在失焦或离开页面时把值写回。
@@ -50,8 +52,8 @@ fun DeferredTextField(
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1,
-    shape: Shape = TextFieldDefaults.shape,
-    colors: TextFieldColors = TextFieldDefaults.colors(),
+    shape: Shape = RoundedCornerShape(UiSpacing.cornerField),
+    colors: TextFieldColors = OutlinedTextFieldDefaults.colors(),
     transform: (String) -> String = { it },
     inputFilter: (String) -> String = { it },
     textStyle: TextStyle = LocalTextStyle.current,
