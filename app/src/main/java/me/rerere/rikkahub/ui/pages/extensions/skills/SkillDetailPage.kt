@@ -127,6 +127,8 @@ fun SkillDetailPage(skillName: String) {
     var showRestoreConfirm by remember { mutableStateOf(false) }
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showDuplicateDialog by rememberSaveable { mutableStateOf(false) }
+    var duplicateError by rememberSaveable { mutableStateOf<String?>(null) }
+    var duplicateInProgress by rememberSaveable { mutableStateOf(false) }
     val navController = LocalNavController.current
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -303,7 +305,11 @@ fun SkillDetailPage(skillName: String) {
                     }
                 }
                 FilledTonalButton(
-                    onClick = { showDuplicateDialog = true },
+                    onClick = {
+                        duplicateError = null
+                        duplicateInProgress = false
+                        showDuplicateDialog = true
+                    },
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(
@@ -485,22 +491,33 @@ fun SkillDetailPage(skillName: String) {
             title = stringResource(R.string.skill_detail_duplicate),
             hint = stringResource(R.string.skill_detail_duplicate_hint),
             initialName = remember { vm.suggestedCopyName() },
-            onDismiss = { showDuplicateDialog = false },
+            onDismiss = {
+                if (!duplicateInProgress) {
+                    duplicateError = null
+                    showDuplicateDialog = false
+                }
+            },
             onConfirm = { newName ->
+                duplicateError = null
+                duplicateInProgress = true
                 vm.duplicateSkill(newName) { result, targetName ->
+                    duplicateInProgress = false
                     when (result) {
                         is SkillRenameResult.Success -> {
+                            duplicateError = null
                             showDuplicateDialog = false
                             toaster.show(duplicateSuccessTemplate.format(targetName))
                             navController.navigate(Screen.SkillDetail(targetName))
                         }
                         is SkillRenameResult.Rejected ->
-                            toaster.show(nameProblemMessage(result.problem))
-                        SkillRenameResult.Failed -> toaster.show(duplicateFailedMsg)
-                        is SkillRenameResult.RecoveryRequired -> toaster.show(renameRecoveryMsg)
+                            duplicateError = nameProblemMessage(result.problem)
+                        SkillRenameResult.Failed -> duplicateError = duplicateFailedMsg
+                        is SkillRenameResult.RecoveryRequired -> duplicateError = renameRecoveryMsg
                     }
                 }
             },
+            error = duplicateError,
+            isLoading = duplicateInProgress,
         )
     }
 
@@ -819,6 +836,8 @@ private fun SkillNameDialog(
     initialName: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    error: String? = null,
+    isLoading: Boolean = false,
 ) {
     var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
     AlertDialog(
@@ -833,24 +852,36 @@ private fun SkillNameDialog(
                 )
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { if (!isLoading) name = it },
                     label = { Text(stringResource(R.string.skill_detail_new_name)) },
                     singleLine = true,
+                    isError = error != null,
+                    enabled = !isLoading,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(name) },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !isLoading,
             ) {
-                Text(stringResource(R.string.confirm))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.confirm))
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isLoading) {
                 Text(stringResource(R.string.cancel))
             }
         },

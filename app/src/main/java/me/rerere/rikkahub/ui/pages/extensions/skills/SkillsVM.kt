@@ -66,6 +66,9 @@ class SkillsVM(
         private const val MAX_IMPORT_FILES = 200
     }
 
+    private val defaultSkillSeedLock = Any()
+    @Volatile private var defaultSkillsSeeded = false
+
     private val _skills = MutableStateFlow<List<SkillMetadata>>(emptyList())
     val skills = _skills.asStateFlow()
 
@@ -114,12 +117,21 @@ class SkillsVM(
     val catalogLoading: StateFlow<Boolean> = _catalogLoading.asStateFlow()
 
     init {
-        loadSkills()
+        refreshSkills()
         refreshCatalog()
     }
 
-    private fun loadSkills() {
+    /** Refresh the installed-skill snapshot when returning from a detail operation. */
+    fun refreshSkills() {
         viewModelScope.launch(Dispatchers.IO) {
+            // Startup seeding runs asynchronously in RikkaHubApp. Complete it before the
+            // first UI snapshot so newly backfilled locale sidecars are reflected here.
+            if (!defaultSkillsSeeded) synchronized(defaultSkillSeedLock) {
+                if (!defaultSkillsSeeded) {
+                    skillManager.seedDefaultSkillsIfNeeded()
+                    defaultSkillsSeeded = true
+                }
+            }
             _skills.value = skillManager.listSkills()
             refreshOrigins()
         }

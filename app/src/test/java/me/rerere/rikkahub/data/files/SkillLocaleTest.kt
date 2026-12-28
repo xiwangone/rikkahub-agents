@@ -67,6 +67,43 @@ class SkillLocaleTest {
     }
 
     @Test
+    fun `English locale list metadata parses English sidecar descriptions containing colons`() {
+        val root = Files.createTempDirectory("skill-locale-description").toFile()
+        try {
+            val skillDir = File(root, "autonomous-agent").apply { mkdirs() }
+            skillDir.resolve("SKILL.md").writeText(
+                "---\nname: autonomous-agent\ndescription: 中文描述\n---\n",
+            )
+            skillDir.resolve("SKILL.en.md").writeText(
+                "---\nname: autonomous-agent\ndescription: \"Standing operating principles for the Yao agent: be proactive\"\n---\n",
+            )
+
+            val localized = SkillPaths.resolveLocalizedSkillFile(skillDir, "SKILL.md", "en-US")
+            assertEquals(
+                "Standing operating principles for the Yao agent: be proactive",
+                SkillFrontmatterParser.parse(localized!!.readText())["description"],
+            )
+
+            val morningSkillDir = File(root, "morning-briefing").apply { mkdirs() }
+            morningSkillDir.resolve("SKILL.md").writeText(
+                "---\nname: morning-briefing\ndescription: 中文描述\n---\n",
+            )
+            morningSkillDir.resolve("SKILL.en.md").writeText(
+                "---\nname: morning-briefing\ndescription: \"Generate the user's morning briefing: current weather\"\n---\n",
+            )
+            val morningLocalized = SkillPaths.resolveLocalizedSkillFile(
+                morningSkillDir, "SKILL.md", "en-US",
+            )
+            assertEquals(
+                "Generate the user's morning briefing: current weather",
+                SkillFrontmatterParser.parse(morningLocalized!!.readText())["description"],
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `resolveLocalizedSkillFile prefers script variant over plain language`() {
         val root = Files.createTempDirectory("skill-locale-script").toFile()
         try {

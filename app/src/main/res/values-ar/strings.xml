@@ -4395,6 +4395,9 @@
   <string name="tool_ui_workspace_list">مساحات العمل</string>
   <string name="tool_ui_file_info">معلومات الملف</string>
   <string name="tool_ui_subagent_dispatch">تشغيل وكيل فرعي</string>
+  <string name="tool_ui_external_agent_task">المهمة</string>
+  <string name="tool_ui_external_agent_result">النتيجة</string>
+  <string name="tool_ui_external_agent_status">الحالة: %1$s</string>
 <!-- 密钥库分组显示名（存储值保持英文 id，仅显示层本地化） -->
     <string name="vault_group_git">استضافة الكود</string>
     <string name="vault_group_ai">الذكاء الاصطناعي</string>

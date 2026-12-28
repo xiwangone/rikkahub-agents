@@ -4518,6 +4518,9 @@
   <string name="tool_ui_workspace_list">工作区列表</string>
   <string name="tool_ui_file_info">文件信息</string>
   <string name="tool_ui_subagent_dispatch">派发子代理</string>
+  <string name="tool_ui_external_agent_task">任务</string>
+  <string name="tool_ui_external_agent_result">结果</string>
+  <string name="tool_ui_external_agent_status">状态：%1$s</string>
 <!-- 密钥库分组显示名（存储值保持英文 id，仅显示层本地化） -->
     <string name="vault_group_git">代码托管</string>
     <string name="vault_group_ai">AI</string>

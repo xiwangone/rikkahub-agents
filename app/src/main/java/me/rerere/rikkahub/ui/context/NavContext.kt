@@ -10,6 +10,8 @@ class Navigator(
     private val backStack: MutableList<NavKey>,
     private val onBeforePop: () -> Unit = {},
 ) {
+    val currentKey: NavKey? get() = backStack.lastOrNull()
+
     fun navigate(
         screen: Screen,
         builder: NavigateOptionsBuilder.() -> Unit = {},

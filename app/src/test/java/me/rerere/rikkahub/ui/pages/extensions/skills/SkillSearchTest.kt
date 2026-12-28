@@ -16,6 +16,14 @@ class SkillSearchTest {
         assertEquals(emptyList<SkillMetadata>(), filterSkills(all, "missing"))
     }
 
+    @Test fun filtersByTheFullLongSkillName() {
+        val longName = "agent-with-a-deliberately-long-name-that-exceeds-normal-title-width"
+        val all = listOf(skill(longName, "delegated task runner"), skill("writer", "notes"))
+
+        assertEquals(listOf(longName), filterSkills(all, longName).map { it.name })
+        assertEquals(listOf(longName), filterSkills(all, longName.take(42)).map { it.name })
+    }
+
     @Test fun filtersByEnabledState() {
         val all = listOf(skill("Alpine", "shell"), skill("Planner", "notes"), skill("Writer", "drafts"))
         val enabled = setOf("Planner")

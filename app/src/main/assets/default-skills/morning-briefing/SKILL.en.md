@@ -1,6 +1,6 @@
 ---
 name: morning-briefing
-description: Generate the user's morning briefing: current weather, today's schedule, unread email count, upcoming scheduled tasks, and battery/storage alerts. Outputs one short paragraph readable in 10 seconds.
+description: "Generate the user's morning briefing: current weather, today's schedule, unread email count, upcoming scheduled tasks, and battery/storage alerts. Outputs one short paragraph readable in 10 seconds."
 allowed-tools: get_time_info device_info list_active_notifications list_recent_notifications get_jobs_history list_call_log get_location launch_app read_window_tree
 ---
 

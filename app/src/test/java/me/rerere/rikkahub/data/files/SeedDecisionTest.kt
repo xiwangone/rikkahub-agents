@@ -12,6 +12,48 @@ import org.junit.Test
  */
 class SeedDecisionTest {
     @Test
+    fun `English sidecar backfill is limited to seeded missing unoverridden files`() {
+        assertEquals(true, shouldBackfillEnglishSkillSidecar(isSeeded = true, userOverridden = false, targetExists = false))
+        assertEquals(false, shouldBackfillEnglishSkillSidecar(isSeeded = false, userOverridden = false, targetExists = false))
+        assertEquals(false, shouldBackfillEnglishSkillSidecar(isSeeded = true, userOverridden = true, targetExists = false))
+        assertEquals(false, shouldBackfillEnglishSkillSidecar(isSeeded = true, userOverridden = false, targetExists = true))
+    }
+
+    @Test
+    fun `English sidecar repair only replaces an exact legacy bundled copy`() {
+        assertEquals(
+            true,
+            shouldRepairEnglishSkillSidecar(
+                isSeeded = true,
+                userOverridden = false,
+                targetExists = true,
+                currentHash = "legacy-hash",
+                legacyHash = "legacy-hash",
+            ),
+        )
+        assertEquals(
+            false,
+            shouldRepairEnglishSkillSidecar(
+                isSeeded = true,
+                userOverridden = false,
+                targetExists = true,
+                currentHash = "user-edited-hash",
+                legacyHash = "legacy-hash",
+            ),
+        )
+        assertEquals(
+            false,
+            shouldRepairEnglishSkillSidecar(
+                isSeeded = true,
+                userOverridden = true,
+                targetExists = true,
+                currentHash = "legacy-hash",
+                legacyHash = "legacy-hash",
+            ),
+        )
+    }
+
+    @Test
     fun `core skill with matching hash skips`() {
         assertEquals(
             SeedDecision.SKIP,

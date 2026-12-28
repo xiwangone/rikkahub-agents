@@ -4388,6 +4388,9 @@
   <string name="tool_ui_workspace_list">ワークスペース一覧</string>
   <string name="tool_ui_file_info">ファイル情報</string>
   <string name="tool_ui_subagent_dispatch">サブエージェントを起動</string>
+  <string name="tool_ui_external_agent_task">タスク</string>
+  <string name="tool_ui_external_agent_result">結果</string>
+  <string name="tool_ui_external_agent_status">ステータス: %1$s</string>
 <!-- 密钥库分组显示名（存储值保持英文 id，仅显示层本地化） -->
     <string name="vault_group_git">コードホスティング</string>
     <string name="vault_group_ai">AI</string>

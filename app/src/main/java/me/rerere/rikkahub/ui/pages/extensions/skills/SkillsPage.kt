@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collect
 import me.rerere.hugeicons.stroke.Global
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -85,6 +87,12 @@ fun SkillsPage() {
     val skills by vm.skills.collectAsStateWithLifecycle()
     val origins by vm.origins.collectAsStateWithLifecycle()
     val batchCheck by vm.batchChecker.state.collectAsStateWithLifecycle()
+    // A detail page can create/copy/restore files while this list ViewModel stays on the back stack.
+    LaunchedEffect(navController) {
+        snapshotFlow { navController.currentKey }.collect { key ->
+            if (key == Screen.Skills) vm.refreshSkills()
+        }
+    }
     // Badge state may have changed on the detail page (check / apply / rollback).
     LaunchedEffect(Unit) { vm.batchChecker.refreshOriginsAsync() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

@@ -72,8 +72,13 @@ class ToolSchemaContractTest {
         for (file in toolFiles()) {
             val text = file.readText()
             // Names the file actually declares as JSON-schema keys (properties or nested objects).
-            val declaredKeys = Regex("""put\(\s*"([A-Za-z0-9_]+)"""").findAll(text)
-                .map { it.groupValues[1] }.toSet()
+            val declaredKeys = buildSet {
+                Regex("""put\(\s*"([A-Za-z0-9_]+)"""").findAll(text)
+                    .forEach { add(it.groupValues[1]) }
+                // Some tool helpers construct `properties` from literal key/type pairs.
+                Regex("""listOf\(\s*"([A-Za-z0-9_]+)"\s+to\s*""").findAll(text)
+                    .forEach { add(it.groupValues[1]) }
+            }
 
             for (m in requiredRegex.findAll(text)) {
                 val fields = keyLiteral.findAll(m.groupValues[1]).map { it.groupValues[1] }.toList()

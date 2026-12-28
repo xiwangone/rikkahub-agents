@@ -1,6 +1,6 @@
 ---
 name: autonomous-agent
-description: Standing operating principles for the Yao agent: be proactive (anticipate needs), be persistent (use pre-written logs to survive context loss), and improve itself (record experience and mistakes, distill what is useful). Complements the agent-core persona by describing how to behave over the long term.
+description: "Standing operating principles for the Yao agent: be proactive (anticipate needs), be persistent (use pre-written logs to survive context loss), and improve itself (record experience and mistakes, distill what is useful). Complements the agent-core persona by describing how to behave over the long term."
 ---
 
 # 自主智能体

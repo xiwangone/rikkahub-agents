@@ -53,7 +53,7 @@ object ToolIndex {
     )
 
     val entries: List<Entry> = listOf(
-Entry("acp_subagent", "local/AcpSubagentTool.kt#acpSubagentTool", "LocalToolOption.AcpSubagent", "AUTOMATION", null, InvocationKind.STANDARD),
+Entry("acp_subagent", "local/AcpSubagentTool.kt#acpSubagentTool", "LocalToolOption.AcpSubagent", "AUTOMATION", "ExternalAgentToolUI", InvocationKind.STANDARD),
         Entry("app_backup", "LocalTools.kt#appBackupTool", "LocalToolOption.AppBackup", "FILES", null, InvocationKind.STANDARD),
         Entry("app_disable", "local/ShizukuAppOpsTools.kt#appDisableTool", "LocalToolOption.Shizuku", "REMOTE", null, InvocationKind.STANDARD),
         Entry("app_enable", "local/ShizukuAppOpsTools.kt#appEnableTool", "LocalToolOption.Shizuku", "REMOTE", null, InvocationKind.STANDARD),
@@ -242,7 +242,7 @@ Entry("browser_back", "browser/BrowserToolDefaults.kt#ALL_TOOLS", "LocalToolOpti
         Entry("ssh_upload", "local/SshSftpTool.kt#sshUploadTool", "LocalToolOption.Ssh", "REMOTE", "SshUploadToolUI", InvocationKind.STANDARD),
         Entry("stop_media", "local/MediaPlayerTool.kt#stopMediaTool", "LocalToolOption.MediaPlayer", "MEDIA", null, InvocationKind.STANDARD),
         Entry("subagent_cancel", "subagent/SubAgentTools.kt#subagentCancelTool", "LocalToolOption.SubAgents", "AUTOMATION", null, InvocationKind.STANDARD),
-        Entry("subagent_dispatch", "subagent/SubAgentTools.kt#subagentDispatchTool", "LocalToolOption.SubAgents", "AUTOMATION", "TitledToolUI", InvocationKind.STANDARD),
+        Entry("subagent_dispatch", "subagent/SubAgentTools.kt#subagentDispatchTool", "LocalToolOption.SubAgents", "AUTOMATION", "ExternalAgentToolUI", InvocationKind.STANDARD),
         Entry("subagent_get", "subagent/SubAgentTools.kt#subagentGetTool", "LocalToolOption.SubAgents", "AUTOMATION", null, InvocationKind.STANDARD),
         Entry("subagent_list", "subagent/SubAgentTools.kt#subagentListTool", "LocalToolOption.SubAgents", "AUTOMATION", null, InvocationKind.STANDARD),
         Entry("swipe", "local/SwipeTool.kt#swipeTool", "LocalToolOption.ScreenAutomation", "DEVICE_CONTROL", "SwipeToolUI", InvocationKind.STANDARD),

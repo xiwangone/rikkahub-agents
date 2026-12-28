@@ -4392,6 +4392,9 @@
   <string name="tool_ui_workspace_list">Рабочие области</string>
   <string name="tool_ui_file_info">Сведения о файле</string>
   <string name="tool_ui_subagent_dispatch">Запуск суб-агента</string>
+  <string name="tool_ui_external_agent_task">Задача</string>
+  <string name="tool_ui_external_agent_result">Результат</string>
+  <string name="tool_ui_external_agent_status">Статус: %1$s</string>
 <!-- 密钥库分组显示名（存储值保持英文 id，仅显示层本地化） -->
     <string name="vault_group_git">Хостинг кода</string>
     <string name="vault_group_ai">ИИ</string>

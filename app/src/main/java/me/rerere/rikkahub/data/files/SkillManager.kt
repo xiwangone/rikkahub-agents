@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -67,8 +68,9 @@ class SkillManager(
     internal fun invalidateSkillListCache() = skillListCache.invalidate()
 
     fun listSkills(localeTag: String? = null): List<SkillMetadata> {
-        val tag = localeTag ?: SkillLocale.currentLocaleTag()
-        return skillListCache.get(skillListFingerprint(tag)) { loadSkills(tag) }
+        val tag = localeTag ?: this.currentSkillLocaleTag()
+        val skills = skillListCache.get(skillListFingerprint(tag)) { loadSkills(tag) }
+        return skills
     }
 
     /**
@@ -134,7 +136,7 @@ class SkillManager(
     fun readSkillBody(skillName: String, localeTag: String? = null): String? {
         val skillDir = resolveSkillDir(skillName) ?: return null
         val skillFile = SkillPaths.resolveLocalizedSkillFile(
-            skillDir, "SKILL.md", localeTag ?: SkillLocale.currentLocaleTag()
+            skillDir, "SKILL.md", localeTag ?: this.currentSkillLocaleTag()
         ) ?: return null
         if (!skillFile.exists()) return null
         return try {
@@ -148,7 +150,7 @@ class SkillManager(
     fun readSkillContent(skillName: String, localeTag: String? = null): String? {
         val skillDir = resolveSkillDir(skillName) ?: return null
         val skillFile = SkillPaths.resolveLocalizedSkillFile(
-            skillDir, "SKILL.md", localeTag ?: SkillLocale.currentLocaleTag()
+            skillDir, "SKILL.md", localeTag ?: this.currentSkillLocaleTag()
         ) ?: return null
         if (!skillFile.exists()) return null
         return try {
@@ -187,7 +189,7 @@ class SkillManager(
             ?: return SkillContentResult.PathRejected
         if (!defaultFile.isFile) return SkillContentResult.NotFound
         val localized = SkillPaths.resolveLocalizedSkillFile(
-            skillDir, "SKILL.md", localeTag ?: SkillLocale.currentLocaleTag()
+            skillDir, "SKILL.md", localeTag ?: this.currentSkillLocaleTag()
         ) ?: return SkillContentResult.PathRejected
         val primary = parseContentResult(localized)
         if (primary is SkillContentResult.Ok || localized == defaultFile) return primary
@@ -242,7 +244,7 @@ class SkillManager(
         // resolves to SOUL.<lang>.md when the skill ships that translation.
         // Containment-checked by SkillPaths (an escaping relativePath fails here).
         val target = SkillPaths.resolveLocalizedSkillFile(
-            skillDir, relativePath, localeTag ?: SkillLocale.currentLocaleTag()
+            skillDir, relativePath, localeTag ?: this.currentSkillLocaleTag()
         ) ?: return null
         if (!target.exists()) return null
         return readCached(target)
@@ -635,6 +637,7 @@ class SkillManager(
      * launches skip the copy without checking individual file mtimes — and so the user can
      * delete a default skill and we will not silently re-install it.
      */
+    @Synchronized
     fun seedDefaultSkillsIfNeeded() {
         invalidateSkillListCache()
         val assetRoot = "default-skills"
@@ -675,38 +678,19 @@ class SkillManager(
             val bundledHash = if (isCoreSkill) computeBundledSkillHash(assetRoot, skillName) else ""
             val storedHash = if (isCoreSkill && coreVersionFile.exists()) coreVersionFile.readText().trim() else ""
 
-            when (
-                decideSeedAction(
-                    ownedByUs = ownedByUs,
-                    targetDirExists = targetDir.exists(),
-                    targetDirNonEmpty = targetDir.listFiles()?.isNotEmpty() == true,
-                    bundledHash = bundledHash,
-                    storedHash = storedHash,
-                    userOverridden = userOverridden,
+            val seedAction = decideSeedAction(
+                ownedByUs = ownedByUs,
+                targetDirExists = targetDir.exists(),
+                targetDirNonEmpty = targetDir.listFiles()?.isNotEmpty() == true,
+                bundledHash = bundledHash,
+                storedHash = storedHash,
+                userOverridden = userOverridden,
+            )
+            if (!applyDefaultSkillSeedAction(
+                    seedAction, assetRoot, skillName, targetDir, sentinel, coreVersionFile,
+                    bundledHash, isCoreSkill, userOverridden,
                 )
-            ) {
-                SeedDecision.SKIP -> continue
-                SeedDecision.SEED -> {
-                    try {
-                        if (existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
-                            // Copying over the stale copy would mix old files into the
-                            // new version; keep the installed version and retry next launch.
-                            AppLog.w(TAG, "seedDefaultSkillsIfNeeded: could not remove old copy of $skillName")
-                            continue
-                        }
-                        copyAssetSkill(assetRoot, skillName, targetDir)
-                        sentinel.writeText(System.currentTimeMillis().toString())
-                        if (isCoreSkill) coreVersionFile.writeText(bundledHash)
-                        AppLog.i(
-                            TAG,
-                            "seedDefaultSkillsIfNeeded: ${if (isCoreSkill) "re-seeded core skill" else "seeded"} $skillName"
-                        )
-                    } catch (e: IOException) {
-                        // deleteRecursivelyNoFollow/copyAssetSkill(assets 拷贝)/writeText 仅声明 IOException
-                        AppLog.w(TAG, "seedDefaultSkillsIfNeeded: failed to seed $skillName", e)
-                    }
-                }
-            }
+            ) continue
         }
     }
 
@@ -750,7 +734,7 @@ class SkillManager(
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun copyAssetSkill(assetRoot: String, skillName: String, targetDir: File) {
+    internal fun copyAssetSkill(assetRoot: String, skillName: String, targetDir: File) {
         val assetMgr = context.assets
         targetDir.mkdirs()
         val children = assetMgr.list("$assetRoot/$skillName").orEmpty()
@@ -821,7 +805,7 @@ class SkillManager(
         }
     }
 
-    private fun findBuiltinSkillDir(skillName: String): File? = loadBuiltinSkills(SkillLocale.currentLocaleTag())
+    private fun findBuiltinSkillDir(skillName: String): File? = loadBuiltinSkills(this.currentSkillLocaleTag())
         .firstOrNull { it.name.normalizedSkillKey() == skillName.normalizedSkillKey() }?.skillDir
 
     fun isBuiltinSkillName(skillName: String): Boolean =
@@ -867,7 +851,153 @@ class SkillManager(
     }
 }
 
+private fun SkillManager.applyDefaultSkillSeedAction(
+    action: SeedDecision,
+    assetRoot: String,
+    skillName: String,
+    targetDir: File,
+    sentinel: File,
+    coreVersionFile: File,
+    bundledHash: String,
+    isCoreSkill: Boolean,
+    userOverridden: Boolean,
+): Boolean {
+    if (action == SeedDecision.SKIP) {
+        backfillOrRepairEnglishSidecar(
+            assetRoot, skillName, targetDir, sentinel, isCoreSkill, userOverridden,
+        )
+        return false
+    }
+    return seedDefaultSkillFromAssets(
+        assetRoot, skillName, targetDir, sentinel, coreVersionFile, bundledHash, isCoreSkill,
+    )
+}
+
+private fun SkillManager.seedDefaultSkillFromAssets(
+    assetRoot: String,
+    skillName: String,
+    targetDir: File,
+    sentinel: File,
+    coreVersionFile: File,
+    bundledHash: String,
+    isCoreSkill: Boolean,
+): Boolean {
+    if (existsNoFollow(targetDir) && !deleteRecursivelyNoFollow(targetDir)) {
+        // Copying over the stale copy would mix old files into the new version;
+        // keep the installed version and retry next launch.
+        AppLog.w("SkillManager", "seedDefaultSkillsIfNeeded: could not remove old copy of $skillName")
+        return false
+    }
+    return try {
+        copyAssetSkill(assetRoot, skillName, targetDir)
+        sentinel.writeText(System.currentTimeMillis().toString())
+        if (isCoreSkill) coreVersionFile.writeText(bundledHash)
+        AppLog.i(
+            "SkillManager",
+            "seedDefaultSkillsIfNeeded: ${if (isCoreSkill) "re-seeded core skill" else "seeded"} $skillName",
+        )
+        true
+    } catch (e: IOException) {
+        // deleteRecursivelyNoFollow/copyAssetSkill(assets 拷贝)/writeText 仅声明 IOException
+        AppLog.w("SkillManager", "seedDefaultSkillsIfNeeded: failed to seed $skillName", e)
+        true
+    }
+}
+
+/** App language may differ from the device default when per-app language is selected. */
+internal fun SkillManager.currentSkillLocaleTag(): String =
+    context.resources.configuration.locales[0]?.toLanguageTag()
+        ?.takeIf { it.isNotBlank() }
+        ?: SkillLocale.currentLocaleTag()
+
+/** Exact hashes of the two shipped English sidecars before their YAML descriptions were quoted. */
+private val LEGACY_BROKEN_ENGLISH_SIDECAR_HASHES = mapOf(
+    "autonomous-agent" to "91a3efbc9dd1a3731463e640661bed6e10b432804a486ae794825d2fce7091a4",
+    "morning-briefing" to "10827c490a17b85730403f0ca4ebfff68c3dbedb7d0179fe1838db726b5b1c90",
+)
+
+/** Backfill a missing translation or repair only a byte-identical legacy bundled sidecar. */
+private fun SkillManager.backfillOrRepairEnglishSidecar(
+    assetRoot: String,
+    skillName: String,
+    targetDir: File,
+    sentinel: File,
+    isCoreSkill: Boolean,
+    userOverridden: Boolean,
+) {
+    val target = targetDir.resolve("SKILL.en.md")
+    val isSeeded = Files.isRegularFile(sentinel.toPath(), LinkOption.NOFOLLOW_LINKS)
+    val targetExists = Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+    val legacyHash = LEGACY_BROKEN_ENGLISH_SIDECAR_HASHES[skillName]
+    val repairLegacy = legacyHash != null && shouldRepairEnglishSkillSidecar(
+        isSeeded = isSeeded,
+        userOverridden = userOverridden,
+        targetExists = targetExists,
+        currentHash = sha256SmallRegularFile(target),
+        legacyHash = legacyHash,
+    )
+    val backfillMissing = shouldBackfillEnglishSkillSidecar(
+        isSeeded = isSeeded,
+        userOverridden = userOverridden,
+        targetExists = targetExists,
+    )
+    if (isCoreSkill) return
+    if (!backfillMissing && !repairLegacy) return
+    if (!Files.isDirectory(targetDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+    val assetPath = "$assetRoot/$skillName/SKILL.en.md"
+    val temporary = targetDir.resolve(".SKILL.en.md.migrate-${java.util.UUID.randomUUID()}")
+    try {
+        context.assets.open(assetPath).use { input ->
+            temporary.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (repairLegacy && sha256SmallRegularFile(target) == legacyHash) {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            AppLog.i("SkillManager", "repaired legacy English skill metadata for $skillName")
+        } else if (backfillMissing && !Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+            temporary.renameTo(target)
+        ) {
+            AppLog.i("SkillManager", "backfilled missing English skill metadata for $skillName")
+        }
+    } catch (e: IOException) {
+        AppLog.w("SkillManager", "backfillOrRepairEnglishSidecar: failed for $skillName", e)
+    } finally {
+        if (Files.exists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) temporary.delete()
+    }
+}
+
+private fun sha256SmallRegularFile(file: File): String? = runCatching {
+        val path = file.toPath()
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > 16 * 1024) {
+            return@runCatching null
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(4096)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
 internal enum class SeedDecision { SKIP, SEED }
+
+/** Backfill missing sidecars; legacy repairs are separately restricted to known exact hashes. */
+internal fun shouldBackfillEnglishSkillSidecar(
+    isSeeded: Boolean,
+    userOverridden: Boolean,
+    targetExists: Boolean,
+): Boolean = isSeeded && !userOverridden && !targetExists
+
+internal fun shouldRepairEnglishSkillSidecar(
+    isSeeded: Boolean,
+    userOverridden: Boolean,
+    targetExists: Boolean,
+    currentHash: String?,
+    legacyHash: String,
+): Boolean = isSeeded && !userOverridden && targetExists && currentHash == legacyHash
 
 /**
  * Pure decision for whether a bundled skill directory should be (re)written from assets.

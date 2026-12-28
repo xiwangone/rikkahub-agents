@@ -4528,6 +4528,9 @@
   <string name="tool_ui_workspace_list">Workspaces</string>
   <string name="tool_ui_file_info">File info</string>
   <string name="tool_ui_subagent_dispatch">Dispatch sub-agent</string>
+  <string name="tool_ui_external_agent_task">Task</string>
+  <string name="tool_ui_external_agent_result">Result</string>
+  <string name="tool_ui_external_agent_status">Status: %1$s</string>
 <!-- 密钥库分组显示名（存储值保持英文 id，仅显示层本地化） -->
     <string name="vault_group_git">Code hosting</string>
     <string name="vault_group_ai">AI</string>

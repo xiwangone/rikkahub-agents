@@ -12,6 +12,7 @@ import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.files.SkillLocale
 import me.rerere.rikkahub.data.files.SkillManager
+import me.rerere.rikkahub.data.files.currentSkillLocaleTag
 import me.rerere.rikkahub.data.files.SkillMetadata
 import me.rerere.rikkahub.data.files.SkillPaths
 
@@ -337,7 +338,11 @@ private fun readUseSkillPathFile(
         // ships that translation. Containment-checked by SkillPaths.
         val dir = skillManager?.getSkillDir(name) ?: metaDir(name)
         val localized = dir?.let { d ->
-            SkillPaths.resolveLocalizedSkillFile(d, path, SkillLocale.currentLocaleTag())
+            SkillPaths.resolveLocalizedSkillFile(
+                d,
+                path,
+                skillManager?.currentSkillLocaleTag() ?: SkillLocale.currentLocaleTag(),
+            )
                 ?.takeIf { it.exists() && it.canonicalPath.startsWith(d.canonicalPath) }
         }
         if (localized != null) target = localized

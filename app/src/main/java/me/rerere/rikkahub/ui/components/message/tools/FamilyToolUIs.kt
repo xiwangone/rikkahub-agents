@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.AiBrain01
@@ -168,11 +169,141 @@ internal val WorkspaceListToolUI =
 internal val FileInfoToolUI =
     TitledToolUI("file_info", R.string.tool_ui_file_info, HugeIcons.InformationCircle)
 
-internal val SubagentDispatchToolUI =
-    TitledToolUI("subagent_dispatch", R.string.tool_ui_subagent_dispatch, HugeIcons.AiBrain01)
+internal data class ExternalAgentMessageSummary(
+    val task: String?,
+    val status: String?,
+    val result: String?,
+)
 
-internal val AcpSubagentToolUI =
-    TitledToolUI("acp_subagent", R.string.mcp_tool_acp_subagent, HugeIcons.AiBrain01)
+private fun JsonObject.stringValue(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+/** Extract only task/status/result text that the two agent tools actually return. */
+internal fun externalAgentMessageSummary(
+    arguments: JsonElement,
+    content: JsonElement?,
+    isAcp: Boolean,
+): ExternalAgentMessageSummary {
+    val args = arguments as? JsonObject
+    val output = content as? JsonObject
+    val data = output?.get("data") as? JsonObject
+    val status = if (isAcp) {
+        output?.stringValue("success")?.toBooleanStrictOrNull()?.let { if (it) "SUCCEEDED" else "FAILED" }
+            ?: output?.stringValue("status")
+            ?: if (output?.stringValue("message") != null) "FAILED" else null
+    } else {
+        output?.stringValue("status")
+    }
+    val result = if (isAcp) {
+        output?.stringValue("text")
+            ?: output?.stringValue("partial_text")
+            ?: data?.stringValue("partial_text")
+            ?: output?.stringValue("message")
+            ?: data?.stringValue("message")
+    } else {
+        output?.stringValue("result")
+            ?: output?.stringValue("error")
+            ?: output?.stringValue("message")
+            ?: data?.stringValue("message")
+    }
+    return ExternalAgentMessageSummary(
+        task = args?.stringValue("task"),
+        status = status,
+        result = result?.let { if (it.length > 8_000) it.take(8_000) + "…" else it },
+    )
+}
+
+internal fun externalAgentStatusStringResource(status: String?): Int? =
+    when (status?.uppercase()) {
+        "PENDING", "RUNNING" -> R.string.chat_server_tool_in_progress
+        "SUCCEEDED" -> R.string.chat_server_tool_completed
+        "FAILED", "TIMED_OUT", "CANCELLED" -> R.string.chat_server_tool_failed
+        else -> null
+    }
+
+private class ExternalAgentToolUI(
+    override val toolName: String,
+    private val titleRes: Int,
+    private val iconVector: ImageVector,
+    private val isAcp: Boolean,
+) : ToolUIRenderer {
+    override fun icon(context: ToolUIContext): ImageVector = iconVector
+
+    override fun iconColorKey(context: ToolUIContext): ToolIconColor = ToolIconColor.PURPLE
+
+    @Composable
+    override fun title(context: ToolUIContext): String = stringResource(titleRes)
+
+    override fun hasSummary(context: ToolUIContext): Boolean =
+        externalAgentMessageSummary(context.arguments, context.content, isAcp).let {
+            !it.task.isNullOrBlank() || !it.status.isNullOrBlank() || !it.result.isNullOrBlank()
+        }
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        val summary = externalAgentMessageSummary(context.arguments, context.content, isAcp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            summary.status?.let { status ->
+                val statusRes = externalAgentStatusStringResource(status)
+                val statusLabel = statusRes?.let { stringResource(it) } ?: status
+                Text(
+                    text = stringResource(R.string.tool_ui_external_agent_status, statusLabel),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (statusRes == R.string.chat_server_tool_failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            summary.task?.let { task ->
+                Text(
+                    text = stringResource(R.string.tool_ui_external_agent_task),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = task,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            summary.result?.let { result ->
+                Text(
+                    text = stringResource(R.string.tool_ui_external_agent_result),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = result,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 8,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+internal val SubagentDispatchToolUI: ToolUIRenderer =
+    ExternalAgentToolUI(
+        toolName = "subagent_dispatch",
+        titleRes = R.string.tool_ui_subagent_dispatch,
+        iconVector = HugeIcons.AiBrain01,
+        isAcp = false,
+    )
+
+internal val AcpSubagentToolUI: ToolUIRenderer =
+    ExternalAgentToolUI(
+        toolName = "acp_subagent",
+        titleRes = R.string.mcp_tool_acp_subagent,
+        iconVector = HugeIcons.Connect,
+        isAcp = true,
+    )
 
 // ACP agent tool-call kinds (read/edit/write/execute/delete) reuse the same
 // card family as the app's own tools so both render like chat-page tools.
