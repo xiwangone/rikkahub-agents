@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -84,6 +86,7 @@ import me.rerere.rikkahub.ui.components.ui.stepIconTint
 import me.rerere.rikkahub.ui.components.ui.stepLabelColor
 import me.rerere.rikkahub.ui.components.ui.stepLabelMaxLines
 import me.rerere.rikkahub.ui.components.ui.stepLabelTextStyle
+import me.rerere.rikkahub.ui.context.LocalHasActivityWindow
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.LogRedactor
@@ -91,6 +94,12 @@ import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 
 /** Local approval debounce safety net: bound for a stuck in-flight flag (see belowTitle). */
 internal const val APPROVAL_INFLIGHT_RESET_MS = 30_000L
+
+/** 工具详情的呈现形态：有 Activity 窗口走底部弹窗，悬浮窗等独立树页内展开（#40）。 */
+internal enum class ToolPreviewPresentation { SHEET, INLINE }
+
+internal fun toolPreviewPresentation(hasActivityWindow: Boolean): ToolPreviewPresentation =
+    if (hasActivityWindow) ToolPreviewPresentation.SHEET else ToolPreviewPresentation.INLINE
 
 // Per-tool icon/title/summary/preview rendering now lives in ToolUIRegistry
 // (see message/tools/BuiltinToolUIs.kt). This file only keeps the cross-cutting
@@ -312,6 +321,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
+    // 悬浮窗没有 Activity token，底部弹窗/对话框一 show 就闪退（#40），改页内展开
+    val hasActivityWindow = LocalHasActivityWindow.current
     // 文本样式默认收起（标题 + 徽标仍可见）；卡片样式默认展开
     var expanded by remember { mutableStateOf(style == ChainOfThoughtStyle.CARD) }
     val isPending = tool.isPending
@@ -611,7 +622,21 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             showChatScope = allowChatScopeButton,
                             onDecision = { decision ->
                                 when (decision) {
-                                    ApprovalDecision.Deny -> showDenyDialog = true
+                                    ApprovalDecision.Deny -> {
+                                        if (hasActivityWindow) {
+                                            showDenyDialog = true
+                                        } else {
+                                            // 无窗口可弹理由框：按用户已点的拒绝直接执行，不静默丢弃
+                                            inFlight = true
+                                            onToolApproval(
+                                                tool.toolCallId,
+                                                false,
+                                                "",
+                                                me.rerere.rikkahub.service.ChatService.ApprovalScope.Once,
+                                                tool.toolName,
+                                            )
+                                        }
+                                    }
                                     ApprovalDecision.Once -> {
                                         inFlight = true
                                         onToolApproval(
@@ -650,7 +675,10 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             } else {
                 null
             },
-        onClick = { showResult = true },
+        onClick = {
+            // 页内展开形态再点一次收起；弹窗形态由弹窗自身关闭
+            showResult = if (hasActivityWindow) true else !showResult
+        },
         content =
             if (hasExtraContent) {
                 {
@@ -748,24 +776,49 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     if (showResult) {
-        ModalBottomSheet(
-            sheetState =
-                rememberBottomSheetState(
-                    initialValue = SheetValue.Hidden,
-                    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-                ),
-            onDismissRequest = { showResult = false },
-            content = {
-                if (outputUnparsable) {
-                    DefaultToolPreview(context = context, title = renderer.title(context))
-                } else {
-                    renderer.Preview(
-                        context = context,
-                        onDismissRequest = { showResult = false },
-                    )
+        when (toolPreviewPresentation(hasActivityWindow)) {
+            ToolPreviewPresentation.SHEET -> ModalBottomSheet(
+                sheetState =
+                    rememberBottomSheetState(
+                        initialValue = SheetValue.Hidden,
+                        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+                    ),
+                onDismissRequest = { showResult = false },
+                content = {
+                    if (outputUnparsable) {
+                        DefaultToolPreview(context = context, title = renderer.title(context))
+                    } else {
+                        renderer.Preview(
+                            context = context,
+                            onDismissRequest = { showResult = false },
+                        )
+                    }
+                },
+            )
+            // 悬浮窗页内展开同一份 Preview，再点标题或关闭钮收起（#40）
+            ToolPreviewPresentation.INLINE -> Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Column {
+                    if (outputUnparsable) {
+                        DefaultToolPreview(context = context, title = renderer.title(context))
+                    } else {
+                        renderer.Preview(
+                            context = context,
+                            onDismissRequest = { showResult = false },
+                        )
+                    }
+                    TextButton(
+                        onClick = { showResult = false },
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text(stringResource(R.string.cancel))
+                    }
                 }
-            },
-        )
+            }
+        }
     }
 }
 

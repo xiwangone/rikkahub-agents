@@ -2934,6 +2934,7 @@
   <string name="assistant_page_local_tools_keyboard_setup_message">يتطلب التحكم بلوحة المفاتيح تثبيت تطبيق agent-keyboard وتمكينه. بعد التثبيت انتقل إلى «إعدادات النظام → النظام → اللغة والإدخال → لوحة المفاتيح على الشاشة» واختر agent-keyboard.</string>
   <string name="assistant_page_local_tools_keyboard_setup_title">إعداد agent-keyboard</string>
   <string name="assistant_page_local_tools_keyboard_status_installed">agent-keyboard مثبَّت — عيّنه كلوحة المفاتيح الحالية لاستخدام هذه الأدوات</string>
+  <string name="assistant_page_local_tools_keyboard_status_signature_incompatible">لوحة المفاتيح مثبتة لكن التوقيع غير متوافق - يلزم الإصدار الموقّع لهذا التطبيق</string>
   <string name="assistant_page_local_tools_keyboard_status_not_installed">تطبيق agent-keyboard غير مثبَّت</string>
   <string name="assistant_page_local_tools_keyboard_title">التحكم بلوحة المفاتيح</string>
   <string name="assistant_page_local_tools_keystore_desc">يولّد المفاتيح ويوقّع ويشفّر ويفك التشفير باستخدام مفتاح العتاد الآمن (Android Keystore). الإجمالي 7 أدوات.</string>
@@ -5676,6 +5677,13 @@
     <string name="skill_origin_bind_confirm">ربط هذا المصدر بالمهارة "%1$s"؟ ستُجلب التحديثات من هنا:
 %2$s</string>
     <string name="skill_origin_bind_done">تم ربط المصدر</string>
+    <string name="skill_origin_edit_source">تعديل رابط المصدر</string>
+    <string name="skill_origin_unbind_source">إلغاء ربط المصدر</string>
+    <string name="skill_origin_unbind_confirm">إلغاء ربط مصدر التحديث %1$s؟ لن يتحقق هذا المهارة من التحديثات بعد الآن.</string>
+    <string name="skill_origin_bind_invalid">أدخل رابط http(s) صالحًا يتضمن اسم مضيف</string>
+    <string name="skill_origin_bind_failed">تعذر حفظ المصدر. تحقق من العنوان وحاول مرة أخرى</string>
+    <string name="skill_origin_unbind_done">تم إلغاء ربط المصدر</string>
+    <string name="skill_origin_unbind_failed">تعذر إلغاء ربط المصدر</string>
     <string name="skill_origin_mark_local">وضع علامة كمنشأ محليًا</string>
     <string name="skill_update_auto">فحص التحديثات تلقائيًا</string>
     <string name="skill_update_auto_desc">عند التفعيل، يُفحص المصدر عند فتح المهارة وتظهر معاينة. لا يُستبدل شيء دون تأكيد.</string>

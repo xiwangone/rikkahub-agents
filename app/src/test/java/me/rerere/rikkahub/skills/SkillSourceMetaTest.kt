@@ -401,4 +401,16 @@ class SkillSourceMetaTest {
             ),
         )
     }
+
+    @Test
+    fun `bindable source url requires http scheme and host`() {
+        assertTrue(isBindableSkillSourceUrl("https://github.com/owner/repo/tree/main/skills/x"))
+        assertTrue(isBindableSkillSourceUrl("http://lan.local/SKILL.md"))
+        assertTrue(isBindableSkillSourceUrl("  https://example.com/skill.zip  "))
+        assertFalse(isBindableSkillSourceUrl(""))
+        assertFalse(isBindableSkillSourceUrl("example.com/skill.zip"))
+        assertFalse(isBindableSkillSourceUrl("ftp://example.com/skill.zip"))
+        assertFalse(isBindableSkillSourceUrl("https:///skill.zip"))
+        assertFalse(isBindableSkillSourceUrl("not a url"))
+    }
 }

@@ -88,6 +88,7 @@ import me.rerere.rikkahub.ui.components.message.ThinkingStepsSummary
 import me.rerere.rikkahub.ui.components.message.timelineStepComposeKey
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
+import me.rerere.rikkahub.ui.context.LocalHasActivityWindow
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.NoopActivityResultRegistryOwner
@@ -288,6 +289,8 @@ internal fun FloatingChatWindow(
     CompositionLocalProvider(
         // 悬浮窗没有宿主 Activity：给结果启动器一个空注册表，避免渲染带表格/代码块的消息时退出
         LocalActivityResultRegistryOwner provides NoopActivityResultRegistryOwner,
+        // Service 上下文没有 Activity token：共享组件的弹窗降级为页内展开（#40）
+        LocalHasActivityWindow provides false,
         LocalToaster provides toaster,
         LocalSettings provides settings,
         LocalDarkMode provides dark,

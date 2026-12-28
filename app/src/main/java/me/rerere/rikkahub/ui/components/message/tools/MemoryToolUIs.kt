@@ -42,6 +42,7 @@ import me.rerere.hugeicons.stroke.QuillWrite01
 import me.rerere.rikkahub.R
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.ui.context.LocalHasActivityWindow
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import org.koin.compose.koinInject
@@ -250,59 +251,84 @@ object MemoryToolUI : ToolUIRenderer {
             }
         }
         if (isEditing) {
-            AlertDialog(
-                onDismissRequest = { if (!isSaving) isEditing = false },
-                title = { Text(stringResource(R.string.tool_ui_edit_memory)) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextField(
-                            value = editDraft,
-                            onValueChange = { editDraft = it },
-                            minLines = 3,
-                            maxLines = 10,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isSaving,
-                        )
-                        if (isSaving) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        operationError?.let { error ->
-                            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            // 悬浮窗没有 Activity token，对话框一 show 就闪退（#40），改页内表单
+            val hasActivityWindow = LocalHasActivityWindow.current
+            val saveEdit: () -> Unit = {
+                val scopeId = memoryScopeId
+                val id = memoryId
+                if (scopeId != null && id != null) {
+                    scope.launch {
+                        isSaving = true
+                        operationError = null
+                        try {
+                            memoryRepo.updateContentKeepingTier(scopeId, id, editDraft)
+                            editedContent = editDraft
+                            isEditing = false
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            operationError = error.message?.takeIf { it.isNotBlank() } ?: saveFailureMessage
+                        } finally {
+                            isSaving = false
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(
+                }
+            }
+            val editForm: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextField(
+                        value = editDraft,
+                        onValueChange = { editDraft = it },
+                        minLines = 3,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth(),
                         enabled = !isSaving,
-                        onClick = {
-                            val scopeId = memoryScopeId
-                            val id = memoryId
-                            if (scopeId != null && id != null) {
-                                scope.launch {
-                                    isSaving = true
-                                    operationError = null
-                                    try {
-                                        memoryRepo.updateContentKeepingTier(scopeId, id, editDraft)
-                                        editedContent = editDraft
-                                        isEditing = false
-                                    } catch (error: kotlinx.coroutines.CancellationException) {
-                                        throw error
-                                    } catch (error: Exception) {
-                                        operationError = error.message?.takeIf { it.isNotBlank() } ?: saveFailureMessage
-                                    } finally {
-                                        isSaving = false
-                                    }
-                                }
-                            }
-                        },
+                    )
+                    if (isSaving) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    operationError?.let { error ->
+                        Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (hasActivityWindow) {
+                AlertDialog(
+                    onDismissRequest = { if (!isSaving) isEditing = false },
+                    title = { Text(stringResource(R.string.tool_ui_edit_memory)) },
+                    text = editForm,
+                    confirmButton = {
+                        TextButton(enabled = !isSaving, onClick = saveEdit) {
+                            Text(stringResource(R.string.assistant_page_save))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(enabled = !isSaving, onClick = { isEditing = false }) {
+                            Text(stringResource(R.string.assistant_page_cancel))
+                        }
+                    },
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.tool_ui_edit_memory),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    editForm()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Text(stringResource(R.string.assistant_page_save))
+                        TextButton(enabled = !isSaving, onClick = { isEditing = false }) {
+                            Text(stringResource(R.string.assistant_page_cancel))
+                        }
+                        TextButton(enabled = !isSaving, onClick = saveEdit) {
+                            Text(stringResource(R.string.assistant_page_save))
+                        }
                     }
-                },
-                dismissButton = {
-                    TextButton(enabled = !isSaving, onClick = { isEditing = false }) {
-                        Text(stringResource(R.string.assistant_page_cancel))
-                    }
-                },
-            )
+                }
+            }
         }
     }
 }

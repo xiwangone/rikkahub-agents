@@ -4,6 +4,7 @@ import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.skills.isBindableSkillSourceUrl
 import me.rerere.rikkahub.skills.SkillOriginMeta
 import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillUpdateCheck
@@ -80,12 +82,14 @@ fun SkillOriginSection(
     onApplyUpdate: () -> Unit,
     onRollback: () -> Unit,
     onBindSource: (String) -> Unit,
+    onUnbindSource: () -> Unit = {},
     onMarkLocalCreated: () -> Unit,
     onSetAutoUpdate: (Boolean) -> Unit,
     derivedSourceHasUpdate: Boolean = false,
     derivedSourceMissing: Boolean = false,
 ) {
     var showBindDialog by remember { mutableStateOf(false) }
+    var showUnbindDialog by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -197,9 +201,10 @@ fun SkillOriginSection(
                 )
             }
             if (origin.isRemote) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // 按钮可换行：大字体/窄屏下编辑与解除入口不被裁掉（#35）
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(
                         onClick = onCheckUpdate,
@@ -214,6 +219,12 @@ fun SkillOriginSection(
                                 },
                             ),
                         )
+                    }
+                    OutlinedButton(onClick = { showBindDialog = true }) {
+                        Text(stringResource(R.string.skill_origin_edit_source))
+                    }
+                    OutlinedButton(onClick = { showUnbindDialog = true }) {
+                        Text(stringResource(R.string.skill_origin_unbind_source))
                     }
                     if (hasBackup) {
                         OutlinedButton(onClick = onRollback) {
@@ -247,7 +258,10 @@ fun SkillOriginSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedButton(onClick = { showBindDialog = true }) {
                         Text(stringResource(R.string.skill_origin_bind_source))
                     }
@@ -269,10 +283,43 @@ fun SkillOriginSection(
     if (showBindDialog) {
         BindSourceDialog(
             skillName = skillName,
+            // 已绑远程源时预填当前地址，同一对话框兼作编辑入口（#35）
+            initialUrl = if (origin.isRemote) origin.sourceUrl.orEmpty() else "",
+            editing = origin.isRemote,
             onDismiss = { showBindDialog = false },
             onConfirm = { url ->
                 showBindDialog = false
                 onBindSource(url)
+            },
+        )
+    }
+
+    if (showUnbindDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnbindDialog = false },
+            title = { Text(stringResource(R.string.skill_origin_unbind_source)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.skill_origin_unbind_confirm,
+                        origin.displayAddress.orEmpty(),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnbindDialog = false
+                        onUnbindSource()
+                    },
+                ) {
+                    Text(stringResource(R.string.skill_origin_unbind_source))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnbindDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }
@@ -346,30 +393,45 @@ private fun originLabel(origin: SkillOriginMeta): String = when (origin.type) {
 @Composable
 private fun BindSourceDialog(
     skillName: String,
+    initialUrl: String = "",
+    editing: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    var url by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf(initialUrl) }
     var confirming by remember { mutableStateOf(false) }
+    val titleRes = if (editing) R.string.skill_origin_edit_source else R.string.skill_origin_bind_source
+    // 与写入侧同一校验：非法地址当场明示，不等保存失败才知道（#35）
+    val urlValid = isBindableSkillSourceUrl(url)
     if (!confirming) {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.skill_origin_bind_source)) },
+            title = { Text(stringResource(titleRes)) },
             text = {
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.skill_origin_bind_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text(stringResource(R.string.skill_origin_bind_hint)) },
+                        singleLine = true,
+                        isError = url.isNotBlank() && !urlValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (url.isNotBlank() && !urlValid) {
+                        Text(
+                            text = stringResource(R.string.skill_origin_bind_invalid),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = { confirming = true },
-                    enabled = url.isNotBlank(),
+                    enabled = urlValid,
                 ) {
-                    Text(stringResource(R.string.skill_origin_bind_source))
+                    Text(stringResource(titleRes))
                 }
             },
             dismissButton = {
@@ -379,13 +441,13 @@ private fun BindSourceDialog(
     } else {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.skill_origin_bind_source)) },
+            title = { Text(stringResource(titleRes)) },
             text = {
                 Text(stringResource(R.string.skill_origin_bind_confirm, skillName, url.trim()))
             },
             confirmButton = {
                 TextButton(onClick = { onConfirm(url.trim()) }) {
-                    Text(stringResource(R.string.skill_origin_bind_source))
+                    Text(stringResource(titleRes))
                 }
             },
             dismissButton = {

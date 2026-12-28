@@ -154,6 +154,9 @@ fun SkillDetailPage(skillName: String) {
     val rollbackDoneMsg = stringResource(R.string.skill_update_rollback_done)
     val rollbackFailedMsg = stringResource(R.string.skill_update_rollback_failed)
     val bindDoneMsg = stringResource(R.string.skill_origin_bind_done)
+    val bindFailedMsg = stringResource(R.string.skill_origin_bind_failed)
+    val unbindDoneMsg = stringResource(R.string.skill_origin_unbind_done)
+    val unbindFailedMsg = stringResource(R.string.skill_origin_unbind_failed)
     val nameConflictMsg = stringResource(R.string.skill_detail_name_conflict)
     val nameInvalidMsg = stringResource(R.string.skill_detail_name_invalid)
     val nameSameMsg = stringResource(R.string.skill_detail_name_same)
@@ -360,7 +363,12 @@ fun SkillDetailPage(skillName: String) {
                 },
                 onBindSource = { url ->
                     vm.bindSource(url) { ok ->
-                        if (ok) toaster.show(bindDoneMsg)
+                        toaster.show(if (ok) bindDoneMsg else bindFailedMsg)
+                    }
+                },
+                onUnbindSource = {
+                    vm.unbindSource { ok ->
+                        toaster.show(if (ok) unbindDoneMsg else unbindFailedMsg)
                     }
                 },
                 onMarkLocalCreated = { vm.markLocalCreated { } },

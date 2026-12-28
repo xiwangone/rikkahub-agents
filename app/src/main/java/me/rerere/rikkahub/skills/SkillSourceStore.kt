@@ -13,7 +13,6 @@ import me.rerere.rikkahub.data.log.AppLog
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONException
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.concurrent.TimeUnit
@@ -78,6 +77,18 @@ fun skillBatchCheckEntry(skillName: String, check: SkillUpdateCheck): SkillBatch
             failureDetail = "no remote source",
         )
     }
+
+/**
+ * Remove the remote update source from a skill: the record becomes local
+ * with the current package as its baseline, so no update check runs and
+ * the local copy is not flagged as modified. Only remote origins can be
+ * unbound; anything else returns false instead of silently relabelling.
+ * Kept as an extension so the store class stays under its function budget.
+ */
+fun SkillSourceStore.unbindRemoteSource(skillName: String, editor: String): Boolean {
+    if (!readMeta(skillName).isRemote) return false
+    return markLocalCreated(skillName, editor)
+}
 
 /**
  * Origin records plus the manual update flow for installed skills.
@@ -211,9 +222,7 @@ class SkillSourceStore(
         // Binding is the explicit confirmation for this exact address (including a
         // self-hosted LAN source), but the address itself must be a well-formed
         // http(s) URL with a host; update fetches exempt only this host.
-        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
-        if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
-        if (uri.host.isNullOrBlank()) return false
+        if (!isBindableSkillSourceUrl(url)) return false
         val previous = readMeta(skillName)
         if (previous.type == SkillOriginType.BUILTIN) return false
         return writeMeta(

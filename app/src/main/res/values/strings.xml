@@ -2267,6 +2267,7 @@
   <string name="assistant_page_local_tools_keyboard_setup_message">Keyboard control needs the companion agent-keyboard app installed AND set as the active keyboard. Install it, then go to Settings &gt; System &gt; Languages &amp; input &gt; On-screen keyboard and switch to agent-keyboard. Without both, every keyboard tool will return an error.</string>
   <string name="assistant_page_local_tools_keyboard_status_not_installed">agent-keyboard app not installed</string>
   <string name="assistant_page_local_tools_keyboard_status_installed">agent-keyboard installed - set it as the active keyboard to use these tools</string>
+  <string name="assistant_page_local_tools_keyboard_status_signature_incompatible">agent-keyboard installed but signature-incompatible - the companion build signed for this app is required</string>
   <string name="setting_browser_title">Browser</string>
   <string name="setting_browser_section_browser">Browser</string>
   <string name="setting_browser_open">Open browser</string>
@@ -5666,6 +5667,13 @@ Changed: %3$s</string>
     <string name="skill_origin_bind_confirm">Bind this source to skill "%1$s"? Future updates will be fetched from:
 %2$s</string>
     <string name="skill_origin_bind_done">Source bound</string>
+    <string name="skill_origin_edit_source">Edit source URL</string>
+    <string name="skill_origin_unbind_source">Remove source</string>
+    <string name="skill_origin_unbind_confirm">Remove the update source %1$s? This skill will no longer check for updates.</string>
+    <string name="skill_origin_bind_invalid">Enter a valid http(s) URL with a host</string>
+    <string name="skill_origin_bind_failed">Could not save the source. Check the address and try again.</string>
+    <string name="skill_origin_unbind_done">Source removed</string>
+    <string name="skill_origin_unbind_failed">Could not remove the source</string>
     <string name="skill_origin_mark_local">Mark as created locally</string>
     <string name="skill_update_auto">Auto-check for updates</string>
     <string name="skill_update_auto_desc">When on, opening this skill checks the source and shows a preview. Nothing is overwritten without confirmation.</string>

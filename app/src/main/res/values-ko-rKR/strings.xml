@@ -3594,6 +3594,7 @@
   <string name="assistant_page_local_tools_keyboard_setup_message">키보드 제어에는 함께 제공되는 agent-keyboard 앱을 설치하고 사용 설정해야 합니다. 설치 후 \'시스템 설정 → 시스템 → 언어 및 입력 → 화면 키보드\'에서 agent-keyboard로 전환하세요.</string>
   <string name="assistant_page_local_tools_keyboard_setup_title">agent-keyboard 설정</string>
   <string name="assistant_page_local_tools_keyboard_status_installed">agent-keyboard가 설치됨 — 현재 키보드로 설정하면 이 도구들을 사용할 수 있습니다</string>
+  <string name="assistant_page_local_tools_keyboard_status_signature_incompatible">키보드가 설치되어 있지만 서명이 호환되지 않습니다. 이 앱용으로 서명된 전용 빌드가 필요합니다</string>
   <string name="assistant_page_local_tools_keyboard_status_not_installed">agent-keyboard 앱이 설치되지 않았습니다</string>
   <string name="assistant_page_local_tools_keyboard_title">키보드 제어</string>
   <string name="assistant_page_local_tools_keystore_desc">하드웨어 보안 키(Android Keystore)로 키 생성, 서명, 암호화, 복호화를 수행합니다. 총 7개 도구.</string>
@@ -5669,6 +5670,13 @@
     <string name="skill_origin_bind_confirm">이 출처를 스킬 "%1$s"에 연결할까요? 이후 업데이트는 여기서 가져옵니다:
 %2$s</string>
     <string name="skill_origin_bind_done">출처가 연결되었습니다</string>
+    <string name="skill_origin_edit_source">출처 URL 편집</string>
+    <string name="skill_origin_unbind_source">연결 해제</string>
+    <string name="skill_origin_unbind_confirm">업데이트 출처 %1$s 연결을 해제할까요? 이 스킬은 더 이상 업데이트를 확인하지 않습니다.</string>
+    <string name="skill_origin_bind_invalid">호스트가 포함된 유효한 http(s) URL을 입력하세요</string>
+    <string name="skill_origin_bind_failed">출처를 저장하지 못했습니다. 주소를 확인하고 다시 시도하세요</string>
+    <string name="skill_origin_unbind_done">출처 연결이 해제되었습니다</string>
+    <string name="skill_origin_unbind_failed">출처 연결을 해제하지 못했습니다</string>
     <string name="skill_origin_mark_local">로컬 생성으로 표시</string>
     <string name="skill_update_auto">업데이트 자동 확인</string>
     <string name="skill_update_auto_desc">켜면 이 스킬을 열 때 출처를 확인하고 미리보기를 표시합니다. 덮어쓰기 전에는 항상 확인합니다.</string>

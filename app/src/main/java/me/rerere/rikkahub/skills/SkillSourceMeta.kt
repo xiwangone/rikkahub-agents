@@ -184,6 +184,16 @@ fun parseGitHubSkillSource(url: String): GitHubSkillSource? {
     )
 }
 
+/**
+ * Whether [url] can be bound as a skill update source: a well-formed http(s)
+ * URL with a host. Shared by the bind/edit dialog (inline validation) and the
+ * store (write-time guard) so both enforce the same rule.
+ */
+fun isBindableSkillSourceUrl(url: String): Boolean {
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+    return uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
+}
+
 /** Build the origin record for a remote address the user or assistant supplied. */
 fun remoteOriginFor(url: String, lastEditor: String): SkillOriginMeta {
     val github = parseGitHubSkillSource(url)

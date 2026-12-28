@@ -3117,6 +3117,7 @@
     <string name="assistant_page_local_tools_keyboard_setup_message">鍵盤控制需要安裝並啟用配套的 agent-keyboard 應用。安裝後前往「系統設定 → 系統 → 語言和輸入法 → 螢幕鍵盤」，切換到 agent-keyboard。</string>
     <string name="assistant_page_local_tools_keyboard_setup_title">設定 agent-keyboard</string>
     <string name="assistant_page_local_tools_keyboard_status_installed">agent-keyboard 已安裝 — 將其設為當前鍵盤即可使用這些工具</string>
+  <string name="assistant_page_local_tools_keyboard_status_signature_incompatible">已安裝鍵盤但簽名不相容，需使用與本應用同簽名的配套版</string>
     <string name="assistant_page_local_tools_keyboard_status_not_installed">agent-keyboard 應用未安裝</string>
     <string name="assistant_page_local_tools_keyboard_title">鍵盤控制</string>
     <string name="assistant_page_local_tools_keystore_desc">使用硬體安全金鑰 (Android Keystore) 生成金鑰、簽名、加密和解密。共 7 個工具。</string>
@@ -5668,6 +5669,13 @@
     <string name="skill_origin_bind_confirm">把此來源綁定到技能「%1$s」？以後更新將從這裡取得：
 %2$s</string>
     <string name="skill_origin_bind_done">來源已綁定</string>
+    <string name="skill_origin_edit_source">編輯更新來源</string>
+    <string name="skill_origin_unbind_source">解除綁定</string>
+    <string name="skill_origin_unbind_confirm">解除更新來源 %1$s？之後不再檢查此技能的更新。</string>
+    <string name="skill_origin_bind_invalid">請輸入帶主機名的有效 http(s) 位址</string>
+    <string name="skill_origin_bind_failed">儲存更新來源失敗，請檢查位址後重試</string>
+    <string name="skill_origin_unbind_done">更新來源已解除</string>
+    <string name="skill_origin_unbind_failed">解除更新來源失敗</string>
     <string name="skill_origin_mark_local">標為本機建立</string>
     <string name="skill_update_auto">自動檢查更新</string>
     <string name="skill_update_auto_desc">開啟後開啟此技能時自動檢查來源並展示預覽，覆寫前仍需確認。</string>

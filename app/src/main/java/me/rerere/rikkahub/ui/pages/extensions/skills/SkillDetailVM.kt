@@ -23,6 +23,7 @@ import me.rerere.rikkahub.skills.SkillOriginMeta
 import me.rerere.rikkahub.skills.SkillOriginType
 import me.rerere.rikkahub.skills.SkillSourceStore
 import me.rerere.rikkahub.skills.recordDerived
+import me.rerere.rikkahub.skills.unbindRemoteSource
 import me.rerere.rikkahub.skills.SkillExportResult
 import me.rerere.rikkahub.skills.SkillExporter
 import me.rerere.rikkahub.skills.SkillUpdateCheck
@@ -258,6 +259,16 @@ class SkillDetailVM(
         _updateCheck.value = null
         viewModelScope.launch(Dispatchers.IO) {
             val ok = originStore.bindRemoteSource(skillName, url.trim(), "user")
+            refreshOrigin()
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
+
+    fun unbindSource(onResult: (Boolean) -> Unit) {
+        // Unbinding invalidates any preview fetched from the removed source.
+        _updateCheck.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = originStore.unbindRemoteSource(skillName, "user")
             refreshOrigin()
             withContext(Dispatchers.Main) { onResult(ok) }
         }

@@ -3591,6 +3591,7 @@
   <string name="assistant_page_local_tools_keyboard_setup_message">Для управления клавиатурой нужно установить и включить приложение agent-keyboard. Затем перейдите в «Настройки → Система → Язык и ввод → Экранная клавиатура» и выберите agent-keyboard.</string>
   <string name="assistant_page_local_tools_keyboard_setup_title">Настроить agent-keyboard</string>
   <string name="assistant_page_local_tools_keyboard_status_installed">agent-keyboard установлен — назначьте его текущей клавиатурой, чтобы использовать инструменты</string>
+  <string name="assistant_page_local_tools_keyboard_status_signature_incompatible">Клавиатура установлена, но подпись несовместима - нужна сборка, подписанная для этого приложения</string>
   <string name="assistant_page_local_tools_keyboard_status_not_installed">Приложение agent-keyboard не установлено</string>
   <string name="assistant_page_local_tools_keyboard_title">Управление клавиатурой</string>
   <string name="assistant_page_local_tools_keystore_desc">Создание ключей, подпись, шифрование и расшифровка через аппаратный Keystore (Android Keystore). Всего 7 инструментов.</string>
@@ -5673,6 +5674,13 @@
     <string name="skill_origin_bind_confirm">Привязать этот источник к навыку «%1$s»? Обновления будут загружаться отсюда:
 %2$s</string>
     <string name="skill_origin_bind_done">Источник привязан</string>
+    <string name="skill_origin_edit_source">Изменить URL источника</string>
+    <string name="skill_origin_unbind_source">Отвязать источник</string>
+    <string name="skill_origin_unbind_confirm">Отвязать источник обновлений %1$s? Этот навык больше не будет проверять обновления.</string>
+    <string name="skill_origin_bind_invalid">Введите корректный http(s) URL с именем хоста</string>
+    <string name="skill_origin_bind_failed">Не удалось сохранить источник. Проверьте адрес и повторите.</string>
+    <string name="skill_origin_unbind_done">Источник отвязан</string>
+    <string name="skill_origin_unbind_failed">Не удалось отвязать источник</string>
     <string name="skill_origin_mark_local">Отметить как созданный локально</string>
     <string name="skill_update_auto">Автопроверка обновлений</string>
     <string name="skill_update_auto_desc">Когда включено, при открытии навыка источник проверяется и показывается предпросмотр. Перезапись только после подтверждения.</string>

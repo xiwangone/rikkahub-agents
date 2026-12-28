@@ -3594,6 +3594,7 @@
   <string name="assistant_page_local_tools_keyboard_setup_message">キーボード制御には連携アプリ agent-keyboard のインストールと有効化が必要です。インストール後、「システム設定 → システム → 言語と入力 → オンスクリーンキーボード」で agent-keyboard に切り替えてください。</string>
   <string name="assistant_page_local_tools_keyboard_setup_title">agent-keyboard を設定</string>
   <string name="assistant_page_local_tools_keyboard_status_installed">agent-keyboard はインストール済み — 現在のキーボードに設定するとこれらのツールが使えます</string>
+  <string name="assistant_page_local_tools_keyboard_status_signature_incompatible">キーボードはインストール済みですが署名が互換しません。このアプリ用に署名された専用版が必要です</string>
   <string name="assistant_page_local_tools_keyboard_status_not_installed">agent-keyboard アプリが未インストールです</string>
   <string name="assistant_page_local_tools_keyboard_title">キーボード制御</string>
   <string name="assistant_page_local_tools_keystore_desc">ハードウェアセキュリティキー（Android Keystore）で鍵生成・署名・暗号化・復号を行います。計 7 ツール。</string>
@@ -5669,6 +5670,13 @@
     <string name="skill_origin_bind_confirm">この入手元をスキル「%1$s」に紐付けますか？今後の更新はここから取得します:
 %2$s</string>
     <string name="skill_origin_bind_done">入手元を紐付けました</string>
+    <string name="skill_origin_edit_source">入手元URLを編集</string>
+    <string name="skill_origin_unbind_source">紐付けを解除</string>
+    <string name="skill_origin_unbind_confirm">入手元 %1$s の紐付けを解除しますか？このスキルの更新確認は行われなくなります。</string>
+    <string name="skill_origin_bind_invalid">ホスト名を含む有効な http(s) URLを入力してください</string>
+    <string name="skill_origin_bind_failed">入手元を保存できませんでした。アドレスを確認して再試行してください</string>
+    <string name="skill_origin_unbind_done">入手元の紐付けを解除しました</string>
+    <string name="skill_origin_unbind_failed">入手元の紐付けを解除できませんでした</string>
     <string name="skill_origin_mark_local">ローカル作成として記録</string>
     <string name="skill_update_auto">更新を自動確認</string>
     <string name="skill_update_auto_desc">オンにするとこのスキルを開いた時に確認しプレビューを表示します。上書き前に必ず確認します。</string>

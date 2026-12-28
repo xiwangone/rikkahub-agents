@@ -104,6 +104,26 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.context.LocalToaster
 
+/** 配套键盘四态：装没装、签名权限授予没、是不是当前输入法，三维缺一不可（#41）。 */
+internal enum class KeyboardCompanionStatus {
+    NOT_INSTALLED,
+    SIGNATURE_INCOMPATIBLE,
+    NOT_ACTIVE_IME,
+    READY,
+}
+
+internal fun resolveKeyboardCompanionStatus(
+    installed: Boolean,
+    permissionGranted: Boolean,
+    isActiveIme: Boolean,
+): KeyboardCompanionStatus = when {
+    !installed -> KeyboardCompanionStatus.NOT_INSTALLED
+    // 签名不兼容是根因，优先于未设为当前输入法提示，否则用户切了输入法仍绑不上
+    !permissionGranted -> KeyboardCompanionStatus.SIGNATURE_INCOMPATIBLE
+    !isActiveIme -> KeyboardCompanionStatus.NOT_ACTIVE_IME
+    else -> KeyboardCompanionStatus.READY
+}
+
 @Composable
 internal fun KeyboardStatusRowSubtitle() {
     val ctx = LocalContext.current
@@ -137,22 +157,38 @@ internal fun KeyboardStatusRowSubtitle() {
                         )?.startsWith("$KEYBOARD_PACKAGE/") == true
                 }.getOrDefault(false)
         }
+    // 第三维：签名级权限实际授予状态。装了不同签名的键盘包时权限不授予，
+    // 只查安装与当前输入法会误报可用（#41）。
+    val permissionGranted =
+        remember(resumeTick) {
+            installed &&
+                ctx.checkSelfPermission(KEYBOARD_API_PERMISSION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
 
     val (dotColor, label) =
-        when {
-            !installed -> {
+        when (resolveKeyboardCompanionStatus(installed, permissionGranted, isActiveIme)) {
+            KeyboardCompanionStatus.NOT_INSTALLED -> {
                 androidx.compose.ui.graphics
                     .Color(0xFFEF4444) to
                     stringResource(R.string.assistant_page_local_tools_keyboard_status_not_installed)
             }
 
-            !isActiveIme -> {
+            KeyboardCompanionStatus.SIGNATURE_INCOMPATIBLE -> {
+                androidx.compose.ui.graphics
+                    .Color(0xFFEF4444) to
+                    stringResource(
+                        R.string.assistant_page_local_tools_keyboard_status_signature_incompatible,
+                    )
+            }
+
+            KeyboardCompanionStatus.NOT_ACTIVE_IME -> {
                 androidx.compose.ui.graphics
                     .Color(0xFFF59E0B) to
                     stringResource(R.string.assistant_page_local_tools_keyboard_status_installed)
             }
 
-            else -> {
+            KeyboardCompanionStatus.READY -> {
                 androidx.compose.ui.graphics
                     .Color(0xFF22C55E) to
                     stringResource(R.string.assistant_page_local_tools_keyboard_desc)
@@ -175,6 +211,8 @@ internal fun KeyboardStatusRowSubtitle() {
 }
 
 private const val KEYBOARD_PACKAGE = "dev.patrickgold.florisboard"
+private const val KEYBOARD_API_PERMISSION =
+    "dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API"
 
 @Composable
 internal fun PermissionedSwitch(
