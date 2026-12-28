@@ -57,9 +57,7 @@ fun TagsInput(
     ) {
         // 显示已选择的tags
         selectedTags.fastForEach { tag ->
-            InputChip(onClick = {}, label = {
-                Text(tag.name)
-            }, selected = false, trailingIcon = {
+            InputChip(onClick = {}, label = { Text(tag.name, maxLines = 1, softWrap = false) }, selected = false, trailingIcon = {
                 Icon(
                     imageVector = HugeIcons.Cancel01,
                     contentDescription = stringResource(R.string.accessibility_remove_tag),
@@ -137,7 +135,7 @@ fun TagsInput(
                                     tagName = ""
                                     showError = false
                                 },
-                                label = { Text(tag.name) },
+                                label = { Text(tag.name, maxLines = 1, softWrap = false) },
                                 selected = false,
                             )
                         }

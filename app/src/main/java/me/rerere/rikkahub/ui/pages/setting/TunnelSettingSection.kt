@@ -226,6 +226,7 @@ fun TunnelSettingSection(vm: SettingVM) {
         if (TsnetBridge.isRunning || TsnetBridge.desiredRunning) {
             busy = true
             scope.launch {
+                try {
                 if (hostnameChanged) {
                     // 改名：仅靠 EditPrefs 推主机名，已注册节点控制面不一定采纳
                     //（tsnet.Server.Hostname 只在首次注册时生效，见 golib 注释）；
@@ -241,7 +242,9 @@ fun TunnelSettingSection(vm: SettingVM) {
                     TsnetBridge.stop()
                 }
                 startTunnel()
-                busy = false
+                } finally {
+                    busy = false
+                }
             }
         }
     }
@@ -337,12 +340,15 @@ fun TunnelSettingSection(vm: SettingVM) {
                         AppLog.i("TunnelSetting", "persist tailscaleEnabled=$enabled")
                         persistConfig()
                         scope.launch {
-                            if (enabled) {
-                                startTunnel()
-                            } else {
-                                TsnetBridge.stop()
+                            try {
+                                if (enabled) {
+                                    startTunnel()
+                                } else {
+                                    TsnetBridge.stop()
+                                }
+                            } finally {
+                                busy = false
                             }
-                            busy = false
                         }
                     },
                 )

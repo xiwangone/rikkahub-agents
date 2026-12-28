@@ -1,7 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -31,6 +31,7 @@ import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 
 private const val TAG_AGY_MCP = "AgyMcpMount"
 private const val AGY_MCP_MAX_BODY_BYTES = 256 * 1024
+private const val AGY_MCP_MAX_HEAD_BYTES = 16 * 1024
 private const val AGY_MCP_MEMORY_LIMIT = 20
 private const val AGY_MCP_VAULT_LIMIT = 50
 private const val AGY_MCP_TEXT_CAP = 12_000
@@ -333,40 +334,13 @@ internal class AgyMcpHttpServer(
         scope.cancel()
     }
 
-    private data class HttpRequest(
-        val requestLine: String,
-        val contentLength: Int,
-        val authorized: Boolean,
-        val reader: BufferedReader,
-    )
-
-    private fun readRequestHead(conn: Socket): HttpRequest? {
-        val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.UTF_8))
-        val requestLine = reader.readLine() ?: return null
-        var contentLength = 0
-        var authorized = false
-        while (true) {
-            val line = reader.readLine() ?: break
-            if (line.isEmpty()) break
-            val colon = line.indexOf(':')
-            if (colon <= 0) continue
-            val header = line.substring(0, colon).trim().lowercase()
-            val value = line.substring(colon + 1).trim()
-            when (header) {
-                "content-length" -> contentLength = value.toIntOrNull() ?: 0
-                "authorization" -> authorized = agyMcpTokenMatches(value, token)
-            }
-        }
-        return HttpRequest(requestLine, contentLength, authorized, reader)
-    }
-
     private fun handle(client: Socket) {
         client.use { conn ->
             conn.soTimeout = 30_000
-            val head = readRequestHead(conn) ?: return
+            val input = conn.getInputStream()
+            val head = agyMcpReadRequestHead(input, token) ?: return
             val requestLine = head.requestLine
             val contentLength = head.contentLength
-            val reader = head.reader
             val out = conn.getOutputStream()
             fun respond(status: String, body: String) {
                 val bytes = body.toByteArray(Charsets.UTF_8)
@@ -390,15 +364,12 @@ internal class AgyMcpHttpServer(
                 respond("413 Payload Too Large", "{}")
                 return
             }
-            val buffer = CharArray(contentLength)
-            var read = 0
-            while (read < contentLength) {
-                val n = reader.read(buffer, read, contentLength - read)
-                if (n < 0) break
-                read += n
-            }
+            // Content-Length counts bytes, not chars: read exactly that many
+            // bytes, then decode. Reading chars instead blocks until the
+            // socket timeout on any non-ASCII (e.g. CJK) request body.
+            val bodyBytes = agyMcpReadBodyBytes(input, contentLength)
             val request = runCatching {
-                Json.parseToJsonElement(String(buffer, 0, read)).jsonObjectOrNull
+                Json.parseToJsonElement(bodyBytes.toString(Charsets.UTF_8)).jsonObjectOrNull
             }.getOrNull()
             if (request == null) {
                 respond("400 Bad Request", "{}")
@@ -412,6 +383,66 @@ internal class AgyMcpHttpServer(
             }
         }
     }
+}
+
+internal data class AgyMcpHttpHead(
+    val requestLine: String,
+    val contentLength: Int,
+    val authorized: Boolean,
+)
+
+/**
+ * Read the request head byte by byte up to the blank line, without
+ * buffering past it, so the body bytes stay in the stream for
+ * [agyMcpReadBodyBytes]. Returns null on EOF before any byte or when
+ * the head exceeds the size cap.
+ */
+internal fun agyMcpReadRequestHead(input: InputStream, token: String): AgyMcpHttpHead? {
+    val head = ByteArrayOutputStream()
+    val tail = ArrayDeque<Int>()
+    while (head.size() <= AGY_MCP_MAX_HEAD_BYTES) {
+        val next = input.read()
+        if (next < 0) break
+        head.write(next)
+        tail.addLast(next)
+        if (tail.size > 4) tail.removeFirst()
+        val endsCrlf = tail.toList() == listOf('\r'.code, '\n'.code, '\r'.code, '\n'.code)
+        val endsLf = tail.size >= 2 &&
+            tail.elementAt(tail.size - 2) == '\n'.code &&
+            tail.last() == '\n'.code
+        if (endsCrlf || endsLf) break
+    }
+    if (head.size() == 0 || head.size() > AGY_MCP_MAX_HEAD_BYTES) return null
+    val lines = head.toByteArray().toString(Charsets.UTF_8).split("\r\n", "\n")
+    val requestLine = lines.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+    val headers = lines.drop(1).takeWhile { it.isNotEmpty() }
+        .mapNotNull { line ->
+            val colon = line.indexOf(':')
+            if (colon <= 0) {
+                null
+            } else {
+                line.substring(0, colon).trim().lowercase() to
+                    line.substring(colon + 1).trim()
+            }
+        }
+        .toMap()
+    return AgyMcpHttpHead(
+        requestLine = requestLine,
+        contentLength = headers["content-length"]?.toIntOrNull() ?: 0,
+        authorized = headers["authorization"]?.let { agyMcpTokenMatches(it, token) } == true,
+    )
+}
+
+/** Read exactly [contentLength] body bytes; fewer only on EOF. */
+internal fun agyMcpReadBodyBytes(input: InputStream, contentLength: Int): ByteArray {
+    val buffer = ByteArray(contentLength)
+    var read = 0
+    while (read < contentLength) {
+        val n = input.read(buffer, read, contentLength - read)
+        if (n < 0) break
+        read += n
+    }
+    return if (read == contentLength) buffer else buffer.copyOf(read)
 }
 
 internal fun agyMcpTokenMatches(headerValue: String, token: String): Boolean {

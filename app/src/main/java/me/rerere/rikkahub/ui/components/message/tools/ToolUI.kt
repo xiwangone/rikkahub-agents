@@ -581,7 +581,7 @@ fun DefaultToolPreview(
         }
         FormItem(
             label = {
-                Text(stringResource(R.string.chat_message_tool_call_label, context.tool.toolName))
+                Text(stringResource(R.string.chat_message_tool_call_arguments))
             },
         ) {
             HighlightCodeBlock(

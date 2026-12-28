@@ -740,7 +740,7 @@ private fun VersionSwitcher(
 private fun ActionChip(text: String, icon: ImageVector, onClick: () -> Unit) {
     AssistChip(
         onClick = onClick,
-        label = { Text(text) },
+        label = { Text(text, maxLines = 1, softWrap = false) },
         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
     )
 }

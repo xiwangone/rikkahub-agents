@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -88,6 +89,44 @@ class AgyMcpMountTest {
         assertTrue(agyMcpTokenMatches("Bearer abc", "abc"))
         assertFalse(agyMcpTokenMatches("Bearer abd", "abc"))
         assertFalse(agyMcpTokenMatches("", "abc"))
+    }
+
+    @Test
+    fun nonAsciiBodyReadByByteCount() {
+        // CJK query: UTF-8 byte count exceeds char count, so a char-count
+        // read against Content-Length would block for bytes that never come.
+        val query = "\u4e2d\u6587\u8bb0\u5fc6\u67e5\u8be2"
+        val body = """{"jsonrpc":"2.0","id":5,"method":"tools/call",""" +
+            """"params":{"name":"memory_search","arguments":{"query":"$query"}}}"""
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        assertTrue(bodyBytes.size > body.length)
+        val head = "POST /mcp HTTP/1.1\r\nAuthorization: Bearer tok\r\n" +
+            "Content-Length: ${bodyBytes.size}\r\n\r\n"
+        val input = ByteArrayInputStream(head.toByteArray(Charsets.UTF_8) + bodyBytes)
+        val parsedHead = agyMcpReadRequestHead(input, "tok")
+        assertEquals("POST /mcp HTTP/1.1", parsedHead?.requestLine)
+        assertEquals(bodyBytes.size, parsedHead?.contentLength)
+        assertTrue(parsedHead?.authorized == true)
+        val read = agyMcpReadBodyBytes(input, parsedHead?.contentLength ?: 0)
+        assertEquals(body, read.toString(Charsets.UTF_8))
+        assertEquals(0, input.available())
+    }
+
+    @Test
+    fun asciiBodyAndShortEofRead() {
+        val body = """{"jsonrpc":"2.0","id":6,"method":"ping"}"""
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        val head = "POST /mcp HTTP/1.1\nContent-Length: ${bodyBytes.size}\n\n"
+        val input = ByteArrayInputStream(head.toByteArray(Charsets.UTF_8) + bodyBytes)
+        val parsedHead = agyMcpReadRequestHead(input, "tok")
+        assertEquals(bodyBytes.size, parsedHead?.contentLength)
+        assertFalse(parsedHead?.authorized == true)
+        assertEquals(
+            body,
+            agyMcpReadBodyBytes(input, bodyBytes.size).toString(Charsets.UTF_8),
+        )
+        val short = agyMcpReadBodyBytes(ByteArrayInputStream(bodyBytes), bodyBytes.size + 10)
+        assertEquals(bodyBytes.size, short.size)
     }
 
     @Test

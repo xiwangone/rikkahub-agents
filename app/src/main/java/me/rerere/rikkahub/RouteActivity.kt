@@ -858,7 +858,7 @@ class RouteActivity : ComponentActivity() {
                                 me.rerere.rikkahub.ui.pages.setting.SettingTrustedKeysPage()
                             }
                             entry<Screen.SshTerminal> {
-                                me.rerere.rikkahub.ui.pages.setting.SshTerminalPage(it.hostName)
+                                me.rerere.rikkahub.ui.pages.setting.SshTerminalPage(it.hostName, it.initialCwd)
                             }
                             entry<Screen.BackendService> {
                                 me.rerere.rikkahub.ui.pages.setting.backend.BackendServicePage()
@@ -1200,7 +1200,7 @@ sealed interface Screen : NavKey {
     @Serializable
     data object SettingTrustedKeys : Screen
     @Serializable
-    data class SshTerminal(val hostName: String) : Screen
+    data class SshTerminal(val hostName: String, val initialCwd: String? = null) : Screen
     @Serializable
     data object BackendService : Screen
     @Serializable

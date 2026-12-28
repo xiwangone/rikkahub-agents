@@ -397,7 +397,7 @@ fun TerminalQuickCommandsPage(
                     FilterChip(
                         selected = groupFilter == g,
                         onClick = { groupFilter = if (groupFilter == g) null else g },
-                        label = { Text(g) },
+                        label = { Text(g, maxLines = 1, softWrap = false) },
                     )
                 }
             }

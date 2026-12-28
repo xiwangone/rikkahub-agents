@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_CHANNEL
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_DIRECT_HOST
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_DIRECT_PORT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_DIRECT_TOKEN_REF
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_AUTO_CONNECT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_MCP_MOUNT_ENABLED
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.AGY_SANDBOX_ROOT
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ACTIVE_S3_CONFIG_ID
@@ -554,6 +555,7 @@ internal suspend fun persistSettingsTo(
         preferences[AGY_DIRECT_PORT] = settings.agyDirectPort
         preferences[AGY_DIRECT_TOKEN_REF] = settings.agyDirectTokenRef
         preferences[AGY_MCP_MOUNT_ENABLED] = settings.agyMcpMountEnabled
+        preferences[AGY_AUTO_CONNECT] = settings.agyAutoConnect
         // null（"从未改过"）会被 encode 成字面量 `null` 落盘，重新解码仍是 null，语义不变；
         // 所以"恢复默认"不需要删键，也不该改成删键——Settings 里 null 与空表含义不同：
         // null = 回落到系统预设，空表 = 用户主动清空。

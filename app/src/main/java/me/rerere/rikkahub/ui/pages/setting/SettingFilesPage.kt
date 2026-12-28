@@ -165,12 +165,14 @@ fun SettingFilesPage(filesManager: FilesManager = koinInject()) {
     // 清理真正执行：与预览同口径（见 cleanPreview），ALL 走 deleteAll。
     fun doClean() {
         scope.launch {
-            val ok = selectedCleanRange.days?.let { days ->
+            val ok = runCatching {
+                selectedCleanRange.days?.let { days ->
                 filesManager.deleteOlderThan(
                     folder = selectedFolder,
                     cutoffMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong()),
                 )
-            } ?: filesManager.deleteAll(selectedFolder)
+                } ?: filesManager.deleteAll(selectedFolder)
+            }.getOrDefault(false)
             toaster.show(if (ok) cleanedToast else cleanFailedToast)
         }
     }
@@ -607,7 +609,7 @@ private fun FolderRow(
             FilterChip(
                 selected = selectedFolder == folder,
                 onClick = { onFolderSelected(folder) },
-                label = { Text(folderDisplayName(folder)) },
+                label = { Text(folderDisplayName(folder), maxLines = 1, softWrap = false) },
             )
         }
     }

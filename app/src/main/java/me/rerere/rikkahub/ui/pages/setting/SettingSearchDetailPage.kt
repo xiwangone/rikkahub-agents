@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.hugeicons.HugeIcons
@@ -287,13 +288,18 @@ private fun SearchTestSection(
                             testing = true
                             result = null
                             scope.launch {
-                                val resolvedOptions = options.withResolvedVaultCredentials()
-                                val service = SearchService.getService(resolvedOptions)
-                                val params =
-                                    JsonObject(
-                                        mapOf("query" to JsonPrimitive(query)),
-                                    )
-                                result = service.search(params, commonOptions, resolvedOptions)
+                                result = runCatching {
+                                    val resolvedOptions = options.withResolvedVaultCredentials()
+                                    val service = SearchService.getService(resolvedOptions)
+                                    val params =
+                                        JsonObject(
+                                            mapOf("query" to JsonPrimitive(query)),
+                                        )
+                                    service.search(params, commonOptions, resolvedOptions)
+                                }.getOrElse { e ->
+                                    if (e is CancellationException) throw e
+                                    Result.failure(e)
+                                }
                                 testing = false
                             }
                         }

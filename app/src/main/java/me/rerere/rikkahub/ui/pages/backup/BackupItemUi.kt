@@ -66,7 +66,7 @@ fun BackupItemChip(
     FilterChip(
         selected = selected,
         onClick = { onToggle(!selected) },
-        label = { Text(backupItemLabel(item)) },
+        label = { Text(backupItemLabel(item), maxLines = 1, softWrap = false) },
     )
 }
 
@@ -79,7 +79,7 @@ fun BackupItemChip(
     FilterChip(
         selected = selected,
         onClick = { onToggle(!selected) },
-        label = { Text(backupItemLabel(item)) },
+        label = { Text(backupItemLabel(item), maxLines = 1, softWrap = false) },
     )
 }
 

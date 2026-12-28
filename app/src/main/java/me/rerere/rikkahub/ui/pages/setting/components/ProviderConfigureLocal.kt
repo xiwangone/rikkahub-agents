@@ -115,7 +115,7 @@ internal fun ColumnScope.ProviderConfigureAICore(
             stages.forEachIndexed { index, stage ->
                 SegmentedButton(
                     shape = SegmentedButtonDefaults.itemShape(index = index, count = stages.size),
-                    label = { Text(stage.name) },
+                    label = { Text(stage.name, maxLines = 1, softWrap = false) },
                     selected = provider.releaseStage == stage,
                     onClick = { onEdit(provider.copy(releaseStage = stage)) },
                 )

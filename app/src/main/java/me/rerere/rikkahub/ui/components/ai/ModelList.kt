@@ -840,9 +840,7 @@ private fun ColumnScope.ModelList(
                             lazyListState.animateScrollToItem(position)
                         }
                     },
-                    label = {
-                        Text(providerDisplayName(provider))
-                    },
+                    label = { Text(providerDisplayName(provider), maxLines = 1, softWrap = false) },
                     leadingIcon = {
                         // 提供商筛选 chips 与列表页同口径：覆盖表 > 端点/名字品牌匹配 > 首字母。
                         AutoAIIcon(

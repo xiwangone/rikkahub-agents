@@ -412,7 +412,7 @@ internal fun <T> PresetChips(
             FilterChip(
                 selected = (value ?: default) == preset,
                 onClick = { onValueChange(preset) },
-                label = { Text(label(preset)) },
+                label = { Text(label(preset), maxLines = 1, softWrap = false) },
                 leadingIcon = icon?.let { { it(preset) } },
             )
         }
@@ -471,7 +471,7 @@ internal fun TextParam(
     onValueChange: (String?) -> Unit,
     presetIcon: (@Composable (String) -> Unit)? = null,
 ) {
-    FormItem(label = { Text(label) }) {
+    FormItem(label = { Text(label, maxLines = 1, softWrap = false) }) {
         PresetChips(
             value = value,
             presets = presets,
@@ -503,7 +503,7 @@ internal fun NumberParam(
     maxDigits: Int = 3,
     special: Pair<Long, String>? = null,
 ) {
-    FormItem(label = { Text(label) }) {
+    FormItem(label = { Text(label, maxLines = 1, softWrap = false) }) {
         if (presets.isNotEmpty()) {
             PresetChips(
                 value = value,
@@ -545,7 +545,7 @@ internal fun ToggleParam(
         true to stringResource(R.string.media_creation_page_param_on),
         false to stringResource(R.string.media_creation_page_param_off),
     )
-    FormItem(label = { Text(label) }) {
+    FormItem(label = { Text(label, maxLines = 1, softWrap = false) }) {
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             options.forEachIndexed { index, (option, text) ->
                 SegmentedButton(

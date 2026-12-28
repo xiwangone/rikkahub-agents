@@ -175,7 +175,7 @@ fun AutoTaskDialog(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             AssistChip(
                                                 onClick = {},
-                                                label = { Text(time) },
+                                                label = { Text(time, maxLines = 1, softWrap = false) },
                                             )
                                             IconButton(
                                                 onClick = {
@@ -266,7 +266,7 @@ fun AutoTaskDialog(
                                                 currentTaskFileName = name
                                                 currentTasks = loadTaskListFromFile(context, name).joinToString("\n")
                                             },
-                                            label = { Text(name) },
+                                            label = { Text(name, maxLines = 1, softWrap = false) },
                                         )
                                     }
                                 }

@@ -232,6 +232,13 @@ internal class AgyRemoteClient(
             throw e
         } catch (e: AgyRemoteException) {
             AgyBindState.Failed(e.message ?: "connection failed")
+        } catch (e: java.io.IOException) {
+            AgyBindState.Failed(e.message ?: "connection failed")
+        } catch (e: com.jcraft.jsch.JSchException) {
+            // A cached session that died between opens surfaces here as a
+            // channel failure, not an IOException; report it as a failed
+            // probe instead of letting it escape to the caller.
+            AgyBindState.Failed(e.message ?: "connection failed")
         }
     }
 
@@ -414,6 +421,9 @@ internal class AgyRemoteClient(
         } catch (e: AgyRemoteException) {
             healthy = false
             throw e
+        } catch (e: com.jcraft.jsch.JSchException) {
+            healthy = false
+            throw AgyRemoteException(e.message ?: "SSH channel failed", e)
         } finally {
             lease.close(healthy)
         }
@@ -671,6 +681,12 @@ internal class AgyClientSession internal constructor(
                 if (!closed.get()) {
                     AppLog.w(TAG_AGY, "acp client reader stopped: ${e.message}")
                 }
+            } catch (e: AcpStageException) {
+                // Overlong protocol line: end the session through the
+                // normal EOF path instead of crashing the process.
+                if (!closed.get()) {
+                    AppLog.w(TAG_AGY, "acp client reader stopped: ${e.message}")
+                }
             } finally {
                 lines.offer(AGY_EOF)
             }
@@ -682,34 +698,11 @@ internal class AgyClientSession internal constructor(
         while (true) {
             val line = runInterruptible(Dispatchers.IO) { lines.take() }
             if (line === AGY_EOF) break
-            when (val incoming = acpDecodeLine(line)) {
-                is AcpIncoming.Response -> {
-                    val deferred = pending.remove(incoming.id) ?: continue
-                    val error = incoming.error
-                    if (error != null) {
-                        deferred.completeExceptionally(AgyRemoteException(error.describe()))
-                    } else {
-                        deferred.complete(incoming.result ?: JsonObject(emptyMap()))
-                    }
-                }
-                is AcpIncoming.ClientRequest -> {
-                    if (incoming.method == "session/request_permission") {
-                        events.emit(AgyClientEvent.PermissionRequest(incoming.id, incoming.params))
-                    } else {
-                        val (reply, _) = acpClientRequestReply(incoming, allowPermissionGrant = false)
-                        runCatching { sendLine(reply) }
-                    }
-                }
-                is AcpIncoming.Notification -> {
-                    if (incoming.method == "session/update") {
-                        events.emit(AgyClientEvent.SessionUpdate(incoming.params))
-                    }
-                }
-                is AcpIncoming.Garbage -> {
-                    if (incoming.line.isNotEmpty()) {
-                        AppLog.w(TAG_AGY, "non-protocol line from agent: ${incoming.line.take(200)}")
-                    }
-                }
+            // One bad line or a failing event collector must not kill
+            // the dispatch loop and strand every pending request.
+            runCatching { dispatchOne(line) }.onFailure { e ->
+                if (e is CancellationException) throw e
+                AppLog.w(TAG_AGY, "acp dispatch failed: ${e.message}")
             }
         }
         alive.value = false
@@ -722,6 +715,38 @@ internal class AgyClientSession internal constructor(
         pending.clear()
         if (!closed.get()) {
             events.emit(AgyClientEvent.AgentExited(detail))
+        }
+    }
+
+    private suspend fun dispatchOne(line: String) {
+        when (val incoming = acpDecodeLine(line)) {
+            is AcpIncoming.Response -> {
+                val deferred = pending.remove(incoming.id) ?: return
+                val error = incoming.error
+                if (error != null) {
+                    deferred.completeExceptionally(AgyRemoteException(error.describe()))
+                } else {
+                    deferred.complete(incoming.result ?: JsonObject(emptyMap()))
+                }
+            }
+            is AcpIncoming.ClientRequest -> {
+                if (incoming.method == "session/request_permission") {
+                    events.emit(AgyClientEvent.PermissionRequest(incoming.id, incoming.params))
+                } else {
+                    val (reply, _) = acpClientRequestReply(incoming, allowPermissionGrant = false)
+                    runCatching { sendLine(reply) }
+                }
+            }
+            is AcpIncoming.Notification -> {
+                if (incoming.method == "session/update") {
+                    events.emit(AgyClientEvent.SessionUpdate(incoming.params))
+                }
+            }
+            is AcpIncoming.Garbage -> {
+                if (incoming.line.isNotEmpty()) {
+                    AppLog.w(TAG_AGY, "non-protocol line from agent: ${incoming.line.take(200)}")
+                }
+            }
         }
     }
 
@@ -750,7 +775,7 @@ internal class AgyClientSession internal constructor(
         params: JsonObject,
         timeoutMs: Long?,
     ): JsonObject? {
-        check(alive.value) { "agent session is closed" }
+        if (!alive.value) throw AgyRemoteException("agent session is closed")
         val id = nextId.getAndIncrement()
         val deferred = kotlinx.coroutines.CompletableDeferred<JsonObject>()
         pending[id] = deferred

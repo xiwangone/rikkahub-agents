@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.extensions.workspace
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -218,7 +221,12 @@ fun WorkspacePage(
             onDismissRequest = { showTypePicker = false },
             title = { Text(stringResource(R.string.workspace_type_dialog_title)) },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     WorkspaceTypeOption(
                         icon = HugeIcons.FolderCode,
                         title = stringResource(R.string.workspace_type_local),
@@ -499,6 +507,7 @@ private fun CreateSandboxDialog(
     var credentialInjection by rememberSaveable { mutableStateOf(false) }
     var idleMinutes by rememberSaveable { mutableStateOf("5") }
     var publicHostBase by rememberSaveable { mutableStateOf("") }
+    var step by rememberSaveable { mutableStateOf(0) }
     val trimmedName = name.trim()
     val isDuplicate = trimmedName.isNotEmpty() && trimmedName in existingNames
     val selectedHostId = sourceId ?: sshWorkspaces.firstOrNull()?.id
@@ -522,9 +531,28 @@ private fun CreateSandboxDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.workspace_sandbox_create_title)) },
+        title = {
+            Text(
+                stringResource(R.string.workspace_sandbox_create_title) + " · " +
+                    stringResource(
+                        when (step) {
+                            0 -> R.string.workspace_sandbox_step_provider
+                            1 -> R.string.workspace_sandbox_step_config
+                            else -> R.string.workspace_sandbox_step_confirm
+                        },
+                    ),
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 内容限高滚动，弹窗尺寸与其它 AlertDialog 一致，按钮固定在底部不被内容顶出。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (step == 0) {
                 SandboxProviderOption(
                     label = stringResource(R.string.workspace_sandbox_provider_self_hosted),
                     selected = provider == SandboxProviderType.SELF_HOSTED,
@@ -556,6 +584,8 @@ private fun CreateSandboxDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                }
+                if (step == 1) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -697,11 +727,47 @@ private fun CreateSandboxDialog(
                         onCheckedChange = { credentialInjection = it },
                     )
                 }
+                }
+                if (step == 2) {
+                    Text(
+                        text = stringResource(
+                            R.string.workspace_sandbox_summary,
+                            trimmedName,
+                            provider.name,
+                            idleMinutes,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(
+                            if (provider == SandboxProviderType.SELF_HOSTED) {
+                                R.string.workspace_sandbox_boundary
+                            } else {
+                                R.string.workspace_sandbox_cloud_boundary
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (allowPublicTraffic) {
+                        Text(
+                            text = stringResource(
+                                R.string.workspace_sandbox_public_traffic_on,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
+                    if (step < 2) {
+                        step += 1
+                        return@TextButton
+                    }
                     when (provider) {
                         SandboxProviderType.SELF_HOSTED ->
                             selectedHostId?.let { hostId ->
@@ -734,14 +800,32 @@ private fun CreateSandboxDialog(
                         }
                     }
                 },
-                enabled = canConfirm,
+                enabled = if (step == 0) true else canConfirm,
             ) {
-                Text(stringResource(R.string.common_save))
+                Text(
+                    stringResource(
+                        if (step < 2) {
+                            R.string.workspace_sandbox_next
+                        } else {
+                            R.string.workspace_sandbox_create_confirm
+                        },
+                    ),
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
+            TextButton(
+                onClick = { if (step > 0) step -= 1 else onDismiss() },
+            ) {
+                Text(
+                    stringResource(
+                        if (step > 0) {
+                            R.string.workspace_sandbox_back
+                        } else {
+                            R.string.common_cancel
+                        },
+                    ),
+                )
             }
         },
     )
@@ -758,7 +842,11 @@ private fun SandboxProviderOption(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = onClick)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

@@ -128,7 +128,7 @@ internal fun FeaturedCatalogSheet(
                         FilterChip(
                             selected = selectedSource == source.id,
                             onClick = { selectedSource = source.id },
-                            label = { Text(source.name) },
+                            label = { Text(source.name, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -154,7 +154,7 @@ internal fun FeaturedCatalogSheet(
                             .fillMaxWidth()
                             .weight(1f, fill = false),
                     ) {
-                        items(entries, key = { it.name }) { entry ->
+                        items(entries.distinctBy { it.name }, key = { it.name }) { entry ->
                             CatalogRow(
                                 entry = entry,
                                 installed = entry.name in installedNames,

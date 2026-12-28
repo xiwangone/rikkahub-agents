@@ -368,7 +368,7 @@ private fun SkillFilterChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
+        label = { Text(label, maxLines = 1, softWrap = false) },
     )
 }
 

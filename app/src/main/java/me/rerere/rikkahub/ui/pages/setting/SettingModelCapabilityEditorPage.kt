@@ -623,7 +623,7 @@ private fun ModalityChips(
                         if (modality in selected) selected - modality else selected + modality,
                     )
                 },
-                label = { Text(modalityLabel(modality)) },
+                label = { Text(modalityLabel(modality), maxLines = 1, softWrap = false) },
             )
         }
     }

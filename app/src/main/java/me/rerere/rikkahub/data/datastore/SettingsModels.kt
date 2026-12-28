@@ -278,6 +278,7 @@ data class Settings(
     val agyDirectTokenRef: String = "",
     /** Offer memory search and the credential catalogue to the agent over MCP. Default off. */
     val agyMcpMountEnabled: Boolean = false,
+    val agyAutoConnect: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     /** 备份包整包口令加密总开关（WebDAV/S3/本地全通道生效；默认关=明文兼容旧包）。 */
     val backupEncryptionEnabled: Boolean = false,

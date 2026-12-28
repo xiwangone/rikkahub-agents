@@ -175,9 +175,7 @@ internal fun AskPromptCard(
                                         onAnswers?.invoke(collect())
                                     }
                                 },
-                                label = {
-                                    Text(option, style = MaterialTheme.typography.labelSmall)
-                                },
+                                label = { Text(option, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
                             )
                         }
                     }

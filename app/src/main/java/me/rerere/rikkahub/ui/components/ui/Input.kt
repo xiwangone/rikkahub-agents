@@ -52,7 +52,7 @@ fun <T : Number> OutlinedNumberInput(
                 }
             }
         },
-        label = { Text(label) },
+        label = { Text(label, maxLines = 1, softWrap = false) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         isError = !textFieldValue.isValidNumberInput(),
         colors = colors,
@@ -92,7 +92,7 @@ fun <T : Number> NumberInput(
                 }
             }
         },
-        label = { Text(label) },
+        label = { Text(label, maxLines = 1, softWrap = false) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         isError = !textFieldValue.isValidNumberInput(),
         colors = colors,

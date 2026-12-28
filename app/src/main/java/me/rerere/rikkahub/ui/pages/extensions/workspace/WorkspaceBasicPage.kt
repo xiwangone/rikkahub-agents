@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
@@ -769,6 +771,18 @@ private fun SandboxDetailCard(
     }
     var portDraft by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
+    // No session start timestamp is stored; show how long this page has
+    // observed the RUNNING state, labelled as such, ticking each second
+    // so a billing meter is never mistaken for a stopped one.
+    var observedRunningSeconds by remember(workspace.id) { mutableStateOf(0L) }
+    LaunchedEffect(sandboxState) {
+        if (sandboxState == SandboxSessionState.RUNNING) {
+            while (true) {
+                delay(1_000)
+                observedRunningSeconds += 1
+            }
+        }
+    }
     val stateLabel = when (sandboxState) {
         null -> stringResource(R.string.workspace_sandbox_state_not_created)
         SandboxSessionState.CREATING -> stringResource(R.string.workspace_sandbox_state_creating)
@@ -792,7 +806,24 @@ private fun SandboxDetailCard(
             },
             supportingContent = {
                 Column {
-                    Text(stringResource(R.string.workspace_sandbox_detail_state, stateLabel))
+                    Text(
+                        stringResource(R.string.workspace_sandbox_detail_state, stateLabel),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (sandboxState == SandboxSessionState.RUNNING) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    if (sandboxState == SandboxSessionState.RUNNING) {
+                        Text(
+                            stringResource(
+                                R.string.workspace_sandbox_observed_running,
+                                formatSandboxCountdown(observedRunningSeconds * 1000),
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
                     Text(
                         stringResource(
                             if (isCloud) {
@@ -801,6 +832,14 @@ private fun SandboxDetailCard(
                                 R.string.workspace_sandbox_billing_self
                             },
                         ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isCloud &&
+                            sandboxState == SandboxSessionState.RUNNING
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                     if (config?.allowPublicTraffic == true) {
                         Text(stringResource(R.string.workspace_sandbox_public_traffic_on))

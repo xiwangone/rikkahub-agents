@@ -258,10 +258,16 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
             } else {
                 Text(
                     text =
-                        stringResource(
-                            R.string.deep_thinking_seconds,
-                            state.duration.toDouble(DurationUnit.SECONDS).toFloat(),
-                        ),
+                        if (state.duration > 0.seconds) {
+                            stringResource(
+                                R.string.deep_thinking_seconds,
+                                state.duration.toDouble(DurationUnit.SECONDS).toFloat(),
+                            )
+                        } else {
+                            // No measured duration (e.g. replayed agent
+                            // thoughts): plain label, never "0.0 seconds".
+                            stringResource(R.string.deep_thinking)
+                        },
                     style = stepLabelTextStyle.copy(fontFamily = chatFontFamily),
                     color = stepLabelColor(),
                     modifier = Modifier.shimmer(isLoading = loading),

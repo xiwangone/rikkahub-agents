@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,19 +13,32 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,16 +55,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.AcpClientItem
 import me.rerere.rikkahub.data.ai.tools.local.AcpClientItemFolder
@@ -63,8 +81,16 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.rikkahub.data.ai.tools.local.acpCancelParams
 import me.rerere.rikkahub.data.ai.tools.local.acpPermissionOptions
+import me.rerere.rikkahub.data.ai.tools.local.acpKnownOptionLabelKey
 import me.rerere.rikkahub.data.ai.tools.local.acpPermissionSummary
+import me.rerere.rikkahub.data.ai.tools.local.AcpUsageLabels
+import me.rerere.rikkahub.data.ai.tools.local.acpGroupModels
+import me.rerere.rikkahub.data.ai.tools.local.acpLocalizeUsageText
+import me.rerere.rikkahub.data.ai.tools.local.acpModelTier
+import me.rerere.rikkahub.data.ai.tools.local.acpRenderMessages
+import me.rerere.rikkahub.data.ai.tools.local.acpUnescapeDisplayText
 import me.rerere.rikkahub.data.ai.tools.local.acpParseSessionList
+import me.rerere.rikkahub.data.ai.tools.local.acpReconnectDelayMillis
 import me.rerere.rikkahub.data.ai.tools.local.acpSessionListParams
 import me.rerere.rikkahub.data.ai.tools.local.acpSessionLoadParams
 import me.rerere.rikkahub.data.ai.tools.local.acpSessionNewParams
@@ -87,9 +113,10 @@ import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.RouteActivity
-import me.rerere.rikkahub.ui.components.richtext.DiffView
-import me.rerere.rikkahub.ui.components.richtext.MarkdownNew
+import me.rerere.rikkahub.ui.components.message.MessagePartsBlock
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.NotificationUtil
 import me.rerere.rikkahub.utils.plus
@@ -121,6 +148,8 @@ fun AgyClientPage(hostName: String) {
     val workspaceManager: WorkspaceManager = koinInject()
     val workspaceRepository: WorkspaceRepository = koinInject()
     val settings = LocalSettings.current
+    val navController = LocalNavController.current
+    var showTerminalUnavailable by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val listState = rememberLazyListState()
@@ -133,6 +162,8 @@ fun AgyClientPage(hostName: String) {
     var sessions by remember { mutableStateOf<List<AcpSessionSummary>>(emptyList()) }
     var showSessions by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(true) }
+    var reconnectAttempt by remember { mutableStateOf(0) }
+    var disconnected by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
@@ -204,9 +235,10 @@ fun AgyClientPage(hostName: String) {
         }
     }
 
-    suspend fun connect() {
+    suspend fun connect(resumeSessionId: String? = null) {
         connecting = true
         errorText = null
+        try {
         val client = agyChannelFor(
             me.rerere.rikkahub.data.ai.tools.local.AgyChannelConfig(
             channel = settings.agyChannel,
@@ -222,7 +254,6 @@ fun AgyClientPage(hostName: String) {
             workspaceRepository = workspaceRepository,
         )
         )
-        try {
             // Precheck sign-in by exit code before starting the agent, so a
             // signed-out host fails here with a clear state instead of
             // hanging inside authenticate.
@@ -289,6 +320,7 @@ fun AgyClientPage(hostName: String) {
             session = opened
             scope.launch {
                 opened.events.collect { event ->
+                    try {
                     when (event) {
                         is AgyClientEvent.SessionUpdate -> {
                             folder.onSessionUpdate(event.params)
@@ -305,7 +337,32 @@ fun AgyClientPage(hostName: String) {
                         is AgyClientEvent.AgentExited -> {
                             errorText = event.detail.ifBlank { "agent exited" }
                             busy = false
+                            disconnected = true
+                            val resumeId = sessionId
+                            session = null
+                            runCatching { mcpServer?.close() }
+                            mcpServer = null
+                            // Keep the conversation alive across a dropped
+                            // channel: bounded backoff, then manual retry.
+                            scope.launch {
+                                while (true) {
+                                    val nextAttempt = reconnectAttempt + 1
+                                    val wait = acpReconnectDelayMillis(nextAttempt)
+                                        ?: break
+                                    reconnectAttempt = nextAttempt
+                                    delay(wait)
+                                    connect(resumeId)
+                                    if (!disconnected) break
+                                }
+                            }
                         }
+                    }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IllegalStateException) {
+                        AppLog.w("AgyClientPage", "event failed: ${e.message}")
+                        errorText = e.message ?: e.javaClass.simpleName
+                        busy = false
                     }
                 }
             }
@@ -314,12 +371,24 @@ fun AgyClientPage(hostName: String) {
                 opened.request("session/list", acpSessionListParams(null))
             }.getOrNull()
             if (listResult != null) sessions = acpParseSessionList(listResult)
-            val newResult = opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
-            sessionId = newResult["sessionId"]?.let {
+            // Reconnect restores the same conversation via session/load so
+            // history replays into the existing list; only a fresh entry
+            // starts a new session.
+            val newResult = if (resumeSessionId != null) {
+                opened.request(
+                    "session/load",
+                    acpSessionLoadParams(resumeSessionId, cwd, mcpServers),
+                )
+            } else {
+                opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
+            }
+            sessionId = resumeSessionId ?: newResult["sessionId"]?.let {
                 (it as? kotlinx.serialization.json.JsonPrimitive)?.content
             }
             opened.activeSessionId = sessionId
             applySessionOptions(newResult)
+            disconnected = false
+            reconnectAttempt = 0
             settings.acpSubagentModel.trim().takeIf { it.isNotBlank() }?.let { model ->
                 sessionId?.let { id ->
                     runCatching {
@@ -338,6 +407,10 @@ fun AgyClientPage(hostName: String) {
         } catch (e: java.io.IOException) {
             AppLog.w("AgyClientPage", "connect failed: ${e.message}")
             errorText = e.message ?: e.javaClass.simpleName
+        } catch (e: IllegalStateException) {
+            // Agent exited between open and session setup.
+            AppLog.w("AgyClientPage", "connect failed: ${e.message}")
+            errorText = e.message ?: e.javaClass.simpleName
         } finally {
             connecting = false
         }
@@ -346,12 +419,18 @@ fun AgyClientPage(hostName: String) {
     LaunchedEffect(hostName) { connect() }
     DisposableEffect(Unit) {
         onDispose {
-            session?.close()
-            mcpServer?.close()
+            runCatching { session?.close() }
+            runCatching { mcpServer?.close() }
         }
     }
     LaunchedEffect(items.size) {
-        if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
+        // Items can shrink (session switch) between the size change and
+        // the scroll; an out-of-range index must not crash the page.
+        val target = items.lastIndex
+        if (target >= 0) {
+            runCatching { listState.animateScrollToItem(target) }
+                .onFailure { e -> if (e is CancellationException) throw e }
+        }
     }
 
     fun sendPrompt() {
@@ -378,6 +457,9 @@ fun AgyClientPage(hostName: String) {
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } catch (e: java.io.IOException) {
+                folder.addNotice(e.message ?: e.javaClass.simpleName)
+                refreshItems()
+            } catch (e: IllegalStateException) {
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } finally {
@@ -418,6 +500,9 @@ fun AgyClientPage(hostName: String) {
             } catch (e: java.io.IOException) {
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
+            } catch (e: IllegalStateException) {
+                folder.addNotice(e.message ?: e.javaClass.simpleName)
+                refreshItems()
             } finally {
                 busy = false
             }
@@ -445,6 +530,9 @@ fun AgyClientPage(hostName: String) {
             } catch (e: java.io.IOException) {
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
+            } catch (e: IllegalStateException) {
+                folder.addNotice(e.message ?: e.javaClass.simpleName)
+                refreshItems()
             } finally {
                 busy = false
             }
@@ -467,6 +555,19 @@ fun AgyClientPage(hostName: String) {
                     }
                     TextButton(
                         onClick = {
+                            if (settings.agyChannel == "ssh" && hostName.isNotBlank()) {
+                                navController.navigate(
+                                    Screen.SshTerminal(hostName, cwd.ifBlank { null }),
+                                )
+                            } else {
+                                showTerminalUnavailable = true
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.workspace_detail_terminal))
+                    }
+                    TextButton(
+                        onClick = {
                             input = "/usage"
                             sendPrompt()
                         },
@@ -479,43 +580,16 @@ fun AgyClientPage(hostName: String) {
                 colors = CustomColors.topBarColors,
             )
         },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding + PaddingValues(16.dp))
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when {
-                connecting -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator()
-                    Text(stringResource(R.string.agy_client_connecting))
-                }
-                errorText != null && session == null -> {
-                    Text(
-                        stringResource(R.string.agy_client_disconnected, errorText.orEmpty()),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Button(onClick = { scope.launch { connect() } }) {
-                        Text(stringResource(R.string.agy_status_recheck))
-                    }
-                }
-            }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        bottomBar = {
+            // Opaque bottom panel like the chat page: controls and input
+            // sit on the page background, messages never show through.
+            Column(
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items, key = { it.key }) { item ->
-                    AgyClientItemView(item)
-                }
-            }
             usageLine?.let { line ->
                 Text(
                     text = line,
@@ -525,14 +599,16 @@ fun AgyClientPage(hostName: String) {
             }
             if (slashCommands.isNotEmpty() && !busy) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    slashCommands.take(4).forEach { command ->
+                    slashCommands.forEach { command ->
                         OutlinedButton(
                             onClick = { input = "/" + command.name + " " },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("/" + command.name) }
+                        ) {
+                            Text("/" + command.name, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
@@ -557,13 +633,14 @@ fun AgyClientPage(hostName: String) {
             }
             if (availableModes.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     availableModes.forEach { mode ->
                         if (mode.id == currentMode) {
-                            Button(onClick = {}, modifier = Modifier.weight(1f)) {
-                                Text(mode.name)
+                            Button(onClick = {}) {
+                                Text(acpOptionLabel(mode.id, mode.name), maxLines = 1, softWrap = false)
                             }
                         } else {
                             OutlinedButton(
@@ -588,78 +665,258 @@ fun AgyClientPage(hostName: String) {
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f),
-                            ) { Text(mode.name) }
+                            ) { Text(acpOptionLabel(mode.id, mode.name), maxLines = 1, softWrap = false) }
                         }
                     }
                 }
             }
             if (availableModels.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    availableModels.take(4).forEach { model ->
-                        if (model.id == currentModel) {
-                            Button(onClick = {}, modifier = Modifier.weight(1f)) {
-                                Text(model.name)
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    val active = session
-                                    val id = sessionId
-                                    if (active != null && id != null) {
-                                        scope.launch {
-                                            runCatching {
-                                                active.request(
-                                                    "session/set_model",
-                                                    me.rerere.rikkahub.data.ai.tools.local
-                                                        .acpSetModelParams(id, model.id),
-                                                )
-                                                currentModel = model.id
-                                            }.onFailure { e ->
-                                                if (e is CancellationException) throw e
-                                                folder.addNotice(
-                                                    e.message ?: e.javaClass.simpleName,
-                                                )
-                                                refreshItems()
+                var modelMenuOpen by remember { mutableStateOf(false) }
+                val currentModelName = availableModels
+                    .firstOrNull { it.id == currentModel }?.name ?: currentModel.orEmpty()
+                Box {
+                    OutlinedButton(onClick = { modelMenuOpen = true }) {
+                        Text(
+                            currentModelName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = modelMenuOpen,
+                        onDismissRequest = { modelMenuOpen = false },
+                        modifier = Modifier.heightIn(max = 420.dp),
+                    ) {
+                        acpGroupModels(availableModels).forEach { (base, options) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        base,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                },
+                                onClick = {},
+                                enabled = false,
+                            )
+                            options.forEach { model ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            (if (model.id == currentModel) "✓ " else "    ") +
+                                                (acpModelTier(model.name) ?: model.name),
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    onClick = {
+                                        modelMenuOpen = false
+                                        if (model.id != currentModel) {
+                                            val active = session
+                                            val id = sessionId
+                                            if (active != null && id != null) {
+                                                scope.launch {
+                                                    runCatching {
+                                                        active.request(
+                                                            "session/set_model",
+                                                            me.rerere.rikkahub.data.ai.tools.local
+                                                                .acpSetModelParams(id, model.id),
+                                                        )
+                                                        currentModel = model.id
+                                                    }.onFailure { e ->
+                                                        if (e is CancellationException) throw e
+                                                        folder.addNotice(
+                                                            e.message ?: e.javaClass.simpleName,
+                                                        )
+                                                        refreshItems()
+                                                    }
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) { Text(model.name) }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            Row(
+            // Same container form as the chat page input: rounded surface,
+            // borderless field, circular send button.
+            Surface(
+                shape = MaterialTheme.shapes.largeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Bottom,
             ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text(stringResource(R.string.agy_client_input_hint)) },
-                    enabled = session != null && sessionId != null,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 6,
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    TextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = { Text(stringResource(R.string.agy_client_input_hint)) },
+                        enabled = session != null && sessionId != null,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 6,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                        ),
+                    )
+                    IconButton(
+                        onClick = { sendPrompt() },
+                        enabled = input.isNotBlank() && !busy && sessionId != null,
+                        modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor =
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.ArrowUp02,
+                            contentDescription = stringResource(R.string.agy_client_send),
+                        )
+                    }
+                }
+            }
+            }
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding(),
+        ) {
+            when {
+                connecting -> Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        if (reconnectAttempt > 0) {
+                            stringResource(R.string.agy_client_reconnecting, reconnectAttempt)
+                        } else {
+                            stringResource(R.string.agy_client_connecting)
+                        },
+                    )
+                }
+                errorText != null && session == null -> {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (reconnectAttempt > 0 && connecting) {
+                                stringResource(
+                                    R.string.agy_client_reconnecting,
+                                    reconnectAttempt,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.agy_client_disconnected,
+                                    errorText.orEmpty(),
+                                )
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                reconnectAttempt = 0
+                                scope.launch { connect(sessionId) }
+                            },
+                            enabled = !connecting,
+                        ) {
+                            Text(stringResource(R.string.agy_client_reconnect))
+                        }
+                    }
+                }
+            }
+            val truncatedNotice = stringResource(R.string.agy_client_output_truncated)
+            val usageLabels = AcpUsageLabels(
+                session = stringResource(R.string.agy_usage_session),
+                quota = stringResource(R.string.agy_usage_quota),
+                context = stringResource(R.string.agy_usage_context),
+                totalTokens = stringResource(R.string.agy_usage_total),
+                geminiModels = stringResource(R.string.agy_usage_gemini),
+                claudeGptModels = stringResource(R.string.agy_usage_cg),
+                weeklyRemaining = stringResource(R.string.agy_usage_weekly),
+                fiveHourRemaining = stringResource(R.string.agy_usage_five),
+                resets = stringResource(R.string.agy_usage_resets),
+            )
+            val rendered = acpRenderMessages(items, truncatedNotice).map { message ->
+                message.copy(
+                    parts = message.parts.map { part ->
+                        if (part is me.rerere.ai.ui.UIMessagePart.Text) {
+                            part.copy(text = acpLocalizeUsageText(part.text, usageLabels))
+                        } else {
+                            part
+                        }
+                    },
                 )
-                Button(
-                    onClick = { sendPrompt() },
-                    enabled = input.isNotBlank() && !busy && sessionId != null,
-                ) { Text(stringResource(R.string.agy_client_send)) }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(rendered, key = { it.key }) { message ->
+                    MessagePartsBlock(
+                        assistant = null,
+                        role = message.role,
+                        model = null,
+                        parts = message.parts,
+                        annotations = emptyList(),
+                        loading = busy,
+                    )
+                }
             }
         }
     }
 
+    if (showTerminalUnavailable) {
+        AlertDialog(
+            onDismissRequest = { showTerminalUnavailable = false },
+            title = { Text(stringResource(R.string.workspace_detail_terminal)) },
+            text = { Text(stringResource(R.string.agy_client_terminal_unavailable)) },
+            confirmButton = {
+                TextButton(onClick = { showTerminalUnavailable = false }) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+        )
+    }
     if (showSessions) {
         AlertDialog(
             onDismissRequest = { showSessions = false },
             title = { Text(stringResource(R.string.agy_client_sessions)) },
             text = {
+                Column {
+                TextButton(
+                    onClick = {
+                        showSessions = false
+                        newSession()
+                    },
+                    enabled = session != null && !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.agy_client_new_session_full))
+                }
                 if (sessions.isEmpty()) {
                     Text(stringResource(R.string.agy_client_no_sessions))
                 } else {
@@ -681,6 +938,7 @@ fun AgyClientPage(hostName: String) {
                             }
                         }
                     }
+                }
                 }
             },
             confirmButton = {},
@@ -708,7 +966,7 @@ fun AgyClientPage(hostName: String) {
             title = { Text(stringResource(R.string.agy_client_permission_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(acpPermissionSummary(pending.params, null))
+                    Text(acpUnescapeDisplayText(acpPermissionSummary(pending.params, null)))
                     Text(
                         stringResource(R.string.agy_client_permission_desc),
                         style = MaterialTheme.typography.bodySmall,
@@ -717,9 +975,16 @@ fun AgyClientPage(hostName: String) {
                 }
             },
             confirmButton = {
-                Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     pending.options.forEach { option ->
-                        TextButton(onClick = {
+                        val label = acpOptionLabel(option.optionId, option.name, option.kind)
+                        val labelKey = acpKnownOptionLabelKey(
+                            option.optionId, option.name, option.kind,
+                        )
+                        val onPick = {
                             val active = session
                             pendingPermission = null
                             cancelPermissionNotification()
@@ -730,7 +995,51 @@ fun AgyClientPage(hostName: String) {
                                     }
                                 }
                             }
-                        }) { Text(option.name) }
+                        }
+                        val buttonModifier = Modifier.weight(1f).height(40.dp)
+                        val compactPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        when {
+                            labelKey == "deny" || labelKey == "reject_once" ||
+                                labelKey == "reject_always" -> TextButton(
+                                onClick = onPick,
+                                contentPadding = compactPadding,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                                modifier = buttonModifier,
+                            ) {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            labelKey == "allow" || labelKey == "allow_once" -> Button(
+                                onClick = onPick,
+                                contentPadding = compactPadding,
+                                modifier = buttonModifier,
+                            ) {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            else -> FilledTonalButton(
+                                onClick = onPick,
+                                contentPadding = compactPadding,
+                                modifier = buttonModifier,
+                            ) {
+                                Text(
+                                    label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -750,98 +1059,28 @@ fun AgyClientPage(hostName: String) {
     }
 }
 
-/** Render one folded ACP item with the app's own components. */
+/**
+ * Localized label for a well-known agent option; unknown options keep the
+ * agent's own wording. Display only: the protocol value sent back is the
+ * original id, unchanged.
+ */
 @Composable
-private fun AgyClientItemView(item: AcpClientItem) {
-    when (item) {
-        is AcpClientItem.UserText -> Box(modifier = Modifier.fillMaxWidth()) {
-            Card(modifier = Modifier.align(Alignment.CenterEnd).padding(start = 48.dp)) {
-                Text(item.text, modifier = Modifier.padding(12.dp))
-            }
-        }
-        is AcpClientItem.AgentText -> MarkdownNew(
-            content = item.text,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        is AcpClientItem.ThoughtText -> Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    stringResource(R.string.agy_client_thought),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    item.text,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        is AcpClientItem.ToolCall -> Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(item.title, style = MaterialTheme.typography.titleSmall)
-                val meta = listOfNotNull(item.kind, item.status).joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Text(
-                        meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                item.rawInput?.let {
-                    Text(
-                        it.take(2000),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                if (item.locations.isNotEmpty()) {
-                    Text(
-                        item.locations.joinToString("\n"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                item.diffText?.let { DiffView(diff = it) }
-                item.contentText?.let {
-                    Text(
-                        it.take(4000),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                item.rawOutput?.let {
-                    Text(
-                        it.take(4000),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-        }
-        is AcpClientItem.Plan -> Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    stringResource(R.string.agy_client_plan),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                item.entries.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-        }
-        is AcpClientItem.Notice -> Text(
-            item.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun acpOptionLabel(id: String?, name: String, kind: String? = null): String =
+    when (acpKnownOptionLabelKey(id, name, kind)) {
+        "mode_default" -> stringResource(R.string.agy_option_mode_default)
+        "mode_accept_edits" -> stringResource(R.string.agy_option_mode_accept_edits)
+        "mode_plan" -> stringResource(R.string.agy_option_mode_plan)
+        "mode_auto" -> stringResource(R.string.agy_option_mode_auto)
+        "mode_bypass_permissions" -> stringResource(R.string.agy_option_mode_bypass_permissions)
+        "mode_dont_ask" -> stringResource(R.string.agy_option_mode_dont_ask)
+        "allow" -> stringResource(R.string.agy_option_allow)
+        "allow_once" -> stringResource(R.string.agy_option_allow_once)
+        "allow_always" -> stringResource(R.string.agy_option_allow_always)
+        "deny" -> stringResource(R.string.agy_option_deny)
+        "reject_once" -> stringResource(R.string.agy_option_reject_once)
+        "reject_always" -> stringResource(R.string.agy_option_reject_always)
+        else -> name
     }
-}
 
 /** Phone LAN IPv4 URL for the direct channel MCP endpoint, when present. */
 private fun agyMcpLanUrl(port: Int): String? {

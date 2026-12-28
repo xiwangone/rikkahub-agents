@@ -192,7 +192,7 @@ internal suspend fun loadTerminalHost(repo: SshHostRepository, name: String): Te
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Suppress("LocalContextGetResourceValueCall")
 @Composable
-fun SshTerminalPage(hostName: String) {
+fun SshTerminalPage(hostName: String, initialCwd: String? = null) {
     val hostRepo: SshHostRepository = koinInject()
     val vaultRepo: CredentialVaultRepository = koinInject()
     val settingsStore: SettingsStore = koinInject()
@@ -345,6 +345,17 @@ fun SshTerminalPage(hostName: String) {
         terminalClientRef.set(client)
         terminalSessionRef.set(terminal)
         terminalSession = terminal
+        val cwd = initialCwd?.trim().orEmpty()
+        if (cwd.isNotEmpty()) {
+            scope.launch {
+                kotlinx.coroutines.delay(1000)
+                if (terminalSessionRef.get() === terminal) {
+                    terminal.writeText(
+                        sshTerminalCdCommand(cwd, isWindowsRemote == true) + "\n",
+                    )
+                }
+            }
+        }
     }
 
     DisposableEffect(hostName) {
@@ -541,7 +552,15 @@ fun SshTerminalPage(hostName: String) {
                             val probeSession = session
                             val probeHost = host
                             scope.launch(Dispatchers.IO) {
-                                val probe = probeHostPlatform(appContext, probeSession, probeHost)
+                                // A session that drops after connect makes the
+                                // probe exec throw; keep the banner result
+                                // instead of crashing the terminal page.
+                                val probe = runCatching {
+                                    probeHostPlatform(appContext, probeSession, probeHost)
+                                }.onFailure { e ->
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    AppLog.w("SshTerm", "platform probe threw: ${e.message}")
+                                }.getOrNull()
                                 if (probe != null) {
                                     hostRepo.recordDetectedPlatform(hostName, probe)
                                     withContext(Dispatchers.Main) {
@@ -1486,3 +1505,11 @@ private fun applyTerminalSshOptions(
     me.rerere.rikkahub.data.ai.tools.local.sshOptionInt(extraOptions, "ServerAliveCountMax")
         ?.let { session.serverAliveCountMax = it }
 }
+
+/** Initial-directory command for a terminal opened from another page. */
+internal fun sshTerminalCdCommand(cwd: String, isWindows: Boolean): String =
+    if (isWindows) {
+        "Set-Location -LiteralPath '" + cwd.replace("'", "''") + "'"
+    } else {
+        "cd '" + cwd.replace("'", "'\\''") + "'"
+    }

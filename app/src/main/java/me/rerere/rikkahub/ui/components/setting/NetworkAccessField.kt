@@ -87,7 +87,7 @@ fun NetworkAccessField(
         OutlinedTextField(
             value = draft,
             onValueChange = { draft = it },
-            label = { Text(label) },
+            label = { Text(label, maxLines = 1, softWrap = false) },
             supportingText = supportingText?.let { text -> { Text(text) } },
             singleLine = true,
             enabled = enabled,
@@ -116,7 +116,7 @@ fun NetworkAccessField(
                         AssistChip(
                             onClick = { commitExternal((entries + cidr).distinct().joinToString(", ")) },
                             enabled = enabled,
-                            label = { Text(cidr) },
+                            label = { Text(cidr, maxLines = 1, softWrap = false) },
                         )
                         IconButton(
                             onClick = { onPresetsChange(presets - cidr) },

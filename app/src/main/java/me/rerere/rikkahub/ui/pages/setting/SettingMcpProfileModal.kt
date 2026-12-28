@@ -193,7 +193,7 @@ internal fun LocalMcpProfileModal(
                             FilterChip(
                                 selected = checked,
                                 onClick = { selected = if (checked) selected - tool else selected + tool },
-                                label = { Text(toolDisplayName(tool)) },
+                                label = { Text(toolDisplayName(tool), maxLines = 1, softWrap = false) },
                                 modifier = Modifier.padding(4.dp),
                             )
                         }

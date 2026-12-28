@@ -643,7 +643,7 @@ private fun RegexInjectionEditDialog(
                         InputChip(
                             selected = false,
                             onClick = {},
-                            label = { Text(keyword) },
+                            label = { Text(keyword, maxLines = 1, softWrap = false) },
                             trailingIcon = {
                                 IconButton(
                                     onClick = {

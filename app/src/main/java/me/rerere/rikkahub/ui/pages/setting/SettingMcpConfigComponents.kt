@@ -495,7 +495,7 @@ internal fun McpToolsConfigure(
                 Text(stringResource(R.string.setting_mcp_page_tools_unavailable_message))
             }
         }
-        items(config.commonOptions.tools, key = { it.name }) { tool ->
+        items(config.commonOptions.tools.distinctBy { it.name }, key = { it.name }) { tool ->
             McpToolCard(
                 tool = tool,
                 onEnableChange = { newVal ->

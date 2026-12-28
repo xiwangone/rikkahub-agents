@@ -163,7 +163,7 @@ fun VaultCredentialPickerDialog(
                             FilterChip(
                                 selected = groupFilter == g,
                                 onClick = { groupFilter = g },
-                                label = { Text(vaultGroupLabelText(g)) },
+                                label = { Text(vaultGroupLabelText(g), maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -185,7 +185,7 @@ fun VaultCredentialPickerDialog(
                                 FilterChip(
                                     selected = typeFilter == t,
                                     onClick = { typeFilter = t },
-                                    label = { Text(vaultTypeLabelText(t)) },
+                                    label = { Text(vaultTypeLabelText(t), maxLines = 1, softWrap = false) },
                                     leadingIcon = { VaultTypeMark(t, size = 20.dp) },
                                 )
                             }

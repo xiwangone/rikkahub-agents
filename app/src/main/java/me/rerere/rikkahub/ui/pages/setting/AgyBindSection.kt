@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -138,11 +140,22 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
         }
         state = AgyBindState.Checking
         scope.launch {
-            state = client.probeBindState()
+            // A dead cached SSH session surfaces here; land in the failed
+            // state with a recheck button instead of crashing settings.
+            state = runCatching { client.probeBindState() }
+                .getOrElse { e ->
+                    if (e is CancellationException) throw e
+                    AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
+                }
         }
     }
 
-    LaunchedEffect(hostName, settings.agyChannel, settings.agyDirectHost) { refresh() }
+    // Entering settings must not probe the host unasked: only auto-connect
+    // when the user opted in. Otherwise show the last known state and let
+    // Recheck connect manually.
+    LaunchedEffect(hostName, settings.agyChannel, settings.agyDirectHost, settings.agyAutoConnect) {
+        if (settings.agyAutoConnect) refresh()
+    }
 
     fun startBind() {
         scope.launch {
@@ -165,7 +178,13 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
             supportingContent = {
                 Text(
                     when (val s = state) {
-                        AgyBindState.Unknown -> stringResource(R.string.agy_bind_desc)
+                        AgyBindState.Unknown -> stringResource(
+                            if (settings.agyAutoConnect) {
+                                R.string.agy_bind_desc
+                            } else {
+                                R.string.agy_status_not_connected
+                            },
+                        )
                         AgyBindState.Checking -> stringResource(R.string.agy_status_checking)
                         is AgyBindState.NotInstalled ->
                             stringResource(R.string.agy_status_not_installed)
@@ -182,7 +201,7 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
             },
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
@@ -191,8 +210,8 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                     "direct" to R.string.agy_channel_direct,
                 ).forEach { (value, labelRes) ->
                     if (settings.agyChannel == value) {
-                        Button(onClick = {}, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(labelRes))
+                        Button(onClick = {}) {
+                            Text(stringResource(labelRes), maxLines = 1, softWrap = false)
                         }
                     } else {
                         OutlinedButton(
@@ -201,8 +220,7 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                                     settingsStore.update { it.copy(agyChannel = value) }
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(stringResource(labelRes)) }
+                        ) { Text(stringResource(labelRes), maxLines = 1, softWrap = false) }
                     }
                 }
             }
@@ -298,6 +316,31 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
+                    text = stringResource(R.string.agy_auto_connect_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = settings.agyAutoConnect,
+                    onCheckedChange = { wanted ->
+                        scope.launch {
+                            settingsStore.update { it.copy(agyAutoConnect = wanted) }
+                            if (wanted) refresh()
+                        }
+                    },
+                )
+            }
+            Text(
+                text = stringResource(R.string.agy_auto_connect_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
                     text = stringResource(R.string.agy_mcp_mount_title),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
@@ -359,7 +402,7 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                             R.string.agy_usage_remaining,
                             bucket.group, bucket.name, percent,
                         ) + (bucket.resetTime?.let {
-                            " · " + stringResource(R.string.agy_usage_reset, it)
+                            " · " + stringResource(R.string.agy_usage_reset, agyFormatResetTime(it))
                         } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -447,7 +490,7 @@ private fun AgyLoginDialog(
             val left = deadline - System.currentTimeMillis()
             if (left <= 0) {
                 timedOut = true
-                handle.cancel()
+                runCatching { handle.cancel() }
                 break
             }
             remainingSeconds = (left + 999) / 1000
@@ -458,19 +501,19 @@ private fun AgyLoginDialog(
     LaunchedEffect(exitCode) {
         val codeValue = exitCode ?: return@LaunchedEffect
         if (codeValue == 0) {
-            handle.close()
+            runCatching { handle.close() }
             onDismiss(true)
         } else if (loginUrl == null &&
             agyLoginFormUnsupported(handle.stderrTail() + handle.outputTail.value)
         ) {
-            handle.cancel()
+            runCatching { handle.cancel() }
             onUnsupportedForm()
         }
     }
 
     AlertDialog(
         onDismissRequest = {
-            handle.cancel()
+            runCatching { handle.cancel() }
             onDismiss(false)
         },
         title = { Text(stringResource(R.string.agy_bind_title)) },
@@ -558,7 +601,7 @@ private fun AgyLoginDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                handle.cancel()
+                runCatching { handle.cancel() }
                 onDismiss(false)
             }) { Text(stringResource(R.string.agy_bind_cancel)) }
         },
@@ -599,3 +642,17 @@ private fun QrCodeImage(content: String) {
         )
     }
 }
+
+/**
+ * Quota reset instant for display: ISO-8601 input rendered in the device
+ * time zone; unparseable values pass through unchanged.
+ */
+internal fun agyFormatResetTime(
+    raw: String,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    currentYear: Int = java.time.ZonedDateTime.now(zone).year,
+): String = runCatching {
+    val at = java.time.Instant.parse(raw).atZone(zone)
+    val pattern = if (at.year == currentYear) "MM-dd HH:mm" else "yyyy-MM-dd HH:mm"
+    at.format(java.time.format.DateTimeFormatter.ofPattern(pattern))
+}.getOrDefault(raw)

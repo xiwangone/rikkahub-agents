@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -10,6 +11,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcpClientProtocolTest {
+    @Test
+    fun tokenCountFormatsCompactly() {
+        assertEquals("0", acpFormatTokenCount(0))
+        assertEquals("999", acpFormatTokenCount(999))
+        assertEquals("1K", acpFormatTokenCount(1000))
+        assertEquals("12.5K", acpFormatTokenCount(12500))
+        assertEquals("1M", acpFormatTokenCount(1048576))
+        assertEquals("1.5M", acpFormatTokenCount(1500000))
+    }
+
     private fun obj(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
     @Test
@@ -113,7 +124,7 @@ class AcpClientProtocolTest {
         assertEquals("plan", folder.currentModeId)
         assertEquals("m1", folder.currentModelId)
         assertEquals(listOf("usage", "compact"), folder.availableCommands.map { it.name })
-        assertTrue(folder.lastUsageLine.orEmpty().contains("context 100/1000"))
+        assertTrue(folder.lastUsageLine.orEmpty().contains("context 100 / 1K"))
         folder.clear()
         assertNull(folder.currentModeId)
         assertTrue(folder.availableCommands.isEmpty())
@@ -171,5 +182,147 @@ class AcpClientProtocolTest {
         )
         assertTrue(line.orEmpty().contains("think 3"))
         assertTrue(line.orEmpty().contains("cache 7"))
+    }
+
+    @Test
+    fun sessionListDeduplicatesIds() {
+        val result = obj(
+            "{\"sessions\":[{\"sessionId\":\"a\"},{\"sessionId\":\"a\",\"title\":\"dup\"}]}",
+        )
+        assertEquals(1, acpParseSessionList(result).size)
+    }
+
+    private fun sessionOver(input: String): AgyClientSession = AgyClientSession(
+        AgyProcessHandle(
+            reader = java.io.BufferedReader(java.io.StringReader(input)),
+            writer = java.io.BufferedWriter(java.io.StringWriter()),
+            exitCodeProvider = { 0 },
+            closeAction = {},
+        ),
+    )
+
+    @Test
+    fun deadSessionRequestThrowsRemoteException() = kotlinx.coroutines.runBlocking {
+        val session = sessionOver("")
+        kotlinx.coroutines.withTimeout(5_000) { session.alive.first { !it } }
+        val error = runCatching {
+            session.request("session/new", obj("{}"))
+        }.exceptionOrNull()
+        assertTrue(error is AgyRemoteException)
+        session.close()
+    }
+
+    @Test
+    fun overlongAgentLineEndsSessionInsteadOfCrashing() = kotlinx.coroutines.runBlocking {
+        val session = sessionOver("x".repeat(1_000_001))
+        val event = kotlinx.coroutines.withTimeout(10_000) {
+session.events.first { it is AgyClientEvent.AgentExited }
+        }
+        assertTrue(event is AgyClientEvent.AgentExited)
+        session.close()
+    }
+
+    @Test
+    fun rawOutputObjectFlattensWithoutLiteralEscapes() {
+        val folder = AcpClientItemFolder()
+        folder.onSessionUpdate(
+            obj(
+                "{\"update\":{\"sessionUpdate\":\"tool_call_update\"," +
+                    "\"toolCallId\":\"t1\",\"title\":\"execute\",\"kind\":\"execute\"," +
+                    "\"rawOutput\":{\"output\":\"line1\\r\\nline2\",\"exitCode\":0}}}",
+            ),
+        )
+        val tool = folder.snapshot().filterIsInstance<AcpClientItem.ToolCall>().single()
+        assertEquals("line1\r\nline2", tool.rawOutput)
+    }
+
+    @Test
+    fun unescapeRestoresDoubleEncodedSequencesOnly() {
+        assertEquals("a\nb\tc", acpUnescapeDisplayText("a\\r\\nb\\tc"))
+        assertEquals("path\\name", acpUnescapeDisplayText("path\\name"))
+    }
+
+    @Test
+    fun knownOptionLabelsMapAndUnknownPassesThrough() {
+        assertEquals("mode_default", acpKnownOptionLabelKey("default", "Default"))
+        assertEquals(
+            "mode_accept_edits",
+            acpKnownOptionLabelKey("acceptEdits", "Accept edits"),
+        )
+        assertEquals("mode_plan", acpKnownOptionLabelKey(null, "Plan"))
+        assertEquals("allow", acpKnownOptionLabelKey("allow", "Allow", "allow_once"))
+        assertEquals("deny", acpKnownOptionLabelKey("deny", "Deny"))
+        assertNull(acpKnownOptionLabelKey("custom_mode", "Custom Mode"))
+    }
+
+    @Test
+    fun renderMessagesGroupsAgentPartsAndCapsOutput() {
+        val items = listOf(
+            AcpClientItem.UserText("u1", "hi"),
+            AcpClientItem.ThoughtText("t1", "thinking"),
+            AcpClientItem.ToolCall(
+                key = "k1",
+                toolCallId = "c1",
+                title = "execute",
+                kind = "execute",
+                status = "completed",
+                rawInput = "{\"command\":\"ls\"}",
+                contentText = null,
+                rawOutput = "x".repeat(20_050),
+            ),
+            AcpClientItem.AgentText("a1", "done"),
+        )
+        val messages = acpRenderMessages(items, "TRUNCATED")
+        assertEquals(2, messages.size)
+        assertEquals(me.rerere.ai.core.MessageRole.USER, messages[0].role)
+        assertEquals(3, messages[1].parts.size)
+        val tool = messages[1].parts[1] as me.rerere.ai.ui.UIMessagePart.Tool
+        val output = (tool.output.single() as me.rerere.ai.ui.UIMessagePart.Text).text
+        assertTrue(output.endsWith("TRUNCATED"))
+        assertTrue(output.length < 20_100)
+    }
+
+    @Test
+    fun groupModelsByBaseWithTiers() {
+        val models = listOf(
+            AcpSessionOption("a", "Gemini Neon (High)"),
+            AcpSessionOption("b", "Gemini Neon (Low)"),
+            AcpSessionOption("c", "Claude Opus 5.5 (High)"),
+            AcpSessionOption("d", "Orchestrator (Neon)"),
+        )
+        val groups = acpGroupModels(models)
+        assertEquals(listOf("Gemini Neon", "Claude Opus 5.5", "Orchestrator"), groups.map { it.first })
+        assertEquals(2, groups[0].second.size)
+        assertEquals("High", acpModelTier("Gemini Neon (High)"))
+        assertNull(acpModelTier("Plain"))
+    }
+
+    @Test
+    fun localizeUsageTextCompactsCounts() {
+        val labels = AcpUsageLabels(
+            session = "S", quota = "Q", context = "C", totalTokens = "T",
+            geminiModels = "G", claudeGptModels = "CG",
+            weeklyRemaining = "W", fiveHourRemaining = "F", resets = "R",
+        )
+        val text = "Session\n- Context: 0 / 1048576 tokens (0%)\n" +
+            "- Total tokens: 41762\nQuota\n- Gemini Models\n" +
+            "  - Weekly Limit Remaining: 86% (resets 2027-01-03 01:12 CST)\n" +
+            "  - Five Hour Limit Remaining: 99%\n- Claude and GPT models"
+        val out = acpLocalizeUsageText(text, labels)
+        assertTrue(out.contains("C: 0 / 1M (0%)"))
+        assertTrue(out.contains("T: 41.8K"))
+        assertTrue(out.contains("W: 86% (R 2027-01-03 01:12 CST)"))
+        assertTrue(out.contains("F: 99%"))
+        assertTrue(!out.contains("1048576"))
+        assertEquals("hello Quota", acpLocalizeUsageText("hello Quota", labels))
+    }
+
+    @Test
+    fun reconnectBackoffIsBounded() {
+        assertEquals(2_000L, acpReconnectDelayMillis(1))
+        assertEquals(5_000L, acpReconnectDelayMillis(2))
+        assertEquals(10_000L, acpReconnectDelayMillis(3))
+        assertNull(acpReconnectDelayMillis(4))
+        assertNull(acpReconnectDelayMillis(0))
     }
 }

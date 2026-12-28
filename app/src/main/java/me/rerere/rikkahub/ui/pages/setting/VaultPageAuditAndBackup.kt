@@ -144,7 +144,7 @@ internal fun VaultAuditAndBackupSection(
                         FilterChip(
                             selected = auditTimeDays == days,
                             onClick = { onAuditTimeDaysChange(days) },
-                            label = { Text(label) },
+                            label = { Text(label, maxLines = 1, softWrap = false) },
                         )
                     }
                     auditFilter?.let { f ->
@@ -400,7 +400,7 @@ internal fun VaultAuditAndBackupSection(
                         FilterChip(
                             selected = exportFormat == fmt,
                             onClick = { onExportFormatSelect(fmt) },
-                            label = { Text(label) },
+                            label = { Text(label, maxLines = 1, softWrap = false) },
                         )
                     }
                 }

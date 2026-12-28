@@ -536,7 +536,7 @@ private fun SubAgentProfileEditSheet(
                                             if (selected) current.remove(preset) else current.add(preset)
                                             onEdit(profile.copy(toolScope = current.takeIf { it.isNotEmpty() }))
                                         },
-                                        label = { Text(preset) },
+                                        label = { Text(preset, maxLines = 1, softWrap = false) },
                                     )
                                 }
                             }

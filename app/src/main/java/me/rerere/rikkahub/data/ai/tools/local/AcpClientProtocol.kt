@@ -9,6 +9,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optString
 
 /**
@@ -42,7 +44,7 @@ internal fun acpParseSessionList(result: JsonObject): List<AcpSessionSummary> {
             title = obj.optString("title")?.takeIf { it.isNotBlank() },
             updatedAt = obj.optString("updatedAt")?.takeIf { it.isNotBlank() },
         )
-    }
+    }.distinctBy { it.sessionId }
 }
 
 /** `authenticate` params for one advertised auth method. */
@@ -227,7 +229,7 @@ internal class AcpClientItemFolder {
         diffText = toolDiffText(update) ?: previous?.diffText,
         rawOutput = update["rawOutput"]
             ?.takeIf { it !is kotlinx.serialization.json.JsonNull }
-            ?.let { el -> (el as? JsonPrimitive)?.content ?: el.toString() }
+            ?.let { acpRawText(it) }
             ?: previous?.rawOutput,
         locations = update["locations"]?.jsonArrayOrNull
             ?.mapNotNull { it.jsonObjectOrNull?.optString("path")?.takeIf { p -> p.isNotBlank() } }
@@ -510,13 +512,24 @@ private fun JsonObject.usageLong(vararg keys: String): Long? =
         (this[key] as? JsonPrimitive)?.content?.toLongOrNull()
     }
 
+/** Compact token count for usage lines: 999, 12.5K, 1M. */
+internal fun acpFormatTokenCount(value: Long): String {
+    fun trim(v: Double): String =
+        String.format(java.util.Locale.US, "%.1f", v).removeSuffix(".0")
+    return when {
+        value < 1_000 -> value.toString()
+        value < 1_000_000 -> trim(value / 1_000.0) + "K"
+        else -> trim(value / 1_000_000.0) + "M"
+    }
+}
+
 /** Summary line from a `usage_update` payload (context and token counts). */
 internal fun acpUsageUpdateLine(update: JsonObject): String? {
     val used = update.usageLong("used")
     val size = update.usageLong("size")
     val parts = mutableListOf<String>()
     if (used != null && size != null && size > 0) {
-        parts += "context $used/$size"
+        parts += "context ${acpFormatTokenCount(used)} / ${acpFormatTokenCount(size)}"
     }
     acpPromptUsageLine(buildJsonObject { put("usage", update) })?.let { parts += it }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -538,4 +551,240 @@ internal fun acpPromptUsageLine(result: JsonObject): String? {
     )
     return fields.mapNotNull { (label, value) -> value?.let { "$label $it" } }
         .takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/**
+ * Display text for a raw tool payload. A JSON object is flattened entry by
+ * entry with primitive values unescaped; serializing it back to JSON would
+ * show literal escape sequences (backslash-r backslash-n) instead of lines.
+ * Known text fields win so terminal output reads as the agent produced it.
+ */
+internal fun acpRawText(element: JsonElement): String? = when (element) {
+    is JsonPrimitive -> element.content.takeIf { it.isNotBlank() }
+    is JsonArray -> element.mapNotNull { acpRawText(it) }
+        .joinToString("\n").takeIf { it.isNotBlank() }
+    is JsonObject -> {
+        val known = listOf("stdout", "output", "text", "result", "content", "stderr")
+            .firstNotNullOfOrNull { key -> element[key]?.let { acpRawText(it) } }
+        known ?: element.entries.mapNotNull { (key, value) ->
+            acpRawText(value)?.let { "$key: $it" }
+        }.joinToString("\n").takeIf { it.isNotBlank() }
+    }
+    else -> null
+}
+
+/**
+ * Restore escape sequences an agent double-encoded into display text.
+ * Only fires when a literal carriage-return/line-feed pair is present, the
+ * strong signal of JSON-escaped output; ordinary backslashes stay intact.
+ */
+internal fun acpUnescapeDisplayText(text: String): String {
+    if (!text.contains("\\r\\n")) return text
+    return text
+        .replace("\\r\\n", "\n")
+        .replace("\\n", "\n")
+        .replace("\\r", "\n")
+        .replace("\\t", "\t")
+}
+
+/**
+ * Canonical label key for a well-known agent option, or null to show the
+ * agent's own wording. Matching is by id, kind or name with case and
+ * separators normalized; the protocol value itself is never changed.
+ */
+/** Auto-reconnect backoff: 2s, 5s, 10s, then give up to manual retry. */
+internal fun acpReconnectDelayMillis(attempt: Int): Long? = when (attempt) {
+    1 -> 2_000L
+    2 -> 5_000L
+    3 -> 10_000L
+    else -> null
+}
+
+internal fun acpKnownOptionLabelKey(id: String?, name: String?, kind: String? = null): String? {
+    fun norm(value: String?): String = value.orEmpty().lowercase()
+        .filter { it.isLetterOrDigit() }
+    val candidates = listOf(norm(id), norm(kind), norm(name))
+    val table = mapOf(
+        "default" to "mode_default",
+        "acceptedits" to "mode_accept_edits",
+        "acceptedit" to "mode_accept_edits",
+        "plan" to "mode_plan",
+        "auto" to "mode_auto",
+        "bypasspermissions" to "mode_bypass_permissions",
+        "dontask" to "mode_dont_ask",
+        "allow" to "allow",
+        "allowonce" to "allow_once",
+        "allowalways" to "allow_always",
+        "deny" to "deny",
+        "reject" to "deny",
+        "rejectonce" to "reject_once",
+        "rejectalways" to "reject_always",
+    )
+    return candidates.firstNotNullOfOrNull { table[it] }
+}
+
+/** One chat-page message folded from consecutive client items. */
+internal data class AcpRenderedMessage(
+    val key: String,
+    val role: MessageRole,
+    val parts: List<UIMessagePart>,
+)
+
+private const val ACP_TOOL_OUTPUT_MAX_CHARS = 20_000
+
+/**
+ * Map folded client items onto the chat page's message parts so the client
+ * page renders with the same Markdown, reasoning and tool-card components
+ * as a normal conversation. Consecutive agent items form one assistant
+ * message; each user item starts its own message. Long tool output is
+ * capped with an explicit notice instead of being dropped silently.
+ */
+internal fun acpRenderMessages(
+    items: List<AcpClientItem>,
+    truncatedNotice: String,
+): List<AcpRenderedMessage> {
+    val messages = mutableListOf<AcpRenderedMessage>()
+    var currentKey: String? = null
+    var currentParts = mutableListOf<UIMessagePart>()
+    fun flush() {
+        val key = currentKey ?: return
+        if (currentParts.isNotEmpty()) {
+            messages.add(AcpRenderedMessage(key, MessageRole.ASSISTANT, currentParts.toList()))
+        }
+        currentKey = null
+        currentParts = mutableListOf()
+    }
+    items.forEach { item ->
+        if (item is AcpClientItem.UserText) {
+            flush()
+            messages.add(
+                AcpRenderedMessage(
+                    item.key,
+                    MessageRole.USER,
+                    listOf(UIMessagePart.Text(item.text)),
+                ),
+            )
+        } else {
+            if (currentKey == null) currentKey = item.key
+            acpAgentPart(item, truncatedNotice)?.let { currentParts.add(it) }
+        }
+    }
+    flush()
+    return messages
+}
+
+/** One agent-side item as a chat-page message part. */
+private fun acpAgentPart(item: AcpClientItem, truncatedNotice: String): UIMessagePart? =
+    when (item) {
+        is AcpClientItem.AgentText -> UIMessagePart.Text(item.text)
+        is AcpClientItem.ThoughtText -> UIMessagePart.Reasoning(item.text)
+        is AcpClientItem.ToolCall -> acpToolPart(item, truncatedNotice)
+        is AcpClientItem.Plan -> UIMessagePart.Text(
+            item.entries.joinToString("\n") { "- $it" },
+        )
+        is AcpClientItem.Notice -> UIMessagePart.Text(item.text)
+        is AcpClientItem.UserText -> null
+    }
+
+/** Tool call as a chat-page tool part; long output capped with a notice. */
+private fun acpToolPart(
+    item: AcpClientItem.ToolCall,
+    truncatedNotice: String,
+): UIMessagePart.Tool {
+    val output = buildList {
+        item.contentText?.let { add(acpUnescapeDisplayText(it)) }
+        item.rawOutput?.let { add(acpUnescapeDisplayText(it)) }
+        item.diffText?.let { add("```diff\n$it\n```") }
+        if (item.locations.isNotEmpty()) add(item.locations.joinToString("\n"))
+    }.joinToString("\n\n")
+    val capped = if (output.length > ACP_TOOL_OUTPUT_MAX_CHARS) {
+        output.take(ACP_TOOL_OUTPUT_MAX_CHARS) + "\n" + truncatedNotice
+    } else {
+        output
+    }
+    return UIMessagePart.Tool(
+        toolCallId = item.toolCallId,
+        toolName = item.kind?.takeIf { it.isNotBlank() } ?: item.title,
+        input = item.rawInput ?: "{}",
+        output = if (capped.isBlank()) {
+            emptyList()
+        } else {
+            listOf(UIMessagePart.Text(capped))
+        },
+    )
+}
+
+/** Model options grouped by base model, tiers kept in agent order. */
+internal fun acpGroupModels(
+    models: List<AcpSessionOption>,
+): List<Pair<String, List<AcpSessionOption>>> =
+    models.groupBy { it.name.substringBefore(" (").trim() }
+        .map { (base, options) -> base to options }
+
+/** Tier suffix of a model name, e.g. High in "Gemini Neon (High)". */
+internal fun acpModelTier(name: String): String? =
+    name.substringAfter(" (", "").removeSuffix(")").trim().takeIf { it.isNotEmpty() }
+
+/** Localized labels for the agent usage report; values stay untouched. */
+internal data class AcpUsageLabels(
+    val session: String,
+    val quota: String,
+    val context: String,
+    val totalTokens: String,
+    val geminiModels: String,
+    val claudeGptModels: String,
+    val weeklyRemaining: String,
+    val fiveHourRemaining: String,
+    val resets: String,
+)
+
+/**
+ * Localize the agent's usage report headings and labels, and compact raw
+ * token counts. Only fires on text carrying both report markers, so normal
+ * agent replies are never rewritten.
+ */
+internal fun acpLocalizeUsageText(text: String, labels: AcpUsageLabels): String {
+    if (!text.contains("Quota") || !text.contains("Context:")) return text
+    var out = text
+    out = Regex("""(?m)^(\s*#{0,6}\s*)Session\s*$""")
+        .replace(out) { it.groupValues[1] + labels.session }
+    out = Regex("""(?m)^(\s*#{0,6}\s*)Quota\s*$""")
+        .replace(out) { it.groupValues[1] + labels.quota }
+    out = Regex("""Context:\s*([\d,]+)\s*/\s*([\d,]+)\s*tokens\s*\(([\d.]+)%\)""")
+        .replace(out) { m ->
+            val used = m.groupValues[1].replace(",", "").toLongOrNull()
+            val size = m.groupValues[2].replace(",", "").toLongOrNull()
+            if (used == null || size == null) {
+                m.value
+            } else {
+                labels.context + ": " + acpFormatTokenCount(used) + " / " +
+                    acpFormatTokenCount(size) + " (" + m.groupValues[3] + "%)"
+            }
+        }
+    out = Regex("""Total tokens:\s*([\d,]+)""").replace(out) { m ->
+        val total = m.groupValues[1].replace(",", "").toLongOrNull()
+        if (total == null) m.value
+        else labels.totalTokens + ": " + acpFormatTokenCount(total)
+    }
+    out = out.replace("Gemini Models", labels.geminiModels)
+    out = out.replace("Claude and GPT models", labels.claudeGptModels)
+    out = Regex("""Weekly Limit Remaining:\s*([\d.]+)%(\s*\(resets\s*([^)]+)\))?""")
+        .replace(out) { m ->
+            labels.weeklyRemaining + ": " + m.groupValues[1] + "%" +
+                if (m.groupValues[3].isNotEmpty()) {
+                    " (" + labels.resets + " " + m.groupValues[3].trim() + ")"
+                } else {
+                    ""
+                }
+        }
+    out = Regex("""Five Hour Limit Remaining:\s*([\d.]+)%(\s*\(resets\s*([^)]+)\))?""")
+        .replace(out) { m ->
+            labels.fiveHourRemaining + ": " + m.groupValues[1] + "%" +
+                if (m.groupValues[3].isNotEmpty()) {
+                    " (" + labels.resets + " " + m.groupValues[3].trim() + ")"
+                } else {
+                    ""
+                }
+        }
+    return out
 }

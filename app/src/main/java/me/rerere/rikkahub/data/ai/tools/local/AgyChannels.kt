@@ -119,6 +119,8 @@ internal class AgySandboxChannel(
         throw e
     } catch (e: AgyRemoteException) {
         AgyBindState.Failed(e.message ?: "sandbox unavailable")
+    } catch (e: java.io.IOException) {
+        AgyBindState.Failed(e.message ?: "sandbox unavailable")
     }
 
     override suspend fun startLogin(): AgyLoginHandle =
@@ -237,7 +239,18 @@ internal class AgyDirectChannel(
         val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
         // The bridge sends one status line before relaying agent output.
-        val statusLine = runInterruptible(Dispatchers.IO) { reader.readLine() }
+        // Bound the wait: a bridge that accepts but never replies must
+        // fail the probe instead of hanging the page forever. The relay
+        // itself is long-lived, so clear the timeout after the handshake.
+        socket.soTimeout = AGY_DIRECT_CONNECT_TIMEOUT_MS
+        val statusLine = try {
+            runInterruptible(Dispatchers.IO) { reader.readLine() }
+        } catch (e: java.io.IOException) {
+            runCatching { socket.close() }
+            throw AgyRemoteException(e.message ?: "bridge handshake failed", e)
+        } finally {
+            runCatching { socket.soTimeout = 0 }
+        }
             ?: throw AgyRemoteException("bridge closed the connection")
         if (!statusLine.startsWith("OK")) {
             runCatching { socket.close() }
@@ -257,6 +270,8 @@ internal class AgyDirectChannel(
     } catch (e: CancellationException) {
         throw e
     } catch (e: AgyRemoteException) {
+        AgyBindState.Failed(e.message ?: "bridge unavailable")
+    } catch (e: java.io.IOException) {
         AgyBindState.Failed(e.message ?: "bridge unavailable")
     }
 
