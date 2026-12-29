@@ -711,6 +711,8 @@ private fun AnnotatedString.Builder.appendMarkdownInlineMath(
     env: MarkdownInlineEnv,
 ) {
     val formula = node.getTextInNode(env.content)
+    // 空公式没有占位底文可写（appendInlineContent 的 alternateText 不能为空串）。
+    if (formula.isBlank()) return
     if (!env.enableLatexRendering) {
         withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.95.em)) {
             append(formula)

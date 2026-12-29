@@ -75,7 +75,9 @@ private fun SelectableMathText(
         remember(latex, resolvedFontSize, density) {
             with(density) { assumeLatexSize(latex = latex, fontSize = resolvedFontSize.toPx()) }
         }
-    if (size.width() <= 0 || size.height() <= 0) {
+    // 空公式没有占位底文可写（appendInlineContent 的 alternateText 不能为空串），
+    // 直接按普通文本显示，避免空行内占位抛 IllegalArgumentException。
+    if (source.isEmpty() || size.width() <= 0 || size.height() <= 0) {
         Text(
             text = source,
             color = LocalContentColor.current,

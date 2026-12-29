@@ -417,6 +417,7 @@ private fun AnnotatedString.Builder.appendInlineMathSpan(
     enableLatexRendering: Boolean,
     inlineContents: MutableMap<String, InlineTextContent>,
 ) {
+    if (formula.isBlank()) return
     if (enableLatexRendering) {
         appendInlineContent(formula, mathSourceText(formula, display = false))
         val (width, height) =
