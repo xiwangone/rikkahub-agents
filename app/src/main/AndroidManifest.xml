@@ -87,10 +87,15 @@
   <uses-permission android:name="android.permission.SET_WALLPAPER" />
   <uses-permission android:name="android.permission.NFC" />
 
-  <!-- Signature-protected permission exposed by the co-signed agent-keyboard IME. Granted
-       at install time because both apps are signed with the same key; lets Yao bind
-       agent-keyboard's KeyboardApiService and drive the active text field over AIDL. -->
+  <!-- Signature-protected permissions exposed by the companion keyboard IME builds.
+       Granted at install time only when the keyboard is signed with the same key as
+       this app (the companion build also allowlists known host signing fingerprints
+       on the keyboard side); lets this app bind the keyboard API service and drive
+       the active text field over AIDL. A differently-signed keyboard with one of
+       these package names grants nothing and is reported as signature-incompatible. -->
+  <uses-permission android:name="wo.yao.keyboard.permission.AGENT_KEYBOARD_API" />
   <uses-permission android:name="dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API" />
+  <uses-permission android:name="dev.patrickgold.florisboard.beta.permission.AGENT_KEYBOARD_API" />
 
 
   <uses-feature
@@ -121,9 +126,12 @@
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.LAUNCHER" />
     </intent>
-    <!-- Android 11+ package visibility: required so KeyboardApiClient can bindService into
-         the agent-keyboard package. Without this the bind silently fails on API 30+. -->
+    <!-- Android 11+ package visibility: required so KeyboardApiClient can probe and
+         bindService into the known keyboard packages. Without this the probe and
+         bind silently fail on API 30+. -->
+    <package android:name="wo.yao.keyboard" />
     <package android:name="dev.patrickgold.florisboard" />
+    <package android:name="dev.patrickgold.florisboard.beta" />
     <!-- Android 11+ package visibility: required so ShizukuManager.isInstalled can see the
          Shizuku app (moe.shizuku.privileged.api) without QUERY_ALL_PACKAGES. -->
     <package android:name="moe.shizuku.privileged.api" />

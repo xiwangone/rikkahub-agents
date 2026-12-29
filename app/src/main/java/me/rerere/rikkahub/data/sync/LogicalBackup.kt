@@ -3,12 +3,17 @@ package me.rerere.rikkahub.data.sync
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.keyboard.KeyboardApiClient
+import me.rerere.rikkahub.data.keyboard.exportSettings
+import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.ScheduledJobRepository
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+private const val TAG = "LogicalBackup"
 
 /**
  * 按域逻辑备份的域名清单。
@@ -24,9 +29,13 @@ object LogicalDomains {
     const val SCHEDULED_JOBS = "SCHEDULED_JOBS"
     const val TOOL_APPROVALS = "TOOL_APPROVALS"
     const val APP_CONFIG = "APP_CONFIG"
+    const val KEYBOARD_SETTINGS = "KEYBOARD_SETTINGS"
 
     val ALL: Set<String> =
-        setOf(PROVIDERS, VAULT_CREDENTIALS, SSH_HOSTS, SCHEDULED_JOBS, TOOL_APPROVALS, APP_CONFIG)
+        setOf(
+            PROVIDERS, VAULT_CREDENTIALS, SSH_HOSTS, SCHEDULED_JOBS,
+            TOOL_APPROVALS, APP_CONFIG, KEYBOARD_SETTINGS,
+        )
 
     fun isLogical(name: String): Boolean = name in ALL
 
@@ -40,6 +49,8 @@ object LogicalDomains {
      * - 勾 SETTINGS 或 DATABASE 时补齐 TOOL_APPROVALS 与 APP_CONFIG：授权与独立
      *   配置（Telegram/浏览器/Termux 等）在独立 DataStore 里，不随 settings.json /
      *   数据库走，整份恢复却丢它们等于换机后全部重新配置。
+     * - 勾 SETTINGS 或 DATABASE 时补齐 KEYBOARD_SETTINGS：配套键盘配置在键盘
+     *   应用里，不随本应用数据走；键盘未装/版本旧时该段明示跳过，不拖垮整包。
      */
     fun expandImpliedForEncryptedBackup(names: Collection<String>): Set<String> {
         val out = names.toMutableSet()
@@ -50,6 +61,7 @@ object LogicalDomains {
         if ("SETTINGS" in out || "DATABASE" in out) {
             out += TOOL_APPROVALS
             out += APP_CONFIG
+            out += KEYBOARD_SETTINGS
         }
         if ("DATABASE" in out) {
             out += VAULT_CREDENTIALS
@@ -59,27 +71,65 @@ object LogicalDomains {
         return out
     }
 
-    /** 恢复侧按当前勾选过滤 `migration/` 逻辑段条目，保证 12 项细分粒度在打包与恢复两端严格对称。 */
+    /** 恢复侧按当前勾选过滤 `migration/` 逻辑段条目，保证细分粒度在打包与恢复两端严格对称。 */
     fun shouldRestoreEntry(entryPath: String, selectedNames: Collection<String>): Boolean {
         val normalized = entryPath.trimStart('/')
-        return when (normalized) {
-            "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}" -> true
-            "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}" ->
-                VAULT_CREDENTIALS in selectedNames || PROVIDERS in selectedNames ||
-                    "SETTINGS" in selectedNames || "DATABASE" in selectedNames
-            "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}" ->
-                PROVIDERS in selectedNames || "SETTINGS" in selectedNames
-            "${MigrationPackage.DIR}/${MigrationPackage.SSH_HOSTS_NAME}" ->
-                SSH_HOSTS in selectedNames || "DATABASE" in selectedNames
-            "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}" ->
-                SCHEDULED_JOBS in selectedNames || "DATABASE" in selectedNames
-            "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}" ->
-                TOOL_APPROVALS in selectedNames || "SETTINGS" in selectedNames || "DATABASE" in selectedNames
-            "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}" ->
-                APP_CONFIG in selectedNames || "SETTINGS" in selectedNames || "DATABASE" in selectedNames
-            else -> false
-        }
+        if (normalized == "${MigrationPackage.DIR}/${MigrationPackage.MANIFEST_NAME}") return true
+        val required = ENTRY_REQUIREMENTS[normalized] ?: return false
+        return required.any { it in selectedNames }
     }
+
+    /** 条目 -> 任一命中即恢复的勾选项集合。 */
+    private val ENTRY_REQUIREMENTS: Map<String, List<String>> = mapOf(
+        "${MigrationPackage.DIR}/${MigrationPackage.CREDENTIALS_NAME}" to
+            listOf(VAULT_CREDENTIALS, PROVIDERS, "SETTINGS", "DATABASE"),
+        "${MigrationPackage.DIR}/${MigrationPackage.PROVIDERS_NAME}" to
+            listOf(PROVIDERS, "SETTINGS"),
+        "${MigrationPackage.DIR}/${MigrationPackage.SSH_HOSTS_NAME}" to
+            listOf(SSH_HOSTS, "DATABASE"),
+        "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}" to
+            listOf(SCHEDULED_JOBS, "DATABASE"),
+        "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}" to
+            listOf(TOOL_APPROVALS, "SETTINGS", "DATABASE"),
+        "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}" to
+            listOf(APP_CONFIG, "SETTINGS", "DATABASE"),
+        "${MigrationPackage.DIR}/${MigrationPackage.KEYBOARD_SETTINGS_NAME}" to
+            listOf(KEYBOARD_SETTINGS, "SETTINGS", "DATABASE"),
+    )
+}
+
+/**
+ * 键盘设置段没能进包的原因。备份其余部分照常成功，但原因必须进结果明示，
+ * 不静默丢弃键盘配置。
+ */
+enum class KeyboardSettingsBackupError {
+    /** 未检出配套键盘。 */
+    NOT_INSTALLED,
+
+    /** 键盘接口版本太旧，不支持设置导出，需升级键盘。 */
+    NEEDS_UPGRADE,
+
+    /** 配套包名已检出但签名证书与本应用不一致，拒绝读取其设置。 */
+    CERT_MISMATCH,
+
+    /** 键盘已装但读取失败（绑定/权限/空配置/超限等，详情见日志）。 */
+    FAILED,
+}
+
+/**
+ * 键盘客户端失败原因到备份明示原因的映射：未装、需升级、证书不符
+ * 各自单列，其余归读取失败，不把疑似冒充包混进笼统失败。
+ */
+fun keyboardSettingsBackupErrorFor(
+    failure: KeyboardApiClient.Failure,
+): KeyboardSettingsBackupError = when (failure) {
+    KeyboardApiClient.Failure.NOT_INSTALLED ->
+        KeyboardSettingsBackupError.NOT_INSTALLED
+    KeyboardApiClient.Failure.KEYBOARD_API_TOO_OLD ->
+        KeyboardSettingsBackupError.NEEDS_UPGRADE
+    KeyboardApiClient.Failure.CERT_MISMATCH ->
+        KeyboardSettingsBackupError.CERT_MISMATCH
+    else -> KeyboardSettingsBackupError.FAILED
 }
 
 /** 一次逻辑域导出的产物：zip 文本条目 + 供 UI 报告的统计。 */
@@ -88,6 +138,8 @@ data class LogicalExport(
     val credentialCount: Int = 0,
     val undecryptableCredentials: Int = 0,
     val providersIncluded: Boolean = false,
+    /** 键盘设置段未进包的原因；为 null 表示已进包或本次未选该域。 */
+    val keyboardSettingsError: KeyboardSettingsBackupError? = null,
 ) {
     val isEmpty: Boolean get() = entries.isEmpty()
 }
@@ -107,6 +159,8 @@ data class PreparedBackup(
     val encryptionPassword: String? = null,
     /** 因符号链接/逃逸被排除、未进包的源文件数。 */
     val excludedEntryCount: Int = 0,
+    /** 键盘设置段未进包的原因；为 null 表示已进包或本次未选该域。 */
+    val keyboardSettingsError: KeyboardSettingsBackupError? = null,
 ) {
     override fun toString(): String =
         "PreparedBackup(file=$file, credentialCount=$credentialCount, " +
@@ -121,6 +175,8 @@ data class BackupStats(
     val undecryptableCredentials: Int = 0,
     val providersIncluded: Boolean = false,
     val excludedEntryCount: Int = 0,
+    /** 键盘设置段未进包的原因；为 null 表示已进包或本次未选该域。 */
+    val keyboardSettingsError: KeyboardSettingsBackupError? = null,
 )
 
 fun PreparedBackup.toStats(): BackupStats =
@@ -129,12 +185,15 @@ fun PreparedBackup.toStats(): BackupStats =
         undecryptableCredentials = undecryptableCredentials,
         providersIncluded = providersIncluded,
         excludedEntryCount = excludedEntryCount,
+        keyboardSettingsError = keyboardSettingsError,
     )
 
 /** 两个配置类逻辑域的存储适配聚合（授权 + 独立配置），逻辑备份统一从这里取。 */
 class BackupConfigStores(
     val approvals: ApprovalBackupStores,
     val appConfig: AppConfigBackupStores,
+    /** 配套键盘客户端；为 null 时键盘设置段明示失败，不静默跳过。 */
+    val keyboardApiClient: KeyboardApiClient? = null,
 )
 
 /**
@@ -154,10 +213,12 @@ class LogicalBackup(
     private val scheduledJobRepository: ScheduledJobRepository,
     private val configStores: BackupConfigStores,
 ) {
+    private val keyboardApiClient: KeyboardApiClient? get() = configStores.keyboardApiClient
     suspend fun collect(itemNames: Collection<String>): LogicalExport {
         val wanted = itemNames.toSet()
         var credentialCount = 0
         var undecryptable = 0
+        var keyboardSettingsError: KeyboardSettingsBackupError? = null
         val entries =
             buildMap {
                 if (LogicalDomains.PROVIDERS in wanted) {
@@ -198,6 +259,18 @@ class LogicalBackup(
                         encodeAppConfigBackup(appConfig),
                     )
                 }
+                if (LogicalDomains.KEYBOARD_SETTINGS in wanted) {
+                    // 键盘设置随备份：读不到只明示该段缺失，整包其余部分照常，
+                    // 不因键盘未装/版本旧让整份备份失败。
+                    val (entry, error) = collectKeyboardSettings()
+                    keyboardSettingsError = error
+                    if (entry != null) {
+                        put(
+                            "${MigrationPackage.DIR}/${MigrationPackage.KEYBOARD_SETTINGS_NAME}",
+                            entry,
+                        )
+                    }
+                }
                 if (LogicalDomains.SCHEDULED_JOBS in wanted) {
                     put(
                         "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}",
@@ -210,7 +283,46 @@ class LogicalBackup(
             credentialCount = credentialCount,
             undecryptableCredentials = undecryptable,
             providersIncluded = LogicalDomains.PROVIDERS in wanted,
+            keyboardSettingsError = keyboardSettingsError,
         )
+    }
+
+    /**
+     * 读配套键盘设置并编码成备份段。返回（段内容, 失败原因）二选一：
+     * 成功时原因为 null，失败时段内容为 null 且原因明示并记日志。
+     */
+    private suspend fun collectKeyboardSettings(): Pair<String?, KeyboardSettingsBackupError?> {
+        val client = keyboardApiClient
+        if (client == null) {
+            AppLog.w(TAG, "keyboard settings backup skipped: client not wired")
+            return null to KeyboardSettingsBackupError.FAILED
+        }
+        return when (val result = client.exportSettings()) {
+            is KeyboardApiClient.Result.Ok -> {
+                val entry = encodeKeyboardSettingsBackup(result.value)
+                if (entry != null) {
+                    AppLog.i(TAG, "keyboard settings included in backup")
+                    entry to null
+                } else {
+                    AppLog.w(
+                        TAG,
+                        "keyboard settings backup skipped: settings empty or oversized " +
+                            "(${result.value.length} chars)",
+                    )
+                    null to KeyboardSettingsBackupError.FAILED
+                }
+            }
+
+            is KeyboardApiClient.Result.Err -> {
+                val error = keyboardSettingsBackupErrorFor(result.failure)
+                AppLog.w(
+                    TAG,
+                    "keyboard settings backup skipped: failure=${result.failure.name} " +
+                        "detail=${result.detail ?: "none"}",
+                )
+                null to error
+            }
+        }
     }
 
     /** 把选中的逻辑域直接写进正在构建的 zip（含 MANIFEST）。 */

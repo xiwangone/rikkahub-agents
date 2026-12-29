@@ -281,6 +281,25 @@ data class Settings(
     val agyAutoConnect: Boolean = false,
     /** Turbo: start the agent with --dangerously-skip-permissions. Default off; applies on reconnect. */
     val agyTurboEnabled: Boolean = false,
+    /**
+     * Per-channel Turbo overrides, keyed by channel identity (see
+     * agyChannelKey). A channel with no entry falls back to the legacy
+     * global [agyTurboEnabled], so existing installs keep their setting
+     * as the initial value for every channel.
+     */
+    val agyTurboByChannel: Map<String, Boolean> = emptyMap(),
+    /** Default session mode id for new external-agent sessions (empty = agent default). */
+    val agyDefaultMode: String = "",
+    /** Default model id for new external-agent sessions (empty = fall back to [acpSubagentModel]). */
+    val agyDefaultModel: String = "",
+    /** Default working directory preset (empty = fall back to [acpSubagentCwd], then remote home). */
+    val agyDefaultCwd: String = "",
+    /** Auto-reconnect attempts after a dropped channel (0 = manual only). Default keeps prior behaviour. */
+    val agyReconnectMaxAttempts: Int = 3,
+    /** Base auto-reconnect delay in seconds; later attempts scale from it. Default keeps prior behaviour. */
+    val agyReconnectBaseDelaySeconds: Int = 2,
+    /** Quota auto-refresh interval in minutes on the client page (0 = off). */
+    val agyUsageRefreshMinutes: Int = 0,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     /** 备份包整包口令加密总开关（WebDAV/S3/本地全通道生效；默认关=明文兼容旧包）。 */
     val backupEncryptionEnabled: Boolean = false,
@@ -831,6 +850,8 @@ data class WebDavConfig(
         TOOL_APPROVALS,
         /** 独立配置（Telegram / 浏览器 / Termux / 通知监听 / 技能商店与密钥 / 语言 / 自动任务等） */
         APP_CONFIG,
+        /** 配套键盘设置（经键盘接口导出 JSON；键盘未装/版本旧时明示跳过，不拖垮整包） */
+        KEYBOARD_SETTINGS,
     }
 
     companion object {
@@ -849,6 +870,7 @@ data class WebDavConfig(
             BackupItem.SCHEDULED_JOBS,
             BackupItem.TOOL_APPROVALS,
             BackupItem.APP_CONFIG,
+            BackupItem.KEYBOARD_SETTINGS,
         )
     }
 }

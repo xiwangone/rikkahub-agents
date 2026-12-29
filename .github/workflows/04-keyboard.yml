@@ -1,0 +1,149 @@
+name: 04 配套键盘 Yao Keyboard
+
+# 配套键盘 APK：FlorisBoard 钉版提交 + keyboard/patches 补丁集构建，
+# 源码不进本仓。签名复用 02-release.yml 的同一组 repository secrets
+# （KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），
+# 无需新增 secrets；release 模式缺 secrets 时明确失败，不静默跳过。
+# 发版附带：手动 dispatch 并填写 release_tag，键盘 APK 会上传到同名
+# Release（与主 App 同一发行版）；留空则只产出 workflow artifact。
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'keyboard/**'
+      - '.github/workflows/04-keyboard.yml'
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: '构建类型（release 需要签名 secrets）'
+        required: true
+        type: choice
+        options: [debug, release]
+        default: debug
+      release_tag:
+        description: '可选：把 APK 上传到这个 Release tag（如 3.0.13；需 build_type=release）'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: keyboard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  keyboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析构建类型
+        id: mode
+        env:
+          INPUT_TYPE: ${{ inputs.build_type }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          TYPE="${INPUT_TYPE:-debug}"
+          if [ -n "$INPUT_TAG" ] && [ "$TYPE" != "release" ]; then
+            echo "::error::填写 release_tag 时 build_type 必须是 release"
+            exit 1
+          fi
+          if [ "$TYPE" = "release" ] && [ -z "$INPUT_TAG" ]; then
+            echo "::error::release 构建必须填写 release_tag，键盘 versionName 与发行版 tag 对齐"
+            exit 1
+          fi
+          if [ -n "$INPUT_TAG" ] && ! printf '%s' "$INPUT_TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$'; then
+            echo "::error::release_tag 必须是 x.y.z 版本号"
+            exit 1
+          fi
+          echo "type=$TYPE" >> "$GITHUB_OUTPUT"
+          echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+          echo "build_type=$TYPE release_tag=${INPUT_TAG:-（无，仅 artifact）}"
+
+      - name: 准备构建环境
+        uses: ./.github/actions/setup-build-env
+
+      - name: 预装键盘构建需要的 CMake 4.1.2
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SM="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          if [ -z "$SM" ]; then
+            echo "::error::找不到 sdkmanager，无法预装 CMake"
+            exit 1
+          fi
+          yes 2>/dev/null | "$SM" --sdk_root="$SDK" 'cmake;4.1.2' >/dev/null
+          ls "$SDK/cmake/4.1.2/bin/cmake"
+
+      - name: 校验 Rust 工具链（键盘 native 层需要 rustup + cargo）
+        run: |
+          if ! command -v rustup >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; then
+            echo "runner 未预装 Rust，现场安装 minimal 工具链"
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustc --version
+          cargo --version
+
+      - name: 构建键盘 APK（clone 钉版 + 打补丁 + 繁体资源生成）
+        id: build
+        env:
+          KEYBOARD_WORK_DIR: ${{ runner.temp }}/yao-keyboard
+          KEYBOARD_VERSION_NAME: ${{ steps.mode.outputs.tag }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash keyboard/scripts/build-keyboard.sh "${{ steps.mode.outputs.type }}"
+
+      - name: 生成校验和与构建来源证明
+        env:
+          APK: ${{ steps.build.outputs.apk_path }}
+        run: |
+          sha256sum "$APK" | awk '{print $1"  Yao-Keyboard.apk"}' > SHA256SUMS.txt
+          if [ -f "$APK.idsig" ]; then
+            sha256sum "$APK.idsig" | awk '{print $1"  Yao-Keyboard.apk.idsig"}' >> SHA256SUMS.txt
+          fi
+          cat SHA256SUMS.txt
+
+      - name: 构建来源证明（attestation）
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ steps.build.outputs.apk_path }}
+            SHA256SUMS.txt
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yao-keyboard-${{ steps.mode.outputs.type }}
+          path: ${{ steps.build.outputs.apk_path }}
+          if-no-files-found: error
+
+      - name: 附带到 Release（填写 release_tag 时）
+        if: ${{ steps.mode.outputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.mode.outputs.tag }}
+          APK: ${{ steps.build.outputs.apk_path }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG 不存在；先用 02-release.yml 发主 App，再附带键盘 APK"
+            exit 1
+          fi
+          DEST="Yao-Keyboard-${TAG}-release.apk"
+          cp "$APK" "$DEST"
+          gh release upload "$TAG" "$DEST" --clobber
+          if [ -f "$APK.idsig" ]; then
+            gh release upload "$TAG" "$APK.idsig" --clobber
+          fi
+          # 校验和文件名与 Release 资产名对齐后一并上传
+          sed "s|Yao-Keyboard.apk|$DEST|g" SHA256SUMS.txt > "Yao-Keyboard-${TAG}-SHA256SUMS.txt"
+          gh release upload "$TAG" "Yao-Keyboard-${TAG}-SHA256SUMS.txt" --clobber
+          echo "已上传 $DEST 到 Release $TAG"

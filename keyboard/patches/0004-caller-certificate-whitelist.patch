@@ -1,0 +1,401 @@
+From 69705f44f5c7714b904059eacc5275b5c19df915 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Tue, 29 Dec 2026 00:08:20 +0000
+Subject: [PATCH 4/5] Gate agent API by caller certificate whitelist
+
+The service drops its signature-permission gate, which could only ever
+admit apps signed with this keyboard key. connect() now verifies the
+calling app signing-certificate SHA-256 fingerprint: same-signature
+callers pass directly, listed companion packages must match their
+recorded fingerprint, everything else is rejected with the reason
+logged and shown on the connection status screen. Binding alone grants
+nothing because every other method requires the session token.
+
+Whitelist entries: Yao (same-signature rule), RikkaHub GitHub channel
+and Google Play channel (different signing certificates, both read
+from release APKs with apksigner; a package may match any of its
+entries), ExTV rikkahub-agent (fingerprint from the agent-keyboard
+co-signing record).
+---
+ app/src/main/AndroidManifest.xml              |  16 ++-
+ .../patrickgold/florisboard/api/ApiStatus.kt  |  13 ++
+ .../florisboard/api/ApiStatusActivity.kt      |   5 +
+ .../florisboard/api/CallerWhitelist.kt        | 152 ++++++++++++++++++
+ .../florisboard/api/KeyboardApiImpl.kt        |  12 ++
+ .../florisboard/api/KeyboardApiService.kt     |  11 +-
+ app/src/main/res/values-ar/strings.xml        |   1 +
+ app/src/main/res/values-b+zh+Hant/strings.xml |   1 +
+ app/src/main/res/values-ja/strings.xml        |   1 +
+ app/src/main/res/values-ko-rKR/strings.xml    |   1 +
+ app/src/main/res/values-ru/strings.xml        |   1 +
+ app/src/main/res/values-zh-rCN/strings.xml    |   1 +
+ app/src/main/res/values/strings.xml           |   1 +
+ 13 files changed, 206 insertions(+), 10 deletions(-)
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/CallerWhitelist.kt
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 8fa49b57..12c6167e 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -8,9 +8,13 @@
+     <!-- Permission needed to create notifications on devices running Android 13+ -->
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ 
+-    <!-- Agent Keyboard API: signature-protected permission. Only apps signed with
+-         the same key as this keyboard can bind to KeyboardApiService and drive
+-         the IME programmatically. -->
++    <!-- Agent Keyboard API permission name, kept for companion apps that
++         declare it. The service itself is not gated by this permission:
++         a signature permission would only admit apps signed with this
++         keyboard's own key. Admission is decided in connect() by checking
++         the caller's signing-certificate fingerprint against a whitelist;
++         binding alone grants nothing because every method needs the
++         session token connect() issues. -->
+     <permission
+         android:name="wo.yao.keyboard.permission.AGENT_KEYBOARD_API"
+         android:protectionLevel="signature"
+@@ -59,11 +63,11 @@
+             <meta-data android:name="android.view.im" android:resource="@xml/method"/>
+         </service>
+ 
+-        <!-- Agent Keyboard API service: bound by agent apps to drive the IME via AIDL.
+-             Protected by a signature-level permission so only co-signed apps can bind. -->
++        <!-- Agent Keyboard API service: bound by companion agent apps to drive
++             the IME via AIDL. No android:permission gate here on purpose;
++             connect() verifies the caller's certificate fingerprint. -->
+         <service
+             android:name="dev.patrickgold.florisboard.api.KeyboardApiService"
+-            android:permission="wo.yao.keyboard.permission.AGENT_KEYBOARD_API"
+             android:exported="true">
+             <intent-filter>
+                 <action android:name="wo.yao.keyboard.api.action.BIND"/>
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+index 5eb0d2ec..52b898fc 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+@@ -39,6 +39,19 @@ object ApiStatus {
+         bindCount.updateAndGet { if (it > 0) it - 1 else 0 }
+     }
+ 
++    @Volatile
++    var lastRejectionReason: String? = null
++        private set
++
++    @Volatile
++    var lastRejectionAtMs: Long = 0L
++        private set
++
++    fun recordRejection(reason: String) {
++        lastRejectionReason = reason
++        lastRejectionAtMs = System.currentTimeMillis()
++    }
++
+     fun recordCall(method: String) {
+         lastCallMethod = method
+         lastCallAtMs = System.currentTimeMillis()
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+index 4702d1de..73d951b8 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+@@ -82,6 +82,11 @@ class ApiStatusActivity : Activity() {
+             getString(R.string.api_status__api_version, KeyboardApiImpl.API_VERSION),
+             getString(R.string.api_status__ime_state, getString(ime)),
+             getString(R.string.api_status__last_call, lastCall),
++            getString(
++                R.string.api_status__last_rejection,
++                ApiStatus.lastRejectionReason
++                    ?: getString(R.string.api_status__last_call_none),
++            ),
+         ).joinToString("\n\n")
+     }
+ 
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/CallerWhitelist.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/CallerWhitelist.kt
+new file mode 100644
+index 00000000..792e1473
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/CallerWhitelist.kt
+@@ -0,0 +1,152 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import android.content.Context
++import android.content.pm.PackageManager
++import android.content.pm.Signature
++import android.os.Build
++import java.security.MessageDigest
++
++/**
++ * Who may open an agent API session.
++ *
++ * The bound service itself carries no signature-permission gate: a
++ * signature permission can only ever be granted to apps signed with this
++ * keyboard's own key, which would lock out the other companion apps this
++ * keyboard is meant to serve. Instead [KeyboardApiImpl.connect] verifies
++ * the calling app's signing-certificate fingerprint here before issuing a
++ * session token, and every other API method requires that token. Binding
++ * alone therefore grants nothing.
++ *
++ * A caller passes when either:
++ *  - it is signed with the same key as this keyboard (the co-signed
++ *    companion build; no fingerprint constant needed, so key rotation on
++ *    the companion side needs no change here), or
++ *  - its package name and certificate SHA-256 fingerprint both match an
++ *    entry in [ENTRIES].
++ *
++ * Fingerprints are public certificate hashes, not secrets. To fill or
++ * rotate an entry, read the fingerprint from the app's release APK
++ * (`apksigner verify --print-certs`) or its project documentation, and
++ * note the source next to the entry. An empty fingerprint never matches.
++ */
++object CallerWhitelist {
++
++    data class Entry(
++        val label: String,
++        val packageName: String,
++        /** Lowercase hex SHA-256 of the signing certificate; empty = not filled yet. */
++        val certSha256: String,
++    )
++
++    val ENTRIES: List<Entry> = listOf(
++        // Yao (this project): normally passes via the same-signature rule
++        // above; listed so the package is documented in one place.
++        Entry(
++            label = "Yao",
++            packageName = "excp.rikkahub.agents",
++            certSha256 = "",
++        ),
++        // RikkaHub, GitHub / official-site channel. Fingerprint read with
++        // `apksigner verify --print-certs` from the official GitHub
++        // release APKs (3.4.1 and 3.3.1, same certificate).
++        Entry(
++            label = "RikkaHub (GitHub)",
++            packageName = "me.rerere.rikkahub",
++            certSha256 = "2ab3ecd515c24a19eb6c317dd99c0b94ac15f5822228ab9cf520a8ab444ea3f1",
++        ),
++        // RikkaHub, Google Play channel: Play App Signing uses a
++        // different certificate than the GitHub channel. Fingerprint read
++        // with `apksigner verify --print-certs` from the base APK of a
++        // Play split bundle (3.4.1) obtained via a third-party mirror;
++        // re-verify against a Play-installed copy when one is available.
++        Entry(
++            label = "RikkaHub (Google Play)",
++            packageName = "me.rerere.rikkahub",
++            certSha256 = "de897c7531358225151976d2d36d865d5d002d96a1199da11ced9665df2a7687",
++        ),
++        // ExTV rikkahub-agent. Fingerprint as recorded in the
++        // agent-keyboard repository history (co-signing commit 9905cbca),
++        // which states the main app and its keyboard share this key.
++        // Re-verify against a current release APK when rotating.
++        Entry(
++            label = "ExTV rikkahub-agent",
++            packageName = "excp.rikkahub",
++            certSha256 = "ddc45ef75e32854bdc3577452c91f06a5b447cbd707ef3f15974648958ee4be5",
++        ),
++    )
++
++    sealed interface Verdict {
++        data class Allowed(val label: String) : Verdict
++        data class Rejected(val reason: String) : Verdict
++    }
++
++    fun verify(context: Context, callingUid: Int): Verdict {
++        val pm = context.packageManager
++        val packages = pm.getPackagesForUid(callingUid)?.toList().orEmpty()
++        if (packages.isEmpty()) {
++            return Verdict.Rejected("unknown calling uid $callingUid")
++        }
++        val ownFingerprints = certFingerprints(pm, context.packageName)
++        for (pkg in packages) {
++            val fingerprints = certFingerprints(pm, pkg)
++            if (fingerprints.isEmpty()) continue
++            if (ownFingerprints.isNotEmpty() && fingerprints.any { it in ownFingerprints }) {
++                return Verdict.Allowed("same signature ($pkg)")
++            }
++            // One package may have several entries (distribution channels
++            // signed with different keys); any matching entry admits.
++            val entries = ENTRIES.filter { it.packageName == pkg }
++            if (entries.isEmpty()) continue
++            val matched = entries.firstOrNull {
++                it.certSha256.isNotEmpty() && it.certSha256.lowercase() in fingerprints
++            }
++            if (matched != null) {
++                return Verdict.Allowed(matched.label)
++            }
++            if (entries.all { it.certSha256.isEmpty() }) {
++                return Verdict.Rejected(
++                    "${entries.first().label} ($pkg) fingerprint not filled in whitelist yet",
++                )
++            }
++            return Verdict.Rejected(
++                "${entries.first().label} ($pkg) certificate fingerprint mismatch",
++            )
++        }
++        return Verdict.Rejected("package not in whitelist: ${packages.joinToString()}")
++    }
++
++    private fun certFingerprints(pm: PackageManager, packageName: String): Set<String> {
++        val info = runCatching {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
++            } else {
++                pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
++            }
++        }.getOrNull() ?: return emptySet()
++        val signatures: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++            val signingInfo = info.signingInfo ?: return emptySet()
++            if (signingInfo.hasMultipleSigners()) {
++                signingInfo.apkContentsSigners
++            } else {
++                signingInfo.signingCertificateHistory
++            }
++        } else {
++            info.signatures ?: return emptySet()
++        }
++        return signatures.map { signature ->
++            MessageDigest.getInstance("SHA-256")
++                .digest(signature.toByteArray())
++                .joinToString("") { "%02x".format(it) }
++        }.toSet()
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+index f4cdd4d6..3ba16218 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicReference
+  *   4. Hops to the main thread to talk to InputConnection safely.
+  */
+ class KeyboardApiImpl(
++    private val context: android.content.Context,
+     private val sessionManager: SessionManager,
+     private val rateLimiter: RateLimiter,
+ ) : IKeyboardApi.Stub() {
+@@ -44,6 +45,17 @@ class KeyboardApiImpl(
+         ApiStatus.recordCall("connect")
+         val uid = Binder.getCallingUid()
+         val pid = Binder.getCallingPid()
++        when (val verdict = CallerWhitelist.verify(context, uid)) {
++            is CallerWhitelist.Verdict.Allowed ->
++                flogInfo(LogTopic.IMS_EVENTS) { "Agent API connect allowed: ${verdict.label}" }
++            is CallerWhitelist.Verdict.Rejected -> {
++                ApiStatus.recordRejection(verdict.reason)
++                flogInfo(LogTopic.IMS_EVENTS) {
++                    "Agent API connect rejected: ${verdict.reason}"
++                }
++                return null
++            }
++        }
+         val token = sessionManager.newSession(uid, pid)
+         flogInfo(LogTopic.IMS_EVENTS) { "Issued session token to uid=$uid pid=$pid" }
+         rateLimiter.reset()
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+index 7883a6ac..e7854e5c 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+@@ -17,9 +17,12 @@ import dev.patrickgold.florisboard.lib.devtools.LogTopic
+ import dev.patrickgold.florisboard.lib.devtools.flogInfo
+ 
+ /**
+- * Bound service that exposes the [IKeyboardApi] AIDL surface to agent apps
+- * signed with the same key as the keyboard (enforced via signature-level
+- * permission declared in AndroidManifest.xml).
++ * Bound service that exposes the [IKeyboardApi] AIDL surface to companion
++ * agent apps. The service carries no signature-permission gate (that
++ * would only ever admit apps signed with this keyboard's own key);
++ * instead [KeyboardApiImpl.connect] verifies the caller's signing
++ * certificate against [CallerWhitelist] before issuing the session token
++ * every other method requires.
+  *
+  * The service is intentionally separate from [dev.patrickgold.florisboard.FlorisImeService]:
+  * the IME service is bound by the system on its own permission
+@@ -32,7 +35,7 @@ class KeyboardApiService : Service() {
+ 
+     private val sessionManager = SessionManager()
+     private val rateLimiter = RateLimiter()
+-    private val impl by lazy { KeyboardApiImpl(sessionManager, rateLimiter) }
++    private val impl by lazy { KeyboardApiImpl(applicationContext, sessionManager, rateLimiter) }
+ 
+     override fun onBind(intent: Intent?): IBinder {
+         ApiStatus.onBind()
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 9517bc63..b06a4fe8 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -917,4 +917,5 @@
+     <string name="api_status__last_call_value">%1$s في %2$s</string>
+     <string name="api_status__last_call_none">لا يوجد بعد</string>
+     <string name="api_status__refresh">تحديث</string>
++    <string name="api_status__last_rejection">آخر رفض: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-b+zh+Hant/strings.xml b/app/src/main/res/values-b+zh+Hant/strings.xml
+index 5f0e875c..628c5f4f 100644
+--- a/app/src/main/res/values-b+zh+Hant/strings.xml
++++ b/app/src/main/res/values-b+zh+Hant/strings.xml
+@@ -12,4 +12,5 @@
+     <string name="api_status__last_call_value">%1$s，%2$s</string>
+     <string name="api_status__last_call_none">暫無</string>
+     <string name="api_status__refresh">重新整理</string>
++    <string name="api_status__last_rejection">最近拒絕：%1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index beb7752c..7de2dd76 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -992,4 +992,5 @@
+     <string name="api_status__last_call_value">%1$s（%2$s）</string>
+     <string name="api_status__last_call_none">まだありません</string>
+     <string name="api_status__refresh">更新</string>
++    <string name="api_status__last_rejection">直近の拒否: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index ef7b053d..069f8d54 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -573,4 +573,5 @@
+     <string name="api_status__last_call_value">%1$s, %2$s</string>
+     <string name="api_status__last_call_none">아직 없음</string>
+     <string name="api_status__refresh">새로고침</string>
++    <string name="api_status__last_rejection">최근 거부: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 91d3955e..9d136091 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1066,4 +1066,5 @@
+     <string name="api_status__last_call_value">%1$s, %2$s</string>
+     <string name="api_status__last_call_none">пока нет</string>
+     <string name="api_status__refresh">Обновить</string>
++    <string name="api_status__last_rejection">Последний отказ: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 96ef5fe4..7a519887 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1057,4 +1057,5 @@
+     <string name="api_status__last_call_value">%1$s，%2$s</string>
+     <string name="api_status__last_call_none">暂无</string>
+     <string name="api_status__refresh">刷新</string>
++    <string name="api_status__last_rejection">最近拒绝：%1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index f53438c1..798739dc 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1172,4 +1172,5 @@
+     <string name="api_status__last_call_value">%1$s at %2$s</string>
+     <string name="api_status__last_call_none">none yet</string>
+     <string name="api_status__refresh">Refresh</string>
++    <string name="api_status__last_rejection">Last rejection: %1$s</string>
+ </resources>
+-- 
+2.47.3
+

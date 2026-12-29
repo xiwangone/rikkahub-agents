@@ -498,6 +498,7 @@ class RikkaHubApp : Application() {
                         scheduledJobRepository = get(),
                         approvalBackupStores = get(),
                         appConfigBackupStores = get(),
+                        keyboardApiClient = get(),
                     )
                 // 恢复的定时任务此前只在 DB 里，没有对应的 WorkManager 工作项；重排一次。
                 if (outcome == me.rerere.rikkahub.data.sync.PendingLogicalApply.Outcome.APPLIED ||

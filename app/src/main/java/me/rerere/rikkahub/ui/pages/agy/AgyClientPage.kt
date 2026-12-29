@@ -80,7 +80,12 @@ import me.rerere.rikkahub.data.ai.tools.local.AcpPermissionOption
 import me.rerere.rikkahub.data.ai.tools.local.AcpSessionSummary
 import me.rerere.rikkahub.data.ai.tools.local.AgyClientEvent
 import me.rerere.rikkahub.data.ai.tools.local.AgyClientSession
+import me.rerere.rikkahub.data.ai.tools.local.AgyChannel
 import me.rerere.rikkahub.data.ai.tools.local.agyChannelFor
+import me.rerere.rikkahub.data.ai.tools.local.agyChannelKey
+import me.rerere.rikkahub.data.ai.tools.local.agyCwdLooksValid
+import me.rerere.rikkahub.data.ai.tools.local.agyResolveDefaultModeId
+import me.rerere.rikkahub.data.ai.tools.local.agyTurboFor
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.rikkahub.data.ai.tools.local.acpCancelParams
@@ -106,10 +111,13 @@ import me.rerere.rikkahub.data.ai.tools.local.AgyMcpToolProvider
 import me.rerere.rikkahub.data.ai.tools.local.agyMcpServersEntry
 import me.rerere.rikkahub.data.ai.tools.local.AcpSessionOption
 import me.rerere.rikkahub.data.ai.tools.local.AcpSlashCommand
+import me.rerere.rikkahub.data.ai.tools.local.AcpUsageSummary
 import me.rerere.rikkahub.data.ai.tools.local.acpAvailableModes
 import me.rerere.rikkahub.data.ai.tools.local.acpAvailableModels
 import me.rerere.rikkahub.data.ai.tools.local.acpCurrentModelId
-import me.rerere.rikkahub.data.ai.tools.local.acpPromptUsageLine
+import me.rerere.rikkahub.data.ai.tools.local.acpFormatUsageSummary
+import me.rerere.rikkahub.data.ai.tools.local.acpModelTierKey
+import me.rerere.rikkahub.data.ai.tools.local.acpUsageSummary
 import me.rerere.rikkahub.data.ai.tools.local.acpCurrentModeId
 import me.rerere.rikkahub.data.ai.tools.local.acpSessionPromptParams
 import me.rerere.rikkahub.data.ai.tools.local.acpSetModeParams
@@ -163,7 +171,12 @@ fun AgyClientPage(hostName: String) {
     val items = remember { mutableStateListOf<AcpClientItem>() }
     var session by remember { mutableStateOf<AgyClientSession?>(null) }
     var sessionId by remember { mutableStateOf<String?>(null) }
-    var cwd by remember { mutableStateOf(settings.acpSubagentCwd.trim()) }
+    var cwd by remember {
+        mutableStateOf(
+            settings.agyDefaultCwd.trim().ifBlank { settings.acpSubagentCwd.trim() },
+        )
+    }
+    var channelClient by remember { mutableStateOf<AgyChannel?>(null) }
     var sessions by remember { mutableStateOf<List<AcpSessionSummary>>(emptyList()) }
     var showSessions by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(true) }
@@ -178,7 +191,24 @@ fun AgyClientPage(hostName: String) {
     var availableModels by remember { mutableStateOf<List<AcpSessionOption>>(emptyList()) }
     var currentModel by remember { mutableStateOf<String?>(null) }
     var slashCommands by remember { mutableStateOf<List<AcpSlashCommand>>(emptyList()) }
-    var usageLine by remember { mutableStateOf<String?>(null) }
+    var usageSummary by remember { mutableStateOf<AcpUsageSummary?>(null) }
+    var quotaLine by remember { mutableStateOf<String?>(null) }
+    val usageLabels = AcpUsageLabels(
+        session = stringResource(R.string.agy_usage_session),
+        quota = stringResource(R.string.agy_usage_quota),
+        context = stringResource(R.string.agy_usage_context),
+        totalTokens = stringResource(R.string.agy_usage_total),
+        geminiModels = stringResource(R.string.agy_usage_gemini),
+        claudeGptModels = stringResource(R.string.agy_usage_cg),
+        weeklyRemaining = stringResource(R.string.agy_usage_weekly),
+        fiveHourRemaining = stringResource(R.string.agy_usage_five),
+        resets = stringResource(R.string.agy_usage_resets),
+        input = stringResource(R.string.agy_usage_input),
+        output = stringResource(R.string.agy_usage_output),
+        thinking = stringResource(R.string.agy_usage_thinking),
+        cache = stringResource(R.string.agy_usage_cache),
+        totalShort = stringResource(R.string.agy_usage_total_short),
+    )
     var mcpServer by remember { mutableStateOf<AgyMcpHttpServer?>(null) }
     var mcpServers by remember {
         mutableStateOf<kotlinx.serialization.json.JsonArray>(
@@ -195,7 +225,7 @@ fun AgyClientPage(hostName: String) {
         if (folder.availableCommands.isNotEmpty()) {
             slashCommands = folder.availableCommands
         }
-        folder.lastUsageLine?.let { usageLine = it }
+        folder.lastUsage?.let { usageSummary = it }
     }
 
     fun applySessionOptions(result: JsonObject) {
@@ -203,6 +233,56 @@ fun AgyClientPage(hostName: String) {
         currentMode = acpCurrentModeId(result) ?: currentMode
         availableModels = acpAvailableModels(result)
         currentModel = acpCurrentModelId(result) ?: currentModel
+    }
+
+    /**
+     * Apply the configured default mode/model to a fresh session. A value
+     * the agent does not offer is reported in the conversation, never
+     * silently dropped or sent blindly.
+     */
+    suspend fun applySessionDefaults(opened: AgyClientSession, id: String?) {
+        if (id == null) return
+        val wantedMode = settings.agyDefaultMode.trim()
+        if (wantedMode.isNotBlank()) {
+            val resolved = agyResolveDefaultModeId(availableModes.map { it.id }, wantedMode)
+            if (resolved == null) {
+                folder.addNotice(
+                    resources.getString(R.string.agy_default_mode_unavailable, wantedMode),
+                )
+            } else if (resolved != currentMode) {
+                runCatching {
+                    opened.request("session/set_mode", acpSetModeParams(id, resolved))
+                    currentMode = resolved
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    folder.addNotice(e.message ?: e.javaClass.simpleName)
+                }
+            }
+        }
+        val wantedModel = settings.agyDefaultModel.trim()
+            .ifBlank { settings.acpSubagentModel.trim() }
+        if (wantedModel.isNotBlank()) {
+            if (availableModels.isNotEmpty() &&
+                availableModels.none { it.id == wantedModel }
+            ) {
+                folder.addNotice(
+                    resources.getString(R.string.agy_default_model_unavailable, wantedModel),
+                )
+            } else if (wantedModel != currentModel) {
+                runCatching {
+                    opened.request(
+                        "session/set_model",
+                        me.rerere.rikkahub.data.ai.tools.local
+                            .acpSetModelParams(id, wantedModel),
+                    )
+                    currentModel = wantedModel
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    folder.addNotice(e.message ?: e.javaClass.simpleName)
+                }
+            }
+        }
+        refreshItems()
     }
 
     fun cancelPermissionNotification() {
@@ -276,6 +356,12 @@ fun AgyClientPage(hostName: String) {
                     resources.getString(R.string.agy_client_not_signed_in),
                 )
             }
+            channelClient = client
+            if (!agyCwdLooksValid(cwd)) {
+                throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
+                    resources.getString(R.string.agy_default_cwd_invalid),
+                )
+            }
             if (cwd.isBlank()) cwd = client.remoteHome()
             // MCP mount (opt-in): start the app endpoint for this session
             // only. Direct channel needs LAN reachability; SSH and sandbox
@@ -299,7 +385,14 @@ fun AgyClientPage(hostName: String) {
             val opened = client.openClientSession(
                 acpCommandWithTurbo(
                     settings.acpSubagentCommand.trim().ifBlank { "agy acp --process-per-session" },
-                    settings.agyTurboEnabled,
+                    agyTurboFor(
+                        settings.agyTurboByChannel,
+                        settings.agyTurboEnabled,
+                        agyChannelKey(
+                            settings.agyChannel, hostName, settings.agySandboxRoot,
+                            settings.agyDirectHost, settings.agyDirectPort,
+                        ),
+                    ),
                 ),
                 mount?.port,
             )
@@ -355,8 +448,11 @@ fun AgyClientPage(hostName: String) {
                             scope.launch {
                                 while (true) {
                                     val nextAttempt = reconnectAttempt + 1
-                                    val wait = acpReconnectDelayMillis(nextAttempt)
-                                        ?: break
+                                    val wait = acpReconnectDelayMillis(
+                                        nextAttempt,
+                                        settings.agyReconnectMaxAttempts,
+                                        settings.agyReconnectBaseDelaySeconds,
+                                    ) ?: break
                                     reconnectAttempt = nextAttempt
                                     delay(wait)
                                     connect(resumeId)
@@ -397,16 +493,7 @@ fun AgyClientPage(hostName: String) {
             applySessionOptions(newResult)
             disconnected = false
             reconnectAttempt = 0
-            settings.acpSubagentModel.trim().takeIf { it.isNotBlank() }?.let { model ->
-                sessionId?.let { id ->
-                    runCatching {
-                        opened.request(
-                            "session/set_model",
-                            me.rerere.rikkahub.data.ai.tools.local.acpSetModelParams(id, model),
-                        )
-                    }
-                }
-            }
+            if (resumeSessionId == null) applySessionDefaults(opened, sessionId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {
@@ -460,8 +547,8 @@ fun AgyClientPage(hostName: String) {
                 val result = active.request(
                     "session/prompt", acpSessionPromptParams(id, text),
                 )
-                acpPromptUsageLine(result)?.let { line ->
-                    folder.addNotice(line)
+                acpUsageSummary(result)?.let { summary ->
+                    folder.addNotice(acpFormatUsageSummary(summary, usageLabels))
                     refreshItems()
                 }
             } catch (e: CancellationException) {
@@ -535,6 +622,7 @@ fun AgyClientPage(hostName: String) {
                     ?.content
                 active.activeSessionId = sessionId
                 applySessionOptions(result)
+                applySessionDefaults(active, sessionId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {
@@ -549,6 +637,40 @@ fun AgyClientPage(hostName: String) {
             } finally {
                 busy = false
             }
+        }
+    }
+
+    // Quota auto-refresh (opt-in): poll the channel usage endpoint on the
+    // configured interval and show it in the usage line. A failure is
+    // shown in the same line instead of failing silently.
+    LaunchedEffect(settings.agyUsageRefreshMinutes, session) {
+        val minutes = settings.agyUsageRefreshMinutes
+        if (minutes <= 0 || session == null) return@LaunchedEffect
+        while (true) {
+            delay(minutes * 60_000L)
+            val client = channelClient ?: break
+            if (session == null) break
+            if (busy) continue
+            runCatching { client.usageBuckets() }
+                .onSuccess { buckets ->
+                    if (buckets.isNotEmpty()) {
+                        quotaLine = buckets.joinToString(" · ") { bucket ->
+                            val percent = bucket.remainingFraction
+                                ?.let { (it * 100).toInt().toString() } ?: "-"
+                            resources.getString(
+                                R.string.agy_usage_remaining,
+                                bucket.group, bucket.name, percent,
+                            )
+                        }
+                    }
+                }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    quotaLine = resources.getString(
+                        R.string.agy_usage_failed,
+                        e.message ?: e.javaClass.simpleName,
+                    )
+                }
         }
     }
 
@@ -633,7 +755,14 @@ fun AgyClientPage(hostName: String) {
                     .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-            usageLine?.let { line ->
+            usageSummary?.let { summary ->
+                Text(
+                    text = acpFormatUsageSummary(summary, usageLabels),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            quotaLine?.let { line ->
                 Text(
                     text = line,
                     style = MaterialTheme.typography.bodySmall,
@@ -723,7 +852,7 @@ fun AgyClientPage(hostName: String) {
                 Box {
                     OutlinedButton(onClick = { modelMenuOpen = true }) {
                         Text(
-                            currentModelName,
+                            acpLocalizedModelName(currentModelName),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -751,7 +880,7 @@ fun AgyClientPage(hostName: String) {
                                     text = {
                                         Text(
                                             (if (model.id == currentModel) "✓ " else "    ") +
-                                                (acpModelTier(model.name) ?: model.name),
+                                                (acpModelTier(model.name)?.let { acpModelTierLabel(it) } ?: model.name),
                                             maxLines = 1,
                                         )
                                     },
@@ -896,17 +1025,6 @@ fun AgyClientPage(hostName: String) {
                 }
             }
             val truncatedNotice = stringResource(R.string.agy_client_output_truncated)
-            val usageLabels = AcpUsageLabels(
-                session = stringResource(R.string.agy_usage_session),
-                quota = stringResource(R.string.agy_usage_quota),
-                context = stringResource(R.string.agy_usage_context),
-                totalTokens = stringResource(R.string.agy_usage_total),
-                geminiModels = stringResource(R.string.agy_usage_gemini),
-                claudeGptModels = stringResource(R.string.agy_usage_cg),
-                weeklyRemaining = stringResource(R.string.agy_usage_weekly),
-                fiveHourRemaining = stringResource(R.string.agy_usage_five),
-                resets = stringResource(R.string.agy_usage_resets),
-            )
             val rendered = acpRenderMessages(items, truncatedNotice).map { message ->
                 message.copy(
                     parts = message.parts.map { part ->
@@ -1194,5 +1312,31 @@ private fun acpSlashCommandLabel(name: String): String =
         "plan" -> stringResource(R.string.agy_cmd_plan)
         "grillme" -> stringResource(R.string.agy_cmd_grillme)
         "boost" -> stringResource(R.string.agy_cmd_boost)
+        "teamwork" -> stringResource(R.string.agy_cmd_teamwork)
+        "learn" -> stringResource(R.string.agy_cmd_learn)
+        "agycustomizations" -> stringResource(R.string.agy_cmd_agy_customizations)
+        "antigravityguide" -> stringResource(R.string.agy_cmd_antigravity_guide)
+        "runworkflow" -> stringResource(R.string.agy_cmd_run_workflow)
+        "swarm" -> stringResource(R.string.agy_cmd_swarm)
         else -> "/" + name
     }
+
+/** Localized model tier suffix; unknown tiers keep the agent's wording. */
+@Composable
+private fun acpModelTierLabel(tier: String): String =
+    when (acpModelTierKey(tier)) {
+        "tier_low" -> stringResource(R.string.agy_tier_low)
+        "tier_medium" -> stringResource(R.string.agy_tier_medium)
+        "tier_high" -> stringResource(R.string.agy_tier_high)
+        "tier_xhigh" -> stringResource(R.string.agy_tier_xhigh)
+        "tier_max" -> stringResource(R.string.agy_tier_max)
+        else -> tier
+    }
+
+/** Model display name with a localized tier suffix; base name untouched. */
+@Composable
+private fun acpLocalizedModelName(name: String): String {
+    val tier = acpModelTier(name) ?: return name
+    val base = name.substringBefore(" (").trim()
+    return base + " (" + acpModelTierLabel(tier) + ")"
+}

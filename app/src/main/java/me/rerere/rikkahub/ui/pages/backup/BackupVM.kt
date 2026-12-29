@@ -81,6 +81,7 @@ class BackupVM(
                 WebDavConfig.BackupItem.SSH_HOSTS,
                 WebDavConfig.BackupItem.TOOL_APPROVALS,
                 WebDavConfig.BackupItem.APP_CONFIG,
+                WebDavConfig.BackupItem.KEYBOARD_SETTINGS,
             ),
         )
 

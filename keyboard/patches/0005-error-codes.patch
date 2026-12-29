@@ -1,0 +1,398 @@
+From 26b14ad463741934a9ed502fccee737594517b10 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Tue, 29 Dec 2026 00:09:28 +0000
+Subject: [PATCH 5/5] Add machine-readable agent API error codes
+
+Boolean/null results stay for compatibility; after a failure the caller
+reads getLastError() for a stable reason code with a retryable flag and
+timestamp: WHITELIST_REJECTED, INVALID_TOKEN, SENSITIVE_FIELD,
+RATE_LIMITED, NO_EDITOR, INVALID_ARGUMENT, OPERATION_FAILED. No field
+text is included. getApiInfo() reports API version, package and bind
+action for discovery. Both diagnostics are appended to the AIDL surface
+and callable without a token so a rejected caller can learn why. The
+connection status screen shows the last error code.
+---
+ .../florisboard/api/IKeyboardApi.aidl         | 10 ++
+ .../patrickgold/florisboard/api/ApiError.kt   | 44 +++++++++
+ .../patrickgold/florisboard/api/ApiStatus.kt  |  9 ++
+ .../florisboard/api/ApiStatusActivity.kt      |  4 +
+ .../florisboard/api/KeyboardApiImpl.kt        | 95 +++++++++++--------
+ app/src/main/res/values-ar/strings.xml        |  1 +
+ app/src/main/res/values-b+zh+Hant/strings.xml |  1 +
+ app/src/main/res/values-ja/strings.xml        |  1 +
+ app/src/main/res/values-ko-rKR/strings.xml    |  1 +
+ app/src/main/res/values-ru/strings.xml        |  1 +
+ app/src/main/res/values-zh-rCN/strings.xml    |  1 +
+ app/src/main/res/values/strings.xml           |  1 +
+ 12 files changed, 132 insertions(+), 37 deletions(-)
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt
+
+diff --git a/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl b/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+index 007910ea..c42d5a10 100644
+--- a/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
++++ b/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+@@ -34,4 +34,14 @@ interface IKeyboardApi {
+     // Cursor
+     boolean setCursorPosition(String token, int pos);
+     boolean selectRange(String token, int start, int end);
++
++    // Diagnostics (appended; safe to call without a token so a rejected
++    // caller can still learn why). getLastError returns
++    // "CODE|retryable=0|detail|at=<epoch-ms>" or null if no error has
++    // been recorded. Codes: WHITELIST_REJECTED, INVALID_TOKEN,
++    // SENSITIVE_FIELD, RATE_LIMITED, NO_EDITOR, INVALID_ARGUMENT,
++    // OPERATION_FAILED. getApiInfo returns
++    // "apiVersion=<n>|package=<pkg>|action=<bind action>".
++    String getLastError();
++    String getApiInfo();
+ }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt
+new file mode 100644
+index 00000000..768c508a
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++/**
++ * Machine-readable reason codes for agent API failures.
++ *
++ * The AIDL surface keeps its boolean/null results for compatibility; after
++ * a failed call (or a rejected connect) the caller reads
++ * [IKeyboardApi.getLastError] to learn why, in the form
++ * `CODE|retryable=0|detail|at=<epoch-ms>`. Codes are stable strings:
++ * callers should branch on the code, not on the human-readable detail.
++ * No field text is ever included.
++ */
++object ApiError {
++    /** Caller package/certificate not admitted by the whitelist. */
++    const val WHITELIST_REJECTED = "WHITELIST_REJECTED"
++
++    /** Session token missing, stale or from a previous bind. Reconnect. */
++    const val INVALID_TOKEN = "INVALID_TOKEN"
++
++    /** Password or otherwise sensitive field; the call is refused. */
++    const val SENSITIVE_FIELD = "SENSITIVE_FIELD"
++
++    /** Rate limiter exhausted; wait and retry. */
++    const val RATE_LIMITED = "RATE_LIMITED"
++
++    /** No focused editor / input connection right now. */
++    const val NO_EDITOR = "NO_EDITOR"
++
++    /** Argument out of range (negative count or position). */
++    const val INVALID_ARGUMENT = "INVALID_ARGUMENT"
++
++    /** The editor rejected the operation. */
++    const val OPERATION_FAILED = "OPERATION_FAILED"
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+index 52b898fc..dbd27d40 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+@@ -52,6 +52,15 @@ object ApiStatus {
+         lastRejectionAtMs = System.currentTimeMillis()
+     }
+ 
++    @Volatile
++    var lastError: String? = null
++        private set
++
++    fun recordError(code: String, retryable: Boolean, detail: String) {
++        lastError = code + "|retryable=" + (if (retryable) "1" else "0") +
++            "|" + detail + "|at=" + System.currentTimeMillis()
++    }
++
+     fun recordCall(method: String) {
+         lastCallMethod = method
+         lastCallAtMs = System.currentTimeMillis()
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+index 73d951b8..6ef0a9cb 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+@@ -82,6 +82,10 @@ class ApiStatusActivity : Activity() {
+             getString(R.string.api_status__api_version, KeyboardApiImpl.API_VERSION),
+             getString(R.string.api_status__ime_state, getString(ime)),
+             getString(R.string.api_status__last_call, lastCall),
++            getString(
++                R.string.api_status__last_error,
++                ApiStatus.lastError ?: getString(R.string.api_status__last_call_none),
++            ),
+             getString(
+                 R.string.api_status__last_rejection,
+                 ApiStatus.lastRejectionReason
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+index d12039df..5658988d 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -50,6 +50,7 @@ class KeyboardApiImpl(
+                 flogInfo(LogTopic.IMS_EVENTS) { "Agent API connect allowed: ${verdict.label}" }
+             is CallerWhitelist.Verdict.Rejected -> {
+                 ApiStatus.recordRejection(verdict.reason)
++                ApiStatus.recordError(ApiError.WHITELIST_REJECTED, false, verdict.reason)
+                 flogInfo(LogTopic.IMS_EVENTS) {
+                     "Agent API connect rejected: ${verdict.reason}"
+                 }
+@@ -62,24 +63,34 @@ class KeyboardApiImpl(
+         return token
+     }
+ 
+-    override fun getApiVersion(): Int = API_VERSION
++    override fun getApiVersion(): Int {
++        ApiStatus.recordCall("getApiVersion")
++        return API_VERSION
++    }
++
++    override fun getLastError(): String? = ApiStatus.lastError
++
++    override fun getApiInfo(): String =
++        "apiVersion=" + API_VERSION +
++            "|package=" + context.packageName +
++            "|action=" + KeyboardApiService.ACTION_BIND
+ 
+     override fun typeText(token: String?, text: String?): Boolean {
+-        ApiStatus.recordCall("getApiVersion")
+-        if (!sessionManager.isValid(token)) return false
+-        val payload = text ?: return false
++        ApiStatus.recordCall("typeText")
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        val payload = text ?: return fail(ApiError.INVALID_ARGUMENT, false, "text must not be null")
+         if (payload.isEmpty()) return true
+         if (!rateLimiter.tryConsume(payload.length)) {
+             flogWarning(LogTopic.IMS_EVENTS) { "typeText rejected: rate limit" }
+-            return false
++            return fail(ApiError.RATE_LIMITED, true, "wait, then retry with a shorter chunk")
+         }
+         return runOnMain {
+-            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "focus a text field first")
+             if (info.isSensitive()) {
+                 flogWarning(LogTopic.IMS_EVENTS) { "typeText rejected: sensitive field" }
+-                return@runOnMain false
++                return@runOnMain fail(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
+             }
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.commitText(payload, 1)
+             true
+         }
+@@ -87,10 +98,10 @@ class KeyboardApiImpl(
+ 
+     override fun pressKey(token: String?, keyCode: Int): Boolean {
+         ApiStatus.recordCall("pressKey")
+-        if (!sessionManager.isValid(token)) return false
+-        if (!rateLimiter.tryConsume(1)) return false
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        if (!rateLimiter.tryConsume(1)) return fail(ApiError.RATE_LIMITED, true, "wait, then retry")
+         return runOnMain {
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+             val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+             val a = ic.sendKeyEvent(down)
+@@ -101,28 +112,28 @@ class KeyboardApiImpl(
+ 
+     override fun deleteChars(token: String?, count: Int): Boolean {
+         ApiStatus.recordCall("deleteChars")
+-        if (!sessionManager.isValid(token)) return false
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         if (count <= 0) return true
+-        if (!rateLimiter.tryConsume(count)) return false
++        if (!rateLimiter.tryConsume(count)) return fail(ApiError.RATE_LIMITED, true, "wait, then retry")
+         return runOnMain {
+-            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
+-            if (info.isSensitive()) return@runOnMain false
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain fail(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.deleteSurroundingText(count, 0)
+         }
+     }
+ 
+     override fun clearField(token: String?): Boolean {
+         ApiStatus.recordCall("clearField")
+-        if (!sessionManager.isValid(token)) return false
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         return runOnMain {
+-            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
+-            if (info.isSensitive()) return@runOnMain false
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain fail(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             val before = ic.getTextBeforeCursor(MAX_FIELD_READ, 0)?.length ?: 0
+             val after = ic.getTextAfterCursor(MAX_FIELD_READ, 0)?.length ?: 0
+             if (before + after == 0) return@runOnMain true
+-            if (!rateLimiter.tryConsume(before + after)) return@runOnMain false
++            if (!rateLimiter.tryConsume(before + after)) return@runOnMain fail(ApiError.RATE_LIMITED, true, "wait, then retry")
+             ic.beginBatchEdit()
+             try {
+                 ic.deleteSurroundingText(before, after)
+@@ -135,11 +146,11 @@ class KeyboardApiImpl(
+ 
+     override fun getCurrentText(token: String?): String? {
+         ApiStatus.recordCall("getCurrentText")
+-        if (!sessionManager.isValid(token)) return null
++        if (!sessionManager.isValid(token)) return failNull(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         return runOnMain {
+-            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
+-            if (info.isSensitive()) return@runOnMain null
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain null
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain failNull(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain failNull(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain failNull(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             val req = ExtractedTextRequest().apply {
+                 hintMaxChars = MAX_FIELD_READ
+                 hintMaxLines = MAX_FIELD_LINES
+@@ -150,20 +161,20 @@ class KeyboardApiImpl(
+ 
+     override fun getSelectedText(token: String?): String? {
+         ApiStatus.recordCall("getSelectedText")
+-        if (!sessionManager.isValid(token)) return null
++        if (!sessionManager.isValid(token)) return failNull(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         return runOnMain {
+-            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
+-            if (info.isSensitive()) return@runOnMain null
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain null
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain failNull(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain failNull(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain failNull(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.getSelectedText(0)?.toString()
+         }
+     }
+ 
+     override fun getEditorInfo(token: String?): EditorInfoBundle? {
+         ApiStatus.recordCall("getEditorInfo")
+-        if (!sessionManager.isValid(token)) return null
++        if (!sessionManager.isValid(token)) return failNull(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         return runOnMain {
+-            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain failNull(ApiError.NO_EDITOR, true, "focus a text field first")
+             val ic = FlorisImeService.currentInputConnection()
+             val extracted = ic?.getExtractedText(ExtractedTextRequest(), 0)
+             EditorInfoBundle(
+@@ -181,24 +192,34 @@ class KeyboardApiImpl(
+ 
+     override fun setCursorPosition(token: String?, pos: Int): Boolean {
+         ApiStatus.recordCall("setCursorPosition")
+-        if (!sessionManager.isValid(token)) return false
+-        if (pos < 0) return false
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        if (pos < 0) return fail(ApiError.INVALID_ARGUMENT, false, "pos must be >= 0")
+         return runOnMain {
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.setSelection(pos, pos)
+         }
+     }
+ 
+     override fun selectRange(token: String?, start: Int, end: Int): Boolean {
+         ApiStatus.recordCall("selectRange")
+-        if (!sessionManager.isValid(token)) return false
+-        if (start < 0 || end < 0) return false
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        if (start < 0 || end < 0) return fail(ApiError.INVALID_ARGUMENT, false, "start/end must be >= 0")
+         return runOnMain {
+-            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.setSelection(start, end)
+         }
+     }
+ 
++    private fun fail(code: String, retryable: Boolean, detail: String): Boolean {
++        ApiStatus.recordError(code, retryable, detail)
++        return false
++    }
++
++    private fun failNull(code: String, retryable: Boolean, detail: String): Nothing? {
++        ApiStatus.recordError(code, retryable, detail)
++        return null
++    }
++
+     /** Runs [block] on the IME main thread and blocks until it returns. */
+     private fun <T> runOnMain(block: () -> T): T {
+         if (Looper.myLooper() == Looper.getMainLooper()) {
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index b06a4fe8..f3d7db43 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -918,4 +918,5 @@
+     <string name="api_status__last_call_none">لا يوجد بعد</string>
+     <string name="api_status__refresh">تحديث</string>
+     <string name="api_status__last_rejection">آخر رفض: %1$s</string>
++    <string name="api_status__last_error">آخر خطأ: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-b+zh+Hant/strings.xml b/app/src/main/res/values-b+zh+Hant/strings.xml
+index 628c5f4f..67c7359c 100644
+--- a/app/src/main/res/values-b+zh+Hant/strings.xml
++++ b/app/src/main/res/values-b+zh+Hant/strings.xml
+@@ -13,4 +13,5 @@
+     <string name="api_status__last_call_none">暫無</string>
+     <string name="api_status__refresh">重新整理</string>
+     <string name="api_status__last_rejection">最近拒絕：%1$s</string>
++    <string name="api_status__last_error">最近錯誤：%1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 7de2dd76..3159ea0a 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -993,4 +993,5 @@
+     <string name="api_status__last_call_none">まだありません</string>
+     <string name="api_status__refresh">更新</string>
+     <string name="api_status__last_rejection">直近の拒否: %1$s</string>
++    <string name="api_status__last_error">直近のエラー: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 069f8d54..1ec38390 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -574,4 +574,5 @@
+     <string name="api_status__last_call_none">아직 없음</string>
+     <string name="api_status__refresh">새로고침</string>
+     <string name="api_status__last_rejection">최근 거부: %1$s</string>
++    <string name="api_status__last_error">최근 오류: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 9d136091..2dbb5765 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1067,4 +1067,5 @@
+     <string name="api_status__last_call_none">пока нет</string>
+     <string name="api_status__refresh">Обновить</string>
+     <string name="api_status__last_rejection">Последний отказ: %1$s</string>
++    <string name="api_status__last_error">Последняя ошибка: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 7a519887..2e049928 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1058,4 +1058,5 @@
+     <string name="api_status__last_call_none">暂无</string>
+     <string name="api_status__refresh">刷新</string>
+     <string name="api_status__last_rejection">最近拒绝：%1$s</string>
++    <string name="api_status__last_error">最近错误：%1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 798739dc..9d55f4f5 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1173,4 +1173,5 @@
+     <string name="api_status__last_call_none">none yet</string>
+     <string name="api_status__refresh">Refresh</string>
+     <string name="api_status__last_rejection">Last rejection: %1$s</string>
++    <string name="api_status__last_error">Last error: %1$s</string>
+ </resources>
+-- 
+2.47.3
+

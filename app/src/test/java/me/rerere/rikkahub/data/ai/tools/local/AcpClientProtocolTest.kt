@@ -124,7 +124,8 @@ class AcpClientProtocolTest {
         assertEquals("plan", folder.currentModeId)
         assertEquals("m1", folder.currentModelId)
         assertEquals(listOf("usage", "compact"), folder.availableCommands.map { it.name })
-        assertTrue(folder.lastUsageLine.orEmpty().contains("context 100 / 1K"))
+        assertEquals(100L, folder.lastUsage?.contextUsed)
+        assertEquals(1000L, folder.lastUsage?.contextSize)
         folder.clear()
         assertNull(folder.currentModeId)
         assertTrue(folder.availableCommands.isEmpty())
@@ -260,6 +261,12 @@ session.events.first { it is AgyClientEvent.AgentExited }
         assertEquals("goal", acpKnownSlashCommandKey("goal"))
         assertEquals("compact", acpKnownSlashCommandKey("/compact"))
         assertEquals("schedule", acpKnownSlashCommandKey("Schedule"))
+        assertEquals("teamwork", acpKnownSlashCommandKey("teamwork"))
+        assertEquals("learn", acpKnownSlashCommandKey("/learn"))
+        assertEquals("agycustomizations", acpKnownSlashCommandKey("agy-customizations"))
+        assertEquals("antigravityguide", acpKnownSlashCommandKey("antigravity-guide"))
+        assertEquals("runworkflow", acpKnownSlashCommandKey("run-workflow"))
+        assertEquals("swarm", acpKnownSlashCommandKey("swarm"))
         assertNull(acpKnownSlashCommandKey("custom-command"))
         assertNull(acpKnownSlashCommandKey(""))
     }
@@ -333,5 +340,48 @@ session.events.first { it is AgyClientEvent.AgentExited }
         assertEquals(10_000L, acpReconnectDelayMillis(3))
         assertNull(acpReconnectDelayMillis(4))
         assertNull(acpReconnectDelayMillis(0))
+    }
+
+    @Test
+    fun reconnectBackoffHonoursSettings() {
+        assertNull(acpReconnectDelayMillis(1, maxAttempts = 0, baseDelaySeconds = 2))
+        assertEquals(5_000L, acpReconnectDelayMillis(1, maxAttempts = 5, baseDelaySeconds = 5))
+        assertEquals(12_500L, acpReconnectDelayMillis(2, maxAttempts = 5, baseDelaySeconds = 5))
+        assertEquals(25_000L, acpReconnectDelayMillis(5, maxAttempts = 5, baseDelaySeconds = 5))
+        assertNull(acpReconnectDelayMillis(6, maxAttempts = 5, baseDelaySeconds = 5))
+    }
+
+    @Test
+    fun channelKeyAndTurboMigration() {
+        val ssh = agyChannelKey("ssh", "flld", "", "", 8765)
+        val direct = agyChannelKey("direct", "flld", "", "Host.Local", 8765)
+        assertEquals("ssh:flld", ssh)
+        assertEquals("direct:host.local:8765", direct)
+        // No per-channel entry yet: the legacy global value is the initial.
+        assertEquals(true, agyTurboFor(emptyMap(), legacyGlobal = true, ssh))
+        assertEquals(false, agyTurboFor(emptyMap(), legacyGlobal = false, ssh))
+        // An explicit entry wins for its channel only.
+        val byChannel = mapOf(ssh to false)
+        assertEquals(false, agyTurboFor(byChannel, legacyGlobal = true, ssh))
+        assertEquals(true, agyTurboFor(byChannel, legacyGlobal = true, direct))
+    }
+
+    @Test
+    fun cwdPresetValidation() {
+        assertEquals(true, agyCwdLooksValid(""))
+        assertEquals(true, agyCwdLooksValid("/home/user/project"))
+        assertEquals(true, agyCwdLooksValid("~/project"))
+        assertEquals(true, agyCwdLooksValid("C:\\work"))
+        assertEquals(false, agyCwdLooksValid("relative/path"))
+        assertEquals(false, agyCwdLooksValid("/home/user/\nproject"))
+    }
+
+    @Test
+    fun defaultModeResolution() {
+        val available = listOf("default", "acceptEdits", "plan")
+        assertEquals("acceptEdits", agyResolveDefaultModeId(available, "accept-edits"))
+        assertEquals("plan", agyResolveDefaultModeId(available, "plan"))
+        assertNull(agyResolveDefaultModeId(available, "yolo"))
+        assertNull(agyResolveDefaultModeId(available, ""))
     }
 }

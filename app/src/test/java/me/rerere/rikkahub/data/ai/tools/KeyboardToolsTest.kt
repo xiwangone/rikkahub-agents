@@ -10,6 +10,7 @@ import me.rerere.rikkahub.data.ai.tools.local.NULL_CONTEXT
 import me.rerere.rikkahub.data.keyboard.KeyboardApiClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -134,5 +135,30 @@ class KeyboardToolsTest {
             "keyboard_read_field", "keyboard_editor_info",
         )
         gated.forEach { assertTrue("$it must be in ALWAYS_ASK", ToolApprovalDefaults.requiresApproval(it)) }
+    }
+
+    @Test
+    fun `keyboard_status is read-only, ungated, and named for discovery`() {
+        val tool = keyboardStatusTool(client)
+        assertEquals("keyboard_status", tool.name)
+        assertFalse(tool.needsApproval(JsonObject(emptyMap())))
+        assertFalse(ToolApprovalDefaults.requiresApproval("keyboard_status"))
+    }
+
+    @Test
+    fun `every keyboard tool description spells out the precondition`() {
+        listOf(
+            keyboardStatusTool(client), keyboardTypeTool(client),
+            keyboardReadFieldTool(client), keyboardPressKeyTool(client),
+            keyboardDeleteTool(client), keyboardClearTool(client),
+            keyboardEditorInfoTool(client), keyboardSetCursorTool(client),
+            keyboardSelectRangeTool(client),
+        ).forEach { tool ->
+            assertTrue(
+                "${tool.name} must state the companion precondition",
+                tool.description.contains("keyboard_status") &&
+                    tool.description.contains("signature-compatible"),
+            )
+        }
     }
 }

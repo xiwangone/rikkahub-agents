@@ -1,0 +1,396 @@
+From 1543392f58b748c8d78396ad4cef49ddaeec2a94 Mon Sep 17 00:00:00 2001
+From: ExTv <bader_@outlook.sa>
+Date: Thu, 14 May 2026 20:11:19 +0300
+Subject: [PATCH 2/5] Set companion identity, icon and co-signing
+
+Package name wo.yao.keyboard for every build type except
+benchmark, display name Yao Keyboard, launcher icon from the Yao prism
+preset drawables. Release and debug signing read storeFile,
+storePassword, keyAlias and keyPassword from local.properties
+(git-ignored); no credential values are tracked.
+---
+ app/build.gradle.kts                          | 48 ++++++++++-
+ app/src/beta/res/values/strings.xml           |  2 +-
+ app/src/debug/res/values/strings.xml          |  2 +-
+ app/src/main/AndroidManifest.xml              | 14 ++--
+ .../res/drawable/ic_launcher_yao_prism_bg.xml | 42 ++++++++++
+ .../res/drawable/ic_launcher_yao_prism_fg.xml | 83 +++++++++++++++++++
+ .../drawable/ic_launcher_yao_prism_mono.xml   | 16 ++++
+ .../mipmap-anydpi-v26/yao_keyboard_icon.xml   |  6 ++
+ .../yao_keyboard_icon_round.xml               |  6 ++
+ .../res/values/strings_dont_translate.xml     |  2 +-
+ 10 files changed, 208 insertions(+), 13 deletions(-)
+ create mode 100644 app/src/main/res/drawable/ic_launcher_yao_prism_bg.xml
+ create mode 100644 app/src/main/res/drawable/ic_launcher_yao_prism_fg.xml
+ create mode 100644 app/src/main/res/drawable/ic_launcher_yao_prism_mono.xml
+ create mode 100644 app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon.xml
+ create mode 100644 app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon_round.xml
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 94f4abb6..cbec42a9 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -17,6 +17,8 @@
+ import com.android.build.api.dsl.ApplicationExtension
+ import org.gradle.api.tasks.testing.logging.TestLogEvent
+ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
++import java.io.FileInputStream
++import java.util.Properties
+ 
+ plugins {
+     alias(libs.plugins.agp.application)
+@@ -67,7 +69,7 @@ configure<ApplicationExtension> {
+     }
+ 
+     defaultConfig {
+-        applicationId = "dev.patrickgold.florisboard"
++        applicationId = "wo.yao.keyboard"
+         minSdk = projectMinSdk.toInt()
+         targetSdk = projectTargetSdk.toInt()
+         versionCode = projectVersionCode.toInt()
+@@ -101,9 +103,59 @@ configure<ApplicationExtension> {
+         compose = true
+     }
+ 
++    signingConfigs {
++        // Co-signed with the companion app's release keystore: the API is
++        // guarded by a signature-level permission, which the OS only grants
++        // when both APKs are signed with the same key. Credentials are read
++        // from local.properties (git-ignored) so no passwords land in a
++        // tracked file. Without them the release signing config stays empty
++        // and assembleRelease fails explicitly instead of producing an
++        // unsigned or debug-signed package.
++        val localProperties = Properties()
++        val localPropertiesFile = rootProject.file("local.properties")
++        if (localPropertiesFile.exists()) {
++            localProperties.load(FileInputStream(localPropertiesFile))
++        }
++        val storeFilePath = localProperties.getProperty("storeFile")
++        val storePasswordValue = localProperties.getProperty("storePassword")
++        val keyAliasValue = localProperties.getProperty("keyAlias")
++        val keyPasswordValue = localProperties.getProperty("keyPassword")
++        val hasSigningProps = storeFilePath != null && storePasswordValue != null &&
++            keyAliasValue != null && keyPasswordValue != null
++
++        create("release") {
++            if (hasSigningProps) {
++                storeFile = file(storeFilePath!!)
++                storePassword = storePasswordValue
++                keyAlias = keyAliasValue
++                keyPassword = keyPasswordValue
++                // Same scheme as the companion app: V2 for Android 7-8,
++                // V3 (key rotation lineage) for Android 9+, V4 for
++                // incremental installs on Android 11+. Explicit so an
++                // AGP default change cannot silently drop a scheme.
++                enableV2Signing = true
++                enableV3Signing = true
++                enableV4Signing = true
++            }
++        }
++        // Point the debug config at the same key when credentials are
++        // present, so debug builds can bind the same way; without
++        // credentials the default debug key is used.
++        getByName("debug") {
++            enableV2Signing = true
++            enableV3Signing = true
++            enableV4Signing = true
++            if (hasSigningProps) {
++                storeFile = file(storeFilePath!!)
++                storePassword = storePasswordValue
++                keyAlias = keyAliasValue
++                keyPassword = keyPasswordValue
++            }
++        }
++    }
++
+     buildTypes {
+         named("debug") {
+-            applicationIdSuffix = ".debug"
+             versionNameSuffix = "-debug+${getGitCommitHash(short = true).get()}"
+ 
+             isDebuggable = true
+@@ -111,7 +163,6 @@ configure<ApplicationExtension> {
+         }
+ 
+         create("beta") {
+-            applicationIdSuffix = ".beta"
+             versionNameSuffix = projectVersionNameSuffix
+ 
+             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+@@ -122,6 +173,7 @@ configure<ApplicationExtension> {
+         named("release") {
+             versionNameSuffix = projectVersionNameSuffix
+ 
++            signingConfig = signingConfigs.getByName("release")
+             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+             isMinifyEnabled = true
+             isShrinkResources = true
+diff --git a/app/src/beta/res/values/strings.xml b/app/src/beta/res/values/strings.xml
+index 58ebad4c..335576e1 100644
+--- a/app/src/beta/res/values/strings.xml
++++ b/app/src/beta/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <item name="floris_app_name" translatable="false" type="string">FlorisBoard Beta</item>
++    <item name="floris_app_name" translatable="false" type="string">Yao Keyboard Beta</item>
+ </resources>
+diff --git a/app/src/debug/res/values/strings.xml b/app/src/debug/res/values/strings.xml
+index 096f5732..c9661908 100644
+--- a/app/src/debug/res/values/strings.xml
++++ b/app/src/debug/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <item name="floris_app_name" translatable="false" type="string">FlorisBoard Debug</item>
++    <item name="floris_app_name" translatable="false" type="string">Yao Keyboard Debug</item>
+ </resources>
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 675ce528..9ba969fa 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -35,10 +35,10 @@
+         android:allowBackup="true"
+         android:dataExtractionRules="@xml/backup_rules"
+         android:fullBackupContent="@xml/backup_rules"
+-        android:icon="@mipmap/floris_app_icon"
++        android:icon="@mipmap/yao_keyboard_icon"
+         android:label="@string/floris_app_name"
+         android:enableOnBackInvokedCallback="true"
+-        android:roundIcon="@mipmap/floris_app_icon_round"
++        android:roundIcon="@mipmap/yao_keyboard_icon_round"
+         android:supportsRtl="true"
+         android:theme="@style/FlorisAppTheme"
+         tools:targetApi="tiramisu">
+@@ -85,10 +85,10 @@
+         <!-- Main App Activity -->
+         <activity
+             android:name="dev.patrickgold.florisboard.app.FlorisAppActivity"
+-            android:icon="@mipmap/floris_app_icon"
++            android:icon="@mipmap/yao_keyboard_icon"
+             android:label="@string/settings__title"
+             android:launchMode="singleTask"
+-            android:roundIcon="@mipmap/floris_app_icon_round"
++            android:roundIcon="@mipmap/yao_keyboard_icon_round"
+             android:windowSoftInputMode="adjustResize"
+             android:theme="@style/FlorisAppTheme.Splash"
+             android:exported="true">
+@@ -116,10 +116,10 @@
+         <!-- Using an activity alias to disable/enable the app icon in the launcher -->
+         <activity-alias
+             android:name="dev.patrickgold.florisboard.SettingsLauncherAlias"
+-            android:icon="@mipmap/floris_app_icon"
++            android:icon="@mipmap/yao_keyboard_icon"
+             android:label="@string/floris_app_name"
+             android:launchMode="singleTask"
+-            android:roundIcon="@mipmap/floris_app_icon_round"
++            android:roundIcon="@mipmap/yao_keyboard_icon_round"
+             android:targetActivity="dev.patrickgold.florisboard.app.FlorisAppActivity"
+             android:theme="@style/FlorisAppTheme.Splash"
+             android:exported="true">
+@@ -133,7 +133,7 @@
+         <!-- Crash Dialog Activity -->
+         <activity
+             android:name="dev.patrickgold.florisboard.lib.crashutility.CrashDialogActivity"
+-            android:icon="@mipmap/floris_app_icon"
++            android:icon="@mipmap/yao_keyboard_icon"
+             android:label="@string/crash_dialog__title"
+             android:configChanges="orientation|screenSize"
+             android:theme="@style/CrashDialogTheme"/>
+diff --git a/app/src/main/res/drawable/ic_launcher_yao_prism_bg.xml b/app/src/main/res/drawable/ic_launcher_yao_prism_bg.xml
+new file mode 100644
+index 00000000..ad950ab8
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_launcher_yao_prism_bg.xml
+@@ -0,0 +1,42 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:aapt="http://schemas.android.com/aapt"
++    android:width="108dp"
++    android:height="108dp"
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++  <!-- Deep obsidian-indigo background for crisp solo contrast on any wallpaper -->
++  <path android:pathData="M0,0h108v108h-108z">
++    <aapt:attr name="android:fillColor">
++      <gradient
++          android:startX="0"
++          android:startY="0"
++          android:endX="108"
++          android:endY="108"
++          android:type="linear">
++        <item android:offset="0" android:color="#FF1E1B4B"/>
++        <item android:offset="0.55" android:color="#FF0D1226"/>
++        <item android:offset="1" android:color="#FF060913"/>
++      </gradient>
++    </aapt:attr>
++  </path>
++  <!-- Soft ambient glow behind the prism -->
++  <path android:pathData="M0,0h108v108h-108z">
++    <aapt:attr name="android:fillColor">
++      <gradient
++          android:centerX="54"
++          android:centerY="52"
++          android:gradientRadius="38"
++          android:type="radial">
++        <item android:offset="0" android:color="#556366F1"/>
++        <item android:offset="0.6" android:color="#1E38BDF8"/>
++        <item android:offset="1" android:color="#00000000"/>
++      </gradient>
++    </aapt:attr>
++  </path>
++  <!-- Subtle inner architectural frame -->
++  <path
++      android:pathData="M31,22 H77 A9,9 0 0,1 86,31 V77 A9,9 0 0,1 77,86 H31 A9,9 0 0,1 22,77 V31 A9,9 0 0,1 31,22 Z"
++      android:strokeColor="#40C4B5FD"
++      android:strokeWidth="1.6"/>
++</vector>
+diff --git a/app/src/main/res/drawable/ic_launcher_yao_prism_fg.xml b/app/src/main/res/drawable/ic_launcher_yao_prism_fg.xml
+new file mode 100644
+index 00000000..ba27f7a3
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_launcher_yao_prism_fg.xml
+@@ -0,0 +1,83 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:aapt="http://schemas.android.com/aapt"
++    android:width="108dp"
++    android:height="108dp"
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++  <group
++      android:pivotX="54"
++      android:pivotY="54"
++      android:scaleX="0.86"
++      android:scaleY="0.86">
++    <!-- Upper faceted crystal: ice-cyan to soft lavender -->
++    <path android:pathData="M54,21 L79,41 L54,61 L29,41 Z">
++      <aapt:attr name="android:fillColor">
++        <gradient
++            android:startX="29"
++            android:startY="21"
++            android:endX="79"
++            android:endY="61"
++            android:type="linear">
++          <item android:offset="0" android:color="#FF7DD3FC"/>
++          <item android:offset="0.52" android:color="#FFA5B4FC"/>
++          <item android:offset="1" android:color="#FFD8B4FE"/>
++        </gradient>
++      </aapt:attr>
++    </path>
++    <!-- Upper left facet specular bevel -->
++    <path android:pathData="M54,21 L54,61 L29,41 Z">
++      <aapt:attr name="android:fillColor">
++        <gradient
++            android:startX="29"
++            android:startY="21"
++            android:endX="54"
++            android:endY="61"
++            android:type="linear">
++          <item android:offset="0" android:color="#55FFFFFF"/>
++          <item android:offset="1" android:color="#00FFFFFF"/>
++        </gradient>
++      </aapt:attr>
++    </path>
++    <!-- Lower faceted crystal: crisp white to cool pearl slate -->
++    <path android:pathData="M54,47 L79,67 L54,87 L29,67 Z">
++      <aapt:attr name="android:fillColor">
++        <gradient
++            android:startX="29"
++            android:startY="47"
++            android:endX="79"
++            android:endY="87"
++            android:type="linear">
++          <item android:offset="0" android:color="#FFFFFFFF"/>
++          <item android:offset="0.58" android:color="#FFE2E8F0"/>
++          <item android:offset="1" android:color="#FFCBD5E1"/>
++        </gradient>
++      </aapt:attr>
++    </path>
++    <!-- Lower left facet specular bevel -->
++    <path android:pathData="M54,47 L54,87 L29,67 Z">
++      <aapt:attr name="android:fillColor">
++        <gradient
++            android:startX="29"
++            android:startY="47"
++            android:endX="54"
++            android:endY="87"
++            android:type="linear">
++          <item android:offset="0" android:color="#66FFFFFF"/>
++          <item android:offset="1" android:color="#00FFFFFF"/>
++        </gradient>
++      </aapt:attr>
++    </path>
++    <!-- Central deep indigo-violet eye diamond -->
++    <path
++        android:pathData="M54,43 L68,54 L54,65 L40,54 Z"
++        android:fillColor="#FF1E1B4B"/>
++    <!-- Luminous specular core dot -->
++    <path
++        android:pathData="M54,48.8 A5.2,5.2 0 1,1 54,59.2 A5.2,5.2 0 1,1 54,48.8 Z"
++        android:fillColor="#FF7DD3FC"/>
++    <path
++        android:pathData="M53.2,50.7 A2.3,2.3 0 1,1 53.2,55.3 A2.3,2.3 0 1,1 53.2,50.7 Z"
++        android:fillColor="#FFFFFFFF"/>
++  </group>
++</vector>
+diff --git a/app/src/main/res/drawable/ic_launcher_yao_prism_mono.xml b/app/src/main/res/drawable/ic_launcher_yao_prism_mono.xml
+new file mode 100644
+index 00000000..8bbc7f26
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_launcher_yao_prism_mono.xml
+@@ -0,0 +1,16 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp"
++    android:height="108dp"
++    android:viewportWidth="108"
++    android:viewportHeight="108">
++  <path
++      android:pathData="M54,21 L79,41 L66,51.4 L54,42 L42,51.4 L29,41 Z"
++      android:fillColor="#FFFFFFFF"/>
++  <path
++      android:pathData="M54,87 L79,67 L66,56.6 L54,66 L42,56.6 L29,67 Z"
++      android:fillColor="#FFFFFFFF"/>
++  <path
++      android:pathData="M54,49.2 A4.8,4.8 0 1,1 54,58.8 A4.8,4.8 0 1,1 54,49.2 Z"
++      android:fillColor="#FFFFFFFF"/>
++</vector>
+diff --git a/app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon.xml b/app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon.xml
+new file mode 100644
+index 00000000..5351a501
+--- /dev/null
++++ b/app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++  <background android:drawable="@drawable/ic_launcher_yao_prism_bg"/>
++  <foreground android:drawable="@drawable/ic_launcher_yao_prism_fg"/>
++  <monochrome android:drawable="@drawable/ic_launcher_yao_prism_mono"/>
++</adaptive-icon>
+diff --git a/app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon_round.xml b/app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon_round.xml
+new file mode 100644
+index 00000000..5351a501
+--- /dev/null
++++ b/app/src/main/res/mipmap-anydpi-v26/yao_keyboard_icon_round.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
++  <background android:drawable="@drawable/ic_launcher_yao_prism_bg"/>
++  <foreground android:drawable="@drawable/ic_launcher_yao_prism_fg"/>
++  <monochrome android:drawable="@drawable/ic_launcher_yao_prism_mono"/>
++</adaptive-icon>
+diff --git a/app/src/main/res/values/strings_dont_translate.xml b/app/src/main/res/values/strings_dont_translate.xml
+index 9b4167cc..cbd8ded1 100644
+--- a/app/src/main/res/values/strings_dont_translate.xml
++++ b/app/src/main/res/values/strings_dont_translate.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-    <item name="floris_app_name" translatable="false" type="string">@string/app_name</item>
++    <item name="floris_app_name" translatable="false" type="string">Yao Keyboard</item>
+ 
+     <string name="florisboard__repo_url" translatable="false">https://github.com/florisboard/florisboard</string>
+     <string name="florisboard__issue_tracker_url" translatable="false">https://github.com/florisboard/florisboard/issues</string>
+-- 
+2.47.3
+

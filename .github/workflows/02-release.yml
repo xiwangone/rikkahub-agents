@@ -21,6 +21,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 # 两个发版同时触发会同时 bump versionCode、同时推 master，必然冲突；
 # 后到的排队等前面的跑完再跑（cancel-in-progress: false），绝不中途取消——
@@ -163,6 +165,23 @@ jobs:
           done
           ls -la
 
+      - name: 生成校验和（SHA256SUMS 随 Release 发布）
+        run: |
+          cd app/build/outputs/apk
+          # 校验和覆盖全部 APK 与 v4 的 .idsig；文件名只留 basename，
+          # 下载者在本目录 sha256sum -c SHA256SUMS.txt 即可核对。
+          find . -name '*.apk' -o -name '*.idsig' | sort | while read -r f; do
+            sha256sum "$f"
+          done | sed 's|  \./[^ ]*/|  |' > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 生成构建来源证明（attestation）
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            app/build/outputs/apk/**/*.apk
+            app/build/outputs/apk/SHA256SUMS.txt
+
       - name: 创建/更新 Release 并上传
         run: |
           echo "Release TAG: $TAG (prerelease=$PRERELEASE)"
@@ -190,7 +209,12 @@ jobs:
           for apk in release/*.apk */release/*.apk; do
             [ -f "$apk" ] || continue
             gh release upload "$TAG" "$apk" --clobber
+            # v4 增量签名文件与 APK 同名发布，支持增量安装的安装器可用
+            if [ -f "$apk.idsig" ]; then
+              gh release upload "$TAG" "$apk.idsig" --clobber
+            fi
           done
+          gh release upload "$TAG" SHA256SUMS.txt --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.ver.outputs.tag }}

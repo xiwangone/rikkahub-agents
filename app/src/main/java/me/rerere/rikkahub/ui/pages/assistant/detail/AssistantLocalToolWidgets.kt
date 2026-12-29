@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -94,7 +95,21 @@ import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.hugeicons.stroke.VolumeLow
 import me.rerere.hugeicons.stroke.Wifi01
 import me.rerere.hugeicons.stroke.WorkflowCircle01
+import android.content.Context
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.keyboard.KeyboardCompanion
+import me.rerere.rikkahub.data.keyboard.KeyboardGuideAction
+import me.rerere.rikkahub.data.keyboard.KeyboardProbe
+import me.rerere.rikkahub.data.keyboard.KeyboardUpdateStatus
+import me.rerere.rikkahub.data.keyboard.KeyboardVariant
+import me.rerere.rikkahub.data.keyboard.keyboardReleasePageUrl
+import me.rerere.rikkahub.data.keyboard.pickKeyboardCompanionAsset
+import me.rerere.rikkahub.data.keyboard.resolveKeyboardGuideAction
+import me.rerere.rikkahub.data.keyboard.resolveKeyboardUpdate
+import me.rerere.rikkahub.utils.UiState
+import me.rerere.rikkahub.utils.UpdateChecker
+import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.PermissionHelper
 import me.rerere.rikkahub.data.ai.tools.local.TermuxIntegration
@@ -107,6 +122,9 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 /** 配套键盘四态：装没装、签名权限授予没、是不是当前输入法，三维缺一不可（#41）。 */
 internal enum class KeyboardCompanionStatus {
     NOT_INSTALLED,
+
+    /** 配套包名已检出但证书与本应用不一致，疑似冒充，单列明示。 */
+    CERT_MISMATCH,
     SIGNATURE_INCOMPATIBLE,
     NOT_ACTIVE_IME,
     READY,
@@ -116,18 +134,34 @@ internal fun resolveKeyboardCompanionStatus(
     installed: Boolean,
     permissionGranted: Boolean,
     isActiveIme: Boolean,
+    certMismatch: Boolean = false,
 ): KeyboardCompanionStatus = when {
     !installed -> KeyboardCompanionStatus.NOT_INSTALLED
+    // 证书不符是根因且涉及冒充风险，优先于其它状态明示
+    certMismatch -> KeyboardCompanionStatus.CERT_MISMATCH
     // 签名不兼容是根因，优先于未设为当前输入法提示，否则用户切了输入法仍绑不上
     !permissionGranted -> KeyboardCompanionStatus.SIGNATURE_INCOMPATIBLE
     !isActiveIme -> KeyboardCompanionStatus.NOT_ACTIVE_IME
     else -> KeyboardCompanionStatus.READY
 }
 
+/** 检出款式的展示名，状态文案据此区分「可用」与「已检出但签名不兼容」。 */
 @Composable
-internal fun KeyboardStatusRowSubtitle() {
-    val ctx = LocalContext.current
+private fun keyboardVariantLabel(variant: KeyboardVariant): String = stringResource(
+    when (variant) {
+        KeyboardVariant.COMPANION ->
+            R.string.assistant_page_local_tools_keyboard_variant_companion
+        KeyboardVariant.AGENT_KEYBOARD ->
+            R.string.assistant_page_local_tools_keyboard_variant_agent
+        KeyboardVariant.FLORISBOARD_PREVIEW ->
+            R.string.assistant_page_local_tools_keyboard_variant_preview
+    },
+)
 
+/** 探测选中的键盘目标，回到前台时刷新（装完/切换回来状态即更新）。 */
+@Composable
+internal fun rememberKeyboardProbe(): KeyboardProbe? {
+    val ctx = LocalContext.current
     var resumeTick by remember { mutableStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -138,40 +172,38 @@ internal fun KeyboardStatusRowSubtitle() {
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
+    return remember(resumeTick) {
+        KeyboardCompanion.select(KeyboardCompanion.probeAll(ctx))
+    }
+}
 
-    val installed =
-        remember(resumeTick) {
-            runCatching {
-                ctx.packageManager.getPackageInfo(KEYBOARD_PACKAGE, 0)
-                true
-            }.getOrDefault(false)
-        }
-    val isActiveIme =
-        remember(resumeTick) {
-            installed &&
-                runCatching {
-                    android.provider.Settings.Secure
-                        .getString(
-                            ctx.contentResolver,
-                            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD,
-                        )?.startsWith("$KEYBOARD_PACKAGE/") == true
-                }.getOrDefault(false)
-        }
-    // 第三维：签名级权限实际授予状态。装了不同签名的键盘包时权限不授予，
-    // 只查安装与当前输入法会误报可用（#41）。
-    val permissionGranted =
-        remember(resumeTick) {
-            installed &&
-                ctx.checkSelfPermission(KEYBOARD_API_PERMISSION) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
+@Composable
+internal fun KeyboardStatusRowSubtitle() {
+    val selected = rememberKeyboardProbe()
+    val status = resolveKeyboardCompanionStatus(
+        installed = selected != null,
+        // 可用维度含同签名/白名单放行：检出但不可用一律明示签名不兼容，不报可用
+        permissionGranted = selected?.usable == true,
+        isActiveIme = selected?.activeIme == true,
+        certMismatch = selected?.certMismatch == true,
+    )
+    val variantLabel = selected?.let { keyboardVariantLabel(it.target.variant) }.orEmpty()
 
     val (dotColor, label) =
-        when (resolveKeyboardCompanionStatus(installed, permissionGranted, isActiveIme)) {
+        when (status) {
             KeyboardCompanionStatus.NOT_INSTALLED -> {
                 androidx.compose.ui.graphics
                     .Color(0xFFEF4444) to
                     stringResource(R.string.assistant_page_local_tools_keyboard_status_not_installed)
+            }
+
+            KeyboardCompanionStatus.CERT_MISMATCH -> {
+                androidx.compose.ui.graphics
+                    .Color(0xFFEF4444) to
+                    stringResource(
+                        R.string.assistant_page_local_tools_keyboard_status_cert_mismatch,
+                        variantLabel,
+                    )
             }
 
             KeyboardCompanionStatus.SIGNATURE_INCOMPATIBLE -> {
@@ -179,40 +211,211 @@ internal fun KeyboardStatusRowSubtitle() {
                     .Color(0xFFEF4444) to
                     stringResource(
                         R.string.assistant_page_local_tools_keyboard_status_signature_incompatible,
+                        variantLabel,
                     )
             }
 
             KeyboardCompanionStatus.NOT_ACTIVE_IME -> {
                 androidx.compose.ui.graphics
                     .Color(0xFFF59E0B) to
-                    stringResource(R.string.assistant_page_local_tools_keyboard_status_installed)
+                    stringResource(
+                        R.string.assistant_page_local_tools_keyboard_status_installed,
+                        variantLabel,
+                    )
             }
 
             KeyboardCompanionStatus.READY -> {
                 androidx.compose.ui.graphics
                     .Color(0xFF22C55E) to
-                    stringResource(R.string.assistant_page_local_tools_keyboard_desc)
+                    stringResource(
+                        R.string.assistant_page_local_tools_keyboard_status_ready,
+                        variantLabel,
+                    )
             }
         }
 
-    androidx.compose.foundation.layout.Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        androidx.compose.foundation.Canvas(modifier = Modifier.size(10.dp)) {
-            drawCircle(color = dotColor)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        androidx.compose.foundation.layout.Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.size(10.dp)) {
+                drawCircle(color = dotColor)
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        KeyboardGuideButton(selected)
+        KeyboardVersionUpdateRow(selected)
+    }
+}
+
+/**
+ * 已装配套键盘的版本与更新检查：版本来自 PackageManager，最新版复用更新
+ * 检查的同发行版附件（附件名含 keyboard），有新版给下载按钮，无新版 /
+ * 检查失败 / 发行版无键盘附件都明示，不静默。未装配套键盘时状态行与
+ * 引导按钮已明示，这里不重复。
+ */
+@Composable
+internal fun KeyboardVersionUpdateRow(selected: KeyboardProbe?) {
+    if (selected?.target?.variant != KeyboardVariant.COMPANION) return
+    val installedVersion = selected.installedVersionName
+    val ctx = LocalContext.current
+    val updateChecker = org.koin.compose.koinInject<UpdateChecker>()
+    val updateState by updateChecker.updateState.collectAsStateWithLifecycle()
+
+    if (!installedVersion.isNullOrBlank()) {
         Text(
-            text = label,
+            text = stringResource(
+                R.string.assistant_page_local_tools_keyboard_version_installed,
+                installedVersion,
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    when (val state = updateState) {
+        is UiState.Loading, is UiState.Idle -> Text(
+            text = stringResource(
+                R.string.assistant_page_local_tools_keyboard_update_checking,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        is UiState.Error -> Text(
+            text = stringResource(
+                R.string.assistant_page_local_tools_keyboard_update_check_failed,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+
+        is UiState.Success -> {
+            val check = resolveKeyboardUpdate(
+                installedVersion = installedVersion,
+                releaseVersion = state.data.version,
+                downloads = state.data.downloads,
+            )
+            when (check.status) {
+                KeyboardUpdateStatus.UPDATE_AVAILABLE -> {
+                    Text(
+                        text = stringResource(
+                            R.string.assistant_page_local_tools_keyboard_update_available,
+                            check.latestVersion,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    check.asset?.let { asset ->
+                        TextButton(
+                            onClick = { updateChecker.downloadUpdate(ctx, asset) },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .assistant_page_local_tools_keyboard_update_download,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                KeyboardUpdateStatus.UP_TO_DATE -> Text(
+                    text = stringResource(
+                        R.string.assistant_page_local_tools_keyboard_update_up_to_date,
+                        check.latestVersion,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                KeyboardUpdateStatus.NO_ASSET -> Text(
+                    text = stringResource(
+                        R.string.assistant_page_local_tools_keyboard_update_no_asset,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+
+                // 未装已由状态行明示，这里不重复
+                KeyboardUpdateStatus.NOT_INSTALLED -> Unit
+            }
+        }
+    }
 }
 
-private const val KEYBOARD_PACKAGE = "dev.patrickgold.florisboard"
-private const val KEYBOARD_API_PERMISSION =
-    "dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API"
+/**
+ * 一键引导按钮：未安装/签名不兼容给同发行版配套键盘下载入口，
+ * 已安装未启用跳系统输入法设置，未设当前弹出切换面板，就绪时不显示。
+ * 下载入口复用更新检查的发行附件列表，挑不到键盘附件时打开发行页。
+ */
+@Composable
+internal fun KeyboardGuideButton(selected: KeyboardProbe?) {
+    val action = resolveKeyboardGuideAction(selected)
+    if (action == KeyboardGuideAction.NONE) return
+    val ctx = LocalContext.current
+    val toaster = LocalToaster.current
+    val updateChecker = org.koin.compose.koinInject<UpdateChecker>()
+    val guideFailedText =
+        stringResource(R.string.assistant_page_local_tools_keyboard_guide_failed)
+    val label = stringResource(
+        when (action) {
+            KeyboardGuideAction.DOWNLOAD_COMPANION ->
+                R.string.assistant_page_local_tools_keyboard_guide_download
+            KeyboardGuideAction.OPEN_IME_SETTINGS ->
+                R.string.assistant_page_local_tools_keyboard_guide_enable
+            KeyboardGuideAction.SHOW_IME_PICKER ->
+                R.string.assistant_page_local_tools_keyboard_guide_switch
+            KeyboardGuideAction.NONE ->
+                R.string.assistant_page_local_tools_keyboard_guide_download
+        },
+    )
+    TextButton(
+        onClick = {
+            when (action) {
+                KeyboardGuideAction.DOWNLOAD_COMPANION -> {
+                    val downloads =
+                        (updateChecker.updateState.value as? UiState.Success)
+                            ?.data?.downloads.orEmpty()
+                    val asset = pickKeyboardCompanionAsset(downloads)
+                    if (asset != null) {
+                        updateChecker.downloadUpdate(ctx, asset)
+                    } else {
+                        ctx.openUrl(keyboardReleasePageUrl(BuildConfig.UPDATE_API_URL))
+                    }
+                }
+
+                KeyboardGuideAction.OPEN_IME_SETTINGS -> {
+                    val opened = runCatching {
+                        ctx.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS,
+                            ),
+                        )
+                    }.isSuccess
+                    if (!opened) toaster.show(guideFailedText, type = ToastType.Error)
+                }
+
+                KeyboardGuideAction.SHOW_IME_PICKER -> {
+                    val shown = runCatching {
+                        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE)
+                            as android.view.inputmethod.InputMethodManager
+                        imm.showInputMethodPicker()
+                    }.isSuccess
+                    if (!shown) toaster.show(guideFailedText, type = ToastType.Error)
+                }
+
+                KeyboardGuideAction.NONE -> Unit
+            }
+        },
+    ) {
+        Text(label)
+    }
+}
 
 @Composable
 internal fun PermissionedSwitch(

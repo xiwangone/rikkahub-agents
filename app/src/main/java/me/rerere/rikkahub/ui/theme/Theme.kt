@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,9 +24,13 @@ import androidx.core.view.WindowCompat
 import me.rerere.rikkahub.ui.context.LocalActivityResultRegistryOrNull
 import me.rerere.rikkahub.utils.getActivity
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.keyboard.KeyboardApiClient
+import me.rerere.rikkahub.data.keyboard.setThemeMode
 import me.rerere.rikkahub.ui.hooks.rememberAmoledDarkMode
 import me.rerere.rikkahub.ui.hooks.rememberCurrentColorMode
 import me.rerere.rikkahub.ui.hooks.rememberUserSettingsState
+import me.rerere.rikkahub.ui.hooks.toKeyboardThemeMode
+import org.koin.compose.koinInject
 
 private val ExtendLightColors = lightExtendColors()
 private val ExtendDarkColors = darkExtendColors()
@@ -48,6 +53,18 @@ fun RikkahubTheme(
     content: @Composable () -> Unit,
 ) {
     val settings by rememberUserSettingsState()
+
+    // 主题深浅变化时下发给配套键盘跟随。只下发与持久化模式一致的那棵主题树：
+    // 终端页等嵌套的强制深色主题不代表用户主题，不下发。失败不阻塞界面，
+    // 客户端已记日志；未装键盘时同样只记日志不打扰。
+    val storedColorMode = rememberCurrentColorMode()
+    val keyboardApiClient = koinInject<KeyboardApiClient>()
+    LaunchedEffect(colorMode, storedColorMode) {
+        if (colorMode == storedColorMode) {
+            // 客户端以 Result 返回并自记日志，不抛异常阻塞界面。
+            keyboardApiClient.setThemeMode(colorMode.toKeyboardThemeMode())
+        }
+    }
 
     val darkTheme =
         when (colorMode) {

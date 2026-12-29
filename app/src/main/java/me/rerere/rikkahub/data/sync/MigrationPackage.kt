@@ -221,14 +221,16 @@ object MigrationPackage {
     const val SCHEDULED_JOBS_NAME = "scheduled_jobs.json"
     const val TOOL_APPROVALS_NAME = "tool_approvals.json"
     const val APP_CONFIG_NAME = "app_config.json"
+    const val KEYBOARD_SETTINGS_NAME = "keyboard_settings.json"
 
     /**
      * 结构版本：加字段/改语义时递增，导入侧据此拒绝不兼容的包。
      * v2：新增 ssh_hosts.json / scheduled_jobs.json 两段（可选，旧包 v1 仍可导入）。
      * v3：新增 tool_approvals.json 段（可选，旧包 v1/v2 仍可导入，授权保持本机现状）。
      * v4：新增 app_config.json 段（可选，旧包 v1-v3 仍可导入，独立配置保持本机现状）。
+     * v5：新增 keyboard_settings.json 段（可选，旧包 v1-v4 仍可导入，键盘配置保持本机现状）。
      */
-    const val CURRENT_VERSION = 4
+    const val CURRENT_VERSION = 5
 
     private val migrationJson = Json {
         ignoreUnknownKeys = true
@@ -286,6 +288,7 @@ object MigrationPackage {
                 "$DIR/$SCHEDULED_JOBS_NAME",
                 "$DIR/$TOOL_APPROVALS_NAME",
                 "$DIR/$APP_CONFIG_NAME",
+                "$DIR/$KEYBOARD_SETTINGS_NAME",
             )
         }
 }
@@ -301,6 +304,53 @@ fun encodeAppConfigBackup(config: AppConfigBackup): String =
 /** 解析独立配置段；非法 JSON 返回 null（不静默当成空配置，避免「导入后配置全没了」）。 */
 fun parseAppConfigBackup(raw: String): AppConfigBackup? =
     runCatching { appConfigJson.decodeFromString<AppConfigBackup>(raw) }.getOrNull()?.sanitized()
+
+/**
+ * 配套键盘设置段：键盘侧导出的设置 JSON 原样内嵌为字符串字段，
+ * 本应用不解析其内部结构（键盘侧 schema 自行演进），只做格式版本与
+ * 大小校验。大小上限与 binder 事务容量对齐，超限明示失败不截断。
+ */
+@Serializable
+data class KeyboardSettingsBackup(
+    val format: Int = CURRENT_FORMAT,
+    val settingsJson: String = "",
+) {
+    companion object {
+        const val CURRENT_FORMAT = 1
+
+        /** 设置 JSON 字符上限：导出/导入都走 binder 事务，超限无法可靠传输。 */
+        const val MAX_SETTINGS_CHARS = 512 * 1024
+    }
+}
+
+/**
+ * 编码键盘设置段；设置为空或超限返回 null，调用方明示「键盘设置未进包」，
+ * 不写空段冒充已备份。
+ */
+fun encodeKeyboardSettingsBackup(settingsJson: String): String? {
+    if (settingsJson.isBlank() ||
+        settingsJson.length > KeyboardSettingsBackup.MAX_SETTINGS_CHARS
+    ) {
+        return null
+    }
+    return appConfigJson.encodeToString(
+        KeyboardSettingsBackup(settingsJson = settingsJson),
+    )
+}
+
+/**
+ * 解析键盘设置段，返回键盘侧设置 JSON 原文；非法 JSON、格式版本不认识、
+ * 内容为空或超限一律返回 null（不静默当成空配置写回键盘）。
+ */
+fun parseKeyboardSettingsBackup(raw: String): String? =
+    runCatching { appConfigJson.decodeFromString<KeyboardSettingsBackup>(raw) }
+        .getOrNull()
+        ?.takeIf {
+            it.format == KeyboardSettingsBackup.CURRENT_FORMAT &&
+                it.settingsJson.isNotBlank() &&
+                it.settingsJson.length <= KeyboardSettingsBackup.MAX_SETTINGS_CHARS
+        }
+        ?.settingsJson
 
 private const val ZIP_BUFFER_SIZE = 64 * 1024
 private const val STALE_TEMP_MAX_AGE_MS = 2L * 60 * 60 * 1000

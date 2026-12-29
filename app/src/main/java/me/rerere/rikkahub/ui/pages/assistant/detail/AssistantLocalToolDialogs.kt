@@ -406,7 +406,12 @@ internal fun AssistantLocalToolDialogs(
         AlertDialog(
             onDismissRequest = { onDismissKeyboardSetupDialog() },
             title = { Text(stringResource(R.string.assistant_page_local_tools_keyboard_setup_title)) },
-            text = { Text(stringResource(R.string.assistant_page_local_tools_keyboard_setup_message)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.assistant_page_local_tools_keyboard_setup_message))
+                    KeyboardGuideButton(rememberKeyboardProbe())
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { onDismissKeyboardSetupDialog() }) {
                     Text(stringResource(R.string.assistant_page_local_tools_dialog_dismiss))

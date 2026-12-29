@@ -402,6 +402,13 @@ class SettingsStore(
         val AGY_MCP_MOUNT_ENABLED = booleanPreferencesKey("agy_mcp_mount_enabled")
         val AGY_AUTO_CONNECT = booleanPreferencesKey("agy_auto_connect")
         val AGY_TURBO_ENABLED = booleanPreferencesKey("agy_turbo_enabled")
+        val AGY_TURBO_BY_CHANNEL = stringPreferencesKey("agy_turbo_by_channel")
+        val AGY_DEFAULT_MODE = stringPreferencesKey("agy_default_mode")
+        val AGY_DEFAULT_MODEL = stringPreferencesKey("agy_default_model")
+        val AGY_DEFAULT_CWD = stringPreferencesKey("agy_default_cwd")
+        val AGY_RECONNECT_MAX_ATTEMPTS = intPreferencesKey("agy_reconnect_max_attempts")
+        val AGY_RECONNECT_BASE_DELAY_SECONDS = intPreferencesKey("agy_reconnect_base_delay_seconds")
+        val AGY_USAGE_REFRESH_MINUTES = intPreferencesKey("agy_usage_refresh_minutes")
 
         // 终端快捷命令：全局默认套（JSON：List<TerminalQuickCommand>?，null = 未改过用预设）
         val TERMINAL_QUICK_COMMANDS_DEFAULT = stringPreferencesKey("terminal_quick_commands_default")
@@ -660,6 +667,15 @@ class SettingsStore(
                     agyMcpMountEnabled = prefs[AGY_MCP_MOUNT_ENABLED] ?: false,
                     agyAutoConnect = prefs[AGY_AUTO_CONNECT] ?: false,
                     agyTurboEnabled = prefs[AGY_TURBO_ENABLED] ?: false,
+                    agyTurboByChannel = decodePrefOrDefault<Map<String, Boolean>>(
+                        prefs[AGY_TURBO_BY_CHANNEL], emptyMap(),
+                    ),
+                    agyDefaultMode = prefs[AGY_DEFAULT_MODE] ?: "",
+                    agyDefaultModel = prefs[AGY_DEFAULT_MODEL] ?: "",
+                    agyDefaultCwd = prefs[AGY_DEFAULT_CWD] ?: "",
+                    agyReconnectMaxAttempts = prefs[AGY_RECONNECT_MAX_ATTEMPTS] ?: 3,
+                    agyReconnectBaseDelaySeconds = prefs[AGY_RECONNECT_BASE_DELAY_SECONDS] ?: 2,
+                    agyUsageRefreshMinutes = prefs[AGY_USAGE_REFRESH_MINUTES] ?: 0,
                     terminalQuickCommandsDefault = decodePrefOrDefault<List<TerminalQuickCommand>?>(prefs[TERMINAL_QUICK_COMMANDS_DEFAULT], null),
                     terminalQuickCommandsByWorkspace = decodePrefOrDefault<Map<String, List<TerminalQuickCommand>>>(prefs[TERMINAL_QUICK_COMMANDS_BY_WORKSPACE], emptyMap()),
                     terminalCustomKeys = decodePrefOrDefault<List<TerminalCustomKey>>(prefs[TERMINAL_CUSTOM_KEYS], emptyList()),

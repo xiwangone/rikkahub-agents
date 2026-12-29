@@ -395,6 +395,7 @@ class S3Sync(
             file = backupFile,
             credentialCount = logical.credentialCount,
             undecryptableCredentials = logical.undecryptableCredentials,
+            keyboardSettingsError = logical.keyboardSettingsError,
             providersIncluded = logical.providersIncluded,
             encryptionPassword = encryptionPassword,
             excludedEntryCount = excludedEntryCount,

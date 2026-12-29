@@ -69,6 +69,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.RikkaDeleteConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupRunState
+import me.rerere.rikkahub.ui.pages.backup.keyboardSettingsBackupErrorRes
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import me.rerere.rikkahub.ui.pages.backup.S3BackupItemsSelector
 import me.rerere.rikkahub.ui.pages.backup.components.BackupEncryptionDialog
@@ -119,6 +120,14 @@ fun S3Tab(
                 is BackupRunState.BackupSucceeded -> {
                     isBackingUp = false
                     val undecryptable = state.stats.undecryptableCredentials
+                    state.stats.keyboardSettingsError?.let { keyboardError ->
+                        toaster.show(
+                            resources.getString(
+                                keyboardSettingsBackupErrorRes(keyboardError),
+                            ),
+                            type = ToastType.Warning,
+                        )
+                    }
                     if (state.stats.excludedEntryCount > 0) {
                         toaster.show(
                             resources.getString(

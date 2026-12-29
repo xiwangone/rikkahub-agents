@@ -1,0 +1,686 @@
+From 0a9c6f7edce99ad3853ca15edc5a1d87ddb43bc1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 13 May 2026 21:14:02 +0000
+Subject: [PATCH 1/5] Add agent keyboard AIDL API backend
+
+Signature-protected AIDL service so a co-signed companion app can drive
+the IME programmatically (type, read, delete, navigate the active field)
+without an accessibility service. Existing keyboard behaviour is
+unchanged: the service runs alongside the IME and only acts while an
+InputConnection is live.
+
+Surface: connect / getApiVersion, typeText / pressKey / deleteChars /
+clearField, getCurrentText / getSelectedText / getEditorInfo,
+setCursorPosition / selectRange.
+
+Layers: signature-level permission
+wo.yao.keyboard.permission.AGENT_KEYBOARD_API, per-bind session
+token, token-bucket rate limiter (120 chars/s, 240 burst), password and
+sensitive-field rejection. Bind action:
+wo.yao.keyboard.api.action.BIND. The AIDL package stays
+dev.patrickgold.florisboard.api so the interface descriptor is stable.
+---
+ app/build.gradle.kts                          |   1 +
+ app/src/main/AndroidManifest.xml              |  20 ++
+ .../florisboard/api/EditorInfoBundle.aidl     |   4 +
+ .../florisboard/api/IKeyboardApi.aidl         |  37 +++
+ .../florisboard/FlorisImeService.kt           |   4 +
+ .../florisboard/api/EditorInfoBundle.kt       |  64 +++++
+ .../florisboard/api/KeyboardApiImpl.kt        | 245 ++++++++++++++++++
+ .../florisboard/api/KeyboardApiService.kt     |  58 +++++
+ .../florisboard/api/RateLimiter.kt            |  57 ++++
+ .../florisboard/api/SessionManager.kt         |  70 +++++
+ 10 files changed, 560 insertions(+)
+ create mode 100644 app/src/main/aidl/dev/patrickgold/florisboard/api/EditorInfoBundle.aidl
+ create mode 100644 app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/EditorInfoBundle.kt
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/RateLimiter.kt
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 68756ad5..94f4abb6 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -96,6 +96,7 @@ configure<ApplicationExtension> {
+     }
+ 
+     buildFeatures {
++        aidl = true
+         buildConfig = true
+         compose = true
+     }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 21968545..675ce528 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -8,6 +8,15 @@
+     <!-- Permission needed to create notifications on devices running Android 13+ -->
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ 
++    <!-- Agent Keyboard API: signature-protected permission. Only apps signed with
++         the same key as this keyboard can bind to KeyboardApiService and drive
++         the IME programmatically. -->
++    <permission
++        android:name="wo.yao.keyboard.permission.AGENT_KEYBOARD_API"
++        android:protectionLevel="signature"
++        android:label="@string/floris_app_name"/>
++    <uses-permission android:name="wo.yao.keyboard.permission.AGENT_KEYBOARD_API"/>
++
+     <!-- Android 11+ only: Define that FlorisBoard requests to see all apps that
+           ship with an IME or Spell Check service. This is used to guide the user
+           in the Settings Ui why FlorisBoard may not be working.
+@@ -50,6 +59,17 @@
+             <meta-data android:name="android.view.im" android:resource="@xml/method"/>
+         </service>
+ 
++        <!-- Agent Keyboard API service: bound by agent apps to drive the IME via AIDL.
++             Protected by a signature-level permission so only co-signed apps can bind. -->
++        <service
++            android:name="dev.patrickgold.florisboard.api.KeyboardApiService"
++            android:permission="wo.yao.keyboard.permission.AGENT_KEYBOARD_API"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="wo.yao.keyboard.api.action.BIND"/>
++            </intent-filter>
++        </service>
++
+         <!-- Spellchecker service -->
+         <service
+             android:name="dev.patrickgold.florisboard.FlorisSpellCheckerService"
+diff --git a/app/src/main/aidl/dev/patrickgold/florisboard/api/EditorInfoBundle.aidl b/app/src/main/aidl/dev/patrickgold/florisboard/api/EditorInfoBundle.aidl
+new file mode 100644
+index 00000000..3a1185e7
+--- /dev/null
++++ b/app/src/main/aidl/dev/patrickgold/florisboard/api/EditorInfoBundle.aidl
+@@ -0,0 +1,4 @@
++// EditorInfoBundle.aidl — Parcelable describing the currently focused editor.
++package dev.patrickgold.florisboard.api;
++
++parcelable EditorInfoBundle;
+diff --git a/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl b/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+new file mode 100644
+index 00000000..007910ea
+--- /dev/null
++++ b/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+@@ -0,0 +1,37 @@
++// IKeyboardApi.aidl — the agent-keyboard remote API surface.
++//
++// All methods (except connect()) require the session token returned by
++// connect(). The token is invalidated when the binding is dropped or the
++// IME service is destroyed.
++//
++// All boolean-returning methods return true on success and false when the
++// operation cannot be performed (no active InputConnection, rate-limited,
++// password field, etc.). String-returning methods return null in those cases.
++package dev.patrickgold.florisboard.api;
++
++import dev.patrickgold.florisboard.api.EditorInfoBundle;
++
++interface IKeyboardApi {
++
++    // Handshake — returns a session token for this bind. Returns null if the
++    // caller is not authorised (signature permission missing).
++    String connect();
++
++    // Returns the protocol version implemented by this keyboard.
++    int getApiVersion();
++
++    // Core text actions
++    boolean typeText(String token, String text);
++    boolean pressKey(String token, int keyCode);
++    boolean deleteChars(String token, int count);
++    boolean clearField(String token);
++
++    // Read
++    String getCurrentText(String token);
++    String getSelectedText(String token);
++    EditorInfoBundle getEditorInfo(String token);
++
++    // Cursor
++    boolean setCursorPosition(String token, int pos);
++    boolean selectRange(String token, int start, int end);
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisImeService.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisImeService.kt
+index 9d06af49..a652ed98 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisImeService.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisImeService.kt
+@@ -95,6 +95,10 @@ class FlorisImeService : LifecycleInputMethodService() {
+             return FlorisImeServiceReference.get()?.currentInputConnection
+         }
+ 
++        fun currentInputEditorInfo(): EditorInfo? {
++            return FlorisImeServiceReference.get()?.currentInputEditorInfo
++        }
++
+         fun inputFeedbackController(): InputFeedbackController? {
+             return FlorisImeServiceReference.get()?.inputFeedbackController
+         }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/EditorInfoBundle.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/EditorInfoBundle.kt
+new file mode 100644
+index 00000000..e73aec4c
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/EditorInfoBundle.kt
+@@ -0,0 +1,64 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import android.os.Parcel
++import android.os.Parcelable
++
++/**
++ * Snapshot of the currently focused editor, returned to remote agents over AIDL.
++ *
++ * Only carries fields useful for deciding *what* to type and *whether* typing
++ * is safe. The raw [android.view.inputmethod.EditorInfo] is intentionally not
++ * exposed: it may include bundles owned by the host app.
++ */
++data class EditorInfoBundle(
++    val packageName: String?,
++    val fieldHint: String?,
++    val inputType: Int,
++    val imeOptions: Int,
++    val isPassword: Boolean,
++    val isMultiLine: Boolean,
++    val selectionStart: Int,
++    val selectionEnd: Int,
++) : Parcelable {
++
++    override fun describeContents(): Int = 0
++
++    override fun writeToParcel(dest: Parcel, flags: Int) {
++        dest.writeString(packageName)
++        dest.writeString(fieldHint)
++        dest.writeInt(inputType)
++        dest.writeInt(imeOptions)
++        dest.writeInt(if (isPassword) 1 else 0)
++        dest.writeInt(if (isMultiLine) 1 else 0)
++        dest.writeInt(selectionStart)
++        dest.writeInt(selectionEnd)
++    }
++
++    companion object {
++        @JvmField
++        val CREATOR: Parcelable.Creator<EditorInfoBundle> = object : Parcelable.Creator<EditorInfoBundle> {
++            override fun createFromParcel(source: Parcel): EditorInfoBundle = EditorInfoBundle(
++                packageName = source.readString(),
++                fieldHint = source.readString(),
++                inputType = source.readInt(),
++                imeOptions = source.readInt(),
++                isPassword = source.readInt() != 0,
++                isMultiLine = source.readInt() != 0,
++                selectionStart = source.readInt(),
++                selectionEnd = source.readInt(),
++            )
++
++            override fun newArray(size: Int): Array<EditorInfoBundle?> = arrayOfNulls(size)
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+new file mode 100644
+index 00000000..b9562723
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -0,0 +1,245 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import android.os.Binder
++import android.os.Handler
++import android.os.Looper
++import android.text.InputType
++import android.view.KeyEvent
++import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.ExtractedTextRequest
++import dev.patrickgold.florisboard.FlorisImeService
++import dev.patrickgold.florisboard.lib.devtools.LogTopic
++import dev.patrickgold.florisboard.lib.devtools.flogInfo
++import dev.patrickgold.florisboard.lib.devtools.flogWarning
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.atomic.AtomicReference
++
++/**
++ * Implementation of the agent-keyboard AIDL surface.
++ *
++ * Each binder call:
++ *   1. Validates the session token (except [connect]).
++ *   2. Refuses to operate on password / sensitive fields where applicable.
++ *   3. For text-producing calls, charges the rate limiter.
++ *   4. Hops to the main thread to talk to InputConnection safely.
++ */
++class KeyboardApiImpl(
++    private val sessionManager: SessionManager,
++    private val rateLimiter: RateLimiter,
++) : IKeyboardApi.Stub() {
++
++    private val mainHandler = Handler(Looper.getMainLooper())
++
++    override fun connect(): String? {
++        val uid = Binder.getCallingUid()
++        val pid = Binder.getCallingPid()
++        val token = sessionManager.newSession(uid, pid)
++        flogInfo(LogTopic.IMS_EVENTS) { "Issued session token to uid=$uid pid=$pid" }
++        rateLimiter.reset()
++        return token
++    }
++
++    override fun getApiVersion(): Int = API_VERSION
++
++    override fun typeText(token: String?, text: String?): Boolean {
++        if (!sessionManager.isValid(token)) return false
++        val payload = text ?: return false
++        if (payload.isEmpty()) return true
++        if (!rateLimiter.tryConsume(payload.length)) {
++            flogWarning(LogTopic.IMS_EVENTS) { "typeText rejected: rate limit" }
++            return false
++        }
++        return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
++            if (info.isSensitive()) {
++                flogWarning(LogTopic.IMS_EVENTS) { "typeText rejected: sensitive field" }
++                return@runOnMain false
++            }
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            ic.commitText(payload, 1)
++            true
++        }
++    }
++
++    override fun pressKey(token: String?, keyCode: Int): Boolean {
++        if (!sessionManager.isValid(token)) return false
++        if (!rateLimiter.tryConsume(1)) return false
++        return runOnMain {
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
++            val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
++            val a = ic.sendKeyEvent(down)
++            val b = ic.sendKeyEvent(up)
++            a && b
++        }
++    }
++
++    override fun deleteChars(token: String?, count: Int): Boolean {
++        if (!sessionManager.isValid(token)) return false
++        if (count <= 0) return true
++        if (!rateLimiter.tryConsume(count)) return false
++        return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
++            if (info.isSensitive()) return@runOnMain false
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            ic.deleteSurroundingText(count, 0)
++        }
++    }
++
++    override fun clearField(token: String?): Boolean {
++        if (!sessionManager.isValid(token)) return false
++        return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
++            if (info.isSensitive()) return@runOnMain false
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            val before = ic.getTextBeforeCursor(MAX_FIELD_READ, 0)?.length ?: 0
++            val after = ic.getTextAfterCursor(MAX_FIELD_READ, 0)?.length ?: 0
++            if (before + after == 0) return@runOnMain true
++            if (!rateLimiter.tryConsume(before + after)) return@runOnMain false
++            ic.beginBatchEdit()
++            try {
++                ic.deleteSurroundingText(before, after)
++            } finally {
++                ic.endBatchEdit()
++            }
++            true
++        }
++    }
++
++    override fun getCurrentText(token: String?): String? {
++        if (!sessionManager.isValid(token)) return null
++        return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
++            if (info.isSensitive()) return@runOnMain null
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain null
++            val req = ExtractedTextRequest().apply {
++                hintMaxChars = MAX_FIELD_READ
++                hintMaxLines = MAX_FIELD_LINES
++            }
++            ic.getExtractedText(req, 0)?.text?.toString()
++        }
++    }
++
++    override fun getSelectedText(token: String?): String? {
++        if (!sessionManager.isValid(token)) return null
++        return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
++            if (info.isSensitive()) return@runOnMain null
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain null
++            ic.getSelectedText(0)?.toString()
++        }
++    }
++
++    override fun getEditorInfo(token: String?): EditorInfoBundle? {
++        if (!sessionManager.isValid(token)) return null
++        return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
++            val ic = FlorisImeService.currentInputConnection()
++            val extracted = ic?.getExtractedText(ExtractedTextRequest(), 0)
++            EditorInfoBundle(
++                packageName = info.packageName,
++                fieldHint = info.hintText?.toString(),
++                inputType = info.inputType,
++                imeOptions = info.imeOptions,
++                isPassword = info.isPassword(),
++                isMultiLine = info.isMultiLine(),
++                selectionStart = extracted?.selectionStart ?: info.initialSelStart,
++                selectionEnd = extracted?.selectionEnd ?: info.initialSelEnd,
++            )
++        }
++    }
++
++    override fun setCursorPosition(token: String?, pos: Int): Boolean {
++        if (!sessionManager.isValid(token)) return false
++        if (pos < 0) return false
++        return runOnMain {
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            ic.setSelection(pos, pos)
++        }
++    }
++
++    override fun selectRange(token: String?, start: Int, end: Int): Boolean {
++        if (!sessionManager.isValid(token)) return false
++        if (start < 0 || end < 0) return false
++        return runOnMain {
++            val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain false
++            ic.setSelection(start, end)
++        }
++    }
++
++    /** Runs [block] on the IME main thread and blocks until it returns. */
++    private fun <T> runOnMain(block: () -> T): T {
++        if (Looper.myLooper() == Looper.getMainLooper()) {
++            return block()
++        }
++        val latch = CountDownLatch(1)
++        val ref = AtomicReference<Any?>(null)
++        val errRef = AtomicReference<Throwable?>(null)
++        mainHandler.post {
++            try {
++                ref.set(block() as Any?)
++            } catch (t: Throwable) {
++                errRef.set(t)
++            } finally {
++                latch.countDown()
++            }
++        }
++        try {
++            latch.await()
++        } catch (_: InterruptedException) {
++            Thread.currentThread().interrupt()
++            return null as T
++        }
++        errRef.get()?.let { throw it }
++        return ref.get() as T
++    }
++
++    companion object {
++        const val API_VERSION = 1
++        private const val MAX_FIELD_READ = 1_000_000
++        private const val MAX_FIELD_LINES = 100_000
++
++        private fun EditorInfo.isPassword(): Boolean {
++            val cls = inputType and InputType.TYPE_MASK_CLASS
++            val variation = inputType and InputType.TYPE_MASK_VARIATION
++            return when (cls) {
++                InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
++                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
++                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
++                InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
++                else -> false
++            }
++        }
++
++        private fun EditorInfo.isMultiLine(): Boolean {
++            return (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0 ||
++                (inputType and InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0
++        }
++
++        private fun EditorInfo.isSensitive(): Boolean {
++            if (isPassword()) return true
++            val noPersonalizedLearning =
++                (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
++            // Don't auto-reject just because of no-personalized-learning; password is the
++            // only hard block. But we do refuse if the field declares NO_LEARNING *and*
++            // has a sensitive class flag set.
++            val cls = inputType and InputType.TYPE_MASK_CLASS
++            val variation = inputType and InputType.TYPE_MASK_VARIATION
++            val sensitiveVariation = cls == InputType.TYPE_CLASS_TEXT &&
++                (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
++                    variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) &&
++                noPersonalizedLearning
++            return sensitiveVariation
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+new file mode 100644
+index 00000000..acd38272
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import android.app.Service
++import android.content.Intent
++import android.os.IBinder
++import dev.patrickgold.florisboard.lib.devtools.LogTopic
++import dev.patrickgold.florisboard.lib.devtools.flogInfo
++
++/**
++ * Bound service that exposes the [IKeyboardApi] AIDL surface to agent apps
++ * signed with the same key as the keyboard (enforced via signature-level
++ * permission declared in AndroidManifest.xml).
++ *
++ * The service is intentionally separate from [dev.patrickgold.florisboard.FlorisImeService]:
++ * the IME service is bound by the system on its own permission
++ * (BIND_INPUT_METHOD); mixing the two would require holding both permissions.
++ * Keeping them separate lets the OS manage the IME lifecycle normally while
++ * agents bind to this service on demand. The API still reaches into the live
++ * IME via [dev.patrickgold.florisboard.FlorisImeService] companion helpers.
++ */
++class KeyboardApiService : Service() {
++
++    private val sessionManager = SessionManager()
++    private val rateLimiter = RateLimiter()
++    private val impl by lazy { KeyboardApiImpl(sessionManager, rateLimiter) }
++
++    override fun onBind(intent: Intent?): IBinder {
++        flogInfo(LogTopic.IMS_EVENTS) { "Agent bound to KeyboardApiService" }
++        return impl
++    }
++
++    override fun onUnbind(intent: Intent?): Boolean {
++        flogInfo(LogTopic.IMS_EVENTS) { "Agent unbound from KeyboardApiService" }
++        sessionManager.revokeAll()
++        rateLimiter.reset()
++        return false
++    }
++
++    override fun onDestroy() {
++        sessionManager.revokeAll()
++        super.onDestroy()
++    }
++
++    companion object {
++        const val ACTION_BIND = "wo.yao.keyboard.api.action.BIND"
++        const val PERMISSION = "wo.yao.keyboard.permission.AGENT_KEYBOARD_API"
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/RateLimiter.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/RateLimiter.kt
+new file mode 100644
+index 00000000..c190e4d9
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/RateLimiter.kt
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++/**
++ * Token-bucket rate limiter used to cap how fast a remote agent can push
++ * characters into the active editor. The default capacity (240) lets short
++ * bursts (a few words) through unimpeded while sustaining the configured
++ * refill rate (120 chars/sec).
++ *
++ * Thread-safe; all state mutation happens under a single intrinsic lock.
++ */
++class RateLimiter(
++    private val refillPerSecond: Double = 120.0,
++    private val burstCapacity: Double = 240.0,
++) {
++    private val lock = Any()
++    private var tokens: Double = burstCapacity
++    private var lastRefillNs: Long = System.nanoTime()
++
++    /** Returns true if [cost] tokens were available and consumed. */
++    fun tryConsume(cost: Int): Boolean {
++        if (cost <= 0) return true
++        synchronized(lock) {
++            refill()
++            if (tokens >= cost) {
++                tokens -= cost
++                return true
++            }
++            return false
++        }
++    }
++
++    fun reset() {
++        synchronized(lock) {
++            tokens = burstCapacity
++            lastRefillNs = System.nanoTime()
++        }
++    }
++
++    private fun refill() {
++        val now = System.nanoTime()
++        val elapsedSec = (now - lastRefillNs) / 1_000_000_000.0
++        if (elapsedSec > 0) {
++            tokens = (tokens + elapsedSec * refillPerSecond).coerceAtMost(burstCapacity)
++            lastRefillNs = now
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt
+new file mode 100644
+index 00000000..6dc6a516
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt
+@@ -0,0 +1,70 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import java.security.SecureRandom
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicLong
++
++/**
++ * Issues and validates per-bind session tokens for the keyboard API.
++ *
++ * The signature-level permission already gates which apps can bind to the
++ * service. The token adds a second factor that ties each call to a specific
++ * handshake — making confused-deputy attacks where an unrelated component
++ * obtains a binder reference and replays calls considerably harder.
++ */
++class SessionManager {
++    private val sessions = ConcurrentHashMap<String, SessionState>()
++    private val random = SecureRandom()
++    private val counter = AtomicLong(0L)
++
++    fun newSession(callerUid: Int, callerPid: Int): String {
++        val bytes = ByteArray(24)
++        random.nextBytes(bytes)
++        val token = bytes.toHex() + "-" + counter.incrementAndGet().toString(16)
++        sessions[token] = SessionState(callerUid, callerPid, System.currentTimeMillis())
++        return token
++    }
++
++    fun isValid(token: String?): Boolean {
++        if (token.isNullOrEmpty()) return false
++        return sessions.containsKey(token)
++    }
++
++    fun revoke(token: String?) {
++        if (token != null) sessions.remove(token)
++    }
++
++    fun revokeAll() {
++        sessions.clear()
++    }
++
++    private data class SessionState(
++        val callerUid: Int,
++        val callerPid: Int,
++        val createdAtMs: Long,
++    )
++
++    private fun ByteArray.toHex(): String {
++        val sb = StringBuilder(size * 2)
++        for (b in this) {
++            val v = b.toInt() and 0xff
++            sb.append(HEX[v ushr 4])
++            sb.append(HEX[v and 0x0f])
++        }
++        return sb.toString()
++    }
++
++    companion object {
++        private val HEX = "0123456789abcdef".toCharArray()
++    }
++}
+-- 
+2.47.3
+

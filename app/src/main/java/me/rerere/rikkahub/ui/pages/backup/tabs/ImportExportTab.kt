@@ -58,6 +58,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.StickyHeader
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
+import me.rerere.rikkahub.ui.pages.backup.keyboardSettingsBackupErrorRes
 import me.rerere.rikkahub.ui.pages.backup.WebDavBackupItemsSelector
 import me.rerere.rikkahub.ui.pages.backup.components.PasswordPromptDialog
 import me.rerere.rikkahub.utils.UiState
@@ -156,6 +157,16 @@ fun ImportExportTab(
                     }
 
                     val undecryptable = localResult?.stats?.undecryptableCredentials ?: 0
+                    val keyboardError = migrationResult?.keyboardSettingsError
+                        ?: localResult?.stats?.keyboardSettingsError
+                    if (keyboardError != null) {
+                        toaster.show(
+                            resources.getString(
+                                keyboardSettingsBackupErrorRes(keyboardError),
+                            ),
+                            type = ToastType.Warning,
+                        )
+                    }
                     toaster.show(
                         when {
                             migrationResult != null -> resources.getString(
@@ -469,6 +480,14 @@ fun ImportExportTab(
                             scope.launch {
                                 runCatching { vm.exportMigrationToWebDav() }
                                     .onSuccess { result ->
+                                        result.keyboardSettingsError?.let { keyboardError ->
+                                            toaster.show(
+                                                resources.getString(
+                                                    keyboardSettingsBackupErrorRes(keyboardError),
+                                                ),
+                                                type = ToastType.Warning,
+                                            )
+                                        }
                                         toaster.show(
                                             resources.getString(
                                                 R.string.backup_page_migration_cloud_uploaded,

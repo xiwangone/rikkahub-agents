@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.WebDavConfig
+import me.rerere.rikkahub.data.sync.KeyboardSettingsBackupError
 import me.rerere.rikkahub.data.sync.LogicalDomains
 import me.rerere.rikkahub.data.sync.s3.S3Config
 
@@ -40,7 +41,8 @@ fun WebDavConfig.BackupItem.isCoreItem(): Boolean =
         this == WebDavConfig.BackupItem.VAULT_CREDENTIALS ||
         this == WebDavConfig.BackupItem.SSH_HOSTS ||
         this == WebDavConfig.BackupItem.TOOL_APPROVALS ||
-        this == WebDavConfig.BackupItem.APP_CONFIG
+        this == WebDavConfig.BackupItem.APP_CONFIG ||
+        this == WebDavConfig.BackupItem.KEYBOARD_SETTINGS
 
 fun S3Config.BackupItem.isCoreItem(): Boolean =
     this == S3Config.BackupItem.SETTINGS ||
@@ -49,7 +51,8 @@ fun S3Config.BackupItem.isCoreItem(): Boolean =
         this == S3Config.BackupItem.VAULT_CREDENTIALS ||
         this == S3Config.BackupItem.SSH_HOSTS ||
         this == S3Config.BackupItem.TOOL_APPROVALS ||
-        this == S3Config.BackupItem.APP_CONFIG
+        this == S3Config.BackupItem.APP_CONFIG ||
+        this == S3Config.BackupItem.KEYBOARD_SETTINGS
 
 /** 是否属于「换机可用」的逻辑域（与迁移包 migration/ 段同名）。 */
 fun WebDavConfig.BackupItem.isLogicalItem(): Boolean = name in LogicalDomains.ALL
@@ -230,6 +233,7 @@ fun backupItemLabelRes(item: WebDavConfig.BackupItem): Int =
         WebDavConfig.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs
         WebDavConfig.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals
         WebDavConfig.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config
+        WebDavConfig.BackupItem.KEYBOARD_SETTINGS -> R.string.backup_page_item_keyboard_settings
     }
 
 @Composable
@@ -272,6 +276,7 @@ fun backupItemDescRes(item: WebDavConfig.BackupItem): Int? =
         WebDavConfig.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs_desc
         WebDavConfig.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals_desc
         WebDavConfig.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config_desc
+        WebDavConfig.BackupItem.KEYBOARD_SETTINGS -> R.string.backup_page_item_keyboard_settings_desc
     }
 
 fun backupItemDescRes(item: S3Config.BackupItem): Int? =
@@ -292,6 +297,7 @@ fun backupItemDescRes(item: S3Config.BackupItem): Int? =
         S3Config.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs_desc
         S3Config.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals_desc
         S3Config.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config_desc
+        S3Config.BackupItem.KEYBOARD_SETTINGS -> R.string.backup_page_item_keyboard_settings_desc
     }
 
 @StringRes
@@ -313,4 +319,19 @@ fun backupItemLabelRes(item: S3Config.BackupItem): Int =
         S3Config.BackupItem.SCHEDULED_JOBS -> R.string.backup_page_item_scheduled_jobs
         S3Config.BackupItem.TOOL_APPROVALS -> R.string.backup_page_item_tool_approvals
         S3Config.BackupItem.APP_CONFIG -> R.string.backup_page_item_app_config
+        S3Config.BackupItem.KEYBOARD_SETTINGS -> R.string.backup_page_item_keyboard_settings
+    }
+
+/** 键盘设置段未进包时给用户看的原因文案（备份其余部分已成功）。 */
+@StringRes
+fun keyboardSettingsBackupErrorRes(error: KeyboardSettingsBackupError): Int =
+    when (error) {
+        KeyboardSettingsBackupError.NOT_INSTALLED ->
+            R.string.backup_page_backup_keyboard_not_installed
+        KeyboardSettingsBackupError.NEEDS_UPGRADE ->
+            R.string.backup_page_backup_keyboard_needs_upgrade
+        KeyboardSettingsBackupError.CERT_MISMATCH ->
+            R.string.backup_page_backup_keyboard_cert_mismatch
+        KeyboardSettingsBackupError.FAILED ->
+            R.string.backup_page_backup_keyboard_failed
     }

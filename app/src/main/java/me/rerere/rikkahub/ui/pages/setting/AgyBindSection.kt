@@ -61,7 +61,10 @@ import me.rerere.rikkahub.data.ai.tools.local.AgyLoginHandle
 import me.rerere.rikkahub.data.ai.tools.local.AgyUsageBucket
 import me.rerere.rikkahub.data.ai.tools.local.agyChannelFor
 import me.rerere.rikkahub.data.ai.tools.local.agyLoginFormUnsupported
+import me.rerere.rikkahub.data.ai.tools.local.agyChannelKey
+import me.rerere.rikkahub.data.ai.tools.local.agyCwdLooksValid
 import me.rerere.rikkahub.data.ai.tools.local.agyMcpConfigSnippet
+import me.rerere.rikkahub.data.ai.tools.local.agyTurboFor
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -70,6 +73,7 @@ import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.rikkahub.ui.components.ui.Select
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.koin.compose.koinInject
 
@@ -379,16 +383,176 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 Switch(
-                    checked = settings.agyTurboEnabled,
+                    checked = agyTurboFor(
+                        settings.agyTurboByChannel,
+                        settings.agyTurboEnabled,
+                        agyChannelKey(
+                            settings.agyChannel, hostName, settings.agySandboxRoot,
+                            settings.agyDirectHost, settings.agyDirectPort,
+                        ),
+                    ),
                     onCheckedChange = { wanted ->
+                        val key = agyChannelKey(
+                            settings.agyChannel, hostName, settings.agySandboxRoot,
+                            settings.agyDirectHost, settings.agyDirectPort,
+                        )
                         scope.launch {
-                            settingsStore.update { it.copy(agyTurboEnabled = wanted) }
+                            settingsStore.update {
+                                it.copy(agyTurboByChannel = it.agyTurboByChannel + (key to wanted))
+                            }
                         }
                     },
                 )
             }
             Text(
                 text = stringResource(R.string.agy_turbo_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.agy_turbo_channel_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.agy_default_mode_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Select(
+                options = listOf("", "default", "accept-edits", "plan"),
+                selectedOption = settings.agyDefaultMode,
+                onOptionSelected = { wanted ->
+                    scope.launch {
+                        settingsStore.update { it.copy(agyDefaultMode = wanted) }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                optionToString = { mode ->
+                    when (mode) {
+                        "default" -> stringResource(R.string.agy_option_mode_default)
+                        "accept-edits" -> stringResource(R.string.agy_option_mode_accept_edits)
+                        "plan" -> stringResource(R.string.agy_option_mode_plan)
+                        else -> stringResource(R.string.agy_default_mode_agent)
+                    }
+                },
+            )
+            Text(
+                text = stringResource(R.string.agy_default_mode_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            DeferredTextField(
+                value = settings.agyDefaultModel,
+                onCommit = { text ->
+                    scope.launch {
+                        settingsStore.update { it.copy(agyDefaultModel = text.trim()) }
+                    }
+                    true
+                },
+                label = { Text(stringResource(R.string.agy_default_model_title)) },
+                supportingText = { Text(stringResource(R.string.agy_default_model_desc)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DeferredTextField(
+                value = settings.agyDefaultCwd,
+                onCommit = { text ->
+                    if (!agyCwdLooksValid(text)) {
+                        toaster.show(resources.getString(R.string.agy_default_cwd_invalid))
+                        false
+                    } else {
+                        scope.launch {
+                            settingsStore.update { it.copy(agyDefaultCwd = text.trim()) }
+                        }
+                        true
+                    }
+                },
+                label = { Text(stringResource(R.string.agy_default_cwd_title)) },
+                supportingText = { Text(stringResource(R.string.agy_default_cwd_desc)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = stringResource(R.string.agy_reconnect_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.agy_reconnect_attempts),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Select(
+                        options = listOf(0, 1, 2, 3, 5, 10),
+                        selectedOption = settings.agyReconnectMaxAttempts,
+                        onOptionSelected = { wanted ->
+                            scope.launch {
+                                settingsStore.update {
+                                    it.copy(agyReconnectMaxAttempts = wanted)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        optionToString = { attempts ->
+                            if (attempts == 0) {
+                                stringResource(R.string.agy_reconnect_off)
+                            } else {
+                                attempts.toString()
+                            }
+                        },
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.agy_reconnect_base_delay),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Select(
+                        options = listOf(1, 2, 5, 10, 30),
+                        selectedOption = settings.agyReconnectBaseDelaySeconds,
+                        onOptionSelected = { wanted ->
+                            scope.launch {
+                                settingsStore.update {
+                                    it.copy(agyReconnectBaseDelaySeconds = wanted)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        optionToString = { seconds -> seconds.toString() + "s" },
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.agy_reconnect_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.agy_usage_refresh_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Select(
+                options = listOf(0, 1, 5, 15, 30, 60),
+                selectedOption = settings.agyUsageRefreshMinutes,
+                onOptionSelected = { wanted ->
+                    scope.launch {
+                        settingsStore.update { it.copy(agyUsageRefreshMinutes = wanted) }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                optionToString = { minutes ->
+                    if (minutes == 0) {
+                        stringResource(R.string.agy_reconnect_off)
+                    } else {
+                        stringResource(R.string.agy_usage_refresh_minutes, minutes)
+                    }
+                },
+            )
+            Text(
+                text = stringResource(R.string.agy_usage_refresh_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

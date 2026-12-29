@@ -83,9 +83,13 @@ android {
                     storePassword = storePasswordValue
                     keyAlias = keyAliasValue
                     keyPassword = keyPasswordValue
-                    // v3 签名：与 v2 共用同一把钥，Android 9+ 用它校验、7–8 回落 v2；
-                    // 额外能力 = 密钥轮换（lineage）与按 SDK 分级签名。
+                    // v2/v3/v4 全开、共用同一把钥：Android 7–8 用 v2、9+ 用 v3
+                    // （密钥轮换 lineage 与按 SDK 分级签名）、11+ 可用 v4 做
+                    // 增量安装校验（.idsig 随 APK 一起发布）。显式写全，
+                    // 不靠 AGP 默认值，避免工具链升级时静默丢方案。
+                    enableV2Signing = true
                     enableV3Signing = true
+                    enableV4Signing = true
                 } else {
                     val missing = buildList {
                         if (storeFilePath == null) add("storeFile")

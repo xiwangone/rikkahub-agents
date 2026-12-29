@@ -128,7 +128,9 @@ data class S3Config(
         /** 工具授权（always-allow / 全局 auto-approve / 明文放行主机 / 外部自动化受信包） */
         TOOL_APPROVALS,
         /** 独立配置（Telegram / 浏览器 / Termux / 通知监听 / 技能商店与密钥 / 语言 / 自动任务等） */
-        APP_CONFIG;
+        APP_CONFIG,
+        /** 配套键盘设置（经键盘接口导出 JSON；键盘未装/版本旧时明示跳过，不拖垮整包） */
+        KEYBOARD_SETTINGS;
     }
 
     companion object {
@@ -147,6 +149,7 @@ data class S3Config(
             BackupItem.SCHEDULED_JOBS,
             BackupItem.TOOL_APPROVALS,
             BackupItem.APP_CONFIG,
+            BackupItem.KEYBOARD_SETTINGS,
         )
     }
 }

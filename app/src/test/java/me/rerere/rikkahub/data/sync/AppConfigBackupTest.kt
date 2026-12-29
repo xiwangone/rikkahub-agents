@@ -117,11 +117,11 @@ class AppConfigBackupTest {
     }
 
     @Test
-    fun `manifest v4 is current and older manifests still parse`() {
-        assertEquals(4, MigrationPackage.CURRENT_VERSION)
-        val v3 = """{"version":3,"exportedAt":1,"items":[],"encryption":"password"}"""
-        assertEquals(3, MigrationPackage.parseManifest(v3)?.version)
-        val v5 = """{"version":5,"exportedAt":1,"items":[],"encryption":"password"}"""
-        assertNull(MigrationPackage.parseManifest(v5))
+    fun `manifest v5 is current and older manifests still parse`() {
+        assertEquals(5, MigrationPackage.CURRENT_VERSION)
+        val v4 = """{"version":4,"exportedAt":1,"items":[],"encryption":"password"}"""
+        assertEquals(4, MigrationPackage.parseManifest(v4)?.version)
+        val v6 = """{"version":6,"exportedAt":1,"items":[],"encryption":"password"}"""
+        assertNull(MigrationPackage.parseManifest(v6))
     }
 }

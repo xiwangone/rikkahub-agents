@@ -754,6 +754,7 @@ class LocalTools(
         // Drives the active text field through the co-signed agent-keyboard IME.
         // Write tools are approval-gated via ToolApprovalDefaults; the two read tools
         // (keyboard_read_field, keyboard_editor_info) are not.
+        tools.add(keyboardStatusTool(keyboardApiClient))
         tools.add(keyboardTypeTool(keyboardApiClient))
         tools.add(keyboardReadFieldTool(keyboardApiClient))
         tools.add(keyboardPressKeyTool(keyboardApiClient))

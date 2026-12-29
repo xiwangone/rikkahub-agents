@@ -14,6 +14,8 @@ data class MigrationExportResult(
     /** 本机解不开、因而**没有**进入迁移包的凭证条数（不能静默，要让用户知道）。 */
     val undecryptableCredentials: Int,
     val providersIncluded: Boolean,
+    /** 键盘设置段未进包的原因；为 null 表示已进包。 */
+    val keyboardSettingsError: KeyboardSettingsBackupError? = null,
 )
 
 /**
@@ -53,6 +55,7 @@ class MigrationExporter(
                     WebDavConfig.BackupItem.SCHEDULED_JOBS,
                     WebDavConfig.BackupItem.TOOL_APPROVALS,
                     WebDavConfig.BackupItem.APP_CONFIG,
+                    WebDavConfig.BackupItem.KEYBOARD_SETTINGS,
                 ),
             )
         val prepared = webDavSync.prepareBackupFile(scope)
@@ -79,6 +82,7 @@ class MigrationExporter(
                 credentialCount = prepared.credentialCount,
                 undecryptableCredentials = prepared.undecryptableCredentials,
                 providersIncluded = prepared.providersIncluded,
+                keyboardSettingsError = prepared.keyboardSettingsError,
             )
         } finally {
             // 明文中间产物含密钥：无论加密成功与否都必须清理；加密取消/失败

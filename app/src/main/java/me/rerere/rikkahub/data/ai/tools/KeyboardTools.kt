@@ -1,3 +1,4 @@
+// l10n-allow: tool definitions only; descriptions are model-facing prompt text, not UI copy
 package me.rerere.rikkahub.data.ai.tools
 
 import android.view.KeyEvent
@@ -13,6 +14,10 @@ import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.keyboard.KeyboardApiClient
+import me.rerere.rikkahub.data.keyboard.KeyboardCompanion
+import me.rerere.rikkahub.data.keyboard.KeyboardGuideAction
+import me.rerere.rikkahub.data.keyboard.resolveKeyboardGuideAction
+import kotlinx.serialization.json.JsonArray
 
 /**
  * LLM tools that drive the active text field through the co-signed agent-keyboard IME.
@@ -31,6 +36,16 @@ import me.rerere.rikkahub.data.keyboard.KeyboardApiClient
  * HARDLINE arm: typing a string into a focused field is not shell execution and the
  * keyboard itself refuses password / sensitive fields.
  */
+
+// Shared precondition spelled out in every keyboard tool description so the model
+// checks state first instead of guessing: companion keyboard installed, signature
+// compatible, enabled, and set as the active IME. keyboard_status reports all four.
+private const val KEYBOARD_PRECONDITION =
+    " Precondition: the companion keyboard from the same release as this app must be " +
+        "installed, signature-compatible, enabled, and set as the active keyboard. " +
+        "Call keyboard_status first if unsure; it reports the state and the next " +
+        "recovery action. Password and sensitive fields are always refused. " +
+        "There is no multi-operation batch: sequence calls and read back to verify."
 
 // Settle delay between committing typed text and firing Enter in keyboard_type(submit=true).
 // Gives the target app a beat to commit the text and re-focus before the key event, which
@@ -70,28 +85,83 @@ private fun ok(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): 
 private fun errEnvelope(error: String, detail: String, recovery: String): List<UIMessagePart> =
     ToolErrors.partsFor(error, detail, hint = recovery)
 
-/** Maps a client [KeyboardApiClient.Failure] to the standard error envelope. */
-private fun failureEnvelope(failure: KeyboardApiClient.Failure): List<UIMessagePart> = when (failure) {
+/** Maps a client failure to the standard error envelope, keeping its detail. */
+private fun failureEnvelope(err: KeyboardApiClient.Result.Err): List<UIMessagePart> =
+    when (err.failure) {
     KeyboardApiClient.Failure.NOT_INSTALLED -> errEnvelope(
         error = "keyboard_not_installed",
-        detail = "The agent-keyboard companion app is not installed on this device.",
-        recovery = "Install the agent-keyboard app and set it as the active keyboard " +
-            "(Settings > System > Languages & input > On-screen keyboard) before using keyboard tools.",
+        detail = "No known keyboard companion app is installed on this device.",
+        recovery = "Install the companion keyboard from the same release as this app, " +
+            "then set it as the active keyboard " +
+            "(Settings > System > Languages & input > On-screen keyboard).",
+    )
+    KeyboardApiClient.Failure.SIGNATURE_INCOMPATIBLE -> errEnvelope(
+        error = "keyboard_signature_incompatible",
+        detail = "A keyboard app was detected but it is not signed with the same key " +
+            "as this app, so the signature-protected keyboard API cannot be bound. " +
+            (err.detail ?: ""),
+        recovery = "Install the companion keyboard from the same release as this app " +
+            "(same signing key) and set it as the active keyboard. A detected " +
+            "differently-signed keyboard cannot be used until then.",
+    )
+    KeyboardApiClient.Failure.CERT_MISMATCH -> errEnvelope(
+        error = "keyboard_cert_mismatch",
+        detail = "An app with the companion keyboard package name is installed, " +
+            "but its signing certificate does not match this app. It is not " +
+            "the genuine companion keyboard from the same release (it may be " +
+            "a same-package-name impostor or a build from another channel), " +
+            "so binding is refused. " + (err.detail ?: ""),
+        recovery = "Do not use this keyboard package. Ask the user to uninstall " +
+            "it, then install the companion keyboard from the same release as " +
+            "this app (assistant settings keyboard row has the download " +
+            "button), enable and switch to it, then call keyboard_status.",
     )
     KeyboardApiClient.Failure.BIND_REFUSED -> errEnvelope(
         error = "keyboard_bind_refused",
-        detail = "Could not bind to the agent-keyboard service or the handshake was rejected.",
-        recovery = "Confirm the agent-keyboard app is installed and that it is set as the " +
-            "active keyboard. If it is installed but binding still fails, the two apps may " +
-            "not be co-signed with the same key.",
+        detail = "Could not bind to the keyboard service or the handshake was rejected. " +
+            (err.detail ?: ""),
+        recovery = "Confirm the companion keyboard is installed and set as the " +
+            "active keyboard, then retry.",
+    )
+    KeyboardApiClient.Failure.KEYBOARD_API_TOO_OLD -> errEnvelope(
+        error = "keyboard_api_too_old",
+        detail = "The keyboard implements an older API version than this app expects. " +
+            (err.detail ?: ""),
+        recovery = "Upgrade the companion keyboard to the build from the same " +
+            "release as this app.",
+    )
+    KeyboardApiClient.Failure.APP_API_TOO_OLD -> errEnvelope(
+        error = "app_api_too_old",
+        detail = "The keyboard implements a newer API version than this app expects. " +
+            (err.detail ?: ""),
+        recovery = "Upgrade this app to the release that matches the installed " +
+            "companion keyboard.",
+    )
+    KeyboardApiClient.Failure.KEYBOARD_NOT_ENABLED -> errEnvelope(
+        error = "keyboard_not_enabled",
+        detail = "The companion keyboard is installed and usable but not enabled " +
+            "in the system input method list.",
+        recovery = "Ask the user to enable it in Settings > System > Languages & " +
+            "input > On-screen keyboard (the keyboard row in assistant settings " +
+            "has a button that jumps there), then call keyboard_status to confirm.",
+    )
+    KeyboardApiClient.Failure.KEYBOARD_NOT_ACTIVE -> errEnvelope(
+        error = "keyboard_not_active",
+        detail = "The companion keyboard is enabled but is not the active keyboard.",
+        recovery = "Ask the user to switch to the companion keyboard (the keyboard " +
+            "row in assistant settings has a switch button), then call " +
+            "keyboard_status to confirm before retrying.",
     )
     KeyboardApiClient.Failure.OPERATION_FAILED -> errEnvelope(
         error = "keyboard_operation_failed",
         detail = "The keyboard could not perform the action: there may be no focused text " +
             "field, the field may be a password / sensitive field, the request was " +
             "rate-limited, or agent-keyboard is not the active keyboard.",
-        recovery = "Make sure a text field is focused and that agent-keyboard is set as the " +
-            "active keyboard. Password and sensitive fields are always refused.",
+        recovery = "Make sure a text field is focused and the companion keyboard is " +
+            "the active keyboard (keyboard_status confirms). Password and sensitive " +
+            "fields are always refused - do not retry those. If the keyboard is " +
+            "rate-limiting, wait a few seconds and retry once; typing and key " +
+            "presses are not idempotent, so read the field back before re-typing.",
     )
 }
 
@@ -100,7 +170,7 @@ private inline fun <T> handle(
     onOk: (T) -> List<UIMessagePart>,
 ): List<UIMessagePart> = when (result) {
     is KeyboardApiClient.Result.Ok -> onOk(result.value)
-    is KeyboardApiClient.Result.Err -> failureEnvelope(result.failure)
+    is KeyboardApiClient.Result.Err -> failureEnvelope(result)
 }
 
 // -- tools ------------------------------------------------------------------------------
@@ -113,7 +183,7 @@ fun keyboardTypeTool(client: KeyboardApiClient): Tool = Tool(
         "call, which can race the app and garble input (especially in terminals). Fails if " +
         "no field is focused or the field is a password field. In terminal-like apps " +
         "keyboard_read_field returns empty, so take a screenshot first to confirm the prompt " +
-        "is ready before typing. Example: keyboard_type(text=\"whoami\", submit=true).",
+        "is ready before typing. Example: keyboard_type(text=\"whoami\", submit=true). Not idempotent: retrying after an uncertain result duplicates text - read back first, or pass verify=true to get a readback match in the same call." + KEYBOARD_PRECONDITION,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -127,6 +197,13 @@ fun keyboardTypeTool(client: KeyboardApiClient): Tool = Tool(
                         "action (default false). Use for terminals, search boxes, and chat " +
                         "inputs to avoid a type/press_key race.")
                 })
+                put("verify", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "If true, read the field back after typing and " +
+                        "report readback_match (default false). Use before any retry: " +
+                        "typing is not idempotent. Terminal-like fields may not expose " +
+                        "text, then readback_match is false even on success.")
+                })
             },
             required = listOf("text"),
         )
@@ -139,18 +216,36 @@ fun keyboardTypeTool(client: KeyboardApiClient): Tool = Tool(
                 "Provide the text to type.",
             )
         val submit = args.jsonObjectOrNull?.optBoolean("submit") ?: false
+        val verify = args.jsonObjectOrNull?.optBoolean("verify") ?: false
         when (val typed = client.typeText(text)) {
-            is KeyboardApiClient.Result.Err -> failureEnvelope(typed.failure)
+            is KeyboardApiClient.Result.Err -> failureEnvelope(typed)
             is KeyboardApiClient.Result.Ok -> {
+                // Read back before Enter fires, while the typed text is still in
+                // the field; after submit the field is often cleared.
+                val readbackMatch = if (verify) {
+                    (client.getCurrentText() as? KeyboardApiClient.Result.Ok)
+                        ?.value?.contains(text) ?: false
+                } else {
+                    null
+                }
                 if (!submit) {
-                    ok { put("typed", text.length) }
+                    ok {
+                        put("typed", text.length)
+                        if (readbackMatch != null) put("readback_match", readbackMatch)
+                    }
                 } else {
                     // Let the app commit the text and re-focus before Enter fires.
                     delay(SUBMIT_SETTLE_DELAY_MS)
                     when (val entered = client.pressKey(KeyEvent.KEYCODE_ENTER)) {
-                        is KeyboardApiClient.Result.Err -> failureEnvelope(entered.failure)
+                        is KeyboardApiClient.Result.Err -> failureEnvelope(entered)
                         is KeyboardApiClient.Result.Ok ->
-                            ok { put("typed", text.length); put("submitted", true) }
+                            ok {
+                                put("typed", text.length)
+                                put("submitted", true)
+                                if (readbackMatch != null) {
+                                    put("readback_match", readbackMatch)
+                                }
+                            }
                     }
                 }
             }
@@ -164,7 +259,7 @@ fun keyboardReadFieldTool(client: KeyboardApiClient): Tool = Tool(
         "agent-keyboard IME. Returns the field text and the selected substring (if any). " +
         "Read-only. Note: terminal emulators (e.g. Termux) and some custom views do not " +
         "expose their buffer to the IME, so this can return empty even when text is " +
-        "visible on screen - take a screenshot to read those. Example: keyboard_read_field().",
+        "visible on screen - take a screenshot to read those. Example: keyboard_read_field(). Read-only and idempotent." + KEYBOARD_PRECONDITION,
     parameters = { InputSchema.Obj(properties = buildJsonObject { }) },
     // Approval-gated: the focused field routinely contains tokens / passwords,
     // and reading it pulls that content into model context.
@@ -178,7 +273,7 @@ fun keyboardReadFieldTool(client: KeyboardApiClient): Tool = Tool(
                     put("selected_text", selected ?: "")
                 }
             }
-            is KeyboardApiClient.Result.Err -> failureEnvelope(text.failure)
+            is KeyboardApiClient.Result.Err -> failureEnvelope(text)
         }
     },
 )
@@ -188,7 +283,7 @@ fun keyboardPressKeyTool(client: KeyboardApiClient): Tool = Tool(
     description = "Send a single key press to the focused field via the agent-keyboard IME. " +
         "The 'key' argument accepts a common name (enter, tab, backspace, delete, space, " +
         "escape, up, down, left, right, home, end, page_up, page_down) or a raw Android " +
-        "keycode integer. Example: keyboard_press_key(key=\"enter\").",
+        "keycode integer. Example: keyboard_press_key(key=\"enter\"). Not idempotent." + KEYBOARD_PRECONDITION,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -215,7 +310,7 @@ fun keyboardPressKeyTool(client: KeyboardApiClient): Tool = Tool(
 fun keyboardDeleteTool(client: KeyboardApiClient): Tool = Tool(
     name = "keyboard_delete",
     description = "Delete a number of characters before the cursor in the focused field via " +
-        "the agent-keyboard IME. Example: keyboard_delete(count=3).",
+        "the agent-keyboard IME. Example: keyboard_delete(count=3). Not idempotent: each call deletes again." + KEYBOARD_PRECONDITION,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -245,7 +340,7 @@ fun keyboardDeleteTool(client: KeyboardApiClient): Tool = Tool(
 fun keyboardClearTool(client: KeyboardApiClient): Tool = Tool(
     name = "keyboard_clear",
     description = "Clear all text from the currently focused text field via the " +
-        "agent-keyboard IME. Example: keyboard_clear().",
+        "agent-keyboard IME. Example: keyboard_clear(). Idempotent." + KEYBOARD_PRECONDITION,
     parameters = { InputSchema.Obj(properties = buildJsonObject { }) },
     needsApproval = { true },
     execute = {
@@ -258,7 +353,7 @@ fun keyboardEditorInfoTool(client: KeyboardApiClient): Tool = Tool(
     description = "Get metadata about the currently focused editor via the agent-keyboard " +
         "IME: owning package, field hint, input type, whether it is a password / multi-line " +
         "field, and the current selection range. Read-only. Use this to decide whether " +
-        "typing is safe before calling keyboard_type. Example: keyboard_editor_info().",
+        "typing is safe before calling keyboard_type. Example: keyboard_editor_info(). Read-only and idempotent." + KEYBOARD_PRECONDITION,
     parameters = { InputSchema.Obj(properties = buildJsonObject { }) },
     // Approval-gated: editor metadata (owning package, field hint, selection)
     // can identify what the user is typing into, and pairs with a read.
@@ -266,7 +361,7 @@ fun keyboardEditorInfoTool(client: KeyboardApiClient): Tool = Tool(
     execute = {
         handle(client.getEditorInfo()) { info ->
             if (info == null) {
-                failureEnvelope(KeyboardApiClient.Failure.OPERATION_FAILED)
+                failureEnvelope(KeyboardApiClient.Result.Err(KeyboardApiClient.Failure.OPERATION_FAILED))
             } else {
                 ok {
                     put("package_name", info.packageName ?: "")
@@ -286,7 +381,7 @@ fun keyboardEditorInfoTool(client: KeyboardApiClient): Tool = Tool(
 fun keyboardSetCursorTool(client: KeyboardApiClient): Tool = Tool(
     name = "keyboard_set_cursor",
     description = "Move the cursor in the focused text field to a character position via the " +
-        "agent-keyboard IME. Example: keyboard_set_cursor(pos=0) moves to the start.",
+        "agent-keyboard IME. Example: keyboard_set_cursor(pos=0) moves to the start. Idempotent." + KEYBOARD_PRECONDITION,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -316,7 +411,7 @@ fun keyboardSetCursorTool(client: KeyboardApiClient): Tool = Tool(
 fun keyboardSelectRangeTool(client: KeyboardApiClient): Tool = Tool(
     name = "keyboard_select_range",
     description = "Select a character range in the focused text field via the agent-keyboard " +
-        "IME. Example: keyboard_select_range(start=0, end=5) selects the first 5 characters.",
+        "IME. Example: keyboard_select_range(start=0, end=5) selects the first 5 characters. Idempotent." + KEYBOARD_PRECONDITION,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -351,6 +446,86 @@ fun keyboardSelectRangeTool(client: KeyboardApiClient): Tool = Tool(
         )
         handle(client.selectRange(start, end)) {
             ok { put("selection_start", start); put("selection_end", end) }
+        }
+    },
+)
+
+/**
+ * State query so the model checks before acting: which keyboard variant was
+ * detected, whether it is usable (signature-compatible), enabled, and active,
+ * plus the single next recovery action. Read-only, no field content, so it is
+ * not approval-gated.
+ */
+fun keyboardStatusTool(client: KeyboardApiClient): Tool = Tool(
+    name = "keyboard_status",
+    description = "Report companion-keyboard state before using keyboard tools: " +
+        "detected variant and package, whether it is usable (signature-compatible), " +
+        "enabled, and set as the active keyboard, plus next_action " +
+        "(download_companion / open_ime_settings / switch_keyboard / none) and a " +
+        "recovery sentence to relay to the user. Read-only and idempotent. " +
+        "Example: keyboard_status()." + KEYBOARD_PRECONDITION,
+    parameters = { InputSchema.Obj(properties = buildJsonObject { }) },
+    needsApproval = { false },
+    execute = {
+        val probes = client.probe()
+        val selected = KeyboardCompanion.select(probes)
+        val action = resolveKeyboardGuideAction(selected)
+        val state = when {
+            selected == null -> "not_installed"
+            selected.certMismatch -> "cert_mismatch"
+            !selected.usable -> "signature_incompatible"
+            !selected.enabledAsIme -> "not_enabled"
+            !selected.activeIme -> "not_active"
+            else -> "ready"
+        }
+        val recovery = when {
+            selected?.certMismatch == true ->
+                "The installed companion-keyboard package has a signing " +
+                    "certificate that does not match this app - it may not be " +
+                    "the genuine companion keyboard. Ask the user to uninstall " +
+                    "it, then install the companion keyboard from the same " +
+                    "release as this app, enable and switch to it."
+            action == KeyboardGuideAction.DOWNLOAD_COMPANION ->
+                "Install the companion keyboard from the same release as this app " +
+                    "(assistant settings keyboard row has the download button), " +
+                    "then enable and switch to it."
+            action == KeyboardGuideAction.OPEN_IME_SETTINGS ->
+                "Enable the companion keyboard in Settings > System > Languages " +
+                    "& input > On-screen keyboard."
+            action == KeyboardGuideAction.SHOW_IME_PICKER ->
+                "Switch the active keyboard to the companion keyboard."
+            else ->
+                "Ready: keyboard tools can drive the focused field. Password " +
+                    "and sensitive fields are still always refused."
+        }
+        ok {
+            put("state", state)
+            put("variant", selected?.target?.variant?.name?.lowercase() ?: "none")
+            put("package_name", selected?.target?.packageName ?: "")
+            put("usable", selected?.usable ?: false)
+            put(
+                "cert_verdict",
+                selected?.certVerdict?.name?.lowercase() ?: "not_installed",
+            )
+            put("enabled", selected?.enabledAsIme ?: false)
+            put("active", selected?.activeIme ?: false)
+            put("next_action", action.name.lowercase())
+            put("recovery", recovery)
+            put(
+                "detected",
+                JsonArray(
+                    probes.filter { it.installed }.map { probe ->
+                        buildJsonObject {
+                            put("variant", probe.target.variant.name.lowercase())
+                            put("package_name", probe.target.packageName)
+                            put("usable", probe.usable)
+                            put("cert_verdict", probe.certVerdict.name.lowercase())
+                            put("enabled", probe.enabledAsIme)
+                            put("active", probe.activeIme)
+                        }
+                    },
+                ),
+            )
         }
     },
 )

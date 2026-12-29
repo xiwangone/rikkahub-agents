@@ -114,8 +114,8 @@ internal class AcpClientItemFolder {
     var availableCommands: List<AcpSlashCommand> = emptyList()
         private set
 
-    /** Latest `usage_update` summary line, when the agent reports one. */
-    var lastUsageLine: String? = null
+    /** Latest `usage_update` summary, when the agent reports one. */
+    var lastUsage: AcpUsageSummary? = null
         private set
 
     fun snapshot(): List<AcpClientItem> = items.toList()
@@ -126,7 +126,7 @@ internal class AcpClientItemFolder {
         currentModeId = null
         currentModelId = null
         availableCommands = emptyList()
-        lastUsageLine = null
+        lastUsage = null
     }
 
     /** Append a locally-sent user prompt before the agent echoes it back. */
@@ -156,7 +156,7 @@ internal class AcpClientItemFolder {
                     ?: currentModelId
             "available_commands_update" ->
                 availableCommands = acpParseAvailableCommands(update)
-            "usage_update" -> lastUsageLine = acpUsageUpdateLine(update) ?: lastUsageLine
+            "usage_update" -> lastUsage = acpUsageSummary(update) ?: lastUsage
             "session_info_update", "config_option_update" ->
                 Unit // Session metadata with no client surface yet.
             else -> if (kind != null) addNotice(kind)
@@ -523,16 +523,60 @@ internal fun acpFormatTokenCount(value: Long): String {
     }
 }
 
-/** Summary line from a `usage_update` payload (context and token counts). */
-internal fun acpUsageUpdateLine(update: JsonObject): String? {
-    val used = update.usageLong("used")
-    val size = update.usageLong("size")
-    val parts = mutableListOf<String>()
-    if (used != null && size != null && size > 0) {
-        parts += "context ${acpFormatTokenCount(used)} / ${acpFormatTokenCount(size)}"
+/** Structured token usage; labels are applied at display time. */
+internal data class AcpUsageSummary(
+    val contextUsed: Long? = null,
+    val contextSize: Long? = null,
+    val input: Long? = null,
+    val output: Long? = null,
+    val thinking: Long? = null,
+    val cache: Long? = null,
+    val total: Long? = null,
+)
+
+/** Parse a `usage_update` payload or a prompt result's usage object. */
+internal fun acpUsageSummary(update: JsonObject): AcpUsageSummary? {
+    val usage = update["usage"]?.jsonObjectOrNull ?: update
+    val summary = AcpUsageSummary(
+        contextUsed = update.usageLong("used"),
+        contextSize = update.usageLong("size")?.takeIf { it > 0 },
+        input = usage.usageLong("inputTokens", "input_tokens"),
+        output = usage.usageLong("outputTokens", "output_tokens"),
+        thinking = usage.usageLong(
+            "thinkingTokens", "thinking_tokens", "thoughtTokens", "thought_tokens",
+        ),
+        cache = usage.usageLong(
+            "cacheReadTokens", "cache_read_tokens", "cachedReadTokens",
+        ),
+        total = usage.usageLong("totalTokens", "total_tokens"),
+    )
+    return summary.takeIf {
+        listOf(
+            it.contextUsed, it.input, it.output, it.thinking, it.cache, it.total,
+        ).any { value -> value != null }
     }
-    acpPromptUsageLine(buildJsonObject { put("usage", update) })?.let { parts += it }
-    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/** Localized one-line usage summary for display. */
+internal fun acpFormatUsageSummary(
+    summary: AcpUsageSummary,
+    labels: AcpUsageLabels,
+): String {
+    val parts = mutableListOf<String>()
+    if (summary.contextUsed != null && summary.contextSize != null) {
+        parts += labels.context + " " + acpFormatTokenCount(summary.contextUsed) +
+            " / " + acpFormatTokenCount(summary.contextSize)
+    }
+    listOf(
+        labels.input to summary.input,
+        labels.output to summary.output,
+        labels.thinking to summary.thinking,
+        labels.cache to summary.cache,
+        labels.totalShort to summary.total,
+    ).forEach { (label, value) ->
+        if (value != null) parts += label + " " + acpFormatTokenCount(value)
+    }
+    return parts.joinToString(" · ")
 }
 
 /** Per-turn token usage from a `session/prompt` result, when reported. */
@@ -592,12 +636,23 @@ internal fun acpUnescapeDisplayText(text: String): String {
  * agent's own wording. Matching is by id, kind or name with case and
  * separators normalized; the protocol value itself is never changed.
  */
-/** Auto-reconnect backoff: 2s, 5s, 10s, then give up to manual retry. */
-internal fun acpReconnectDelayMillis(attempt: Int): Long? = when (attempt) {
-    1 -> 2_000L
-    2 -> 5_000L
-    3 -> 10_000L
-    else -> null
+/**
+ * Auto-reconnect backoff. Defaults reproduce the original fixed schedule
+ * (2s, 5s, 10s, then manual retry); a larger attempt budget keeps the
+ * last interval, and 0 attempts disables auto-reconnect.
+ */
+internal fun acpReconnectDelayMillis(
+    attempt: Int,
+    maxAttempts: Int = 3,
+    baseDelaySeconds: Int = 2,
+): Long? {
+    if (attempt < 1 || attempt > maxAttempts.coerceIn(0, 20)) return null
+    val base = baseDelaySeconds.coerceIn(1, 120) * 1_000L
+    return when (attempt) {
+        1 -> base
+        2 -> base * 5 / 2
+        else -> base * 5
+    }
 }
 
 /** Canonical label key for a well-known slash command, or null to show the
@@ -612,6 +667,8 @@ internal fun acpKnownSlashCommandKey(name: String): String? {
         "memory", "review", "new", "exit",
         "browser", "permissions", "agents", "settings", "login", "logout",
         "plan", "grillme", "boost",
+        "teamwork", "learn", "agycustomizations", "antigravityguide",
+        "runworkflow", "swarm",
     )
     return normalized.takeIf { it in known }
 }
@@ -742,6 +799,17 @@ internal fun acpGroupModels(
 internal fun acpModelTier(name: String): String? =
     name.substringAfter(" (", "").removeSuffix(")").trim().takeIf { it.isNotEmpty() }
 
+/** Canonical label key for a well-known model tier suffix, or null. */
+internal fun acpModelTierKey(tier: String?): String? =
+    when (tier?.trim()?.lowercase()?.filter { it.isLetterOrDigit() }) {
+        "low" -> "tier_low"
+        "medium" -> "tier_medium"
+        "high" -> "tier_high"
+        "xhigh", "extra" -> "tier_xhigh"
+        "max" -> "tier_max"
+        else -> null
+    }
+
 /** Localized labels for the agent usage report; values stay untouched. */
 internal data class AcpUsageLabels(
     val session: String,
@@ -753,6 +821,11 @@ internal data class AcpUsageLabels(
     val weeklyRemaining: String,
     val fiveHourRemaining: String,
     val resets: String,
+    val input: String = "in",
+    val output: String = "out",
+    val thinking: String = "think",
+    val cache: String = "cache",
+    val totalShort: String = "total",
 )
 
 /**

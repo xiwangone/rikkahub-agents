@@ -1,0 +1,460 @@
+From 381fabbe4424e2b215f0b1fe274bdd6b608c4c30 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Tue, 29 Dec 2026 00:06:56 +0000
+Subject: [PATCH 3/5] Add agent connection status screen
+
+Launcher entry showing companion bind state, API version, whether this
+keyboard is the selected input method, and the most recent API call
+(method and time only, no text content). Strings in English, Simplified
+and Traditional Chinese, Japanese, Korean, Russian and Arabic.
+---
+ app/src/main/AndroidManifest.xml              |  12 +++
+ .../patrickgold/florisboard/api/ApiStatus.kt  |  46 ++++++++
+ .../florisboard/api/ApiStatusActivity.kt      | 100 ++++++++++++++++++
+ .../florisboard/api/KeyboardApiImpl.kt        |  10 ++
+ .../florisboard/api/KeyboardApiService.kt     |   2 +
+ app/src/main/res/values-ar/strings.xml        |  12 +++
+ app/src/main/res/values-b+zh+Hant/strings.xml |  15 +++
+ app/src/main/res/values-ja/strings.xml        |  12 +++
+ app/src/main/res/values-ko-rKR/strings.xml    |  12 +++
+ app/src/main/res/values-ru/strings.xml        |  12 +++
+ app/src/main/res/values-zh-rCN/strings.xml    |  12 +++
+ app/src/main/res/values/strings.xml           |  12 +++
+ 12 files changed, 257 insertions(+)
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+ create mode 100644 app/src/main/res/values-b+zh+Hant/strings.xml
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 9ba969fa..8fa49b57 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -70,6 +70,18 @@
+             </intent-filter>
+         </service>
+ 
++
++        <!-- Connection test screen for the agent API. -->
++        <activity
++            android:name="dev.patrickgold.florisboard.api.ApiStatusActivity"
++            android:exported="true"
++            android:label="@string/api_status__title">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN"/>
++                <category android:name="android.intent.category.LAUNCHER"/>
++            </intent-filter>
++        </activity>
++
+         <!-- Spellchecker service -->
+         <service
+             android:name="dev.patrickgold.florisboard.FlorisSpellCheckerService"
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+new file mode 100644
+index 00000000..5eb0d2ec
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatus.kt
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import java.util.concurrent.atomic.AtomicInteger
++
++/**
++ * Process-local snapshot of agent API activity for the connection status
++ * screen. Holds no text content: only whether a companion app is bound,
++ * which method was called last, and when.
++ */
++object ApiStatus {
++    private val bindCount = AtomicInteger(0)
++
++    @Volatile
++    var lastCallMethod: String? = null
++        private set
++
++    @Volatile
++    var lastCallAtMs: Long = 0L
++        private set
++
++    val isBound: Boolean
++        get() = bindCount.get() > 0
++
++    fun onBind() {
++        bindCount.incrementAndGet()
++    }
++
++    fun onUnbind() {
++        bindCount.updateAndGet { if (it > 0) it - 1 else 0 }
++    }
++
++    fun recordCall(method: String) {
++        lastCallMethod = method
++        lastCallAtMs = System.currentTimeMillis()
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+new file mode 100644
+index 00000000..4702d1de
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+@@ -0,0 +1,100 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import android.app.Activity
++import android.content.Context
++import android.os.Bundle
++import android.provider.Settings
++import android.view.ViewGroup
++import android.widget.Button
++import android.widget.LinearLayout
++import android.widget.TextView
++import dev.patrickgold.florisboard.R
++import java.text.DateFormat
++import java.util.Date
++
++/**
++ * Connection test screen: shows whether a co-signed companion app is
++ * currently bound to the agent API, the API version, whether this keyboard
++ * is the selected input method, and the most recent API call. Reachable
++ * from the launcher as a separate entry so it can be checked without
++ * opening keyboard settings.
++ */
++class ApiStatusActivity : Activity() {
++
++    private lateinit var body: TextView
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        val padding = (16 * resources.displayMetrics.density).toInt()
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(padding, padding, padding, padding)
++            layoutParams = ViewGroup.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT,
++                ViewGroup.LayoutParams.MATCH_PARENT,
++            )
++        }
++        root.addView(TextView(this).apply {
++            text = getString(R.string.api_status__title)
++            textSize = 20f
++        })
++        body = TextView(this).apply { textSize = 16f }
++        root.addView(body)
++        root.addView(Button(this).apply {
++            text = getString(R.string.api_status__refresh)
++            setOnClickListener { refresh() }
++        })
++        setContentView(root)
++    }
++
++    override fun onResume() {
++        super.onResume()
++        refresh()
++    }
++
++    private fun refresh() {
++        val bound = if (ApiStatus.isBound) {
++            R.string.api_status__bound
++        } else {
++            R.string.api_status__not_bound
++        }
++        val ime = if (isSelectedIme()) {
++            R.string.api_status__ime_active
++        } else {
++            R.string.api_status__ime_inactive
++        }
++        val lastCall = ApiStatus.lastCallMethod?.let { method ->
++            val time = DateFormat.getDateTimeInstance().format(Date(ApiStatus.lastCallAtMs))
++            getString(R.string.api_status__last_call_value, method, time)
++        } ?: getString(R.string.api_status__last_call_none)
++        body.text = listOf(
++            getString(R.string.api_status__bind_state, getString(bound)),
++            getString(R.string.api_status__api_version, KeyboardApiImpl.API_VERSION),
++            getString(R.string.api_status__ime_state, getString(ime)),
++            getString(R.string.api_status__last_call, lastCall),
++        ).joinToString("\n\n")
++    }
++
++    private fun isSelectedIme(): Boolean {
++        val selected = Settings.Secure.getString(
++            contentResolver,
++            Settings.Secure.DEFAULT_INPUT_METHOD,
++        ) ?: return false
++        return selected.startsWith(packageName + "/")
++    }
++
++    companion object {
++        fun createIntent(context: Context) =
++            android.content.Intent(context, ApiStatusActivity::class.java)
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+index c7ee52c4..3069205e 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -41,6 +41,7 @@ class KeyboardApiImpl(
+     private val mainHandler = Handler(Looper.getMainLooper())
+ 
+     override fun connect(): String? {
++        ApiStatus.recordCall("connect")
+         val uid = Binder.getCallingUid()
+         val pid = Binder.getCallingPid()
+         val token = sessionManager.newSession(uid, pid)
+@@ -52,6 +53,7 @@ class KeyboardApiImpl(
+     override fun getApiVersion(): Int = API_VERSION
+ 
+     override fun typeText(token: String?, text: String?): Boolean {
++        ApiStatus.recordCall("getApiVersion")
+         if (!sessionManager.isValid(token)) return false
+         val payload = text ?: return false
+         if (payload.isEmpty()) return true
+@@ -72,6 +74,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun pressKey(token: String?, keyCode: Int): Boolean {
++        ApiStatus.recordCall("pressKey")
+         if (!sessionManager.isValid(token)) return false
+         if (!rateLimiter.tryConsume(1)) return false
+         return runOnMain {
+@@ -85,6 +88,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun deleteChars(token: String?, count: Int): Boolean {
++        ApiStatus.recordCall("deleteChars")
+         if (!sessionManager.isValid(token)) return false
+         if (count <= 0) return true
+         if (!rateLimiter.tryConsume(count)) return false
+@@ -97,6 +101,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun clearField(token: String?): Boolean {
++        ApiStatus.recordCall("clearField")
+         if (!sessionManager.isValid(token)) return false
+         return runOnMain {
+             val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain false
+@@ -117,6 +122,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun getCurrentText(token: String?): String? {
++        ApiStatus.recordCall("getCurrentText")
+         if (!sessionManager.isValid(token)) return null
+         return runOnMain {
+             val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
+@@ -131,6 +137,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun getSelectedText(token: String?): String? {
++        ApiStatus.recordCall("getSelectedText")
+         if (!sessionManager.isValid(token)) return null
+         return runOnMain {
+             val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
+@@ -141,6 +148,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun getEditorInfo(token: String?): EditorInfoBundle? {
++        ApiStatus.recordCall("getEditorInfo")
+         if (!sessionManager.isValid(token)) return null
+         return runOnMain {
+             val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain null
+@@ -160,6 +168,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun setCursorPosition(token: String?, pos: Int): Boolean {
++        ApiStatus.recordCall("setCursorPosition")
+         if (!sessionManager.isValid(token)) return false
+         if (pos < 0) return false
+         return runOnMain {
+@@ -169,6 +178,7 @@ class KeyboardApiImpl(
+     }
+ 
+     override fun selectRange(token: String?, start: Int, end: Int): Boolean {
++        ApiStatus.recordCall("selectRange")
+         if (!sessionManager.isValid(token)) return false
+         if (start < 0 || end < 0) return false
+         return runOnMain {
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+index acd38272..7883a6ac 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiService.kt
+@@ -35,11 +35,13 @@ class KeyboardApiService : Service() {
+     private val impl by lazy { KeyboardApiImpl(sessionManager, rateLimiter) }
+ 
+     override fun onBind(intent: Intent?): IBinder {
++        ApiStatus.onBind()
+         flogInfo(LogTopic.IMS_EVENTS) { "Agent bound to KeyboardApiService" }
+         return impl
+     }
+ 
+     override fun onUnbind(intent: Intent?): Boolean {
++        ApiStatus.onUnbind()
+         flogInfo(LogTopic.IMS_EVENTS) { "Agent unbound from KeyboardApiService" }
+         sessionManager.revokeAll()
+         rateLimiter.reset()
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index bf4d988b..9517bc63 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -905,4 +905,16 @@
+         <item quantity="many">{v} مرشحات</item>
+         <item quantity="other">{v} مرشحون</item>
+     </plurals>
++    <string name="api_status__title">اتصال الوكيل</string>
++    <string name="api_status__bind_state">التطبيق المرافق: %1$s</string>
++    <string name="api_status__bound">متصل</string>
++    <string name="api_status__not_bound">غير متصل</string>
++    <string name="api_status__api_version">إصدار API: %1$d</string>
++    <string name="api_status__ime_state">اختيار لوحة المفاتيح: %1$s</string>
++    <string name="api_status__ime_active">محددة كلوحة المفاتيح الحالية</string>
++    <string name="api_status__ime_inactive">غير محددة كلوحة المفاتيح الحالية</string>
++    <string name="api_status__last_call">آخر استدعاء: %1$s</string>
++    <string name="api_status__last_call_value">%1$s في %2$s</string>
++    <string name="api_status__last_call_none">لا يوجد بعد</string>
++    <string name="api_status__refresh">تحديث</string>
+ </resources>
+diff --git a/app/src/main/res/values-b+zh+Hant/strings.xml b/app/src/main/res/values-b+zh+Hant/strings.xml
+new file mode 100644
+index 00000000..5f0e875c
+--- /dev/null
++++ b/app/src/main/res/values-b+zh+Hant/strings.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="api_status__title">智慧體連接</string>
++    <string name="api_status__bind_state">配套應用：%1$s</string>
++    <string name="api_status__bound">已連接</string>
++    <string name="api_status__not_bound">未連接</string>
++    <string name="api_status__api_version">API 版本：%1$d</string>
++    <string name="api_status__ime_state">鍵盤選擇：%1$s</string>
++    <string name="api_status__ime_active">已選為目前鍵盤</string>
++    <string name="api_status__ime_inactive">未選為目前鍵盤</string>
++    <string name="api_status__last_call">最近呼叫：%1$s</string>
++    <string name="api_status__last_call_value">%1$s，%2$s</string>
++    <string name="api_status__last_call_none">暫無</string>
++    <string name="api_status__refresh">重新整理</string>
++</resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 6fbab5fc..beb7752c 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -980,4 +980,16 @@
+     <plurals name="unit__candidates__written">
+         <item quantity="other">{v}候補</item>
+     </plurals>
++    <string name="api_status__title">エージェント接続</string>
++    <string name="api_status__bind_state">連携アプリ: %1$s</string>
++    <string name="api_status__bound">接続済み</string>
++    <string name="api_status__not_bound">未接続</string>
++    <string name="api_status__api_version">API バージョン: %1$d</string>
++    <string name="api_status__ime_state">キーボード選択: %1$s</string>
++    <string name="api_status__ime_active">現在のキーボードとして選択済み</string>
++    <string name="api_status__ime_inactive">現在のキーボードとして未選択</string>
++    <string name="api_status__last_call">直近の呼び出し: %1$s</string>
++    <string name="api_status__last_call_value">%1$s（%2$s）</string>
++    <string name="api_status__last_call_none">まだありません</string>
++    <string name="api_status__refresh">更新</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 7bea9267..ef7b053d 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -561,4 +561,16 @@
+     <plurals name="unit__items__written">
+         <item quantity="other">{v} 항목</item>
+     </plurals>
++    <string name="api_status__title">에이전트 연결</string>
++    <string name="api_status__bind_state">연동 앱: %1$s</string>
++    <string name="api_status__bound">연결됨</string>
++    <string name="api_status__not_bound">연결 안 됨</string>
++    <string name="api_status__api_version">API 버전: %1$d</string>
++    <string name="api_status__ime_state">키보드 선택: %1$s</string>
++    <string name="api_status__ime_active">현재 키보드로 선택됨</string>
++    <string name="api_status__ime_inactive">현재 키보드로 선택되지 않음</string>
++    <string name="api_status__last_call">최근 호출: %1$s</string>
++    <string name="api_status__last_call_value">%1$s, %2$s</string>
++    <string name="api_status__last_call_none">아직 없음</string>
++    <string name="api_status__refresh">새로고침</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 2995f45d..91d3955e 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1054,4 +1054,16 @@
+         <item quantity="many">{v} предложений</item>
+         <item quantity="other">{v} предложений</item>
+     </plurals>
++    <string name="api_status__title">Подключение агента</string>
++    <string name="api_status__bind_state">Приложение-компаньон: %1$s</string>
++    <string name="api_status__bound">подключено</string>
++    <string name="api_status__not_bound">не подключено</string>
++    <string name="api_status__api_version">Версия API: %1$d</string>
++    <string name="api_status__ime_state">Выбор клавиатуры: %1$s</string>
++    <string name="api_status__ime_active">выбрана текущей клавиатурой</string>
++    <string name="api_status__ime_inactive">не выбрана текущей клавиатурой</string>
++    <string name="api_status__last_call">Последний вызов: %1$s</string>
++    <string name="api_status__last_call_value">%1$s, %2$s</string>
++    <string name="api_status__last_call_none">пока нет</string>
++    <string name="api_status__refresh">Обновить</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 0716b4e1..96ef5fe4 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1045,4 +1045,16 @@
+     <plurals name="unit__candidates__written">
+         <item quantity="other">候选</item>
+     </plurals>
++    <string name="api_status__title">智能体连接</string>
++    <string name="api_status__bind_state">配套应用：%1$s</string>
++    <string name="api_status__bound">已连接</string>
++    <string name="api_status__not_bound">未连接</string>
++    <string name="api_status__api_version">API 版本：%1$d</string>
++    <string name="api_status__ime_state">键盘选择：%1$s</string>
++    <string name="api_status__ime_active">已选为当前键盘</string>
++    <string name="api_status__ime_inactive">未选为当前键盘</string>
++    <string name="api_status__last_call">最近调用：%1$s</string>
++    <string name="api_status__last_call_value">%1$s，%2$s</string>
++    <string name="api_status__last_call_none">暂无</string>
++    <string name="api_status__refresh">刷新</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index cc2f92a1..f53438c1 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1160,4 +1160,16 @@
+         <item quantity="other">{v} candidates</item>
+     </plurals>
+ 
++    <string name="api_status__title">Agent connection</string>
++    <string name="api_status__bind_state">Companion app: %1$s</string>
++    <string name="api_status__bound">connected</string>
++    <string name="api_status__not_bound">not connected</string>
++    <string name="api_status__api_version">API version: %1$d</string>
++    <string name="api_status__ime_state">Keyboard selection: %1$s</string>
++    <string name="api_status__ime_active">selected as the current keyboard</string>
++    <string name="api_status__ime_inactive">not selected as the current keyboard</string>
++    <string name="api_status__last_call">Last call: %1$s</string>
++    <string name="api_status__last_call_value">%1$s at %2$s</string>
++    <string name="api_status__last_call_none">none yet</string>
++    <string name="api_status__refresh">Refresh</string>
+ </resources>
+-- 
+2.47.3
+

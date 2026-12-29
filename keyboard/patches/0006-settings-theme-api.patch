@@ -1,0 +1,638 @@
+From 38efbb3a4463d72280551b77955503ca074509d7 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Tue, 29 Dec 2026 04:42:04 +0000
+Subject: [PATCH 6/6] Add settings transfer and theme mode to agent keyboard
+ API
+
+Append exportSettings / importSettings / setThemeMode to the AIDL
+surface (existing transaction codes unchanged) and raise API_VERSION
+to 2. All three require the session token, like the existing calls,
+and work whether or not this keyboard is the currently selected
+input method: the API service is bound independently of the IME, and
+settings calls wait briefly for the preference store to finish
+loading after a cold-start bind.
+
+exportSettings returns the allow-listed user settings as a versioned
+JSON document (format yao-keyboard-settings, version 1), never longer
+than 512000 characters; developer toggles, install bookkeeping, usage
+history, device window geometry, launcher state and clipboard content
+are excluded. importSettings validates the whole document (format,
+version, known keys, types, enum constants, custom values) before
+writing anything, reports SETTINGS_INVALID or
+SETTINGS_VERSION_UNSUPPORTED via getLastError on rejection, and rolls
+back best-effort if writing fails part-way, so a rejected or failed
+import never leaves a silent half-import.
+
+setThemeMode persists and applies the light/dark choice
+(0 system, 1 light, 2 dark) through the existing theme preference
+flows, moving the keyboard day/night theme and the settings UI theme
+together; system mode follows the system night mode in ThemeManager.
+---
+ .../florisboard/api/IKeyboardApi.aidl         |  23 +-
+ .../patrickgold/florisboard/api/ApiError.kt   |   6 +
+ .../florisboard/api/KeyboardApiImpl.kt        |  88 +++-
+ .../florisboard/api/SettingsTransfer.kt       | 420 ++++++++++++++++++
+ 4 files changed, 535 insertions(+), 2 deletions(-)
+ create mode 100644 app/src/main/kotlin/dev/patrickgold/florisboard/api/SettingsTransfer.kt
+
+diff --git a/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl b/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+index c42d5a10..a06adb1d 100644
+--- a/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
++++ b/app/src/main/aidl/dev/patrickgold/florisboard/api/IKeyboardApi.aidl
+@@ -40,8 +40,29 @@ interface IKeyboardApi {
+     // "CODE|retryable=0|detail|at=<epoch-ms>" or null if no error has
+     // been recorded. Codes: WHITELIST_REJECTED, INVALID_TOKEN,
+     // SENSITIVE_FIELD, RATE_LIMITED, NO_EDITOR, INVALID_ARGUMENT,
+-    // OPERATION_FAILED. getApiInfo returns
++    // OPERATION_FAILED, SETTINGS_INVALID,
++    // SETTINGS_VERSION_UNSUPPORTED. getApiInfo returns
+     // "apiVersion=<n>|package=<pkg>|action=<bind action>".
+     String getLastError();
+     String getApiInfo();
++
++    // Settings transfer and theme (appended in API version 2; existing
++    // transaction codes are unchanged). All three require a valid token.
++    //
++    // exportSettings returns the keyboard user settings as a versioned
++    // JSON document (format "yao-keyboard-settings", version 1), or null
++    // on failure. Developer toggles, install bookkeeping, usage history,
++    // device window geometry and clipboard content are not included.
++    // importSettings validates the whole document before writing
++    // anything: invalid JSON, an unknown format, an unsupported version,
++    // an unknown setting or a mistyped value returns false, changes
++    // nothing, and records the reason for getLastError()
++    // (SETTINGS_INVALID / SETTINGS_VERSION_UNSUPPORTED).
++    // setThemeMode persists and applies the light/dark choice:
++    // 0 = follow system, 1 = always light (day theme),
++    // 2 = always dark (night theme). Other values return false with
++    // INVALID_ARGUMENT.
++    String exportSettings(String token);
++    boolean importSettings(String token, String json);
++    boolean setThemeMode(String token, int mode);
+ }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt
+index 768c508a..0fb9328a 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiError.kt
+@@ -41,4 +41,10 @@ object ApiError {
+ 
+     /** The editor rejected the operation. */
+     const val OPERATION_FAILED = "OPERATION_FAILED"
++
++    /** Settings document is not valid JSON or fails validation. Nothing was written. */
++    const val SETTINGS_INVALID = "SETTINGS_INVALID"
++
++    /** Settings document version is not supported by this keyboard. Nothing was written. */
++    const val SETTINGS_VERSION_UNSUPPORTED = "SETTINGS_VERSION_UNSUPPORTED"
+ }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+index 5e5b7fbd..459a7a8d 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -17,7 +17,14 @@ import android.text.InputType
+ import android.view.KeyEvent
+ import android.view.inputmethod.EditorInfo
+ import android.view.inputmethod.ExtractedTextRequest
++import dev.patrickgold.florisboard.FlorisApplication
+ import dev.patrickgold.florisboard.FlorisImeService
++import dev.patrickgold.florisboard.app.AppTheme
++import dev.patrickgold.florisboard.app.FlorisPreferenceStore
++import dev.patrickgold.florisboard.ime.theme.ThemeMode
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeoutOrNull
+ import dev.patrickgold.florisboard.lib.devtools.LogTopic
+ import dev.patrickgold.florisboard.lib.devtools.flogInfo
+ import dev.patrickgold.florisboard.lib.devtools.flogWarning
+@@ -41,6 +48,8 @@ class KeyboardApiImpl(
+ 
+     private val mainHandler = Handler(Looper.getMainLooper())
+ 
++    private val prefs by FlorisPreferenceStore
++
+     override fun connect(): String? {
+         ApiStatus.recordCall("connect")
+         val uid = Binder.getCallingUid()
+@@ -210,6 +219,82 @@ class KeyboardApiImpl(
+         }
+     }
+ 
++    override fun exportSettings(token: String?): String? {
++        ApiStatus.recordCall("exportSettings")
++        if (!sessionManager.isValid(token)) return failNull(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        if (!awaitPrefsLoaded()) return failNull(ApiError.OPERATION_FAILED, true, "keyboard settings are still loading, retry shortly")
++        return try {
++            SettingsTransfer.export(prefs)
++        } catch (e: Exception) {
++            flogWarning(LogTopic.IMS_EVENTS) { "exportSettings failed: ${e.message}" }
++            failNull(ApiError.OPERATION_FAILED, true, "exporting settings failed: ${e.message}")
++        }
++    }
++
++    override fun importSettings(token: String?, json: String?): Boolean {
++        ApiStatus.recordCall("importSettings")
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        val payload = json ?: return fail(ApiError.SETTINGS_INVALID, false, "settings document must not be null")
++        if (!awaitPrefsLoaded()) return fail(ApiError.OPERATION_FAILED, true, "keyboard settings are still loading, retry shortly")
++        return try {
++            SettingsTransfer.import(prefs, payload)
++            flogInfo(LogTopic.IMS_EVENTS) { "importSettings applied" }
++            true
++        } catch (e: SettingsTransfer.SettingsException) {
++            flogWarning(LogTopic.IMS_EVENTS) { "importSettings rejected: ${e.message}" }
++            fail(e.code, false, e.message ?: "settings document rejected")
++        } catch (e: Exception) {
++            flogWarning(LogTopic.IMS_EVENTS) { "importSettings failed: ${e.message}" }
++            fail(ApiError.OPERATION_FAILED, true, "importing settings failed: ${e.message}")
++        }
++    }
++
++    override fun setThemeMode(token: String?, mode: Int): Boolean {
++        ApiStatus.recordCall("setThemeMode")
++        if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
++        // Keyboard theme and settings-UI theme move together so the whole
++        // keyboard follows the companion app's light/dark choice. The
++        // preference flows drive ThemeManager, which swaps the day/night
++        // theme; FOLLOW_SYSTEM evaluates the system night mode there.
++        val (themeMode, appTheme) = when (mode) {
++            0 -> ThemeMode.FOLLOW_SYSTEM to AppTheme.AUTO
++            1 -> ThemeMode.ALWAYS_DAY to AppTheme.LIGHT
++            2 -> ThemeMode.ALWAYS_NIGHT to AppTheme.DARK
++            else -> return fail(
++                ApiError.INVALID_ARGUMENT, false,
++                "mode must be 0 (system), 1 (light) or 2 (dark)",
++            )
++        }
++        if (!awaitPrefsLoaded()) return fail(ApiError.OPERATION_FAILED, true, "keyboard settings are still loading, retry shortly")
++        return try {
++            runBlocking {
++                prefs.theme.mode.set(themeMode)
++                prefs.other.settingsTheme.set(appTheme)
++            }
++            true
++        } catch (e: Exception) {
++            flogWarning(LogTopic.IMS_EVENTS) { "setThemeMode failed: ${e.message}" }
++            fail(ApiError.OPERATION_FAILED, true, "applying theme mode failed: ${e.message}")
++        }
++    }
++
++    /**
++     * The API service is bindable whether or not this keyboard is the
++     * currently selected input method, so a bind can cold-start the app
++     * process before the preference store has finished loading. Settings
++     * and theme calls wait briefly for that load instead of reading
++     * defaults or writing into a half-initialised store.
++     */
++    private fun awaitPrefsLoaded(): Boolean {
++        val app = context.applicationContext as? FlorisApplication ?: return true
++        if (app.preferenceStoreLoaded.value) return true
++        return runBlocking {
++            withTimeoutOrNull(PREFS_LOAD_TIMEOUT_MS) {
++                app.preferenceStoreLoaded.first { it }
++            } != null
++        }
++    }
++
+     private fun fail(code: String, retryable: Boolean, detail: String): Boolean {
+         ApiStatus.recordError(code, retryable, detail)
+         return false
+@@ -248,8 +333,9 @@ class KeyboardApiImpl(
+     }
+ 
+     companion object {
+-        const val API_VERSION = 1
++        const val API_VERSION = 2
+         private const val MAX_FIELD_READ = 1_000_000
++        private const val PREFS_LOAD_TIMEOUT_MS = 5_000L
+         private const val MAX_FIELD_LINES = 100_000
+ 
+         private fun EditorInfo.isPassword(): Boolean {
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/SettingsTransfer.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/SettingsTransfer.kt
+new file mode 100644
+index 00000000..9eb47d86
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/SettingsTransfer.kt
+@@ -0,0 +1,420 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import dev.patrickgold.florisboard.app.FlorisPreferenceModel
++import dev.patrickgold.florisboard.app.settings.theme.ColorPreferenceSerializer
++import dev.patrickgold.florisboard.ime.smartbar.quickaction.QuickActionArrangement
++import dev.patrickgold.florisboard.lib.ext.ExtensionComponentName
++import dev.patrickgold.jetpref.datastore.model.LocalTime
++import dev.patrickgold.jetpref.datastore.model.PreferenceData
++import dev.patrickgold.jetpref.datastore.model.PreferenceSerializer
++import kotlinx.coroutines.runBlocking
++import org.json.JSONObject
++
++/**
++ * Export/import of keyboard user settings as a versioned JSON document,
++ * backing [IKeyboardApi.exportSettings] and [IKeyboardApi.importSettings].
++ *
++ * The document shape is:
++ * ```
++ * {
++ *   "format": "yao-keyboard-settings",
++ *   "version": 1,
++ *   "apiVersion": 2,
++ *   "exportedAt": <epoch-ms>,
++ *   "settings": {
++ *     "<preference key>": { "type": "boolean|int|long|string|enum|custom|localTime",
++ *                           "value": <typed value> }
++ *   }
++ * }
++ * ```
++ * Enum and custom values travel as strings (enum constant name, and the
++ * preference's own serializer output respectively), so the document stays
++ * stable across builds as long as keys and constant names do.
++ *
++ * Only the allow-listed preferences below are transferred. Developer
++ * toggles, install/version bookkeeping, emoji usage history, device window
++ * geometry, launcher-icon state and internal flags are deliberately left
++ * out: they are not user settings and must not move between devices.
++ * Clipboard *content* is never part of this document either, only the
++ * clipboard behaviour switches.
++ *
++ * Import is all-or-nothing from the caller's point of view: the whole
++ * document is parsed and validated (format, version, every key known and
++ * allow-listed, every type matching, every enum constant existing, every
++ * custom value deserializing) before anything is written. A rejected
++ * document changes nothing. If writing itself fails part-way, the
++ * previous values are restored best-effort and the failure is reported
++ * instead of leaving a silent half-import behind.
++ */
++object SettingsTransfer {
++    const val FORMAT = "yao-keyboard-settings"
++    const val VERSION = 1
++
++    /** Hard cap so a hostile or corrupted payload cannot exhaust memory. */
++    private const val MAX_JSON_CHARS = 1_000_000
++
++    /**
++     * Export size guarantee for companion apps: the returned document is
++     * never longer than this many characters. In practice the allow-listed
++     * settings are a few kilobytes; only a pathological value (for example
++     * an enormous subtype list) can approach the cap, and then the largest
++     * entries are omitted and named in the document's "omitted" array
++     * instead of silently truncating the JSON.
++     */
++    const val MAX_EXPORT_CHARS = 512_000
++    private const val MAX_STRING_CHARS = 262_144
++
++    class SettingsException(val code: String, detail: String) : Exception(detail)
++
++    private fun invalid(detail: String): Nothing =
++        throw SettingsException(ApiError.SETTINGS_INVALID, detail)
++
++    fun export(prefs: FlorisPreferenceModel): String {
++        val encoded = entries(prefs).map { entry ->
++            entry.key to JSONObject()
++                .put("type", entry.type)
++                .put("value", entry.encodeCurrent())
++        }
++        val omitted = mutableListOf<String>()
++        var included = encoded
++        while (true) {
++            val settings = JSONObject()
++            for ((key, node) in included) {
++                settings.put(key, node)
++            }
++            val document = JSONObject()
++                .put("format", FORMAT)
++                .put("version", VERSION)
++                .put("apiVersion", KeyboardApiImpl.API_VERSION)
++                .put("exportedAt", System.currentTimeMillis())
++                .put("settings", settings)
++            if (omitted.isNotEmpty()) {
++                document.put("omitted", org.json.JSONArray(omitted))
++            }
++            val json = document.toString()
++            if (json.length <= MAX_EXPORT_CHARS || included.isEmpty()) {
++                return json
++            }
++            // Drop the single largest entry and retry; it is named in
++            // "omitted" so the caller can see the export is partial.
++            val largest = included.maxByOrNull { it.second.toString().length }!!
++            omitted += largest.first
++            included = included - largest
++        }
++    }
++
++    fun import(prefs: FlorisPreferenceModel, json: String) {
++        if (json.length > MAX_JSON_CHARS) {
++            invalid("settings document too large (${json.length} chars, max $MAX_JSON_CHARS)")
++        }
++        val root = try {
++            JSONObject(json)
++        } catch (e: Exception) {
++            invalid("not a JSON object: ${e.message}")
++        }
++        if (root.optString("format") != FORMAT) {
++            invalid("missing or unknown format, expected \"$FORMAT\"")
++        }
++        if (!root.has("version") || root.opt("version") !is Number) {
++            invalid("missing numeric version")
++        }
++        val version = root.optInt("version")
++        if (version != VERSION) {
++            throw SettingsException(
++                ApiError.SETTINGS_VERSION_UNSUPPORTED,
++                "settings version $version is not supported by this keyboard (expected $VERSION)",
++            )
++        }
++        val settings = root.optJSONObject("settings")
++            ?: invalid("missing settings object")
++
++        val byKey = entries(prefs).associateBy { it.key }
++        // Validate and decode everything before writing anything.
++        val pending = mutableListOf<PendingWrite>()
++        val keys = settings.keys()
++        while (keys.hasNext()) {
++            val key = keys.next()
++            val entry = byKey[key]
++                ?: invalid("unknown or non-transferable setting \"$key\"")
++            val node = settings.optJSONObject(key)
++                ?: invalid("setting \"$key\" is not an object with type/value")
++            val type = node.optString("type")
++            if (type != entry.type) {
++                invalid("setting \"$key\" has type \"$type\", expected \"${entry.type}\"")
++            }
++            if (!node.has("value") || node.isNull("value")) {
++                invalid("setting \"$key\" has no value")
++            }
++            pending += entry.decodePending(node.opt("value"))
++        }
++
++        // Apply. Preference writes are suspending; the binder thread blocks
++        // here the same way it blocks for input-connection work.
++        val applied = mutableListOf<PendingWrite>()
++        try {
++            runBlocking {
++                for (write in pending) {
++                    write.apply()
++                    applied += write
++                }
++            }
++        } catch (e: Exception) {
++            // Best-effort rollback so a failed import is not a half-import.
++            runCatching {
++                runBlocking {
++                    for (write in applied.asReversed()) {
++                        write.rollback()
++                    }
++                }
++            }
++            throw SettingsException(
++                ApiError.OPERATION_FAILED,
++                "writing settings failed and previous values were restored: ${e.message}",
++            )
++        }
++    }
++
++    private class PendingWrite(
++        val apply: suspend () -> Unit,
++        val rollback: suspend () -> Unit,
++    )
++
++    private class Entry<T : Any>(
++        val key: String,
++        val type: String,
++        private val data: PreferenceData<T>,
++        private val encode: (T) -> Any,
++        private val decode: (String, Any) -> T,
++    ) {
++        fun encodeCurrent(): Any = encode(data.get())
++
++        fun decodePending(raw: Any): PendingWrite {
++            val decoded = decode(key, raw)
++            val previous = data.get()
++            return PendingWrite(
++                apply = { data.set(decoded) },
++                rollback = { data.set(previous) },
++            )
++        }
++    }
++
++    private fun booleanEntry(key: String, data: PreferenceData<Boolean>) =
++        Entry(key, "boolean", data, encode = { it }, decode = { k, raw ->
++            raw as? Boolean ?: invalid("setting \"$k\" must be a boolean")
++        })
++
++    private fun intEntry(key: String, data: PreferenceData<Int>) =
++        Entry(key, "int", data, encode = { it }, decode = { k, raw ->
++            val number = raw as? Number ?: invalid("setting \"$k\" must be an integer")
++            val asLong = number.toLong()
++            if (number.toDouble() != asLong.toDouble() || asLong !in Int.MIN_VALUE..Int.MAX_VALUE) {
++                invalid("setting \"$k\" must be a 32-bit integer")
++            }
++            asLong.toInt()
++        })
++
++    private fun longEntry(key: String, data: PreferenceData<Long>) =
++        Entry(key, "long", data, encode = { it }, decode = { k, raw ->
++            val number = raw as? Number ?: invalid("setting \"$k\" must be an integer")
++            if (number.toDouble() != number.toLong().toDouble()) {
++                invalid("setting \"$k\" must be an integer")
++            }
++            number.toLong()
++        })
++
++    private fun stringValue(key: String, raw: Any): String {
++        val value = raw as? String ?: invalid("setting \"$key\" must be a string")
++        if (value.length > MAX_STRING_CHARS) {
++            invalid("setting \"$key\" is too large (${value.length} chars)")
++        }
++        return value
++    }
++
++    private fun stringEntry(key: String, data: PreferenceData<String>) =
++        Entry(key, "string", data, encode = { it }, decode = { k, raw -> stringValue(k, raw) })
++
++    private fun <E : Enum<E>> enumEntry(key: String, data: PreferenceData<E>) =
++        Entry(
++            key, "enum", data,
++            encode = { it.name },
++            decode = { k, raw ->
++                val name = stringValue(k, raw)
++                val constants = data.get().javaClass.enumConstants
++                    ?: invalid("setting \"$k\" has no enum constants")
++                constants.firstOrNull { it.name == name }
++                    ?: invalid("setting \"$k\" has unknown value \"$name\"")
++            },
++        )
++
++    private fun <T : Any> customEntry(
++        key: String,
++        data: PreferenceData<T>,
++        serializer: PreferenceSerializer<T>,
++    ) = Entry(
++        key, "custom", data,
++        encode = { serializer.serialize(it) ?: throw IllegalStateException("cannot serialize setting \"$key\"") },
++        decode = { k, raw ->
++            val value = stringValue(k, raw)
++            try {
++                serializer.deserialize(value) ?: invalid("setting \"$k\" cannot be decoded")
++            } catch (e: Exception) {
++                invalid("setting \"$k\" cannot be decoded: ${e.message}")
++            }
++        },
++    )
++
++    private fun localTimeEntry(key: String, data: PreferenceData<LocalTime>) =
++        Entry(
++            key, "localTime", data,
++            encode = { "%02d:%02d".format(it.hour, it.minute) },
++            decode = { k, raw ->
++                val value = stringValue(k, raw)
++                val match = Regex("""^([01]\d|2[0-3]):([0-5]\d)$""").matchEntire(value)
++                    ?: invalid("setting \"$k\" must be a HH:MM time, was \"$value\"")
++                LocalTime(match.groupValues[1].toInt(), match.groupValues[2].toInt())
++            },
++        )
++
++    /**
++     * The transferable settings allow-list. Keys are the preference keys
++     * from the preference model; keep this list in sync when preferences
++     * are added, and think before adding anything device- or history-like.
++     */
++    private fun entries(prefs: FlorisPreferenceModel): List<Entry<*>> = listOf(
++        booleanEntry("clipboard__use_internal_clipboard", prefs.clipboard.useInternalClipboard),
++        enumEntry("clipboard__sync_to_floris", prefs.clipboard.syncToFloris),
++        enumEntry("clipboard__sync_to_system", prefs.clipboard.syncToSystem),
++        booleanEntry("clipboard__suggestion_enabled", prefs.clipboard.suggestionEnabled),
++        intEntry("clipboard__suggestion_timeout", prefs.clipboard.suggestionTimeout),
++        booleanEntry("clipboard__history_enabled", prefs.clipboard.historyEnabled),
++        intEntry("clipboard__history_num_grid_columns_portrait", prefs.clipboard.historyNumGridColumnsPortrait),
++        intEntry("clipboard__history_num_grid_columns_landscape", prefs.clipboard.historyNumGridColumnsLandscape),
++        booleanEntry("clipboard__history_auto_clean_old_enabled", prefs.clipboard.historyAutoCleanOldEnabled),
++        intEntry("clipboard__history_auto_clean_old_after", prefs.clipboard.historyAutoCleanOldAfter),
++        booleanEntry("clipboard__history_auto_clean_sensitive_enabled", prefs.clipboard.historyAutoCleanSensitiveEnabled),
++        intEntry("clipboard__history_auto_clean_sensitive_after", prefs.clipboard.historyAutoCleanSensitiveAfter),
++        booleanEntry("clipboard__history_size_limit_enabled", prefs.clipboard.historySizeLimitEnabled),
++        intEntry("clipboard__history_size_limit", prefs.clipboard.historySizeLimit),
++        booleanEntry("clipboard__history_hide_on_paste", prefs.clipboard.historyHideOnPaste),
++        booleanEntry("clipboard__history_hide_on_next_text_field", prefs.clipboard.historyHideOnNextTextField),
++        booleanEntry("clipboard__clear_primary_clip_affects_history_if_unpinned", prefs.clipboard.clearPrimaryClipAffectsHistoryIfUnpinned),
++        booleanEntry("correction__auto_capitalization", prefs.correction.autoCapitalization),
++        booleanEntry("correction__auto_space_punctuation", prefs.correction.autoSpacePunctuation),
++        booleanEntry("correction__double_space_period", prefs.correction.doubleSpacePeriod),
++        booleanEntry("correction__remember_caps_lock_state", prefs.correction.rememberCapsLockState),
++        booleanEntry("suggestion__enable_system_user_dictionary", prefs.dictionary.enableSystemUserDictionary),
++        booleanEntry("suggestion__enable_floris_user_dictionary", prefs.dictionary.enableFlorisUserDictionary),
++        enumEntry("emoji__preferred_skin_tone", prefs.emoji.preferredSkinTone),
++        enumEntry("emoji__preferred_hair_style", prefs.emoji.preferredHairStyle),
++        booleanEntry("emoji__history_enabled", prefs.emoji.historyEnabled),
++        enumEntry("emoji__history_pinned_update_strategy", prefs.emoji.historyPinnedUpdateStrategy),
++        intEntry("emoji__history_pinned_max_size", prefs.emoji.historyPinnedMaxSize),
++        enumEntry("emoji__history_recent_update_strategy", prefs.emoji.historyRecentUpdateStrategy),
++        intEntry("emoji__history_recent_max_size", prefs.emoji.historyRecentMaxSize),
++        booleanEntry("emoji__suggestion_enabled", prefs.emoji.suggestionEnabled),
++        enumEntry("emoji__suggestion_type", prefs.emoji.suggestionType),
++        booleanEntry("emoji__suggestion_update_history", prefs.emoji.suggestionUpdateHistory),
++        booleanEntry("emoji__suggestion_candidate_show_name", prefs.emoji.suggestionCandidateShowName),
++        intEntry("emoji__suggestion_query_min_length", prefs.emoji.suggestionQueryMinLength),
++        intEntry("emoji__suggestion_candidate_max_count", prefs.emoji.suggestionCandidateMaxCount),
++        enumEntry("gestures__swipe_up", prefs.gestures.swipeUp),
++        enumEntry("gestures__swipe_down", prefs.gestures.swipeDown),
++        enumEntry("gestures__swipe_left", prefs.gestures.swipeLeft),
++        enumEntry("gestures__swipe_right", prefs.gestures.swipeRight),
++        enumEntry("gestures__space_bar_swipe_up", prefs.gestures.spaceBarSwipeUp),
++        enumEntry("gestures__space_bar_swipe_left", prefs.gestures.spaceBarSwipeLeft),
++        enumEntry("gestures__space_bar_swipe_right", prefs.gestures.spaceBarSwipeRight),
++        enumEntry("gestures__space_bar_long_press", prefs.gestures.spaceBarLongPress),
++        enumEntry("gestures__delete_key_swipe_left", prefs.gestures.deleteKeySwipeLeft),
++        enumEntry("gestures__delete_key_long_press", prefs.gestures.deleteKeyLongPress),
++        intEntry("gestures__swipe_distance_threshold", prefs.gestures.swipeDistanceThreshold),
++        intEntry("gestures__swipe_velocity_threshold", prefs.gestures.swipeVelocityThreshold),
++        booleanEntry("glide__enabled", prefs.glide.enabled),
++        booleanEntry("glide__show_trail", prefs.glide.showTrail),
++        intEntry("glide__trail_fade_duration", prefs.glide.trailDuration),
++        booleanEntry("glide__show_preview", prefs.glide.showPreview),
++        intEntry("glide__preview_refresh_delay", prefs.glide.previewRefreshDelay),
++        booleanEntry("glide__immediate_backspace_deletes_word", prefs.glide.immediateBackspaceDeletesWord),
++        booleanEntry("input_feedback__audio_enabled", prefs.inputFeedback.audioEnabled),
++        enumEntry("input_feedback__audio_activation_mode", prefs.inputFeedback.audioActivationMode),
++        intEntry("input_feedback__audio_volume", prefs.inputFeedback.audioVolume),
++        booleanEntry("input_feedback__audio_feat_key_press", prefs.inputFeedback.audioFeatKeyPress),
++        booleanEntry("input_feedback__audio_feat_key_long_press", prefs.inputFeedback.audioFeatKeyLongPress),
++        booleanEntry("input_feedback__audio_feat_key_repeated_action", prefs.inputFeedback.audioFeatKeyRepeatedAction),
++        booleanEntry("input_feedback__audio_feat_gesture_swipe", prefs.inputFeedback.audioFeatGestureSwipe),
++        booleanEntry("input_feedback__audio_feat_gesture_moving_swipe", prefs.inputFeedback.audioFeatGestureMovingSwipe),
++        booleanEntry("input_feedback__haptic_enabled", prefs.inputFeedback.hapticEnabled),
++        enumEntry("input_feedback__haptic_activation_mode", prefs.inputFeedback.hapticActivationMode),
++        enumEntry("input_feedback__haptic_vibration_mode", prefs.inputFeedback.hapticVibrationMode),
++        intEntry("input_feedback__haptic_vibration_duration", prefs.inputFeedback.hapticVibrationDuration),
++        intEntry("input_feedback__haptic_vibration_strength", prefs.inputFeedback.hapticVibrationStrength),
++        booleanEntry("input_feedback__haptic_feat_key_press", prefs.inputFeedback.hapticFeatKeyPress),
++        booleanEntry("input_feedback__haptic_feat_key_long_press", prefs.inputFeedback.hapticFeatKeyLongPress),
++        booleanEntry("input_feedback__haptic_feat_key_repeated_action", prefs.inputFeedback.hapticFeatKeyRepeatedAction),
++        booleanEntry("input_feedback__haptic_feat_gesture_swipe", prefs.inputFeedback.hapticFeatGestureSwipe),
++        booleanEntry("input_feedback__haptic_feat_gesture_moving_swipe", prefs.inputFeedback.hapticFeatGestureMovingSwipe),
++        booleanEntry("keyboard__number_row", prefs.keyboard.numberRow),
++        booleanEntry("keyboard__hinted_number_row_enabled", prefs.keyboard.hintedNumberRowEnabled),
++        enumEntry("keyboard__hinted_number_row_mode", prefs.keyboard.hintedNumberRowMode),
++        booleanEntry("keyboard__hinted_symbols_enabled", prefs.keyboard.hintedSymbolsEnabled),
++        enumEntry("keyboard__hinted_symbols_mode", prefs.keyboard.hintedSymbolsMode),
++        booleanEntry("keyboard__utility_key_enabled", prefs.keyboard.utilityKeyEnabled),
++        enumEntry("keyboard__utility_key_action", prefs.keyboard.utilityKeyAction),
++        enumEntry("keyboard__space_bar_display_mode", prefs.keyboard.spaceBarMode),
++        enumEntry("keyboard__capitalization_behavior", prefs.keyboard.capitalizationBehavior),
++        intEntry("keyboard__font_size_multiplier_portrait", prefs.keyboard.fontSizeMultiplierPortrait),
++        intEntry("keyboard__font_size_multiplier_landscape", prefs.keyboard.fontSizeMultiplierLandscape),
++        enumEntry("keyboard__landscape_input_ui_mode", prefs.keyboard.landscapeInputUiMode),
++        intEntry("keyboard__key_spacing_vertical", prefs.keyboard.keySpacingVertical),
++        intEntry("keyboard__key_spacing_horizontal", prefs.keyboard.keySpacingHorizontal),
++        booleanEntry("keyboard__popup_enabled", prefs.keyboard.popupEnabled),
++        booleanEntry("keyboard__merge_hint_popups_enabled", prefs.keyboard.mergeHintPopupsEnabled),
++        intEntry("keyboard__long_press_delay", prefs.keyboard.longPressDelay),
++        booleanEntry("keyboard__space_bar_switches_to_characters", prefs.keyboard.spaceBarSwitchesToCharacters),
++        enumEntry("keyboard__incognito_indicator", prefs.keyboard.incognitoDisplayMode),
++        enumEntry("localization__display_language_names_in", prefs.localization.displayLanguageNamesIn),
++        booleanEntry("localization__display_keyboard_labels_in_subtype_language", prefs.localization.displayKeyboardLabelsInSubtypeLanguage),
++        longEntry("localization__active_subtype_id", prefs.localization.activeSubtypeId),
++        stringEntry("localization__subtypes", prefs.localization.subtypes),
++        enumEntry("other__settings_theme", prefs.other.settingsTheme),
++        customEntry("other__accent_color", prefs.other.accentColor, ColorPreferenceSerializer),
++        stringEntry("other__settings_language", prefs.other.settingsLanguage),
++        booleanEntry("physical_keyboard__show_on_screen_keyboard", prefs.physicalKeyboard.showOnScreenKeyboard),
++        booleanEntry("smartbar__enabled", prefs.smartbar.enabled),
++        enumEntry("smartbar__layout", prefs.smartbar.layout),
++        customEntry("smartbar__action_arrangement", prefs.smartbar.actionArrangement, QuickActionArrangement.Serializer),
++        booleanEntry("smartbar__flip_toggles", prefs.smartbar.flipToggles),
++        booleanEntry("smartbar__shared_actions_expanded", prefs.smartbar.sharedActionsExpanded),
++        booleanEntry("smartbar__shared_actions_auto_expand_collapse", prefs.smartbar.sharedActionsAutoExpandCollapse),
++        booleanEntry("smartbar__shared_actions_expand_with_animation", prefs.smartbar.sharedActionsExpandWithAnimation),
++        booleanEntry("smartbar__extended_actions_expanded", prefs.smartbar.extendedActionsExpanded),
++        enumEntry("smartbar__extended_actions_placement", prefs.smartbar.extendedActionsPlacement),
++        enumEntry("spelling__language_mode", prefs.spelling.languageMode),
++        booleanEntry("spelling__use_contacts", prefs.spelling.useContacts),
++        booleanEntry("spelling__use_udm_entries", prefs.spelling.useUdmEntries),
++        booleanEntry("suggestion__api30_inline_suggestions_enabled", prefs.suggestion.api30InlineSuggestionsEnabled),
++        booleanEntry("suggestion__enabled", prefs.suggestion.enabled),
++        enumEntry("suggestion__display_mode", prefs.suggestion.displayMode),
++        booleanEntry("suggestion__block_possibly_offensive", prefs.suggestion.blockPossiblyOffensive),
++        enumEntry("suggestion__incognito_mode", prefs.suggestion.incognitoMode),
++        enumEntry("theme__mode", prefs.theme.mode),
++        customEntry("theme__day_theme_id", prefs.theme.dayThemeId, ExtensionComponentName.Serializer),
++        customEntry("theme__night_theme_id", prefs.theme.nightThemeId, ExtensionComponentName.Serializer),
++        customEntry("theme__accent_color", prefs.theme.accentColor, ColorPreferenceSerializer),
++        localTimeEntry("theme__sunrise_time", prefs.theme.sunriseTime),
++        localTimeEntry("theme__sunset_time", prefs.theme.sunsetTime),
++        enumEntry("theme__editor_color_representation", prefs.theme.editorColorRepresentation),
++        enumEntry("theme__editor_display_kbd_after_dialogs", prefs.theme.editorDisplayKbdAfterDialogs),
++        enumEntry("theme__editor_level", prefs.theme.editorLevel),
++    )
++}
+-- 
+2.47.3
+

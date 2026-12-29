@@ -26,6 +26,29 @@ class KeyboardCompanionStatusTest {
     }
 
     @Test
+    fun certMismatchBeatsSignatureAndNotActiveIme() {
+        // 配套包名证书不符（疑似冒充）优先明示，即使已设为当前输入法
+        assertEquals(
+            KeyboardCompanionStatus.CERT_MISMATCH,
+            resolveKeyboardCompanionStatus(
+                installed = true,
+                permissionGranted = false,
+                isActiveIme = true,
+                certMismatch = true,
+            ),
+        )
+        assertEquals(
+            KeyboardCompanionStatus.NOT_INSTALLED,
+            resolveKeyboardCompanionStatus(
+                installed = false,
+                permissionGranted = false,
+                isActiveIme = false,
+                certMismatch = true,
+            ),
+        )
+    }
+
+    @Test
     fun grantedButNotActiveIme() {
         assertEquals(
             KeyboardCompanionStatus.NOT_ACTIVE_IME,

@@ -565,6 +565,7 @@ val dataSourceModule =
             me.rerere.rikkahub.data.sync.BackupConfigStores(
                 approvals = get(),
                 appConfig = get(),
+                keyboardApiClient = get(),
             )
         }
 

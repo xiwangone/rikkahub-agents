@@ -10,6 +10,8 @@ import me.rerere.rikkahub.data.datastore.ProviderCredentialCipher
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.ScheduledJobEntity
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
+import me.rerere.rikkahub.data.keyboard.KeyboardApiClient
+import me.rerere.rikkahub.data.keyboard.importSettings
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.ScheduledJobRepository
 import me.rerere.rikkahub.data.repository.SshHostRepository
@@ -51,6 +53,7 @@ object PendingLogicalApply {
             "${MigrationPackage.DIR}/${MigrationPackage.SCHEDULED_JOBS_NAME}",
             "${MigrationPackage.DIR}/${MigrationPackage.TOOL_APPROVALS_NAME}",
             "${MigrationPackage.DIR}/${MigrationPackage.APP_CONFIG_NAME}",
+            "${MigrationPackage.DIR}/${MigrationPackage.KEYBOARD_SETTINGS_NAME}",
         )
 
     /**
@@ -153,6 +156,7 @@ object PendingLogicalApply {
         scheduledJobRepository: ScheduledJobRepository,
         approvalBackupStores: ApprovalBackupStores,
         appConfigBackupStores: AppConfigBackupStores,
+        keyboardApiClient: KeyboardApiClient? = null,
     ): Outcome {
         val dir = File(context.noBackupFilesDir, ROOT)
         adoptStagedIfNeeded(context, dir)
@@ -184,6 +188,7 @@ object PendingLogicalApply {
                     scheduledJobRepository,
                     approvalBackupStores,
                     appConfigBackupStores,
+                    keyboardApiClient,
                 )
             }
                 .onFailure { if (it is CancellationException) throw it }
@@ -286,6 +291,7 @@ object PendingLogicalApply {
         scheduledJobRepository: ScheduledJobRepository,
         approvalBackupStores: ApprovalBackupStores,
         appConfigBackupStores: AppConfigBackupStores,
+        keyboardApiClient: KeyboardApiClient?,
     ): Pair<Set<String>, Map<String, String>> {
         val failedKeys = mutableSetOf<String>()
         val replacements = mutableMapOf<String, String>()
@@ -353,6 +359,24 @@ object PendingLogicalApply {
         section(MigrationPackage.APP_CONFIG_NAME) { raw ->
             val config = parseAppConfigBackup(raw) ?: error("invalid app_config.json")
             appConfigBackupStores.restore(config)
+        }
+
+        // 旧包没有键盘设置段时 section 直接跳过：本机键盘配置保持不变。
+        // 键盘未装/版本旧/写回失败时该段记失败并保留暂存，下次启动重试
+        // （装好或升级键盘后自动写回），其余段不受影响。
+        section(MigrationPackage.KEYBOARD_SETTINGS_NAME) { raw ->
+            val settingsJson = parseKeyboardSettingsBackup(raw)
+                ?: error("invalid keyboard_settings.json")
+            val client = keyboardApiClient
+                ?: error("keyboard client not wired; keyboard settings kept staged")
+            when (val result = client.importSettings(settingsJson)) {
+                is KeyboardApiClient.Result.Ok ->
+                    AppLog.i(TAG, "keyboard settings: restored")
+                is KeyboardApiClient.Result.Err -> error(
+                    "keyboard settings import failed: ${result.failure.name} " +
+                        (result.detail ?: ""),
+                )
+            }
         }
 
         section(MigrationPackage.SCHEDULED_JOBS_NAME) { raw ->

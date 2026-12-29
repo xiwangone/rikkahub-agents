@@ -216,7 +216,9 @@ object PermissionInventory {
         "android.permission.POST_PROMOTED_NOTIFICATIONS" to R.string.perm_label_promoted_notifications,
         "com.termux.permission.RUN_COMMAND" to R.string.perm_label_termux_cmd,
         "moe.shizuku.manager.permission.API_V23" to R.string.perm_label_shizuku,
+        "wo.yao.keyboard.permission.AGENT_KEYBOARD_API" to R.string.perm_label_keyboard_api,
         "dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API" to R.string.perm_label_keyboard_api,
+        "dev.patrickgold.florisboard.beta.permission.AGENT_KEYBOARD_API" to R.string.perm_label_keyboard_api,
         Manifest.permission.POST_NOTIFICATIONS to R.string.perm_post_notifications_label,
     )
 
@@ -255,7 +257,9 @@ object PermissionInventory {
         "android.permission.POST_PROMOTED_NOTIFICATIONS" to R.string.perm_desc_promoted_notifications,
         "com.termux.permission.RUN_COMMAND" to R.string.perm_desc_termux_cmd,
         "moe.shizuku.manager.permission.API_V23" to R.string.perm_desc_shizuku,
+        "wo.yao.keyboard.permission.AGENT_KEYBOARD_API" to R.string.perm_desc_keyboard_api,
         "dev.patrickgold.florisboard.permission.AGENT_KEYBOARD_API" to R.string.perm_desc_keyboard_api,
+        "dev.patrickgold.florisboard.beta.permission.AGENT_KEYBOARD_API" to R.string.perm_desc_keyboard_api,
     )
 
     private fun labelOrHumanize(perm: String, context: Context): String =

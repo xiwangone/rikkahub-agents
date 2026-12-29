@@ -21,6 +21,8 @@ import me.rerere.rikkahub.skills.asSaver
 import me.rerere.rikkahub.service.MediaCreationService
 import me.rerere.rikkahub.service.CronJobScheduler
 import me.rerere.rikkahub.service.debug.DebugApiManager
+import me.rerere.rikkahub.ui.hooks.currentColorMode
+import me.rerere.rikkahub.ui.hooks.toKeyboardThemeMode
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalSessionManager
 import me.rerere.rikkahub.utils.EmojiData
 import me.rerere.rikkahub.utils.EmojiUtils
@@ -289,8 +291,13 @@ val appModule =
         }
 
         single {
-            me.rerere.rikkahub.data.keyboard
-                .KeyboardApiClient(get())
+            me.rerere.rikkahub.data.keyboard.KeyboardApiClient(
+                context = get(),
+                // 连接握手成功后把当前主题模式同步一次给键盘跟随
+                themeModeProvider = {
+                    currentColorMode(get<Context>()).toKeyboardThemeMode()
+                },
+            )
         }
 
         single {

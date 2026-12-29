@@ -34,4 +34,15 @@ interface IKeyboardApi {
     // Cursor
     boolean setCursorPosition(String token, int pos);
     boolean selectRange(String token, int start, int end);
+
+    // Companion settings / theme (API v2; appended at the end so the
+    // transaction codes of the v1 methods above stay unchanged).
+    // exportSettings returns the keyboard settings as a JSON string, or
+    // null when they cannot be read. importSettings applies a settings
+    // JSON previously produced by exportSettings.
+    String exportSettings(String token);
+    boolean importSettings(String token, String json);
+
+    // Theme follow: 0 = system, 1 = light, 2 = dark.
+    boolean setThemeMode(String token, int mode);
 }

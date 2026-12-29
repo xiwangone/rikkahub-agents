@@ -1,0 +1,97 @@
+From 1e479e003b13d8aad3b20dcbf3618926897c3e45 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Tue, 29 Dec 2026 05:36:46 +0000
+Subject: [PATCH 7/7] Refuse key and cursor calls on sensitive fields; bind tokens
+ to uid
+
+pressKey could compose arbitrary characters into a password field: it only checked the token and rate limit, never the editor. The same gap let setCursorPosition and selectRange move the selection inside a sensitive field. All three now read the current EditorInfo inside runOnMain and refuse with SENSITIVE_FIELD, the same check deleteChars already had; blocking only delete or enter keycodes would not cover character keycodes.
+
+Session tokens are now bound to the connecting uid: isValid compares the stored uid with Binder.getCallingUid, so a leaked token replayed by another app is refused. A fresh connect from the same uid revokes that uid's earlier tokens, leaving only the newest handshake usable.
+---
+ .../patrickgold/florisboard/api/KeyboardApiImpl.kt  | 10 ++++++++++
+ .../patrickgold/florisboard/api/SessionManager.kt   | 13 ++++++++++++-
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+index 459a7a8d..d03067d7 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -110,6 +110,12 @@ class KeyboardApiImpl(
+         if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         if (!rateLimiter.tryConsume(1)) return fail(ApiError.RATE_LIMITED, true, "wait, then retry")
+         return runOnMain {
++            // Any keycode can compose characters in the editor, so the whole
++            // key press is refused on a sensitive field, not just delete or
++            // enter: same check as deleteChars, inside runOnMain where the
++            // current EditorInfo is read.
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain fail(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
+             val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+             val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+@@ -204,6 +210,8 @@ class KeyboardApiImpl(
+         if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         if (pos < 0) return fail(ApiError.INVALID_ARGUMENT, false, "pos must be >= 0")
+         return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain fail(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
+             val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.setSelection(pos, pos)
+         }
+@@ -214,6 +222,8 @@ class KeyboardApiImpl(
+         if (!sessionManager.isValid(token)) return fail(ApiError.INVALID_TOKEN, false, "reconnect for a fresh token")
+         if (start < 0 || end < 0) return fail(ApiError.INVALID_ARGUMENT, false, "start/end must be >= 0")
+         return runOnMain {
++            val info = FlorisImeService.currentInputEditorInfo() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "focus a text field first")
++            if (info.isSensitive()) return@runOnMain fail(ApiError.SENSITIVE_FIELD, false, "password or sensitive field")
+             val ic = FlorisImeService.currentInputConnection() ?: return@runOnMain fail(ApiError.NO_EDITOR, true, "keyboard is not the active input method or no field is focused")
+             ic.setSelection(start, end)
+         }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt
+index 6dc6a516..76928783 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/SessionManager.kt
+@@ -10,6 +10,7 @@
+ 
+ package dev.patrickgold.florisboard.api
+ 
++import android.os.Binder
+ import java.security.SecureRandom
+ import java.util.concurrent.ConcurrentHashMap
+ import java.util.concurrent.atomic.AtomicLong
+@@ -21,6 +22,11 @@ import java.util.concurrent.atomic.AtomicLong
+  * service. The token adds a second factor that ties each call to a specific
+  * handshake — making confused-deputy attacks where an unrelated component
+  * obtains a binder reference and replays calls considerably harder.
++ *
++ * A token is bound to the uid that connected: [isValid] compares the stored
++ * uid against [Binder.getCallingUid], so a token replayed by another app is
++ * refused even if it leaks. A fresh connect from the same uid revokes that
++ * uid's earlier tokens, so only the newest handshake stays usable.
+  */
+ class SessionManager {
+     private val sessions = ConcurrentHashMap<String, SessionState>()
+@@ -28,6 +34,10 @@ class SessionManager {
+     private val counter = AtomicLong(0L)
+ 
+     fun newSession(callerUid: Int, callerPid: Int): String {
++        // One live token per uid: a new connect revokes the uid's old ones.
++        sessions.forEach { (token, state) ->
++            if (state.callerUid == callerUid) sessions.remove(token)
++        }
+         val bytes = ByteArray(24)
+         random.nextBytes(bytes)
+         val token = bytes.toHex() + "-" + counter.incrementAndGet().toString(16)
+@@ -37,7 +47,8 @@ class SessionManager {
+ 
+     fun isValid(token: String?): Boolean {
+         if (token.isNullOrEmpty()) return false
+-        return sessions.containsKey(token)
++        val state = sessions[token] ?: return false
++        return state.callerUid == Binder.getCallingUid()
+     }
+ 
+     fun revoke(token: String?) {
+-- 
+2.47.3
+
