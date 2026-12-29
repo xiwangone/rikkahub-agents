@@ -279,4 +279,53 @@ class WorkspaceReminderTransformerTest {
         requireNotNull(prompt)
         assertTrue(prompt.contains("sandbox/E2B, public port access ON"))
     }
+
+    // ---- 文件链接写法（fileLinksLine）：和界面实际能打开的范围一致 ----
+
+    @Test
+    fun `file links are only offered where the app can open them`() {
+        val local = fileLinksLine("/workspace", canOpen = true, showsImages = true)
+        assertTrue(local.contains("](/workspace/report.html)"))
+        assertTrue(local.contains("![description](/workspace/chart.png)"))
+
+        val remote = fileLinksLine("/home/user", canOpen = true, showsImages = false)
+        assertTrue(remote.contains("](/home/user/report.html)"))
+        assertFalse(remote.contains("!["))
+
+        val notOpenable = fileLinksLine("/home/user", canOpen = false, showsImages = false)
+        assertFalse(notOpenable.contains("]("))
+        assertTrue(notOpenable.contains("plain text"))
+    }
+
+    @Test
+    fun `main workspace prompts teach file links and bound intro limits them to main`() {
+        val localPrompt = buildWorkspaceReminder(
+            workspace = workspace(WorkspaceShellStatus.READY, "main"),
+            hasAnyWorkspace = true,
+            extraWorkspaces = listOf(workspace(WorkspaceShellStatus.READY, "extra")),
+        )!!
+        // 主工作区（本地）：链接 + 内嵌图片写法
+        assertTrue(localPrompt.contains("](/workspace/report.html)"))
+        assertTrue(localPrompt.contains("![description](/workspace/chart.png)"))
+        // 其他绑定工作区：只写路径、不写链接
+        assertTrue(localPrompt.contains("only looked up in the main workspace"))
+        assertTrue(localPrompt.contains("mention the file path as plain text"))
+    }
+
+    @Test
+    fun `ssh main workspace prompt links files without inline images`() {
+        val sshWs = WorkspaceEntity(
+            id = "w-ssh-link",
+            name = "ssh",
+            root = "r-link",
+            type = me.rerere.workspace.WorkspaceType.SSH.name,
+            sshConfig = """{"host":"203.0.113.3","port":22,"username":"ubuntu","remoteDir":"/home/ubuntu"}""",
+            shellStatus = WorkspaceShellStatus.READY.name,
+            createdAt = 0L,
+            updatedAt = 0L,
+        )
+        val prompt = buildWorkspaceReminder(workspace = sshWs, hasAnyWorkspace = true)!!
+        assertTrue(prompt.contains("](/home/ubuntu/report.html)"))
+        assertFalse(prompt.contains("![description]"))
+    }
 }

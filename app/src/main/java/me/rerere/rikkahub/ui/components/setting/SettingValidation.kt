@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.setting
 
+import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.files.SkillFrontmatterParser
 import me.rerere.rikkahub.data.network.toProxyOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -58,4 +59,10 @@ internal fun validateSkillMd(content: String, skillName: String): SkillMdValidat
     if (declaredName != skillName) return SkillMdValidation.NAME_MISMATCH
     if (frontmatter["description"].isNullOrBlank()) return SkillMdValidation.DESCRIPTION_MISSING
     return SkillMdValidation.OK
+}
+
+/** 余额 POST 请求体校验：空白合法；含模板/凭证引用时跳过（展开后才成 JSON）；其余须是合法 JSON。 */
+internal fun isBalanceBodyValid(body: String): Boolean {
+    if (body.isBlank() || body.contains("{{") || body.contains("$$")) return true
+    return runCatching { Json.parseToJsonElement(body) }.isSuccess
 }

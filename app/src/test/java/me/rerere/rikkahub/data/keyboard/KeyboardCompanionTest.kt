@@ -149,6 +149,31 @@ class KeyboardCompanionTest {
     }
 
     @Test
+    fun backgroundModeGuideStopsAtEnabled() {
+        val notEnabled = probe(
+            KeyboardVariant.COMPANION,
+            permissionGranted = true,
+            sameSigner = true,
+        )
+        // 后台模式未启用仍引导去系统设置启用
+        assertEquals(
+            KeyboardGuideAction.OPEN_IME_SETTINGS,
+            resolveKeyboardGuideAction(notEnabled, foregroundMode = false),
+        )
+        // 后台模式已启用未设默认即就绪，不催切换默认输入法
+        val enabledNotActive = notEnabled.copy(enabledAsIme = true)
+        assertEquals(
+            KeyboardGuideAction.NONE,
+            resolveKeyboardGuideAction(enabledNotActive, foregroundMode = false),
+        )
+        // 前台模式同状态仍引导切换
+        assertEquals(
+            KeyboardGuideAction.SHOW_IME_PICKER,
+            resolveKeyboardGuideAction(enabledNotActive, foregroundMode = true),
+        )
+    }
+
+    @Test
     fun apiVersionVerdictNamesTheSideToUpgrade() {
         // v1 旧键盘基础工具仍兼容，只有 v2 新功能明示需升级键盘
         assertEquals(2, KeyboardCompanion.EXPECTED_API_VERSION)

@@ -37,8 +37,10 @@ fun ProviderBalanceText(
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
 ) {
-    if (!providerSetting.balanceOption.enabled || providerSetting !is ProviderSetting.OpenAI) {
-        // Balance option is disabled or provider is not OpenAI type
+    if (!providerSetting.balanceOption.enabled ||
+        (providerSetting !is ProviderSetting.OpenAI && providerSetting !is ProviderSetting.DeepSeek)
+    ) {
+        // 只有 OpenAI 兼容与 DeepSeek 实现了余额查询，其余类型不显示
         return
     }
 

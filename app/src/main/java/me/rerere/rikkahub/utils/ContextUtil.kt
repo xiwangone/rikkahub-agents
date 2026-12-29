@@ -18,11 +18,13 @@ import android.os.Looper
 import android.os.Process
 import android.provider.MediaStore
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import java.io.File
 import java.io.FileOutputStream
@@ -213,6 +215,20 @@ fun Context.openUrl(url: String) {
         AppLog.d(TAG, "open url failed", it)
         showToastOnMainThread(getString(R.string.toast_open_url_failed, url))
     }
+}
+
+/**
+ * 用系统应用打开文件，文件要在 FileProvider 能访问的目录里（如 cacheDir）。
+ * 没有应用能处理时抛 ActivityNotFoundException，由调用方提示原因。
+ */
+fun Context.openFile(file: File) {
+    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    startActivity(Intent.createChooser(intent, null))
 }
 
 fun Context.getActivity(): Activity? {

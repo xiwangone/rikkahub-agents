@@ -57,6 +57,43 @@ class KeyboardCompanionStatusTest {
     }
 
     @Test
+    fun backgroundModeEnabledNotActiveIsBackgroundReady() {
+        // 后台模式只启用不设默认：已启用即就绪，不报未设当前输入法
+        assertEquals(
+            KeyboardCompanionStatus.BACKGROUND_READY,
+            resolveKeyboardCompanionStatus(
+                installed = true,
+                permissionGranted = true,
+                isActiveIme = false,
+                foregroundMode = false,
+                enabledAsIme = true,
+            ),
+        )
+        // 后台模式但未启用：仍是未就绪，引导去系统设置启用
+        assertEquals(
+            KeyboardCompanionStatus.NOT_ACTIVE_IME,
+            resolveKeyboardCompanionStatus(
+                installed = true,
+                permissionGranted = true,
+                isActiveIme = false,
+                foregroundMode = false,
+                enabledAsIme = false,
+            ),
+        )
+        // 后台模式下恰好是当前输入法：按就绪报，不降级
+        assertEquals(
+            KeyboardCompanionStatus.READY,
+            resolveKeyboardCompanionStatus(
+                installed = true,
+                permissionGranted = true,
+                isActiveIme = true,
+                foregroundMode = false,
+                enabledAsIme = true,
+            ),
+        )
+    }
+
+    @Test
     fun allThreeReady() {
         assertEquals(
             KeyboardCompanionStatus.READY,

@@ -20,12 +20,25 @@ data class BalanceField(
 @Serializable
 data class BalanceOption(
     val enabled: Boolean = false, // 是否开启余额获取功能
-    /** 余额接口路径；以 http 开头时按绝对地址使用，否则拼在 provider baseUrl 后 */
+    /**
+     * 余额接口地址：相对路径（拼在 provider baseUrl 后）、http(s) 绝对地址，
+     * 或含 `{{baseUrl}}` / `{{apiKey}}` 模板变量的地址。
+     */
     val apiPath: String = "",
     /** 单字段的 JSON 表达式（旧配置沿用；[fields] 非空时忽略） */
     val resultPath: String = "",
     /** 多字段展示（如 月度余额 / 5h 窗口 / 周窗口）；为空时回退到 [resultPath] */
     val fields: List<BalanceField> = emptyList(),
+    /** 请求方法，只支持 GET / POST；旧配置缺省 GET。 */
+    val method: String = "GET",
+    /**
+     * 自定义请求头（复用 [CustomHeader]）；值可写 `{{apiKey}}` / `{{baseUrl}}` 模板
+     * 或 `$$凭证名` 引用。为空时按旧行为自动带 `Authorization: Bearer <key>`；
+     * 自定义了 Authorization 时以自定义为准、不再叠加默认头。
+     */
+    val headers: List<CustomHeader> = emptyList(),
+    /** POST 请求体（JSON 文本，可含模板变量）；为空时发 `{}`。GET 时忽略。 */
+    val body: String = "",
 )
 
 @Serializable
@@ -832,6 +845,13 @@ fun Model.degradedSecretFields(): List<String> = buildList {
     }
 }
 
+private fun BalanceOption.degradedSecretFields(): List<String> = buildList {
+    headers.forEach { h ->
+        if (h.isDegradedSecret()) add("balanceOption.headers[${h.name}]")
+    }
+    if (body.isDegradedEncryptedSecret()) add("balanceOption.body")
+}
+
 fun ProviderSetting.degradedSecretFields(): List<String> = buildList {
     when (val p = this@degradedSecretFields) {
         is ProviderSetting.OpenAI -> if (p.apiKey.isDegradedEncryptedSecret()) add("apiKey")
@@ -851,6 +871,7 @@ fun ProviderSetting.degradedSecretFields(): List<String> = buildList {
     customHeaders.forEach { h ->
         if (h.isDegradedSecret()) add("customHeaders[${h.name}]")
     }
+    addAll(balanceOption.degradedSecretFields())
     models.forEach { m -> addAll(m.degradedSecretFields()) }
 }
 

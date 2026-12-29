@@ -15,6 +15,7 @@ import me.rerere.rikkahub.data.repository.ScheduledJobRepository
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.repository.TelegramChatRepository
 import me.rerere.rikkahub.data.telegram.TelegramBotClient
+import me.rerere.rikkahub.data.keyboard.KeyboardModePreferences
 import me.rerere.rikkahub.data.telegram.TelegramBotPreferences
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.skills.asSaver
@@ -102,6 +103,7 @@ val appModule =
             me.rerere.rikkahub.data.preferences
                 .TermuxPreferences(get())
         }
+        single { KeyboardModePreferences(get()) }
         // Pass 3: Telegram-bound screenshot streamer for headless browser mode. Bound to the
         // [BrowserScreenshotStreamer] interface so [BrowserController.streamScreenshotIfHeadless]
         // can resolve it lazily via Koin without taking a constructor dep — avoids a cycle

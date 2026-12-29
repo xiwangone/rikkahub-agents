@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.log.AppLog
@@ -152,6 +153,42 @@ internal suspend fun WorkspaceRepository.sandboxBackendOf(workspace: WorkspaceEn
             is E2bSandboxProvider -> provider.backendFor(sessionId)
             else -> error("Unsupported sandbox provider: ${provider.type}")
         }
+    }
+}
+
+/**
+ * 打开云沙箱交互终端。还没有会话时经 [ensureSandboxSession] 自动创建
+ * 并回填 sandbox_id；终端活动刷新本地闲置计时（闲置后照常暂停），
+ * 服务侧续期由 provider 在活动回调里做。重连前核对工作区当前会话
+ * 仍是打开终端时的会话：已重置/删除则抛 [SandboxLostException]
+ * 结束终端，旧终端不会连到新会话。自托管档隔离包装未覆盖交互
+ * shell，明确拒绝，不回退宿主 shell。
+ */
+internal suspend fun WorkspaceRepository.openSandboxShellImpl(
+    workspace: WorkspaceEntity,
+    columns: Int,
+    rows: Int,
+): me.rerere.workspace.sandbox.SandboxShell {
+    require(workspace.isSandbox()) { "Not a sandbox workspace: ${workspace.id}" }
+    val provider = sandboxProviderOf(workspace)
+    val cloudProvider = provider as? E2bSandboxProvider
+        ?: error(
+            "Interactive terminal is only available for cloud sandboxes: ${workspace.id}",
+        )
+    val sessionId = ensureSandboxSession(workspace, provider)
+    SandboxIdleScheduler.touch(this, workspace, sessionId)
+    return runInterruptible(Dispatchers.IO) {
+        cloudProvider.openShell(
+            sessionId = sessionId,
+            columns = columns,
+            rows = rows,
+            reconnectGuard = {
+                // 在终端重连线程上阻塞读一次当前会话 id。
+                val current = runBlocking(Dispatchers.IO) { dao.getById(workspace.id) }
+                if (current?.sandboxId != sessionId) throw SandboxLostException(sessionId)
+            },
+            onActivity = { SandboxIdleScheduler.touch(this, workspace, sessionId) },
+        )
     }
 }
 

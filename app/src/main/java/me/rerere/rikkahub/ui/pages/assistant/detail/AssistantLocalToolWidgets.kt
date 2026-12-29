@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +105,7 @@ import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.keyboard.KeyboardCompanion
 import me.rerere.rikkahub.data.keyboard.KeyboardGuideAction
+import me.rerere.rikkahub.data.keyboard.KeyboardModePreferences
 import me.rerere.rikkahub.data.keyboard.KeyboardProbe
 import me.rerere.rikkahub.data.keyboard.KeyboardUpdateStatus
 import me.rerere.rikkahub.data.keyboard.KeyboardVariant
@@ -129,6 +133,9 @@ internal enum class KeyboardCompanionStatus {
     CERT_MISMATCH,
     SIGNATURE_INCOMPATIBLE,
     NOT_ACTIVE_IME,
+
+    /** 后台模式已启用未设默认：连接与设置可用，文本输入不可用。 */
+    BACKGROUND_READY,
     READY,
 }
 
@@ -137,14 +144,18 @@ internal fun resolveKeyboardCompanionStatus(
     permissionGranted: Boolean,
     isActiveIme: Boolean,
     certMismatch: Boolean = false,
+    foregroundMode: Boolean = true,
+    enabledAsIme: Boolean = false,
 ): KeyboardCompanionStatus = when {
     !installed -> KeyboardCompanionStatus.NOT_INSTALLED
     // 证书不符是根因且涉及冒充风险，优先于其它状态明示
     certMismatch -> KeyboardCompanionStatus.CERT_MISMATCH
     // 签名不兼容是根因，优先于未设为当前输入法提示，否则用户切了输入法仍绑不上
     !permissionGranted -> KeyboardCompanionStatus.SIGNATURE_INCOMPATIBLE
-    !isActiveIme -> KeyboardCompanionStatus.NOT_ACTIVE_IME
-    else -> KeyboardCompanionStatus.READY
+    isActiveIme -> KeyboardCompanionStatus.READY
+    // 后台模式只要求启用：已启用即就绪，不催设为默认输入法
+    !foregroundMode && enabledAsIme -> KeyboardCompanionStatus.BACKGROUND_READY
+    else -> KeyboardCompanionStatus.NOT_ACTIVE_IME
 }
 
 /** 检出款式的展示名，状态文案据此区分「可用」与「已检出但签名不兼容」。 */
@@ -182,12 +193,17 @@ internal fun rememberKeyboardProbe(): KeyboardProbe? {
 @Composable
 internal fun KeyboardStatusRowSubtitle() {
     val selected = rememberKeyboardProbe()
+    val modePreferences = org.koin.compose.koinInject<KeyboardModePreferences>()
+    val foregroundMode by modePreferences.foregroundFlow()
+        .collectAsStateWithLifecycle(initialValue = false)
     val status = resolveKeyboardCompanionStatus(
         installed = selected != null,
         // 可用维度含同签名/白名单放行：检出但不可用一律明示签名不兼容，不报可用
         permissionGranted = selected?.usable == true,
         isActiveIme = selected?.activeIme == true,
         certMismatch = selected?.certMismatch == true,
+        foregroundMode = foregroundMode,
+        enabledAsIme = selected?.enabledAsIme == true,
     )
     val variantLabel = selected?.let { keyboardVariantLabel(it.target.variant) }.orEmpty()
 
@@ -226,6 +242,16 @@ internal fun KeyboardStatusRowSubtitle() {
                     )
             }
 
+            KeyboardCompanionStatus.BACKGROUND_READY -> {
+                androidx.compose.ui.graphics
+                    .Color(0xFF22C55E) to
+                    stringResource(
+                        R.string
+                            .assistant_page_local_tools_keyboard_status_background_ready,
+                        variantLabel,
+                    )
+            }
+
             KeyboardCompanionStatus.READY -> {
                 androidx.compose.ui.graphics
                     .Color(0xFF22C55E) to
@@ -250,7 +276,9 @@ internal fun KeyboardStatusRowSubtitle() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        KeyboardGuideButton(selected)
+        KeyboardGuideButton(selected, foregroundMode)
+        KeyboardModeRow(selected, foregroundMode, modePreferences)
+        KeyboardCoexistNote(selected, foregroundMode)
         KeyboardVersionUpdateRow(selected)
     }
 }
@@ -356,8 +384,11 @@ internal fun KeyboardVersionUpdateRow(selected: KeyboardProbe?) {
  * 下载入口复用更新检查的发行附件列表，挑不到键盘附件时打开发行页。
  */
 @Composable
-internal fun KeyboardGuideButton(selected: KeyboardProbe?) {
-    val action = resolveKeyboardGuideAction(selected)
+internal fun KeyboardGuideButton(
+    selected: KeyboardProbe?,
+    foregroundMode: Boolean = true,
+) {
+    val action = resolveKeyboardGuideAction(selected, foregroundMode)
     if (action == KeyboardGuideAction.NONE) return
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
@@ -403,12 +434,9 @@ internal fun KeyboardGuideButton(selected: KeyboardProbe?) {
                 }
 
                 KeyboardGuideAction.SHOW_IME_PICKER -> {
-                    val shown = runCatching {
-                        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE)
-                            as android.view.inputmethod.InputMethodManager
-                        imm.showInputMethodPicker()
-                    }.isSuccess
-                    if (!shown) toaster.show(guideFailedText, type = ToastType.Error)
+                    if (!showImePicker(ctx)) {
+                        toaster.show(guideFailedText, type = ToastType.Error)
+                    }
                 }
 
                 KeyboardGuideAction.NONE -> Unit
@@ -416,6 +444,126 @@ internal fun KeyboardGuideButton(selected: KeyboardProbe?) {
         },
     ) {
         Text(label)
+    }
+}
+
+/** 弹出系统输入法切换面板；失败返回 false，调用方明示，不静默。 */
+private fun showImePicker(ctx: Context): Boolean = runCatching {
+    val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE)
+        as android.view.inputmethod.InputMethodManager
+    imm.showInputMethodPicker()
+}.isSuccess
+
+/**
+ * 共存说明与常驻入口：系统同一时间只有一个默认输入法，配套键盘与主用
+ * 输入法轮流使用。就绪时引导按钮隐藏，这里补「切换输入法」方便切回
+ * 主用输入法（未就绪时引导按钮已是切换入口，不重复出两个按钮）；
+ * 已装配套键盘时另给连接状态页入口（状态页不占桌面图标，从这里进）。
+ */
+@Composable
+internal fun KeyboardCoexistNote(
+    selected: KeyboardProbe?,
+    foregroundMode: Boolean = true,
+) {
+    val ctx = LocalContext.current
+    val toaster = LocalToaster.current
+    val guideFailedText =
+        stringResource(R.string.assistant_page_local_tools_keyboard_guide_failed)
+    Text(
+        text = stringResource(
+            R.string.assistant_page_local_tools_keyboard_coexist_note,
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (resolveKeyboardGuideAction(selected, foregroundMode) ==
+        KeyboardGuideAction.NONE
+    ) {
+        TextButton(
+            onClick = {
+                if (!showImePicker(ctx)) {
+                    toaster.show(guideFailedText, type = ToastType.Error)
+                }
+            },
+        ) {
+            Text(
+                stringResource(
+                    R.string.assistant_page_local_tools_keyboard_guide_switch,
+                ),
+            )
+        }
+    }
+    if (selected?.target?.variant == KeyboardVariant.COMPANION) {
+        TextButton(
+            onClick = {
+                val opened = runCatching {
+                    ctx.startActivity(
+                        android.content.Intent().setClassName(
+                            selected.target.packageName,
+                            "dev.patrickgold.florisboard.api.ApiStatusActivity",
+                        ),
+                    )
+                }.isSuccess
+                if (!opened) toaster.show(guideFailedText, type = ToastType.Error)
+            },
+        ) {
+            Text(
+                stringResource(
+                    R.string.assistant_page_local_tools_keyboard_open_status,
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * 前台/后台使用模式开关：开为前台（设为默认输入法正常打字），关为
+ * 后台（只启用不设默认，主用输入法继续打字，文本输入类明确不可用）。
+ * 系统不允许应用代设默认输入法，切换时弹出系统切换面板由用户选定。
+ */
+@Composable
+internal fun KeyboardModeRow(
+    selected: KeyboardProbe?,
+    foregroundMode: Boolean,
+    modePreferences: KeyboardModePreferences,
+) {
+    if (selected?.usable != true) return
+    val ctx = LocalContext.current
+    val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
+    val guideFailedText =
+        stringResource(R.string.assistant_page_local_tools_keyboard_guide_failed)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(
+                    R.string
+                        .assistant_page_local_tools_keyboard_mode_foreground_title,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = stringResource(
+                    R.string
+                        .assistant_page_local_tools_keyboard_mode_foreground_desc,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = foregroundMode,
+            onCheckedChange = { foreground ->
+                scope.launch { modePreferences.setForeground(foreground) }
+                if (!showImePicker(ctx)) {
+                    toaster.show(guideFailedText, type = ToastType.Error)
+                }
+            },
+        )
     }
 }
 

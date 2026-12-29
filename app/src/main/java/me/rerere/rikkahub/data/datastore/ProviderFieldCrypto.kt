@@ -6,6 +6,7 @@ import java.security.GeneralSecurityException
 import java.security.ProviderException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.decodeFromJsonElement
+import me.rerere.ai.provider.BalanceOption
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -18,10 +19,10 @@ private const val VAULT_REF_PREFIX = "\$\$"
 
 /**
  * `PROVIDERS` 字段级加解密与迁移编排：
- * - 仅加密敏感凭据字段：`apiKey`、`privateKey`、`password`、`token`、`webBridgePassword`、`customHeaders[].value`
+ * - 仅加密敏感凭据字段：`apiKey`、`privateKey`、`password`、`token`、`webBridgePassword`、`customHeaders[].value`、`balanceOption.headers[].value`、`balanceOption.body`
  *   （含 `models[].customHeaders[].value` 与 `models[].providerOverwrite`）；
  * - 保持明文：`id`、`name`、`type`、`providerKey`、`enabled`、`builtIn`、`models[]`、`baseUrl`、
- *   各路径、`balanceOption`、`routing` 等非敏感配置；
+ *   各路径、`balanceOption`（其请求头值与请求体除外）、`routing` 等非敏感配置；
  * - 兼容旧版整包密文：外层非 `[` 开头时先解密验证可解析为 JSON 数组再采用；
  * - 坏值保护：单字段 `enc:v1:` 解不开时保留原密文并标记 `degraded`，再保存亦禁止用空串覆盖原密文。
  */
@@ -187,6 +188,8 @@ private fun ProviderSetting.plainSecretValues(): List<String> = buildList {
         else -> Unit
     }
     customHeaders.forEach { addIfPlain(it.value) }
+    balanceOption.headers.forEach { addIfPlain(it.value) }
+    addIfPlain(balanceOption.body)
     models.forEach { m ->
         m.customHeaders.forEach { addIfPlain(it.value) }
         // providerOverwrite 是完整的嵌套提供商配置，其密钥与请求头同样参与
@@ -238,6 +241,10 @@ private fun recordUndecryptableSlotsOf(provider: ProviderSetting, ownerId: Strin
     provider.customHeaders.forEachIndexed { idx, h ->
         checkSlot("customHeaders[$idx:${h.name}]", h.value)
     }
+    provider.balanceOption.headers.forEachIndexed { idx, h ->
+        checkSlot("balanceOption.headers[$idx:${h.name}]", h.value)
+    }
+    checkSlot("balanceOption.body", provider.balanceOption.body)
     provider.models.forEach { m ->
         m.customHeaders.forEachIndexed { idx, h ->
             checkSlot("model(${m.id}).customHeaders[$idx:${h.name}]", h.value)
@@ -246,13 +253,28 @@ private fun recordUndecryptableSlotsOf(provider: ProviderSetting, ownerId: Strin
     }
 }
 
+/** 余额自定义请求头值与请求体可能含字面密钥，按自定义请求头同口径字段级加密。 */
+private fun BalanceOption.withEncryptedBalanceSecrets(ownerId: String): BalanceOption = copy(
+    headers = headers.mapIndexed { idx, h ->
+        h.copy(value = ProviderCredentialCipher.encryptField(h.value, ownerId, "balanceOption.headers[$idx:${h.name}]"))
+    },
+    body = ProviderCredentialCipher.encryptField(body, ownerId, "balanceOption.body"),
+)
+
+private fun BalanceOption.withDecryptedBalanceSecrets(ownerId: String): BalanceOption = copy(
+    headers = headers.mapIndexed { idx, h ->
+        h.copy(value = ProviderCredentialCipher.decryptField(h.value, ownerId, "balanceOption.headers[$idx:${h.name}]"))
+    },
+    body = ProviderCredentialCipher.decryptField(body, ownerId, "balanceOption.body"),
+)
+
 internal fun ProviderSetting.withEncryptedSecrets(ownerIdOverride: String? = null): ProviderSetting {
     val ownerId = ownerIdOverride ?: id.toString()
     val encHeaders = customHeaders.mapIndexed { idx, h ->
         h.copy(value = ProviderCredentialCipher.encryptField(h.value, ownerId, "customHeaders[$idx:${h.name}]"))
     }
     val encModels = models.map { it.withEncryptedSecrets(ownerId) }
-    return when (this) {
+    val encrypted = when (this) {
         is ProviderSetting.OpenAI -> copy(
             apiKey = ProviderCredentialCipher.encryptField(apiKey, ownerId, "apiKey"),
             customHeaders = encHeaders,
@@ -289,6 +311,7 @@ internal fun ProviderSetting.withEncryptedSecrets(ownerIdOverride: String? = nul
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = encHeaders, models = encModels)
         is ProviderSetting.ChatGPT -> copy(customHeaders = encHeaders, models = encModels)
     }
+    return encrypted.copyProvider(balanceOption = balanceOption.withEncryptedBalanceSecrets(ownerId))
 }
 
 internal fun ProviderSetting.withDecryptedSecrets(ownerIdOverride: String? = null): ProviderSetting {
@@ -297,7 +320,7 @@ internal fun ProviderSetting.withDecryptedSecrets(ownerIdOverride: String? = nul
         h.copy(value = ProviderCredentialCipher.decryptField(h.value, ownerId, "customHeaders[$idx:${h.name}]"))
     }
     val decModels = models.map { it.withDecryptedSecrets(ownerId) }
-    return when (this) {
+    val decrypted = when (this) {
         is ProviderSetting.OpenAI -> copy(
             apiKey = ProviderCredentialCipher.decryptField(apiKey, ownerId, "apiKey"),
             customHeaders = decHeaders,
@@ -334,6 +357,7 @@ internal fun ProviderSetting.withDecryptedSecrets(ownerIdOverride: String? = nul
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = decHeaders, models = decModels)
         is ProviderSetting.ChatGPT -> copy(customHeaders = decHeaders, models = decModels)
     }
+    return decrypted.copyProvider(balanceOption = balanceOption.withDecryptedBalanceSecrets(ownerId))
 }
 
 private fun Model.withEncryptedSecrets(ownerId: String): Model = copy(
@@ -374,6 +398,13 @@ internal fun withRedactedProviderSecretsForBackup(settings: Settings): Settings 
 
 internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
     fun redact(v: String): String = if (v.startsWith(VAULT_REF_PREFIX)) v else ""
+    // 余额头/体：模板与凭证引用不含明文密钥可保留，字面值一律脱敏（与自定义请求头同口径）。
+    fun redactBalance(v: String): String =
+        if (v.startsWith(VAULT_REF_PREFIX) || v.contains("{{")) v else ""
+    val cleanBalance = balanceOption.copy(
+        headers = balanceOption.headers.map { h -> h.copy(value = redactBalance(h.value)) },
+        body = redactBalance(balanceOption.body),
+    )
     val cleanHeaders = customHeaders.map { h -> h.copy(value = redact(h.value)) }
     val cleanModels = models.map { m ->
         m.copy(
@@ -381,7 +412,7 @@ internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
             providerOverwrite = m.providerOverwrite?.withRedactedSecretsForBackup(),
         )
     }
-    return when (this) {
+    val redacted = when (this) {
         is ProviderSetting.OpenAI -> copy(apiKey = redact(apiKey), customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.Google -> copy(
             apiKey = redact(apiKey),
@@ -406,6 +437,7 @@ internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.ChatGPT -> copy(customHeaders = cleanHeaders, models = cleanModels)
     }
+    return redacted.copyProvider(balanceOption = cleanBalance)
 }
 
 /**
@@ -439,13 +471,17 @@ private fun ProviderSetting.sanitizeSecretFieldsFromBackup(): ProviderSetting {
             ProviderCredentialCipher.decrypt(v.removePrefix(ProviderCredentialCipher.ENC_V1_PREFIX)).orEmpty()
         }
     val cleanHeaders = customHeaders.map { h -> CustomHeader(h.name, sanitize(h.value)) }
+    val cleanBalance = balanceOption.copy(
+        headers = balanceOption.headers.map { h -> CustomHeader(h.name, sanitize(h.value)) },
+        body = sanitize(balanceOption.body),
+    )
     val cleanModels = models.map { m ->
         m.copy(
             customHeaders = m.customHeaders.map { h -> CustomHeader(h.name, sanitize(h.value)) },
             providerOverwrite = m.providerOverwrite?.sanitizeSecretFieldsFromBackup(),
         )
     }
-    return when (this) {
+    val sanitized = when (this) {
         is ProviderSetting.OpenAI -> copy(apiKey = sanitize(apiKey), customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.Google -> copy(
             apiKey = sanitize(apiKey),
@@ -470,6 +506,7 @@ private fun ProviderSetting.sanitizeSecretFieldsFromBackup(): ProviderSetting {
         is ProviderSetting.GeminiOAuth -> copy(customHeaders = cleanHeaders, models = cleanModels)
         is ProviderSetting.ChatGPT -> copy(customHeaders = cleanHeaders, models = cleanModels)
     }
+    return sanitized.copyProvider(balanceOption = cleanBalance)
 }
 
 private fun ProviderSetting.isEnabledRemoteProviderMissingKey(): Boolean {

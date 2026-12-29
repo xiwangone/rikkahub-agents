@@ -34,14 +34,16 @@ enum class WorkspaceType(val capabilities: WorkspaceCapabilities) {
     ),
 
     /**
-     * 沙箱会话（见 sandbox 包 CloudSandboxProvider）。本批只接自托管档：
-     * 会话跑在自有机器的隔离目录/容器里；无交互终端与后台 shell，
-     * 文件不在本机，写文件工具可用。
+     * 沙箱会话（见 sandbox 包 CloudSandboxProvider）：自托管档跑在
+     * 自有机器的隔离目录/容器里，云档跑在外部服务。云档支持交互
+     * 终端（envd PTY）；自托管档的隔离包装尚未覆盖交互 shell，
+     * 入口层按 provider 再门控（见 WorkspaceEntity.supportsTerminal）。
+     * 无后台 shell，文件不在本机，写文件工具可用。
      */
     SANDBOX(
         WorkspaceCapabilities(
             rootfs = false,
-            terminal = false,
+            terminal = true,
             localFiles = false,
             fileWriteTools = true,
             backgroundShell = false,

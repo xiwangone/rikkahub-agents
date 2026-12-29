@@ -1,6 +1,9 @@
 package me.rerere.workspace.sandbox
 
+import java.io.ByteArrayInputStream
+import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -34,6 +37,75 @@ data class SandboxHttpResponse(
  */
 fun interface SandboxHttpTransport {
     fun execute(request: SandboxHttpRequest): SandboxHttpResponse
+}
+
+/**
+ * 流式响应（交互终端的事件流）：响应体不预读，调用方逐帧读取；
+ * [close] 断开连接，读线程随之收到 IO 错误。非 2xx 时 [input]
+ * 是错误体，调用方读完（有上限）后关闭。
+ */
+class SandboxStreamResponse(
+    val status: Int,
+    val input: InputStream,
+    private val onClose: () -> Unit,
+) : Closeable {
+    val isSuccess: Boolean get() = status in 200..299
+
+    override fun close() {
+        runCatching { input.close() }
+        onClose()
+    }
+}
+
+/** 流式传输面，与 [SandboxHttpTransport] 分开是为了单测能分别注入假实现。 */
+fun interface SandboxStreamTransport {
+    fun open(request: SandboxHttpRequest): SandboxStreamResponse
+}
+
+/**
+ * 流式默认传输：与 [UrlConnectionSandboxTransport] 同样不跟随重定向
+ * （请求头带 envd access token）。[SandboxHttpRequest.timeoutMillis]
+ * 为读超时，0 表示不限时（终端闲置时事件流长时间无数据）；
+ * 连接超时固定用默认超时，避免 0 把建连也放成无限等。
+ */
+class UrlConnectionSandboxStreamTransport : SandboxStreamTransport {
+    override fun open(request: SandboxHttpRequest): SandboxStreamResponse {
+        val connection = URL(request.url).openConnection() as HttpURLConnection
+        var handedOff = false
+        try {
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = request.method
+            connection.connectTimeout = SandboxHttpRequest.DEFAULT_TIMEOUT_MILLIS.toInt()
+            connection.readTimeout = request.timeoutMillis.toInt()
+            request.headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            val body = request.body
+            if (body != null) {
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
+            }
+            val status = connection.responseCode
+            if (status in 300..399) {
+                throw SandboxApiException(
+                    status,
+                    "Sandbox endpoint returned a redirect (HTTP $status); " +
+                        "redirects are not followed so credentials are never forwarded. " +
+                        "Check the endpoint configuration.",
+                )
+            }
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val response = SandboxStreamResponse(
+                status = status,
+                input = stream ?: ByteArrayInputStream(ByteArray(0)),
+                onClose = { connection.disconnect() },
+            )
+            // 响应交出去后连接归调用方关；此前任何失败都在 finally 里断开，不漏连接。
+            handedOff = true
+            return response
+        } finally {
+            if (!handedOff) connection.disconnect()
+        }
+    }
 }
 
 /** 沙箱服务返回的非预期响应。message 只带状态与服务文案，不带请求头与凭据。 */

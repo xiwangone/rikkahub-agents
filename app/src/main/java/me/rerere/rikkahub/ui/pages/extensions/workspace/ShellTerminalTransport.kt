@@ -41,7 +41,7 @@ internal class ShellTerminalTransport(
     private var remoteExitStatus: Int? = null
 
     @Volatile
-    private var connectionLost = false
+    private var lostReason: String? = null
 
     override fun start(columns: Int, rows: Int) {
         val opened = runBlocking { openShell(columns, rows) }
@@ -66,7 +66,7 @@ internal class ShellTerminalTransport(
         val shell = requireShell()
         val status = shell.waitFor()
         remoteExitStatus = status
-        connectionLost = status == null && shell.connectionLost
+        if (status == null) lostReason = shell.lostReason
         return status ?: -1
     }
 
@@ -86,8 +86,7 @@ internal class ShellTerminalTransport(
 
     override fun describeExit(exitStatus: Int): String = when {
         remoteExitStatus != null -> super.describeExit(exitStatus)
-        connectionLost -> "Connection lost"
-        else -> "Session closed"
+        else -> lostReason ?: "Session closed"
     }
 
     private fun requireShell(): TerminalShell = shell ?: error("Shell is not started")

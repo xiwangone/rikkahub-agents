@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.components.richtext
 
-import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,7 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -50,7 +49,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
@@ -64,6 +62,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
+import me.rerere.rikkahub.ui.context.workspaceFilePath
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.utils.toDp
 import org.intellij.markdown.IElementType
@@ -291,17 +290,16 @@ fun MarkdownBlock(
 }
 
 /**
- * 把 Rootfs 内的绝对路径（如 `/workspace/out.png`）换成宿主机上的图片地址。
+ * 把 Rootfs 内的绝对路径（如 `/workspace/out.png` 或 `sandbox:/workspace/out.png`）
+ * 换成宿主机上的图片地址，和文件链接共用 [workspaceFilePath] 解析。
  *
- * 只在「当前内容绑定了工作区」且路径是单斜杠开头的绝对路径时介入，其余（http/https、
+ * 只在「当前内容绑定了主工作区」且地址指向工作区文件时介入，其余（http/https、
  * `//` 协议相对、`file:`、data:）原样交给 Coil；解析期间返回 null，由 Coil 显示占位图。
- * 路径里的百分号编码（空格、中文等）在这里解码，同时丢掉 query/fragment。
  */
 @Composable
 internal fun rememberWorkspaceImageUrl(url: String): String? {
-    val workspaceId = LocalWorkspaceId.current
-    if (workspaceId == null || !url.startsWith("/") || url.startsWith("//")) return url
-    val path = remember(url) { url.toUri().path } ?: return url
+    val workspaceId = LocalWorkspaceId.current ?: return url
+    val path = remember(url) { workspaceFilePath(url, hasWorkspace = true) } ?: return url
     val workspaceRepository: WorkspaceRepository = koinInject()
     val resolved by produceState<String?>(initialValue = null, workspaceId, path) {
         value = workspaceRepository.resolveAbsoluteFile(workspaceId, path)
@@ -594,15 +592,16 @@ internal fun MarkdownNode(
                     ?: ""
             val linkDest =
                 node.findChildOfTypeRecursive(MarkdownElementTypes.LINK_DESTINATION)?.getTextInNode(content) ?: ""
-            val context = LocalContext.current
+            // 走 LocalUriHandler：消息内是工作区链接处理（导出后打开、失败提示），
+            // 普通链接由默认处理打开；直发 ACTION_VIEW 会绕过它且无应用处理时抛异常
+            val uriHandler = LocalUriHandler.current
             Text(
                 text = linkText,
                 color = MaterialTheme.colorScheme.primary,
                 textDecoration = TextDecoration.Underline,
                 modifier =
                     modifier.clickable {
-                        val intent = Intent(Intent.ACTION_VIEW, linkDest.toUri())
-                        context.startActivity(intent)
+                        uriHandler.openUri(linkDest)
                     },
             )
         }

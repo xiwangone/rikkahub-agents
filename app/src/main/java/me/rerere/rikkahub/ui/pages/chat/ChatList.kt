@@ -125,6 +125,7 @@ fun ChatList(
     onRegenerate: (UIMessage) -> Unit = {},
     onEdit: (UIMessage) -> Unit = {},
     onForkMessage: (UIMessage) -> Unit = {},
+    onQuote: (String) -> Unit = {},
     onDelete: (UIMessage) -> Unit = {},
     onUpdateMessage: (MessageNode) -> Unit = {},
     onClickSuggestion: (String) -> Unit = {},
@@ -177,6 +178,7 @@ fun ChatList(
                 onRegenerate = onRegenerate,
                 onEdit = onEdit,
                 onForkMessage = onForkMessage,
+                onQuote = onQuote,
                 onDelete = onDelete,
                 onUpdateMessage = onUpdateMessage,
                 onClickSuggestion = onClickSuggestion,
@@ -232,6 +234,7 @@ private fun ChatListNormal(
     onRegenerate: (UIMessage) -> Unit,
     onEdit: (UIMessage) -> Unit,
     onForkMessage: (UIMessage) -> Unit,
+    onQuote: (String) -> Unit,
     onDelete: (UIMessage) -> Unit,
     onUpdateMessage: (MessageNode) -> Unit,
     onClickSuggestion: (String) -> Unit,
@@ -262,6 +265,7 @@ private fun ChatListNormal(
     val onRegenerateUpdated by rememberUpdatedState(onRegenerate)
     val onEditUpdated by rememberUpdatedState(onEdit)
     val onForkMessageUpdated by rememberUpdatedState(onForkMessage)
+    val onQuoteUpdated by rememberUpdatedState(onQuote)
     val onDeleteUpdated by rememberUpdatedState(onDelete)
     val onUpdateMessageUpdated by rememberUpdatedState(onUpdateMessage)
     val onToggleFavoriteUpdated by rememberUpdatedState(onToggleFavorite)
@@ -459,6 +463,8 @@ private fun ChatListNormal(
                                 onClearTranslation = onClearTranslation,
                                 onToolApproval = onToolApproval,
                                 onToolAnswer = onToolAnswer,
+                                firstMessage = index == 0,
+                                onQuote = { onQuoteUpdated(it) },
                                 lastMessage = index == lastMessageIndex,
                                 sessionTotals = if (index == lastMessageIndex) sessionTotals else null,
                             )

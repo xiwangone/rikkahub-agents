@@ -307,6 +307,7 @@ private fun buildSandboxWorkspacePrompt(
     appendLine("- The app skill directory on the phone is not inside this sandbox: reach it with device tools at `/skills/<name>/` (`list_files`, `read_file`, `write_text_file`, `create_directory`) when creating or editing skills, and never write skill files into the sandbox expecting the app to see them.")
     appendLine("- Available tools: `workspace_read_file`, `workspace_write_file` / `workspace_edit_file` / `workspace_apply_edits`, `workspace_delete_file` / `workspace_move_file` / `workspace_copy_file` (inside `$filesDir` only), `diff_files`, `workspace_create_folder`, `workspace_read_folder`, `workspace_search_code`, `workspace_shell`. Background-task tools are NOT available in a sandbox; run long-lived services detached in a single shell command (setsid nohup ... >/tmp/task.log 2>&1 </dev/null &) and check them with pgrep/tail.")
     appendLine("- There is no find/glob tool: locate files by name with `workspace_shell`, e.g. `find $filesDir -name '*.kt' -print` (add `-maxdepth 3` or pipe to `head` for large trees), and delete/move/copy paths outside `$filesDir` with shell `rm`/`mv`/`cp -a` instead of the workspace file tools.")
+    if (filesDir.startsWith("/")) appendLine(fileLinksLine(filesDir, canOpen = true, showsImages = false))
     appendLine("- Credential files (`.env`, private keys, `*.p12` / `*.pfx` / `*.jks` / `*.keystore`) come back redacted or with the content withheld: never re-read one through the shell (`cat`, `base64`) to bypass that, and ask the user if the content is genuinely needed.")
     if (!cwd.isNullOrBlank()) {
         appendLine("- Current working directory: `$cwd`. Use this as the default context for file operations and shell commands.")
@@ -359,6 +360,7 @@ private fun buildWorkspacePrompt(
     appendLine("  - `workspace_background_status`: check status and recent output of background tasks (all, or one by task id).")
     appendLine("  - `workspace_background_kill`: stop a background task by task id.")
     appendLine("- Prefer `workspace_shell` for tasks that standard Unix tools handle well, and prefer `workspace_edit_file` for targeted edits over rewriting whole files.")
+    appendLine(fileLinksLine("/workspace", canOpen = true, showsImages = true))
     appendLine("- To preview web files in the browser, start a static server with `workspace_run_background` (for example `python3 -m http.server 8000`) and then open it, since file:// breaks ES modules and fetch.")
     appendLine("- The skills directory is mounted at `/skills` in this workspace and is also reachable from device file tools at the same `/skills/...` paths. Each skill is a subdirectory `/skills/<skill-name>/` containing a `SKILL.md` (with `name` and `description` frontmatter) plus any supporting files. Read a skill's `SKILL.md` before using it, and follow its instructions.")
     appendLine("- Files the user uploaded are mounted at `/upload`. Treat `/upload` as READ-ONLY: read uploaded files from `/upload/<file-name>`, but never modify, overwrite, or delete anything there. If you need to change an uploaded file, copy it into `/workspace` first and edit the copy.")
@@ -422,6 +424,7 @@ private fun buildRemoteWorkspacePrompt(
     appendLine("  - `workspace_shell`: run shell commands on the remote machine (defaults to the workspace directory).")
     appendLine("- There is no find/glob tool: locate files by name with `workspace_shell`, e.g. `find $filesDir -name '*.kt' -print` (add `-maxdepth 3` or pipe to `head` for large trees), and delete/move/copy paths outside `$filesDir` with shell `rm`/`mv`/`cp -a` instead of the workspace file tools.")
     appendLine("- Prefer `workspace_shell` for tasks that standard Unix tools handle well, and prefer `workspace_edit_file` for targeted edits over rewriting whole files.")
+    if (filesDir.startsWith("/")) appendLine(fileLinksLine(filesDir, canOpen = true, showsImages = false))
     appendLine("- Background task tools (`workspace_run_background` / `workspace_background_status` / `workspace_background_kill`) are available here and run on the remote machine. Judge completion by `status: exited` plus `exitCode`; do NOT trust `status: running` alone (a zombie process keeps old builds looking alive) — cross-check with `ps -ef | grep '[k]eyword'`. `workspace_background_status` returns the log tail only (see `droppedStdout` for how many bytes were cut); for the full log read the file at `log_path` (returned by status) with `workspace_read_file`, or grep it with `workspace_search_code`.")
     if (!cwd.isNullOrBlank()) {
         appendLine("- Current working directory: `$cwd`. Use this as the default context for file operations and shell commands.")
@@ -486,6 +489,28 @@ internal fun injectWorkspaceContext(
 }
 
 /**
+ * 告诉模型怎么在回复里引用工作区文件，要和界面实际支持的写法一致。
+ *
+ * @param canOpen 界面能否打开这个工作区里的文件，目前只有主工作区可以
+ * @param showsImages 图片从宿主机文件加载，远程/沙箱工作区没有本地文件，只能给链接
+ */
+internal fun fileLinksLine(dir: String, canOpen: Boolean, showsImages: Boolean): String {
+    if (!canOpen) {
+        return "- The user cannot open links to files in this workspace, so do not write any. " +
+            "Mention the file path as plain text instead."
+    }
+    val images = if (showsImages) {
+        "Show images inline with `![description]($dir/chart.png)`."
+    } else {
+        "Images in this workspace cannot be shown inline, so link to them as well."
+    }
+    return "- To hand a file to the user, link to it in your reply with its absolute path, " +
+        "for example `[report.html]($dir/report.html)`. " +
+        "The user can tap the link to open the file. " +
+        "Put paths that contain spaces in angle brackets: `[my report](<$dir/my report.html>)`. $images"
+}
+
+/**
  * 绑定集介绍：主区之外还绑了哪些工作区，逐个给 label。
  *
  * 多区时 workspace_* 工具的 `workspace` 参数必填（enum 为绑定集 label），
@@ -506,6 +531,7 @@ internal fun boundWorkspacesIntro(
             appendLine("- `${ws.label()}` (${workspaceKindLabel(ws)}, status: ${ws.shellStatus})")
         }
         appendLine("The 'workspace' parameter of workspace_* tools is REQUIRED while multiple workspaces are bound: always pass the label of the workspace you mean to operate on, never assume the main one. Agent tools without a 'workspace' parameter always operate on the main workspace.")
+        appendLine("File links in your reply are only looked up in the main workspace. For files in the other bound workspaces, do not write links; mention the file path as plain text instead.")
         append("</bound-workspaces>")
     }
 }

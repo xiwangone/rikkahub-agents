@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.extensions.workspace
 import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import android.content.Intent
 import android.provider.OpenableColumns
-import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +63,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.openFile
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.ssh.SshAuthType
 import org.koin.androidx.compose.koinViewModel
@@ -602,23 +602,8 @@ fun WorkspaceDetailPage(id: String) {
                                                     context.cacheDir,
                                                     onReady = { file ->
                                                         openingFileName = null
-                                                        val uri =
-                                                            FileProvider.getUriForFile(
-                                                                context,
-                                                                "${context.packageName}.fileprovider",
-                                                                file,
-                                                            )
-                                                        val mime =
-                                                            MimeTypeMap.getSingleton().getMimeTypeFromExtension(
-                                                                file.extension.lowercase(),
-                                                            ) ?: "*/*"
-                                                        val intent =
-                                                            Intent(Intent.ACTION_VIEW).apply {
-                                                                setDataAndType(uri, mime)
-                                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                            }
                                                         runCatching {
-                                                            context.startActivity(Intent.createChooser(intent, null))
+                                                            context.openFile(file)
                                                         }.onFailure {
                                                             toaster.show(
                                                                 resources.getString(R.string.attachment_open_failed),

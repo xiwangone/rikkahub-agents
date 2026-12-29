@@ -283,6 +283,9 @@
   <string name="chain_of_thought_expanded">Развёрнуто</string>
   <string name="chain_of_thought_collapsed">Свёрнуто</string>
   <string name="chat_input_placeholder">Общайтесь с ИИ</string>
+  <string name="chat_message_quote">Цитировать</string>
+  <string name="chat_input_remove_quote">Убрать цитату</string>
+  <string name="chat_message_quote_paragraph">Цитировать абзац</string>
   <string name="chat_input_unsupported_file_type">Неподдерживаемый тип файла: %s</string>
   <string name="chat_input_file_read_failed">Не удалось прочитать файл: %s</string>
   <string name="chat_message_add_favorite">Добавить в избранное</string>
@@ -1182,6 +1185,8 @@
   <string name="setting_provider_page_balance_field_path">Выражение JSON</string>
   <string name="setting_provider_page_balance_field_unit">Единица</string>
   <string name="setting_provider_page_balance_field_suffix">Суффикс</string>
+  <string name="setting_provider_page_balance_body">Тело (JSON)</string>
+  <string name="setting_provider_page_balance_variables_hint">Переменные: {{baseUrl}}, {{apiKey}}. Ключ API отправляется с указанными выше заголовками на этот URL; указывайте только доверенный адрес.</string>
   <string name="setting_provider_page_basic_settings">Основные настройки</string>
   <string name="setting_provider_page_chat_model">Чат</string>
   <string name="setting_provider_page_claude_prompt_cache_ttl">TTL кэша промпта</string>
@@ -3615,6 +3620,11 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">Включить в настройках системы</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">Сменить клавиатуру</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">Не удалось открыть настройки клавиатуры системы</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">В Android одновременно может быть только одна клавиатура по умолчанию, поэтому эта клавиатура и ваша основная работают по очереди, а не вместе. Долгое нажатие пробела или клавиша с глобусом быстро переключают клавиатуру: на время ввода агентом выберите Yao Keyboard, а затем вернитесь обратно.</string>
+  <string name="assistant_page_local_tools_keyboard_open_status">Открыть состояние подключения</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_title">Режим переднего плана</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">Вкл.: клавиатура по умолчанию для обычного ввода и ввода агентом. Выкл. (фоновый режим): только включена, не по умолчанию - основная клавиатура продолжает ввод; подключение и настройки работают, а текстовый ввод явно недоступен до переключения.</string>
+  <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s включена в фоновом режиме - подключение и настройки работают; для текстового ввода нужен режим переднего плана</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">Версия сопутствующей клавиатуры %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">Проверка обновлений клавиатуры…</string>
   <string name="assistant_page_local_tools_keyboard_update_available">Доступно обновление клавиатуры: %1$s</string>
@@ -5943,4 +5953,11 @@
     <string name="chat_page_tool_auto_approval_reviewing">Проверка вызовов инструментов…</string>
     <string name="chat_message_tool_auto_approved">Одобрено предварительной проверкой</string>
     <string name="chat_message_tool_auto_approved_reason">Одобрено предварительной проверкой: %1$s</string>
+    <string name="chat_page_fork_from_checkpoint">Начать с последнего сжатия</string>
+    <string name="chat_page_fork_from_checkpoint_desc">Включить только последнюю сводку и сообщения после неё</string>
+    <string name="chat_page_fork_full">Полная беседа</string>
+    <string name="chat_page_fork_full_desc">Включить сообщения до сжатия; они не отправляются модели</string>
+    <string name="chat_message_link_opening">Открытие файла…</string>
+    <string name="chat_message_link_open_failed">Не удалось открыть ссылку: %1$s</string>
+    <string name="chat_message_link_no_workspace">К этому разговору не привязано рабочее пространство, поэтому файл открыть нельзя</string>
 </resources>

@@ -130,6 +130,34 @@
 | `0005-error-codes.patch` | 错误原因码、`getLastError`/`getApiInfo` | 本仓新增 |
 | `0006-settings-theme-api.patch` | 设置导出/导入、主题模式（API v2，AIDL 末尾追加） | 本仓新增 |
 | `0007-sensitive-field-and-token-uid.patch` | pressKey/光标/选区敏感字段整键拒绝；会话 token 绑调用方 uid、同 uid 新连接撤销旧 token | 本仓新增 |
+| `0008-launcher-entry-settings.patch` | 桌面图标只进键盘设置页（摘掉连接状态页的 LAUNCHER 入口）；状态页加「打开键盘设置」按钮，改从主 App 键盘区进入 | 本仓新增 |
+
+## 入口与共存
+
+- 桌面图标（`SettingsLauncherAlias` → `FlorisAppActivity`）是唯一
+  LAUNCHER 入口，点开就是键盘设置页。连接状态页
+  （`ApiStatusActivity`）保留但不占桌面图标：从主 App 助手本地工具
+  的键盘区「打开连接状态页」进入，页内有「打开键盘设置」按钮跳回
+  设置页。
+- 系统同一时间只有一个默认输入法：配套键盘与主用输入法轮流使用，
+  不是同时生效。长按空格或点地球键快速切换；智能体操作时切到
+  Yao 键盘，用完切回主用输入法。主 App 键盘区常驻「切换输入法」
+  按钮（就绪时显示，未就绪时引导按钮本身就是切换入口）与共存说明。
+- 前台/后台使用模式（主 App 键盘区 Switch，默认后台）：
+  - 后台模式：键盘只启用、不设为默认输入法，主用输入法继续打字，
+    后台调用不抢前台。连接握手、状态、设置导出/导入、主题下发
+    可用；文本输入类（typeText、pressKey、deleteChars、clearField、
+    getCurrentText、getSelectedText、getEditorInfo、光标/选区）依赖
+    当前输入连接，非当前输入法时明确报 `NO_EDITOR` /
+    `keyboard_not_active` 不可用，不静默、不假成功。
+  - 前台模式：键盘设为默认输入法，正常打字且智能体可直接输入。
+  - 系统不允许应用代设默认输入法，切换模式时弹出系统切换面板由
+    用户选定；状态行按模式明示（后台已启用报「后台模式」就绪，
+    不催设为默认）。
+- 中文九宫格：FlorisBoard 本体没有拼音九宫格的原生音码算法；
+  完整中文扩展包带 T9 笔画输入，但该包是 GPL 独立许可、未随本
+  配套版内置。拼音九宫格暂不支持，不另写音码引擎；需要时
+  用全键盘拼音，或切回主用输入法打字、智能体操作时再切回来。
 
 ## 构建
 

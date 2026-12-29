@@ -3,10 +3,18 @@ package me.rerere.workspace.sandbox
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.io.InputStream
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -14,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import me.rerere.common.log.AppLogger
 import me.rerere.workspace.WorkspaceBackend
 import me.rerere.workspace.WorkspaceCommandResult
 
@@ -63,6 +72,7 @@ class E2bSandboxProvider(
     private val config: SandboxConfig,
     private val apiKey: String,
     private val transport: SandboxHttpTransport = UrlConnectionSandboxTransport(),
+    private val streamTransport: SandboxStreamTransport = UrlConnectionSandboxStreamTransport(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : CloudSandboxProvider {
     override val type: SandboxProviderType = config.providerType
@@ -84,7 +94,13 @@ class E2bSandboxProvider(
         var domain: String? = null,
         var createdAtMs: Long = 0,
         var lastActiveAtMs: Long = 0,
-    )
+        /** 服务侧闲置到期时刻；0 表示未知（进程重启后接手的既有会话）。 */
+        var expiresAtMs: Long = 0,
+        var lastRenewAttemptMs: Long = 0,
+    ) {
+        /** 正在为终端续期，避免活动回调并发重复 connect。 */
+        val renewing = AtomicBoolean(false)
+    }
 
     private val sessions = ConcurrentHashMap<String, SessionInfo>()
 
@@ -119,7 +135,11 @@ class E2bSandboxProvider(
                 put("workspaceId", workspaceId)
             }
         }
-        val response = controlRequest("POST", collectionPath(), body.toString())
+        val response = controlRequest(
+            "POST",
+            if (dialect == SandboxDialect.QWEN) "/v1/sandbox" else "/sandboxes",
+            body.toString(),
+        )
         val json = parseJsonObject(response, "create sandbox")
         val sessionId = json.stringField("sandboxID", "sandboxId", "id")
             ?: throw SandboxApiException(
@@ -134,6 +154,7 @@ class E2bSandboxProvider(
             domain = json.stringField("domain"),
             createdAtMs = now,
             lastActiveAtMs = now,
+            expiresAtMs = now + sandboxCreateTimeoutSeconds(config) * 1000L,
         )
         sessions[sessionId] = info
         return info.toSession(sessionId)
@@ -176,6 +197,7 @@ class E2bSandboxProvider(
         json?.stringField("domain")?.let { info.domain = it }
         info.state = SandboxSessionState.RUNNING
         info.lastActiveAtMs = clock()
+        info.expiresAtMs = info.lastActiveAtMs + sandboxCreateTimeoutSeconds(config) * 1000L
         return info.toSession(sessionId)
     }
 
@@ -217,7 +239,7 @@ class E2bSandboxProvider(
             throw IOException("Sandbox file not found: $absolute")
         }
         if (!response.isSuccess) throw apiError(response, "read sandbox file")
-        touch(sessionId)
+        sessions[sessionId]?.lastActiveAtMs = clock()
         return response.body
     }
 
@@ -227,7 +249,7 @@ class E2bSandboxProvider(
         val url = "${envdBaseUrl(sessionId)}/files?path=${urlEncode(absolute)}&username=user"
         val response = envdRequest(sessionId, "POST", url, bytes, "application/octet-stream")
         if (!response.isSuccess) throw apiError(response, "write sandbox file")
-        touch(sessionId)
+        sessions[sessionId]?.lastActiveAtMs = clock()
     }
 
     override fun execute(
@@ -283,7 +305,7 @@ class E2bSandboxProvider(
             throw e
         }
         if (!response.isSuccess) throw apiError(response, "execute sandbox command")
-        touch(sessionId)
+        sessions[sessionId]?.lastActiveAtMs = clock()
         return parseProcessResponse(response.body)
     }
 
@@ -308,12 +330,285 @@ class E2bSandboxProvider(
     fun backendFor(sessionId: String): WorkspaceBackend =
         CloudSandboxBackend(provider = this, sessionId = sessionId)
 
+    /**
+     * 打开交互式终端：会话暂停时先唤醒，丢失时抛 [SandboxLostException]
+     * 不自动新建。[reconnectGuard] 在每次按键重连前调用，调用方用它
+     * 核对会话仍是当前会话（重置后旧终端不得连到新会话），不通过时
+     * 抛 [SandboxLostException] 结束终端。[onActivity] 在终端有输入
+     * 或输出时节流回调，供调用方刷新本地闲置计时。
+     */
+    fun openShell(
+        sessionId: String,
+        columns: Int,
+        rows: Int,
+        reconnectGuard: () -> Unit = {},
+        onActivity: () -> Unit = {},
+    ): SandboxShell = terminal.openShell(sessionId, columns, rows, reconnectGuard, onActivity)
+
+    /** 终端有活动时给服务侧续期，见 [TerminalClient.keepAlive]。 */
+    internal fun keepAlive(sessionId: String) = terminal.keepAlive(sessionId)
+
+    private val terminal = TerminalClient()
+
+    /** 云沙箱交互终端的 envd PTY 通道，与控制面/文件面分开维护。 */
+    private inner class TerminalClient {
+        /**
+         * 打开交互式终端：会话暂停时先唤醒，丢失时抛 [SandboxLostException]
+         * 不自动新建。[reconnectGuard] 在每次按键重连前调用，调用方用它
+         * 核对会话仍是当前会话（重置后旧终端不得连到新会话），不通过时
+         * 抛 [SandboxLostException] 结束终端。[onActivity] 在终端有输入
+         * 或输出时节流回调，供调用方刷新本地闲置计时。
+         */
+        fun openShell(
+            sessionId: String,
+            columns: Int,
+            rows: Int,
+            reconnectGuard: () -> Unit = {},
+            onActivity: () -> Unit = {},
+        ): SandboxShell {
+            ensureRunning(sessionId)
+            val initial = startPty(sessionId, columns, rows)
+            return SandboxShell(
+                initialPty = initial,
+                reconnect = { pid ->
+                    reconnectGuard()
+                    ensureRunning(sessionId)
+                    connectPty(sessionId, pid)
+                },
+                onActivity = {
+                    sessions[sessionId]?.lastActiveAtMs = clock()
+                    keepAlive(sessionId)
+                    onActivity()
+                },
+                columns = columns,
+                rows = rows,
+                clock = clock,
+            )
+        }
+
+        /**
+         * 终端有活动时给服务侧续期：剩余时间不多时在后台 connect 延长
+         * 闲置到期，让沙箱在终端闲置后才暂停。只续期正在运行的会话，
+         * 不唤醒已被暂停的（先回查状态确认）；续期失败记日志并退避，
+         * 不打断终端输入输出。
+         */
+        internal fun keepAlive(sessionId: String) {
+            if (config.idleTimeoutSeconds <= 0) return
+            val info = sessions[sessionId] ?: return
+            if (!needsRenewal(info) || !info.renewing.compareAndSet(false, true)) return
+            Thread({
+                try {
+                    info.lastRenewAttemptMs = clock()
+                    if (sessionState(sessionId) == SandboxSessionState.RUNNING &&
+                        needsRenewal(info, checkRetry = false)
+                    ) {
+                        resumeSession(sessionId)
+                    }
+                } catch (e: IOException) {
+                    AppLogger.w(TAG, "sandbox terminal keep-alive failed for $sessionId: ${e.message}")
+                } catch (e: IllegalStateException) {
+                    AppLogger.w(TAG, "sandbox terminal keep-alive failed for $sessionId: ${e.message}")
+                } finally {
+                    info.renewing.set(false)
+                }
+            }, "sandbox-keep-alive").apply { isDaemon = true }.start()
+        }
+
+        /** 到期未知、或剩余不足闲置阈值一半、且距上次尝试已退避够久时才续期。 */
+        private fun needsRenewal(info: SessionInfo, checkRetry: Boolean = true): Boolean {
+            val now = clock()
+            if (checkRetry && now - info.lastRenewAttemptMs < RENEW_RETRY_MS) return false
+            if (info.expiresAtMs == 0L) return true
+            return info.expiresAtMs - now < config.idleTimeoutSeconds / 2 * 1000L
+        }
+
+        /** 启动带 PTY 的登录 shell。之后连接断开时进程继续运行，可用 [connectPty] 接回。 */
+        private fun startPty(sessionId: String, columns: Int, rows: Int): SandboxPty {
+            val script = "mkdir -p -- \"\$1\" && cd -- \"\$1\"; exec \"\$0\" -i -l"
+            val message = buildJsonObject {
+                putJsonObject("process") {
+                    put("cmd", SHELL)
+                    put(
+                        "args",
+                        kotlinx.serialization.json.buildJsonArray {
+                            add(JsonPrimitive("-c"))
+                            add(JsonPrimitive(script))
+                            add(JsonPrimitive(SHELL))
+                            add(JsonPrimitive(SandboxConfig.CLOUD_WORKSPACE_DIR))
+                        },
+                    )
+                    putJsonObject("envs") {
+                        sandboxCommandEnv(TERMINAL_ENVS, config, sessionId, sessions[sessionId]?.domain)
+                            .forEach { (name, value) -> put(name, value) }
+                    }
+                }
+                putJsonObject("pty") { putSize(columns, rows) }
+            }
+            return openPty(sessionId, "Start", message, onAbandoned = { it.kill() })
+        }
+
+        /** 接回 [pid] 的输出，断开期间的输出已经丢失；进程不存在时抛 [EnvdNotFoundException]。 */
+        private fun connectPty(sessionId: String, pid: Int): SandboxPty {
+            val message = buildJsonObject { putJsonObject("process") { put("pid", pid) } }
+            return openPty(sessionId, "Connect", message, onAbandoned = { it.disconnect() })
+        }
+
+        /**
+         * 打开事件流并等到进程启动。超时后不能直接断开，否则刚启动的
+         * 进程没人管：等它最终打开后交给 [onAbandoned] 收尾。
+         */
+        private fun openPty(
+            sessionId: String,
+            method: String,
+            message: JsonObject,
+            onAbandoned: (SandboxPty) -> Unit,
+        ): SandboxPty {
+            val opened = CompletableFuture<SandboxPty>()
+            Thread({
+                // 失败必须回填 future，否则等待方只能等超时；异常原样经 future 抛出。
+                runCatching {
+                    val response = openEnvdStream(sessionId, method, message)
+                    var handedOff = false
+                    try {
+                        requireStreamSuccess(response, "open sandbox terminal")
+                        val pid = readStartedPid(response.input)
+                        val pty = EnvdPty(sessionId, pid, response)
+                        handedOff = true
+                        pty
+                    } finally {
+                        if (!handedOff) response.close()
+                    }
+                }.onSuccess { opened.complete(it) }
+                    .onFailure { opened.completeExceptionally(it) }
+            }, "sandbox-pty-open").apply { isDaemon = true }.start()
+            try {
+                return opened.get(START_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            } catch (_: TimeoutException) {
+                opened.thenAccept { pty -> runCatching { onAbandoned(pty) } }
+                throw SandboxApiException(0, "Timed out waiting for the terminal to start in the sandbox")
+            }
+        }
+
+        private fun openEnvdStream(
+            sessionId: String,
+            method: String,
+            message: JsonObject,
+        ): SandboxStreamResponse {
+            val headers = mutableMapOf(
+                "Content-Type" to "application/connect+json",
+                "Connect-Protocol-Version" to "1",
+                "Keepalive-Ping-Interval" to KEEPALIVE_SECONDS.toString(),
+                // 避免代理攒够一块压缩数据才转发输出。
+                "Accept-Encoding" to "identity",
+            )
+            sessions[sessionId]?.envdAccessToken?.let { headers["X-Access-Token"] = it }
+            return streamTransport.open(
+                SandboxHttpRequest(
+                    method = "POST",
+                    url = "${envdBaseUrl(sessionId)}/process.Process/$method",
+                    headers = headers,
+                    body = encodeConnectEnvelope(message.toString().toByteArray(Charsets.UTF_8)),
+                    // 事件流不限时：终端闲置时长时间无数据，靠 keepalive 帧保活。
+                    timeoutMillis = 0,
+                ),
+            )
+        }
+
+        private fun requireStreamSuccess(response: SandboxStreamResponse, what: String) {
+            if (response.isSuccess) return
+            val buffer = ByteArray(MAX_ERROR_CHARS)
+            var read = 0
+            while (read < buffer.size) {
+                val count = response.input.read(buffer, read, buffer.size - read)
+                if (count < 0) break
+                read += count
+            }
+            val detail = buffer.copyOf(read).toString(Charsets.UTF_8)
+            if (response.status == HTTP_NOT_FOUND) throw EnvdNotFoundException(redact(detail))
+            throw SandboxApiException(
+                response.status,
+                "Failed to $what (HTTP ${response.status}): ${redact(detail)}",
+            )
+        }
+
+        /** envd 进程面 unary 调用（SendInput / Update / SendSignal）。 */
+        private fun envdRpc(sessionId: String, method: String, message: JsonObject) {
+            val response = envdRequest(
+                sessionId = sessionId,
+                method = "POST",
+                url = "${envdBaseUrl(sessionId)}/process.Process/$method",
+                body = message.toString().toByteArray(Charsets.UTF_8),
+                contentType = "application/json",
+                extraHeaders = mapOf("Connect-Protocol-Version" to "1"),
+            )
+            if (response.isSuccess) return
+            val error = runCatching {
+                Json.parseToJsonElement(response.bodyText()).jsonObject
+            }.getOrNull()
+            val code = error?.stringField("code")
+            val detail = error?.stringField("message") ?: redact(response.bodyText()).take(MAX_ERROR_CHARS)
+            if (response.status == HTTP_NOT_FOUND || code == "not_found") {
+                throw EnvdNotFoundException(detail)
+            }
+            throw SandboxApiException(
+                response.status,
+                "Failed to $method in sandbox (HTTP ${response.status}): $detail",
+            )
+        }
+
+        /** 一个 PTY 进程的 envd 连接。 */
+        private inner class EnvdPty(
+            private val sessionId: String,
+            override val pid: Int,
+            private val response: SandboxStreamResponse,
+        ) : SandboxPty {
+            private val process = buildJsonObject { put("pid", pid) }
+
+            override fun readOutput(onOutput: (ByteArray) -> Unit): Int = response.use {
+                readUntilExit(response.input) { data ->
+                    data["pty"]?.jsonPrimitive?.contentOrNull?.let { encoded ->
+                        onOutput(Base64.getDecoder().decode(encoded))
+                    }
+                }
+            }
+
+            override fun write(bytes: ByteArray) {
+                envdRpc(sessionId, "SendInput", buildJsonObject {
+                    put("process", process)
+                    putJsonObject("input") { put("pty", Base64.getEncoder().encodeToString(bytes)) }
+                })
+            }
+
+            override fun resize(columns: Int, rows: Int) {
+                envdRpc(sessionId, "Update", buildJsonObject {
+                    put("process", process)
+                    putJsonObject("pty") { putSize(columns, rows) }
+                })
+            }
+
+            override fun kill() {
+                try {
+                    envdRpc(sessionId, "SendSignal", buildJsonObject {
+                        put("process", process)
+                        put("signal", "SIGNAL_SIGKILL")
+                    })
+                } finally {
+                    disconnect()
+                }
+            }
+
+            override fun disconnect() = response.close()
+        }
+    }
+
     // ---------- 内部 ----------
 
-    private fun collectionPath(): String =
-        if (dialect == SandboxDialect.QWEN) "/v1/sandbox" else "/sandboxes"
-
-    private fun itemPath(sessionId: String): String = "${collectionPath()}/${urlEncode(sessionId)}"
+    private fun itemPath(sessionId: String): String {
+        val collection = if (dialect == SandboxDialect.QWEN) "/v1/sandbox" else "/sandboxes"
+        return "$collection/${urlEncode(sessionId)}"
+    }
 
     private fun authHeaders(): Map<String, String> = when (dialect) {
         SandboxDialect.QWEN -> mapOf("Authorization" to "Bearer $apiKey")
@@ -407,10 +702,6 @@ class E2bSandboxProvider(
             )
         }
 
-    private fun touch(sessionId: String) {
-        sessions[sessionId]?.lastActiveAtMs = clock()
-    }
-
     private fun SessionInfo.toSession(sessionId: String): SandboxSession = SandboxSession(
         id = sessionId,
         workspaceId = workspaceId,
@@ -445,12 +736,30 @@ class E2bSandboxProvider(
     }
 
     companion object {
+        private const val TAG = "E2bSandbox"
         private const val ENVD_PORT = 49983
         private const val DEFAULT_DOMAIN = "e2b.app"
         private const val HTTP_NOT_FOUND = 404
         private const val HTTP_SERVER_ERROR = 500
         private const val ENVD_TIMEOUT_SLACK_MILLIS = 30_000L
         private const val MAX_ERROR_CHARS = 300
+        private const val SHELL = "/bin/bash"
+        private const val KEEPALIVE_SECONDS = 50L
+        private const val START_TIMEOUT_SECONDS = 60L
+        private const val RENEW_RETRY_MS = 5_000L
+        private val TERMINAL_ENVS = mapOf(
+            "TERM" to "xterm-256color",
+            "LANG" to "C.UTF-8",
+            "LC_ALL" to "C.UTF-8",
+        )
+    }
+}
+
+/** PTY 尺寸的 JSON 写法（envd 的 size 对象）。 */
+private fun JsonObjectBuilder.putSize(columns: Int, rows: Int) {
+    putJsonObject("size") {
+        put("cols", columns)
+        put("rows", rows)
     }
 }
 
@@ -555,6 +864,66 @@ internal fun parseProcessResponse(body: ByteArray): WorkspaceCommandResult {
 }
 
 private const val CONNECT_END_STREAM_FLAG = 0x02
+private const val MAX_ENVD_MESSAGE_BYTES = 16 * 1024 * 1024
+
+/** 事件流总是以进程的 pid 开头。 */
+internal fun readStartedPid(input: InputStream): Int {
+    while (true) {
+        val message = readEnvdMessage(input)
+            ?: throw IOException("Sandbox did not start the terminal")
+        val start = message["event"]?.jsonObject?.get("start")?.jsonObject ?: continue
+        return start["pid"]?.jsonPrimitive?.intOrNull ?: 0
+    }
+}
+
+/** 读事件流到进程退出，返回退出码；流先结束（断开/暂停）时抛 [IOException]。 */
+internal fun readUntilExit(input: InputStream, onData: (JsonObject) -> Unit): Int {
+    var exitCode: Int? = null
+    while (true) {
+        val event = (readEnvdMessage(input) ?: break)["event"]?.jsonObject ?: continue
+        event["data"]?.let { onData(it.jsonObject) }
+        // proto3 的 JSON 省略零值：没有 exitCode 就是 0。
+        event["end"]?.let { exitCode = it.jsonObject["exitCode"]?.jsonPrimitive?.intOrNull ?: 0 }
+    }
+    return exitCode
+        ?: throw IOException("Sandbox closed the connection before the terminal finished")
+}
+
+/** 读一帧流式消息；结束帧返回 null，其中带错误时抛出（not_found 单独区分）。 */
+internal fun readEnvdMessage(input: InputStream): JsonObject? {
+    val header = ByteArray(5)
+    readFully(input, header)
+    val flags = header[0].toInt() and 0xFF
+    val size = ((header[1].toInt() and 0xFF) shl 24) or
+        ((header[2].toInt() and 0xFF) shl 16) or
+        ((header[3].toInt() and 0xFF) shl 8) or
+        (header[4].toInt() and 0xFF)
+    if (size !in 0..MAX_ENVD_MESSAGE_BYTES) {
+        throw IOException("Unexpected response from the sandbox")
+    }
+    val payload = ByteArray(size)
+    readFully(input, payload)
+    val message = Json.parseToJsonElement(payload.toString(Charsets.UTF_8)).jsonObject
+    if (flags and CONNECT_END_STREAM_FLAG == 0) return message
+    message["error"]?.jsonObject?.let { error ->
+        val code = error.stringField("code")
+        val detail = error.stringField("message") ?: code
+        if (code == "not_found") throw EnvdNotFoundException(detail.orEmpty())
+        throw IOException("Sandbox terminal failed: ${detail ?: "unknown error"}")
+    }
+    return null
+}
+
+private fun readFully(input: InputStream, buffer: ByteArray) {
+    var offset = 0
+    while (offset < buffer.size) {
+        val count = input.read(buffer, offset, buffer.size - offset)
+        if (count < 0) {
+            throw IOException("Lost the connection to the sandbox. The terminal may still be running")
+        }
+        offset += count
+    }
+}
 
 /** 创建/恢复时传给服务侧的会话超时秒数：闲置阈值优先，无闲置暂停时给一小时。 */
 internal fun sandboxCreateTimeoutSeconds(config: SandboxConfig): Int =

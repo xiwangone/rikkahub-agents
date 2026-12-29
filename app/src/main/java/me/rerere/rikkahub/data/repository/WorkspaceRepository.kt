@@ -1086,6 +1086,17 @@ class WorkspaceRepository(
         return backend.openShell(columns, rows)
     }
 
+    /**
+     * 打开云沙箱工作区的交互式 shell：还没有会话时自动创建并回填，
+     * 暂停的先唤醒。阻塞到 shell 建立好，不能在主线程调用。
+     */
+    suspend fun openSandboxShell(
+        workspace: WorkspaceEntity,
+        columns: Int,
+        rows: Int,
+    ): me.rerere.workspace.sandbox.SandboxShell =
+        openSandboxShellImpl(workspace, columns, rows)
+
     suspend fun readFolderTree(
         id: String,
         path: String,

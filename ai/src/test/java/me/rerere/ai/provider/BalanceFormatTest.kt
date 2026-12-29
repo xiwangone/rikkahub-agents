@@ -3,7 +3,9 @@ package me.rerere.ai.provider
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -67,5 +69,69 @@ class BalanceFormatTest {
         )
         val out = formatBalance(body("""{"ok":3}"""), option)
         assertTrue("应保留可求值的字段: $out", out.contains("B $3.00"))
+    }
+
+    @Test
+    fun `legacy option resolves to GET with default bearer header`() {
+        val resolved = resolveBalanceRequest(
+            BalanceOption(enabled = true, apiPath = "/credits", resultPath = "data.total_usage"),
+            baseUrl = "https://api.example.com/v1",
+            apiKey = "key-1",
+        )
+        assertEquals("GET", resolved.method)
+        assertEquals("https://api.example.com/v1/credits", resolved.url)
+        assertEquals(listOf(CustomHeader("Authorization", "Bearer key-1")), resolved.headers)
+        assertNull(resolved.body)
+    }
+
+    @Test
+    fun `template POST expands url headers and body without duplicating authorization`() {
+        val resolved = resolveBalanceRequest(
+            BalanceOption(
+                enabled = true,
+                apiPath = "{{baseUrl}}/credits",
+                resultPath = "data.total_usage",
+                method = "post",
+                headers = listOf(CustomHeader("Authorization", "Bearer {{apiKey}}")),
+                body = "{\"key\":\"{{ apiKey }}\"}",
+            ),
+            baseUrl = "https://api.example.com/v1",
+            apiKey = "key-2",
+        )
+        assertEquals("POST", resolved.method)
+        assertEquals("https://api.example.com/v1/credits", resolved.url)
+        assertEquals(
+            listOf(
+                CustomHeader("Authorization", "Bearer key-2"),
+                CustomHeader("Content-Type", "application/json"),
+            ),
+            resolved.headers,
+        )
+        assertEquals("{\"key\":\"key-2\"}", resolved.body)
+    }
+
+    @Test
+    fun `blank POST body defaults to empty json object`() {
+        val resolved = resolveBalanceRequest(
+            BalanceOption(apiPath = "https://billing.example.com/credits", method = "POST"),
+            baseUrl = "https://api.example.com/v1",
+            apiKey = "key-3",
+        )
+        assertEquals("https://billing.example.com/credits", resolved.url)
+        assertEquals("{}", resolved.body)
+    }
+
+    @Test
+    fun `unsupported method is a config error`() {
+        try {
+            resolveBalanceRequest(
+                BalanceOption(apiPath = "/credits", method = "PUT"),
+                baseUrl = "https://api.example.com/v1",
+                apiKey = "key-4",
+            )
+            fail("应抛出配置错误")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("PUT"))
+        }
     }
 }

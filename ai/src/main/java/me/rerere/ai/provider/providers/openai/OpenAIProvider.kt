@@ -45,6 +45,7 @@ import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.android.Logging
 import me.rerere.common.http.await
 import me.rerere.ai.provider.formatBalance
+import me.rerere.ai.provider.resolveBalanceRequest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MultipartBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -197,16 +198,18 @@ class OpenAIProvider(
         // 短请求单独收紧超时（同 listModels）。
         val shortClient = client.shortRequestClient()
         val key = keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
-        val url = if (providerSetting.balanceOption.apiPath.startsWith("http")) {
-            providerSetting.balanceOption.apiPath
-        } else {
-            "${baseUrl}${providerSetting.balanceOption.apiPath}"
+        val resolved = resolveBalanceRequest(providerSetting.balanceOption, baseUrl, key)
+        val builder = Request.Builder().url(resolved.url)
+        resolved.headers.forEach { header ->
+            // 自定义头里的 $$凭证名 引用按既有请求头口径展开，未命中明确报错不发字面量。
+            builder.addHeader(header.name, ProviderKeyRefs.expandEmbedded(header.value, header.name))
         }
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("Authorization", "Bearer $key")
-            .get()
-            .build()
+        if (resolved.method == "POST") {
+            builder.post((resolved.body ?: "{}").toRequestBody("application/json".toMediaType()))
+        } else {
+            builder.get()
+        }
+        val request = builder.build()
         val response = shortClient.newCall(request).await()
         if (!response.isSuccessful) {
             error("Failed to get balance: ${response.code} ${response.body.string()}")

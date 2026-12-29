@@ -197,35 +197,7 @@ class WorkspaceTerminalSessionManager internal constructor(
             onFinished = { markFinished(root = root, tabId = tabId) },
         )
         val sessionResult = runCatching {
-            if (workspace.isSsh()) {
-                val settings = workspace.sshSettings()
-                    ?: error("SSH workspace settings missing: ${workspace.id}")
-                createWorkspaceTerminalSession(
-                    transport = ShellTerminalTransport(
-                        address = "${settings.username}@${settings.host}:${settings.port}",
-                    ) { columns, rows ->
-                        runCatching { workspaceRepository.openSshShell(workspace, columns, rows) }
-                            .onFailure { failure ->
-                                // 终端里的失败被库吞成一行文本，用户没法重输：这里把“需要凭据”传给页面
-                                if (needsCredentialPrompt(failure, settings.inlineCredential)) {
-                                    updateState(root) { it.copy(credentialErrorAt = System.currentTimeMillis()) }
-                                }
-                            }
-                            .getOrThrow()
-                    },
-                    root = root,
-                    client = client,
-                )
-            } else {
-                createWorkspaceTerminalSession(
-                    context = appContext,
-                    root = root,
-                    client = client,
-                    shellCompatibilityMode = workspace.shellCompatibilityMode,
-                    extraMounts = workspace.extraBindMounts(),
-                    proxyEnv = shellProxyEnv(),
-                )
-            }
+            createSessionFor(workspace, root, client)
         }.onFailure { error ->
             AppLog.e(TAG, "Failed to create terminal for workspace $root", error)
         }
@@ -258,6 +230,51 @@ class WorkspaceTerminalSessionManager internal constructor(
         )
         val removedTabs = addSuccessfulTab(root, tab)
         finishRemovedTabs(removedTabs)
+    }
+
+    /** 按工作区类型建终端会话：SSH 与云沙箱走 shell 传输，本机走 proot 进程。 */
+    private fun createSessionFor(
+        workspace: WorkspaceEntity,
+        root: String,
+        client: WorkspaceTerminalSessionClient,
+    ): TerminalSession = when {
+        workspace.isSsh() -> {
+            val settings = workspace.sshSettings()
+                ?: error("SSH workspace settings missing: ${workspace.id}")
+            createWorkspaceTerminalSession(
+                transport = ShellTerminalTransport(
+                    address = "${settings.username}@${settings.host}:${settings.port}",
+                ) { columns, rows ->
+                    runCatching { workspaceRepository.openSshShell(workspace, columns, rows) }
+                        .onFailure { failure ->
+                            // 终端里的失败被库吞成一行文本，用户没法重输：这里把“需要凭据”传给页面
+                            if (needsCredentialPrompt(failure, settings.inlineCredential)) {
+                                updateState(root) { it.copy(credentialErrorAt = System.currentTimeMillis()) }
+                            }
+                        }
+                        .getOrThrow()
+                },
+                root = root,
+                client = client,
+            )
+        }
+
+        workspace.isSandbox() -> createWorkspaceTerminalSession(
+            transport = ShellTerminalTransport(address = "cloud sandbox") { columns, rows ->
+                workspaceRepository.openSandboxShell(workspace, columns, rows)
+            },
+            root = root,
+            client = client,
+        )
+
+        else -> createWorkspaceTerminalSession(
+            context = appContext,
+            root = root,
+            client = client,
+            shellCompatibilityMode = workspace.shellCompatibilityMode,
+            extraMounts = workspace.extraBindMounts(),
+            proxyEnv = shellProxyEnv(),
+        )
     }
 
     /**

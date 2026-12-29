@@ -22,6 +22,13 @@ interface TerminalShell : Closeable {
     /** shell 结束时 SSH 连接是否已经断开，用来区分正常退出和掉线 */
     val connectionLost: Boolean
 
+    /**
+     * shell 不是自己退出时的原因，显示在终端里；正常退出或被 [close] 时为 null。
+     * 默认由 [connectionLost] 推导，需要区分原因的实现（如云沙箱）自行覆写。
+     */
+    val lostReason: String?
+        get() = if (connectionLost) "Connection lost" else null
+
     fun resize(columns: Int, rows: Int)
 
     /** 阻塞到 shell 结束，返回退出码；没收到退出码（掉线、被信号结束或被 [close]）时返回 null */

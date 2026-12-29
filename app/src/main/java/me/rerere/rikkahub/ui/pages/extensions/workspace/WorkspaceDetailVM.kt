@@ -27,6 +27,7 @@ import me.rerere.workspace.WorkspaceShellBackend
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.workspace.WorkspaceStats
 import me.rerere.workspace.sandbox.SandboxPortMapping
+import me.rerere.workspace.sandbox.SandboxPublicTrafficChange
 import me.rerere.workspace.sandbox.SandboxSessionState
 import me.rerere.workspace.ssh.SshAuthType
 import java.io.File
@@ -190,6 +191,8 @@ class WorkspaceDetailVM(
             runCatching { repository.resetSandboxSession(id) }
                 .onSuccess { session ->
                     _sandboxState.value = session.state
+                    // 旧终端连的是已终止的会话，关掉它，不让它重连到新会话。
+                    terminalSessionManager.closeWorkspace(state.value.workspace?.root ?: id)
                     refresh()
                 }
                 .onFailure { failure ->
@@ -238,7 +241,11 @@ class WorkspaceDetailVM(
     fun setSandboxPublicTraffic(allowed: Boolean, resetConfirmed: Boolean) {
         viewModelScope.launch {
             runCatching { repository.setSandboxPublicTraffic(id, allowed, resetConfirmed) }
-                .onSuccess {
+                .onSuccess { change ->
+                    // 云档改开关经重置生效时会话已换新，旧终端一并关掉。
+                    if (resetConfirmed && change == SandboxPublicTrafficChange.REQUIRES_RESET) {
+                        terminalSessionManager.closeWorkspace(state.value.workspace?.root ?: id)
+                    }
                     refresh()
                     refreshSandboxState()
                     refreshSandboxPorts()

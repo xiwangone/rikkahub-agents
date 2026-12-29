@@ -14,6 +14,7 @@ import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceType
 import me.rerere.workspace.sandbox.SandboxConfig
+import me.rerere.workspace.sandbox.SandboxProviderType
 import me.rerere.workspace.sandbox.parseSandboxConfig
 import me.rerere.workspace.ssh.SshWorkspaceBackend
 import java.io.File
@@ -149,8 +150,19 @@ data class WorkspaceEntity(
             }
         }
 
-    fun supportsTerminal(): Boolean =
-        capabilities().terminal && shellStatus != WorkspaceShellStatus.DISABLED.name
+    fun supportsTerminal(): Boolean {
+        if (!capabilities().terminal || shellStatus == WorkspaceShellStatus.DISABLED.name) {
+            return false
+        }
+        // 自托管沙箱的隔离包装（容器/proot/目录）尚未覆盖交互 shell，
+        // 直接开宿主 shell 会绕过隔离，所以只给云档开终端入口；
+        // 配置解析失败时同样不开，错误在详情页明示。
+        if (isSandbox()) {
+            val providerType = runCatching { sandboxSettings().providerType }.getOrNull()
+            return providerType != null && providerType != SandboxProviderType.SELF_HOSTED
+        }
+        return true
+    }
     fun toolApprovalOverrides(): Map<String, Boolean> = runCatching {
         JsonInstant.decodeFromString<Map<String, Boolean>>(toolApprovals)
     }.getOrDefault(emptyMap())

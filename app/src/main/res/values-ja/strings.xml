@@ -281,6 +281,9 @@
   <string name="chain_of_thought_expanded">展開済み</string>
   <string name="chain_of_thought_collapsed">折りたたみ済み</string>
   <string name="chat_input_placeholder">AIとチャットするメッセージを入力</string>
+  <string name="chat_message_quote">引用</string>
+  <string name="chat_input_remove_quote">引用を削除</string>
+  <string name="chat_message_quote_paragraph">段落を引用</string>
   <string name="chat_input_unsupported_file_type">サポートされていないファイルタイプ: %s</string>
   <string name="chat_input_file_read_failed">ファイルの読み取りに失敗しました: %s</string>
   <string name="chat_message_add_favorite">お気に入りに追加</string>
@@ -1187,6 +1190,8 @@
   <string name="setting_provider_page_balance_field_path">JSON 式</string>
   <string name="setting_provider_page_balance_field_unit">単位</string>
   <string name="setting_provider_page_balance_field_suffix">接尾辞</string>
+  <string name="setting_provider_page_balance_body">本文 (JSON)</string>
+  <string name="setting_provider_page_balance_variables_hint">変数: {{baseUrl}}、{{apiKey}}。API キーは上記のヘッダーとともにこの URL へ送信されます。信頼できるアドレスのみ入力してください。</string>
   <string name="setting_provider_page_basic_settings">基本設定</string>
   <string name="setting_provider_page_chat_model">チャット</string>
   <string name="setting_provider_page_claude_prompt_cache_ttl">プロンプトキャッシュ TTL</string>
@@ -3618,6 +3623,11 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">システム設定で有効化</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">キーボードを切り替え</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">システムのキーボード設定を開けませんでした</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">Android では既定のキーボードは一度に1つだけです。このキーボードと普段のキーボードは同時にではなく交代で使います。スペースキーの長押しや地球儀キーで素早く切り替えられます。エージェントが入力する間は Yao Keyboard に切り替え、終わったら戻してください。</string>
+  <string name="assistant_page_local_tools_keyboard_open_status">接続状態を開く</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_title">フォアグラウンドモード</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">オン：既定のキーボードとして通常入力とエージェント入力ができます。オフ（バックグラウンドモード）：有効化のみで既定にせず、普段のキーボードで入力を続けます。接続と設定は使えますが、テキスト入力操作は利用不可と明示され、切り替えると復旧します。</string>
+  <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s はバックグラウンドモードで有効です - 接続と設定は利用可能、テキスト入力にはフォアグラウンドモードが必要です</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">連携キーボードのバージョン %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">キーボードの更新を確認中…</string>
   <string name="assistant_page_local_tools_keyboard_update_available">キーボードの更新があります: %1$s</string>
@@ -5939,4 +5949,11 @@
     <string name="chat_page_tool_auto_approval_reviewing">ツール呼び出しを審査中…</string>
     <string name="chat_message_tool_auto_approved">事前審査で承認</string>
     <string name="chat_message_tool_auto_approved_reason">事前審査で承認：%1$s</string>
+    <string name="chat_page_fork_from_checkpoint">最後の圧縮から開始</string>
+    <string name="chat_page_fork_from_checkpoint_desc">最新の要約とそれ以降のメッセージのみを含めます</string>
+    <string name="chat_page_fork_full">会話全体</string>
+    <string name="chat_page_fork_full_desc">圧縮前のメッセージも含めます（モデルには送信されません）</string>
+    <string name="chat_message_link_opening">ファイルを開いています…</string>
+    <string name="chat_message_link_open_failed">リンクを開けませんでした：%1$s</string>
+    <string name="chat_message_link_no_workspace">この会話にはワークスペースが紐付けられていないため、ファイルを開けません</string>
 </resources>

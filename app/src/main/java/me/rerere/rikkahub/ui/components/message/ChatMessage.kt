@@ -47,6 +47,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
@@ -121,6 +122,7 @@ fun ChatMessage(
     loading: Boolean = false,
     model: Model? = null,
     assistant: Assistant? = null,
+    firstMessage: Boolean = false,
     lastMessage: Boolean = false,
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
@@ -143,6 +145,7 @@ fun ChatMessage(
     )? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     sessionTotals: TokenBudgetTracker.Totals? = null,
+    onQuote: ((String) -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isSynthetic) {
@@ -152,6 +155,7 @@ fun ChatMessage(
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
+            hasEarlierMessages = !firstMessage,
             onEdit = onEdit,
             onDelete = onDelete,
             modifier = modifier,
@@ -218,22 +222,28 @@ fun ChatMessage(
                 )
             }
         }
-        // 消息里的 Markdown 可能引用工作区里的图片路径，这里把所属工作区交给渲染层
+        // 消息里的 Markdown 可能引用主工作区里的图片与文件链接，这里把主工作区交给渲染层，
+        // 链接点击也改走工作区处理：文件导出到缓存后用系统应用打开，打不开时提示原因
+        val workspaceId = assistant?.workspaceId?.toString()
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
-            LocalWorkspaceId provides assistant?.workspaceId?.toString(),
+            LocalWorkspaceId provides workspaceId,
+            LocalUriHandler provides rememberWorkspaceUriHandler(workspaceId),
         ) {
-            MessagePartsBlock(
-                assistant = assistant,
-                role = message.role,
-                parts = message.parts,
-                annotations = message.annotations,
-                loading = loading,
-                model = model,
-                onToolApproval = onToolApproval,
-                onToolAnswer = onToolAnswer,
-                onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
-            )
+            val partsBlock = @Composable {
+                MessagePartsBlock(
+                    assistant = assistant,
+                    role = message.role,
+                    parts = message.parts,
+                    annotations = message.annotations,
+                    loading = loading,
+                    model = model,
+                    onToolApproval = onToolApproval,
+                    onToolAnswer = onToolAnswer,
+                    onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                )
+            }
+            if (onQuote != null) QuotableContent(onQuote = onQuote, content = partsBlock) else partsBlock()
 
             message.translation?.let { translation ->
                 CollapsibleTranslationText(
@@ -584,7 +594,8 @@ internal fun MessagePartsBlock(
                                     // 绘制阶段 getPathForRange 会抛 "Start(x) or End(y) is out of range"。
                                     // 纯拖动（内容不变）不重建，避免手柄移动时选择状态被反复清掉。
                                     key(renderedText) {
-                                        SelectionContainer {
+                                        // 整段引用取这一块文字的 Markdown 原文
+                                        SelectionContainer(modifier = Modifier.quotableParagraph(renderedText)) {
                                             textContent()
                                         }
                                     }

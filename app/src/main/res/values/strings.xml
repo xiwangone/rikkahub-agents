@@ -450,6 +450,9 @@
   <string name="chain_of_thought_expanded">Expanded</string>
   <string name="chain_of_thought_collapsed">Collapsed</string>
   <string name="chat_input_placeholder">Chat with AI</string>
+  <string name="chat_message_quote">Quote</string>
+  <string name="chat_input_remove_quote">Remove quote</string>
+  <string name="chat_message_quote_paragraph">Quote paragraph</string>
   <string name="chat_input_unsupported_file_type">Unsupported file type: %s</string>
   <string name="chat_input_file_read_failed">Failed to read file: %s</string>
   <string name="chat_input_paste_long_text_as_file">Long pasted text was attached as a file instead of being typed into the input box.</string>
@@ -1509,6 +1512,8 @@
   <string name="setting_provider_page_balance_field_path">JSON expression</string>
   <string name="setting_provider_page_balance_field_unit">Unit</string>
   <string name="setting_provider_page_balance_field_suffix">Suffix</string>
+  <string name="setting_provider_page_balance_body">Body (JSON)</string>
+  <string name="setting_provider_page_balance_variables_hint">Variables: {{baseUrl}}, {{apiKey}}. The API key is sent with the headers above to this URL; only use a trusted address.</string>
   <string name="setting_provider_page_basic_settings">Basic Settings</string>
   <string name="setting_provider_page_chat_model">Chat</string>
   <string name="setting_provider_page_claude_prompt_cache_ttl">Prompt cache TTL</string>
@@ -2288,6 +2293,11 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">Enable in system settings</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">Switch keyboard</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">Could not open the system keyboard settings</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">Android allows only one default keyboard at a time, so this keyboard and your main keyboard take turns rather than run together. Long-press the space bar or tap the globe key to switch quickly; switch to Yao Keyboard while the agent is typing, and switch back afterwards.</string>
+  <string name="assistant_page_local_tools_keyboard_open_status">Open connection status</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_title">Foreground mode</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">On: set as the default keyboard for normal typing and agent input. Off (background mode): enabled only, not the default - your main keyboard keeps typing; connection and settings work, text input actions report unavailable until you switch.</string>
+  <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s is enabled in background mode - connection and settings work; text input needs foreground mode</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">Companion keyboard version %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">Checking for keyboard updates…</string>
   <string name="assistant_page_local_tools_keyboard_update_available">Keyboard update available: %1$s</string>
@@ -5936,4 +5946,11 @@ Changed: %3$s</string>
     <string name="chat_page_tool_auto_approval_reviewing">Reviewing tool calls…</string>
     <string name="chat_message_tool_auto_approved">Pre-review approved</string>
     <string name="chat_message_tool_auto_approved_reason">Pre-review approved: %1$s</string>
+    <string name="chat_page_fork_from_checkpoint">Start from the last compression</string>
+    <string name="chat_page_fork_from_checkpoint_desc">Only include the latest summary and the messages after it</string>
+    <string name="chat_page_fork_full">Full conversation</string>
+    <string name="chat_page_fork_full_desc">Include messages from before the compression; they are not sent to the model</string>
+    <string name="chat_message_link_opening">Opening file…</string>
+    <string name="chat_message_link_open_failed">Couldn’t open link: %1$s</string>
+    <string name="chat_message_link_no_workspace">This conversation has no workspace, so the file cannot be opened</string>
 </resources>

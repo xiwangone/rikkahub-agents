@@ -61,6 +61,7 @@ import me.rerere.rikkahub.data.datastore.findChatModelFor
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.datastore.resolveAssistantFor
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.canForkFromCheckpoint
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.ai.AutoTaskConfig
@@ -550,6 +551,14 @@ private fun ChatPageContent(
     val clearContextRunning by clearContextConfirmation.running.collectAsStateWithLifecycle()
     var showAutoTaskDialog by remember { mutableStateOf(false) }
     var autoTaskConfig by remember { mutableStateOf(readAutoTaskConfig(context)) }
+    // 等用户选择分支从哪里开始的消息
+    var forkingMessageId by remember { mutableStateOf<Uuid?>(null) }
+    val forkAt: (Uuid, Boolean) -> Unit = { messageId, fromLastCheckpoint ->
+        scope.launch {
+            val fork = vm.forkMessage(messageId, fromLastCheckpoint)
+            navigateToChatPage(navController, chatId = fork.id)
+        }
+    }
 
     val completionProviders =
         remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
@@ -789,10 +798,16 @@ private fun ChatPageContent(
                     inputState.setContents(it.parts)
                 },
                 onForkMessage = {
-                    scope.launch {
-                        val fork = vm.forkMessage(message = it)
-                        navigateToChatPage(navController, chatId = fork.id)
+                    if (conversation.canForkFromCheckpoint(it.id)) {
+                        forkingMessageId = it.id
+                    } else {
+                        forkAt(it.id, false)
                     }
+                },
+                onQuote = {
+                    inputState.quoteText(it)
+                    // 输入框未挂载时请求焦点会抛异常，引用本身已经存好
+                    runCatching { inputState.focusRequester.requestFocus() }
                 },
                 onDelete = {
                     if (loadingJob != null) {
@@ -879,6 +894,16 @@ private fun ChatPageContent(
                     ) {
                         Text(stringResource(R.string.settings_cancel))
                     }
+                },
+            )
+        }
+
+        forkingMessageId?.let { messageId ->
+            ForkConversationDialog(
+                onDismiss = { forkingMessageId = null },
+                onFork = { fromLastCheckpoint ->
+                    forkingMessageId = null
+                    forkAt(messageId, fromLastCheckpoint)
                 },
             )
         }

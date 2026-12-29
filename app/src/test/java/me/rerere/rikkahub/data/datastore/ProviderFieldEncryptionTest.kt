@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.provider.BalanceOption
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -447,5 +448,29 @@ class ProviderFieldEncryptionTest {
                 listOf(provider),
             ),
         )
+    }
+
+    @Test
+    fun `backup export redacts literal balance header and body but keeps templates`() {
+        val provider = ProviderSetting.OpenAI(
+            id = openAiId,
+            name = "BalanceRedact",
+            balanceOption = BalanceOption(
+                enabled = true,
+                apiPath = "{{baseUrl}}/credits",
+                method = "POST",
+                headers = listOf(
+                    CustomHeader("Authorization", "Bearer {{apiKey}}"),
+                    CustomHeader("X-Literal", "synthetic-balance-header-secret"),
+                ),
+                body = "{\"token\":\"synthetic-balance-body-secret\"}",
+            ),
+        )
+        val exported = withRedactedProviderSecretsForBackup(Settings(providers = listOf(provider)))
+        val balance = exported.providers.single().balanceOption
+        assertEquals("Bearer {{apiKey}}", balance.headers[0].value)
+        assertEquals("", balance.headers[1].value)
+        assertEquals("", balance.body)
+        assertEquals("POST", balance.method)
     }
 }

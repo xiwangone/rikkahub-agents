@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.forkNodeRange
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import java.util.Locale
@@ -162,22 +163,19 @@ private suspend fun ChatService.editMessageLocked(
         saveConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
     }
 
+/** [fromLastCheckpoint] 为 true 时不带最近一次压缩之前的消息，见 [forkNodeRange]。 */
 suspend fun ChatService.forkConversationAtMessage(
         conversationId: Uuid,
         messageId: Uuid,
+        fromLastCheckpoint: Boolean = false,
     ): Conversation {
         val currentConversation = getConversationFlow(conversationId).value
-        val targetNodeIndex =
-            currentConversation.messageNodes.indexOfFirst { node ->
-                node.messages.any { it.id == messageId }
-            }
-        if (targetNodeIndex == -1) {
-            throw NotFoundException("Message not found")
-        }
+        val nodeRange = currentConversation.forkNodeRange(messageId, fromLastCheckpoint)
+            ?: throw NotFoundException("Message not found")
 
         val copiedNodes =
             currentConversation.messageNodes
-                .subList(0, targetNodeIndex + 1)
+                .subList(nodeRange.first, nodeRange.last + 1)
                 .map { node ->
                     node.copy(
                         id = Uuid.random(),

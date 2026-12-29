@@ -1,0 +1,166 @@
+From d76cfe014023fc4fa64ce54d98f96aed6cb5fd65 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Tue, 29 Dec 2026 15:45:33 +0000
+Subject: [PATCH] Launcher icon opens keyboard settings, status screen keeps
+ its own entry
+
+Remove the MAIN/LAUNCHER intent filter from ApiStatusActivity so the only launcher entry is SettingsLauncherAlias into FlorisAppActivity. The connection status screen stays reachable from the companion app and gains an Open keyboard settings button. Strings in English, Simplified and Traditional Chinese, Japanese, Korean, Russian and Arabic.
+---
+ app/src/main/AndroidManifest.xml               | 11 ++++-------
+ .../florisboard/api/ApiStatusActivity.kt       | 18 +++++++++++++++---
+ app/src/main/res/values-ar/strings.xml         |  1 +
+ app/src/main/res/values-b+zh+Hant/strings.xml  |  1 +
+ app/src/main/res/values-ja/strings.xml         |  1 +
+ app/src/main/res/values-ko-rKR/strings.xml     |  1 +
+ app/src/main/res/values-ru/strings.xml         |  1 +
+ app/src/main/res/values-zh-rCN/strings.xml     |  1 +
+ app/src/main/res/values/strings.xml            |  1 +
+ 9 files changed, 26 insertions(+), 10 deletions(-)
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index e2fee749..d1d5c603 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -75,16 +75,13 @@
+         </service>
+ 
+ 
+-        <!-- Connection test screen for the agent API. -->
++        <!-- Connection test screen for the agent API. No launcher entry:
++             the app icon opens keyboard settings (SettingsLauncherAlias);
++             this screen is reached from the companion app. -->
+         <activity
+             android:name="dev.patrickgold.florisboard.api.ApiStatusActivity"
+             android:exported="true"
+-            android:label="@string/api_status__title">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN"/>
+-                <category android:name="android.intent.category.LAUNCHER"/>
+-            </intent-filter>
+-        </activity>
++            android:label="@string/api_status__title"/>
+ 
+         <!-- Spellchecker service -->
+         <service
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+index 6ef0a9cb..eb75c0f6 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+@@ -19,15 +19,16 @@ import android.widget.Button
+ import android.widget.LinearLayout
+ import android.widget.TextView
+ import dev.patrickgold.florisboard.R
++import dev.patrickgold.florisboard.app.FlorisAppActivity
+ import java.text.DateFormat
+ import java.util.Date
+ 
+ /**
+  * Connection test screen: shows whether a co-signed companion app is
+  * currently bound to the agent API, the API version, whether this keyboard
+- * is the selected input method, and the most recent API call. Reachable
+- * from the launcher as a separate entry so it can be checked without
+- * opening keyboard settings.
++ * is the selected input method, and the most recent API call. Reached
++ * from the companion app; the launcher icon opens keyboard settings
++ * instead, and the button below jumps there too.
+  */
+ class ApiStatusActivity : Activity() {
+ 
+@@ -54,6 +55,17 @@ class ApiStatusActivity : Activity() {
+             text = getString(R.string.api_status__refresh)
+             setOnClickListener { refresh() }
+         })
++        root.addView(Button(this).apply {
++            text = getString(R.string.api_status__open_settings)
++            setOnClickListener {
++                startActivity(
++                    android.content.Intent(
++                        this@ApiStatusActivity,
++                        FlorisAppActivity::class.java,
++                    ),
++                )
++            }
++        })
+         setContentView(root)
+     }
+ 
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index f3d7db43..85549a7e 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -918,5 +918,6 @@
+     <string name="api_status__last_call_none">لا يوجد بعد</string>
+     <string name="api_status__refresh">تحديث</string>
+     <string name="api_status__last_rejection">آخر رفض: %1$s</string>
++    <string name="api_status__open_settings">فتح إعدادات لوحة المفاتيح</string>
+     <string name="api_status__last_error">آخر خطأ: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-b+zh+Hant/strings.xml b/app/src/main/res/values-b+zh+Hant/strings.xml
+index 67c7359c..644515e2 100644
+--- a/app/src/main/res/values-b+zh+Hant/strings.xml
++++ b/app/src/main/res/values-b+zh+Hant/strings.xml
+@@ -13,5 +13,6 @@
+     <string name="api_status__last_call_none">暫無</string>
+     <string name="api_status__refresh">重新整理</string>
+     <string name="api_status__last_rejection">最近拒絕：%1$s</string>
++    <string name="api_status__open_settings">開啟鍵盤設定</string>
+     <string name="api_status__last_error">最近錯誤：%1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 3159ea0a..218f7478 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -993,5 +993,6 @@
+     <string name="api_status__last_call_none">まだありません</string>
+     <string name="api_status__refresh">更新</string>
+     <string name="api_status__last_rejection">直近の拒否: %1$s</string>
++    <string name="api_status__open_settings">キーボード設定を開く</string>
+     <string name="api_status__last_error">直近のエラー: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 1ec38390..331c7fc1 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -574,5 +574,6 @@
+     <string name="api_status__last_call_none">아직 없음</string>
+     <string name="api_status__refresh">새로고침</string>
+     <string name="api_status__last_rejection">최근 거부: %1$s</string>
++    <string name="api_status__open_settings">키보드 설정 열기</string>
+     <string name="api_status__last_error">최근 오류: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 2dbb5765..b831634f 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1067,5 +1067,6 @@
+     <string name="api_status__last_call_none">пока нет</string>
+     <string name="api_status__refresh">Обновить</string>
+     <string name="api_status__last_rejection">Последний отказ: %1$s</string>
++    <string name="api_status__open_settings">Открыть настройки клавиатуры</string>
+     <string name="api_status__last_error">Последняя ошибка: %1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 2e049928..5c1311bb 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1058,5 +1058,6 @@
+     <string name="api_status__last_call_none">暂无</string>
+     <string name="api_status__refresh">刷新</string>
+     <string name="api_status__last_rejection">最近拒绝：%1$s</string>
++    <string name="api_status__open_settings">打开键盘设置</string>
+     <string name="api_status__last_error">最近错误：%1$s</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 9d55f4f5..7281b002 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1173,5 +1173,6 @@
+     <string name="api_status__last_call_none">none yet</string>
+     <string name="api_status__refresh">Refresh</string>
+     <string name="api_status__last_rejection">Last rejection: %1$s</string>
++    <string name="api_status__open_settings">Open keyboard settings</string>
+     <string name="api_status__last_error">Last error: %1$s</string>
+ </resources>
+-- 
+2.47.3
+

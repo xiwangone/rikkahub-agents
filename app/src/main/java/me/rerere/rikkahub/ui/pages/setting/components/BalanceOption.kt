@@ -1,17 +1,22 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
 import me.rerere.rikkahub.ui.components.setting.SettingTextField
+import me.rerere.rikkahub.ui.components.setting.isBalanceBodyValid
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,11 +36,12 @@ import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DEFAULT_PROVIDERS
+import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.UiSpacing
 
-// 以 / 开头的相对路径，或以 http(s):// 开头的绝对地址（中转平台的余额接口常不在 baseUrl 下）
-private val ApiPathRegex = Regex("""^(https?://|/)[^ \t\n\r]*$""")
+// 相对路径、http(s) 绝对地址，或 {{baseUrl}} 模板开头的地址（中转平台的余额接口常不在 baseUrl 下）
+private val ApiPathRegex = Regex("""^(https?://|/|\{\{baseUrl\}\})[^ \t\n\r]*$""")
 
 /** 更新多字段列表中的某一项。 */
 private fun BalanceOption.updateField(index: Int, field: BalanceField): BalanceOption =
@@ -79,7 +85,7 @@ fun SettingProviderBalanceOption(
                     )
                 }
             }
-            Checkbox(
+            Switch(
                 checked = balanceOption.enabled,
                 onCheckedChange = { onEdit(balanceOption.copy(enabled = it)) },
             )
@@ -94,6 +100,35 @@ fun SettingProviderBalanceOption(
                     label = { Text(stringResource(R.string.setting_provider_page_balance_api_path)) },
                     isError = balanceOption.apiPath.isNotBlank() && !balanceOption.apiPath.matches(ApiPathRegex),
                     modifier = Modifier.fillMaxWidth(),
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    listOf("GET", "POST").forEachIndexed { index, method ->
+                        SegmentedButton(
+                            selected = balanceOption.method.equals(method, ignoreCase = true),
+                            onClick = { onEdit(balanceOption.copy(method = method)) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                        ) { Text(method) }
+                    }
+                }
+                CustomHeaders(
+                    headers = balanceOption.headers,
+                    onUpdate = { onEdit(balanceOption.copy(headers = it)) },
+                )
+                if (balanceOption.method.equals("POST", ignoreCase = true)) {
+                    OutlinedTextField(
+                        value = balanceOption.body,
+                        onValueChange = { onEdit(balanceOption.copy(body = it)) },
+                        label = { Text(stringResource(R.string.setting_provider_page_balance_body)) },
+                        isError = !isBalanceBodyValid(balanceOption.body),
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetbrainsMono),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.setting_provider_page_balance_variables_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = stringResource(R.string.setting_provider_page_balance_fields),
@@ -159,17 +194,23 @@ fun SettingProviderBalanceOption(
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetbrainsMono),
                     )
                 }
-                IconButton(
-                    onClick = {
-                        val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
-                        if (defaultProvider != null) {
-                            onEdit(defaultProvider.balanceOption.copy())
-                        } else {
-                            onEdit(BalanceOption())
-                        }
-                    },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
                 ) {
-                    Icon(HugeIcons.Refresh03, stringResource(R.string.accessibility_reset_balance_settings))
+                    TextButton(
+                        onClick = {
+                            val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
+                            if (defaultProvider != null) {
+                                onEdit(defaultProvider.balanceOption.copy())
+                            } else {
+                                onEdit(BalanceOption())
+                            }
+                        },
+                    ) {
+                        Icon(HugeIcons.Refresh03, stringResource(R.string.accessibility_reset_balance_settings))
+                        Text(stringResource(R.string.setting_model_page_reset_to_default))
+                    }
                 }
             }
         }

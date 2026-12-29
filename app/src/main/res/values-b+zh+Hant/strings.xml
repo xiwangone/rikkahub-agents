@@ -277,6 +277,9 @@
   <string name="chain_of_thought_expanded">已展開</string>
   <string name="chain_of_thought_collapsed">已收合</string>
   <string name="chat_input_placeholder">輸入訊息與AI聊天</string>
+  <string name="chat_message_quote">引用</string>
+  <string name="chat_input_remove_quote">移除引用</string>
+  <string name="chat_message_quote_paragraph">引用段落</string>
   <string name="chat_input_unsupported_file_type">不支援的檔案類型：%s</string>
   <string name="chat_input_file_read_failed">檔案讀取失敗：%s</string>
   <string name="chat_message_add_favorite">加入最愛</string>
@@ -1198,6 +1201,8 @@
   <string name="setting_provider_page_balance_field_path">JSON 運算式</string>
   <string name="setting_provider_page_balance_field_unit">單位</string>
   <string name="setting_provider_page_balance_field_suffix">後綴</string>
+  <string name="setting_provider_page_balance_body">請求體 (JSON)</string>
+  <string name="setting_provider_page_balance_variables_hint">變量：{{baseUrl}}、{{apiKey}}。API 金鑰將隨上述請求頭傳送到此 URL，只填可信位址。</string>
   <string name="setting_provider_page_basic_settings">基本設定</string>
   <string name="setting_provider_page_chat_model">聊天</string>
   <string name="setting_provider_page_claude_prompt_cache_ttl">提示快取時長</string>
@@ -3138,6 +3143,11 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">去系統設定啟用</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">切換鍵盤</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">打不開系統鍵盤設定</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">系統同一時間只能有一個預設輸入法，配套鍵盤與主用輸入法是輪流使用、不是同時生效。長按空白鍵或點地球鍵可快速切換；智慧體操作時切到 Yao 鍵盤，用完再切回主用輸入法。</string>
+  <string name="assistant_page_local_tools_keyboard_open_status">開啟連接狀態頁</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_title">前台模式</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">開：設為預設輸入法，正常打字且智慧體可直接輸入。關（後台模式）：只啟用不設預設，主用輸入法繼續打字；連接與設定可用，文本輸入類操作會明確報不可用，切到前台模式後恢復。</string>
+  <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s 已啟用（後台模式）- 連接與設定可用，文本輸入需切前台模式</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">配套鍵盤版本 %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">正在檢查鍵盤更新…</string>
   <string name="assistant_page_local_tools_keyboard_update_available">鍵盤有新版可用：%1$s</string>
@@ -5938,4 +5948,11 @@
     <string name="chat_page_tool_auto_approval_reviewing">正在預審工具呼叫…</string>
     <string name="chat_message_tool_auto_approved">預審放行</string>
     <string name="chat_message_tool_auto_approved_reason">預審放行：%1$s</string>
+    <string name="chat_page_fork_from_checkpoint">從上次壓縮處開始</string>
+    <string name="chat_page_fork_from_checkpoint_desc">僅包含最新的摘要及其後的訊息</string>
+    <string name="chat_page_fork_full">完整對話</string>
+    <string name="chat_page_fork_full_desc">包含壓縮前的訊息；這些訊息不會傳送給模型</string>
+    <string name="chat_message_link_opening">正在開啟檔案…</string>
+    <string name="chat_message_link_open_failed">無法開啟連結：%1$s</string>
+    <string name="chat_message_link_no_workspace">目前對話沒有綁定工作區，無法開啟該檔案</string>
 </resources>

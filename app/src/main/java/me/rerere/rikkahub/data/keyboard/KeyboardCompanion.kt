@@ -267,10 +267,21 @@ enum class KeyboardGuideAction {
     NONE,
 }
 
-fun resolveKeyboardGuideAction(selected: KeyboardProbe?): KeyboardGuideAction = when {
+fun resolveKeyboardGuideAction(selected: KeyboardProbe?): KeyboardGuideAction =
+    resolveKeyboardGuideAction(selected, foregroundMode = true)
+
+/**
+ * 带使用模式的引导判定：后台模式只要求启用、不要求设为默认输入法，
+ * 已启用即就绪（连接与设置类可用，文本输入类明确不可用）；前台模式
+ * 维持原判定，未设为当前输入法时引导切换。
+ */
+fun resolveKeyboardGuideAction(
+    selected: KeyboardProbe?,
+    foregroundMode: Boolean,
+): KeyboardGuideAction = when {
     selected == null || !selected.usable -> KeyboardGuideAction.DOWNLOAD_COMPANION
     !selected.enabledAsIme -> KeyboardGuideAction.OPEN_IME_SETTINGS
-    !selected.activeIme -> KeyboardGuideAction.SHOW_IME_PICKER
+    foregroundMode && !selected.activeIme -> KeyboardGuideAction.SHOW_IME_PICKER
     else -> KeyboardGuideAction.NONE
 }
 

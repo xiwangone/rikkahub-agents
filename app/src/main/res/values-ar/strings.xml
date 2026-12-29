@@ -409,6 +409,9 @@
   <string name="chain_of_thought_expanded">موسّع</string>
   <string name="chain_of_thought_collapsed">مطوي</string>
   <string name="chat_input_placeholder">دردِش مع الذكاء الاصطناعي</string>
+  <string name="chat_message_quote">اقتباس</string>
+  <string name="chat_input_remove_quote">إزالة الاقتباس</string>
+  <string name="chat_message_quote_paragraph">اقتباس فقرة</string>
   <string name="chat_input_unsupported_file_type">نوع ملف غير مدعوم: %s</string>
   <string name="chat_message_add_favorite">إضافة إلى المفضلة</string>
   <string name="chat_message_remove_favorite">إزالة من المفضلة</string>
@@ -1233,6 +1236,8 @@
   <string name="setting_provider_page_balance_field_path">تعبير JSON</string>
   <string name="setting_provider_page_balance_field_unit">الوحدة</string>
   <string name="setting_provider_page_balance_field_suffix">اللاحقة</string>
+  <string name="setting_provider_page_balance_body">النص (JSON)</string>
+  <string name="setting_provider_page_balance_variables_hint">المتغيرات: {{baseUrl}}، {{apiKey}}. يُرسل مفتاح API مع الترويسات أعلاه إلى هذا العنوان؛ أدخل عنوانًا موثوقًا فقط.</string>
   <string name="setting_provider_page_basic_settings">الإعدادات الأساسية</string>
   <string name="setting_provider_page_chat_model">دردشة</string>
   <string name="setting_provider_page_claude_prompt_caching">التخزين المؤقت للتوجيهات (cache_control)</string>
@@ -2958,6 +2963,11 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">التفعيل في إعدادات النظام</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">تبديل لوحة المفاتيح</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">تعذر فتح إعدادات لوحة مفاتيح النظام</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">يسمح Android بلوحة مفاتيح افتراضية واحدة فقط في كل مرة، لذا تعمل هذه اللوحة ولوحتك الرئيسية بالتناوب لا معًا. اضغط مطولًا على المسافة أو انقر مفتاح الكرة الأرضية للتبديل بسرعة؛ بدّل إلى Yao Keyboard أثناء كتابة الوكيل ثم عد بعد الانتهاء.</string>
+  <string name="assistant_page_local_tools_keyboard_open_status">فتح حالة الاتصال</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_title">وضع المقدمة</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">تشغيل: تُعيَّن لوحة افتراضية للكتابة العادية وإدخال الوكيل. إيقاف (وضع الخلفية): مفعّلة فقط دون تعيينها افتراضية، وتواصل لوحتك الرئيسية الكتابة؛ يعمل الاتصال والإعدادات، وتُبلَّغ عمليات إدخال النص صراحة بأنها غير متاحة حتى التبديل.</string>
+  <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s مفعّلة في وضع الخلفية - يعمل الاتصال والإعدادات؛ إدخال النص يحتاج وضع المقدمة</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">إصدار لوحة المفاتيح المرافقة %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">جارٍ التحقق من تحديثات لوحة المفاتيح…</string>
   <string name="assistant_page_local_tools_keyboard_update_available">يتوفر تحديث للوحة المفاتيح: %1$s</string>
@@ -5946,4 +5956,11 @@
     <string name="chat_page_tool_auto_approval_reviewing">جارٍ مراجعة استدعاءات الأدوات…</string>
     <string name="chat_message_tool_auto_approved">تمت الموافقة في المراجعة المسبقة</string>
     <string name="chat_message_tool_auto_approved_reason">تمت الموافقة في المراجعة المسبقة: %1$s</string>
+    <string name="chat_page_fork_from_checkpoint">ابدأ من آخر ضغط</string>
+    <string name="chat_page_fork_from_checkpoint_desc">تضمين أحدث ملخص والرسائل التي تليه فقط</string>
+    <string name="chat_page_fork_full">المحادثة الكاملة</string>
+    <string name="chat_page_fork_full_desc">تضمين الرسائل التي سبقت الضغط؛ لا تُرسل إلى النموذج</string>
+    <string name="chat_message_link_opening">جارٍ فتح الملف…</string>
+    <string name="chat_message_link_open_failed">تعذّر فتح الرابط: %1$s</string>
+    <string name="chat_message_link_no_workspace">لا توجد مساحة عمل مرتبطة بهذه المحادثة، لذا لا يمكن فتح الملف</string>
 </resources>
