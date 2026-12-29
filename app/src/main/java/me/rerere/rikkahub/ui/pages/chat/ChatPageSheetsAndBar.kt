@@ -322,7 +322,7 @@ internal fun ChatFilesPickerSheet(
                         uris.mapNotNull { uri ->
                             val fileName = filesManager.getFileNameFromUri(uri) ?: "file"
                             val mime = filesManager.getFileMimeType(uri) ?: "text/plain"
-                            if (isAllowedFileType(fileName, mime)) {
+                            if (isAllowedFileType(mime) { me.rerere.rikkahub.data.files.isTextContent(context, uri) }) {
                                 val localUri = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()
                                 if (localUri == null) {
                                     failedReads.add(fileName)

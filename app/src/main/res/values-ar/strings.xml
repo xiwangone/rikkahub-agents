@@ -100,6 +100,10 @@
   <string name="assistant_page_local_tools_clipboard_title">الحافظة</string>
   <string name="assistant_page_local_tools_download_desc">تنزيل الملفات من الروابط إلى مجلد التنزيلات العام، وحفظ المحتوى النصي (ملاحظات، نسخ مكتوبة، نكات، نصوص برمجية) كملفات هناك.</string>
   <string name="assistant_page_local_tools_download_title">التنزيل</string>
+  <string name="assistant_page_local_tools_write_text_file_title">كتابة ملف نصي</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">حفظ المحتوى النصي كملف على الجهاز (مفتاح منفصل عن التنزيل).</string>
+  <string name="assistant_page_local_tools_compose_steps_title">تركيب الخطوات</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">تشغيل عدة أدوات مفعّلة بالترتيب في استدعاء واحد مع إحالات بين الخطوات.</string>
   <string name="assistant_page_local_tools_javascript_engine_desc">تنفيذ شيفرة JavaScript بمحرك QuickJS للحسابات والبرمجة النصية</string>
   <string name="assistant_page_local_tools_javascript_engine_title">محرك JavaScript</string>
   <string name="assistant_page_local_tools_listening_toast">جارٍ الاستماع — تحدّث الآن…</string>
@@ -547,6 +551,7 @@
   <string name="code_block_expand">توسيع</string>
   <string name="vault_desc_expand">توسيع</string>
   <string name="code_block_preview">معاينة</string>
+  <string name="webview_renderer_gone">توقفت المعاينة. انقر لإعادة المحاولة.</string>
   <string name="collapse_translation">طي الترجمة</string>
   <string name="confirm">تأكيد</string>
   <string name="confirm_delete">تأكيد الحذف</string>
@@ -2539,6 +2544,7 @@
   <string name="mcp_page_local_server_error">تعذّر التشغيل: %1$s</string>
   <string name="mcp_page_exposed_tools">الأدوات المكشوفة (%1$d)</string>
   <string name="mcp_page_exposed_tools_hint">انقر للعرض</string>
+  <string name="mcp_page_exposed_risk_note">تنبيه: يمكن لعملاء MCP الخارجيين استدعاء الأدوات المكشوفة وفق إعدادات الموافقة لديك. راجع قائمة الأدوات المكشوفة قبل تفعيل الاستماع على الشبكة المحلية أو جميع الواجهات.</string>
   <string name="mcp_page_capability_editor_title">محرر قدرات النموذج</string>
   <string name="mcp_page_capability_editor_desc">اعرض حالة كشف MCP المحلي في محرر قدرات النموذج</string>
   <string name="mcp_page_unnamed">بلا اسم</string>
@@ -2575,6 +2581,8 @@
   <string name="mcp_tool_media_player">مشغل الوسائط</string>
   <string name="mcp_tool_media_scanner">فحص الوسائط</string>
   <string name="mcp_tool_download">تنزيل</string>
+  <string name="mcp_tool_write_text_file">كتابة ملف نصي</string>
+  <string name="mcp_tool_compose_steps">تركيب الخطوات</string>
   <string name="mcp_tool_location">الموقع</string>
   <string name="mcp_tool_contacts">جهات الاتصال</string>
   <string name="mcp_tool_call_log">سجل المكالمات</string>
@@ -4418,6 +4426,10 @@
   <string name="tool_ui_workspace_list">مساحات العمل</string>
   <string name="tool_ui_file_info">معلومات الملف</string>
   <string name="tool_ui_subagent_dispatch">تشغيل وكيل فرعي</string>
+  <string name="tool_ui_acp_subagent_list">قائمة تشغيلات الوكيل الخارجي</string>
+  <string name="tool_ui_acp_subagent_get">تشغيل الوكيل الخارجي</string>
+  <string name="tool_ui_acp_subagent_cancel">إلغاء تشغيل الوكيل الخارجي</string>
+  <string name="tool_ui_skill_set_enabled">تفعيل مهارة أو تعطيلها</string>
   <string name="tool_ui_external_agent_task">المهمة</string>
   <string name="tool_ui_external_agent_result">النتيجة</string>
   <string name="tool_ui_external_agent_status">الحالة: %1$s</string>
@@ -5927,4 +5939,11 @@
     <string name="agy_client_agent_exited">خرج الوكيل</string>
     <string name="agy_client_channel">القناة</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">المراجعة المسبقة لاستدعاءات الأدوات بالنموذج السريع</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">متوقف افتراضيًا. عند التفعيل، يراجع النموذج السريع أولًا استدعاءات الأدوات التي تحتاج إلى تأكيدك، ويرى اسم الأداة وملخص وسائطها والمحادثة الأخيرة. تُنفَّذ الاستدعاءات الآمنة بوضوح فقط فورًا، وتؤكد أنت الباقي. أدوات بيانات الاعتماد وبعض الفئات الأخرى تطلب تأكيدك دائمًا.</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">المراجعة المسبقة لجلسات واجهة الويب أيضًا</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">متوقف افتراضيًا. عند تفعيل هذا المفتاح ومفتاح المراجعة المسبقة أعلاه معًا، تُراجَع مسبقًا أيضًا استدعاءات الأدوات من جلسة واجهة الويب التي سجلت الدخول إليها. لا تُراجَع استدعاءات Web API مسبقًا أبدًا.</string>
+    <string name="chat_page_tool_auto_approval_reviewing">جارٍ مراجعة استدعاءات الأدوات…</string>
+    <string name="chat_message_tool_auto_approved">تمت الموافقة في المراجعة المسبقة</string>
+    <string name="chat_message_tool_auto_approved_reason">تمت الموافقة في المراجعة المسبقة: %1$s</string>
 </resources>

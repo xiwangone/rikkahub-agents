@@ -87,6 +87,11 @@
 - **发现**：`getApiInfo()` 返回 `apiVersion=<n>|package=<pkg>|action=<bind action>`；
   `getApiVersion()` 返回协议版本（当前 2；旧 v1 客户端的兼容由主 App
   侧版本门处理，AIDL 方法只追加不改序，transaction code 不变）。
+  主 App 侧 AIDL 与键盘侧逐字同序（`getLastError`/`getApiInfo` 在
+  `selectRange` 之后、三个 v2 方法之前）；握手读到 v2 时主 App 先调
+  `getApiInfo()` 核对自述版本/包名/action 与绑定目标一致才 connect，
+  核对不过拒绝握手、不调用 v2 方法，防方法表错位时调用落到别的
+  方法上假成功。v1 旧键盘不调 `getApiInfo()`，基础工具保持可用。
 - **设置导出/导入与主题（API v2，补丁 0006）**：
   `exportSettings(token)` 返回版本化 JSON（`format=yao-keyboard-settings`、
   `version=1`，非空且不超过 512000 字符；超限时省略最大条目并在

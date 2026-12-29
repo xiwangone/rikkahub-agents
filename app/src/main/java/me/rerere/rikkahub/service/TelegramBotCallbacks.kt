@@ -288,7 +288,8 @@ internal suspend fun TelegramBotService.sendApprovalPrompt(
                             kotlinx.serialization.json.Json
                                 .parseToJsonElement(tool.input.ifBlank { "{}" })
                         }.getOrNull() as? kotlinx.serialization.json.JsonObject
-                    val mode = jobInput?.get("mode").telegramStringOrNull()
+                    val mode = jobInput?.get("action").telegramStringOrNull()
+                        ?: jobInput?.get("mode").telegramStringOrNull()
                         ?: when (tool.toolName) {
                             "schedule_job_direct" -> "direct"
                             "schedule_job_llm" -> "llm"

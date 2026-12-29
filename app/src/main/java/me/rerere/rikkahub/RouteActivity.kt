@@ -54,6 +54,7 @@ import coil3.svg.SvgDecoder
 import com.dokar.sonner.Toaster
 import com.dokar.sonner.rememberToasterState
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.DEFAULT_CODEX_PROVIDER_ID
 import me.rerere.rikkahub.data.datastore.DEFAULT_GEMINI_OAUTH_PROVIDER_ID
@@ -340,6 +341,7 @@ class RouteActivity : ComponentActivity() {
         chatService.sendMessage(
             conversationId,
             listOf(me.rerere.ai.ui.UIMessagePart.Text(reply.text)),
+            origin = ConversationOrigin.APP,
         )
         if (reply.notificationId != 0) {
             androidx.core.app.NotificationManagerCompat.from(this).cancel(reply.notificationId)

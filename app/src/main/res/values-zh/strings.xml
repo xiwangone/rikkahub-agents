@@ -569,6 +569,7 @@
   <string name="code_block_expand">展开</string>
   <string name="vault_desc_expand">展开</string>
   <string name="code_block_preview">预览</string>
+  <string name="webview_renderer_gone">预览已停止，点击重试。</string>
   <string name="collapse_translation">折叠翻译</string>
   <string name="confirm">确认</string>
   <string name="confirm_delete">确认删除</string>
@@ -1807,6 +1808,10 @@
   <string name="assistant_page_local_tools_dialog_dismiss">知道了</string>
   <string name="assistant_page_local_tools_download_desc">从网址下载文件到公共下载文件夹，并将文本内容（笔记、转录、笑话、脚本）保存为文件。</string>
   <string name="assistant_page_local_tools_download_title">下载</string>
+  <string name="assistant_page_local_tools_write_text_file_title">写入文本文件</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">把文本内容保存为设备上的文件（与下载分开开关）。</string>
+  <string name="assistant_page_local_tools_compose_steps_title">组合步骤</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">在一次调用里按顺序执行多个已启用工具，步骤间可引用输出。</string>
   <string name="assistant_page_local_tools_external_automation_desc">让助手管理外部自动化 Intent API — 即让 Tasker / MacroDroid / Locale / ADB 向助手发送 RUN_TASK intent 的通道。默认关闭；助手可以将其打开、添加受信任的调用方包名，并审查最近的调用日志。</string>
   <string name="assistant_page_local_tools_external_automation_title">外部自动化</string>
   <string name="assistant_page_local_tools_files_desc">读取、写入、列出、搜索、复制、移动、删除文件。</string>
@@ -4019,6 +4024,7 @@
   <string name="mcp_page_local_server_error">启动失败：%1$s</string>
   <string name="mcp_page_exposed_tools">已暴露工具（%1$d 个）</string>
   <string name="mcp_page_exposed_tools_hint">点按查看</string>
+  <string name="mcp_page_exposed_risk_note">风险提示：暴露的工具可被外部 MCP 客户端按你的审批设置调用。开启局域网或任意接口监听前，请先核对暴露清单。</string>
   <string name="mcp_page_capability_editor_title">模型能力编辑器</string>
   <string name="mcp_page_capability_editor_desc">在模型能力编辑器中查看本地 MCP 的暴露状态</string>
   <string name="mcp_page_unnamed">未命名</string>
@@ -4057,6 +4063,8 @@
   <string name="mcp_tool_media_player">媒体播放</string>
   <string name="mcp_tool_media_scanner">媒体扫描</string>
   <string name="mcp_tool_download">下载</string>
+  <string name="mcp_tool_write_text_file">写入文本文件</string>
+  <string name="mcp_tool_compose_steps">组合步骤</string>
   <string name="mcp_tool_location">定位</string>
   <string name="mcp_tool_contacts">联系人</string>
   <string name="mcp_tool_call_log">通话记录</string>
@@ -4541,6 +4549,10 @@
   <string name="tool_ui_workspace_list">工作区列表</string>
   <string name="tool_ui_file_info">文件信息</string>
   <string name="tool_ui_subagent_dispatch">派发子代理</string>
+  <string name="tool_ui_acp_subagent_list">外部 Agent 运行列表</string>
+  <string name="tool_ui_acp_subagent_get">外部 Agent 运行详情</string>
+  <string name="tool_ui_acp_subagent_cancel">取消外部 Agent 运行</string>
+  <string name="tool_ui_skill_set_enabled">启用或停用技能</string>
   <string name="tool_ui_external_agent_task">任务</string>
   <string name="tool_ui_external_agent_result">结果</string>
   <string name="tool_ui_external_agent_status">状态：%1$s</string>
@@ -5917,4 +5929,11 @@
     <string name="agy_client_agent_exited">Agent 已退出</string>
     <string name="agy_client_channel">通道</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">快速模型预审工具调用</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">默认关闭。开启后，需要你确认的工具调用先由快速模型预审，它会看到工具名、参数摘要和近期对话。只有明确安全的调用才直接执行，其余仍由你确认。凭证类等部分类别始终由你确认。</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">同时预审 Web 界面会话</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">默认关闭。与上方预审开关同时开启后，你在 Web 界面登录会话中发起的工具调用也会先经预审。Web API 调用永不预审。</string>
+    <string name="chat_page_tool_auto_approval_reviewing">正在预审工具调用…</string>
+    <string name="chat_message_tool_auto_approved">预审放行</string>
+    <string name="chat_message_tool_auto_approved_reason">预审放行：%1$s</string>
 </resources>

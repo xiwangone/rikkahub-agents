@@ -26,6 +26,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -295,7 +296,7 @@ private fun Route.webAuthTokenRoute(
 
         val requestedScope =
             request.scope?.lowercase()?.takeIf { it == WEB_SCOPE_READ || it == WEB_SCOPE_FULL } ?: WEB_SCOPE_READ
-        val (token, expiresAt) = createWebJwt(accessPassword, requestedScope)
+        val (token, expiresAt) = createWebJwt(accessPassword, requestedScope, resolveWebClient(request.client))
         call.respond(
             HttpStatusCode.OK,
             WebAuthTokenResponse(token = token, expiresAt = expiresAt),
@@ -312,7 +313,11 @@ internal fun webScopeAllowsMethod(method: String, scope: String?): Boolean =
     method.uppercase() in setOf("GET", "HEAD", "OPTIONS") ||
         scope?.lowercase() == WEB_SCOPE_FULL
 
-private fun createWebJwt(secret: String, scope: String = WEB_SCOPE_READ): Pair<String, Long> {
+private fun createWebJwt(
+    secret: String,
+    scope: String = WEB_SCOPE_READ,
+    client: String = WEB_CLIENT_API,
+): Pair<String, Long> {
     val now = System.currentTimeMillis()
     val expiresAt = now + WEB_JWT_TTL_MILLIS
     val token = JWT.create()
@@ -320,6 +325,7 @@ private fun createWebJwt(secret: String, scope: String = WEB_SCOPE_READ): Pair<S
         .withAudience(WEB_JWT_AUDIENCE)
         .withSubject(WEB_JWT_SUBJECT)
         .withClaim(WEB_JWT_SCOPE_CLAIM, scope)
+        .withClaim(WEB_JWT_CLIENT_CLAIM, client)
         .withIssuedAt(Date(now))
         .withExpiresAt(Date(expiresAt))
         .sign(Algorithm.HMAC256(secret))
@@ -384,6 +390,37 @@ fun ApplicationCall.currentScope(): String =
         ?.lowercase()
         ?.takeIf { it == WEB_SCOPE_READ || it == WEB_SCOPE_FULL }
         ?: WEB_SCOPE_READ
+
+/** JWT 中的客户端类型 claim 名 */
+const val WEB_JWT_CLIENT_CLAIM = "client"
+
+/** Web 界面登录会话 */
+const val WEB_CLIENT_UI = "web-ui"
+
+/** Web API 调用（缺失/未知一律按此处理，旧令牌同样归入此类） */
+const val WEB_CLIENT_API = "api"
+
+/**
+ * 归一化登录时声明的客户端类型：只有明确声明 web-ui 才记为 Web 界面
+ * 会话，其余（缺失、api、未知值）一律按 Web API。与 scope 同级，
+ * 声明者须先通过口令校验；Web 界面预审另有默认关的单独开关把关。
+ */
+internal fun resolveWebClient(requested: String?): String =
+    if (requested?.lowercase() == WEB_CLIENT_UI) WEB_CLIENT_UI else WEB_CLIENT_API
+
+/** 客户端类型 → 生成发起来源：Web 界面会话与 Web API 分开，API 永不预审。 */
+internal fun conversationOriginForWebClient(client: String?): ConversationOrigin =
+    if (resolveWebClient(client) == WEB_CLIENT_UI) {
+        ConversationOrigin.WEB_UI
+    } else {
+        ConversationOrigin.WEB_API
+    }
+
+/** 读取当前请求的发起来源（令牌无 client claim 时按 Web API）。 */
+fun ApplicationCall.currentConversationOrigin(): ConversationOrigin =
+    conversationOriginForWebClient(
+        principal<JWTPrincipal>()?.payload?.getClaim(WEB_JWT_CLIENT_CLAIM)?.asString(),
+    )
 
 /** 写类路由前置校验（纵深防御）：非 full 权限直接 403 并返回 true（调用方应 return）。
  * 常规写路由已由 authenticate 层集中拦截，这里保留给需要显式校验的调用方。 */

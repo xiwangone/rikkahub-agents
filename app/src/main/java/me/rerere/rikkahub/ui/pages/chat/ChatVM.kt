@@ -43,6 +43,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.costguards.LifetimeUsage
 import me.rerere.rikkahub.costguards.TokenBudgetTracker
 import me.rerere.rikkahub.data.ai.ContextBudgetPlanner
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
@@ -202,6 +203,9 @@ class ChatVM(
     val processingStatus: StateFlow<String?> =
         chatService
             .getProcessingStatusFlow(_conversationId)
+
+    /** 已点停止、任务收尾中：UI 生成态立即停转，不等 job 完成。 */
+    val stopping: StateFlow<Boolean> = chatService.getStoppingFlow(_conversationId)
 
     val conversationJobs =
         chatService
@@ -534,7 +538,7 @@ class ChatVM(
             }
         }
 
-        chatService.sendMessage(_conversationId, content, answer)
+        chatService.sendMessage(_conversationId, content, answer, ConversationOrigin.APP)
     }
 
     /**
@@ -629,6 +633,7 @@ class ChatVM(
                         it,
                         conversationId = _conversationId,
                         title = context.getString(R.string.error_title_compress_conversation),
+                        autoDismiss = false,
                     )
                 }
             autoCompressNextTriggerAt = autoCompressTriggerPoint(settings.value)
@@ -706,6 +711,7 @@ class ChatVM(
                     it,
                     conversationId = _conversationId,
                     title = context.getString(R.string.error_title_compress_conversation),
+                    autoDismiss = false,
                 )
             }
         }
@@ -732,7 +738,7 @@ class ChatVM(
         message: UIMessage,
         regenerateAssistantMsg: Boolean = true,
     ) {
-        chatService.regenerateAtMessage(_conversationId, message, regenerateAssistantMsg)
+        chatService.regenerateAtMessage(_conversationId, message, regenerateAssistantMsg, ConversationOrigin.APP)
     }
 
     /**
@@ -743,7 +749,7 @@ class ChatVM(
     fun retryError(error: ChatError) {
         val conversationId = error.conversationId ?: return
         if (conversationId != _conversationId) return
-        chatService.retryLastGeneration(conversationId)
+        chatService.retryLastGeneration(conversationId, ConversationOrigin.APP)
         dismissError(error.id)
     }
 
@@ -803,7 +809,7 @@ class ChatVM(
     }
 
     fun retryLastGeneration() {
-        chatService.retryLastGeneration(_conversationId)
+        chatService.retryLastGeneration(_conversationId, ConversationOrigin.APP)
     }
 
 

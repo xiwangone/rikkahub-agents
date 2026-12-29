@@ -1,3 +1,4 @@
+// l10n-allow: tool definitions only; descriptions are model-facing prompt text, not UI copy
 package me.rerere.rikkahub.subagent
 
 import me.rerere.common.http.optBoolean
@@ -23,6 +24,8 @@ private fun errEnv(error: String, detail: String): List<UIMessagePart> =
 
 internal fun encodeRun(run: SubAgentRun): kotlinx.serialization.json.JsonObject = buildJsonObject {
     put("id", run.id)
+    put("kind", run.kind)
+    if (run.hostName != null) put("host", run.hostName)
     put("status", run.status.name)
     put("label", run.label)
     if (run.modelId != null) put("model_id", run.modelId)
@@ -119,8 +122,22 @@ fun subagentDispatchTool(
 private fun dispatchParameters(enabledProfiles: List<SubAgentProfile>): InputSchema.Obj =
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("task", buildJsonObject { put("type", "string") })
-                put("label", buildJsonObject { put("type", "string") })
+                put("task", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Required. The self-contained task for the sub-agent; it does not see " +
+                            "this conversation, so restate every fact and constraint it needs.",
+                    )
+                })
+                put("label", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Optional short label shown to the user while the sub-agent runs " +
+                            "(max ${SubAgentDefaults.MAX_LABEL_LENGTH} chars). Omit to derive one from the task.",
+                    )
+                })
                 if (enabledProfiles.isNotEmpty()) {
                     put("agent", buildJsonObject {
                         put("type", "string")
@@ -162,9 +179,12 @@ private fun dispatchParameters(enabledProfiles: List<SubAgentProfile>): InputSch
                             "description",
                             "OPTIONAL allow-list of tool names for this sub-agent (narrowing " +
                                 "only - a name the parent cannot use is dropped). Omit to get " +
-                                "the default READ-ONLY set (read/search/fetch only), because " +
-                                "sub-agent tool calls are auto-approved. Pass [\"*\"] to inherit " +
-                                "the parent's full tool set (elevated). Unknown names are ignored.",
+                                "the default safe set: ${SubAgentDefaults.DEFAULT_SAFE_TOOL_SCOPE.joinToString(", ")} " +
+                                "(read/search/fetch plus writes inside the sub-agent's own " +
+                                "workspace; notably NO search_web, no shell/SSH, no device " +
+                                "file writes), because sub-agent tool calls are auto-approved. " +
+                                "Pass [\"*\"] to inherit the parent's full tool set (elevated). " +
+                                "Unknown names are ignored.",
                         )
                     },
                 )
@@ -179,7 +199,15 @@ private fun dispatchParameters(enabledProfiles: List<SubAgentProfile>): InputSch
                             "or the parent assistant's workspace if neither is set.",
                     )
                 })
-                put("run_in_background", buildJsonObject { put("type", "boolean") })
+                put("run_in_background", buildJsonObject {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "Default false: block until the sub-agent finishes and return its " +
+                            "result. True: return immediately with the run id; poll with " +
+                            "subagent_get. Use true for long-running work.",
+                    )
+                })
                 put("no_result", buildJsonObject {
                     put("type", "boolean")
                     put(
@@ -189,8 +217,22 @@ private fun dispatchParameters(enabledProfiles: List<SubAgentProfile>): InputSch
                             "whose result you do not need, to keep your context small.",
                     )
                 })
-                put("timeout_seconds", buildJsonObject { put("type", "integer") })
-                put("max_trips", buildJsonObject { put("type", "integer") })
+                put("timeout_seconds", buildJsonObject {
+                    put("type", "integer")
+                    put(
+                        "description",
+                        "Wall-clock budget for the whole run in seconds " +
+                            "(default ${SubAgentDefaults.DEFAULT_TIMEOUT_SECONDS}, max ${SubAgentDefaults.MAX_TIMEOUT_SECONDS}).",
+                    )
+                })
+                put("max_trips", buildJsonObject {
+                    put("type", "integer")
+                    put(
+                        "description",
+                        "Max model round-trips (tool-calling turns) for the run " +
+                            "(default ${SubAgentDefaults.DEFAULT_MAX_TRIPS}, max ${SubAgentDefaults.MAX_MAX_TRIPS}).",
+                    )
+                })
             },
             required = listOf("task"),
         )
@@ -251,14 +293,17 @@ fun subagentListTool(registry: SubAgentRegistry): Tool = Tool(
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("active_only", buildJsonObject { put("type", "boolean") })
+                put("active_only", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Default false (all runs). True: only pending/running runs, omit terminal ones.")
+                })
             },
             required = emptyList(),
         )
     },
     execute = { args ->
         val activeOnly = args.jsonObjectOrNull?.optBoolean("active_only") ?: false
-        val list = registry.list(activeOnly)
+        val list = registry.list(activeOnly).filter { it.kind == "subagent" }
         val arr = buildJsonArray {
             list.forEach { addJsonObject {
                 put("id", it.id)
@@ -277,11 +322,14 @@ fun subagentListTool(registry: SubAgentRegistry): Tool = Tool(
 
 fun subagentGetTool(registry: SubAgentRegistry): Tool = Tool(
     name = "subagent_get",
-    description = "Fetch the full run record for a sub-agent by id. Read-only.".trimIndent(),
+    description = "Fetch the full run record for a sub-agent by id (status, result, counters). Read-only.".trimIndent(),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("id", buildJsonObject { put("type", "string") })
+                put("id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Run id returned by subagent_dispatch or listed by subagent_list.")
+                })
             },
             required = listOf("id"),
         )
@@ -289,7 +337,7 @@ fun subagentGetTool(registry: SubAgentRegistry): Tool = Tool(
     execute = { args ->
         val id = args.jsonObjectOrNull?.optString("id")
             ?: return@Tool errEnv("invalid_id", "id is required")
-        val run = registry.get(id)
+        val run = registry.get(id)?.takeIf { it.kind == "subagent" }
             ?: return@Tool errEnv("unknown_id", "no sub-agent run with id $id")
         listOf(UIMessagePart.Text(encodeRun(run).toString()))
     },
@@ -298,14 +346,17 @@ fun subagentGetTool(registry: SubAgentRegistry): Tool = Tool(
 fun subagentCancelTool(registry: SubAgentRegistry): Tool = Tool(
     name = "subagent_cancel",
     description = """
-        Cancel a running sub-agent by id. Marks the run CANCELLED; safe to call on
-        already-terminal runs (returns ok=false). Read-only from the user's perspective
-        — no approval required.
+        Cancel a running sub-agent by id. This stops the run: it is marked CANCELLED
+        and any in-flight work is abandoned. Safe to call on already-terminal runs
+        (returns ok=false, nothing changes). No approval required.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("id", buildJsonObject { put("type", "string") })
+                put("id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Run id returned by subagent_dispatch or listed by subagent_list.")
+                })
             },
             required = listOf("id"),
         )
@@ -313,7 +364,8 @@ fun subagentCancelTool(registry: SubAgentRegistry): Tool = Tool(
     execute = { args ->
         val id = args.jsonObjectOrNull?.optString("id")
             ?: return@Tool errEnv("invalid_id", "id is required")
-        val cancelled = registry.requestCancel(id)
+        val own = registry.get(id)?.kind == "subagent"
+        val cancelled = own && registry.requestCancel(id)
         if (cancelled) {
             registry.update(id) { it.copy(status = SubAgentStatus.CANCELLED, finishedAtMs = System.currentTimeMillis()) }
         }

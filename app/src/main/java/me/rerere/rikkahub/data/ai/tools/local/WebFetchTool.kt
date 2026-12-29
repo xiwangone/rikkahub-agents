@@ -141,9 +141,12 @@ fun webFetchTool(
 ): Tool = Tool(
     name = "web_fetch",
     description = """
-        Fetch a URL over HTTP(S), optionally extracting readable content. Default 'raw'
+        Fetch a URL over HTTP(S) directly, optionally extracting readable content. Default 'raw'
         returns markup; use extract_mode='article' to read a page as prose. Truncated
         results carry next_start_index — pass it back as start_index to page through.
+        Division of labour: search_web finds pages; when scrape_web is available it extracts
+        a known page via the search provider, while web_fetch is the direct fetch (raw markup,
+        response headers, POST, custom headers) and the fallback when scrape_web is absent.
         Refuses private/loopback/link-local addresses. Hostname targets on a
         proxy route are refused unless the user enabled proxy-resolved fetch
         hosts in network settings (the proxy resolves the name where the

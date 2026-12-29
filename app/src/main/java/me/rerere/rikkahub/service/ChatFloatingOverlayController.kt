@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.generationPhase
@@ -476,6 +477,7 @@ internal class ChatFloatingOverlayController(
                                     it,
                                     listOf(UIMessagePart.Text(text)),
                                     answer = true,
+                                    origin = ConversationOrigin.APP,
                                 )
                             }
                         },

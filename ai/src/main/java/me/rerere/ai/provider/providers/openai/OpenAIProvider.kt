@@ -41,6 +41,7 @@ import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.readBytesBounded
 import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.shortRequestClient
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.android.Logging
 import me.rerere.common.http.await
 import me.rerere.ai.provider.formatBalance
@@ -421,7 +422,7 @@ class OpenAIProvider(
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .addHeader("Authorization", "Bearer $key")
             .addHeader("Content-Type", "application/json")
-            .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
+            .post(body.toJsonRequestBody())
             .configureReferHeaders(baseUrl)
             .build()
 
@@ -452,7 +453,7 @@ class OpenAIProvider(
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .addHeader("Authorization", "Bearer $key")
             .addHeader("Content-Type", "application/json")
-            .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
+            .post(body.toJsonRequestBody())
             .configureReferHeaders(baseUrl)
             .build()
 
@@ -484,7 +485,7 @@ class OpenAIProvider(
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .addHeader("Authorization", "Bearer $key")
             .addHeader("Content-Type", "application/json")
-            .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
+            .post(body.toJsonRequestBody())
             .configureReferHeaders(baseUrl)
             .build()
 

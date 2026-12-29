@@ -361,4 +361,114 @@ class FileBatchToolsTest {
         assertEquals(0, res.success())
         assertEquals(2, res.failedPaths()!!.size)
     }
+
+    // ---------- dry_run / collision / invalid entries / total ----------
+
+    @Test fun `batch_copy dry_run previews without copying`() {
+        val a = tmp.newFile("p1.txt").apply { writeText("1") }
+        val dst = tmp.newFolder("preview-out")
+        val res = invoke(
+            batchCopyTool(),
+            """{"paths":["${jp(a.absolutePath)}"],"dst_dir":"${jp(dst.absolutePath)}","dry_run":true}""",
+        )
+        assertEquals(1, res.success())
+        assertEquals(1, res["total"]?.jsonPrimitive?.intOrNull)
+        assertEquals("true", res["dry_run"]?.jsonPrimitive?.content)
+        assertEquals(1, res["preview"]?.jsonArray?.size)
+        assertFalse(File(dst, "p1.txt").exists())
+        assertTrue(a.exists())
+    }
+
+    @Test fun `batch_move dry_run previews without moving`() {
+        val a = tmp.newFile("p2.txt").apply { writeText("2") }
+        val dst = tmp.newFolder("preview-moved")
+        val res = invoke(
+            batchMoveTool(),
+            """{"paths":["${jp(a.absolutePath)}"],"dst_dir":"${jp(dst.absolutePath)}","dry_run":true}""",
+        )
+        assertEquals(1, res.success())
+        assertEquals(1, res["total"]?.jsonPrimitive?.intOrNull)
+        assertTrue(a.exists())
+        assertFalse(File(dst, "p2.txt").exists())
+    }
+
+    @Test fun `batch same-name collision is prechecked and reported`() {
+        val dirA = tmp.newFolder("col-a")
+        val dirB = tmp.newFolder("col-b")
+        val a = File(dirA, "same.txt").apply { writeText("A") }
+        val b = File(dirB, "same.txt").apply { writeText("B") }
+        val dst = tmp.newFolder("col-out")
+        val dry = invoke(
+            batchCopyTool(),
+            """{"paths":["${jp(a.absolutePath)}","${jp(b.absolutePath)}"],"dst_dir":"${jp(dst.absolutePath)}","dry_run":true}""",
+        )
+        assertEquals(1, dry.success())
+        assertEquals(2, dry["total"]?.jsonPrimitive?.intOrNull)
+        assertEquals(listOf(b.absolutePath), dry.failedPaths())
+        assertTrue(
+            dry["failed"]!!.jsonArray[0].jsonObject["error"]!!
+                .jsonPrimitive.content.contains("name_collision")
+        )
+        assertFalse(File(dst, "same.txt").exists())
+
+        val real = invoke(
+            batchCopyTool(),
+            """{"paths":["${jp(a.absolutePath)}","${jp(b.absolutePath)}"],"dst_dir":"${jp(dst.absolutePath)}","overwrite":true}""",
+        )
+        assertEquals(1, real.success())
+        assertEquals(listOf(b.absolutePath), real.failedPaths())
+        // First source wins deterministically; the collision never silently overwrites.
+        assertEquals("A", File(dst, "same.txt").readText())
+    }
+
+    @Test fun `batch invalid entries land in failed and total adds up`() {
+        val a = tmp.newFile("valid.txt").apply { writeText("V") }
+        val dst = tmp.newFolder("invalid-out")
+        val res = invoke(
+            batchCopyTool(),
+            """{"paths":["${jp(a.absolutePath)}",42,""],"dst_dir":"${jp(dst.absolutePath)}"}""",
+        )
+        assertEquals(1, res.success())
+        assertEquals(3, res["total"]?.jsonPrimitive?.intOrNull)
+        assertEquals(2, res.failedPaths()!!.size)
+        assertTrue(File(dst, "valid.txt").exists())
+    }
+
+    @Test fun `batch paths plus root pattern is rejected`() {
+        val a = tmp.newFile("both.txt").apply { writeText("B") }
+        val dst = tmp.newFolder("both-out")
+        val res = invoke(
+            batchCopyTool(),
+            """{"paths":["${jp(a.absolutePath)}"],"root":"${jp(tmp.root.absolutePath)}","pattern":"*.txt","dst_dir":"${jp(dst.absolutePath)}"}""",
+        )
+        assertEquals("bad_request", res["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+        assertTrue(
+            res["message"]?.jsonPrimitive?.content.orEmpty().contains("not both")
+        )
+        assertFalse(File(dst, "both.txt").exists())
+    }
+
+    @Test fun `batch_delete invalid entries and total are reported`() {
+        val a = tmp.newFile("del-valid.txt").apply { writeText("V") }
+        val res = invoke(
+            batchDeleteTool(),
+            """{"paths":["${jp(a.absolutePath)}",null],"dry_run":true}""",
+        )
+        assertEquals(1, res.success())
+        assertEquals(2, res["total"]?.jsonPrimitive?.intOrNull)
+        assertEquals(1, res.failedPaths()!!.size)
+        assertTrue(a.exists())
+    }
+
+    @Test fun `batch descriptions carry example prefer and dry run guidance`() {
+        listOf(batchCopyTool(), batchMoveTool(), batchDeleteTool()).forEach { tool ->
+            assertTrue("${tool.name} needs Example:", tool.description.contains("Example:"))
+            assertTrue("${tool.name} needs Prefer", tool.description.contains("Prefer batch_"))
+            assertTrue(
+                "${tool.name} needs device suffix",
+                tool.description.contains("Device files only"),
+            )
+        }
+        assertTrue(batchDeleteTool().description.contains("dry_run=true first"))
+    }
 }

@@ -135,7 +135,10 @@ fun ChatPage(
 
     val setting by vm.settings.collectAsStateWithLifecycle()
     val conversation by vm.conversation.collectAsStateWithLifecycle()
-    val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
+    val rawLoadingJob by vm.conversationJob.collectAsStateWithLifecycle()
+    val stopping by vm.stopping.collectAsStateWithLifecycle()
+    // 点停止后任务还要收尾（落最终形状），但生成态同帧停转，不等 job 完成。
+    val loadingJob = rawLoadingJob?.takeUnless { stopping }
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
     val enableWebSearch by vm.enableWebSearch.collectAsStateWithLifecycle()

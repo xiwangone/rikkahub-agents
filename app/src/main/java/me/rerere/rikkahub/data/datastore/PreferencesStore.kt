@@ -58,6 +58,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV6Migration
 import me.rerere.rikkahub.data.model.TerminalCustomKey
 import me.rerere.rikkahub.data.model.TerminalQuickCommand
 import me.rerere.rikkahub.data.sync.s3.S3Config
@@ -210,7 +211,8 @@ private val Context.settingsStore by preferencesDataStore(
             // 2k compaction target so the 1%-of-context default can take effect.
             // Order matters: V4 stamps version 4, V5 only runs when version < 5.
             PreferenceStoreV4Migration(),
-            PreferenceStoreV5Migration()
+            PreferenceStoreV5Migration(),
+            PreferenceStoreV6Migration()
         )
     }
 )
@@ -261,6 +263,8 @@ class SettingsStore(
         val TITLE_MODEL = stringPreferencesKey("title_model")
         val TRANSLATE_MODEL = stringPreferencesKey("translate_model")
         val ENABLE_SUGGESTION = booleanPreferencesKey("enable_suggestion")
+        val ENABLE_TOOL_AUTO_APPROVAL = booleanPreferencesKey("enable_tool_auto_approval")
+        val ENABLE_TOOL_AUTO_APPROVAL_WEB_UI = booleanPreferencesKey("enable_tool_auto_approval_web_ui")
         val AUTO_GENERATE_TITLE = booleanPreferencesKey("auto_generate_title")
         val RESPONSE_STREAM_MAX_RETRIES = intPreferencesKey("response_stream_max_retries")
         val ENABLE_AUTO_RETRY = booleanPreferencesKey("enable_auto_retry")
@@ -503,6 +507,8 @@ class SettingsStore(
                     translateModeId = parseUuidPrefOrNull(prefs[TRANSLATE_MODEL])
                         ?: DEFAULT_AUTO_MODEL_ID,
                     enableSuggestion = prefs[ENABLE_SUGGESTION] != false,
+                    enableToolAutoApproval = prefs[ENABLE_TOOL_AUTO_APPROVAL] ?: false,
+                    enableToolAutoApprovalForWebUi = prefs[ENABLE_TOOL_AUTO_APPROVAL_WEB_UI] ?: false,
                     autoGenerateTitle = prefs[AUTO_GENERATE_TITLE] != false,
                     responseStreamMaxRetries = prefs[RESPONSE_STREAM_MAX_RETRIES] ?: 5,
                     enableAutoRetry = prefs[ENABLE_AUTO_RETRY] != false,

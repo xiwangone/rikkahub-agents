@@ -729,7 +729,7 @@ fun vaultImportLoadCredsTool(
             required = emptyList(),
         )
     },
-    needsApproval = { true },
+    needsApproval = { params -> params.jsonObjectOrNull?.optBoolean("dry_run") != true },
     execute = { params ->
         val sessionManager = VaultSessionManager(context)
         // 导入会覆盖文件里任意同名条目，是整库级操作：限名会话不放行，须不限名会话。

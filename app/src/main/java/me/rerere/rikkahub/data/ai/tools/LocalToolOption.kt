@@ -14,7 +14,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -61,6 +65,8 @@ sealed class LocalToolOption {
     @Serializable @SerialName("media_player")   data object MediaPlayer    : LocalToolOption()
     @Serializable @SerialName("media_scanner")  data object MediaScanner   : LocalToolOption()
     @Serializable @SerialName("download")       data object Download       : LocalToolOption()
+    @Serializable @SerialName("write_text_file") data object WriteTextFile : LocalToolOption()
+    @Serializable @SerialName("compose_steps")   data object ComposeSteps  : LocalToolOption()
 
     @Serializable @SerialName("location")        data object Location       : LocalToolOption()
     @Serializable @SerialName("contacts")        data object Contacts       : LocalToolOption()
@@ -185,7 +191,7 @@ internal fun appendTopToolExample(tool: Tool): Tool {
     return tool.copy(description = "${tool.description.trim()} Example: $example.")
 }
 
-internal fun appendHumanErrorToToolResult(part: UIMessagePart): UIMessagePart {
+internal fun appendHumanErrorToToolResult(part: UIMessagePart, toolName: String? = null): UIMessagePart {
     if (part !is UIMessagePart.Text) return part
     val jsonObject = runCatching {
         Json.parseToJsonElement(part.text).jsonObjectOrNull
@@ -213,8 +219,7 @@ internal fun appendHumanErrorToToolResult(part: UIMessagePart): UIMessagePart {
         )
     }
 
-    // Legacy flat shape {"error": ...} — kept for backward compatibility.
-    if ("error" !in jsonObject) return part
+    if ("error" !in jsonObject) return appendAppliedToSuccess(part, jsonObject, toolName)
 
     val detail = jsonObject["detail"] ?: jsonObject["reason"]
     val recovery = jsonObject["recovery"]
@@ -236,9 +241,36 @@ internal fun appendHumanErrorToToolResult(part: UIMessagePart): UIMessagePart {
     )
 }
 
+/**
+ * Success / partial-success results gain an `applied` list naming what
+ * actually took effect (additive; older consumers ignore the field).
+ */
+private fun appendAppliedToSuccess(
+    part: UIMessagePart.Text,
+    jsonObject: JsonObject,
+    toolName: String?,
+): UIMessagePart {
+    if ("applied" in jsonObject) return part
+    fun boolField(key: String): Boolean =
+        (jsonObject[key] as? JsonPrimitive)?.booleanOrNull == true
+    fun intField(key: String): Int =
+        (jsonObject[key] as? JsonPrimitive)?.intOrNull ?: 0
+    val succeeded = boolField("success") || boolField("ok")
+    val partial = boolField("partial") ||
+        (intField("failed") > 0 && (intField("succeeded") > 0 || intField("success_count") > 0))
+    if (!succeeded && !partial) return part
+    return part.copy(
+        text = buildJsonObject {
+            jsonObject.forEach { (key, value) -> put(key, value) }
+            put("applied", buildJsonArray { add(toolName ?: "tool") })
+            if (partial && !succeeded) put("partial", true)
+        }.toString(),
+    )
+}
+
 internal fun addHumanErrorEnvelopes(tool: Tool): Tool = tool.copy(
     execute = { input ->
-        tool.execute(input).map(::appendHumanErrorToToolResult)
+        tool.execute(input).map { part -> appendHumanErrorToToolResult(part, tool.name) }
     }
 )
 

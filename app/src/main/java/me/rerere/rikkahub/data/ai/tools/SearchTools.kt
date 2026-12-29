@@ -24,6 +24,15 @@ import kotlin.uuid.Uuid
 private const val SEARCH_ITEM_TEXT_MAX_CHARS = 4_000
 
 fun createSearchTools(settings: Settings): Set<Tool> {
+    // scrape_web only exists when the selected service supports scraping; every
+    // mention of it (description + truncation hint) must follow that, otherwise
+    // the model is pointed at a tool it does not have — web_fetch is the fallback.
+    val configuredOptions = settings.searchServices.getOrElse(
+        index = settings.searchServiceSelected,
+        defaultValue = { SearchServiceOptions.DEFAULT })
+    val scrapingSupported =
+        SearchService.getService(configuredOptions).scrapingParameters(configuredOptions) != null
+    val verifyTool = if (scrapingSupported) "scrape_web" else "web_fetch"
     return buildSet {
         add(
             Tool(
@@ -34,7 +43,7 @@ fun createSearchTools(settings: Settings): Set<Tool> {
                     Prefer primary sources and inspect each result's title, URL, publication date, and content.
                     Use the optional publication-date and domain filters only when they match the question.
                     If sources conflict or data is missing, run another focused search
-                    or use scrape_web to verify before answering.
+                    or use $verifyTool on a result URL to verify before answering.
 
                     Response format:
                     - retrievedAt is the local retrieval time, never a publication date
@@ -58,7 +67,15 @@ fun createSearchTools(settings: Settings): Set<Tool> {
                         params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
                         commonOptions = settings.searchCommonOptions,
                         serviceOptions = options,
-                    ).getOrThrow().copy(retrievedAt = Clock.System.now().toString())
+                    ).getOrElse { e ->
+                        if (e is kotlin.coroutines.cancellation.CancellationException) throw e
+                        return@Tool ToolErrors.partsFor(
+                            error = "search_failed",
+                            message = "search_web failed: ${e.message ?: e::class.simpleName ?: "unknown error"}",
+                            recovery = ToolErrors.RECOVERY_RETRY,
+                            hint = "Retry later, or switch the search service in Settings and try again.",
+                        )
+                    }.copy(retrievedAt = Clock.System.now().toString())
                     val results =
                         JsonInstantPretty.encodeToJsonElement(result).jsonObject.let { json ->
                             val map = json.toMutableMap()
@@ -68,11 +85,11 @@ fun createSearchTools(settings: Settings): Set<Tool> {
                                         put("id", JsonPrimitive(Uuid.random().toString().take(6)))
                                         put("index", JsonPrimitive(index + 1))
                                         // 单条 text 截断：大结果集一次灌满上下文的护栏；
-                                        // 全文可用 scrape_web/web_fetch 按 url 取回。
+                                        // 全文按 url 取回，工具名随 scraping 支持动态选。
                                         val t = this["text"] as? JsonPrimitive
                                         if (t?.content != null && t.content.length > SEARCH_ITEM_TEXT_MAX_CHARS) {
                                             val cut = t.content.take(SEARCH_ITEM_TEXT_MAX_CHARS)
-                                            put("text", JsonPrimitive(cut + "… [truncated ${t.content.length - SEARCH_ITEM_TEXT_MAX_CHARS} chars; use scrape_web with this item's url for full text]"))
+                                            put("text", JsonPrimitive(cut + "… [truncated ${t.content.length - SEARCH_ITEM_TEXT_MAX_CHARS} chars; use $verifyTool with this item's url for full text]"))
                                         }
                                     })
                                 })
@@ -89,47 +106,54 @@ fun createSearchTools(settings: Settings): Set<Tool> {
             )
         )
 
+        if (scrapingSupported) {
+            add(scrapeWebTool(settings))
+        }
+    }
+}
+
+private fun scrapeWebTool(settings: Settings): Tool = Tool(
+    name = "scrape_web",
+    description = """
+        Scrape a URL for detailed page content through the search service.
+        Use this when the user requests content from a specific page, when search_web snippets are insufficient,
+        or when a current claim needs verification against a specific source.
+        Division of labour: search_web finds pages, scrape_web extracts a known page's
+        readable content via the provider, web_fetch fetches a URL directly (raw markup,
+        headers, POST) without the provider. Avoid using it for common questions unless the user asks.
+        """.trimIndent(),
+    parameters = {
         val options = settings.searchServices.getOrElse(
             index = settings.searchServiceSelected,
             defaultValue = { SearchServiceOptions.DEFAULT })
         val service = SearchService.getService(options)
-        if (service.scrapingParameters(options) != null) {
-            add(
-                Tool(
-                    name = "scrape_web",
-                    description = """
-                        Scrape a URL for detailed page content.
-                        Use this when the user requests content from a specific page, when search snippets are insufficient,
-                        or when a current claim needs verification against a specific source.
-                        Avoid using it for common questions unless the user asks.
-                        """.trimIndent(),
-                    parameters = {
-                        val options = settings.searchServices.getOrElse(
-                            index = settings.searchServiceSelected,
-                            defaultValue = { SearchServiceOptions.DEFAULT })
-                        val service = SearchService.getService(options)
-                        service.scrapingParameters(options)
-                    },
-                    execute = {
-                        val configuredOptions = settings.searchServices.getOrElse(
-                            index = settings.searchServiceSelected,
-                            defaultValue = { SearchServiceOptions.DEFAULT })
-                        val options = configuredOptions.withResolvedVaultCredentials()
-                        val service = SearchService.getService(options)
-                        val result = boundScrapeToolResult(
-                            service.scrape(
-                                params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
-                                commonOptions = settings.searchCommonOptions,
-                                serviceOptions = options,
-                            ).getOrThrow(),
-                        ).copy(retrievedAt = Clock.System.now().toString())
-                        val payload = JsonInstantPretty.encodeToJsonElement(result).jsonObject
-                        listOf(UIMessagePart.Text(payload.toString()))
-                    }
-                ))
-        }
+        service.scrapingParameters(options)
+    },
+    execute = {
+        val configuredOptions = settings.searchServices.getOrElse(
+            index = settings.searchServiceSelected,
+            defaultValue = { SearchServiceOptions.DEFAULT })
+        val options = configuredOptions.withResolvedVaultCredentials()
+        val service = SearchService.getService(options)
+        val result = boundScrapeToolResult(
+            service.scrape(
+                params = (it.jsonObjectOrNull ?: JsonObject(emptyMap())),
+                commonOptions = settings.searchCommonOptions,
+                serviceOptions = options,
+            ).getOrElse { e ->
+                if (e is kotlin.coroutines.cancellation.CancellationException) throw e
+                return@Tool ToolErrors.partsFor(
+                    error = "network_error",
+                    message = "scrape_web failed: ${e.message ?: e::class.simpleName ?: "unknown error"}",
+                    recovery = ToolErrors.RECOVERY_RETRY,
+                    hint = "Retry later, switch the search service in Settings, or use web_fetch on the URL directly.",
+                )
+            },
+        ).copy(retrievedAt = Clock.System.now().toString())
+        val payload = JsonInstantPretty.encodeToJsonElement(result).jsonObject
+        listOf(UIMessagePart.Text(payload.toString()))
     }
-}
+)
 
 private const val SCRAPE_TOOL_MAX_PAGES = 20
 private const val SCRAPE_TOOL_MAX_CONTENT_CHARS = 32 * 1024

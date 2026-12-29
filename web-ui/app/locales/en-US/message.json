@@ -52,6 +52,8 @@
     "search_results_count": "{{count}} results found",
     "denied": "Denied",
     "denied_with_reason": "Denied: {{reason}}",
+    "auto_approved": "Pre-review approved",
+    "auto_approved_with_reason": "Pre-review approved: {{reason}}",
     "tool_name_label": "Tool: {{toolName}}",
     "parameters": "Parameters",
     "result": "Result",

@@ -35,6 +35,7 @@ import me.rerere.rikkahub.utils.splitSqliteMergedSurrogates
 import java.time.Instant
 import kotlin.uuid.Uuid
 
+private const val SAVE_NODES_BATCH_SIZE = 32
 private const val TAG = "ConversationRepository"
 
 class ConversationRepository(
@@ -330,10 +331,9 @@ class ConversationRepository(
     suspend fun insertConversation(conversation: Conversation) = withContext(Dispatchers.IO) {
         if (conversation.isTemporary) return@withContext
         val convEntity = conversationToConversationEntity(conversation)
-        val nodeEntities = buildMessageNodeEntities(conversation.id.toString(), conversation.messageNodes)
         database.withTransaction {
             conversationDAO.insert(convEntity)
-            messageNodeDAO.insertAll(nodeEntities)
+            insertMessageNodesBatched(conversation.id.toString(), conversation.messageNodes)
             // 索引与会话行、节点同事务：任一步失败整份回滚，不留无索引会话或孤儿索引。
             messageFtsManager.indexConversationInTransaction(conversation)
         }
@@ -341,25 +341,19 @@ class ConversationRepository(
 
     /**
      * 批量导入的原子插入：整批会话、节点与索引在同一事务内提交，任一会话失败
-     * 整批回滚，不留已提交前缀。序列化在事务外先行完成，缩短写锁持有时间。
+     * 整批回滚，不留已提交前缀。节点分批序列化写入，整批导入的 JSON 不一次全放内存。
      */
     suspend fun insertConversationsAtomically(conversations: List<Conversation>) =
         withContext(Dispatchers.IO) {
-            val prepared = conversations.filterNot { it.isTemporary }.map { conversation ->
-                Triple(
-                    conversation,
-                    conversationToConversationEntity(conversation),
-                    buildMessageNodeEntities(
-                        conversation.id.toString(),
-                        conversation.messageNodes,
-                    ),
-                )
-            }
+            val prepared = conversations.filterNot { it.isTemporary }
             if (prepared.isNotEmpty()) {
                 database.withTransaction {
-                    prepared.forEach { (conversation, convEntity, nodeEntities) ->
-                        conversationDAO.insert(convEntity)
-                        messageNodeDAO.insertAll(nodeEntities)
+                    prepared.forEach { conversation ->
+                        conversationDAO.insert(conversationToConversationEntity(conversation))
+                        insertMessageNodesBatched(
+                            conversation.id.toString(),
+                            conversation.messageNodes,
+                        )
                         messageFtsManager.indexConversationInTransaction(conversation)
                     }
                 }
@@ -406,14 +400,12 @@ class ConversationRepository(
             }
             return@withContext
         }
-        // 先在 IO 线程事务外完成全量 JSON 序列化，缩短 SQLite 写锁持有时间，避免阻塞侧栏分页流
         val convEntity = conversationToConversationEntity(conversation)
-        val nodeEntities = buildMessageNodeEntities(conversation.id.toString(), conversation.messageNodes)
         database.withTransaction {
             conversationDAO.update(convEntity)
-            // 删除旧的节点，插入新的节点
+            // 删除旧的节点，插入新的节点（分批序列化写入，仍在同一事务里）
             messageNodeDAO.deleteByConversation(conversation.id.toString())
-            messageNodeDAO.insertAll(nodeEntities)
+            insertMessageNodesBatched(conversation.id.toString(), conversation.messageNodes)
             if (syncFts) {
                 messageFtsManager.indexConversationInTransaction(conversation)
             }
@@ -647,7 +639,27 @@ class ConversationRepository(
         }
     }
 
-    private fun buildMessageNodeEntities(conversationId: String, nodes: List<MessageNode>): List<MessageNodeEntity> {
+    /**
+     * 分批序列化和写入消息节点，仍在调用方的同一事务里：长对话整份 JSON 可能有几十 MB，
+     * 不能一次全部放在内存里。代价是序列化在事务内进行、写锁持有略长，换内存有界。
+     */
+    private suspend fun insertMessageNodesBatched(conversationId: String, nodes: List<MessageNode>) {
+        nodes.chunked(SAVE_NODES_BATCH_SIZE).forEachIndexed { batchIndex, batch ->
+            messageNodeDAO.insertAll(
+                buildMessageNodeEntities(
+                    conversationId,
+                    batch,
+                    startIndex = batchIndex * SAVE_NODES_BATCH_SIZE,
+                )
+            )
+        }
+    }
+
+    private fun buildMessageNodeEntities(
+        conversationId: String,
+        nodes: List<MessageNode>,
+        startIndex: Int = 0,
+    ): List<MessageNodeEntity> {
         // 空轮次诊断：检测写入历史的空 user 文本消息（无文本/纯空白 part 的 user 节点）
         nodes.forEach { node ->
             val hasEmptyUser =
@@ -674,7 +686,7 @@ class ConversationRepository(
             MessageNodeEntity(
                 id = node.id.toString(),
                 conversationId = conversationId,
-                nodeIndex = index,
+                nodeIndex = startIndex + index,
                 messages = JsonInstant.encodeToString(node.messages).replaceLoneSurrogates(),
                 selectIndex = node.selectIndex
             )

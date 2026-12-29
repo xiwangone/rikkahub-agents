@@ -67,6 +67,7 @@ object LocalToolCatalog {
                     LocalToolOption.SpeechToText,
                     LocalToolOption.CameraPhoto,
                     LocalToolOption.Download,
+                    LocalToolOption.WriteTextFile,
                 ),
             LocalToolCategory.FILES to
                 listOf(
@@ -111,6 +112,7 @@ object LocalToolCatalog {
                     LocalToolOption.SkillImport,
                     LocalToolOption.JsSkills,
                     LocalToolOption.TelegramBot,
+                    LocalToolOption.ComposeSteps,
                 ),
             LocalToolCategory.WEB_AI to
                 listOf(
@@ -136,7 +138,7 @@ object LocalToolCatalog {
             LocalToolOption.ScreenAutomation,
             LocalToolOption.PhoneUse -> ToolCapability.ACCESSIBILITY
             LocalToolOption.Termux -> ToolCapability.TERMUX
-            LocalToolOption.SpeechToText -> ToolCapability.TERMUX
+            // SpeechToText 走 Android SpeechRecognizer，不依赖 Termux，不登记能力门。
             else -> ToolCapability.NONE
         }
 
@@ -167,7 +169,8 @@ object LocalToolCatalog {
      * telegram_bot、cron_jobs、workflows、sub_agents、vault_tools、mcp_control、
      * shizuku、js_skills 等）——它们要么在无 UI 的 MCP 上下文无意义，要么与
      * 现有对话/后台会话冲突。新建 profile 默认勾选本子集；[me.rerere.rikkahub.data.ai.mcp.server.LocalMcpServerManager]
-     * 启动时也会按本子集钳制 profile 里保存的工具。
+     * 启动时也会按本子集钳制 profile 里保存的工具。暴露面维持现状：新增工具默认不进本子集，
+     * 设置页对暴露清单做风险标注（外部客户端可按审批设置调用）。
      */
     val mcpExposed: List<LocalToolOption> =
         listOf(
@@ -184,6 +187,7 @@ object LocalToolCatalog {
             LocalToolOption.MediaPlayer,
             LocalToolOption.MediaScanner,
             LocalToolOption.Download,
+            LocalToolOption.WriteTextFile,
             LocalToolOption.Location,
             LocalToolOption.Contacts,
             LocalToolOption.CallLog,
@@ -235,6 +239,8 @@ object LocalToolCatalog {
             LocalToolOption.MediaPlayer -> R.string.mcp_tool_media_player
             LocalToolOption.MediaScanner -> R.string.mcp_tool_media_scanner
             LocalToolOption.Download -> R.string.mcp_tool_download
+            LocalToolOption.WriteTextFile -> R.string.mcp_tool_write_text_file
+            LocalToolOption.ComposeSteps -> R.string.mcp_tool_compose_steps
             LocalToolOption.Location -> R.string.mcp_tool_location
             LocalToolOption.Contacts -> R.string.mcp_tool_contacts
             LocalToolOption.CallLog -> R.string.mcp_tool_call_log

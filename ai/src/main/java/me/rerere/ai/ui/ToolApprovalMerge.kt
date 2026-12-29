@@ -20,11 +20,15 @@ package me.rerere.ai.ui
 /**
  * 审批状态的进展序。数值只用于比较「谁更进展」，不对外暴露语义。
  *
- * `Auto` < `Pending` < `Approved` < {`Denied`, `Interrupted`, `Answered`}（后三者是终态）。
+ * `Auto` < {`Pending`, `AutoApproved`} < `Approved` < {`Denied`, `Interrupted`, `Answered`}
+ * （后三者是终态）。`AutoApproved` 与 `Pending` 同级：预审放行后若关闭开关，尚未执行的
+ * 调用要改回 `Pending` 人工确认，同级时合并不会拿旧的 `AutoApproved` 快照把撤销顶回去；
+ * 反过来旧的 `Pending` 快照也不会覆盖已放行的状态。
  */
 private fun ToolApprovalState.progressRank(): Int = when (this) {
     is ToolApprovalState.Auto -> 0
     is ToolApprovalState.Pending -> 1
+    is ToolApprovalState.AutoApproved -> 1
     is ToolApprovalState.Approved -> 2
     is ToolApprovalState.Denied -> 3
     is ToolApprovalState.Interrupted -> 3

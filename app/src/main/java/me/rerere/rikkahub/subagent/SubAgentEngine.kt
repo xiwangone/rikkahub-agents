@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.subagent
 
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.log.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -631,7 +632,7 @@ class SubAgentEngine(
                 appendLine()
                 append("When you have finished, end with one short paragraph in plain text that summarises what you did and what you found. Do NOT stop on a tool call — finish with assistant text. The dispatcher harvests only your final text reply, so this paragraph is the entire response the parent sees.")
             }
-            chatService.sendMessage(conv.id, listOf(UIMessagePart.Text(taskWithWrapup)))
+            chatService.sendMessage(conv.id, listOf(UIMessagePart.Text(taskWithWrapup)), origin = ConversationOrigin.HEADLESS)
             // The naive form `withTimeoutOrNull { …first { it == null } }` followed by a
             // `finished == null` check is BROKEN: `.first { it == null }` returns the matched
             // value — which IS null on successful completion (the Job? went to null when the
@@ -798,6 +799,7 @@ class SubAgentEngine(
                 parentUuid,
                 listOf(UIMessagePart.Text(message)),
                 answer = run.runInBackground,
+                origin = ConversationOrigin.HEADLESS,
             )
         }.onFailure { if (it is CancellationException) throw it }
             .onFailure {

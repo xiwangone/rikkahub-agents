@@ -5,14 +5,23 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
+import me.rerere.ai.agent.RetryPolicy
+import me.rerere.ai.agent.withRetry
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.Model
+import me.rerere.ai.ui.StreamChunk
+import me.rerere.ai.ui.StreamChunkHandler
+import me.rerere.ai.ui.isLengthTruncationFinishReason
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.retryStatusText
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -21,6 +30,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.utils.applyPlaceholders
+import java.io.IOException
 import java.util.Locale
 import kotlin.uuid.Uuid
 
@@ -253,6 +263,40 @@ internal suspend fun <T> withProcessingStatus(
     }
 }
 
+/**
+ * 把压缩请求的响应流合并成一条消息，收到第一份内容时调用 [onReceiving]
+ * （重试等待后收到内容即说明重试已成功，状态恢复成压缩中）。
+ *
+ * 连接中途正常关闭时流也会正常结束，只是没有结束原因或带截断标记。半截摘要会让之后的
+ * 请求丢掉没写到的历史，所以当成网络中断报错，可以自动重试。
+ */
+internal suspend fun Flow<StreamChunk>.collectCompressionReply(
+    model: Model,
+    onReceiving: () -> Unit = {},
+): UIMessage {
+    val handler = StreamChunkHandler(model)
+    var reply = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id)
+    var receiving = false
+    var finish: StreamChunk.Finish? = null
+    collect { chunk ->
+        if (!receiving) {
+            receiving = true
+            onReceiving()
+        }
+        if (chunk is StreamChunk.Finish) finish = chunk
+        reply = handler.handle(listOf(reply), chunk).single()
+    }
+    // 长度截断（length/max_tokens/MAX_TOKENS 等）时流是干净结束的，truncated 为
+    // false，但摘要同样只有半截，必须与断流一样判不完整、走重试，绝不存检查点。
+    val incomplete = finish == null || finish.truncated ||
+        finish.finishReason.isNullOrBlank() ||
+        isLengthTruncationFinishReason(finish.finishReason)
+    if (incomplete) {
+        throw IOException("The response ended before the summary was complete")
+    }
+    return reply
+}
+
 suspend fun ChatService.compressConversation(
         conversationId: Uuid,
         conversation: Conversation,
@@ -260,6 +304,8 @@ suspend fun ChatService.compressConversation(
         targetTokens: Int,
         keepRecentMessages: Int = 32,
     ): Result<Unit> {
+        // 上次压缩失败的错误不会自动消失，重新压缩时清掉：成功了不该还显示失败，再失败也不会越堆越多
+        clearPersistentErrors(conversationId)
         // 压缩是长任务：进行中在聊天页显示“压缩中”，手动/自动两路共用此入口，状态一并覆盖。
         val session = getOrCreateSession(conversationId)
         return withProcessingStatus(
@@ -348,18 +394,38 @@ private suspend fun ChatService.runCompression(
                         "locale" to Locale.getDefault().displayName,
                     )
 
-                val result =
-                    providerHandler.generateText(
+                // 不看助手的流式输出开关，一律用流式：长对话的摘要要写几分钟，非流式期间连接上没有任何数据，
+                // 容易被网关或运营商断开，客户端要等到读超时才发现；停止压缩时取消收集即可断开请求。
+                // 重试口径与生成一致（自动重试开关 + 次数），只重试网络类失败；提前结束由
+                // collectCompressionReply 抛 IOException，同样可重试，不把半截摘要存下来。
+                val maxRetries = if (settings.enableAutoRetry) settings.responseStreamMaxRetries else 0
+                val reply = withRetry(
+                    policy = RetryPolicy(maxRetries = maxRetries),
+                    onRetry = { attempt ->
+                        AppLog.w(TAG, "压缩请求失败，第 ${attempt.retry}/${attempt.maxRetries} 次重试", attempt.cause)
+                        sessions[conversationId]?.processingStatus?.value = retryStatusText(
+                            context = context,
+                            retryNumber = attempt.retry.toLong(),
+                            maxRetries = attempt.maxRetries,
+                            failure = attempt.cause,
+                        )
+                    },
+                ) {
+                    providerHandler.streamText(
                         providerSetting = provider,
                         messages = listOf(UIMessage.user(prompt)),
                         params = backgroundTextGenerationParams(model, conversationId),
-                    )
-                result.usage?.let { compressUsage ->
+                    ).collectCompressionReply(model) {
+                        sessions[conversationId]?.processingStatus?.value =
+                            str(R.string.chat_page_compressing)
+                    }
+                }
+                reply.usage?.let { compressUsage ->
                     runCatching { settingsStore.accumulateConvUsage(conversationId.toString(), compressUsage) }
                         .onFailure { if (it is CancellationException) throw it }
                 }
 
-                return result.message.toText()
+                return reply.toText()
                     ?.trim()
                     ?.takeIf { it.isNotBlank() }
                     ?: throw IllegalStateException("Failed to generate compressed summary")

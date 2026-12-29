@@ -29,6 +29,7 @@ private val indexedLocalToolOptions: List<LocalToolOption> = listOf(
     LocalToolOption.CameraPhoto,
     LocalToolOption.ChartDisplay,
     LocalToolOption.Clipboard,
+    LocalToolOption.ComposeSteps,
     LocalToolOption.Contacts,
     LocalToolOption.CostGuards,
     LocalToolOption.CronJobs,
@@ -79,6 +80,7 @@ private val indexedLocalToolOptions: List<LocalToolOption> = listOf(
     LocalToolOption.Wallpaper,
     LocalToolOption.WebFetch,
     LocalToolOption.Workflows,
+    LocalToolOption.WriteTextFile,
 )
 internal fun localToolOptionForRegisteredVia(registeredVia: String): LocalToolOption? =
     indexedLocalToolOptions.firstOrNull { "LocalToolOption.${it::class.simpleName}" == registeredVia }

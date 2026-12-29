@@ -23,6 +23,9 @@ import me.rerere.rikkahub.data.log.AppLog
  *  - **绑定**：首次调用时按目标包名的 bind action 懒绑定，超时 [BIND_TIMEOUT_MS]。
  *  - **版本协商**：握手前先读 getApiVersion 与本客户端实现版本比对，不匹配时
  *    明示升级哪一边并断开绑定，下次调用重新协商（升级后无需重启进程）。
+ *    键盘为 v2 时再读 getApiInfo 核对自述版本/包名/action 与绑定目标一致，
+ *    证明两侧方法表（transaction code）对齐；核对不过拒绝握手，不带病
+ *    调用 v2 方法。v1 旧键盘不读 getApiInfo，基础工具保持可用。
  *  - **握手**：每次绑定调一次 connect 缓存会话令牌，后续调用复用。
  *  - **恢复**：绑定掉线清缓存，下次调用重绑重握手；调用返回失败哨兵
  *    （false / null）时用新握手重试一次，令牌过期与操作失败在接口边界长得一样。
@@ -336,6 +339,36 @@ class KeyboardApiClient(
             }
 
             KeyboardApiVersionVerdict.COMPATIBLE -> Unit
+        }
+        // 方法表核对（v2 起）：getApiInfo 自述的版本/包名/action 必须与
+        // getApiVersion 及绑定目标三方一致，才证明对端 transaction code
+        // 与本客户端对齐。错位时 v2 调用会落到别的方法上甚至假成功，
+        // 所以核对不过直接拒绝握手（主题同步在 connect 之后，自然也
+        // 不会下发）。v1 旧键盘可能没有这个事务，基础工具照常可用，
+        // 不调用它；v2 功能另有 minApiVersion 门挡住旧键盘。
+        if (remoteVersion >= KeyboardCompanion.SETTINGS_API_VERSION) {
+            val rawApiInfo = withTimeoutOrNull(CALL_TIMEOUT_MS) {
+                runCatching { api.getApiInfo() }.getOrNull()
+            }
+            val verdict = resolveKeyboardApiInfoVerdict(rawApiInfo, remoteVersion, target)
+            if (verdict != KeyboardApiInfoVerdict.OK) {
+                AppLog.w(
+                    TAG,
+                    "keyboard api info verification failed: verdict=${verdict.name} " +
+                        "remote=v$remoteVersion target=${target.packageName} " +
+                        "expectedAction=${target.bindAction}",
+                )
+                resetBindingLocked()
+                return Result.Err(
+                    Failure.BIND_REFUSED,
+                    detail = "getApiInfo verification failed (${verdict.name}): " +
+                        "keyboard api v$remoteVersion target=${target.packageName} " +
+                        "expected package=${target.packageName} " +
+                        "action=${target.bindAction}; method table may be " +
+                        "misaligned, refusing to call v2 methods; " +
+                        "upgrade the companion keyboard or this app",
+                )
+            }
         }
         val fresh = withTimeoutOrNull(CALL_TIMEOUT_MS) {
             runCatching { api.connect() }.getOrNull()

@@ -27,6 +27,15 @@ sealed class ToolApprovalState {
     @SerialName("approved")
     data class Approved(val scope: String = APPROVAL_SCOPE_ONCE) : ToolApprovalState()
 
+    /**
+     * 快速模型预审放行，未经用户批准。[reason] 是预审给出的理由，随状态保存供界面展示；
+     * 与 [Approved] 分开记录，事后能区分放行来源。等待确认期间关闭预审开关时，
+     * 尚未执行的本状态会被改回 [Pending] 重新走人工确认。
+     */
+    @Serializable
+    @SerialName("auto_approved")
+    data class AutoApproved(val reason: String = "") : ToolApprovalState()
+
     @Serializable
     @SerialName("denied")
     data class Denied(val reason: String = "") : ToolApprovalState()
@@ -59,6 +68,7 @@ const val APPROVAL_SCOPE_ALWAYS = "always"
 fun ToolApprovalState.canResumeToolExecution(): Boolean {
     return when (this) {
         is ToolApprovalState.Approved -> true
+        is ToolApprovalState.AutoApproved -> true
         is ToolApprovalState.Denied -> true
         is ToolApprovalState.Answered -> true
         is ToolApprovalState.Interrupted -> false
@@ -243,7 +253,9 @@ sealed class UIMessagePart {
          * happened" Denied envelope instead of re-running.
          */
         val isInterruptedAttempt: Boolean
-            get() = (approvalState is ToolApprovalState.Approved || approvalState is ToolApprovalState.Auto) &&
+            get() = (approvalState is ToolApprovalState.Approved ||
+                approvalState is ToolApprovalState.AutoApproved ||
+                approvalState is ToolApprovalState.Auto) &&
                 output.isEmpty() && executionStartedAt != null
 
         /** Parse input string as JsonElement */

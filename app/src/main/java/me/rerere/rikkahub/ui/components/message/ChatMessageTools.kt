@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
@@ -77,6 +78,7 @@ import me.rerere.rikkahub.ui.components.message.tools.isVaultPlaintextExportTool
 import me.rerere.rikkahub.ui.components.message.tools.approvalScopeStringRes
 import me.rerere.rikkahub.ui.components.message.tools.getErrorCode
 import me.rerere.rikkahub.ui.components.message.tools.ToolInterruptKind
+import me.rerere.rikkahub.ui.components.message.tools.AUTO_APPROVED_MARK
 import me.rerere.rikkahub.ui.components.message.tools.resolveToolStepStatus
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
@@ -229,7 +231,7 @@ internal fun acpApprovalSummaryLines(input: JsonObject): List<String> {
         return "$key: $value"
     }
     return buildList {
-        listOf("host_endpoint", "command", "cwd", "model").forEach { key ->
+        listOf("host_endpoint", "command", "cwd", "model", "run_in_background").forEach { key ->
             fieldLine(key, ACP_APPROVAL_FIELD_MAX_CHARS)?.let { add(it) }
         }
         fieldLine("task", ACP_APPROVAL_TASK_MAX_CHARS)?.let { add(it) }
@@ -366,9 +368,11 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     // Summary detection is delegated to the registered renderer; image output, webview
     // cards and denial / interruption reasons are common to all tools.
-    val hasExtraContent =
-        renderer.hasSummary(context) || isDenied || isInterruptedState || images.isNotEmpty() || webviewParts.isNotEmpty()
     val approvedScope = (tool.approvalState as? ToolApprovalState.Approved)?.scope
+    val autoApprovedReason = (tool.approvalState as? ToolApprovalState.AutoApproved)?.reason
+    val hasExtraContent =
+        renderer.hasSummary(context) || isDenied || isInterruptedState || autoApprovedReason != null ||
+            images.isNotEmpty() || webviewParts.isNotEmpty()
     val stepStatus =
         resolveToolStepStatus(
             isPending = isPending,
@@ -378,7 +382,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             exitCode = context.content.getStringContent("exit_code") ?: context.content.getStringContent("exitCode"),
             hasError = context.content.getErrorCode()?.let { it.isNotBlank() && !it.equals("false", ignoreCase = true) } == true,
             isInterruptedAttempt = tool.isInterruptedAttempt && !loading,
-            approvedScope = approvedScope,
+            approvedScope = if (autoApprovedReason != null) AUTO_APPROVED_MARK else approvedScope,
             interruptKind = interruptKind,
         )
 
@@ -544,7 +548,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             // Surface mode-specific detail so the user sees WHAT will run.
                             // Split tools fix the mode in the name; legacy schedule_job carries it in input.
                             val jobInput = tool.inputAsJson()
-                            val mode = jobInput.getStringContent("mode")
+                            val mode = jobInput.getStringContent("action")
+                                ?: jobInput.getStringContent("mode")
                                 ?: when (tool.toolName) {
                                     "schedule_job_direct" -> "direct"
                                     "schedule_job_llm" -> "llm"
@@ -695,6 +700,21 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        // 预审放行留可见记录：徽标之外，卡片里写明来源与理由，不记成用户批准
+                        if (autoApprovedReason != null) {
+                            Text(
+                                text = if (autoApprovedReason.isBlank()) {
+                                    stringResource(R.string.chat_message_tool_auto_approved)
+                                } else {
+                                    stringResource(
+                                        R.string.chat_message_tool_auto_approved_reason,
+                                        autoApprovedReason,
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         renderer.Summary(context)
                         webviewParts.forEach { webviewPart ->
                             SkillWebviewCardOrNull(part = webviewPart)
@@ -785,6 +805,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                     ),
                 onDismissRequest = { showResult = false },
                 content = {
+                    if (autoApprovedReason != null) {
+                        AutoApprovalBanner(reason = autoApprovedReason)
+                    }
                     if (outputUnparsable) {
                         DefaultToolPreview(context = context, title = renderer.title(context))
                     } else {
@@ -802,6 +825,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Column {
+                    if (autoApprovedReason != null) {
+                        AutoApprovalBanner(reason = autoApprovedReason)
+                    }
                     if (outputUnparsable) {
                         DefaultToolPreview(context = context, title = renderer.title(context))
                     } else {
@@ -817,6 +843,36 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         Text(stringResource(R.string.cancel))
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 工具详情顶部的提示：这个调用未经用户批准，由快速模型预审放行。 */
+@Composable
+private fun AutoApprovalBanner(reason: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.chat_message_tool_auto_approved),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            if (reason.isNotBlank()) {
+                Text(
+                    text = reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
             }
         }
     }

@@ -259,6 +259,32 @@ private fun ModelSettingsPage(
                         onClear = { vm.updateSettings { current -> current.copy(suggestionModelId = null) } },
                     )
                 }
+                switchItem(
+                    checked = settings.enableToolAutoApproval,
+                    onCheckedChange = {
+                        vm.updateSettings { current -> current.copy(enableToolAutoApproval = it) }
+                    },
+                    headlineContent = {
+                        Text(stringResource(R.string.setting_model_page_enable_tool_auto_approval))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.setting_model_page_enable_tool_auto_approval_desc))
+                    },
+                )
+                switchItem(
+                    checked = settings.enableToolAutoApprovalForWebUi,
+                    onCheckedChange = {
+                        vm.updateSettings { current ->
+                            current.copy(enableToolAutoApprovalForWebUi = it)
+                        }
+                    },
+                    headlineContent = {
+                        Text(stringResource(R.string.setting_model_page_enable_tool_auto_approval_web_ui))
+                    },
+                    supportingContent = {
+                        Text(stringResource(R.string.setting_model_page_enable_tool_auto_approval_web_ui_desc))
+                    },
+                )
             }
         }
         item {

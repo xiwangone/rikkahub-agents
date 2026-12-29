@@ -359,13 +359,17 @@ data class ChatFilesCopyResult(
 
     fun deleteChatFiles(uris: List<Uri>) {
         val relativePaths = mutableSetOf<String>()
+        val deletedFiles = mutableListOf<File>()
         uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
             val file = uri.toFile()
             getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
             if (file.exists() && !file.delete()) {
                 AppLog.w(TAG, "deleteChatFiles: could not delete ${file.absolutePath}")
+            } else {
+                deletedFiles.add(file)
             }
         }
+        forgetDocumentCache(context, deletedFiles)
         if (relativePaths.isNotEmpty()) {
             appScope.launch(Dispatchers.IO) {
                 relativePaths.forEach { path ->
@@ -376,21 +380,12 @@ data class ChatFilesCopyResult(
     }
 
     suspend fun countChatFiles(): Pair<Int, Long> = withContext(Dispatchers.IO) {
-        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
-        if (!dir.exists()) {
-            return@withContext Pair(0, 0)
-        }
-        val files = dir.listFiles() ?: return@withContext Pair(0, 0)
-        val count = files.size
-        val size = files.sumOf { it.length() }
-        Pair(count, size)
+        val files = context.filesDir.resolve(FileFolders.UPLOAD).listFiles()
+        if (files == null) Pair(0, 0) else Pair(files.size, files.sumOf { it.length() })
     }
 
     fun createChatTextFile(text: String): UIMessagePart.Document {
-        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
+        val dir = context.filesDir.resolve(FileFolders.UPLOAD).apply { if (!exists()) mkdirs() }
         val fileName = buildUuidFileName(displayName = "pasted_text.txt", mimeType = "text/plain")
         val file = dir.resolve(fileName)
         file.writeText(text)
@@ -407,13 +402,8 @@ data class ChatFilesCopyResult(
         )
     }
 
-    fun getImagesDir(): File {
-        val dir = context.filesDir.resolve(FileFolders.IMAGES)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        return dir
-    }
+    fun getImagesDir(): File =
+        context.filesDir.resolve(FileFolders.IMAGES).apply { if (!exists()) mkdirs() }
 
     @OptIn(ExperimentalEncodingApi::class)
     fun createImageFileFromBase64(base64Data: String, filePath: String): File {
@@ -558,6 +548,7 @@ data class ChatFilesCopyResult(
                 val relative = getRelativePathInFilesDir(File(path)) ?: return@forEach
                 removed += repository.deleteByPathPrefix(relative)
             }
+            forgetDocumentCache(context, absolutePaths.map { File(it) })
             removed
         }
 
@@ -581,6 +572,7 @@ data class ChatFilesCopyResult(
                 AppLog.w(TAG, "delete: could not delete file from disk: ${file.absolutePath}")
                 throw IOException("Failed to delete file from disk: ${file.absolutePath}")
             }
+            forgetDocumentCache(context, listOf(file))
         }
         repository.deleteById(id) > 0
     }
@@ -592,14 +584,16 @@ data class ChatFilesCopyResult(
             return@withContext false
         }
 
+        val entryFiles = entries.orEmpty().toList()
         var allDeletedFromDisk = true
-        entries.orEmpty().forEach { entry ->
+        entryFiles.forEach { entry ->
             // 不跟随软链删除：条目树里的目录链接只删链接本身，不连带删目标内容
             if (!runCatching { deleteRecursivelyNoFollow(entry) }.getOrDefault(false)) {
                 allDeletedFromDisk = false
             }
         }
 
+        forgetDocumentCache(context, entryFiles.filter { !it.exists() })
         if (allDeletedFromDisk) {
             repository.deleteByFolder(folder)
             return@withContext true
@@ -627,6 +621,7 @@ data class ChatFilesCopyResult(
                     runCatching { deleteRecursivelyNoFollow(file) }.getOrDefault(false)
 
                 if (deletedFromDisk) {
+                    forgetDocumentCache(context, listOf(file))
                     if (repository.deleteById(entity.id) == 0) {
                         allDeleted = false
                     }
@@ -872,4 +867,21 @@ internal fun decodeSampled(bytes: ByteArray): android.graphics.Bitmap? {
     }
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}
+
+/**
+ * Whether a picked file's content is text. Known document/text MIME types are
+ * decided by the caller; this only sniffs the head bytes. A stream that cannot
+ * be opened reports true so the copy step surfaces the real read failure
+ * instead of a misleading unsupported-type message.
+ */
+internal fun isTextContent(context: Context, uri: Uri): Boolean = runCatching {
+    val input = context.contentResolver.openInputStream(uri) ?: return@runCatching true
+    input.use { detectTextCharset(it) != null }
+}.getOrDefault(true)
+
+internal fun forgetDocumentCache(context: Context, files: Collection<File>) {
+    if (files.isNotEmpty()) {
+        runCatching { DocumentReader(context.cacheDir).forget(files) }
+    }
 }

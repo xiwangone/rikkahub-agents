@@ -6,7 +6,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -15,7 +14,6 @@ import java.io.IOException
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
 import me.rerere.common.http.jsonObjectOrEmpty
-import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.workspace.deleteRecursivelyNoFollow
 
@@ -38,20 +36,49 @@ private const val BATCH_PATH_CAP = 500
  * via AgentWorkspace) or [root] + [pattern] (glob matched against the filename of each
  * direct child of root). Returns the resolved list or an error envelope string.
  */
-private fun resolveBatchSources(obj: JsonObject): Result<List<String>> {
-    val explicit = obj["paths"]?.jsonArrayOrNull
-        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
-    if (!explicit.isNullOrEmpty()) {
-        if (explicit.size > BATCH_PATH_CAP) {
-            return Result.failure(
-                IllegalArgumentException("too many paths (${explicit.size}); cap is $BATCH_PATH_CAP")
+/** Resolved batch sources plus invalid entries, reported in failed, never dropped. */
+internal data class BatchSources(
+    val sources: List<String>,
+    val invalid: List<Pair<String, String>> = emptyList(),
+)
+
+private fun resolveBatchSources(obj: JsonObject): Result<BatchSources> {
+    val rootArg = obj.optString("root")?.takeIf { it.isNotBlank() }
+    val patternArg = obj.optString("pattern")?.takeIf { it.isNotBlank() }
+    if (obj["paths"] != null) {
+        val entries = parsePathListEntries(obj["paths"])
+            ?: return Result.failure(
+                IllegalArgumentException("paths must be an array of path strings")
+            )
+        if (entries.isNotEmpty()) {
+            if (rootArg != null || patternArg != null) {
+                return Result.failure(
+                    IllegalArgumentException(
+                        "provide either paths or root + pattern, not both"
+                    )
+                )
+            }
+            if (entries.size > BATCH_PATH_CAP) {
+                return Result.failure(
+                    IllegalArgumentException(
+                        "too many paths (${entries.size}); cap is $BATCH_PATH_CAP"
+                    )
+                )
+            }
+            return Result.success(
+                BatchSources(
+                    sources = entries.mapNotNull { it.path }.map(::resolveAgentReadPath),
+                    invalid = entries.filter { it.path == null }.map {
+                        (it.invalidLabel ?: "(invalid)") to
+                            "invalid_path_entry: paths entries must be non-blank path strings"
+                    },
+                )
             )
         }
-        return Result.success(explicit.map(::resolveAgentReadPath))
+        // An empty paths array falls through to root + pattern below.
     }
-    val root = obj.optString("root")?.takeIf { it.isNotBlank() }
-        ?.let(::resolveAgentReadPath)
-    val pattern = obj.optString("pattern")?.takeIf { it.isNotBlank() }
+    val root = rootArg?.let(::resolveAgentReadPath)
+    val pattern = patternArg
     if (root == null || pattern == null) {
         return Result.failure(
             IllegalArgumentException("provide either paths (list) or root + pattern (glob)")
@@ -71,7 +98,8 @@ private fun resolveBatchSources(obj: JsonObject): Result<List<String>> {
     }
     val regex = globToRegex(pattern)
     val matched = try {
-        rootDir.listFiles()?.filter { regex.matches(it.name) }?.map { it.absolutePath } ?: emptyList()
+        rootDir.listFiles()?.filter { regex.matches(it.name) }?.map { it.absolutePath }
+            ?: emptyList()
     } catch (_: SecurityException) {
         return Result.failure(IllegalArgumentException("permission denied listing root: $root"))
     }
@@ -80,7 +108,75 @@ private fun resolveBatchSources(obj: JsonObject): Result<List<String>> {
             IllegalArgumentException("pattern matched ${matched.size} files; cap is $BATCH_PATH_CAP")
         )
     }
-    return Result.success(matched)
+    return Result.success(BatchSources(matched.sorted()))
+}
+
+/** One planned batch copy/move item: target path plus precheck error, if any. */
+internal data class BatchTransferPlan(
+    val path: String,
+    val target: String,
+    val error: String? = null,
+)
+
+/**
+ * Precheck a batch copy/move without touching the filesystem: guards,
+ * existence, destination-exists, source==destination, and same-name
+ * collisions (two sources landing on one target name — the later one is
+ * reported as name_collision instead of silently winning/losing by order).
+ * The same plan drives dry_run previews and the real run.
+ */
+internal fun planBatchTransfer(
+    sources: List<String>,
+    destination: File,
+    overwrite: Boolean,
+): List<BatchTransferPlan> {
+    val seenTargets = mutableMapOf<String, String>()
+    return sources.map { path ->
+        val src = File(path)
+        val target = File(destination, src.name)
+        val srcCanonical = runCatching { src.canonicalPath }.getOrNull()
+        val targetCanonical = runCatching { target.canonicalPath }.getOrNull()
+        val collision = seenTargets[target.absolutePath]?.let { first ->
+            "name_collision: $first also maps to ${target.absolutePath}"
+        }
+        // Guards are pure path checks; evaluate each once up front so the
+        // when below reads the violation instead of re-checking for it.
+        val srcViolation = PathSafetyGuard.check(path)
+        val srcAccessError = allFilesAccessGuard(path)
+        val targetViolation = PathSafetyGuard.check(target.absolutePath)
+        val targetAccessError = allFilesAccessGuard(target.absolutePath)
+        val error = when {
+            srcViolation != null -> srcViolation.detail
+            srcAccessError != null -> srcAccessError
+            !src.exists() -> "not_found"
+            targetViolation != null -> targetViolation.detail
+            targetAccessError != null -> targetAccessError
+            srcCanonical != null && srcCanonical == targetCanonical ->
+                "source_equals_destination"
+            collision != null -> collision
+            target.exists() && !overwrite -> "destination_exists"
+            else -> null
+        }
+        if (error == null || error == "destination_exists") {
+            seenTargets.putIfAbsent(target.absolutePath, path)
+        }
+        BatchTransferPlan(path, target.absolutePath, error)
+    }
+}
+
+/** Dry-run preview array for a batch transfer plan. */
+private fun batchTransferPreview(
+    plan: List<BatchTransferPlan>,
+    verb: String,
+): kotlinx.serialization.json.JsonArray = buildJsonArray {
+    plan.forEach { item ->
+        addJsonObject {
+            put("path", item.path)
+            put("target", item.target)
+            put(verb, item.error == null)
+            item.error?.let { put("error", it) }
+        }
+    }
 }
 
 private fun batchSourcesSchema() = buildJsonObject {
@@ -129,11 +225,14 @@ fun batchCopyTool(): Tool = Tool(
     name = "batch_copy",
     description = """
         Copy many files to a destination directory in one call. Provide either paths (an
-        explicit list) or root + pattern (a glob). dst_dir is the destination directory;
-        each source is copied into it under its own filename. overwrite defaults false.
-        Every path is checked by the path-safety guard. Returns {success: N, failed:
-        [{path, error}]}.
-    """.trimIndent().replace("\n", " "),
+        explicit list) or root + pattern (a glob), not both. dst_dir is the destination
+        directory; each source is copied into it under its own filename. overwrite
+        defaults false; dry_run=true previews targets, collisions and failures without
+        copying. Every path is checked by the path-safety guard. Returns {success: N,
+        total, failed: [{path, error}]}. Prefer batch_copy over repeated copy_file calls
+        when copying many files into one directory. Example:
+        batch_copy(paths=["/sdcard/Download/a.txt"], dst_dir="/sdcard/Documents").
+    """.trimIndent().replace("\n", " ") + DEVICE_FILES_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -143,6 +242,10 @@ fun batchCopyTool(): Tool = Tool(
                     put("description", "Destination directory; each source is copied into it")
                 })
                 put("overwrite", buildJsonObject { put("type", "boolean") })
+                put("dry_run", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Preview only: report targets, collisions and failures, copy nothing")
+                })
             },
             required = listOf("dst_dir"),
         )
@@ -155,14 +258,28 @@ fun batchCopyTool(): Tool = Tool(
         PathSafetyGuard.check(dstDir)?.let { v -> return@Tool batchErr(v.detail) }
         allFilesAccessGuard(dstDir)?.let { return@Tool fmTextPart(it) }
         val overwrite = obj.optBoolean("overwrite") ?: false
-        val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
+        val dryRun = obj.optBoolean("dry_run") ?: false
+        val resolved = resolveBatchSources(obj)
+            .getOrElse { return@Tool batchErr(it.message ?: "bad input") }
 
         val destination = File(dstDir)
+        val plan = planBatchTransfer(resolved.sources, destination, overwrite)
         var success = 0
-        val failed = mutableListOf<Pair<String, String>>()
-        for (path in sources) {
-            val error = batchCopyOne(path, destination, overwrite)
-            if (error == null) success++ else failed += path to error
+        val failed = resolved.invalid.toMutableList()
+        if (dryRun) {
+            plan.forEach { item ->
+                if (item.error == null) success++ else failed += item.path to item.error
+            }
+            return@Tool fmTextPart(
+                batchSummary(
+                    success, failed, dryRun = true,
+                    preview = batchTransferPreview(plan, "would_copy"),
+                )
+            )
+        }
+        for (item in plan) {
+            val error = item.error ?: batchCopyOne(item.path, destination, overwrite)
+            if (error == null) success++ else failed += item.path to error
         }
         fmTextPart(batchSummary(success, failed))
     },
@@ -410,10 +527,13 @@ fun batchMoveTool(): Tool = Tool(
     name = "batch_move",
     description = """
         Move many files into a destination directory in one call. Provide either paths (an
-        explicit list) or root + pattern (a glob). dst_dir is the destination directory.
-        overwrite defaults false. Every path is checked by the path-safety guard. Returns
-        {success: N, failed: [{path, error}]}.
-    """.trimIndent().replace("\n", " "),
+        explicit list) or root + pattern (a glob), not both. dst_dir is the destination
+        directory. overwrite defaults false; dry_run=true previews targets, collisions
+        and failures without moving. Every path is checked by the path-safety guard.
+        Returns {success: N, total, failed: [{path, error}]}. Prefer batch_move over
+        repeated move_file calls when moving many files into one directory. Example:
+        batch_move(root="/sdcard/Download", pattern="*.log", dst_dir="/sdcard/Documents/logs").
+    """.trimIndent().replace("\n", " ") + DEVICE_FILES_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -423,6 +543,10 @@ fun batchMoveTool(): Tool = Tool(
                     put("description", "Destination directory; each source is moved into it")
                 })
                 put("overwrite", buildJsonObject { put("type", "boolean") })
+                put("dry_run", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Preview only: report targets, collisions and failures, move nothing")
+                })
             },
             required = listOf("dst_dir"),
         )
@@ -435,16 +559,34 @@ fun batchMoveTool(): Tool = Tool(
         PathSafetyGuard.check(dstDir)?.let { v -> return@Tool batchErr(v.detail) }
         allFilesAccessGuard(dstDir)?.let { return@Tool fmTextPart(it) }
         val overwrite = obj.optBoolean("overwrite") ?: false
-        val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
+        val dryRun = obj.optBoolean("dry_run") ?: false
+        val resolved = resolveBatchSources(obj)
+            .getOrElse { return@Tool batchErr(it.message ?: "bad input") }
 
         val destination = File(dstDir)
+        val plan = planBatchTransfer(resolved.sources, destination, overwrite)
         var success = 0
-        val failed = mutableListOf<Pair<String, String>>()
+        val failed = resolved.invalid.toMutableList()
+        if (dryRun) {
+            plan.forEach { item ->
+                if (item.error == null) success++ else failed += item.path to item.error
+            }
+            return@Tool fmTextPart(
+                batchSummary(
+                    success, failed, dryRun = true,
+                    preview = batchTransferPreview(plan, "would_move"),
+                )
+            )
+        }
         val residuals = mutableListOf<String>()
-        for (path in sources) {
-            val outcome = batchMoveOne(path, destination, overwrite)
+        for (item in plan) {
+            if (item.error != null) {
+                failed += item.path to item.error
+                continue
+            }
+            val outcome = batchMoveOne(item.path, destination, overwrite)
             residuals += outcome.residuals
-            if (outcome.error == null) success++ else failed += path to outcome.error
+            if (outcome.error == null) success++ else failed += item.path to outcome.error
         }
         fmTextPart(batchSummary(success, failed, residuals))
     },
@@ -456,13 +598,16 @@ fun batchDeleteTool(): Tool = Tool(
     name = "batch_delete",
     description = """
         Delete many files or directories in one call. Provide either paths (an explicit list,
-        /upload/<name> alias supported) or root + pattern (a glob). recursive defaults false
-        (a non-empty directory fails unless recursive=true). Deletion is permanent (no
-        recycle bin); pass dry_run=true first to preview the resolved list, file_count and
-        bytes_freed without deleting. Managed attachment records are removed with the
-        files. Every path is checked by the path-safety guard. Returns {success: N,
-        bytes_freed, failed: [{path, error}]}.
-    """.trimIndent().replace("\n", " "),
+        /upload/<name> alias supported) or root + pattern (a glob), not both. recursive
+        defaults false (a non-empty directory fails unless recursive=true). Deletion is
+        permanent (no recycle bin); always call with dry_run=true first to preview the
+        resolved list, file_count and bytes_freed without deleting, then repeat without
+        dry_run to delete. Managed attachment records are removed with the files. Every
+        path is checked by the path-safety guard. Returns {success: N, total, bytes_freed,
+        failed: [{path, error}]}. Prefer batch_delete over repeated delete_file calls when
+        deleting many files. Example:
+        batch_delete(paths=["/sdcard/Download/old.log"], dry_run=true).
+    """.trimIndent().replace("\n", " ") + DEVICE_FILES_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -479,8 +624,11 @@ fun batchDeleteTool(): Tool = Tool(
         val obj = input.jsonObjectOrEmpty
         val recursive = obj.optBoolean("recursive") ?: false
         val dryRun = obj.optBoolean("dry_run") ?: false
-        val sources = resolveBatchSources(obj).getOrElse { return@Tool batchErr(it.message ?: "bad input") }
-        fmTextPart(runBatchDelete(sources, recursive, dryRun).toString())
+        val resolved = resolveBatchSources(obj)
+            .getOrElse { return@Tool batchErr(it.message ?: "bad input") }
+        fmTextPart(
+            runBatchDelete(resolved.sources, resolved.invalid, recursive, dryRun).toString()
+        )
     },
 )
 
@@ -540,13 +688,20 @@ private class BatchDeleteRun(private val recursive: Boolean, private val dryRun:
     }
 }
 
-private suspend fun runBatchDelete(sources: List<String>, recursive: Boolean, dryRun: Boolean): JsonObject {
+private suspend fun runBatchDelete(
+    sources: List<String>,
+    invalid: List<Pair<String, String>>,
+    recursive: Boolean,
+    dryRun: Boolean,
+): JsonObject {
     val run = BatchDeleteRun(recursive, dryRun)
+    run.failed += invalid
     sources.forEach { run.runOne(it) }
     val (managedRemoved, syncError) =
         if (dryRun) 0 to null else syncManagedAfterDelete(run.deletedPaths)
     return buildJsonObject {
         put("success", run.success)
+        put("total", run.success + run.failed.size)
         if (dryRun) put("dry_run", true)
         put("bytes_freed", run.bytesFreed)
         put("managed_records_removed", managedRemoved)
@@ -567,9 +722,14 @@ private fun batchSummary(
     success: Int,
     failed: List<Pair<String, String>>,
     residuals: List<String> = emptyList(),
+    dryRun: Boolean = false,
+    preview: kotlinx.serialization.json.JsonArray? = null,
 ): String =
     buildJsonObject {
         put("success", success)
+        put("total", success + failed.size)
+        if (dryRun) put("dry_run", true)
+        preview?.let { put("preview", it) }
         if (residuals.isNotEmpty()) {
             put("residuals", buildJsonArray { residuals.forEach { add(it) } })
         }

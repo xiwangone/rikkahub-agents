@@ -112,6 +112,8 @@ private val SUB_AGENT_TOOL_PRESETS = listOf(
     "workspace_write_file",
     "workspace_edit_file",
     "workspace_apply_edits",
+    "workspace_move_file",
+    "workspace_copy_file",
     "*",
 )
 

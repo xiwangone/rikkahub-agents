@@ -122,7 +122,9 @@ private suspend fun runVaultExportEnv(
     repository: CredentialVaultRepository,
     o: kotlinx.serialization.json.JsonObject,
 ): List<UIMessagePart> {
-    val fail: (String) -> List<UIMessagePart> = { msg -> listOf(UIMessagePart.Text("❌ $msg")) }
+    val fail: (String) -> List<UIMessagePart> = { msg ->
+        ToolErrors.partsFor(ToolErrors.classifyMessage(msg), msg)
+    }
     val sessionManager = VaultSessionManager(context)
     if (!sessionManager.hasActiveAuthorization()) {
         return fail("Not authorized: complete Vault authorization first (next to the session input box, 30 minutes or always valid), then call this tool")

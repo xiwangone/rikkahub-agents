@@ -111,6 +111,8 @@ position. Instead: `get_media_status` (is it actually playing?), `get_volume` an
 - **`delete_file(path, recursive?)`** — refuses non-empty dirs without `recursive=true`.
 - **`file_info(path, include_hash?)`** — stat with optional sha256.
 - **`batch_copy`** / **`batch_move`** / **`batch_delete`** — the many-file form of the same operations: pass an explicit `paths` list, or `root` + `pattern` glob, plus the destination directory. `batch_delete` refuses non-empty directories unless `recursive=true`.
+- **`batch_read`** — read many text files in one call (max 20 paths): per-file and total byte caps apply, files past the cap report `total_cap_reached` instead of content, binary files report `binary=true` only. Use it for a known set of files instead of repeated `read_file`.
+- **`grep_files`** — search file contents under a device directory: `query` is a literal substring unless `regex=true`, optional `glob` filters filenames; scanned-file, per-file-size and result counts are all bounded, returning `{matches:[{path, line_number, line}], scanned_files, truncated}`. For code inside a workspace use `workspace_search_code`.
 
 System paths (`/system`, `/proc`, `/dev`, `/data/data/<other-apps>`) are blocked
 unconditionally with a `path_blocked` envelope. Path-traversal via `..` is
@@ -138,7 +140,9 @@ A persistent Linux workspace with its own filesystem, separate from the phone's 
 - **`workspace_list`** — list workspaces with their id, name and shell status.
 - **`workspace_read_file`** / **`workspace_write_file`** — read a file, or create / overwrite one. Reads also handle images.
 - **`workspace_edit_file`** — exact `old_text` → `new_text` replacement, or a batch of edits applied atomically (a failing item aborts the whole batch, so the file is never half-written).
+- **`workspace_apply_edits`** — transactional text edits across multiple files: every edit is staged and checked in memory first, and if any fails no file is written at all. Prefer it over repeated `workspace_edit_file` when one change spans several files.
 - **`workspace_create_folder`** / **`workspace_read_folder`** — mkdir -p, and a recursive tree listing.
+- **`workspace_delete_file`** / **`workspace_move_file`** / **`workspace_copy_file`** — delete/move/copy inside the workspace files area (exact destination, overwrite defaults false, delete has a dry_run preview); paths outside the files area still go through `workspace_shell`.
 - **`workspace_shell`** — run a shell command inside the workspace, with an optional `cwd`, timeout and a saved preset. Preferred over the device file tools for anything that needs real tooling.
 - **`workspace_run_background`** / **`workspace_background_status`** / **`workspace_background_kill`** — long-running processes (servers, installs, watchers) that survive across turns: start one, note the task id, then check it later instead of blocking the conversation.
 - **`workspace_search_code`** — regex search over workspace files, returning file / line / text matches.
@@ -342,6 +346,23 @@ Controls the intent API that lets a trusted app on the same device drive this as
 - **`external_automation_status`** — whether the master toggle is on, which caller packages are trusted, and the current limits.
 - **`external_automation_set_enabled`** — turn the API on or off.
 - **`external_automation_add_trusted_package`** / **`external_automation_remove_trusted_package`** — add or remove a caller from the trusted list. Adding a package lets it issue requests as the user — confirm before doing it.
+
+## Combining & scripting
+
+When the same job can be done several ways, pick by "does it need the model, how often does it run, how wide are the side effects" — don't default to one call at a time:
+
+| Situation | Use | Why / watch out |
+|---|---|---|
+| Read / copy / move / delete a known set of files | `batch_read` / `batch_copy` / `batch_move` / `batch_delete` | One call, one approval; explicit `paths` list or `root` + `pattern` glob. Check the scope before deleting; non-empty directories need `recursive=true` |
+| Find files containing some text in a directory | `grep_files` (device) / `workspace_search_code` (workspace) | Locate first, then read — don't read the whole directory to search it |
+| One change spanning several workspace files | `workspace_apply_edits` | Transactional: if any edit fails to match, nothing is written, so no half-applied change |
+| The same workspace command run repeatedly (builds, checks) | `workspace_shell` with `preset` + `preset_args` | A preset is a saved command template in the workspace, filled via placeholders; steadier than retyping the command each turn, and approval shows the preset name + args |
+| Pure computation / data shaping (arithmetic, JSON, strings) | `eval_javascript` | QuickJS sandbox, no files or network; don't open a shell just to compute a number |
+| A fixed script to run repeatedly on an SSH host | Save with `quick_script_save`, run with `quick_script_run` | The script also appears as a quick-command chip in terminals, so the user can tap it too; saving needs approval — only save scripts the user asked for. Manage with `quick_script_list` / `quick_script_get` / `quick_script_delete` |
+| A fixed set of actions on a schedule (no reasoning needed) | `schedule_job_direct` | Runs its `actions[]` deterministically at trigger time without the model; use `schedule_job_llm` only when judgement is needed. To run a script on a schedule, put `quick_script_run` in the actions and optionally pin `script_sha256` so a changed script refuses to run |
+| A multi-step flow to save, reuse, and trigger | `workflow_create` / `workflow_run` (manage with `workflow_list` / `workflow_get` / `workflow_update` / `workflow_delete`) | A workflow is a persisted action sequence; each step still goes through its own approval and hardline checks. For a one-off sequence, just make the calls in order in the conversation — don't build a workflow to run something once |
+
+Combining rules: if one batch call does it, don't split it into N single calls (fewer approvals, less context); before a batch write, confirm the scope with read-only tools (`batch_read`, `grep_files`, list tools); only scriptify commands that already work and will run again — one-off exploration runs directly.
 
 ## Universal envelope shapes
 

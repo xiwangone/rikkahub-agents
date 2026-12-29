@@ -19,6 +19,7 @@ import me.rerere.ai.agent.FailureTrackingCollector
 import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.AgentHooks
+import me.rerere.ai.agent.ApprovalReview
 import me.rerere.ai.agent.AgentRequest
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepContext
@@ -101,6 +102,7 @@ private val WRAP_UP_READ_ONLY_TOOLS: Set<String> = setOf(
     "workspace_read_folder",
     "workspace_search_code",
     "read_file",
+    "read_document",
     "list_files",
     "file_info",
     "diagnostics",
@@ -233,7 +235,7 @@ internal fun settleGenerationFailedTools(message: UIMessage, cause: Throwable): 
     val newParts = message.parts.map { part ->
         if (part is UIMessagePart.Tool && !part.isExecuted) {
             when (part.approvalState) {
-                ToolApprovalState.Auto, ToolApprovalState.Pending -> part.copy(
+                ToolApprovalState.Auto, ToolApprovalState.Pending, is ToolApprovalState.AutoApproved -> part.copy(
                     output = ToolErrors.partsFor(
                         ToolErrors.GENERATION_FAILED,
                         "Generation failed before this tool could run " +
@@ -452,6 +454,12 @@ internal class GenerationAgentRun(
     /** 用户在生成期间是否排了补充消息（只查不取：消费必须由 turn-end 派发统一做，否则消息会丢）。 */
     private val hasQueuedMessages: () -> Boolean = { false },
     private val isToolAutoApproved: suspend (String) -> Boolean,
+    private val isToolAutoApprovalEnabled: () -> Boolean = { false },
+    private val reviewToolApprovals: suspend (
+        history: List<UIMessage>,
+        calls: List<UIMessagePart.Tool>,
+        tools: List<Tool>,
+    ) -> Map<String, ApprovalReview> = { _, _, _ -> emptyMap() },
     private val systemAddendum: String?,
     private val conversationSystemPrompt: String?,
     private val conversationId: Uuid?,
@@ -911,7 +919,7 @@ internal class GenerationAgentRun(
             processingStatus = processingStatus,
             workspaceCwd = workspaceCwd,
             conversationExtraWorkspaceIds = conversationExtraWorkspaceIds,
-            hasReadableFileTool = stepTools.any { it.name in FILE_READ_TOOL_NAMES },
+            hasReadableFileTool = stepTools.any { it.name in FILE_READ_TOOL_NAMES }, canReadDocuments = stepTools.any { it.name == "read_document" },
         )
 
         val params = TextGenerationParams(
@@ -1071,6 +1079,26 @@ internal class GenerationAgentRun(
      * 覆盖时翻成 Pending。每次都是**新鲜**读取，避免刚授予的许可被上一刻的快照漏掉。
      */
     override suspend fun decideApproval(tool: UIMessagePart.Tool, declaredApproval: Boolean): ToolApprovalState {
+        // 已预审放行但还没执行：等待期间关掉开关（或类别不再可预审）就恢复人工确认。
+        // 续跑时每个未执行工具都会重新走到这里，撤销因此不需要额外通道。
+        if (tool.approvalState is ToolApprovalState.AutoApproved) {
+            // 硬线不因预审放行而豁免：续跑时同样先过硬线（执行前守卫还有一层）
+            val hardlineReason = HardlineCommandGuard.checkTool(tool.toolName, tool.input)
+            if (hardlineReason != null) {
+                AppLog.w(TAG, "hardline-blocked ${tool.toolName}: $hardlineReason")
+                val modelMessage =
+                    "blocked by safety floor (hardline): $hardlineReason. " +
+                        "This command cannot run via the agent under any " +
+                        "circumstances. If the user genuinely needs it, they " +
+                        "should run it themselves in a terminal outside the agent."
+                return ToolApprovalState.Denied(HardlineCommandGuard.encodeUiReason(hardlineReason, modelMessage))
+            }
+            val revoked = revokeAutoApprovalIfNeeded(tool, isToolAutoApprovalEnabled())
+            if (revoked != tool.approvalState) {
+                AppLog.i(TAG, "approval-auto-revoked ${tool.toolName}: back to Pending for user confirmation")
+            }
+            return revoked
+        }
         val diagnostic =
             "approval-check ${tool.toolName}: declared=$declaredApproval " +
                 "state=${tool.approvalState} available=${tools.size}"
@@ -1107,6 +1135,35 @@ internal class GenerationAgentRun(
             }
         }
         return tool.approvalState
+    }
+
+    /**
+     * 快速模型预审：只送可预审类别（见 isToolApprovalReviewEligible），
+     * 其余直接留给人工确认。预审失败/超时由注入方收敛为「未放行」，这里再兜一层，
+     * 保证任何异常都只是多一次人工确认，不打断生成。
+     */
+    override suspend fun reviewApprovals(
+        message: UIMessage,
+        calls: List<UIMessagePart.Tool>,
+    ): Map<String, ApprovalReview> {
+        if (!isToolAutoApprovalEnabled()) return emptyMap()
+        val eligible = calls.filter {
+            me.rerere.rikkahub.data.ai.tools.isToolApprovalReviewEligible(it.toolName, it.input)
+        }
+        if (eligible.isEmpty()) return emptyMap()
+        processingStatus.value = context.getString(R.string.chat_page_tool_auto_approval_reviewing)
+        return try {
+            // 历史以本层为准（含本轮助手消息的最新形态），与 onMessages 的口径一致
+            val history = messages.filter { it.id != message.id } + message
+            runCatching { reviewToolApprovals(history, eligible, tools) }
+                .getOrElse { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    AppLog.w(TAG, "tool approval review failed; keeping calls pending", e)
+                    emptyMap()
+                }
+        } finally {
+            processingStatus.value = null
+        }
     }
 
     /**
@@ -1624,11 +1681,6 @@ internal class GenerationAgentRun(
     /** 本层不额外改写预览内容，投递节奏由 [onMessages] 的窗口决定 */
     override suspend fun previewStep(message: UIMessage, newPartsFrom: Int): UIMessage = message
 
-    /** 按 id 覆盖同一条消息（本轮的助手消息），没有匹配时追加到末尾 */
-    private fun upsertMessage(list: List<UIMessage>, message: UIMessage): List<UIMessage> {
-        val index = list.indexOfLast { it.id == message.id }
-        return if (index < 0) list + message else list.subList(0, index) + listOf(message) + list.subList(index + 1, list.size)
-    }
 }
 
 internal fun isSafeToolOutputRead(toolName: String, inputJson: String): Boolean {
@@ -1660,3 +1712,9 @@ private fun completedOrTruncated(
     } else {
         AgentFinishReason.Completed
     }
+
+/** 按 id 覆盖同一条消息（本轮的助手消息），没有匹配时追加到末尾 */
+private fun upsertMessage(list: List<UIMessage>, message: UIMessage): List<UIMessage> {
+    val index = list.indexOfLast { it.id == message.id }
+    return if (index < 0) list + message else list.subList(0, index) + listOf(message) + list.subList(index + 1, list.size)
+}

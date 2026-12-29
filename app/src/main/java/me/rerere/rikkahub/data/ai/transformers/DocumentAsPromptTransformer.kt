@@ -6,10 +6,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.document.DocxParser
-import me.rerere.document.EpubParser
-import me.rerere.document.PdfParser
-import me.rerere.document.PptxParser
+import me.rerere.rikkahub.data.files.DOCUMENT_PARSER_MIMES
+import me.rerere.rikkahub.data.files.DocumentReader
+import me.rerere.rikkahub.data.files.DocumentSnapshotResult
+import me.rerere.rikkahub.data.files.DocumentTextSnapshot
+import me.rerere.rikkahub.data.files.documentShortId
 import java.io.File
 
 object DocumentAsPromptTransformer : InputMessageTransformer {
@@ -17,29 +18,23 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
         ctx: TransformerContext,
         messages: List<UIMessage>,
     ): List<UIMessage> {
+        val reader = DocumentReader(ctx.context.cacheDir)
         return withContext(Dispatchers.IO) {
             messages.map { message ->
                 message.copy(
                     parts = message.parts.toMutableList().apply {
                         val documents = filterIsInstance<UIMessagePart.Document>()
-                        if (documents.isNotEmpty()) {
-                            documents.forEach { document ->
-                                val path = resolveWorkspacePath(document.url)
-                                val pathAttr = path?.let { " path=\"$it\"" } ?: ""
-                                val prompt = documentPrompt(
-                                    document = document,
-                                    workspacePath = path,
-                                    inlineLimitChars = ctx.settings.displaySetting.attachmentInlineThreshold,
-                                    hasReadableFileTool = ctx.hasReadableFileTool,
-                                ) ?: """
-                                  <UploadFile name="${document.fileName}"$pathAttr>
-                                  ```
-                                  ${readDocumentContent(document)}
-                                  ```
-                                  </UploadFile>
-                                  """.trimMargin()
-                                add(0, UIMessagePart.Text(prompt))
-                            }
+                        documents.forEach { document ->
+                            val path = resolveWorkspacePath(document.url)
+                            val prompt = documentPrompt(
+                                document = document,
+                                workspacePath = path,
+                                inlineLimitChars = ctx.settings.displaySetting.attachmentInlineThreshold,
+                                hasReadableFileTool = ctx.hasReadableFileTool,
+                                canReadDocuments = ctx.canReadDocuments,
+                                reader = reader,
+                            )
+                            add(0, UIMessagePart.Text(prompt))
                         }
                         val images = filterIsInstance<UIMessagePart.Image>()
                         images.forEach { image ->
@@ -48,7 +43,7 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
                                 "<UploadFile name=\"${File(path).name}\" path=\"$path\" />"
                             add(0, UIMessagePart.Text(prompt))
                         }
-                    }
+                    },
                 )
             }
         }
@@ -63,9 +58,6 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
      *  - 阈值内的小附件（零行为变化）；
      *  - 本轮没有可读取文件的工作区工具（纯聊天 provider / 工作区未就绪）；
      *  - `path` 解析不出来（不在 filesDir/upload 下，模型无从按路径读取）。
-     *
-     * 退化保护取任务书的 ②+③ 组合：② 按本轮真实工具集 gate（默认阈值 8000 字符本身也偏保守，
-     * 兼顾 ①）；③ 保留首尾摘要（见 [excerptOf]），模型至少知道文件大概是什么。
      */
     internal fun buildReferencePrompt(
         fileName: String,
@@ -80,86 +72,88 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
     }
 
     /**
-     * Plain-text attachments are read with a hard bound instead of `readText()` on the
-     * whole file: a several-hundred-MB text attachment must not be loaded into memory
-     * just to be excerpted or truncated afterwards.
-     *
-     * Returns the finished prompt for text documents, or null to fall back to
-     * [readDocumentContent] (parser-backed mimes, missing files, read failures).
-     * Reference mode only scans the file keeping head/tail excerpts; inline mode keeps
-     * at most [MAX_INLINE_TEXT_CHARS] and marks truncation explicitly in the prompt.
+     * Attachment prompt assembly. Content sniffing decides text versus binary,
+     * parser formats come from the cached extraction, and a long document is
+     * reduced to a preview only when this turn really carries a tool that can
+     * read the rest back (`read_document`, or a file tool plus a usable path).
+     * Otherwise the text stays inline, bounded with an explicit truncation
+     * marker instead of being loaded whole.
      */
     private fun documentPrompt(
         document: UIMessagePart.Document,
         workspacePath: String?,
         inlineLimitChars: Int,
         hasReadableFileTool: Boolean,
-    ): String? {
-        if (isBinaryDocument(document)) {
-            // Binary attachments (archives, packages, unknown types) are never
-            // inlined as text. The copy lives in the app-private upload dir;
-            // the assistant reads it with the app-side read_file tool at the
-            // /upload path, so a remote workspace never needs the upload.
-            val file = runCatching { document.url.toUri().toFile() }.getOrNull()
-            val sizeBytes = file?.takeIf { it.exists() && it.isFile }?.length()
-            return binaryReferencePromptText(document, workspacePath, sizeBytes)
-        }
-        if (document.mime in PARSER_MIMES) {
-            val content = readDocumentContent(document)
-            return buildReferencePrompt(
+        canReadDocuments: Boolean,
+        reader: DocumentReader,
+    ): String {
+        val limit = inlineLimitChars.coerceAtLeast(1)
+        val canReference = canReadDocuments || (hasReadableFileTool && workspacePath != null)
+        val retainChars = if (canReference) limit else MAX_INLINE_TEXT_CHARS
+        return when (val result = reader.snapshot(document, retainChars)) {
+            DocumentSnapshotResult.Binary -> {
+                val file = runCatching { document.url.toUri().toFile() }.getOrNull()
+                val sizeBytes = file?.takeIf { it.exists() && it.isFile }?.length()
+                binaryReferencePromptText(document, workspacePath, sizeBytes)
+            }
+            is DocumentSnapshotResult.Unreadable -> inlinePromptText(
                 fileName = document.fileName,
+                pathAttr = workspacePath?.let { " path=\"$it\"" } ?: "",
+                content = result.reason,
                 workspacePath = workspacePath,
-                content = content,
-                inlineLimitChars = inlineLimitChars,
+            )
+            is DocumentSnapshotResult.Text -> textPrompt(
+                document = document,
+                workspacePath = workspacePath,
+                snapshot = result.snapshot,
+                inlineLimitChars = limit,
                 hasReadableFileTool = hasReadableFileTool,
+                canReadDocuments = canReadDocuments,
             )
         }
-        val file = runCatching { document.url.toUri().toFile() }.getOrNull() ?: return null
-        if (!file.exists() || !file.isFile) return null
+    }
+
+    private fun textPrompt(
+        document: UIMessagePart.Document,
+        workspacePath: String?,
+        snapshot: DocumentTextSnapshot,
+        inlineLimitChars: Int,
+        hasReadableFileTool: Boolean,
+        canReadDocuments: Boolean,
+    ): String {
         val pathAttr = workspacePath?.let { " path=\"$it\"" } ?: ""
-        return runCatching {
-            if (hasReadableFileTool && workspacePath != null) {
-                val scan = scanTextFile(file, probeChars = inlineLimitChars.coerceAtLeast(1))
-                if (scan.totalChars > inlineLimitChars.coerceAtLeast(1)) {
-                    referencePromptText(document.fileName, workspacePath, scan.excerpt())
-                } else {
-                    inlinePromptText(document.fileName, pathAttr, scan.fullText.orEmpty(), workspacePath)
-                }
-            } else {
-                val bounded = readTextBounded(file, MAX_INLINE_TEXT_CHARS)
-                val content = if (bounded.truncated) {
-                    bounded.text + "\n[TRUNCATED: attachment exceeds $MAX_INLINE_TEXT_CHARS characters; " +
+        return when {
+            snapshot.totalChars <= inlineLimitChars -> inlinePromptText(
+                fileName = document.fileName,
+                pathAttr = pathAttr,
+                content = snapshot.fullText.orEmpty(),
+                workspacePath = workspacePath,
+            )
+            canReadDocuments -> documentReferencePromptText(document, workspacePath, snapshot)
+            hasReadableFileTool && workspacePath != null -> referencePromptText(
+                fileName = document.fileName,
+                workspacePath = workspacePath,
+                excerpt = snapshot.excerpt,
+            )
+            else -> {
+                val content = if (snapshot.totalChars > MAX_INLINE_TEXT_CHARS) {
+                    snapshot.retainedText +
+                        "\n[TRUNCATED: attachment exceeds $MAX_INLINE_TEXT_CHARS characters; " +
                         "only the first $MAX_INLINE_TEXT_CHARS are included]"
                 } else {
-                    bounded.text
+                    snapshot.retainedText
                 }
-                inlinePromptText(document.fileName, pathAttr, content)
+                inlinePromptText(
+                    fileName = document.fileName,
+                    pathAttr = pathAttr,
+                    content = content,
+                    workspacePath = workspacePath,
+                )
             }
-        }.getOrNull()
+        }
     }
 
-    internal val PARSER_MIMES = setOf(
-        "application/pdf",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "application/epub+zip",
-    )
-
-    private fun parsePdfAsText(file: File): String {
-        return PdfParser.parserPdf(file)
-    }
-
-    private fun parseDocxAsText(file: File): String {
-        return DocxParser.parse(file)
-    }
-
-    private fun parsePptxAsText(file: File): String {
-        return PptxParser.parse(file)
-    }
-
-    private fun parseEpubAsText(file: File): String {
-        return EpubParser.parse(file)
-    }
+    internal val PARSER_MIMES: Set<String> = DOCUMENT_PARSER_MIMES
 
     // 上传文件保存在 filesDir/upload 下, 该目录通过 proot 挂载到 workspace 的 /upload
     // 返回文件在 workspace 内的绝对路径, 便于 AI 用 workspace 工具直接读取原始文件
@@ -173,99 +167,6 @@ object DocumentAsPromptTransformer : InputMessageTransformer {
         if (file.parentFile?.name != "upload") return null
         return "/upload/${file.name}"
     }
-
-    private fun readDocumentContent(document: UIMessagePart.Document): String {
-        val file = runCatching { document.url.toUri().toFile() }.getOrNull()
-            ?: return "[ERROR, invalid file uri: ${document.fileName}]"
-        if (!file.exists() || !file.isFile) {
-            return "[ERROR, file not found: ${document.fileName}]"
-        }
-        return runCatching {
-            when (document.mime) {
-                "application/pdf" -> parsePdfAsText(file)
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> parseDocxAsText(file)
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> parsePptxAsText(file)
-                "application/epub+zip" -> parseEpubAsText(file)
-                else -> readTextBounded(file, MAX_INLINE_TEXT_CHARS).let { bounded ->
-                    if (bounded.truncated) {
-                        bounded.text + "\n[TRUNCATED: attachment exceeds $MAX_INLINE_TEXT_CHARS characters]"
-                    } else {
-                        bounded.text
-                    }
-                }
-            }
-        }.getOrElse {
-            "[ERROR, failed to read file: ${document.fileName}]"
-        }
-    }
-}
-
-/** Result of a bounded plain-text read: at most the requested chars are retained. */
-internal data class BoundedText(val text: String, val truncated: Boolean)
-
-internal fun readTextBounded(file: File, maxChars: Int): BoundedText {
-    val out = StringBuilder(minOf(maxChars, 8192))
-    var truncated = false
-    file.bufferedReader(Charsets.UTF_8).use { reader ->
-        val buffer = CharArray(8192)
-        while (true) {
-            val read = reader.read(buffer)
-            if (read < 0) break
-            val remaining = maxChars - out.length
-            if (read <= remaining) {
-                out.append(buffer, 0, read)
-                continue
-            }
-            if (remaining > 0) out.append(buffer, 0, remaining)
-            truncated = true
-            break
-        }
-    }
-    return BoundedText(out.toString(), truncated)
-}
-
-/** Head/tail scan of a text file: full text only retained while within [probeChars]. */
-internal data class TextScan(
-    val totalChars: Long,
-    val fullText: String?,
-    val head: String,
-    val tail: String,
-) {
-    fun excerpt(): String =
-        if (totalChars <= EXCERPT_CHARS_PER_SIDE * 2L) fullText.orEmpty() else "$head\n...\n$tail"
-}
-
-internal fun scanTextFile(file: File, probeChars: Int): TextScan {
-    // Retain enough to serve both the inline decision and a short-file excerpt.
-    val retainChars = maxOf(probeChars, EXCERPT_CHARS_PER_SIDE * 2)
-    val full = StringBuilder(minOf(retainChars, 8192))
-    val head = StringBuilder(EXCERPT_CHARS_PER_SIDE)
-    val tail = StringBuilder(EXCERPT_CHARS_PER_SIDE)
-    var total = 0L
-    file.bufferedReader(Charsets.UTF_8).use { reader ->
-        val buffer = CharArray(8192)
-        while (true) {
-            val read = reader.read(buffer)
-            if (read < 0) break
-            total += read
-            if (full.length < retainChars) {
-                full.append(buffer, 0, minOf(read, retainChars - full.length))
-            }
-            if (head.length < EXCERPT_CHARS_PER_SIDE) {
-                head.append(buffer, 0, minOf(read, EXCERPT_CHARS_PER_SIDE - head.length))
-            }
-            tail.append(buffer, 0, read)
-            if (tail.length > EXCERPT_CHARS_PER_SIDE) {
-                tail.delete(0, tail.length - EXCERPT_CHARS_PER_SIDE)
-            }
-        }
-    }
-    return TextScan(
-        totalChars = total,
-        fullText = if (total <= retainChars) full.toString() else null,
-        head = head.toString(),
-        tail = tail.toString(),
-    )
 }
 
 /**
@@ -335,6 +236,36 @@ private fun referencePromptText(fileName: String, workspacePath: String, excerpt
     }
 
 /**
+ * Long-document preview paired with the `read_document` tool: stable id,
+ * total size, head/tail excerpt, and the exact call shape for paging/search.
+ */
+internal fun documentReferencePromptText(
+    document: UIMessagePart.Document,
+    workspacePath: String?,
+    snapshot: DocumentTextSnapshot,
+): String = buildString {
+    val pathAttr = workspacePath?.let { " path=\"$it\"" } ?: ""
+    val pagesAttr = snapshot.pageCount?.let { " pages=\"$it\"" } ?: ""
+    append(
+        "This uploaded document is too large to inline, so only a preview is included below. " +
+            "Read the rest with the read_document tool using file_id=\"${document.documentShortId}\" " +
+            "(pass offset to page through it, or query to search it). " +
+            "The copy stays in the app-private upload directory" +
+            (workspacePath?.let { " at path `$it`" } ?: "") +
+            "; do not upload it to a remote workspace.\n",
+    )
+    append(
+        "<UploadFile id=\"${document.documentShortId}\" name=\"${document.fileName}\"" +
+            "$pathAttr chars=\"${snapshot.totalChars}\"$pagesAttr>\n",
+    )
+    append("```\n")
+    append(snapshot.excerpt)
+    append("\n")
+    append("```\n")
+    append("</UploadFile>")
+}
+
+/**
  * Reference-only prompt for a binary attachment: name, mime, size and the
  * app-private /upload path, with the read instruction. Content is never
  * inlined; the assistant reads the private copy with read_file on demand.
@@ -354,35 +285,3 @@ internal fun binaryReferencePromptText(
     )
     append("<UploadFile name=\"${document.fileName}\" mime=\"${document.mime}\"$pathAttr$sizeAttr />")
 }
-
-/**
- * Text-like documents keep the inline/reference text path; everything else
- * (archives, packages, unknown binary) is reference-only.
- */
-internal fun isBinaryDocument(document: UIMessagePart.Document): Boolean {
-    val mime = document.mime.lowercase()
-    if (mime in DocumentAsPromptTransformer.PARSER_MIMES) return false
-    if (mime.startsWith("text/")) return false
-    if (mime in TEXT_LIKE_MIMES) return false
-    val extension = document.fileName.substringAfterLast('.', "").lowercase()
-    return extension !in TEXT_LIKE_EXTENSIONS
-}
-
-private val TEXT_LIKE_MIMES = setOf(
-    "application/json",
-    "application/javascript",
-    "application/xml",
-    "application/x-yaml",
-    "application/yaml",
-    "application/toml",
-    "application/x-sh",
-)
-
-private val TEXT_LIKE_EXTENSIONS = setOf(
-    "txt", "md", "markdown", "mdx", "csv", "json", "xml", "html", "htm", "css",
-    "js", "jsx", "mjs", "cjs", "ts", "tsx", "py", "rb", "lua", "sql", "java",
-    "kt", "kts", "go", "rs", "c", "h", "cpp", "cc", "hpp", "cs", "php", "swift",
-    "dart", "sh", "bash", "zsh", "fish", "bat", "cmd", "ps1", "toml", "ini",
-    "env", "yaml", "yml", "properties", "gradle", "proto", "graphql", "gql",
-    "patch", "diff", "vue", "svelte", "log",
-)

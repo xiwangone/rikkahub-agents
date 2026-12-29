@@ -17,6 +17,8 @@ import me.rerere.ai.ui.UIMessagePart
  *   "data": {
  *     "error": "internal_error",
  *     "recovery": "abort",
+ *     "retryable": false,
+ *     "next_action": "stop_and_report",
  *     "hint": "..."
  *   }
  * }
@@ -44,7 +46,31 @@ object ToolErrorEnvelope {
     const val RECOVERY_FIX_PARAM = "fix_param"
     const val RECOVERY_ABORT = "abort"
 
-    private val RESERVED_DATA_KEYS = setOf("error", "recovery", "hint")
+    private val RESERVED_DATA_KEYS = setOf("error", "recovery", "retryable", "hint", "next_action")
+
+    // ---- data.next_action values (derived, never caller-supplied) ----
+    const val NEXT_RETRY = "retry_same_call"
+    const val NEXT_FIX_PARAMETERS = "fix_parameters_then_retry"
+    const val NEXT_CHOOSE_ANOTHER_TOOL = "choose_another_tool"
+    const val NEXT_REDUCE_INPUT = "reduce_input_then_retry"
+    const val NEXT_STOP_AND_REPORT = "stop_and_report"
+
+    /**
+     * The concrete next step for the caller, derived from recovery first
+     * and the JSON-RPC code when recovery is absent, so it can never
+     * disagree with either. Additive field: older consumers ignore it.
+     */
+    fun nextActionFor(code: Int, recovery: String?): String = when (recovery) {
+        RECOVERY_RETRY -> NEXT_RETRY
+        RECOVERY_FIX_PARAM -> NEXT_FIX_PARAMETERS
+        RECOVERY_ABORT -> NEXT_STOP_AND_REPORT
+        else -> when (code) {
+            INVALID_PARAMS, PARSE_ERROR, INVALID_REQUEST -> NEXT_FIX_PARAMETERS
+            METHOD_NOT_FOUND -> NEXT_CHOOSE_ANOTHER_TOOL
+            CONTENT_TOO_LARGE -> NEXT_REDUCE_INPUT
+            else -> NEXT_STOP_AND_REPORT
+        }
+    }
 
     /**
      * 显式指定 JSON-RPC 分类码与恢复语义。
@@ -61,7 +87,14 @@ object ToolErrorEnvelope {
         put("message", message)
         put("data", buildJsonObject {
             if (error != null) put("error", error)
-            if (recovery != null) put("recovery", recovery)
+            if (recovery != null) {
+                put("recovery", recovery)
+                // Derived, never caller-supplied: retryable is exactly
+                // "recovery == retry", so the two can never disagree.
+                // Omitted together with recovery when recovery is absent.
+                put("retryable", recovery == RECOVERY_RETRY)
+            }
+            put("next_action", nextActionFor(code, recovery))
             if (!hint.isNullOrBlank()) put("hint", hint)
             for ((k, v) in extra) {
                 if (k !in RESERVED_DATA_KEYS) put(k, v)

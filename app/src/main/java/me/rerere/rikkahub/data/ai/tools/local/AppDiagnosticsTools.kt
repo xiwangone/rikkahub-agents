@@ -121,6 +121,7 @@ fun testModelTool(
             required = emptyList(),
         )
     },
+    needsApproval = { true },
     execute = {
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val providerName = params.optString("provider")?.trim()?.takeIf { s -> s.isNotEmpty() }

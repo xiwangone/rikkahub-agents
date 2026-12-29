@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.localFileUrls
 import kotlin.uuid.Uuid
@@ -17,6 +18,8 @@ data class QueuedMessage(
     val id: Uuid = Uuid.random(),
     val parts: List<UIMessagePart>,
     val answer: Boolean = true,
+    /** 发起来源：派发时带入本轮生成，供审批层按发起方分级。未标注按外部处理。 */
+    val origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     /** 编辑中的条目不参与派发。 */
     val isEditing: Boolean = false,
     /**
@@ -92,6 +95,7 @@ class MessageQueue {
         parts: List<UIMessagePart>,
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
         if (parts.isEmptyInputMessage()) {
             reply?.complete(null)
@@ -101,6 +105,7 @@ class MessageQueue {
             messages = mutableState.value.messages + QueuedMessage(
                 parts = parts.toList(),
                 answer = answer,
+                origin = origin,
                 reply = reply,
             ),
         )

@@ -323,7 +323,8 @@ fun UIMessage.finishPendingTools(
         // 既误导模型，也污染历史。
         if (part is UIMessagePart.Tool && !part.isExecuted &&
             (part.approvalState is ToolApprovalState.Pending ||
-                part.approvalState is ToolApprovalState.Approved)
+                part.approvalState is ToolApprovalState.Approved ||
+                part.approvalState is ToolApprovalState.AutoApproved)
         ) {
             transform(part)
         } else {

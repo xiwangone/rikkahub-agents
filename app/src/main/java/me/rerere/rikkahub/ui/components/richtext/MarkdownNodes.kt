@@ -726,7 +726,7 @@ private fun AnnotatedString.Builder.appendMarkdownInlineMath(
             color = env.latexColorArgb,
         )
     if (drawables.isEmpty()) {
-        appendInlineContent(formula, "[Latex]")
+        appendInlineContent(formula, mathSourceText(formula, display = false))
         val (width, height) =
             with(env.density) {
                 assumeLatexSize(latex = formula, fontSize = fontSizePx).let {
@@ -749,7 +749,12 @@ private fun AnnotatedString.Builder.appendMarkdownInlineMath(
         drawables.forEachIndexed { index, drawable ->
             if (index > 0) append('\u200B')
             val key = "latex:${formula.hashCode()}:$index"
-            appendInlineContent(key, "[Latex]")
+            // 拆分段没有各自的源码区间：首段带完整源码，其余段用对象替换符占位，
+            // 复制时源码只出现一次，占位范围非空才能正常绘制。
+            appendInlineContent(
+                key,
+                if (index == 0) mathSourceText(formula, display = false) else "\uFFFC",
+            )
             val (width, height) =
                 with(env.density) {
                     drawable.bounds.width().toSp() to drawable.bounds.height().toSp()

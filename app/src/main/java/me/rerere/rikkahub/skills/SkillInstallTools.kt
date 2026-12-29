@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.skills
 
+import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
@@ -24,7 +25,7 @@ private const val TAG = "SkillInstallTools"
  *
  * @property autoEnabled true only when the skill was ALREADY enabled for the calling
  * assistant before the install. Installs never enable a skill themselves — the user's
- * toggle in Settings is the only thing that puts a name into enabledSkills.
+ * toggle in Settings (or a per-call-approved skill_set_enabled call) is what puts a name into enabledSkills.
  * @property updatedEnabledSkills always null: installs never modify enabledSkills.
  */
 data class AutoEnableOutcome(
@@ -56,14 +57,14 @@ fun decideAutoEnable(
     existedBefore -> AutoEnableOutcome(
         autoEnabled = false,
         detail = "Skill content was updated. It is NOT auto-enabled — turn it on in " +
-            "Settings > Assistants > Skills before calling use_skill.",
+            "Settings > Assistants > Skills, or approve a skill_set_enabled call, before calling use_skill.",
         updatedEnabledSkills = null,
     )
 
     else -> AutoEnableOutcome(
         autoEnabled = false,
         detail = "Skill installed to disk but NOT auto-enabled — turn it on in " +
-            "Settings > Assistants > Skills before calling use_skill.",
+            "Settings > Assistants > Skills, or approve a skill_set_enabled call, before calling use_skill.",
         updatedEnabledSkills = null,
     )
 }
@@ -106,7 +107,7 @@ private suspend fun applyAutoEnable(
         AutoEnableOutcome(
             autoEnabled = false,
             detail = "Skill installed but could not be auto-enabled. Toggle it on in " +
-                "Settings > Assistants > Skills before calling use_skill.",
+                "Settings > Assistants > Skills, or approve a skill_set_enabled call, before calling use_skill.",
             updatedEnabledSkills = null,
         )
     }
@@ -128,7 +129,7 @@ private fun existingSkillNames(skillManager: SkillManager): Set<String> =
  * because the source URL is whatever the LLM said it was.
  *
  * Skills are NEVER auto-enabled for the calling assistant: the user's toggle in Settings is
- * the only thing that puts a name into enabledSkills. The response reports whether the skill
+ * what puts a name into enabledSkills (besides a per-call-approved skill_set_enabled call). The response reports whether the skill
  * happens to be enabled already — see `auto_enabled` / `auto_enabled_detail`.
  */
 fun skillInstallFromUrlTool(
@@ -143,7 +144,7 @@ fun skillInstallFromUrlTool(
         frontmatter), openclaw markdown, or Hermes JSON formats. Tool names are best-effort
         transcoded to Yao equivalents. The user reviews and approves the URL + final
         skill name before save. Skills are NEVER auto-enabled — the user's toggle in
-        Settings is the only thing that enables a skill; if it is not already enabled,
+        installing never enables a skill (enabling takes the Settings toggle or a per-call-approved skill_set_enabled call); if it is not already enabled,
         `auto_enabled` is false and `auto_enabled_detail` tells where to turn it on.
         Returns
         { ok, name, format, source_url, auto_enabled, auto_enabled_detail } on success.
@@ -240,8 +241,7 @@ fun skillInstallFromTextTool(
         useful when the source is behind auth and was fetched via ssh_exec / termux_run_command /
         an MCP tool. Accepts the same three formats as skill_install_from_url (native /
         openclaw / Hermes). The user reviews + approves the source label + skill name.
-        Skills are NEVER auto-enabled — the user's toggle in Settings is the only thing
-        that enables a skill; if it is not already enabled, `auto_enabled` is false and
+        Skills are NEVER auto-enabled — installing never enables a skill (enabling takes the user's toggle in Settings or a per-call-approved skill_set_enabled call); if it is not already enabled, `auto_enabled` is false and
         `auto_enabled_detail` tells where to turn it on. Returns
         { ok, name, format, source_label, auto_enabled, auto_enabled_detail } on success.
     """.trimIndent().replace("\n", " "),
@@ -408,5 +408,137 @@ fun skillBindSourceTool(
             put("origin_type", store.readMeta(name).type.name.lowercase())
         }
         listOf(UIMessagePart.Text(payload.toString()))
+    },
+)
+
+/**
+ * Outcome of a `skill_set_enabled` decision, decoupled from the DataStore
+ * write so it can be unit-tested against plain sets.
+ *
+ * @property canonicalName installed skill name as stored on disk (the
+ *   caller's spelling may differ in case), null when not installed.
+ * @property changed true when the enabled set actually flips; a call that
+ *   asks for the state already in effect is a successful no-op.
+ * @property updatedEnabledSkills the new set to persist, null on no-op or
+ *   when the skill is not installed.
+ */
+data class SkillSetEnabledOutcome(
+    val canonicalName: String?,
+    val changed: Boolean,
+    val updatedEnabledSkills: Set<String>?,
+)
+
+/** Decide a skill enable/disable against the installed names and current set. */
+fun decideSkillSetEnabled(
+    enabledSkills: Set<String>,
+    installedNames: Collection<String>,
+    name: String,
+    enabled: Boolean,
+): SkillSetEnabledOutcome {
+    val canonical = installedNames.firstOrNull { it.equals(name, ignoreCase = true) }
+        ?: return SkillSetEnabledOutcome(null, changed = false, updatedEnabledSkills = null)
+    val currentlyEnabled = canonical in enabledSkills
+    if (currentlyEnabled == enabled) {
+        return SkillSetEnabledOutcome(canonical, changed = false, updatedEnabledSkills = null)
+    }
+    val updated = if (enabled) enabledSkills + canonical else enabledSkills - canonical
+    return SkillSetEnabledOutcome(canonical, changed = true, updatedEnabledSkills = updated)
+}
+
+/**
+ * `skill_set_enabled` — enable or disable an installed skill for the
+ * calling assistant.
+ *
+ * Enabling a skill puts its instructions (and anything they tell the
+ * assistant to do) on the assistant's surface, so every call needs
+ * per-call approval with no standing grant (NO_ALWAYS_ALLOW, same as the
+ * install tools): the user sees the exact skill name and direction on
+ * the approval card each time. Installing still never auto-enables;
+ * this tool is the explicit, approved counterpart to the Settings
+ * toggle, scoped to the calling assistant only.
+ */
+fun skillSetEnabledTool(
+    settingsStore: SettingsStore,
+    skillManager: SkillManager,
+    invocationContext: ToolInvocationContext = ToolInvocationContext.EMPTY,
+): Tool = Tool(
+    name = "skill_set_enabled",
+    description = """
+        Enable or disable an already-installed skill for this assistant.
+        Example: skill_set_enabled(name="morning-brief", enabled=true) turns the
+        installed morning-brief skill on so use_skill can load it;
+        enabled=false turns it off again. Only the calling assistant's skill
+        list changes. Every call needs per-call user approval (no Always
+        Allow): enabling a skill adds its instructions to this assistant's
+        surface. A skill that is not installed is an error (install it first
+        with skill_install_from_url / skill_install_from_text, or find names
+        with skill_search). Asking for the state already in effect succeeds
+        with changed=false. Returns { ok, name, enabled, changed }.
+    """.trimIndent().replace("\n", " "),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("name", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Installed skill name, as listed by skill_search (case-insensitive).")
+                })
+                put("enabled", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "true to enable the skill for this assistant, false to disable it.")
+                })
+            },
+            required = listOf("name", "enabled"),
+        )
+    },
+    needsApproval = { true },
+    execute = { json ->
+        val params = json.jsonObjectOrNull
+        val name = params?.optString("name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return@Tool err("missing_name", "name is required")
+        val enabled = params.optBoolean("enabled")
+            ?: return@Tool err("missing_enabled", "enabled is required (true to enable, false to disable)")
+        try {
+            val installedNames = skillManager.listSkills().map { it.name }
+            val settings = settingsStore.settingsFlow.first()
+            val assistant = settings.resolveAssistantFor(invocationContext.callerAssistantUuid)
+            val outcome = decideSkillSetEnabled(assistant.enabledSkills, installedNames, name, enabled)
+            val canonical = outcome.canonicalName
+                ?: return@Tool err(
+                    "skill_not_found",
+                    "Skill '$name' is not installed. Installed: " +
+                        installedNames.take(20).joinToString(", ").ifEmpty { "(none)" } +
+                        ". Use skill_search to find skills, or install one first.",
+                )
+            val updated = outcome.updatedEnabledSkills
+            if (updated != null) {
+                settingsStore.update { current ->
+                    current.copy(
+                        assistants = current.assistants.map { a ->
+                            if (a.id == assistant.id) {
+                                // Re-derive from the live set so a concurrent
+                                // toggle is not clobbered by the snapshot.
+                                val live = if (enabled) a.enabledSkills + canonical
+                                else a.enabledSkills - canonical
+                                a.copy(enabledSkills = live)
+                            } else {
+                                a
+                            }
+                        }
+                    )
+                }
+            }
+            val payload = buildJsonObject {
+                put("ok", true)
+                put("name", canonical)
+                put("enabled", enabled)
+                put("changed", outcome.changed)
+            }
+            listOf(UIMessagePart.Text(payload.toString()))
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "skill_set_enabled failed for '$name'", t)
+            err("tool_failed", "Could not ${if (enabled) "enable" else "disable"} skill '$name': ${t.message ?: t::class.simpleName}")
+        }
     },
 )

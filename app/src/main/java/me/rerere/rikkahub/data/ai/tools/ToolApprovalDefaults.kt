@@ -38,6 +38,7 @@ object ToolApprovalDefaults {
         // Per-send approval keeps the consent attached to the actual command text;
         // users who trust a session can grant chat/always scope like ssh_exec.
         "termux_session_send",
+        "termux_session_kill",  // ends a live shell session (and whatever runs in it)
         "transcribe_audio_file",  // shells out to whisper-cli via Termux; reads arbitrary audio files
         "eval_javascript",
 
@@ -109,6 +110,9 @@ object ToolApprovalDefaults {
         "seek_media",
         // get_media_status is read-only — no approval needed
         "post_notification",
+        "show_toast",        // intrusive on-screen popup, same family as post_notification
+        "update_app_icon",   // changes the launcher icon, same family as set_wallpaper
+        "test_model",        // fires real requests at a provider endpoint (cost + credential use)
 
         // Privacy reads — PII leaves the device into the model's context
         "list_call_log",
@@ -183,6 +187,7 @@ object ToolApprovalDefaults {
         "mcp_delete",
         "mcp_set_enabled",
         "mcp_set_tool_approval",
+        "mcp_test",  // force-reconnects a server: tears down the live client and re-syncs
 
         // External Automation Intent API — flipping any of these changes who can fire
         // the assistant from outside the app. Privilege-escalation surface, requires
@@ -236,6 +241,9 @@ object ToolApprovalDefaults {
         "skill_install_from_url",
         "skill_install_from_text",
         "skill_bind_source",
+        // Enabling a skill adds its instructions to the assistant surface;
+        // per-call approval, no standing grant (NO_ALWAYS_ALLOW below).
+        "skill_set_enabled",
         // Quick-script / quick-command writes plant code that later runs on SSH hosts
         // from a chip tap; per-call approval, no standing grant.
         "quick_script_save",
@@ -329,6 +337,22 @@ object ToolApprovalDefaults {
         "vault_gen_key",
         "vault_pgp_sign",
         "vault_pgp_decrypt",
+        // Credential-use exec tools + ACP delegation. Their factories already set
+        // needsApproval { true } and they are in NO_ALWAYS_ALLOW below, but they
+        // were missing here, so name-based checks (requiresApproval /
+        // requiresHeadlessAuthorization / discovery) disagreed with the factories.
+        "vault_ssh_exec",
+        "vault_http_exec",
+        "vault_totp_code",
+        "acp_subagent",
+        // Delete-class tools are centrally gated even when a factory or a
+        // per-workspace switch would otherwise let them through; see
+        // NO_ALWAYS_ALLOW for the per-call contract.
+        "workspace_delete_file",
+        // compose_steps runs other tools: its own approval is parameter-aware
+        // (only when a step needs approval), registered here so name-based
+        // checks agree that it can require approval.
+        "compose_steps",
     )
 
     /**
@@ -355,6 +379,10 @@ object ToolApprovalDefaults {
         "skill_install_from_url",
         "skill_install_from_text",
         "skill_bind_source",
+        // skill_set_enabled flips which skill instructions ride along with
+        // the assistant; a standing grant would let an unattended turn
+        // enable a skill the user never reviewed for this assistant.
+        "skill_set_enabled",
         // Quick-script / quick-command writes plant code that later runs on SSH hosts
         // from a chip tap; per-call approval, no standing grant.
         "quick_script_save",
@@ -414,6 +442,24 @@ object ToolApprovalDefaults {
         "external_automation_set_enabled",
         "external_automation_add_trusted_package",
         "external_automation_remove_trusted_package",
+        // Delete-class tools: deletion is irreversible, so every call is
+        // confirmed on its own; a standing grant must not let one bad turn
+        // delete several targets in a row. Deliberately excluded:
+        // keyboard_delete (a backspace key press, not data deletion) and
+        // vault_delete_file_export (cleanup of a temporary plaintext export;
+        // gating it would leave plaintext on disk longer).
+        "delete_file",
+        "batch_delete",
+        "delete_job",
+        "delete_ssh_host",
+        "mcp_delete",
+        "workflow_delete",
+        "workspace_delete_file",
+        "telegram_delete_commands",
+        // compose_steps aggregates other tools into one call: approval is
+        // per compose call (the card shows every step), never a standing
+        // grant that later steps could ride on.
+        "compose_steps",
     )
 
     /**
@@ -424,6 +470,7 @@ object ToolApprovalDefaults {
      * persistence, not tool kind).
      */
     val NO_CHAT_SCOPE: Set<String> = setOf(
+        "compose_steps",
         "vault_export_env",
         "vault_export_loadcreds",
         "vault_export_file",
@@ -592,8 +639,9 @@ object ToolApprovalDefaults {
      *
      * True when the central policy gates the tool ([requiresApproval]) or the
      * tool can never be blanket-approved ([isAutoApprovable] == false — the
-     * NO_ALWAYS_ALLOW set, whose members' factories all set needsApproval
-     * { true } but which are NOT all in ALWAYS_ASK, e.g. vault_ssh_exec).
+     * NO_ALWAYS_ALLOW set, whose members are also registered in ALWAYS_ASK;
+     * the second arm is kept so a future NO_ALWAYS_ALLOW entry is flagged even
+     * if its ALWAYS_ASK registration is forgotten).
      *
      * Known gap (by design; the fire-time check is authoritative and catches
      * it): a tool whose factory lambda returns true but which is in neither
@@ -643,3 +691,107 @@ object ToolApprovalDefaults {
         }.trim()
     }
 }
+
+/**
+ * 快速模型预审的资格判定：返回 false 的调用永不预审放行，一律人工确认。
+ *
+ * 预审只能看到工具名、参数与对话摘要，看不到执行现场，因此以下类别直接排除，
+ * 不靠预审模型临场判断：
+ *  - [ToolApprovalDefaults.NO_ALWAYS_ALLOW]（含 [ToolApprovalDefaults.NO_CHAT_SCOPE]）：逐次确认是其既有契约；
+ *  - `ask_user`：等的是用户本人作答；
+ *  - 凭证类：`vault_*`、`keystore_*`、`telegram_set_token`，以及参数里带
+ *    `$$` 凭证引用的调用（引用会在执行时展开成凭证值）；
+ *  - `mcp__*` 中转工具与 MCP 配置写操作：服务端工具面不透明，描述文本也不可信；
+ *  - 埋未来执行的写操作：定时任务、工作流、子代理分发——放行等于替未来的
+ *    无人值守运行做决定；
+ *  - 目标上下文不在参数里的界面/浏览器/键盘控制与 `run_js`：参数只有坐标、
+ *    选择器或技能名，预审无从判断实际作用对象；
+ *  - SSH 主机条目管理：条目决定凭证发往何处（保存已在 [ToolApprovalDefaults.NO_ALWAYS_ALLOW]）。
+ *
+ * 其余需要确认的调用（shell、文件、SSH 执行、发送、隐私读取等）可送预审，
+ * 由预审按「是否明确安全」决定放行或转人工。
+ */
+internal fun isToolApprovalReviewEligible(toolName: String, input: String): Boolean {
+    if (toolName == "ask_user") return false
+    if (!ToolApprovalDefaults.isAutoApprovable(toolName)) return false
+    if (toolName.startsWith("vault_") || toolName.startsWith("keystore_")) return false
+    if (toolName.startsWith("mcp__") || toolName.startsWith("mcp_")) return false
+    if (toolName.startsWith("workflow_") || toolName.startsWith("schedule_job")) return false
+    if (toolName.startsWith("keyboard_") || toolName.startsWith("browser_")) return false
+    if (toolName in REVIEW_INELIGIBLE_TOOLS) return false
+    if (input.contains("$$")) return false
+    return true
+}
+
+private val REVIEW_INELIGIBLE_TOOLS: Set<String> = setOf(
+    "telegram_set_token",
+    "subagent_dispatch",
+    "run_js",
+    // 界面控制：参数只有坐标/手势，作用对象不在参数里
+    "tap",
+    "long_press",
+    "swipe",
+    "scroll",
+    "set_text",
+    "click_node",
+    "click_and_read",
+    "global_action",
+    "phone_use",
+    // SSH 主机条目管理（保存已在 NO_ALWAYS_ALLOW）
+    "delete_ssh_host",
+    "ssh_forget_host_key",
+    // 定时任务的其余写操作（创建类已由 schedule_job 前缀覆盖）
+    "delete_job",
+    "pause_job",
+    "resume_job",
+    "trigger_job_now",
+)
+
+/**
+ * Tools whose implementation honours `dry_run=true` as a pure preview
+ * (no side effects). Only these may skip approval for a dry run: a
+ * caller adding `dry_run=true` to any other tool must not bypass the
+ * gate, because that tool would ignore the flag and execute for real.
+ * MCP-relayed tools are never listed: their parameter semantics are
+ * opaque to us.
+ */
+val DRY_RUN_PREVIEW_TOOLS: Set<String> = setOf(
+    "delete_file",
+    "batch_copy",
+    "batch_move",
+    "batch_delete",
+    "workspace_delete_file",
+    "vault_credential_normalize_names",
+    "vault_credential_organize",
+    "vault_import_loadcreds",
+)
+
+/** Dry-run tools that preview by default when `dry_run` is omitted. */
+private val DRY_RUN_DEFAULT_TOOLS: Set<String> = setOf(
+    "vault_credential_normalize_names",
+    "vault_credential_organize",
+)
+
+/**
+ * True when this call is a dry-run preview of a tool that implements
+ * one, so it needs no approval. `dry_run` must be the JSON boolean
+ * true (or omitted for default-preview tools); a string or any other
+ * shape does not count.
+ */
+internal fun isDryRunPreview(toolName: String, args: kotlinx.serialization.json.JsonElement?): Boolean {
+    if (toolName !in DRY_RUN_PREVIEW_TOOLS) return false
+    val obj = args as? kotlinx.serialization.json.JsonObject ?: return false
+    val dryRun = obj["dry_run"] as? kotlinx.serialization.json.JsonPrimitive
+    if (dryRun == null) return toolName in DRY_RUN_DEFAULT_TOOLS
+    return !dryRun.isString &&
+        dryRun.content == "true"
+}
+
+/**
+ * Parameter-aware approval decision: the name rule, minus dry-run
+ * previews. Factories and assembly layers use this instead of a
+ * constant true so `dry_run=true` previews run without a prompt while
+ * the real call still asks.
+ */
+internal fun needsApprovalFor(toolName: String, args: kotlinx.serialization.json.JsonElement?): Boolean =
+    ToolApprovalDefaults.requiresApproval(toolName) && !isDryRunPreview(toolName, args)

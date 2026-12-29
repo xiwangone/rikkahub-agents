@@ -22,6 +22,8 @@ class TransformerContext(
     // 本轮请求里模型是否真的能按 path 读取文件（下发的工具集中含工作区文件读取工具）。
     // 由请求装配点从**最终工具列表**算出，transformer 不自己猜助手配置。
     val hasReadableFileTool: Boolean = false,
+    // 本轮最终工具集中是否真的含 read_document；长附件只在为 true 时降为预览。
+    val canReadDocuments: Boolean = false,
 )
 
 interface MessageTransformer {
@@ -94,6 +96,7 @@ suspend fun List<UIMessage>.transforms(
     workspaceCwd: String? = null,
     conversationExtraWorkspaceIds: Set<Uuid> = emptySet(),
     hasReadableFileTool: Boolean = false,
+    canReadDocuments: Boolean = false,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
@@ -106,6 +109,7 @@ suspend fun List<UIMessage>.transforms(
         workspaceCwd = workspaceCwd,
         conversationExtraWorkspaceIds = conversationExtraWorkspaceIds,
         hasReadableFileTool = hasReadableFileTool,
+        canReadDocuments = canReadDocuments,
     )
     return transformers.fold(this) { acc, transformer ->
         transformer.transform(ctx, acc)

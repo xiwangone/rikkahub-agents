@@ -51,12 +51,28 @@ object ScheduleJobValidator {
         knownToolNames: List<String>,
         approval: ToolApprovalDefaults.HeadlessApprovalSnapshot,
     ): ValidationError? {
-        val mode = (input["mode"] as? JsonPrimitive)?.contentOrNull
-        if (mode != "llm" && mode != "direct") return ValidationError("bad_mode", "mode must be 'llm' or 'direct'")
+        val mode = resolvedMode(input)
+            ?: return ValidationError(
+                "bad_mode",
+                "action must be 'llm' or 'direct' (legacy field name: mode)",
+            )
         return when (mode) {
             "llm" -> validateLlm(input)
             else -> validateDirect(input, knownToolNames, approval)
         }
+    }
+
+    /**
+     * Unified schedule_job mode: `action` is canonical, `mode` is the legacy
+     * field name kept for compatibility. Both present and disagreeing, or
+     * neither present, resolves to null.
+     */
+    fun resolvedMode(input: JsonObject): String? {
+        val action = (input["action"] as? JsonPrimitive)?.contentOrNull
+        val mode = (input["mode"] as? JsonPrimitive)?.contentOrNull
+        if (action != null && mode != null && action != mode) return null
+        val resolved = action ?: mode
+        return resolved?.takeIf { it == "llm" || it == "direct" }
     }
 
     /** Validates mode='direct' inputs. Expects no 'mode' field (fixed by tool). */
@@ -352,6 +368,7 @@ fun scheduleJobDirectTool(
 ): Tool = Tool(
     name = "schedule_job_direct",
     description = """
+        Alias of schedule_job with action="direct"; prefer schedule_job for new callers.
         Schedule a recurring or one-shot job that runs a fixed list of tool calls at
         fire time. Deterministic — no model reasoning involved. timing: 'once'
         (at_unix_ms) or cron (5-field, aliases @hourly/@daily/@every 30m). Timezone
@@ -405,6 +422,7 @@ fun scheduleJobLlmTool(
 ): Tool = Tool(
     name = "schedule_job_llm",
     description = """
+        Alias of schedule_job with action="llm"; prefer schedule_job for new callers.
         Schedule a recurring or one-shot job that prompts an assistant at fire time.
         The assistant reasons about what to do when the job fires — prefer for tasks
         where the exact steps can't be fixed in advance. timing: 'once' (at_unix_ms)
@@ -435,9 +453,9 @@ fun scheduleJobLlmTool(
 )
 
 /**
- * Legacy entrypoint kept for backward compatibility. Dispatches on the mode field
- * to the direct/llm implementation. Prefer schedule_job_direct / schedule_job_llm
- * for new callers — the mode field is redundant there.
+ * Unified scheduling entrypoint. `action` selects direct (fixed tool calls)
+ * or llm (prompt at fire time); the legacy `mode` field is still accepted.
+ * schedule_job_direct / schedule_job_llm remain as aliases for compatibility.
  */
 fun scheduleJobTool(
     repo: ScheduledJobRepository,
@@ -448,12 +466,13 @@ fun scheduleJobTool(
 ): Tool = Tool(
     name = "schedule_job",
     description = """
-        Schedule a recurring or one-shot job. mode: 'direct' (fixed tool calls at fire
+        Schedule a recurring or one-shot job. action: 'direct' (fixed tool calls at fire
         time — prefer for deterministic side effects) or 'llm' (prompts an assistant for
-        reasoning tasks). timing: 'once' or cron (5-field, aliases @hourly/@daily/@every 30m).
+        reasoning tasks); the legacy field name 'mode' is accepted as an alias for action.
+        timing: 'once' or cron (5-field, aliases @hourly/@daily/@every 30m).
         Timezone defaults to device; pass IANA id to override. catchup governs missed
         windows after reboot/process kill: skip / fire_once / fire_all.
-        Prefer schedule_job_direct / schedule_job_llm for new callers.
+        Example: {"name":"morning","action":"llm","prompt":"Summarize today","schedule_type":"cron","cron_expression":"@daily"}
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -462,7 +481,14 @@ fun scheduleJobTool(
                 put("description", buildJsonObject { put("type","string") })
                 put("tags", buildJsonObject { put("type","array"); put("items", buildJsonObject { put("type","string") }) })
                 put("assistant_id", buildJsonObject { put("type","string") })
-                put("mode", buildJsonObject { put("type","string"); put("enum", buildJsonArray { add("llm"); add("direct") }) })
+                put("action", buildJsonObject {
+                    put("type","string"); put("enum", buildJsonArray { add("llm"); add("direct") })
+                    put("description", "direct = fixed tool calls at fire time; llm = prompt an assistant")
+                })
+                put("mode", buildJsonObject {
+                    put("type","string"); put("enum", buildJsonArray { add("llm"); add("direct") })
+                    put("description", "Legacy alias for action; prefer action")
+                })
                 put("prompt", buildJsonObject {
                     put("type","string")
                     put("description", "Prompt sent to the assistant when the job fires")
@@ -487,7 +513,7 @@ fun scheduleJobTool(
                 scheduleTimingProperties().forEach { (k, v) -> put(k, v) }
                 put("task_auth", taskAuthProperty())
             },
-            required = listOf("name","mode","schedule_type"),
+            required = listOf("name","schedule_type"),
         )
     },
     execute = { input ->
@@ -495,7 +521,7 @@ fun scheduleJobTool(
         ScheduleJobValidator.validate(obj, knownToolNamesProvider(), approvalSnapshot())?.let { err ->
             return@Tool textPart(errEnvelope(err.code, err.detail, err.extra))
         }
-        val mode = (obj["mode"] as? JsonPrimitive)?.contentOrNull ?: error("mode is required")
+        val mode = ScheduleJobValidator.resolvedMode(obj) ?: error("action is required")
         textPart(createScheduledJob(repo, scheduler, settingsStore, obj, mode))
     },
 )

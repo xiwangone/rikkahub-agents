@@ -501,6 +501,7 @@ fun termuxSessionKillTool(context: Context): Tool = Tool(
             put("session_id", buildJsonObject { put("type", "string"); put("description", "Session id to kill.") })
         })
     },
+    needsApproval = { true },
     execute = { input ->
         preflight(context)?.let { return@Tool it }
         val session = input.jsonObjectOrNull?.optString("session_id")

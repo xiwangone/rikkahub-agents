@@ -43,6 +43,10 @@ data class SubAgentRun(
     val elevated: Boolean = false,
     /** 生效工作区与父会话相同 → 写入可能互相覆盖（互踩风险可见化） */
     val sameWorkspaceAsParent: Boolean = false,
+    /** Run family sharing this registry: "subagent" (in-app) or "acp" (external agent on a saved SSH host). */
+    val kind: String = "subagent",
+    /** Saved SSH host name for kind="acp" runs; null for in-app sub-agents. */
+    val hostName: String? = null,
 )
 
 @Serializable
@@ -97,6 +101,10 @@ object SubAgentDefaults {
         "workspace_edit_file",
         "workspace_apply_edits",
         "workspace_create_folder",
+        "workspace_move_file",
+        "workspace_copy_file",
+        // workspace_delete_file 不进默认集: 删除不可逆且默认审批, headless 自动批准
+        // 会绕过它; 需要时显式声明。
     )
 
     /**

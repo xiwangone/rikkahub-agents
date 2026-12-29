@@ -25,6 +25,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -32,9 +34,16 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
+import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
+import me.rerere.rikkahub.subagent.SubAgentDefaults
+import me.rerere.rikkahub.subagent.SubAgentRegistry
+import me.rerere.rikkahub.subagent.SubAgentRun
+import me.rerere.rikkahub.subagent.SubAgentStatus
+import me.rerere.rikkahub.subagent.encodeRun
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.SshPlatform
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
@@ -79,14 +88,27 @@ fun acpSubagentTool(
     repo: SshHostRepository,
     vaultRepository: CredentialVaultRepository,
     settingsStore: SettingsStore,
+    // Background dispatch shares the sub-agent registry (status/result/cancel
+    // semantics and the global concurrency cap) and runs on the app scope so
+    // it survives the dispatching turn. Null registry/scope = foreground only;
+    // a background request then fails visibly instead of silently blocking.
+    registry: SubAgentRegistry? = null,
+    appScope: CoroutineScope? = null,
+    callerContext: ToolInvocationContext = ToolInvocationContext.EMPTY,
 ): Tool = Tool(
     name = ACP_SUBAGENT_TOOL_NAME,
     description =
         "Delegate one task to an ACP sub-agent running on a saved SSH host and return its " +
             "final text. The sub-agent works in the given remote working directory with its " +
-            "own tools; this call blocks until it finishes or times out. Use it for " +
-            "self-contained coding or investigation tasks on that host. Approval is required " +
-            "for every call and shows the destination endpoint, remote command and task.",
+            "own tools. By default this call blocks until it finishes or times out; with " +
+            "run_in_background=true it returns immediately with a run id to poll with " +
+            "acp_subagent_get (list with acp_subagent_list, stop with acp_subagent_cancel), " +
+            "mirroring subagent_dispatch. Use it for self-contained coding or investigation " +
+            "tasks on that host. Approval is required for every call (background included, " +
+            "no Always Allow) and shows the destination endpoint, remote command and task. " +
+            "Examples: foreground {task: 'Fix the failing parser tests and report the diff'}; " +
+            "background {task: 'Audit the repo for TODOs and summarise', " +
+            "run_in_background: true, label: 'todo-audit'} then acp_subagent_get(id).",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -96,6 +118,8 @@ fun acpSubagentTool(
                 put("model", buildJsonObject { put("type", "string"); put("description", "Model id offered by the sub-agent; omit to use the configured default or the agent default") })
                 put("mode", buildJsonObject { put("type", "string"); put("description", "Mode id offered by the sub-agent (for example default/accept_edits/plan); omit to keep the agent default") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout in seconds (default 600, max 1800)") })
+                put("run_in_background", buildJsonObject { put("type", "boolean"); put("description", "Default false: block until the sub-agent finishes. True: dispatch in the background and return the run id immediately; poll acp_subagent_get for status/result, acp_subagent_cancel to stop it.") })
+                put("label", buildJsonObject { put("type", "string"); put("description", "Optional short label for a background run, shown in acp_subagent_list (max 60 chars). Omit to derive one from the task.") })
                 put("host_id", buildJsonObject { put("type", "string"); put("description", "Stable saved-host id, filled by approval preparation; when present it must match the entry host resolves to") })
                 put("host_endpoint", buildJsonObject { put("type", "string"); put("description", "Approved destination as user@host:port, filled by approval preparation") })
                 put("command", buildJsonObject { put("type", "string"); put("description", "Configured remote agent command, filled by approval preparation; execution refuses when the configured command changed since approval") })
@@ -113,7 +137,12 @@ fun acpSubagentTool(
     },
     execute = { input ->
         val params = input.jsonObjectOrNull ?: JsonObject(emptyMap())
-        listOf(UIMessagePart.Text(runAcpSubagent(context, repo, vaultRepository, settingsStore, params).toString()))
+        val result = if (params.optBoolean("run_in_background") == true) {
+            dispatchAcpBackground(context, repo, vaultRepository, settingsStore, registry, appScope, callerContext, params)
+        } else {
+            runAcpSubagent(context, repo, vaultRepository, settingsStore, params)
+        }
+        listOf(UIMessagePart.Text(result.toString()))
     },
 )
 
@@ -314,50 +343,59 @@ private suspend fun prepareAcpApproval(
     return ToolApprovalPreparation.Prepared(JsonObject(frozen))
 }
 
-private suspend fun runAcpSubagent(
-    context: Context,
-    repo: SshHostRepository,
-    vaultRepository: CredentialVaultRepository,
+private sealed interface AcpValidation {
+    data class Ready(val call: AcpCall) : AcpValidation
+    data class Refused(val envelope: JsonObject) : AcpValidation
+}
+
+/**
+ * Synchronous pre-flight shared by foreground and background dispatch:
+ * feature switch, task, configuration, cwd shape, and the approval-frozen
+ * destination snapshot. A background dispatch runs this before returning
+ * a run id, so an instantly-refusable call fails in the dispatching turn
+ * instead of surfacing later as a FAILED run nobody polls.
+ */
+private fun validateAcpCall(
     settingsStore: SettingsStore,
     params: JsonObject,
-): JsonObject {
+): AcpValidation {
     val settings = settingsStore.settingsFlow.value
     if (!settings.acpSubagentEnabled) {
-        return ToolErrors.envelopeFor(
+        return AcpValidation.Refused(ToolErrors.envelopeFor(
             error = "acp_not_enabled",
             message = "ACP sub-agent is not enabled",
             hint = "Enable it in Settings after choosing a saved SSH host and command.",
-        )
+        ))
     }
     val task = params.optString("task")?.trim().orEmpty()
     if (task.isEmpty()) {
-        return ToolErrors.envelopeFor(
+        return AcpValidation.Refused(ToolErrors.envelopeFor(
             error = "invalid_argument",
             message = "task is required",
             hint = "Pass a self-contained task description.",
-        )
+        ))
     }
     val hostName = params.optString("host")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentHostName.trim()
     val command = settings.acpSubagentCommand.trim()
     if (!acpConfigComplete(hostName, command)) {
-        return ToolErrors.envelopeFor(
+        return AcpValidation.Refused(ToolErrors.envelopeFor(
             error = "acp_not_configured",
             message = "ACP sub-agent is not configured (saved host and command are required)",
             hint = "Choose a saved SSH host and set the agent command in Settings, then retry.",
-        )
+        ))
     }
     val cwd = params.optString("cwd")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentCwd.trim().takeIf { it.isNotEmpty() }
     // The session working directory must be absolute: a relative value is
     // rejected here, an omitted one resolves to the remote login directory.
     if (cwd != null && !acpCwdIsAbsolute(cwd)) {
-        return ToolErrors.envelopeFor(
+        return AcpValidation.Refused(ToolErrors.envelopeFor(
             error = "invalid_argument",
             message = "cwd must be an absolute remote path: $cwd",
             hint = "Pass an absolute path (for example /home/user/project), " +
                 "or omit cwd to use the remote login directory.",
-        )
+        ))
     }
     val model = params.optString("model")?.trim()?.takeIf { it.isNotEmpty() }
         ?: settings.acpSubagentModel.trim().takeIf { it.isNotEmpty() }
@@ -369,14 +407,37 @@ private suspend fun runAcpSubagent(
     // approved destination to bind to and is refused, not resolved
     // against whatever the configuration points at now.
     val snapshot = acpSnapshotFromParams(params)
-        ?: return ToolErrors.envelopeFor(
+        ?: return AcpValidation.Refused(ToolErrors.envelopeFor(
             error = "acp_approval_snapshot_missing",
             message = "ACP sub-agent call has no approved destination snapshot; nothing was executed",
             hint = "Approve the call in the app so the destination host and command are shown and frozen first.",
-        )
-    acpFrozenMismatchEnvelope(snapshot, command, cwd, model, mode)?.let { return it }
-    val call = AcpCall(task, hostName, command, cwd, model, mode, timeoutSeconds, snapshot)
+        ))
+    acpFrozenMismatchEnvelope(snapshot, command, cwd, model, mode)?.let { return AcpValidation.Refused(it) }
+    return AcpValidation.Ready(AcpCall(task, hostName, command, cwd, model, mode, timeoutSeconds, snapshot))
+}
 
+private suspend fun runAcpSubagent(
+    context: Context,
+    repo: SshHostRepository,
+    vaultRepository: CredentialVaultRepository,
+    settingsStore: SettingsStore,
+    params: JsonObject,
+): JsonObject = when (val validation = validateAcpCall(settingsStore, params)) {
+    is AcpValidation.Refused -> validation.envelope
+    is AcpValidation.Ready ->
+        executeAcpCall(context, repo, vaultRepository, settingsStore, validation.call)
+}
+
+/** Run one validated call to completion (foreground body, also the background job body). */
+private suspend fun executeAcpCall(
+    context: Context,
+    repo: SshHostRepository,
+    vaultRepository: CredentialVaultRepository,
+    settingsStore: SettingsStore,
+    call: AcpCall,
+): JsonObject {
+    val hostName = call.hostName
+    val timeoutSeconds = call.timeoutSeconds
     val sessionRef = AtomicReference<Session?>(null)
     val channelRef = AtomicReference<ChannelExec?>(null)
     return try {
@@ -1151,3 +1212,265 @@ internal fun readLineCapped(
         }
     }
 }
+
+/** Terminal mapping for a background ACP run, mirroring subagent status semantics. */
+internal data class AcpBackgroundOutcome(
+    val status: SubAgentStatus,
+    /** The full foreground envelope as JSON text, so no field (text, usage, grants) is lost. */
+    val result: String,
+    val error: String?,
+)
+
+/**
+ * Map a finished ACP envelope to the registry terminal state: success is
+ * SUCCEEDED, a timeout envelope is TIMED_OUT, anything else FAILED with
+ * the envelope message as the run error.
+ */
+internal fun acpBackgroundOutcome(envelope: JsonObject): AcpBackgroundOutcome {
+    val success = (envelope["success"] as? JsonPrimitive)?.content == "true"
+    if (success) {
+        return AcpBackgroundOutcome(SubAgentStatus.SUCCEEDED, envelope.toString(), null)
+    }
+    val data = envelope["data"] as? JsonObject
+    val code = data?.optString("error")
+    val message = envelope.optString("message") ?: code ?: "ACP sub-agent failed"
+    val status = if (code == "acp_timeout") SubAgentStatus.TIMED_OUT else SubAgentStatus.FAILED
+    return AcpBackgroundOutcome(status, envelope.toString(), message)
+}
+
+/**
+ * Background dispatch: same pre-flight and approval-frozen destination as
+ * the foreground call, then the run is registered in the shared sub-agent
+ * registry (kind="acp") and executed on the app scope. Returns the run
+ * record immediately; the caller polls acp_subagent_get.
+ */
+private fun dispatchAcpBackground(
+    context: Context,
+    repo: SshHostRepository,
+    vaultRepository: CredentialVaultRepository,
+    settingsStore: SettingsStore,
+    registry: SubAgentRegistry?,
+    appScope: CoroutineScope?,
+    callerContext: ToolInvocationContext,
+    params: JsonObject,
+): JsonObject {
+    if (registry == null || appScope == null) {
+        return ToolErrors.envelopeFor(
+            error = "acp_background_unavailable",
+            message = "background ACP dispatch is not available in this context; nothing was executed",
+            hint = "Re-call without run_in_background to run in the foreground.",
+        )
+    }
+    val call = when (val validation = validateAcpCall(settingsStore, params)) {
+        is AcpValidation.Refused -> return validation.envelope
+        is AcpValidation.Ready -> validation.call
+    }
+    if (registry.globalActiveCount() >= SubAgentDefaults.GLOBAL_CONCURRENCY_CAP) {
+        return ToolErrors.envelopeFor(
+            error = "global_cap_reached",
+            message = "max ${SubAgentDefaults.GLOBAL_CONCURRENCY_CAP} concurrent sub-agents " +
+                "(in-app and ACP combined) across all assistants; nothing was dispatched",
+            hint = "Wait for a running sub-agent to finish, or cancel one, then retry.",
+        )
+    }
+    val label = params.optString("label")?.trim()?.takeIf { it.isNotEmpty() }
+        ?.take(SubAgentDefaults.MAX_LABEL_LENGTH)
+        ?: call.task.take(SubAgentDefaults.MAX_LABEL_LENGTH)
+    val run = SubAgentRun(
+        id = kotlin.uuid.Uuid.random().toString(),
+        parentChatId = callerContext.callerConversationId,
+        parentAssistantId = callerContext.callerAssistantId.orEmpty(),
+        label = label,
+        task = call.task,
+        modelId = call.model,
+        tools = null,
+        runInBackground = true,
+        timeoutSeconds = call.timeoutSeconds,
+        // One prompt turn; trip_count mirrors the sub-agent record shape.
+        maxTrips = 1,
+        status = SubAgentStatus.PENDING,
+        startedAtMs = System.currentTimeMillis(),
+        kind = "acp",
+        hostName = call.hostName,
+    )
+    registry.addPending(run)
+    val job = appScope.launch(Dispatchers.IO) {
+        runAcpBackgroundJob(context, repo, vaultRepository, settingsStore, registry, run.id, call)
+    }
+    registry.setJob(run.id, job)
+    val current = registry.get(run.id) ?: run
+    return JsonObject(encodeRun(current) + ("poll_with" to JsonPrimitive("acp_subagent_get")))
+}
+
+/** Background job body: RUNNING, then exactly one terminal transition. */
+private suspend fun runAcpBackgroundJob(
+    context: Context,
+    repo: SshHostRepository,
+    vaultRepository: CredentialVaultRepository,
+    settingsStore: SettingsStore,
+    registry: SubAgentRegistry,
+    runId: String,
+    call: AcpCall,
+) {
+    registry.update(runId) { existing ->
+        if (existing.status == SubAgentStatus.PENDING) {
+            existing.copy(status = SubAgentStatus.RUNNING, tripCount = 1)
+        } else {
+            existing
+        }
+    }
+    try {
+        // runCatching keeps every failure on the terminal-state path below
+        // (a background run must never stay RUNNING because its job threw);
+        // cancellation is rethrown after marking, never swallowed.
+        val result = runCatching {
+            executeAcpCall(context, repo, vaultRepository, settingsStore, call)
+        }
+        val failure = result.exceptionOrNull()
+        if (failure is CancellationException) {
+            registry.update(runId) { existing ->
+                if (existing.status == SubAgentStatus.RUNNING || existing.status == SubAgentStatus.PENDING) {
+                    existing.copy(
+                        status = SubAgentStatus.CANCELLED,
+                        finishedAtMs = System.currentTimeMillis(),
+                    )
+                } else {
+                    existing
+                }
+            }
+            throw failure
+        }
+        if (failure != null) {
+            AppLog.w(TAG_ACP, "background ACP run $runId failed", failure)
+            registry.update(runId) { existing ->
+                if (existing.status == SubAgentStatus.CANCELLED) {
+                    existing
+                } else {
+                    existing.copy(
+                        status = SubAgentStatus.FAILED,
+                        error = failure.message ?: failure::class.simpleName ?: "ACP sub-agent failed",
+                        finishedAtMs = System.currentTimeMillis(),
+                    )
+                }
+            }
+            return
+        }
+        val outcome = acpBackgroundOutcome(result.getOrThrow())
+        registry.update(runId) { existing ->
+            // A cancel that landed first owns the terminal state.
+            if (existing.status == SubAgentStatus.CANCELLED) {
+                existing
+            } else {
+                existing.copy(
+                    status = outcome.status,
+                    result = outcome.result,
+                    error = outcome.error,
+                    finishedAtMs = System.currentTimeMillis(),
+                )
+            }
+        }
+    } finally {
+        registry.clearJob(runId)
+    }
+}
+
+private fun acpRunOrNull(registry: SubAgentRegistry, id: String): SubAgentRun? =
+    registry.get(id)?.takeIf { it.kind == "acp" }
+
+fun acpSubagentListTool(registry: SubAgentRegistry): Tool = Tool(
+    name = "acp_subagent_list",
+    description = "List background ACP sub-agent runs (dispatched with acp_subagent " +
+        "run_in_background=true). Set active_only=true to omit terminal runs. " +
+        "Read-only. Example: acp_subagent_list(active_only=true).",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("active_only", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Default false (all ACP runs). True: only pending/running runs, omit terminal ones.")
+                })
+            },
+            required = emptyList(),
+        )
+    },
+    execute = { args ->
+        val activeOnly = args.jsonObjectOrNull?.optBoolean("active_only") ?: false
+        val list = registry.list(activeOnly).filter { it.kind == "acp" }
+        val arr = buildJsonArray {
+            list.forEach { run ->
+                addJsonObject {
+                    put("id", run.id)
+                    put("kind", run.kind)
+                    run.hostName?.let { put("host", it) }
+                    put("label", run.label)
+                    put("status", run.status.name)
+                    run.modelId?.let { put("model_id", it) }
+                    put("started_at_ms", run.startedAtMs)
+                    put("trip_count", run.tripCount)
+                }
+            }
+        }
+        listOf(UIMessagePart.Text(buildJsonObject { put("runs", arr) }.toString()))
+    },
+)
+
+fun acpSubagentGetTool(registry: SubAgentRegistry): Tool = Tool(
+    name = "acp_subagent_get",
+    description = "Fetch one background ACP sub-agent run by id: status " +
+        "(PENDING/RUNNING/SUCCEEDED/FAILED/TIMED_OUT/CANCELLED), host, label, " +
+        "and on completion result (the same JSON envelope a foreground " +
+        "acp_subagent call returns, as text) plus error when it failed. " +
+        "Read-only. Example: acp_subagent_get(id=<run id from dispatch>).",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Run id returned by a background acp_subagent dispatch or listed by acp_subagent_list.")
+                })
+            },
+            required = listOf("id"),
+        )
+    },
+    execute = { args ->
+        val id = args.jsonObjectOrNull?.optString("id")
+            ?: return@Tool ToolErrors.partsFor("invalid_id", "id is required")
+        val run = acpRunOrNull(registry, id)
+            ?: return@Tool ToolErrors.partsFor("unknown_id", "no ACP sub-agent run with id $id")
+        listOf(UIMessagePart.Text(encodeRun(run).toString()))
+    },
+)
+
+fun acpSubagentCancelTool(registry: SubAgentRegistry): Tool = Tool(
+    name = "acp_subagent_cancel",
+    description = "Cancel a running background ACP sub-agent by id. The run is " +
+        "marked CANCELLED and its SSH channel is closed, ending the remote " +
+        "agent process. Safe to call on already-terminal runs (returns " +
+        "ok=false, nothing changes). No approval required, mirroring " +
+        "subagent_cancel. Example: acp_subagent_cancel(id=<run id>).",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Run id returned by a background acp_subagent dispatch or listed by acp_subagent_list.")
+                })
+            },
+            required = listOf("id"),
+        )
+    },
+    execute = { args ->
+        val id = args.jsonObjectOrNull?.optString("id")
+            ?: return@Tool ToolErrors.partsFor("invalid_id", "id is required")
+        val cancelled = acpRunOrNull(registry, id) != null && registry.requestCancel(id)
+        if (cancelled) {
+            registry.update(id) {
+                it.copy(status = SubAgentStatus.CANCELLED, finishedAtMs = System.currentTimeMillis())
+            }
+        }
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("ok", cancelled)
+            put("id", id)
+        }.toString()))
+    },
+)

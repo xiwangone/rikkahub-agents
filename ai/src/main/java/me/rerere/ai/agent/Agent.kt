@@ -142,6 +142,20 @@ interface AgentHooks {
     }
 
     /**
+     * 一批工具已判定为等待确认（[ToolApprovalState.Pending]）后、收尾等待之前调用，
+     * 返回各调用 id 的预审结果；只有结果为放行的调用会被改成
+     * [ToolApprovalState.AutoApproved] 直接执行，其余保持等待确认。
+     *
+     * [message] 是本轮助手消息，[calls] 是其中等待确认的调用。实现方自行决定哪些类别
+     * 不参与预审（不返回结果即可）。抛出异常时循环按「全部未放行」处理，不结束运行：
+     * 预审失败的代价只能是多一次人工确认，不能把整轮生成打断。
+     */
+    suspend fun reviewApprovals(
+        message: UIMessage,
+        calls: List<UIMessagePart.Tool>,
+    ): Map<String, ApprovalReview> = emptyMap()
+
+    /**
      * 工具执行之前，按调用顺序逐个调用；续跑（消息上还挂着未执行的工具）路径同样会走到这里。
      *
      * [parsedArgs] 是循环对本次调用参数解析一次的结果（解析失败为 null），执行时直接复用，
@@ -179,6 +193,9 @@ interface AgentHooks {
      */
     fun deferGeneration(): Boolean = false
 }
+
+/** 一个工具调用的预审结果，[reason] 会随审批状态保存下来给用户看。 */
+data class ApprovalReview(val approved: Boolean, val reason: String = "")
 
 /** 一步请求的实际内容：消息与参数。 */
 data class StepRequest(

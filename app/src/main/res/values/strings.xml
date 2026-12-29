@@ -571,6 +571,7 @@
   <string name="code_block_expand">Expand</string>
   <string name="vault_desc_expand">Expand</string>
   <string name="code_block_preview">Preview</string>
+  <string name="webview_renderer_gone">Preview stopped. Tap to retry.</string>
   <string name="collapse_translation">Collapse Translation</string>
   <string name="confirm">Confirm</string>
   <string name="confirm_delete">Confirm Delete</string>
@@ -1812,6 +1813,10 @@
   <string name="assistant_page_local_tools_brightness_title">Brightness</string>
   <string name="assistant_page_local_tools_download_desc">Download files from URLs into the public Downloads folder, and save text content (notes, transcripts, jokes, scripts) as files there.</string>
   <string name="assistant_page_local_tools_download_title">Download</string>
+  <string name="assistant_page_local_tools_write_text_file_title">Write text file</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">Save text content as a file on the device (separate from Download).</string>
+  <string name="assistant_page_local_tools_compose_steps_title">Compose steps</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">Run several enabled tools in one ordered sequence with references between steps.</string>
   <string name="assistant_page_local_tools_listening_toast">Listening — speak now…</string>
   <string name="assistant_page_local_tools_section_automation">Automation</string>
   <string name="assistant_page_local_tools_cron_jobs_title">Scheduled jobs</string>
@@ -3986,6 +3991,7 @@
   <string name="mcp_page_local_server_error">Failed to start: %1$s</string>
   <string name="mcp_page_exposed_tools">Exposed tools (%1$d)</string>
   <string name="mcp_page_exposed_tools_hint">Tap to view</string>
+  <string name="mcp_page_exposed_risk_note">Risk note: exposed tools can be called by external MCP clients under your approval settings. Review the exposed list before enabling LAN or any-interface listening.</string>
   <string name="mcp_page_capability_editor_title">Model capability editor</string>
   <string name="mcp_page_capability_editor_desc">View local MCP exposure in the model capability editor</string>
   <string name="mcp_page_unnamed">Unnamed</string>
@@ -4024,6 +4030,8 @@
   <string name="mcp_tool_media_player">Media player</string>
   <string name="mcp_tool_media_scanner">Media scanner</string>
   <string name="mcp_tool_download">Download</string>
+  <string name="mcp_tool_write_text_file">Write text file</string>
+  <string name="mcp_tool_compose_steps">Compose steps</string>
   <string name="mcp_tool_location">Location</string>
   <string name="mcp_tool_contacts">Contacts</string>
   <string name="mcp_tool_call_log">Call log</string>
@@ -4551,6 +4559,10 @@
   <string name="tool_ui_workspace_list">Workspaces</string>
   <string name="tool_ui_file_info">File info</string>
   <string name="tool_ui_subagent_dispatch">Dispatch sub-agent</string>
+  <string name="tool_ui_acp_subagent_list">List external agent runs</string>
+  <string name="tool_ui_acp_subagent_get">External agent run</string>
+  <string name="tool_ui_acp_subagent_cancel">Cancel external agent run</string>
+  <string name="tool_ui_skill_set_enabled">Enable or disable skill</string>
   <string name="tool_ui_external_agent_task">Task</string>
   <string name="tool_ui_external_agent_result">Result</string>
   <string name="tool_ui_external_agent_status">Status: %1$s</string>
@@ -5917,4 +5929,11 @@ Changed: %3$s</string>
     <string name="agy_client_agent_exited">Agent exited</string>
     <string name="agy_client_channel">channel</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">Pre-review tool calls with the fast model</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">Off by default. When on, tool calls that need your confirmation are first reviewed by the fast model, which sees the tool name, a summary of its arguments and the recent conversation. Only clearly safe calls run right away; everything else still asks you. Credential tools and some other categories always ask you.</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">Also pre-review Web UI sessions</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">Off by default. When this and the pre-review switch above are both on, tool calls from your signed-in Web UI session are pre-reviewed too. Web API calls are never pre-reviewed.</string>
+    <string name="chat_page_tool_auto_approval_reviewing">Reviewing tool calls…</string>
+    <string name="chat_message_tool_auto_approved">Pre-review approved</string>
+    <string name="chat_message_tool_auto_approved_reason">Pre-review approved: %1$s</string>
 </resources>

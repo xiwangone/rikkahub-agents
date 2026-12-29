@@ -428,6 +428,7 @@
   <string name="code_block_expand">펼치기</string>
   <string name="vault_desc_expand">펼치기</string>
   <string name="code_block_preview">미리보기</string>
+  <string name="webview_renderer_gone">미리보기가 중지되었습니다. 탭하여 다시 시도하세요.</string>
   <string name="collapse_translation">번역 접기</string>
   <string name="confirm">확인</string>
   <string name="confirm_delete">삭제 확인</string>
@@ -1500,6 +1501,10 @@
   <string name="assistant_page_local_tools_dialog_dismiss">확인</string>
   <string name="assistant_page_local_tools_download_desc">URL에서 파일을 공용 다운로드 폴더로 내려받고, 텍스트 내용(메모, 전사, 농담, 스크립트)을 파일로 저장합니다.</string>
   <string name="assistant_page_local_tools_download_title">다운로드</string>
+  <string name="assistant_page_local_tools_write_text_file_title">텍스트 파일 쓰기</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">텍스트 내용을 기기의 파일로 저장합니다(다운로드와 별도 스위치).</string>
+  <string name="assistant_page_local_tools_compose_steps_title">단계 조합</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">활성화된 도구를 한 번의 호출로 순서대로 실행하고 단계 간 출력을 참조합니다.</string>
   <string name="assistant_page_local_tools_external_automation_desc">어시스턴트가 외부 자동화 Intent API를 관리할 수 있습니다 — Tasker / MacroDroid / Locale / ADB가 어시스턴트에게 RUN_TASK 인텐트를 보낼 수 있는 경로입니다. 기본값은 꺼짐. 어시스턴트는 이를 켜고, 신뢰할 수 있는 호출자 패키지를 추가하고, 최근 호출 로그를 감사할 수 있습니다.</string>
   <string name="assistant_page_local_tools_external_automation_title">외부 자동화</string>
   <string name="assistant_page_local_tools_files_desc">파일 읽기, 쓰기, 나열, 검색, 복사, 이동, 삭제.</string>
@@ -3203,6 +3208,7 @@
   <string name="mcp_page_local_server_error">시작 실패: %1$s</string>
   <string name="mcp_page_exposed_tools">노출된 도구(%1$d개)</string>
   <string name="mcp_page_exposed_tools_hint">탭하여 보기</string>
+  <string name="mcp_page_exposed_risk_note">주의: 노출된 도구는 승인 설정에 따라 외부 MCP 클라이언트가 호출할 수 있습니다. LAN 또는 모든 인터페이스 수신을 켜기 전에 노출 목록을 확인하세요.</string>
   <string name="mcp_page_capability_editor_title">모델 기능 편집기</string>
   <string name="mcp_page_capability_editor_desc">모델 기능 편집기에서 로컬 MCP 노출 상태 보기</string>
   <string name="mcp_page_unnamed">이름 없음</string>
@@ -3239,6 +3245,8 @@
   <string name="mcp_tool_media_player">미디어 재생</string>
   <string name="mcp_tool_media_scanner">미디어 검색</string>
   <string name="mcp_tool_download">다운로드</string>
+  <string name="mcp_tool_write_text_file">텍스트 파일 쓰기</string>
+  <string name="mcp_tool_compose_steps">단계 조합</string>
   <string name="mcp_tool_location">위치</string>
   <string name="mcp_tool_contacts">연락처</string>
   <string name="mcp_tool_call_log">통화 기록</string>
@@ -4411,6 +4419,10 @@
   <string name="tool_ui_workspace_list">워크스페이스 목록</string>
   <string name="tool_ui_file_info">파일 정보</string>
   <string name="tool_ui_subagent_dispatch">하위 에이전트 실행</string>
+  <string name="tool_ui_acp_subagent_list">외부 에이전트 실행 목록</string>
+  <string name="tool_ui_acp_subagent_get">외부 에이전트 실행</string>
+  <string name="tool_ui_acp_subagent_cancel">외부 에이전트 실행 취소</string>
+  <string name="tool_ui_skill_set_enabled">스킬 활성화·비활성화</string>
   <string name="tool_ui_external_agent_task">작업</string>
   <string name="tool_ui_external_agent_result">결과</string>
   <string name="tool_ui_external_agent_status">상태: %1$s</string>
@@ -5920,4 +5932,11 @@
     <string name="agy_client_agent_exited">에이전트가 종료되었습니다</string>
     <string name="agy_client_channel">채널</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">빠른 모델로 도구 호출 사전 검토</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">기본값은 꺼짐입니다. 켜면 확인이 필요한 도구 호출을 빠른 모델이 먼저 검토합니다. 모델은 도구 이름, 인수 요약, 최근 대화를 봅니다. 명확히 안전한 호출만 바로 실행되고 나머지는 계속 직접 확인합니다. 자격 증명 등 일부 범주는 항상 확인을 요청합니다.</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">Web UI 세션도 사전 검토</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">기본값은 꺼짐입니다. 위의 사전 검토 스위치와 함께 켜면 로그인한 Web UI 세션에서 시작한 도구 호출도 사전 검토됩니다. Web API 호출은 사전 검토되지 않습니다.</string>
+    <string name="chat_page_tool_auto_approval_reviewing">도구 호출 검토 중…</string>
+    <string name="chat_message_tool_auto_approved">사전 검토 승인</string>
+    <string name="chat_message_tool_auto_approved_reason">사전 검토 승인: %1$s</string>
 </resources>

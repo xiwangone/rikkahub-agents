@@ -43,6 +43,11 @@ class WorkspaceReminderTransformerTest {
         assertTrue(prompt.contains("<workspace>"))
         assertTrue(prompt.contains("proj"))
         assertTrue(prompt.contains("workspace_shell"))
+        assertTrue(prompt.contains("diff_files"))
+        assertTrue(prompt.contains("workspace_delete_file"))
+        assertTrue(prompt.contains("workspace_move_file"))
+        assertTrue(prompt.contains("workspace_copy_file"))
+        assertTrue(prompt.contains("find /workspace -name '*.kt'"))
     }
 
     @Test
@@ -158,6 +163,9 @@ class WorkspaceReminderTransformerTest {
         assertTrue(prompt.contains("status: exited"))
         assertTrue(prompt.contains("log_path"))
         assertTrue(prompt.contains("do NOT exist on the remote host"))
+        assertTrue(prompt.contains("diff_files"))
+        assertTrue(prompt.contains("workspace_delete_file"))
+        assertTrue(prompt.contains("find /home/ubuntu/app -name '*.kt'"))
     }
 
     @Test
@@ -240,6 +248,11 @@ class WorkspaceReminderTransformerTest {
         assertTrue(prompt.contains("billed by running time"))
         assertTrue(prompt.contains("Declared public ports: 8000"))
         assertTrue(prompt.contains("nothing is re-run automatically"))
+        assertTrue(prompt.contains("diff_files"))
+        assertTrue(prompt.contains("workspace_delete_file"))
+        assertTrue(prompt.contains("workspace_move_file"))
+        assertTrue(prompt.contains("workspace_copy_file"))
+        assertTrue(prompt.contains("-name '*.kt' -print"))
     }
 
     @Test

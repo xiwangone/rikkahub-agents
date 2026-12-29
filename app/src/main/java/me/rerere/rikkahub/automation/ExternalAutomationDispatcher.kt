@@ -13,6 +13,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.agentrun.AgentRunKind
 import me.rerere.rikkahub.data.agentrun.AgentRunRepository
 import me.rerere.rikkahub.data.agentrun.AgentRunStatus
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -180,7 +181,7 @@ class ExternalAutomationDispatcher(
             },
         )
         try {
-            chatService.sendMessage(conv.id, listOf(UIMessagePart.Text(prompt)))
+            chatService.sendMessage(conv.id, listOf(UIMessagePart.Text(prompt)), origin = ConversationOrigin.EXTERNAL)
             // The naive `withTimeoutOrNull { …first { it == null } }` + null-check is broken:
             // a true timeout AND a successful completion both return null, so every finished
             // run was misclassified as a timeout (failed). awaitGenerationTerminal uses a Unit

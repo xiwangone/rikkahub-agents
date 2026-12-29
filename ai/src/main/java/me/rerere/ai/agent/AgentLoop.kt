@@ -200,7 +200,42 @@ internal class AgentLoop(
             },
         )
         if (updated != current) update(updated)
-        return updated.getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
+        val pending = updated.getTools().filter { it.isPending }
+        if (pending.isEmpty()) return emptySet()
+        // 只预审本轮刚翻成 Pending 的调用：此前已在等确认的（预审未放行、或关开关
+        // 撤销回来的）不再送审，避免续跑时把人工确认悄悄换成预审放行。
+        val priorStates = current.getTools().associate { it.toolCallId to it.approvalState }
+        val reviewable = pending.filter { priorStates[it.toolCallId] is ToolApprovalState.Auto }
+        if (reviewable.isEmpty()) {
+            return pending.mapTo(LinkedHashSet()) { it.toolCallId }
+        }
+        // 预审只决定「能不能免人工确认」，不改变其余判定：未放行、没有结果、预审抛错
+        // 都保持 Pending。放行的改成 AutoApproved（带理由），与用户批准分开记录。
+        val reviews = runCatching { hooks.reviewApprovals(updated, reviewable) }
+            .getOrElse { e ->
+                if (e is CancellationException) throw e
+                AppLogger.w(TAG, "approval review failed; keeping ${reviewable.size} call(s) pending", e)
+                emptyMap()
+            }
+        val approvedIds = reviews.filterValues { it.approved }.keys
+        if (approvedIds.isEmpty()) {
+            return pending.mapTo(LinkedHashSet()) { it.toolCallId }
+        }
+        val reviewed = updated.copy(
+            parts = updated.parts.map { part ->
+                if (part is UIMessagePart.Tool && part.isPending && part.toolCallId in approvedIds) {
+                    part.copy(
+                        approvalState = ToolApprovalState.AutoApproved(
+                            reviews.getValue(part.toolCallId).reason.take(300),
+                        ),
+                    )
+                } else {
+                    part
+                }
+            },
+        )
+        update(reviewed)
+        return reviewed.getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
     }
 
     private suspend fun generateStep(): Int {
@@ -411,7 +446,7 @@ internal class AgentLoop(
             )
 
             is ToolApprovalState.Answered -> listOf(UIMessagePart.Text(state.answer))
-            ToolApprovalState.Auto, is ToolApprovalState.Approved -> guardedRun(tool)
+            ToolApprovalState.Auto, is ToolApprovalState.Approved, is ToolApprovalState.AutoApproved -> guardedRun(tool)
             ToolApprovalState.Pending -> error("Tool ${tool.toolCallId} is still waiting for approval")
         }
 

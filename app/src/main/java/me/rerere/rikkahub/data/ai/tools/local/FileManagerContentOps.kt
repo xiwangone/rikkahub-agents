@@ -13,10 +13,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
-import me.rerere.rikkahub.data.ai.tools.CREDENTIAL_WITHHELD_NOTE
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
-import me.rerere.rikkahub.data.ai.tools.isSensitiveCredentialPath
-import me.rerere.rikkahub.data.ai.tools.redactCredentialFileText
 
 /**
  * Phase 25 — content:// branches for the file-manager tools. Routed in from
@@ -28,8 +25,106 @@ import me.rerere.rikkahub.data.ai.tools.redactCredentialFileText
  * the access gate. An ungranted URI surfaces a clean `directory_not_granted` envelope.
  */
 
-private const val CONTENT_DEFAULT_READ = 65536
-private const val CONTENT_MAX_READ = 1048576
+/**
+ * Overwrite gate for content:// writes, mirroring the file:// branches:
+ * an existing document plus overwrite=false is an error ([code] is
+ * file_exists for writes, destination_exists for move/copy), checked before
+ * openOutputStream truncates anything. Null means the write may proceed.
+ */
+internal fun contentOverwriteError(exists: Boolean, overwrite: Boolean, code: String): String? =
+    if (exists && !overwrite) {
+        fmErrEnvelope(code, "Destination already exists. Pass overwrite=true to replace it.")
+    } else {
+        null
+    }
+
+/** What deleting a content:// document would remove, without deleting it. */
+internal data class ContentDeletePreview(
+    val fileCount: Int,
+    val bytes: Long,
+    val truncated: Boolean = false,
+)
+
+/**
+ * content:// delete core with the provider operations injected, so the
+ * dry_run contract (preview only, [delete] never called) is unit-testable
+ * without a DocumentsProvider.
+ */
+internal fun runContentDelete(
+    raw: String,
+    dryRun: Boolean,
+    recursive: Boolean,
+    exists: Boolean,
+    isNonEmptyDirectory: Boolean,
+    preview: () -> ContentDeletePreview,
+    delete: () -> Boolean,
+): List<UIMessagePart> {
+    if (!exists) {
+        return fmTextPart(fmErrEnvelope("not_found", "Path does not exist: $raw"))
+    }
+    if (isNonEmptyDirectory && !recursive) {
+        return fmTextPart(
+            fmErrEnvelope("not_empty", "Directory is not empty. Pass recursive=true."),
+        )
+    }
+    val previewed = runCatching { preview() }.getOrDefault(ContentDeletePreview(0, 0))
+    if (dryRun) {
+        return fmTextPart(buildJsonObject {
+            put("success", true)
+            put("dry_run", true)
+            put("path", raw)
+            put("would_delete", true)
+            put("file_count", previewed.fileCount)
+            put("bytes_freed", previewed.bytes)
+            if (previewed.truncated) put("truncated", true)
+        }.toString())
+    }
+    val ok = try {
+        delete()
+    } catch (e: Throwable) {
+        return fmTextPart(fmErrEnvelope("io_error", e.message ?: "delete failed"))
+    }
+    return if (ok) {
+        fmTextPart(buildJsonObject {
+            put("success", true)
+            put("path", raw)
+            put("deleted_count", 1)
+            put("file_count", previewed.fileCount)
+            put("bytes_freed", previewed.bytes)
+        }.toString())
+    } else {
+        fmTextPart(fmErrEnvelope("delete_failed", "DocumentsProvider refused the delete"))
+    }
+}
+
+/** Bounded preview walk over a DocumentFile tree (files counted, dirs descended). */
+private fun previewContentDelete(doc: DocumentFile): ContentDeletePreview {
+    if (!doc.isDirectory) {
+        return ContentDeletePreview(1, doc.length().coerceAtLeast(0))
+    }
+    var files = 0
+    var bytes = 0L
+    var truncated = false
+    val pending = ArrayDeque<DocumentFile>()
+    pending.addLast(doc)
+    while (pending.isNotEmpty()) {
+        val current = pending.removeFirst()
+        for (child in current.listFiles()) {
+            if (files >= 10_000) {
+                truncated = true
+                pending.clear()
+                break
+            }
+            if (child.isDirectory) {
+                pending.addLast(child)
+            } else {
+                files++
+                bytes += child.length().coerceAtLeast(0)
+            }
+        }
+    }
+    return ContentDeletePreview(files, bytes, truncated)
+}
 
 private fun guardOrNull(raw: String): List<UIMessagePart>? {
     ContentUriSafetyGuard.check(raw)?.let { v ->
@@ -73,17 +168,22 @@ internal fun listFilesContent(context: Context, raw: String, obj: JsonObject): L
 
 internal fun readFileContent(context: Context, raw: String, obj: JsonObject): List<UIMessagePart> {
     guardOrNull(raw)?.let { return it }
-    val maxBytes = (obj.optInt("max_bytes") ?: CONTENT_DEFAULT_READ)
-        .coerceIn(1, CONTENT_MAX_READ)
+    val (req, parseError) = parseReadWindow(obj)
+    if (parseError != null) return parseError
+    // parseReadWindow returns exactly one of request/error.
+    val window = requireNotNull(req) { "parseReadWindow returned neither a request nor an error" }
     var overflow = false
+    var skipped = 0L
     val bytes = try {
         val stream = ContentUriResolver.openInput(context, raw)
             ?: return fmTextPart(ContentUriResolver.notGrantedEnvelope(raw))
         stream.use { s ->
-            val b = readUpTo(s, maxBytes)
+            // Streaming skip: the offset prefix is never loaded into memory.
+            skipped = skipFully(s, window.offsetBytes)
+            val b = readUpTo(s, window.maxBytes)
             // Probe one byte past the budget so `truncated` is honest even when the
             // provider reports no SIZE column (totalSize falls back to bytes.size).
-            if (b.size == maxBytes) overflow = s.read() >= 0
+            if (b.size == window.maxBytes) overflow = s.read() >= 0
             b
         }
     } catch (_: SecurityException) {
@@ -91,45 +191,57 @@ internal fun readFileContent(context: Context, raw: String, obj: JsonObject): Li
     } catch (e: Throwable) {
         return fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
     }
-    // total size for the truncation flag
+    if (skipped < window.offsetBytes) {
+        // Offset past EOF: say so instead of returning a fake empty page.
+        return fmTextPart(
+            fmErrEnvelope(
+                "offset_out_of_range",
+                "offset_bytes ${window.offsetBytes} is past the end of the document " +
+                    "($skipped bytes available). Start at offset_bytes=0 and follow " +
+                    "next_offset_bytes.",
+            ),
+        )
+    }
     val doc = ContentUriResolver.resolve(context, raw)
-    val totalSize = doc?.length() ?: bytes.size.toLong()
-    val truncated = totalSize > maxBytes || overflow
-    val sample = bytes.take(minOf(512, bytes.size))
-    val nonPrintable = countNonPrintable(sample)
-    val isBinary = sample.isNotEmpty() && (nonPrintable.toDouble() / sample.size) > 0.15
+    val totalSize = doc?.length()?.takeIf { it > 0 }
+    val truncated = overflow ||
+        (totalSize != null && window.offsetBytes + bytes.size < totalSize)
     // A content:// URI has no filesystem path, so the credential check falls back to the
     // DocumentsProvider display name (same rule set as the file:// branch).
-    val sensitive = isSensitiveCredentialPath(doc?.name ?: raw)
-    return if (isBinary) {
-        if (sensitive) {
-            // 二进制凭据整个文件就是机密：不外带 base64，只回脱敏标记。
-            fmTextPart(buildJsonObject {
-                put("path", raw)
-                put("binary", true)
-                put("redacted", true)
-                put("bytes_read", bytes.size)
-                put("truncated", truncated)
-                put("note", CREDENTIAL_WITHHELD_NOTE)
-            }.toString())
-        } else {
-            fmTextPart(buildJsonObject {
-                put("content_base64", JBase64.getEncoder().encodeToString(bytes))
-                put("binary", true)
-                put("bytes_read", bytes.size)
-                put("truncated", truncated)
-            }.toString())
-        }
+    val sensitiveName = doc?.name ?: raw
+    if (isBinaryReadSample(bytes)) {
+        return readFileBinaryPayload(
+            sensitiveName, bytes, truncated, window.offsetBytes, totalSize,
+            displayPath = raw,
+        )
+    }
+    return readContentTextPayload(sensitiveName, bytes, window, truncated, totalSize)
+}
+
+/** Decode a text window (encoding hint + BOM) and build its chunk payload. */
+private fun readContentTextPayload(
+    sensitiveName: String,
+    bytes: ByteArray,
+    window: ReadWindowRequest,
+    truncated: Boolean,
+    totalSize: Long?,
+): List<UIMessagePart> {
+    val charset = window.encodingHint?.let { runCatching { charset(it) }.getOrNull() }
+        ?: Charsets.UTF_8
+    val isBom = window.offsetBytes == 0L && bytes.size >= 3 &&
+        bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+    val startOffset = if (isBom) 3 else 0
+    val text = String(bytes, startOffset, bytes.size - startOffset, charset)
+    return if (window.hasLineWindow) {
+        readLineChunkPayload(
+            sensitiveName, text, bytes.size, window.offsetBytes, truncated,
+            totalSize, charset.name(), window,
+        )
     } else {
-        val text = String(bytes, Charsets.UTF_8)
-        val safeText = if (sensitive) redactCredentialFileText(text) else text
-        fmTextPart(buildJsonObject {
-            put("content", safeText)
-            put("truncated", truncated)
-            put("bytes_read", bytes.size)
-            put("encoding", "UTF-8")
-            if (sensitive) put("redacted", true)
-        }.toString())
+        readTextChunkPayload(
+            sensitiveName, text, bytes.size, window.offsetBytes, truncated,
+            totalSize, charset.name(),
+        )
     }
 }
 
@@ -137,6 +249,10 @@ internal fun readFileContent(context: Context, raw: String, obj: JsonObject): Li
 
 internal fun writeBinaryFileContent(context: Context, raw: String, obj: JsonObject): List<UIMessagePart> {
     guardOrNull(raw)?.let { return it }
+    val overwrite = obj.optBoolean("overwrite") ?: false
+    val existing = ContentUriResolver.resolve(context, raw)
+    contentOverwriteError(existing?.exists() == true, overwrite, "file_exists")
+        ?.let { return fmTextPart(it) }
     val b64 = obj.optString("base64_content")
         ?: return fmTextPart(fmErrEnvelope("missing_content", "base64_content is required"))
     // Same 16 MiB pre-check (and allow_large escape hatch) as the file://
@@ -170,24 +286,15 @@ internal fun deleteFileContent(context: Context, raw: String, obj: JsonObject): 
     guardOrNull(raw)?.let { return it }
     val doc = ContentUriResolver.resolve(context, raw)
         ?: return fmTextPart(ContentUriResolver.notGrantedEnvelope(raw))
-    val recursive = obj.optBoolean("recursive") ?: false
-    if (doc.isDirectory && doc.listFiles().isNotEmpty() && !recursive) {
-        return fmTextPart(fmErrEnvelope("not_empty", "Directory is not empty. Pass recursive=true."))
-    }
-    val ok = try {
-        doc.delete()
-    } catch (e: Throwable) {
-        return fmTextPart(fmErrEnvelope("io_error", e.message ?: "delete failed"))
-    }
-    return if (ok) {
-        fmTextPart(buildJsonObject {
-            put("success", true)
-            put("path", raw)
-            put("deleted_count", 1)
-        }.toString())
-    } else {
-        fmTextPart(fmErrEnvelope("delete_failed", "DocumentsProvider refused the delete"))
-    }
+    return runContentDelete(
+        raw = raw,
+        dryRun = obj.optBoolean("dry_run") ?: false,
+        recursive = obj.optBoolean("recursive") ?: false,
+        exists = doc.exists(),
+        isNonEmptyDirectory = doc.isDirectory && doc.listFiles().isNotEmpty(),
+        preview = { previewContentDelete(doc) },
+        delete = { doc.delete() },
+    )
 }
 
 // ---------- create_directory ----------
@@ -402,10 +509,11 @@ internal fun moveOrCopyContent(
             }
         }
         else -> {
-            val expanded = AgentWorkspace.expand(rawSrc)
+            val expanded = resolveAgentReadPath(rawSrc)
             PathSafetyGuard.check(expanded)?.let {
                 return fmTextPart(fmErrEnvelope(it.code, it.detail))
             }
+            allFilesAccessGuard(expanded)?.let { return fmTextPart(it) }
             val f = java.io.File(expanded)
             if (!f.exists() || !f.isFile) {
                 return fmTextPart(fmErrEnvelope("not_found", "Source does not exist or is not a file: $rawSrc"))
@@ -422,6 +530,10 @@ internal fun moveOrCopyContent(
                 ContentUriSafetyGuard.check(rawDst)?.let {
                     return@use fmTextPart(fmErrEnvelope(it.code, it.detail))
                 }
+                val existingDst = ContentUriResolver.resolve(context, rawDst)
+                contentOverwriteError(
+                    existingDst?.exists() == true, overwrite, "destination_exists",
+                )?.let { return@use fmTextPart(it) }
                 try {
                     ContentUriResolver.openOutput(context, rawDst)
                         ?: return@use fmTextPart(ContentUriResolver.notGrantedEnvelope(rawDst))
@@ -430,10 +542,11 @@ internal fun moveOrCopyContent(
                 }
             }
             else -> {
-                val expanded = AgentWorkspace.expand(rawDst)
+                val expanded = resolveAgentReadPath(rawDst)
                 PathSafetyGuard.check(expanded)?.let {
                     return@use fmTextPart(fmErrEnvelope(it.code, it.detail))
                 }
+                allFilesAccessGuard(expanded)?.let { return@use fmTextPart(it) }
                 val f = java.io.File(expanded)
                 if (f.exists() && !overwrite) {
                     return@use fmTextPart(fmErrEnvelope("destination_exists", "Destination exists. Pass overwrite=true."))
@@ -461,7 +574,7 @@ internal fun moveOrCopyContent(
             val removed = if (rawSrc.startsWith("content://")) {
                 ContentUriResolver.resolve(context, rawSrc)?.delete() == true
             } else {
-                removeMovedSource(java.io.File(AgentWorkspace.expand(rawSrc)))
+                removeMovedSource(java.io.File(resolveAgentReadPath(rawSrc)))
             }
             if (!removed) {
                 return@use fmTextPart(fmErrEnvelope("io_error", "Moved file copied to destination but the source could not be removed: $rawSrc"))

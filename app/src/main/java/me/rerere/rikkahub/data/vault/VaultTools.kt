@@ -62,7 +62,7 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
             "Supports optional keyword search (matches name / description, case-insensitive), " +
             "optional group and type filters, and sorting. SSH key entries show their public-key SHA256 fingerprint. " +
             "Pass compact=true to print only name/group/type/use per line (no meta, vfp, description) for large vaults. " +
-            "Pass duplicates=true to also report suspicious same-group-same-length duplicates (read-only hint). " +
+            "Pass duplicates=true to also report entries holding exactly the same value, matched by value fingerprint (plaintext is never compared; read-only hint). " +
             "Results are sorted by group then name by default. " +
             "Each line shows type, usage posture (use=...), placeholder marking for unfilled values, and last_used when known. " +
             "Use to discover which credential names are available before calling vault_ssh_exec / vault_http_exec.",

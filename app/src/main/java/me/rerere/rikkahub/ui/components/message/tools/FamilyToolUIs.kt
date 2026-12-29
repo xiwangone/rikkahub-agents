@@ -44,6 +44,7 @@ import me.rerere.hugeicons.stroke.ListSetting
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.hugeicons.stroke.ShieldKey
+import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Timer01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
@@ -67,7 +68,8 @@ internal class TitledToolUI(
 
     override fun iconColorKey(context: ToolUIContext): ToolIconColor =
         when (context.tool.toolName) {
-            "vault_credential_permanent_delete" -> ToolIconColor.RED
+            "vault_credential_permanent_delete",
+            "acp_subagent_cancel" -> ToolIconColor.RED
             "vault_http_exec",
             "vault_ssh_exec",
             "get_tool_schema",
@@ -304,6 +306,18 @@ internal val AcpSubagentToolUI: ToolUIRenderer =
         iconVector = HugeIcons.Connect,
         isAcp = true,
     )
+
+internal val AcpSubagentListToolUI =
+    TitledToolUI("acp_subagent_list", R.string.tool_ui_acp_subagent_list, HugeIcons.Connect)
+
+internal val AcpSubagentGetToolUI =
+    TitledToolUI("acp_subagent_get", R.string.tool_ui_acp_subagent_get, HugeIcons.Connect)
+
+internal val AcpSubagentCancelToolUI =
+    TitledToolUI("acp_subagent_cancel", R.string.tool_ui_acp_subagent_cancel, HugeIcons.Connect)
+
+internal val SkillSetEnabledToolUI =
+    TitledToolUI("skill_set_enabled", R.string.tool_ui_skill_set_enabled, HugeIcons.Sparkles)
 
 // ACP agent tool-call kinds (read/edit/write/execute/delete) reuse the same
 // card family as the app's own tools so both render like chat-page tools.

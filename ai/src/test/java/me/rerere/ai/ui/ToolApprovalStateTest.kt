@@ -45,6 +45,20 @@ class ToolApprovalStateTest {
     }
 
     @Test
+    fun `auto-approved state can resume and round-trips with its reason`() {
+        assertTrue(ToolApprovalState.AutoApproved("lists files").canResumeToolExecution())
+        val encoded = json.encodeToString<ToolApprovalState>(ToolApprovalState.AutoApproved("lists files"))
+        assertEquals(
+            ToolApprovalState.AutoApproved("lists files"),
+            json.decodeFromString<ToolApprovalState>(encoded),
+        )
+        assertEquals(
+            ToolApprovalState.AutoApproved(""),
+            json.decodeFromString<ToolApprovalState>("""{"type":"auto_approved"}"""),
+        )
+    }
+
+    @Test
     fun `approved scope round-trips`() {
         val encoded = json.encodeToString<ToolApprovalState>(ToolApprovalState.Approved("always"))
         assertEquals(ToolApprovalState.Approved("always"), json.decodeFromString<ToolApprovalState>(encoded))

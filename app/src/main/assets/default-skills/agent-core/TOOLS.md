@@ -84,6 +84,8 @@
 - **`delete_file(path, recursive?)`** — 非空目录没有 `recursive=true` 会拒绝。
 - **`file_info(path, include_hash?)`** — stat，可选 sha256。
 - **`batch_copy`** / **`batch_move`** / **`batch_delete`** — 同操作的多文件形式：传显式 `paths` 列表，或 `root` + `pattern` glob，加目标目录。`batch_delete` 对非空目录没有 `recursive=true` 会拒绝。
+- **`batch_read`** — 一次读多个文本文件（最多 20 个路径）：单文件与总响应都有字节上限，超限的文件报 `total_cap_reached` 而不是给内容，二进制文件只报 `binary=true`。要读一组已知文件时用它，不要逐个 `read_file`。
+- **`grep_files`** — 在设备目录下搜文件内容：`query` 默认字面子串（`regex=true` 才按正则），可选 `glob` 过滤文件名；扫描文件数、单文件大小与结果数都有上限，返回 `{matches:[{path, line_number, line}], scanned_files, truncated}`。工作区内的代码搜索用 `workspace_search_code`。
 
 系统路径（`/system`、`/proc`、`/dev`、`/data/data/<其他应用>`）被无条件拦截，返回 `path_blocked` 信封。经 `..` 的路径穿越会被规范化后同样拦截。文件操作优先用这些工具而不是 `termux_run_command`——更快，不需要 shell，不依赖 Termux。
 
@@ -108,7 +110,9 @@
 - **`workspace_list`** — 列举工作区及其 id、名称和 shell 状态。
 - **`workspace_read_file`** / **`workspace_write_file`** — 读文件，或创建 / 覆盖。读取也支持图片。
 - **`workspace_edit_file`** — 精确的 `old_text` → `new_text` 替换，或原子应用的一批编辑（任一项失败则整批中止，文件绝不会被写一半）。
+- **`workspace_apply_edits`** — 跨多个文件的事务性文本编辑：全部编辑先在内存里暂存校验，任一处不匹配则一个文件都不写。同一改动横跨多文件时优先于逐个 `workspace_edit_file`。
 - **`workspace_create_folder`** / **`workspace_read_folder`** — mkdir -p，以及递归树列举。
+- **`workspace_delete_file`** / **`workspace_move_file`** / **`workspace_copy_file`** — 工作区文件区内的删除/移动/复制（精确目的地、overwrite 默认 false、delete 有 dry_run 预览）；文件区外路径仍走 `workspace_shell`。
 - **`workspace_shell`** — 在工作区内跑 shell 命令，可带 `cwd`、超时和保存的预设。任何需要真实工具链的事都优先于设备文件工具。
 - **`workspace_run_background`** / **`workspace_background_status`** / **`workspace_background_kill`** — 跨回合存活的长时进程（服务器、安装、监视器）：启动一个，记下任务 id，之后再来查，而不是阻塞对话。
 - **`workspace_search_code`** — 对工作区文件做正则搜索，返回文件 / 行 / 文本匹配。
@@ -312,6 +316,23 @@ Termux:API、Termux:Boot 等是真实的已安装包，但**没有启动器图�
 - **`external_automation_status`** — 总开关状态、哪些调用包受信任、当前限额。
 - **`external_automation_set_enabled`** — 打开或关闭该 API。
 - **`external_automation_add_trusted_package`** / **`external_automation_remove_trusted_package`** — 把调用方加入 / 移出信任列表。加包等于让它以用户身份发请求——做之前先确认。
+
+## 组合与脚本化
+
+同一件事有多种组合方式时，按「要不要模型参与、跑几次、副作用范围」选，不要默认逐个单调用：
+
+| 场景 | 用什么 | 为什么 / 注意 |
+|---|---|---|
+| 一组已知文件要读 / 复制 / 移动 / 删除 | `batch_read` / `batch_copy` / `batch_move` / `batch_delete` | 一次调用、一次审批；`paths` 显式列表或 `root`+`pattern` glob。删除先看清范围，非空目录要 `recursive=true` |
+| 在目录里找含某段文字的文件 | `grep_files`（设备）/ `workspace_search_code`（工作区） | 先定位再读，不要把整个目录读进来找 |
+| 一次改动横跨多个工作区文件 | `workspace_apply_edits` | 事务性：任一编辑不匹配则全部不写，不会留半套改动 |
+| 同一条工作区命令反复跑（构建、检查） | `workspace_shell` 的 `preset` + `preset_args` | 预设是工作区内保存的命令模板，参数用占位符填；比每轮手写整条命令稳，审批面也只看预设名与参数 |
+| 纯计算 / 数据整形（算术、JSON、字符串） | `eval_javascript` | QuickJS 沙箱，无文件与网络；不要为算个数去开 shell |
+| 要在 SSH 主机上反复跑的固定脚本 | `quick_script_save` 存好，`quick_script_run` 执行 | 脚本以快捷命令形式出现在终端里，用户点按也能跑；保存需审批，只存用户要的脚本。`quick_script_list` / `quick_script_get` / `quick_script_delete` 管理它们 |
+| 定时跑一组固定动作（不需推理） | `schedule_job_direct` | 触发时按 `actions[]` 确定性执行、不经模型；需要判断时才用 `schedule_job_llm`。定时跑脚本就把 `quick_script_run` 放进 actions，并可钉 `script_sha256` 防脚本被改后误跑 |
+| 多步流程要保存、复用、带触发条件 | `workflow_create` / `workflow_run`（`workflow_list` / `workflow_get` / `workflow_update` / `workflow_delete` 管理） | 工作流是持久化的动作序列，每步仍走各自的审批与硬线检查；一次性的顺序调用直接在对话里连着调即可，不要为跑一次就建工作流 |
+
+组合原则：能一次批量调用解决的不要拆成 N 次单调用（审批次数与上下文都省）；批量写操作先用只读工具（`batch_read`、`grep_files`、列表类）确认范围再动手；脚本化只固化已经跑通、还要再跑的命令，一次性探索直接跑。
 
 ## 通用信封结构
 

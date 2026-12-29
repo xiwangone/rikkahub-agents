@@ -30,6 +30,7 @@ import me.rerere.rikkahub.service.pendingToolSnapshot
 import me.rerere.rikkahub.service.selectMessageNode
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
+import me.rerere.rikkahub.web.currentConversationOrigin
 import me.rerere.rikkahub.web.dto.ConversationDto
 import me.rerere.rikkahub.web.dto.ConversationNodeUpdateEvent
 import me.rerere.rikkahub.web.dto.ConversationSnapshotEvent
@@ -155,7 +156,7 @@ fun Route.conversationRoutes(
             val conversation = conversationRepo.getConversationById(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null
+            val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null && !chatService.isStopping(uuid)
             call.respond(conversation.toDto(isGenerating))
         }
 
@@ -234,7 +235,7 @@ fun Route.conversationRoutes(
             )
             chatService.saveConversation(uuid, updatedConversation)
 
-            val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null
+            val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null && !chatService.isStopping(uuid)
             call.respond(HttpStatusCode.OK, updatedConversation.toDto(isGenerating))
         }
 
@@ -293,7 +294,7 @@ fun Route.conversationRoutes(
                 modeInjectionIds = request.modeInjectionIds,
                 lorebookIds = request.lorebookIds,
             )
-            chatService.sendMessage(uuid, request.parts, answer = true)
+            chatService.sendMessage(uuid, request.parts, answer = true, origin = call.currentConversationOrigin())
 
             call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
         }
@@ -365,7 +366,7 @@ fun Route.conversationRoutes(
             val message = node?.messages?.find { it.id == messageId }
                 ?: throw NotFoundException("Message not found")
 
-            chatService.regenerateAtMessage(uuid, message)
+            chatService.regenerateAtMessage(uuid, message, origin = call.currentConversationOrigin())
             call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
         }
 

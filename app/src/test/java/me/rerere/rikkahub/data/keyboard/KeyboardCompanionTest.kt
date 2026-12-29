@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.keyboard
 
+import dev.patrickgold.florisboard.api.IKeyboardApi
 import me.rerere.rikkahub.utils.UpdateDownload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -410,5 +411,135 @@ class KeyboardCompanionTest {
         assertTrue(KeyboardCompanion.isKnownHostPackage("excp.rikkahub"))
         assertTrue(KeyboardCompanion.isKnownHostPackage("me.rerere.rikkahub"))
         assertFalse(KeyboardCompanion.isKnownHostPackage("com.example.other"))
+    }
+
+    /**
+     * AIDL 声明序即 transaction code：逐字锁住与键盘侧一致的方法序。
+     * getLastError/getApiInfo 必须在 selectRange 之后、三个 v2 方法之前，
+     * 任一方法插入/删除/改序都会让后续调用落到别的方法上甚至假成功，
+     * 这里用生成 Stub 的 TRANSACTION_* 常量硬断言连续且不错位。
+     */
+    @Test
+    fun aidlTransactionCodesMatchKeyboardMethodOrder() {
+        val expectedOrder = listOf(
+            "connect",
+            "getApiVersion",
+            "typeText",
+            "pressKey",
+            "deleteChars",
+            "clearField",
+            "getCurrentText",
+            "getSelectedText",
+            "getEditorInfo",
+            "setCursorPosition",
+            "selectRange",
+            "getLastError",
+            "getApiInfo",
+            "exportSettings",
+            "importSettings",
+            "setThemeMode",
+        )
+        val stubClass = IKeyboardApi.Stub::class.java
+        expectedOrder.forEachIndexed { index, method ->
+            val field = stubClass.getDeclaredField("TRANSACTION_$method")
+            field.isAccessible = true
+            assertEquals(
+                "TRANSACTION_$method",
+                // IBinder.FIRST_CALL_TRANSACTION == 1，AIDL 按声明序递增。
+                1 + index,
+                field.getInt(null),
+            )
+        }
+        // Stub 上不应多出未登记的事务：新增方法必须先在期望序末尾登记。
+        val declaredTransactions = stubClass.declaredFields
+            .map { it.name }
+            .filter { it.startsWith("TRANSACTION_") }
+            .map { it.removePrefix("TRANSACTION_") }
+            .toSet()
+        assertEquals(expectedOrder.toSet(), declaredTransactions)
+    }
+
+    @Test
+    fun apiInfoParsesKeyboardContractString() {
+        assertEquals(
+            KeyboardApiInfo(
+                apiVersion = 2,
+                packageName = "wo.yao.keyboard",
+                bindAction = "wo.yao.keyboard.api.action.BIND",
+            ),
+            parseKeyboardApiInfo(
+                "apiVersion=2|package=wo.yao.keyboard|" +
+                    "action=wo.yao.keyboard.api.action.BIND",
+            ),
+        )
+    }
+
+    @Test
+    fun apiInfoRejectsMalformedStrings() {
+        val malformed = listOf(
+            null,
+            "",
+            "   ",
+            // 缺段 / 多段
+            "apiVersion=2|package=wo.yao.keyboard",
+            "apiVersion=2|package=wo.yao.keyboard|" +
+                "action=wo.yao.keyboard.api.action.BIND|extra=1",
+            // 重复键
+            "apiVersion=2|apiVersion=2|package=wo.yao.keyboard",
+            // 键名对不上契约
+            "version=2|package=wo.yao.keyboard|" +
+                "action=wo.yao.keyboard.api.action.BIND",
+            // 版本非整数 / 值为空 / 无等号
+            "apiVersion=two|package=wo.yao.keyboard|" +
+                "action=wo.yao.keyboard.api.action.BIND",
+            "apiVersion=2|package=|action=wo.yao.keyboard.api.action.BIND",
+            "apiVersion2|package=wo.yao.keyboard|" +
+                "action=wo.yao.keyboard.api.action.BIND",
+            // 错误码串被当成自述（错位时 exportSettings 落到 getLastError 的形态）
+            "SETTINGS_INVALID|retryable=0|bad json|at=1735689600000",
+        )
+        malformed.forEach { raw ->
+            assertNull("raw=$raw", parseKeyboardApiInfo(raw))
+        }
+    }
+
+    @Test
+    fun apiInfoVerdictChecksVersionPackageAndAction() {
+        val target = KeyboardCompanion.TARGETS.first()
+        val good = "apiVersion=2|package=${target.packageName}|action=${target.bindAction}"
+        assertEquals(
+            KeyboardApiInfoVerdict.OK,
+            resolveKeyboardApiInfoVerdict(good, remoteVersion = 2, target = target),
+        )
+        assertEquals(
+            KeyboardApiInfoVerdict.MALFORMED,
+            resolveKeyboardApiInfoVerdict(null, remoteVersion = 2, target = target),
+        )
+        assertEquals(
+            KeyboardApiInfoVerdict.VERSION_MISMATCH,
+            resolveKeyboardApiInfoVerdict(
+                "apiVersion=1|package=${target.packageName}|action=${target.bindAction}",
+                remoteVersion = 2,
+                target = target,
+            ),
+        )
+        assertEquals(
+            KeyboardApiInfoVerdict.PACKAGE_MISMATCH,
+            resolveKeyboardApiInfoVerdict(
+                "apiVersion=2|package=dev.patrickgold.florisboard|" +
+                    "action=${target.bindAction}",
+                remoteVersion = 2,
+                target = target,
+            ),
+        )
+        assertEquals(
+            KeyboardApiInfoVerdict.ACTION_MISMATCH,
+            resolveKeyboardApiInfoVerdict(
+                "apiVersion=2|package=${target.packageName}|" +
+                    "action=dev.patrickgold.florisboard.api.action.BIND",
+                remoteVersion = 2,
+                target = target,
+            ),
+        )
     }
 }

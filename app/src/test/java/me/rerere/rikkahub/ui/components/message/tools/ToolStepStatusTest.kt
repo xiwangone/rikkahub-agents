@@ -191,4 +191,16 @@ class ToolStepStatusTest {
             ),
         )
     }
+
+    @Test
+    fun `auto-approved mark shows its own badge until executed`() {
+        assertEquals(
+            ToolStepStatus.AUTO_APPROVED,
+            resolveToolStepStatus(false, false, false, null, null, false, approvedScope = AUTO_APPROVED_MARK),
+        )
+        assertEquals(
+            ToolStepStatus.COMPLETED,
+            resolveToolStepStatus(false, false, true, true, "0", false, approvedScope = AUTO_APPROVED_MARK),
+        )
+    }
 }

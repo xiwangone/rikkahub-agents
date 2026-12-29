@@ -125,6 +125,14 @@ internal class WorkspaceApprovalContext(
         return args.pathOutsideWritableRoots(layout, "path")
     }
 
+    /** 双路径写工具 (move/copy)：源或目标任一落在可写区之外就要审批，解析失败同样要。 */
+    fun needsApprovalForPaths(toolName: String, args: JsonElement, vararg names: String): Boolean {
+        val target = targetFor(args) ?: return true
+        if (resolveWorkspaceToolApprovalWithCentral(toolName, target.overrides)) return true
+        val layout = target.layout ?: return true
+        return names.any { args.pathOutsideWritableRoots(layout, it) }
+    }
+
     /** 多文件编辑：任一文件路径落在目标工作区可写区之外就要审批，解析失败同样要。 */
     fun needsApprovalForApplyEdits(args: JsonElement): Boolean {
         val target = targetFor(args) ?: return true

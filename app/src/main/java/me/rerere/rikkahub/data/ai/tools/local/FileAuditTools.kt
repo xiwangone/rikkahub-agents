@@ -11,7 +11,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
-import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
@@ -165,7 +164,7 @@ fun storageAuditTool(): Tool = Tool(
         the largest files, and attachment files with no managed record (orphans).
         Read-only. Use before cleaning up, then preview deletions with
         batch_delete dry_run=true. top_n caps the largest/orphan lists (default 20, max 100).
-    """.trimIndent().replace("\n", " "),
+    """.trimIndent().replace("\n", " ") + DEVICE_FILES_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -257,8 +256,10 @@ fun batchReadTool(): Tool = Tool(
         max_bytes_per_file defaults to 16384, max 65536; the whole response is capped
         at 262144 bytes and later files report total_cap_reached instead of content.
         Binary files report binary=true without content. Returns {results:[per-path
-        objects], total_bytes_read}.
-    """.trimIndent().replace("\n", " "),
+        objects], total, total_bytes_read}. Prefer batch_read over repeated read_file
+        calls when reading many small text files. Example:
+        batch_read(paths=["/sdcard/Download/a.txt", "/upload/note.txt"]).
+    """.trimIndent().replace("\n", " ") + DEVICE_FILES_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -277,24 +278,26 @@ fun batchReadTool(): Tool = Tool(
     },
     execute = { input ->
         val obj = input.jsonObjectOrNull ?: JsonObject(emptyMap())
-        val paths = obj["paths"]?.jsonArrayOrNull
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
-            .orEmpty()
-        if (paths.isEmpty()) {
+        val entries = parsePathListEntries(obj["paths"]).orEmpty()
+        if (entries.isEmpty()) {
             return@Tool fmTextPart(fmErrEnvelope("missing_paths", "paths is required"))
         }
-        if (paths.size > MAX_BATCH_READ_PATHS) {
+        if (entries.size > MAX_BATCH_READ_PATHS) {
             return@Tool fmTextPart(
                 fmErrEnvelope(
                     "too_many_paths",
-                    "paths has ${paths.size} entries; max $MAX_BATCH_READ_PATHS per call. Split the batch.",
+                    "paths has ${entries.size} entries; max $MAX_BATCH_READ_PATHS per call. Split the batch.",
                 )
             )
         }
         val perFile = (obj.optInt("max_bytes_per_file") ?: 16_384)
             .coerceIn(1, MAX_BATCH_READ_PER_FILE)
         var totalRead = 0
-        val results = paths.map { raw ->
+        val results = entries.map { entry ->
+            val raw = entry.path
+            if (raw == null) {
+                return@map invalidPathEntryResult(entry.invalidLabel ?: "(invalid)")
+            }
             val remaining = MAX_BATCH_READ_TOTAL_BYTES - totalRead
             if (remaining <= 0) {
                 buildJsonObject {
@@ -310,6 +313,13 @@ fun batchReadTool(): Tool = Tool(
         }
         fmTextPart(buildJsonObject {
             put("results", buildJsonArray { results.forEach { add(it) } })
+            put("total", results.size)
+            put(
+                "success",
+                results.count {
+                    (it["success"] as? JsonPrimitive)?.contentOrNull == "true"
+                },
+            )
             put("total_bytes_read", totalRead)
         }.toString())
     },
@@ -424,7 +434,7 @@ fun grepFilesTool(): Tool = Tool(
         over 1 MiB and binary files skipped, max_results defaults to 100 (max 500).
         Returns {matches:[{path, line_number, line}], scanned_files, truncated}.
         For files inside the bound workspace Rootfs use workspace_shell instead.
-    """.trimIndent().replace("\n", " "),
+    """.trimIndent().replace("\n", " ") + DEVICE_FILES_DESC,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -558,6 +568,7 @@ internal suspend fun deleteBatchSummary(results: List<JsonObject>, dryRun: Boole
     }
     return buildJsonObject {
         put("success", deleted == results.size)
+        put("total", results.size)
         if (dryRun) put("dry_run", true)
         put("deleted", deleted)
         put("failed", results.size - deleted)

@@ -74,8 +74,8 @@ class TaskAuthorizationTest {
         var notices = 0
         TaskAuthorization.onOutOfScope = { _, _ -> notices++ }
         TaskAuthorization.register(scope(), now)
-        val first = decide(tool = "workspace_delete_file")
-        val second = decide(tool = "workspace_delete_file")
+        val first = decide(tool = "workspace_move_file")
+        val second = decide(tool = "workspace_move_file")
         assertTrue(first is TaskAuthorization.Decision.Deny)
         assertEquals(
             TaskAuthorization.DenyReason.TOOL_NOT_IN_SCOPE,

@@ -289,6 +289,8 @@ class LocalTools(
     },
     ToolEntry(LocalToolOption.Download) { tools, _ ->
         tools.add(downloadTool(context))
+    },
+    ToolEntry(LocalToolOption.WriteTextFile) { tools, _ ->
         tools.add(writeTextFileTool(context))
     },
     ToolEntry(LocalToolOption.Location) { tools, _ ->
@@ -532,7 +534,7 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.subagent.subagentGetTool(subAgentRegistry))
         tools.add(me.rerere.rikkahub.subagent.subagentCancelTool(subAgentRegistry))
     },
-    ToolEntry(LocalToolOption.AcpSubagent) { tools, _ ->
+    ToolEntry(LocalToolOption.AcpSubagent) { tools, invocationContext ->
         // Double gate: the assistant option selects the tool family, and the
         // settings switch (default off, requires a chosen saved host and a
         // command) decides whether it is injected at all.
@@ -540,7 +542,20 @@ class LocalTools(
         if (settings.acpSubagentEnabled &&
             acpConfigComplete(settings.acpSubagentHostName, settings.acpSubagentCommand)
         ) {
-            tools.add(acpSubagentTool(context, sshHostRepository, vaultRepository, settingsStore))
+            // AppScope is resolved from Koin here (same idiom as FilesManager
+            // above): the constructor signature is a detekt-baseline key.
+            val appScope = GlobalContext.get().get<me.rerere.rikkahub.AppScope>()
+            tools.add(
+                acpSubagentTool(
+                    context, sshHostRepository, vaultRepository, settingsStore,
+                    registry = subAgentRegistry,
+                    appScope = appScope,
+                    callerContext = invocationContext,
+                )
+            )
+            tools.add(me.rerere.rikkahub.data.ai.tools.local.acpSubagentListTool(subAgentRegistry))
+            tools.add(me.rerere.rikkahub.data.ai.tools.local.acpSubagentGetTool(subAgentRegistry))
+            tools.add(me.rerere.rikkahub.data.ai.tools.local.acpSubagentCancelTool(subAgentRegistry))
         }
     },
     ToolEntry(LocalToolOption.CostGuards) { tools, invocationContext ->
@@ -560,6 +575,7 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.skills.skillInstallFromUrlTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
         tools.add(me.rerere.rikkahub.skills.skillInstallFromTextTool(skillUrlImporter, settingsStore, skillManager, invocationContext))
         tools.add(me.rerere.rikkahub.skills.skillBindSourceTool(skillManager, invocationContext))
+        tools.add(me.rerere.rikkahub.skills.skillSetEnabledTool(settingsStore, skillManager, invocationContext))
     },
     jsSkillsToolEntry(context, skillManager, jsSkillRunner, skillSecretsStore, settingsStore),
     ToolEntry(LocalToolOption.VaultTools) { tools, _ ->
@@ -608,8 +624,8 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.data.vault.vaultCredentialHealthTool(vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultGenKeyTool(context, vaultRepository))
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpSignTool(vaultRepository, context))
-        tools.add(me.rerere.rikkahub.data.vault.vaultPgpVerifyTool(vaultRepository))
-        tools.add(me.rerere.rikkahub.data.vault.vaultPgpEncryptTool(vaultRepository))
+        tools.add(me.rerere.rikkahub.data.vault.vaultPgpVerifyTool(vaultRepository, context))
+        tools.add(me.rerere.rikkahub.data.vault.vaultPgpEncryptTool(vaultRepository, context))
         tools.add(me.rerere.rikkahub.data.vault.vaultPgpDecryptTool(vaultRepository, context))
         tools.add(me.rerere.rikkahub.data.vault.vaultSshExecTool(context, vaultRepository))
         tools.add(
@@ -751,9 +767,6 @@ class LocalTools(
         tools.add(me.rerere.rikkahub.data.ai.tools.local.listZipContentsTool(context))
     },
     ToolEntry(LocalToolOption.KeyboardControl) { tools, _ ->
-        // Drives the active text field through the co-signed agent-keyboard IME.
-        // Write tools are approval-gated via ToolApprovalDefaults; the two read tools
-        // (keyboard_read_field, keyboard_editor_info) are not.
         tools.add(keyboardStatusTool(keyboardApiClient))
         tools.add(keyboardTypeTool(keyboardApiClient))
         tools.add(keyboardReadFieldTool(keyboardApiClient))
@@ -810,7 +823,9 @@ class LocalTools(
         // truth, and the GenerationLoop / Telegram/in-app prompt path keys off needsApproval.
         return tools.map { t ->
             val withApproval = if (ToolApprovalDefaults.requiresApproval(t.name)) {
-                t.copy(needsApproval = { true })
+                // Parameter-aware: dry_run=true previews of tools that
+                // implement them skip the prompt; every other call asks.
+                t.copy(needsApproval = { args -> needsApprovalFor(t.name, args) })
             } else {
                 t
             }

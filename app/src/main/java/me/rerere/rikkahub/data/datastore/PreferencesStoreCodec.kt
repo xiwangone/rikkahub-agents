@@ -64,6 +64,8 @@ import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.DISPLAY_SETTING
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.DYNAMIC_COLOR
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ENABLE_AUTO_RETRY
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ENABLE_SUGGESTION
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ENABLE_TOOL_AUTO_APPROVAL
+import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.ENABLE_TOOL_AUTO_APPROVAL_WEB_UI
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.EXECUTION_BACKEND
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.FAST_MODEL
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.FAVORITE_MODELS
@@ -341,6 +343,8 @@ internal suspend fun persistSettingsTo(
         } ?: preferences.remove(TITLE_MODEL)
         preferences[TRANSLATE_MODEL] = settings.translateModeId.toString()
         preferences[ENABLE_SUGGESTION] = settings.enableSuggestion
+        preferences[ENABLE_TOOL_AUTO_APPROVAL] = settings.enableToolAutoApproval
+        preferences[ENABLE_TOOL_AUTO_APPROVAL_WEB_UI] = settings.enableToolAutoApprovalForWebUi
         preferences[AUTO_GENERATE_TITLE] = settings.autoGenerateTitle
         preferences[RESPONSE_STREAM_MAX_RETRIES] = settings.responseStreamMaxRetries.coerceIn(0, 10)
         preferences[ENABLE_AUTO_RETRY] = settings.enableAutoRetry

@@ -124,7 +124,7 @@ class ArchiveToolsTest {
         assertFalse(isUnsafeZipEntry("sub/dir/file..name.txt"))
     }
 
-    @Test fun `unzip refuses to overwrite by default`() {
+    @Test fun `unzip skips overwrite conflicts by default`() {
         val srcDir = tmp.newFolder("o_src")
         File(srcDir, "dup.txt").writeText("v1")
         val zipPath = "${tmp.root.absolutePath}/o.zip"
@@ -139,7 +139,10 @@ class ArchiveToolsTest {
             unzipFileTool(NULL_CONTEXT),
             """{"source":"${jp(zipPath)}","destination_dir":"${jp(destDir.absolutePath)}"}""",
         ))
-        assertEquals("entry_exists", result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content)
+        assertTrue(result["success"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(0, result["entries_extracted"]!!.jsonPrimitive.content.toInt())
+        assertEquals(1, result["skipped_count"]!!.jsonPrimitive.content.toInt())
+        assertEquals("existing", File(destDir, "o_src/dup.txt").readText())
     }
 
     @Test fun `unzip counts directory entries against the member limit`() {
@@ -282,5 +285,202 @@ class ArchiveToolsTest {
     @Test fun `isMalformedZipEntryName detects the U+FFFD replacement character`() {
         assertTrue(isMalformedZipEntryName("caf\uFFFD.txt"))
         assertFalse(isMalformedZipEntryName("normal.txt"))
+    }
+
+    @Test fun `zip_files refuses existing destination by default and overwrites on request`() {
+        val src = tmp.newFile("zsrc.txt").apply { writeText("new content") }
+        val zipPath = File(tmp.root, "exists.zip").apply { writeText("previous archive") }
+        val refused = obj(execTool(
+            zipFilesTool(NULL_CONTEXT),
+            """{"sources":["${jp(src.absolutePath)}"],"destination":"${jp(zipPath.absolutePath)}"}""",
+        ))
+        assertEquals(
+            "destination_exists",
+            refused["data"]!!.jsonObject["error"]?.jsonPrimitive?.content,
+        )
+        assertEquals("previous archive", zipPath.readText())
+
+        val replaced = obj(execTool(
+            zipFilesTool(NULL_CONTEXT),
+            """{"sources":["${jp(src.absolutePath)}"],"destination":"${jp(zipPath.absolutePath)}","overwrite":true}""",
+        ))
+        assertTrue(replaced["success"]!!.jsonPrimitive.content.toBoolean())
+        val listed = obj(execTool(
+            listZipContentsTool(NULL_CONTEXT),
+            """{"source":"${jp(zipPath.absolutePath)}"}""",
+        ))
+        assertEquals(1, listed["entries"]!!.jsonArray.size)
+        assertFalse(tmp.root.listFiles().orEmpty().any { it.name.contains(".rkzip-") })
+    }
+
+    @Test fun `zip write failure keeps original destination and leaves no temp`() {
+        val dest = File(tmp.root, "keep.zip").apply { writeText("original") }
+        val sources = listOf(
+            ArchiveSource("ok.txt") { "ok".byteInputStream() },
+            ArchiveSource("gone.txt") { null },
+        )
+        val result = zipToFileDestination(sources, dest, overwrite = true, level = 6)
+        assertEquals("source_unreadable", result.errorCode)
+        assertEquals("original", dest.readText())
+        assertEquals(null, result.residual)
+        assertFalse(tmp.root.listFiles().orEmpty().any { it.name.contains(".rkzip-") })
+    }
+
+    @Test fun `atomic replace failure restores the original destination`() {
+        val dest = File(tmp.root, "swap.zip").apply { writeText("original") }
+        val temp = File(tmp.root, "temp.zip").apply { writeText("new") }
+        var calls = 0
+        val error = replaceFileAtomically(temp, dest) { from, to ->
+            calls++
+            // dest->backup succeeds, temp->dest fails, backup->dest restores.
+            if (calls == 2) false else from.renameTo(to)
+        }
+        assertTrue(error!!.contains("original restored"))
+        assertEquals("original", dest.readText())
+    }
+
+    @Test fun `unzip skips conflicting entries and extracts the rest`() {
+        val zipFile = File(tmp.root, "skip.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("dup.txt")); zos.write("v2".toByteArray()); zos.closeEntry()
+            zos.putNextEntry(ZipEntry("fresh.txt")); zos.write("fresh".toByteArray()); zos.closeEntry()
+        }
+        val destDir = tmp.newFolder("skip_dest")
+        File(destDir, "dup.txt").writeText("existing")
+        val result = obj(execTool(
+            unzipFileTool(NULL_CONTEXT),
+            """{"source":"${jp(zipFile.absolutePath)}","destination_dir":"${jp(destDir.absolutePath)}"}""",
+        ))
+        assertTrue(result["success"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(1, result["entries_extracted"]!!.jsonPrimitive.content.toInt())
+        assertEquals(1, result["skipped_count"]!!.jsonPrimitive.content.toInt())
+        assertEquals(
+            "dup.txt",
+            result["skipped"]!!.jsonArray[0].jsonPrimitive.content,
+        )
+        assertEquals(0, result["failed_count"]!!.jsonPrimitive.content.toInt())
+        assertEquals("existing", File(destDir, "dup.txt").readText())
+        assertEquals("fresh", File(destDir, "fresh.txt").readText())
+    }
+
+    @Test fun `unzip abort reports how much was already extracted`() {
+        val zipFile = File(tmp.root, "abort.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("ok.txt")); zos.write("ok".toByteArray()); zos.closeEntry()
+            zos.putNextEntry(ZipEntry("../escape.txt")); zos.write("x".toByteArray()); zos.closeEntry()
+        }
+        val destDir = tmp.newFolder("abort_dest")
+        val result = obj(execTool(
+            unzipFileTool(NULL_CONTEXT),
+            """{"source":"${jp(zipFile.absolutePath)}","destination_dir":"${jp(destDir.absolutePath)}"}""",
+        ))
+        assertEquals(
+            "unsafe_zip_entry",
+            result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content,
+        )
+        assertEquals(
+            1,
+            result["data"]!!.jsonObject["entries_extracted"]!!.jsonPrimitive.content.toInt(),
+        )
+        assertEquals("ok", File(destDir, "ok.txt").readText())
+    }
+
+    /** Fake content-tree node for writeEntryToTreeGeneric failure branches. */
+    private class FakeNode(val name: String, val isDir: Boolean) {
+        val children = mutableMapOf<String, FakeNode>()
+    }
+
+    @Test fun `content tree write failures are reported not folded into success`() {
+        val root = FakeNode("root", isDir = true)
+        val budget = longArrayOf(1024)
+        // Provider refuses createFile.
+        val createRefused = writeEntryToTreeGeneric(
+            root = root, entryName = "a.txt", overwrite = false,
+            zis = "data".byteInputStream(), budget = budget,
+            ops = TreeOps(
+            findChild = { dir, name -> dir.children[name] },
+            createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+            isDirectory = { it.isDir },
+            delete = { true },
+            createFile = { _, _ -> null },
+            openOutput = { java.io.ByteArrayOutputStream() },
+            ),
+        )
+        assertTrue(createRefused.error!!.contains("could not create file"))
+        assertEquals(null, createRefused.bytes)
+
+        // Existing file + overwrite=false is a skip, not a failure.
+        root.children["b.txt"] = FakeNode("b.txt", isDir = false)
+        val skipped = writeEntryToTreeGeneric(
+            root = root, entryName = "b.txt", overwrite = false,
+            zis = "data".byteInputStream(), budget = budget,
+            ops = TreeOps(
+            findChild = { dir, name -> dir.children[name] },
+            createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+            isDirectory = { it.isDir },
+            delete = { true },
+            createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+            openOutput = { java.io.ByteArrayOutputStream() },
+            ),
+        )
+        assertTrue(skipped.skipped)
+
+        // Existing file + overwrite=true but delete refused is a failure.
+        val deleteRefused = writeEntryToTreeGeneric(
+            root = root, entryName = "b.txt", overwrite = true,
+            zis = "data".byteInputStream(), budget = budget,
+            ops = TreeOps(
+            findChild = { dir, name -> dir.children[name] },
+            createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+            isDirectory = { it.isDir },
+            delete = { false },
+            createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+            openOutput = { java.io.ByteArrayOutputStream() },
+            ),
+        )
+        assertTrue(deleteRefused.error!!.contains("could not remove existing file"))
+    }
+
+    @Test fun `list_zip_contents guards system paths and caps entries`() {
+        org.junit.Assume.assumeTrue(java.io.File.separatorChar == '/')
+        val blocked = obj(execTool(
+            listZipContentsTool(NULL_CONTEXT),
+            """{"source":"/system/etc/archive.zip"}""",
+        ))
+        assertEquals(
+            "path_blocked",
+            blocked["data"]!!.jsonObject["error"]?.jsonPrimitive?.content,
+        )
+
+        val zipFile = File(tmp.root, "many.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zos ->
+            for (i in 1..3) {
+                zos.putNextEntry(ZipEntry("f$i.txt"))
+                zos.write("x".toByteArray())
+                zos.closeEntry()
+            }
+        }
+        val capped = obj(execTool(
+            listZipContentsTool(NULL_CONTEXT, maxEntries = 2),
+            """{"source":"file://${jp(zipFile.absolutePath)}"}""",
+        ))
+        assertEquals(2, capped["entries"]!!.jsonArray.size)
+        assertEquals(3, capped["total_entries"]!!.jsonPrimitive.content.toInt())
+        assertTrue(capped["truncated"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test fun `normalizeArchivePath boundary values`() {
+        // content:// passes through untouched apart from trailing whitespace
+        assertEquals(
+            "content://tree/primary%3ADownload",
+            normalizeArchivePath("content://tree/primary%3ADownload  "),
+        )
+        // file:// prefix is stripped, surrounding whitespace trimmed
+        assertEquals("/tmp/a.zip", normalizeArchivePath("file:///tmp/a.zip"))
+        assertEquals("/tmp/a.zip", normalizeArchivePath("  /tmp/a.zip  "))
+        // bare file:// collapses to root, empty/blank stay empty (callers reject)
+        assertEquals("/", normalizeArchivePath("file://"))
+        assertEquals("", normalizeArchivePath(""))
+        assertEquals("", normalizeArchivePath("   "))
     }
 }

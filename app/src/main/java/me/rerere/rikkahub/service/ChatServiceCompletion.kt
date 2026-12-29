@@ -31,6 +31,7 @@ import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.ai.GenerationChunk
 import me.rerere.rikkahub.data.ai.FailureDiagnosis
 import me.rerere.rikkahub.data.ai.diagnoseFailure
@@ -98,7 +99,13 @@ fun ChatService.handleToolApproval(
                             }
                         }
                         if (!hasAnyPendingTools(session.state.value)) {
-                            handleMessageComplete(conversationId)
+                            // 续跑沿用原轮次的发起来源：批准动作发生在应用内，
+                            // 不把外部发起的轮次升级为应用内本人会话。
+                            handleMessageComplete(
+                                conversationId,
+                                origin = runOrigins[conversationId]
+                                    ?: ConversationOrigin.EXTERNAL,
+                            )
                         }
                         _generationDoneFlow.emit(conversationId)
                     }.onFailure { e ->
@@ -327,6 +334,7 @@ private suspend fun ChatService.resolveCompletionModel(conversationId: Uuid): Re
 internal suspend fun ChatService.handleMessageComplete(
         conversationId: Uuid,
         messageRange: ClosedRange<Int>? = null,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
         // 非界面入口（进程重启后的回调、定时任务）可能在会话未水合时触发补全：
         // 先水合整份快照，再解析设置与落盘，避免拿空壳覆盖库中内容。
@@ -335,7 +343,6 @@ internal suspend fun ChatService.handleMessageComplete(
         val settings = resolved.settings
         val assistant = resolved.assistant
         val model = resolved.model
-        val senderName = resolved.senderName
 
         var retryDiagnosis: FailureDiagnosis? = null
         runCatching {
@@ -351,16 +358,14 @@ internal suspend fun ChatService.handleMessageComplete(
             warnIfModelLacksTools(conversationId, assistant, model)
             checkInvalidMessages(conversationId)
             val conversation = getConversationFlow(conversationId).value
-            val tools = buildToolsForCompletion(conversationId, settings, assistant, model, conversation) ?: return
+            val tools = buildToolsForCompletion(conversationId, settings, assistant, model, conversation, adjustedRange) ?: return
             runGenerationStream(
                 conversationId = conversationId,
-                settings = settings,
-                assistant = assistant,
-                model = model,
-                senderName = senderName,
+                resolved = resolved,
                 conversation = conversation,
                 messageRange = adjustedRange,
                 tools = tools,
+                origin = origin,
                 onRetryDiagnosed = { retryDiagnosis = it },
             )
         }.onFailure {
@@ -393,6 +398,7 @@ private suspend fun ChatService.buildToolsForCompletion(
     assistant: me.rerere.rikkahub.data.model.Assistant,
     model: me.rerere.ai.provider.Model,
     conversation: Conversation,
+    messageRange: ClosedRange<Int>? = null,
 ): List<Tool>? {
     val invocationCtx =
         me.rerere.rikkahub.data.ai.tools.ToolInvocationContext(
@@ -413,6 +419,17 @@ private suspend fun ChatService.buildToolsForCompletion(
             workspaceIdOverride = conversation.workspaceIdOverride?.toString(),
             conversationExtraWorkspaceIds = conversation.extraWorkspaceIds.map { it.toString() }.toSet(),
             toolScopeOverride = conversation.toolScopeOverride,
+            conversationDocuments = conversation.currentMessages
+                .let { messages ->
+                    if (messageRange != null) {
+                        messages.subList(messageRange.start, messageRange.endInclusive + 1)
+                    } else {
+                        messages
+                    }
+                }
+                .flatMap { message ->
+                    message.parts.filterIsInstance<me.rerere.ai.ui.UIMessagePart.Document>()
+                },
         )
     } catch (error: InvalidMcpServerNamesException) {
         addError(
@@ -479,15 +496,17 @@ private class StreamThrottleState(
 
 private suspend fun ChatService.runGenerationStream(
     conversationId: Uuid,
-    settings: me.rerere.rikkahub.data.datastore.Settings,
-    assistant: me.rerere.rikkahub.data.model.Assistant,
-    model: me.rerere.ai.provider.Model,
-    senderName: String,
+    resolved: ResolvedCompletionModel,
     conversation: Conversation,
     messageRange: ClosedRange<Int>?,
     tools: List<Tool>,
+    origin: ConversationOrigin,
     onRetryDiagnosed: (FailureDiagnosis) -> Unit,
 ) {
+    val settings = resolved.settings
+    val assistant = resolved.assistant
+    val model = resolved.model
+    val senderName = resolved.senderName
     val session = getOrCreateSession(conversationId)
     val streamState = StreamThrottleState()
     GenerationForegroundService.acquire(context, conversationId.toString())
@@ -514,6 +533,17 @@ private suspend fun ChatService.runGenerationStream(
                     .get(conversationId),
             ),
             isToolAutoApproved = { toolName -> isToolAutoApprovedForConversation(conversationId, toolName) },
+            isToolAutoApprovalEnabled = { isToolAutoApprovalEnabledFor(conversationId, origin) },
+            reviewToolApprovals = { history, calls, tools ->
+                reviewToolApprovals(
+                    conversationId = conversationId,
+                    origin = origin,
+                    history = history,
+                    calls = calls,
+                    tools = tools,
+                    workspaceCwd = conversation.workspaceCwd,
+                )
+            },
             // 生成期间用户又发了消息：当前 step 结束就收尾（turn-end 派发新一轮），
             // 不必等整轮 tool-call 循环跑完；只查不取，消费交给 dispatchNextQueuedMessage。
             hasQueuedMessages = { (messageQueues[conversationId]?.size ?: 0) > 0 },
@@ -741,9 +771,12 @@ private fun hasToolTransitionNeedingImmediatePersist(lastMessage: UIMessage?): B
             (
                 (
                     p.executionStartedAt != null &&
-                        (p.approvalState is ToolApprovalState.Approved || p.approvalState is ToolApprovalState.Auto)
+                        (p.approvalState is ToolApprovalState.Approved ||
+                            p.approvalState is ToolApprovalState.AutoApproved ||
+                            p.approvalState is ToolApprovalState.Auto)
                     ) ||
-                    p.approvalState is ToolApprovalState.Pending
+                    p.approvalState is ToolApprovalState.Pending ||
+                    p.approvalState is ToolApprovalState.AutoApproved
                 )
     } ?: false
 
@@ -867,6 +900,7 @@ internal fun hasResumableTool(message: UIMessage): Boolean =
     message.getTools().any {
         !it.isExecuted &&
             (it.approvalState is ToolApprovalState.Approved ||
+                it.approvalState is ToolApprovalState.AutoApproved ||
                 it.approvalState is ToolApprovalState.Answered)
     }
 

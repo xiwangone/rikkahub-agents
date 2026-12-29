@@ -421,7 +421,7 @@ fun keyboardSelectRangeTool(client: KeyboardApiClient): Tool = Tool(
                 })
                 put("end", buildJsonObject {
                     put("type", "integer")
-                    put("description", "End character offset of the selection (>= 0).")
+                    put("description", "End character offset of the selection (>= start).")
                 })
             },
             required = listOf("start", "end"),
@@ -444,6 +444,10 @@ fun keyboardSelectRangeTool(client: KeyboardApiClient): Tool = Tool(
             "invalid_range", "start and end must both be >= 0",
             "Provide non-negative integer start and end offsets.",
         )
+        if (start > end) return@Tool errEnvelope(
+            "invalid_range", "start ($start) must be <= end ($end)",
+            "Swap the offsets or pass start <= end; equal offsets place the cursor with no selection.",
+        )
         handle(client.selectRange(start, end)) {
             ok { put("selection_start", start); put("selection_end", end) }
         }
@@ -463,7 +467,7 @@ fun keyboardStatusTool(client: KeyboardApiClient): Tool = Tool(
         "enabled, and set as the active keyboard, plus next_action " +
         "(download_companion / open_ime_settings / switch_keyboard / none) and a " +
         "recovery sentence to relay to the user. Read-only and idempotent. " +
-        "Example: keyboard_status()." + KEYBOARD_PRECONDITION,
+        "Example: keyboard_status().",
     parameters = { InputSchema.Obj(properties = buildJsonObject { }) },
     needsApproval = { false },
     execute = {

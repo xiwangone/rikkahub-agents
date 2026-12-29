@@ -354,6 +354,9 @@ private fun LocalMcpServerSection(
                 )
             },
         )
+        item(
+            headlineContent = { Text(stringResource(R.string.mcp_page_exposed_risk_note)) },
+        )
         if (serverState.isRunning && serverState.exposedTools.isNotEmpty()) {
             item(
                 onClick = { toolsExpanded = !toolsExpanded },

@@ -4,6 +4,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.search.SearchServiceOptions
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,5 +37,24 @@ class SearchToolsTest {
 
         assertEquals(listOf("url"), schema.required)
         assertTrue(schema.properties.containsKey("maxAgeHours"))
+    }
+
+    @Test
+    fun `search description points at scrape_web only when scraping exists`() {
+        val withScrape = createSearchTools(
+            Settings(searchServices = listOf(SearchServiceOptions.ExaOptions()), searchServiceSelected = 0),
+        )
+        assertTrue(withScrape.any { it.name == "scrape_web" })
+        assertTrue(withScrape.single { it.name == "search_web" }.description.contains("scrape_web"))
+
+        // Brave has no scraping support: scrape_web is not registered, so the
+        // search description must fall back to web_fetch instead of dangling.
+        val withoutScrape = createSearchTools(
+            Settings(searchServices = listOf(SearchServiceOptions.BraveOptions()), searchServiceSelected = 0),
+        )
+        assertFalse(withoutScrape.any { it.name == "scrape_web" })
+        val description = withoutScrape.single { it.name == "search_web" }.description
+        assertFalse(description.contains("scrape_web"))
+        assertTrue(description.contains("web_fetch"))
     }
 }

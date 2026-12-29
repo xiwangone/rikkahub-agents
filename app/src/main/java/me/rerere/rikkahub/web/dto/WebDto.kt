@@ -146,6 +146,8 @@ data class WebAuthTokenRequest(
     val password: String,
     /** 权限档：read（只读，默认）/ full（完全授权） */
     val scope: String? = null,
+    /** 客户端类型：web-ui（Web 界面登录）/ api（默认）。写入令牌供审批层区分发起来源。 */
+    val client: String? = null,
 )
 
 // ========== Response DTOs ==========

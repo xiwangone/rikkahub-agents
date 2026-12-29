@@ -514,7 +514,7 @@ class SshWorkspaceBackend(
      * 递归目录树, [path] 为环境内绝对路径; 返回形态与本地 Rootfs 的目录树一致
      * (path 相对起始目录、目录优先按名排序、条目数受 maxListEntries 限制)。
      */
-    fun folderTree(path: String, maxDepth: Int): WorkspaceTreeResult {
+    override fun folderTree(path: String, maxDepth: Int): WorkspaceTreeResult {
         val (area, relative) = areaOfAbsolute(path)
         val start = resolve(area, relative)
         return withSftp(area, retry = true) { sftp ->

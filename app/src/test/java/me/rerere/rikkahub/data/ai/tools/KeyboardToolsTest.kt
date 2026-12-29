@@ -102,6 +102,8 @@ class KeyboardToolsTest {
         assertTrue(missingEnd.contains("\"error\":\"missing_end\""))
         val negative = exec(keyboardSelectRangeTool(client), """{"start":-1,"end":5}""")
         assertTrue(negative.contains("\"error\":\"invalid_range\""))
+        val reversed = exec(keyboardSelectRangeTool(client), """{"start":5,"end":2}""")
+        assertTrue(reversed.contains("\"error\":\"invalid_range\""))
     }
 
     // -- tool surface + approval wiring -------------------------------------------------
@@ -148,7 +150,7 @@ class KeyboardToolsTest {
     @Test
     fun `every keyboard tool description spells out the precondition`() {
         listOf(
-            keyboardStatusTool(client), keyboardTypeTool(client),
+            keyboardTypeTool(client),
             keyboardReadFieldTool(client), keyboardPressKeyTool(client),
             keyboardDeleteTool(client), keyboardClearTool(client),
             keyboardEditorInfoTool(client), keyboardSetCursorTool(client),
@@ -160,5 +162,10 @@ class KeyboardToolsTest {
                     tool.description.contains("signature-compatible"),
             )
         }
+        // keyboard_status itself must not carry the precondition: it tells the
+        // model to "call keyboard_status first", which is self-referential there.
+        assertFalse(
+            keyboardStatusTool(client).description.contains("Call keyboard_status first"),
+        )
     }
 }

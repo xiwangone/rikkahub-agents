@@ -50,9 +50,13 @@ import me.rerere.rikkahub.ui.components.message.tools.generic.LaunchActivityTool
 import me.rerere.rikkahub.ui.components.message.tools.generic.LaunchAppToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.ListFilesToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.LocalReadFileToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.ReadDocumentToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.LocationToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.LongPressToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.MoveFileToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.WorkspaceCopyFileToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.WorkspaceDeleteFileToolUI
+import me.rerere.rikkahub.ui.components.message.tools.generic.WorkspaceMoveFileToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.OpenFileToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.ScrollToolUI
 import me.rerere.rikkahub.ui.components.message.tools.generic.SearchSmsToolUI
@@ -332,6 +336,7 @@ object ToolUIRegistry {
             SkillSearchToolUI,
             RecentChatsToolUI,
             ConversationSearchToolUI,
+            ReadDocumentToolUI,
             EditFileToolUI,
             ReadFileToolUI,
             WriteFileToolUI,
@@ -360,6 +365,9 @@ object ToolUIRegistry {
             FileOpToolUI,
             MoveFileToolUI,
             DeleteFileToolUI,
+            WorkspaceDeleteFileToolUI,
+            WorkspaceMoveFileToolUI,
+            WorkspaceCopyFileToolUI,
             CreateDirectoryToolUI,
             BatchCopyToolUI,
             BatchMoveToolUI,
@@ -446,6 +454,10 @@ object ToolUIRegistry {
             FileInfoToolUI,
             SubagentDispatchToolUI,
             AcpSubagentToolUI,
+            AcpSubagentListToolUI,
+            AcpSubagentGetToolUI,
+            AcpSubagentCancelToolUI,
+            SkillSetEnabledToolUI,
             AcpKindReadToolUI,
             AcpKindEditToolUI,
             AcpKindWriteToolUI,

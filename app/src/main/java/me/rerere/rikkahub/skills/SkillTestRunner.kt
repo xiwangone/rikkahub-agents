@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -86,7 +87,7 @@ class SkillTestRunner(
             }
 
             override fun send(conv: Conversation, parts: List<UIMessagePart>) {
-                chatService.sendMessage(conv.id, parts)
+                chatService.sendMessage(conv.id, parts, origin = ConversationOrigin.HEADLESS)
             }
 
             override suspend fun awaitGenerationDone(conversationId: Uuid, timeoutMs: Long): Boolean {

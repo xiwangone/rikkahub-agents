@@ -8,6 +8,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.ai.tools.local.AgentWorkspace
 import me.rerere.rikkahub.data.ai.tools.local.PathSafetyGuard
 
@@ -31,7 +32,8 @@ private sealed interface PgpKeyResolution {
     data class Err(val message: String) : PgpKeyResolution
 }
 
-private fun pgpFail(message: String): List<UIMessagePart> = listOf(UIMessagePart.Text("❌ $message"))
+private fun pgpFail(message: String): List<UIMessagePart> =
+    ToolErrors.partsFor(ToolErrors.classifyMessage(message), message)
 
 /**
  * 解析 GPG 工具的 `key` 参数：`$$引用`（取条目 value=私钥 + publicKey 字段=公钥）
@@ -60,7 +62,9 @@ private suspend fun resolvePgpKey(
             biometricGate = context?.let { vaultBiometricGate(it) },
         ).resolve(name, CredentialPurpose.LOCAL_USE, caller = caller)
         val granted = resolution as? CredentialResolution.Granted
-            ?: return PgpKeyResolution.Err("Referenced entry \"$name\" did not resolve to a usable credential (does not exist or not authorized)")
+            // resolution.message distinguishes missing / not-authorized / undecryptable /
+            // rejected, so the caller knows whether to fix the name or authorize first.
+            ?: return PgpKeyResolution.Err(resolution.message)
         return PgpKeyResolution.Ok(
             PgpKeyMaterial(
                 privateKey = granted.value,
@@ -172,7 +176,7 @@ fun vaultPgpSignTool(repository: CredentialVaultRepository, context: android.con
 )
 
 /** vault_pgp_verify —— 校验 detached 签名。 */
-fun vaultPgpVerifyTool(repository: CredentialVaultRepository): Tool = Tool(
+fun vaultPgpVerifyTool(repository: CredentialVaultRepository, context: android.content.Context? = null): Tool = Tool(
     name = "vault_pgp_verify",
     description =
         "Verify an ASCII-armored detached GPG/PGP signature over text or a file against a public key " +
@@ -192,7 +196,7 @@ fun vaultPgpVerifyTool(repository: CredentialVaultRepository): Tool = Tool(
     },
     execute = { params ->
         val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-verify")
+        val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-verify", context = context)
         if (keyRes is PgpKeyResolution.Err) return@Tool pgpFail(keyRes.message)
         val material = (keyRes as PgpKeyResolution.Ok).material
         val payload = readPgpPayload(o).getOrElse { return@Tool pgpFail(it.message ?: "Failed to read payload") }
@@ -225,7 +229,7 @@ fun vaultPgpVerifyTool(repository: CredentialVaultRepository): Tool = Tool(
 )
 
 /** vault_pgp_encrypt —— 用公钥加密文本/文件（AES-256，armored 密文）。 */
-fun vaultPgpEncryptTool(repository: CredentialVaultRepository): Tool = Tool(
+fun vaultPgpEncryptTool(repository: CredentialVaultRepository, context: android.content.Context? = null): Tool = Tool(
     name = "vault_pgp_encrypt",
     description =
         "Encrypt text or a file for a recipient's GPG public key (vault reference with a publicKey " +
@@ -244,7 +248,7 @@ fun vaultPgpEncryptTool(repository: CredentialVaultRepository): Tool = Tool(
     },
     execute = { params ->
         val o = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-encrypt")
+        val keyRes = resolvePgpKey(repository, o.optString("key"), caller = "pgp-encrypt", context = context)
         if (keyRes is PgpKeyResolution.Err) return@Tool pgpFail(keyRes.message)
         val material = (keyRes as PgpKeyResolution.Ok).material
         val payload = readPgpPayload(o).getOrElse { return@Tool pgpFail(it.message ?: "Failed to read payload") }

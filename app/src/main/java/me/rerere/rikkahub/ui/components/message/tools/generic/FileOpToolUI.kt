@@ -40,9 +40,9 @@ object FileOpToolUI : ToolUIRenderer {
 
     override fun icon(context: ToolUIContext): ImageVector =
         when (context.tool.toolName) {
-            "copy_file" -> HugeIcons.Copy01
-            "move_file" -> HugeIcons.ArrowDataTransferHorizontal
-            "delete_file" -> HugeIcons.Delete01
+            "copy_file", "workspace_copy_file" -> HugeIcons.Copy01
+            "move_file", "workspace_move_file" -> HugeIcons.ArrowDataTransferHorizontal
+            "delete_file", "workspace_delete_file" -> HugeIcons.Delete01
             "create_directory" -> HugeIcons.FolderAdd
             "batch_copy" -> HugeIcons.Copy02
             "batch_move" -> HugeIcons.FolderTransfer
@@ -62,7 +62,7 @@ object FileOpToolUI : ToolUIRenderer {
 
     override fun iconColorKey(context: ToolUIContext): ToolIconColor =
         when (context.tool.toolName) {
-            "delete_file", "batch_delete" -> ToolIconColor.RED
+            "delete_file", "batch_delete", "workspace_delete_file" -> ToolIconColor.RED
             else -> ToolIconColor.GREEN
         }
 
@@ -70,17 +70,18 @@ object FileOpToolUI : ToolUIRenderer {
     override fun title(context: ToolUIContext): String {
         val args = context.arguments
         return when (context.tool.toolName) {
-            "copy_file", "move_file", "ssh_download", "ssh_upload" -> {
+            "copy_file", "move_file", "workspace_copy_file", "workspace_move_file",
+            "ssh_download", "ssh_upload" -> {
                 val from = args.getStringContent("from") ?: args.getStringContent("remote_path") ?: "?"
                 val to = args.getStringContent("to") ?: args.getStringContent("local_path") ?: "?"
-                val resId = if (context.tool.toolName.startsWith("move")) {
+                val resId = if (context.tool.toolName.contains("move")) {
                     R.string.tool_ui_fileop_move
                 } else {
                     R.string.tool_ui_fileop_copy
                 }
                 stringResource(resId, from, to)
             }
-            "delete_file" -> {
+            "delete_file", "workspace_delete_file" -> {
                 val path = args.getStringContent("path") ?: "?"
                 stringResource(R.string.tool_ui_fileop_delete, path)
             }
@@ -162,6 +163,10 @@ val UnzipFileToolUI: ToolUIRenderer = fileOpAlias("unzip_file")
 val DownloadFileToolUI: ToolUIRenderer = fileOpAlias("download_file")
 val OpenFileToolUI: ToolUIRenderer = fileOpAlias("open_file")
 val WriteBinaryFileToolUI: ToolUIRenderer = fileOpAlias("write_binary_file")
+// 工作区文件操作复用 (参数同为 path / from+to)
+val WorkspaceDeleteFileToolUI: ToolUIRenderer = fileOpAlias("workspace_delete_file")
+val WorkspaceMoveFileToolUI: ToolUIRenderer = fileOpAlias("workspace_move_file")
+val WorkspaceCopyFileToolUI: ToolUIRenderer = fileOpAlias("workspace_copy_file")
 // SSH 文件型复用
 val SshDownloadToolUI: ToolUIRenderer = fileOpAlias("ssh_download")
 val SshUploadToolUI: ToolUIRenderer = fileOpAlias("ssh_upload")

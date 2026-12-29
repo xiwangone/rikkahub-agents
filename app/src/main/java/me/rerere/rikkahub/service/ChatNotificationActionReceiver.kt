@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.security.AppLockManager
 import me.rerere.rikkahub.RouteActivity
@@ -184,7 +185,7 @@ class ChatNotificationActionReceiver : BroadcastReceiver() {
             }
             ACTION_REPLY -> {
                 val text = replyText ?: return
-                chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text)))
+                chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text)), origin = ConversationOrigin.APP)
             }
             else -> return
         }

@@ -100,9 +100,24 @@ object SettingsJsonMigrator {
                 root["contextCompactionTargetTokensK"] = JsonNull
             }
 
+            migrateWriteTextFileSplit(root)
+
             JsonInstant.encodeToString(JsonObject(root))
         }.onFailure {
             AppLog.e(TAG, "migrate: Failed to migrate settings JSON, using original", it)
         }.getOrDefault(settingsJson)
+    }
+
+    /** V6: write_text_file split out of the Download group; expand stored
+     * lists that had download so the tool stays enabled. */
+    private fun migrateWriteTextFileSplit(root: MutableMap<String, kotlinx.serialization.json.JsonElement>) {
+        root["assistants"]?.let { element ->
+            expandWriteTextFileInToolLists(JsonInstant.encodeToString(element), "localTools")
+                ?.let { root["assistants"] = JsonInstant.parseToJsonElement(it) }
+        }
+        root["localMcpProfiles"]?.let { element ->
+            expandWriteTextFileInToolLists(JsonInstant.encodeToString(element), "allowedTools")
+                ?.let { root["localMcpProfiles"] = JsonInstant.parseToJsonElement(it) }
+        }
     }
 }

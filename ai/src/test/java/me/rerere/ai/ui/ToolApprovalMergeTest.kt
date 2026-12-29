@@ -73,6 +73,25 @@ class ToolApprovalMergeTest {
     }
 
     @Test
+    fun `revoked auto-approval is not resurrected by a stale snapshot`() {
+        // 关开关撤销：当前是 Pending，旧快照是 AutoApproved，合并必须保留 Pending
+        val revoked = tool(state = ToolApprovalState.Pending)
+        val stale = tool(state = ToolApprovalState.AutoApproved("safe"))
+
+        assertEquals(ToolApprovalState.Pending, revoked.mergeApprovalProgress(stale).approvalState)
+        // 反过来旧 Pending 快照也不能覆盖已放行状态
+        assertEquals(
+            ToolApprovalState.AutoApproved("safe"),
+            stale.mergeApprovalProgress(revoked).approvalState,
+        )
+        // 更旧的 Auto 快照不能把放行打回去
+        assertEquals(
+            ToolApprovalState.AutoApproved("safe"),
+            tool(state = ToolApprovalState.Auto).mergeApprovalProgress(stale).approvalState,
+        )
+    }
+
+    @Test
     fun `different tool call ids are not merged`() {
         val merged =
             tool(callId = "call_2", state = ToolApprovalState.Auto)

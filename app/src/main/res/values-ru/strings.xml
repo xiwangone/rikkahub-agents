@@ -423,6 +423,7 @@
   <string name="code_block_expand">Развернуть</string>
   <string name="vault_desc_expand">Развернуть</string>
   <string name="code_block_preview">Предпросмотр</string>
+  <string name="webview_renderer_gone">Предпросмотр остановлен. Нажмите, чтобы повторить.</string>
   <string name="collapse_translation">Свернуть перевод</string>
   <string name="confirm">Подтвердить</string>
   <string name="confirm_delete">Подтвердить удаление</string>
@@ -1498,6 +1499,10 @@
   <string name="assistant_page_local_tools_dialog_dismiss">Понятно</string>
   <string name="assistant_page_local_tools_download_desc">Загрузка файлов по URL в общую папку загрузок и сохранение текстового содержимого (заметки, расшифровки, шутки, скрипты) в виде файлов.</string>
   <string name="assistant_page_local_tools_download_title">Загрузка</string>
+  <string name="assistant_page_local_tools_write_text_file_title">Запись текстового файла</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">Сохранять текст в файл на устройстве (отдельный переключатель от загрузки).</string>
+  <string name="assistant_page_local_tools_compose_steps_title">Составные шаги</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">Выполнять несколько включённых инструментов по порядку в одном вызове со ссылками между шагами.</string>
   <string name="assistant_page_local_tools_external_automation_desc">Позволяет ассистенту управлять API намерений внешней автоматизации — путём, по которому Tasker / MacroDroid / Locale / ADB отправляют намерения RUN_TASK ассистенту. По умолчанию ВЫКЛ; ассистент может включить его, добавить доверенные пакеты вызывающих сторон и проверять недавний журнал вызовов.</string>
   <string name="assistant_page_local_tools_external_automation_title">Внешняя автоматизация</string>
   <string name="assistant_page_local_tools_files_desc">Чтение, запись, список, поиск, копирование, перемещение, удаление файлов.</string>
@@ -3198,6 +3203,7 @@
   <string name="mcp_page_local_server_error">Не удалось запустить: %1$s</string>
   <string name="mcp_page_exposed_tools">Открытые инструменты (%1$d)</string>
   <string name="mcp_page_exposed_tools_hint">Нажмите, чтобы посмотреть</string>
+  <string name="mcp_page_exposed_risk_note">Внимание: внешние клиенты MCP могут вызывать опубликованные инструменты в соответствии с вашими настройками подтверждения. Перед включением прослушивания LAN или всех интерфейсов проверьте список.</string>
   <string name="mcp_page_capability_editor_title">Редактор возможностей модели</string>
   <string name="mcp_page_capability_editor_desc">Посмотреть состояние локального MCP в редакторе возможностей модели</string>
   <string name="mcp_page_unnamed">Без имени</string>
@@ -3234,6 +3240,8 @@
   <string name="mcp_tool_media_player">Медиаплеер</string>
   <string name="mcp_tool_media_scanner">Сканер медиа</string>
   <string name="mcp_tool_download">Загрузка</string>
+  <string name="mcp_tool_write_text_file">Запись текстового файла</string>
+  <string name="mcp_tool_compose_steps">Составные шаги</string>
   <string name="mcp_tool_location">Геолокация</string>
   <string name="mcp_tool_contacts">Контакты</string>
   <string name="mcp_tool_call_log">Журнал вызовов</string>
@@ -4415,6 +4423,10 @@
   <string name="tool_ui_workspace_list">Рабочие области</string>
   <string name="tool_ui_file_info">Сведения о файле</string>
   <string name="tool_ui_subagent_dispatch">Запуск суб-агента</string>
+  <string name="tool_ui_acp_subagent_list">Список запусков внешнего агента</string>
+  <string name="tool_ui_acp_subagent_get">Запуск внешнего агента</string>
+  <string name="tool_ui_acp_subagent_cancel">Отменить запуск внешнего агента</string>
+  <string name="tool_ui_skill_set_enabled">Включить или отключить навык</string>
   <string name="tool_ui_external_agent_task">Задача</string>
   <string name="tool_ui_external_agent_result">Результат</string>
   <string name="tool_ui_external_agent_status">Статус: %1$s</string>
@@ -5924,4 +5936,11 @@
     <string name="agy_client_agent_exited">Агент завершил работу</string>
     <string name="agy_client_channel">канал</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">Предварительная проверка вызовов инструментов быстрой моделью</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">По умолчанию выключено. Когда включено, вызовы инструментов, требующие вашего подтверждения, сначала проверяет быстрая модель: она видит имя инструмента, сводку аргументов и недавний диалог. Сразу выполняются только явно безопасные вызовы, остальные по-прежнему подтверждаете вы. Учётные данные и некоторые другие категории всегда требуют вашего подтверждения.</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">Также предварительно проверять сеансы веб-интерфейса</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">По умолчанию выключено. Когда этот переключатель и переключатель предварительной проверки выше включены, вызовы инструментов из вашего сеанса веб-интерфейса также проходят предварительную проверку. Вызовы через Web API никогда не проверяются предварительно.</string>
+    <string name="chat_page_tool_auto_approval_reviewing">Проверка вызовов инструментов…</string>
+    <string name="chat_message_tool_auto_approved">Одобрено предварительной проверкой</string>
+    <string name="chat_message_tool_auto_approved_reason">Одобрено предварительной проверкой: %1$s</string>
 </resources>

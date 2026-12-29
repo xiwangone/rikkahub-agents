@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -109,6 +110,17 @@ class HeadlessBrowserSession(private val context: Context) {
             // fires before page JS runs, which is the only window where overriding the
             // descriptor changes future reads.
             webViewClient = object : WebViewClient() {
+                // 渲染进程失效后实例不可用：清掉引用让下次 start() 重建，不让整个 App 跟着退出。
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    AppLog.e("HeadlessBrowserSession", "onRenderProcessGone: didCrash=${detail.didCrash()}")
+                    if (webView === view) {
+                        webView = null
+                        host = null
+                    }
+                    view.post { runCatching { view.destroy() } }
+                    return true
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,

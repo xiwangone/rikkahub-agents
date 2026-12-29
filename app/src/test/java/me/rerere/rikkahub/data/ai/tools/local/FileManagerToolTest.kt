@@ -33,18 +33,21 @@ private fun invokeTool(tool: Tool, args: String): JsonObject {
     return Json.parseToJsonElement(text).jsonObject
 }
 
-class FileManagerToolTest {
+abstract class FileManagerToolTestBase {
 
     /** The path guard canonicalises paths and matches POSIX prefixes (`/system`, `/proc`, …),
      *  which cannot hold on a non-POSIX host (Windows). Skip those assertions off-POSIX; the
      *  suite runs in full on Android / Linux CI. */
-    private fun assumePosix() = org.junit.Assume.assumeTrue(
+    protected fun assumePosix() = org.junit.Assume.assumeTrue(
         "POSIX path semantics required for canonical-path prefix checks",
         java.io.File.separatorChar == '/',
     )
 
     @get:Rule
     val tmp = TemporaryFolder()
+}
+
+class FileManagerToolTest : FileManagerToolTestBase() {
 
     // ========== PathSafetyGuard integration via tools ==========
 
@@ -596,6 +599,11 @@ class FileManagerToolTest {
         assertEquals("old", dst.readText()) // unchanged
     }
 
+}
+
+/** read_file / find_files / content:// half of the file-manager suite. */
+class FileManagerToolReadContentTest : FileManagerToolTestBase() {
+
     // ========== read_file ==========
 
     @Test fun `read_file returns text content`() {
@@ -725,6 +733,87 @@ class FileManagerToolTest {
         assertEquals("/upload/../secrets.txt", traversal)
     }
 
+    @Test fun `resolveAgentReadPath maps skills to the app skill directory safely`() {
+        val fakeFilesDir = java.nio.file.Files.createTempDirectory("app_files").toFile()
+        val skillsDir = java.io.File(fakeFilesDir, "skills").apply { mkdirs() }
+        assertEquals(
+            skillsDir.canonicalPath,
+            resolveAgentReadPath("/skills") { fakeFilesDir },
+        )
+        assertEquals(
+            java.io.File(skillsDir, "my-skill/SKILL.md").canonicalPath,
+            resolveAgentReadPath("/skills/my-skill/SKILL.md") { fakeFilesDir },
+        )
+        // Traversal must NOT resolve inside the skill directory; dot segments
+        // name the same place and normalize inside it.
+        assertEquals(
+            "/skills/../datastore/secret",
+            resolveAgentReadPath("/skills/../datastore/secret") { fakeFilesDir },
+        )
+        assertEquals(
+            java.io.File(skillsDir, "my-skill/SKILL.md").canonicalPath,
+            resolveAgentReadPath("/skills/./my-skill/SKILL.md") { fakeFilesDir },
+        )
+        // A sibling directory sharing the prefix is not the alias
+        assertEquals(
+            "/skills-backup/x.txt",
+            resolveAgentReadPath("/skills-backup/x.txt") { fakeFilesDir },
+        )
+    }
+
+    @Test fun `fmErrEnvelope does not redirect skills paths to workspace tools`() {
+        val raw = fmErrEnvelope("not_found", "File not found: /skills/my-skill/SKILL.md")
+        val obj = Json.parseToJsonElement(raw).jsonObject["data"]!!.jsonObject
+        assertEquals("not_found", obj["error"]!!.jsonPrimitive.content)
+        assertNull(obj["hint"])
+    }
+
+    @Test fun `write_text_file writes and edits through app-private aliases`() {
+        val fakeFilesDir = tmp.newFolder("files")
+        val tool = writeTextFileTool(fakeContextWithFilesDir(fakeFilesDir))
+        // Parent directory does not exist yet: alias writes auto-create it.
+        val created = invokeTool(
+            tool,
+            """{"path":"/skills/my-skill/SKILL.md","content":"alpha\nbeta\n"}""",
+        )
+        assertTrue(created["success"]!!.jsonPrimitive.boolean)
+        val skillFile = java.io.File(fakeFilesDir, "skills/my-skill/SKILL.md")
+        assertEquals("alpha\nbeta\n", skillFile.readText())
+        val edited = invokeTool(
+            tool,
+            """{"path":"/skills/my-skill/SKILL.md","old_text":"beta","new_text":"BETA"}""",
+        )
+        assertTrue(edited["success"]!!.jsonPrimitive.boolean)
+        assertEquals("edit", edited["mode"]!!.jsonPrimitive.content)
+        assertEquals("alpha\nBETA\n", skillFile.readText())
+        val uploaded = invokeTool(
+            tool,
+            """{"path":"/upload/note.txt","content":"hi","overwrite":true}""",
+        )
+        assertTrue(uploaded["success"]!!.jsonPrimitive.boolean)
+        assertEquals("hi", java.io.File(fakeFilesDir, "upload/note.txt").readText())
+    }
+
+
+    /** ContextWrapper allocated without its constructor (same trick as NULL_CONTEXT);
+     *  only getFilesDir() is overridden, via a reflectively-set field. */
+    private fun fakeContextWithFilesDir(dir: java.io.File): android.content.Context {
+        val unsafeField = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")
+        unsafeField.isAccessible = true
+        val unsafe = unsafeField.get(null) as sun.misc.Unsafe
+        val ctx = unsafe.allocateInstance(FakeFilesDirContext::class.java) as FakeFilesDirContext
+        FakeFilesDirContext::class.java.getDeclaredField("dir").apply {
+            isAccessible = true
+            set(ctx, dir)
+        }
+        return ctx
+    }
+
+    private class FakeFilesDirContext : android.content.ContextWrapper(null) {
+        @JvmField var dir: java.io.File? = null
+        override fun getFilesDir(): java.io.File = dir ?: java.io.File(".")
+    }
+
     // ========== removeMovedSource (move_file source cleanup) ==========
 
     @Test fun `removeMovedSource deletes an existing source`() {
@@ -768,26 +857,26 @@ class FileManagerToolTest {
         File(src, "ok.txt").writeText("ok")
         Files.createSymbolicLink(File(src, "link.txt").toPath(), File(outside, "secret.txt").toPath())
         val dst = File(tmp.root, "dst-tree")
-        var refused = false
+        var refusal: IOException? = null
         try {
             copyTreeNoFollow(src, dst, overwrite = false)
         } catch (e: IOException) {
-            refused = true
+            refusal = e
         }
-        assertTrue(refused)
+        assertNotNull(refusal)
         assertFalse(File(dst, "link.txt").exists())
 
         val plain = tmp.newFolder("plain")
         File(plain, "a.txt").writeText("a")
         val dstLink = File(tmp.root, "dst-link")
         Files.createSymbolicLink(dstLink.toPath(), outside.toPath())
-        refused = false
+        refusal = null
         try {
             copyTreeNoFollow(File(plain, "a.txt"), dstLink, overwrite = true)
         } catch (e: IOException) {
-            refused = true
+            refusal = e
         }
-        assertTrue(refused)
+        assertNotNull(refusal)
         assertEquals("secret", File(outside, "secret.txt").readText())
     }
 
@@ -801,5 +890,270 @@ class FileManagerToolTest {
         val missing = File(tmp.root, "gone.rkmv-old-2")
         val report = restoreMoveBackup(missing, File(tmp.root, "other.txt"))
         assertTrue(report.orEmpty().contains("gone.rkmv-old-2"))
+    }
+
+    // ========== content:// dry_run / overwrite gates ==========
+
+    @Test fun `content delete dry_run previews and never deletes`() {
+        var deleteCalled = false
+        val parts = runContentDelete(
+            raw = "content://com.example/tree/doc",
+            dryRun = true,
+            recursive = false,
+            exists = true,
+            isNonEmptyDirectory = false,
+            preview = { ContentDeletePreview(fileCount = 3, bytes = 42) },
+            delete = { deleteCalled = true; true },
+        )
+        assertFalse(deleteCalled)
+        val result = Json.parseToJsonElement(
+            (parts.first() as UIMessagePart.Text).text
+        ).jsonObject
+        assertTrue(result["dry_run"]!!.jsonPrimitive.boolean)
+        assertTrue(result["would_delete"]!!.jsonPrimitive.boolean)
+        assertEquals(3, result["file_count"]!!.jsonPrimitive.content.toInt())
+        assertEquals(42L, result["bytes_freed"]!!.jsonPrimitive.content.toLong())
+    }
+
+    @Test fun `content delete without dry_run deletes and reports bytes`() {
+        var deleteCalled = false
+        val parts = runContentDelete(
+            raw = "content://com.example/tree/doc",
+            dryRun = false,
+            recursive = false,
+            exists = true,
+            isNonEmptyDirectory = false,
+            preview = { ContentDeletePreview(fileCount = 1, bytes = 7) },
+            delete = { deleteCalled = true; true },
+        )
+        assertTrue(deleteCalled)
+        val result = Json.parseToJsonElement(
+            (parts.first() as UIMessagePart.Text).text
+        ).jsonObject
+        assertTrue(result["success"]!!.jsonPrimitive.boolean)
+        assertEquals(7L, result["bytes_freed"]!!.jsonPrimitive.content.toLong())
+    }
+
+    @Test fun `content overwrite gate refuses existing document unless overwrite`() {
+        val refused = contentOverwriteError(exists = true, overwrite = false, code = "file_exists")
+        assertTrue(refused!!.contains("file_exists"))
+        val refusedDst = contentOverwriteError(
+            exists = true, overwrite = false, code = "destination_exists",
+        )
+        assertTrue(refusedDst!!.contains("destination_exists"))
+        assertNull(contentOverwriteError(exists = true, overwrite = true, code = "file_exists"))
+        assertNull(contentOverwriteError(exists = false, overwrite = false, code = "file_exists"))
+    }
+
+    // ========== read_file offset paging / line window ==========
+
+    @Test fun `read_file pages by offset_bytes with honest totals`() {
+        val f = tmp.newFile("paged.txt")
+        f.writeText("0123456789ABCDEFGHIJ")
+        val first = invokeTool(
+            readFileTool(),
+            """{"path":"${jp(f.absolutePath)}","max_bytes":10}""",
+        )
+        assertEquals("0123456789", first["content"]?.jsonPrimitive?.content)
+        assertTrue(first["truncated"]!!.jsonPrimitive.boolean)
+        assertEquals(10L, first["next_offset_bytes"]!!.jsonPrimitive.content.toLong())
+        // A byte-capped chunk must not pass its partial line count off as the total.
+        assertNull(first["total_lines"])
+        val second = invokeTool(
+            readFileTool(),
+            """{"path":"${jp(f.absolutePath)}","max_bytes":10,"offset_bytes":10}""",
+        )
+        assertEquals("ABCDEFGHIJ", second["content"]?.jsonPrimitive?.content)
+        assertFalse(second["truncated"]!!.jsonPrimitive.boolean)
+        assertNull(second["next_offset_bytes"])
+        val whole = invokeTool(readFileTool(), """{"path":"${jp(f.absolutePath)}"}""")
+        assertEquals(1, whole["total_lines"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test fun `read_file offset past EOF is an error not a fake page`() {
+        val f = tmp.newFile("short.txt")
+        f.writeText("abc")
+        val result = invokeTool(
+            readFileTool(),
+            """{"path":"${jp(f.absolutePath)}","offset_bytes":99}""",
+        )
+        assertEquals(
+            "offset_out_of_range",
+            result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content,
+        )
+    }
+
+    @Test fun `read_file line window streams past max_bytes`() {
+        val f = tmp.newFile("many.txt")
+        f.writeText((1..200).joinToString("\n") { "line-$it" } + "\n")
+        val result = invokeTool(
+            readFileTool(),
+            """{"path":"${jp(f.absolutePath)}","max_bytes":64,"start_line":199,"end_line":200}""",
+        )
+        assertEquals("line-199\nline-200", result["content"]?.jsonPrimitive?.content)
+        assertEquals(199, result["start_line"]!!.jsonPrimitive.content.toInt())
+        assertEquals(200, result["total_lines"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test fun `read_file start_line past EOF does not clamp onto last line`() {
+        val f = tmp.newFile("three.txt")
+        f.writeText("one\ntwo\nthree\n")
+        val result = invokeTool(
+            readFileTool(),
+            """{"path":"${jp(f.absolutePath)}","start_line":99}""",
+        )
+        assertEquals("", result["content"]?.jsonPrimitive?.content)
+        assertTrue(result["out_of_range"]!!.jsonPrimitive.boolean)
+        assertEquals(3, result["total_lines"]!!.jsonPrimitive.content.toInt())
+    }
+
+    // ========== path normalization ==========
+
+    @Test fun `file uri prefix stripping is unified`() {
+        assertEquals("/sdcard/x.txt", stripFileUriPrefix("file:///sdcard/x.txt"))
+        assertEquals("/sdcard/x.txt", stripFileUriPrefix("file://localhost/sdcard/x.txt"))
+        assertEquals("/sdcard/x.txt", stripFileUriPrefix("file://sdcard/x.txt"))
+        assertEquals("/sdcard/x.txt", stripFileUriPrefix("/sdcard/x.txt"))
+        assertEquals("content://a/b", stripFileUriPrefix("content://a/b"))
+    }
+
+    @Test fun `read_file accepts file uri and alias dot segments`() {
+        val f = tmp.newFile("uri.txt")
+        f.writeText("via uri")
+        val result = invokeTool(
+            readFileTool(),
+            """{"path":"file://${jp(f.absolutePath)}"}""",
+        )
+        assertEquals("via uri", result["content"]?.jsonPrimitive?.content)
+
+        val fakeFilesDir = java.nio.file.Files.createTempDirectory("app_files").toFile()
+        val skillsDir = java.io.File(fakeFilesDir, "skills").apply { mkdirs() }
+        assertEquals(
+            java.io.File(skillsDir, "my-skill/SKILL.md").canonicalPath,
+            resolveAgentReadPath("/skills/./my-skill/SKILL.md") { fakeFilesDir },
+        )
+        assertEquals(
+            java.io.File(skillsDir, "my-skill/SKILL.md").canonicalPath,
+            resolveAgentReadPath("file:///skills//my-skill/SKILL.md") { fakeFilesDir },
+        )
+    }
+
+    @Test fun `relative path is refused with an actionable hint`() {
+        val result = invokeTool(readFileTool(), """{"path":"notes/today.txt"}""")
+        val data = result["data"]!!.jsonObject
+        assertEquals("invalid_path", data["error"]?.jsonPrimitive?.content)
+        val message = result["message"]?.jsonPrimitive?.content.orEmpty()
+        assertTrue(message.contains("absolute"))
+        assertTrue(message.contains("/skills/"))
+    }
+
+    @Test fun `native file tool descriptions carry device suffix and write cap`() {
+        listOf(
+            listFilesTool(), readFileTool(), writeBinaryFileTool(), deleteFileTool(),
+            moveFileTool(), copyFileTool(), createDirectoryTool(), fileInfoTool(),
+            findFilesTool(),
+        ).forEach { tool ->
+            assertTrue(
+                "${tool.name} description must say device files only",
+                tool.description.contains("Device files only"),
+            )
+            assertTrue(
+                "${tool.name} description must list aliases",
+                tool.description.contains("/skills/..."),
+            )
+        }
+        assertTrue(writeBinaryFileTool().description.contains("16 MiB"))
+        assertTrue(readFileTool().description.contains("offset_bytes"))
+    }
+
+    // ========== parseReadWindow / parsePathListEntries boundaries ==========
+
+    private fun windowObj(s: String) = Json.parseToJsonElement(s).jsonObject
+
+    private fun windowErrorText(parts: List<UIMessagePart>?): String =
+        parts!!.filterIsInstance<UIMessagePart.Text>().first().text
+
+    @Test fun `parseReadWindow rejects invalid window values`() {
+        val (negOffset, negOffsetErr) = parseReadWindow(windowObj("""{"offset_bytes":-1}"""))
+        assertNull(negOffset)
+        assertTrue(windowErrorText(negOffsetErr).contains("offset_bytes"))
+
+        // string-encoded negatives are rejected too, not silently defaulted
+        val (negOffsetStr, negOffsetStrErr) =
+            parseReadWindow(windowObj("""{"offset_bytes":"-5"}"""))
+        assertNull(negOffsetStr)
+        assertNotNull(negOffsetStrErr)
+
+        val (zeroStart, zeroStartErr) = parseReadWindow(windowObj("""{"start_line":0}"""))
+        assertNull(zeroStart)
+        assertTrue(windowErrorText(zeroStartErr).contains("start_line"))
+
+        val (zeroEnd, zeroEndErr) = parseReadWindow(windowObj("""{"end_line":0}"""))
+        assertNull(zeroEnd)
+        assertTrue(windowErrorText(zeroEndErr).contains("end_line"))
+
+        val (inverted, invertedErr) =
+            parseReadWindow(windowObj("""{"start_line":10,"end_line":9}"""))
+        assertNull(inverted)
+        assertTrue(windowErrorText(invertedErr).contains("end_line"))
+    }
+
+    @Test fun `parseReadWindow clamps and discards out-of-range values`() {
+        val (defaults, defaultsErr) = parseReadWindow(windowObj("{}"))
+        assertNull(defaultsErr)
+        assertEquals(DEFAULT_READ_BYTES, defaults!!.maxBytes)
+        assertEquals(0L, defaults.offsetBytes)
+        assertNull(defaults.startLine)
+        assertNull(defaults.endLine)
+
+        // max_bytes is clamped into [1, MAX_READ_BYTES], never rejected
+        assertEquals(1, parseReadWindow(windowObj("""{"max_bytes":0}""")).first!!.maxBytes)
+        assertEquals(1, parseReadWindow(windowObj("""{"max_bytes":-100}""")).first!!.maxBytes)
+        assertEquals(
+            MAX_READ_BYTES,
+            parseReadWindow(windowObj("""{"max_bytes":999999999}""")).first!!.maxBytes,
+        )
+
+        // non-numeric strings are discarded (treated as absent), blank encoding too
+        val (discarded, discardedErr) = parseReadWindow(
+            windowObj("""{"offset_bytes":"abc","start_line":"x","encoding":"  "}"""),
+        )
+        assertNull(discardedErr)
+        assertEquals(0L, discarded!!.offsetBytes)
+        assertNull(discarded.startLine)
+        assertNull(discarded.encodingHint)
+    }
+
+    @Test fun `parsePathListEntries keeps invalid entries labelled`() {
+        // not an array at all -> null (caller reports the argument itself)
+        assertNull(parsePathListEntries(null))
+        assertNull(parsePathListEntries(Json.parseToJsonElement("null")))
+        assertNull(parsePathListEntries(Json.parseToJsonElement(""""/tmp/a"""")))
+        assertNull(parsePathListEntries(Json.parseToJsonElement("""{"path":"/tmp/a"}""")))
+        assertEquals(
+            emptyList<PathListEntry>(),
+            parsePathListEntries(Json.parseToJsonElement("[]")),
+        )
+
+        val entries = parsePathListEntries(
+            Json.parseToJsonElement("""["/tmp/a","","   ",123,null,true,{"p":1},["/tmp/b"]]"""),
+        )!!
+        assertEquals(8, entries.size)
+        assertEquals(PathListEntry("/tmp/a", null), entries[0])
+        // blank strings are labelled, not dropped
+        assertEquals(PathListEntry(null, "(blank)"), entries[1])
+        assertEquals(PathListEntry(null, "(blank)"), entries[2])
+        // non-string entries keep a label describing what was given
+        entries.drop(3).forEach { entry ->
+            assertNull(entry.path)
+            assertNotNull(entry.invalidLabel)
+        }
+        assertEquals("123", entries[3].invalidLabel)
+
+        // oversized invalid labels are truncated
+        val longLabel = parsePathListEntries(
+            Json.parseToJsonElement("""[{"p":"${"x".repeat(200)}"}]"""),
+        )!!.single().invalidLabel!!
+        assertEquals(80, longLabel.length)
     }
 }

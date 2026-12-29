@@ -102,7 +102,10 @@ class ToolApprovalHeadlessTest {
         assertTrue(ToolApprovalDefaults.requiresHeadlessAuthorization("ssh_exec"))
         assertTrue(ToolApprovalDefaults.requiresHeadlessAuthorization("vault_ssh_exec"))
         assertFalse(ToolApprovalDefaults.requiresHeadlessAuthorization("get_tool_schema"))
-        assertFalse(ToolApprovalDefaults.requiresHeadlessAuthorization("show_toast"))
+        // show_toast is in ALWAYS_ASK (intrusive on-screen popup, same
+        // family as post_notification), so headless it needs a prior
+        // grant / YOLO like any other gated tool.
+        assertTrue(ToolApprovalDefaults.requiresHeadlessAuthorization("show_toast"))
     }
 
     @Test
@@ -166,16 +169,20 @@ class ToolApprovalHeadlessTest {
         )
         assertNotNull(detail)
         assertTrue(detail!!.contains("ssh_exec_saved"))
+        // show_toast is gated (ALWAYS_ASK) too, so the detail names it
+        // alongside ssh_exec_saved as needing authorization.
+        assertTrue(detail.contains("show_toast"))
         assertTrue(detail.contains("Always Allow"))
         assertTrue(detail.contains("workflow"))
-        assertFalse(detail.contains("show_toast"))
     }
 
     @Test
     fun `authorization detail is null when everything is covered`() {
+        // Both tools are gated (show_toast via ALWAYS_ASK), so both need
+        // a persistent grant for the detail to come back null.
         val granted = ToolApprovalDefaults.HeadlessApprovalSnapshot(
             yoloEnabled = false,
-            alwaysAllowGrants = setOf("ssh_exec_saved"),
+            alwaysAllowGrants = setOf("ssh_exec_saved", "show_toast"),
         )
         assertNull(
             ToolApprovalDefaults.headlessAuthorizationDetail(

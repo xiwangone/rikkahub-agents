@@ -24,6 +24,7 @@ internal class ChatErrorHelper {
         conversationId: Uuid? = null,
         title: String? = null,
         solution: ChatErrorSolution? = null,
+        autoDismiss: Boolean = true,
     ) {
         if (error is CancellationException) return
         // 本地供应商解析失败归为「模型不存在」——在调用方判定，避免抬高 classifyFailureKind 的圈复杂度。
@@ -48,17 +49,25 @@ internal class ChatErrorHelper {
                 conversationId = conversationId,
                 solution = effectiveSolution,
                 kind = kind,
+                autoDismiss = autoDismiss,
             )
         _errors.update { existing ->
+            // 不会自动消失的错误每个对话只留最新一条，免得每轮自动压缩都失败时越堆越多
+            val withoutStalePersistent =
+                if (!autoDismiss) {
+                    existing.filterNot { !it.autoDismiss && it.conversationId == conversationId }
+                } else {
+                    existing
+                }
             val filtered =
                 if (!title.isNullOrBlank()) {
-                    existing.filterNot { prev ->
+                    withoutStalePersistent.filterNot { prev ->
                         prev.conversationId == conversationId &&
                             prev.title == title &&
                             prev.error.message == error.message
                     }
                 } else {
-                    existing
+                    withoutStalePersistent
                 }
             filtered + newError
         }
@@ -68,16 +77,24 @@ internal class ChatErrorHelper {
         _errors.update { list -> list.filter { it.id != id } }
     }
 
+    /** 清掉在这个对话里显示的错误，其他对话的留着 */
     fun clearErrorsForConversation(conversationId: Uuid) {
         _errors.update { list ->
-            list.filterNot { it.conversationId == null || it.conversationId == conversationId }
+            list.filterNot { it.isVisibleIn(conversationId) }
         }
     }
 
     fun clearAllErrors() {
         _errors.value = emptyList()
     }
+
+    /** 清掉该对话持久错误（上次压缩失败的卡片），重新压缩时调用；其他错误不动。 */
+    fun clearPersistentErrors(conversationId: Uuid) {
+        _errors.update { list ->
+            list.filterNot { !it.autoDismiss && it.conversationId == conversationId }
+        }
+    }
 }
 
 internal fun List<ChatError>.forConversation(conversationId: Uuid): List<ChatError> =
-    filter { it.conversationId == null || it.conversationId == conversationId }
+    filter { it.isVisibleIn(conversationId) }

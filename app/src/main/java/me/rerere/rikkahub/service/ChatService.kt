@@ -43,6 +43,7 @@ import me.rerere.rikkahub.data.ai.FailureKind
 import me.rerere.rikkahub.data.ai.classifyFailureKind
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.ai.GenerationLoop
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
@@ -235,7 +236,15 @@ data class ChatError(
      * 分类不到（UNKNOWN）时为 null → 保持“原文兜底”，不硬塞提示。
      */
     val kind: FailureKind? = null,
-)
+    /**
+     * 是否可自动消失；要等很久才出结果的操作（压缩）设为 false，失败时用户多半没盯着屏幕。
+     * 当前错误卡片一律不自动消失，此标记同时用于「每对话只留最新一条」与重新操作时清旧错误。
+     */
+    val autoDismiss: Boolean = true,
+) {
+    /** 不属于任何对话的错误在哪个对话里都显示 */
+    fun isVisibleIn(id: Uuid): Boolean = conversationId == null || conversationId == id
+}
 
 enum class ChatErrorSolution {
     CheckTitleModelSettings,
@@ -454,9 +463,13 @@ class ChatService(
         conversationId: Uuid? = null,
         title: String? = null,
         solution: ChatErrorSolution? = null,
-    ) = errorHelper.addError(error, conversationId, title, solution)
+        autoDismiss: Boolean = true,
+    ) = errorHelper.addError(error, conversationId, title, solution, autoDismiss)
 
     fun dismissError(id: Uuid) = errorHelper.dismissError(id)
+
+    /** 清掉该对话上次长任务失败留下的持久错误（重新压缩前调用）。 */
+    fun clearPersistentErrors(conversationId: Uuid) = errorHelper.clearPersistentErrors(conversationId)
 
     fun clearErrorsForConversation(conversationId: Uuid) = errorHelper.clearErrorsForConversation(conversationId)
 
@@ -465,6 +478,10 @@ class ChatService(
     // 每会话待发送队列：生成中再次发送时消息排队，当前生成结束后按序自动发出
     // （详见 MessageQueue 的语义说明）。
     internal val messageQueues = ConcurrentHashMap<Uuid, MessageQueue>()
+
+    // 每会话当前轮次的发起来源：发送/重新生成派发时写入，审批后
+    // 续跑沿用原轮次来源。进程重启后为空，续跑按外部处理（不预审）。
+    internal val runOrigins = ConcurrentHashMap<Uuid, ConversationOrigin>()
 
     /** 供 UI 观察某会话的待发送队列。 */
     fun messageQueueState(conversationId: Uuid): StateFlow<MessageQueueState> =
@@ -485,7 +502,7 @@ class ChatService(
             }
             val session = getOrCreateSession(conversationId)
             messageQueues.getOrPut(conversationId) { MessageQueue() }
-                .enqueue(listOf(UIMessagePart.Text(text)), answer = true, reply = reply)
+                .enqueue(listOf(UIMessagePart.Text(text)), answer = true, reply = reply, origin = ConversationOrigin.APP)
             if (session.isInitialized) {
                 dispatchNextQueuedMessage(conversationId)
             } else {
@@ -882,6 +899,13 @@ class ChatService(
     fun getGenerationJobStateFlow(conversationId: Uuid): Flow<Job?> =
         getOrCreateSession(conversationId).generationJob
 
+    /** 用户已点停止但任务还在收尾的窗口，UI 生成态据此立即停转。 */
+    fun getStoppingFlow(conversationId: Uuid): StateFlow<Boolean> =
+        getOrCreateSession(conversationId).stopping
+
+    fun isStopping(conversationId: Uuid): Boolean =
+        sessions[conversationId]?.stopping?.value == true
+
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> =
         getOrCreateSession(conversationId).processingStatus
 
@@ -899,7 +923,9 @@ class ChatService(
             } else {
                 combine(
                     currentSessions.map { s ->
-                        s.generationJob.map { job -> s.id to job }
+                        combine(s.generationJob, s.stopping) { job, stopping ->
+                            s.id to job?.takeUnless { stopping }
+                        }
                     },
                 ) { pairs ->
                     pairs.filter { it.second != null }.toMap()
@@ -962,6 +988,7 @@ class ChatService(
         conversationId: Uuid,
         content: List<UIMessagePart>,
         answer: Boolean = true,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
         if (content.isEmptyInputMessage()) return
 
@@ -988,7 +1015,7 @@ class ChatService(
                     // 冷启动水合未完成：先入队保序，绝不对空壳会话直发并整对象落盘；
                     // 初始化完成后由派发器按序发出。
                     val queue = messageQueues.getOrPut(conversationId) { MessageQueue() }
-                    queue.enqueue(content, answer)
+                    queue.enqueue(content, answer, origin = origin)
                     AppLog.i(TAG, "msg-queued-hydration conv=$conversationId pending=${queue.size}")
                     scheduleDispatchAfterHydration(conversationId, session)
                 }
@@ -996,7 +1023,7 @@ class ChatService(
                 SendAdmission.QUEUE_BUSY -> {
                     // 生成中再次发送：入队而不是打断当前生成，待本轮结束后按序发出。
                     val queue = messageQueues.getOrPut(conversationId) { MessageQueue() }
-                    queue.enqueue(content, answer)
+                    queue.enqueue(content, answer, origin = origin)
                     AppLog.i(TAG, "msg-queued conv=$conversationId pending=${queue.size}")
                     // The finishing job may have checked an empty queue just before
                     // enqueue(). Retry dispatch after that job fully completes so this
@@ -1008,7 +1035,7 @@ class ChatService(
                     }
                 }
 
-                SendAdmission.SEND_NOW -> sendMessageNow(conversationId, content, answer)
+                SendAdmission.SEND_NOW -> sendMessageNow(conversationId, content, answer, origin = origin)
             }
         }
     }
@@ -1030,6 +1057,7 @@ class ChatService(
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
         requeueOnFailure: QueuedMessage? = null,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
         synchronized(sendLockFor(conversationId)) {
             if (isClearingConversation(conversationId)) {
@@ -1038,7 +1066,7 @@ class ChatService(
             }
             val session = getOrCreateSession(conversationId)
             if (session.isInitialized) {
-                sendMessageNowImpl(conversationId, content, answer, reply, requeueOnFailure)
+                sendMessageNowImpl(conversationId, content, answer, reply, requeueOnFailure, origin)
             } else {
                 // 绕过 sendMessage 准入的内部调用方同样受水合门约束：保留队列位置
                 // 与语音回复句柄，初始化完成后再派发。
@@ -1046,7 +1074,7 @@ class ChatService(
                 if (requeueOnFailure != null) {
                     queue.requeueFront(requeueOnFailure, pause = false)
                 } else {
-                    queue.enqueue(content, answer, reply)
+                    queue.enqueue(content, answer, reply, origin)
                 }
                 scheduleDispatchAfterHydration(conversationId, session)
             }
@@ -1057,11 +1085,12 @@ class ChatService(
         conversationId: Uuid,
         message: UIMessage,
         regenerateAssistantMsg: Boolean = true,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
         // 重新生成的 setJob 与发送准入共用发送锁，避免并发入口互相取消未入库回合。
         synchronized(sendLockFor(conversationId)) {
             if (isClearingConversation(conversationId)) return@synchronized
-            regenerateAtMessageImpl(conversationId, message, regenerateAssistantMsg)
+            regenerateAtMessageImpl(conversationId, message, regenerateAssistantMsg, origin)
         }
     }
 
@@ -1070,7 +1099,10 @@ class ChatService(
      * 的截断到该消息后重新生成逻辑，因此正在进行的生成会被取消、队首排队消息按
      * 既有规则处理。会话里没有用户消息时静默跳过，不报错。
      */
-    fun retryLastGeneration(conversationId: Uuid) = retryLastGenerationImpl(conversationId)
+    fun retryLastGeneration(
+        conversationId: Uuid,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
+    ) = retryLastGenerationImpl(conversationId, origin)
 
 
     /** Scope of an "approve" decision. Once = this single tool call only. ChatScope =

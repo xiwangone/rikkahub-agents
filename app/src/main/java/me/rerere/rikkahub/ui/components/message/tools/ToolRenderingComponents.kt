@@ -25,6 +25,8 @@ enum class ToolStepStatus {
     APPROVED_ONCE,
     APPROVED_CHAT,
     APPROVED_ALWAYS,
+    /** 快速模型预审放行（未经用户批准），与用户批准的三种范围分开显示。 */
+    AUTO_APPROVED,
     COMPLETED,
     FAILED,
     DENIED,
@@ -74,6 +76,9 @@ enum class ToolInterruptKind {
     MID_EXECUTION,
 }
 
+/** [resolveToolStepStatus] 的 approvedScope 取此值时表示快速模型预审放行（非用户批准）。 */
+internal const val AUTO_APPROVED_MARK = "auto_approved"
+
 /** Pure status mapping: explicit approval state wins, then execution, then result evidence. */
 internal fun resolveToolStepStatus(
     isPending: Boolean,
@@ -95,6 +100,7 @@ internal fun resolveToolStepStatus(
         isInterruptedAttempt -> ToolStepStatus.CUT_OFF
         // 已批准但还没执行：徽标显示当时批的范围；执行完成后主状态按执行结果，
         // 范围改由卡片详情里的一行保留（见 ChatMessageToolStep）。
+        approvedScope == AUTO_APPROVED_MARK && !isExecuted -> ToolStepStatus.AUTO_APPROVED
         approvedScope != null && !isExecuted ->
             when (approvedScope) {
                 APPROVAL_SCOPE_ALWAYS -> ToolStepStatus.APPROVED_ALWAYS
@@ -145,6 +151,12 @@ fun ToolStatusBadge(
                     R.string.chat_message_tool_approve_always,
                     colorScheme.tertiaryContainer,
                     colorScheme.onTertiaryContainer,
+                )
+            ToolStepStatus.AUTO_APPROVED ->
+                Triple(
+                    R.string.chat_message_tool_auto_approved,
+                    colorScheme.secondaryContainer,
+                    colorScheme.onSecondaryContainer,
                 )
             ToolStepStatus.COMPLETED ->
                 Triple(

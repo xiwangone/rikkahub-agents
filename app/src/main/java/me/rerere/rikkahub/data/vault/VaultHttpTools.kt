@@ -164,7 +164,8 @@ internal fun vaultRedirectTargetAllowed(
  * - 响应体经 SecretMasker 掩码（防响应中夹带其他凭证明文）
  * - 审计记录（logAccess）
  * - 凭证须通过目的地绑定（`metaJson.endpoint`，绑定后请求 URL 必须在基址之下）
- *   与类型校验（须为 api-key / cloud-ak 类型），否则拒绝。
+ *   与类型校验（按类型选注入姿势：api-key / basic-auth / OAuth2 / cloud-ak 签名 /
+ *   mTLS / cookie-session / SAML / multi-fields 等），不匹配则拒绝。
  */
 fun vaultHttpExecTool(
     context: Context,
@@ -175,9 +176,11 @@ fun vaultHttpExecTool(
     name = "vault_http_exec",
     description = buildString {
         append("Call an HTTP(S) API using a credential stored in the vault. ")
-        append("The credential value is injected as a request header inside the app process (default Authorization: <scheme> <value>); ")
+        append("Injection happens inside the app process per credential type (api-key header/query, ")
+        append("basic-auth, OAuth2 token exchange, cloud-ak signing, mTLS client certificate, ")
+        append("cookie-session, SAML assertion, multi-fields templates — details below); ")
         append("the AI only receives the response. Use for backend services / APIs that require a token or key. ")
-        append("The credential must be an api-key (or cloud-ak) credential, and if the credential has an endpoint bound ")
+        append("Check the credential's type with vault_credential_names first; if the credential has an endpoint bound ")
         append("in its metadata, the URL must be under that endpoint. ")
         append("For an oauth2-client-credentials credential (check vault_credential_names first), pass its name as ")
         append("credential_name and call the API URL directly: the app exchanges client_id/client_secret for a Bearer ")
@@ -195,7 +198,7 @@ fun vaultHttpExecTool(
         append("An oauth2-refresh-token credential exchanges its stored refresh token inside the process (Google: token_url=https://oauth2.googleapis.com/token; Microsoft: token_url=https://login.microsoftonline.com/common/oauth2/v2.0/token, both with meta client_id and api_base_url); rotated refresh tokens are written back encrypted. ")
         append("For services that take the key as a URL query parameter, pass query_param (or set metadata query_param) instead of pasting the key into url; the app appends it and masks it in output. ")
         append("Omit auth_scheme/header_name to use the credential metadata posture (header/prefix); url may be a relative path when metadata has endpoint. ")
-        append("A multi-fields credential carries several secret fields (check names for fields=...): the app renders its metadata body_template/header_template with {{field}} placeholders in-process; pass body as a JSON object of non-secret parameters only (for example {\"action\":\"infoDomain\"}), never paste field values yourself. Missing fields are listed by name in the error envelope. ")
+        append("A multi-fields credential carries several secret fields (check names for fields=...): the app renders its metadata body_template/header_template with {{field}} placeholders in-process; pass body as a JSON string of non-secret parameters only (for example \"{\\\"action\\\":\\\"infoDomain\\\"}\"), never paste field values yourself. Missing fields are listed by name in the error envelope. ")
         append("An mtls-client-cert credential presents its client certificate during the TLS handshake (https only, no credential header is sent); a cookie-session credential injects its Cookie header and fails explicitly once expires_at passes (refresh is manual re-login by the user, never automatic capture); a saml-assertion credential posts its assertion as the SAMLResponse form field (omit body, or place {{saml_response}} in body). ")
         append("Any credential may carry extra named fields (check names for fields=...): put {{field}} placeholders in body or extra_headers, or pass inject_fields as a comma list (single/batch) or * for all fields; selected fields render in-process from metadata body_template/header_template when set. \$\$NAME.field references one field elsewhere. {{value}} names the main value only for classic header/basic/query, cookie and SAML credentials; mTLS, OAuth2, signing cloud-ak and multi-fields credentials expose named fields only, never the raw main value. ")
         append("Errors return a JSON envelope {\"error\":{\"code\",\"stage\",\"hint\"}}. Approval required before making the request.")
@@ -229,7 +232,7 @@ fun vaultHttpExecTool(
                 })
                 put("body", buildJsonObject {
                     put("type", "string")
-                    put("description", "Optional request body (default content type application/json)")
+                    put("description", "Optional request body as a string (for JSON APIs pass the JSON text, e.g. \"{\\\"action\\\":\\\"infoDomain\\\"}\", not a JSON object; default content type application/json). {{field}} placeholders are rendered in-process.")
                 })
                 put("content_type", buildJsonObject {
                     put("type", "string")

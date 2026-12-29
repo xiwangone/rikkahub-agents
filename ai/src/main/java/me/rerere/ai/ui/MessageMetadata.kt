@@ -113,6 +113,15 @@ data class DiffMetadata(
 ) : PartMetadata
 
 /**
+ * 文档读取工具输出部件的元数据，携带文档显示名供 UI 标题使用，不会发送给 API。
+ */
+@Serializable
+data class DocumentMetadata(
+    @SerialName("document_name")
+    val documentName: String? = null,
+) : PartMetadata
+
+/**
  * 将 metadata 解析为类型化的 [PartMetadata], 解析失败或 metadata 为 null 时返回 null
  *
  * 由于 json 配置了 ignoreUnknownKeys, 不同 provider 的 metadata 互不干扰

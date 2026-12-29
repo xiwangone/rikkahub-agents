@@ -5,8 +5,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.UIMessagePart
+import kotlinx.serialization.json.boolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -41,6 +43,7 @@ class ToolErrorEnvelopeTest {
         val data = env["data"]!!.jsonObject
         assertFalse("error must be omitted when null", "error" in data)
         assertFalse("recovery must be omitted when null", "recovery" in data)
+        assertFalse("retryable must be omitted with recovery", "retryable" in data)
         assertFalse("hint must be omitted when blank", "hint" in data)
     }
 
@@ -55,6 +58,7 @@ class ToolErrorEnvelopeTest {
                 "current" to JsonPrimitive("a"),
                 "error" to JsonPrimitive("spoofed"),
                 "recovery" to JsonPrimitive("retry"),
+                "retryable" to JsonPrimitive(true),
                 "hint" to JsonPrimitive("spoofed hint"),
             ),
         )
@@ -62,7 +66,25 @@ class ToolErrorEnvelopeTest {
         assertEquals("a", data["current"]!!.jsonPrimitive.content)
         assertEquals("tool_failed", data["error"]!!.jsonPrimitive.content)
         assertEquals("abort", data["recovery"]!!.jsonPrimitive.content)
+        assertFalse(
+            "extra retryable must not overwrite the derived value",
+            data["retryable"]!!.jsonPrimitive.boolean,
+        )
         assertFalse("extra hint must not overwrite the real hint slot", "hint" in data)
+    }
+
+    @Test
+    fun `retryable is derived from recovery`() {
+        fun retryableOf(recovery: String): Boolean = ToolErrorEnvelope.envelope(
+            code = ToolErrorEnvelope.SERVER_ERROR,
+            message = "m",
+            error = "service_unavailable",
+            recovery = recovery,
+        )["data"]!!.jsonObject["retryable"]!!.jsonPrimitive.boolean
+
+        assertTrue(retryableOf(ToolErrorEnvelope.RECOVERY_RETRY))
+        assertFalse(retryableOf(ToolErrorEnvelope.RECOVERY_FIX_PARAM))
+        assertFalse(retryableOf(ToolErrorEnvelope.RECOVERY_ABORT))
     }
 
     @Test
@@ -107,6 +129,38 @@ class ToolErrorEnvelopeTest {
         assertEquals(
             "RuntimeException",
             env["data"]!!.jsonObject["exception"]!!.jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun `next_action is derived from recovery and code`() {
+        fun nextAction(code: Int, recovery: String?): String {
+            val env = ToolErrorEnvelope.envelope(code = code, message = "m", recovery = recovery)
+            val data = checkNotNull(env["data"]).jsonObject
+            return checkNotNull(data["next_action"]).jsonPrimitive.content
+        }
+        assertEquals("retry_same_call", nextAction(ToolErrorEnvelope.SERVER_ERROR, "retry"))
+        assertEquals("fix_parameters_then_retry", nextAction(ToolErrorEnvelope.SERVER_ERROR, "fix_param"))
+        assertEquals("stop_and_report", nextAction(ToolErrorEnvelope.SERVER_ERROR, "abort"))
+        assertEquals("fix_parameters_then_retry", nextAction(ToolErrorEnvelope.INVALID_PARAMS, null))
+        assertEquals("choose_another_tool", nextAction(ToolErrorEnvelope.METHOD_NOT_FOUND, null))
+        assertEquals("reduce_input_then_retry", nextAction(ToolErrorEnvelope.CONTENT_TOO_LARGE, null))
+        assertEquals("stop_and_report", nextAction(ToolErrorEnvelope.INTERNAL_ERROR, null))
+    }
+
+    @Test
+    fun `extra cannot overwrite next_action`() {
+        val env = ToolErrorEnvelope.envelope(
+            code = ToolErrorEnvelope.SERVER_ERROR,
+            message = "m",
+            recovery = ToolErrorEnvelope.RECOVERY_ABORT,
+            extra = mapOf("next_action" to JsonPrimitive("retry_same_call")),
+        )
+        assertEquals(
+            "stop_and_report",
+            checkNotNull(
+                checkNotNull(env["data"]).jsonObject["next_action"],
+            ).jsonPrimitive.content,
         )
     }
 }

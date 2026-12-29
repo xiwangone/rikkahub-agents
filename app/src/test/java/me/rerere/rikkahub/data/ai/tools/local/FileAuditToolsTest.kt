@@ -157,4 +157,30 @@ class FileAuditToolsTest {
         assertEquals(7L, res["bytes_freed"]?.jsonPrimitive?.content?.toLong())
         assertTrue(a.exists())
     }
+
+    @Test
+    fun `batch_read invalid entries land in results and total adds up`() {
+        val a = tmp.newFile("ok.txt").apply { writeText("alpha") }
+        val res = invoke(
+            batchReadTool(),
+            """{"paths":["${jp(a.absolutePath)}",42,""]}""",
+        )
+        val results = res["results"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+        assertEquals(3, results.size)
+        assertEquals(3, res["total"]?.jsonPrimitive?.content?.toInt())
+        assertEquals(1, res["success"]?.jsonPrimitive?.content?.toInt())
+        assertEquals("alpha", results[0]["content"]?.jsonPrimitive?.content)
+        assertEquals("invalid_path_entry", results[1]["error"]?.jsonPrimitive?.content)
+        assertEquals("invalid_path_entry", results[2]["error"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `batch_read and audit descriptions carry example prefer and device suffix`() {
+        val batchRead = batchReadTool().description
+        assertTrue(batchRead.contains("Example:"))
+        assertTrue(batchRead.contains("Prefer batch_read"))
+        assertTrue(batchRead.contains("Device files only"))
+        assertTrue(storageAuditTool().description.contains("Device files only"))
+        assertTrue(grepFilesTool().description.contains("Device files only"))
+    }
 }

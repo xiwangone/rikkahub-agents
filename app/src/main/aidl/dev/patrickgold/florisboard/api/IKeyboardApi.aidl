@@ -7,6 +7,11 @@
 // All boolean-returning methods return true on success and false when the
 // operation cannot be performed (no active InputConnection, rate-limited,
 // password field, etc.). String-returning methods return null in those cases.
+//
+// Declaration order IS the binder transaction code order: this file must
+// stay method-for-method identical to the keyboard-side AIDL. Methods are
+// only ever appended at the end, never inserted, removed, or reordered —
+// a shifted code silently lands on a different method on the other side.
 package dev.patrickgold.florisboard.api;
 
 import dev.patrickgold.florisboard.api.EditorInfoBundle;
@@ -35,8 +40,19 @@ interface IKeyboardApi {
     boolean setCursorPosition(String token, int pos);
     boolean selectRange(String token, int start, int end);
 
+    // Diagnostics (appended; safe to call without a token so a rejected
+    // caller can still learn why). getLastError returns
+    // "CODE|retryable=0|detail|at=<epoch-ms>" or null if no error has
+    // been recorded. Codes: WHITELIST_REJECTED, INVALID_TOKEN,
+    // SENSITIVE_FIELD, RATE_LIMITED, NO_EDITOR, INVALID_ARGUMENT,
+    // OPERATION_FAILED, SETTINGS_INVALID,
+    // SETTINGS_VERSION_UNSUPPORTED. getApiInfo returns
+    // "apiVersion=<n>|package=<pkg>|action=<bind action>".
+    String getLastError();
+    String getApiInfo();
+
     // Companion settings / theme (API v2; appended at the end so the
-    // transaction codes of the v1 methods above stay unchanged).
+    // transaction codes of the methods above stay unchanged).
     // exportSettings returns the keyboard settings as a JSON string, or
     // null when they cannot be read. importSettings applies a settings
     // JSON previously produced by exportSettings.

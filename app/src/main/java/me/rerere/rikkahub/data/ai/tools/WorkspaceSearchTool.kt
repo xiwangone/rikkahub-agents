@@ -31,7 +31,11 @@ internal fun createSearchCodeTool(
     name = "workspace_search_code",
     description =
         "Search file contents in the workspace and return structured matches (file, line, text) plus total count and a truncation flag. " +
-            "Prefer this over a broad grep when you only need matching lines.",
+            "Prefer this over a broad grep when you only need matching lines. " +
+            "The 'path' search root may be relative (resolved against the workspace files root, ${layout.workspaceDir}) " +
+            "or absolute inside the workspace environment (for example ${layout.workspaceDir}/src, or another absolute directory); " +
+            "omit it to search from the default working directory. Returned 'file' paths are as grep reports them, " +
+            "relative to the workspace files root for relative roots.",
     parameters = { searchCodeParameters(defaultCwd) },
     needsApproval = { approval.needsApproval("workspace_search_code", it) },
     execute = {
@@ -82,8 +86,10 @@ private fun searchCodeParameters(defaultCwd: String?): InputSchema.Obj =
                 put("type", "string")
                 put(
                     "description",
-                    "Optional search root relative to the workspace files root" +
-                        if (!defaultCwd.isNullOrBlank()) ". Defaults to '$defaultCwd'." else ". Defaults to root.",
+                    "Optional search root: a path relative to the workspace files root (e.g. 'src/main'), " +
+                        "or an absolute path inside the workspace environment (e.g. '/workspace/src' — use the " +
+                        "workspace files area path from the tool description). A single file path is allowed." +
+                        if (!defaultCwd.isNullOrBlank()) " Defaults to '$defaultCwd'." else " Defaults to the workspace files root.",
                 )
             })
             put("glob", buildJsonObject {

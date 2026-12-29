@@ -12,7 +12,10 @@ import me.rerere.ai.core.ToolApprovalPreparation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.ai.tools.ToolErrors
+import me.rerere.rikkahub.data.db.entity.VaultCredentialEntity
 import me.rerere.rikkahub.data.log.AppLog
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.java.KoinJavaComponent.getKoin
@@ -195,7 +198,9 @@ private suspend fun runVaultExportFile(
     repository: CredentialVaultRepository,
     o: JsonObject,
 ): List<UIMessagePart> {
-    val fail: (String) -> List<UIMessagePart> = { msg -> listOf(UIMessagePart.Text("❌ $msg")) }
+    val fail: (String) -> List<UIMessagePart> = { msg ->
+        ToolErrors.partsFor(ToolErrors.classifyMessage(msg), msg)
+    }
     val name = o.optString("name")?.trim().orEmpty()
     if (name.isEmpty()) return fail("Missing credential name")
     val sessionManager = VaultSessionManager(context)
@@ -265,31 +270,7 @@ private suspend fun runVaultExportFile(
         )
     }
 
-    // 环境变量指向临时文件 + 伴随说明：.env 可 source，.md 带名称/描述/类型/过期上下文。
-    val sidecarFailures = mutableListOf<String>()
-    val envContent = "export " + envName + "='" + destination.path.replace("'", "'\\''") + "'\n"
-    val mdContent = VaultFileExportFormat.metadataMarkdown(
-        entryName = entry.name,
-        description = entry.description,
-        type = entry.type,
-        meta = meta,
-        exportedAtMs = System.currentTimeMillis(),
-    )
-    listOf(".env" to envContent, ".md" to mdContent).forEach { (suffix, content) ->
-        runCatching {
-            wsRepository.writeAbsoluteBytes(
-                destination.target.id,
-                destination.path + suffix,
-                content.toByteArray(Charsets.UTF_8),
-                overwrite = true,
-                mode = VAULT_EXPORT_FILE_MODE,
-            )
-        }.onFailure {
-            if (it is CancellationException) throw it
-            AppLog.w("VaultTools", "Failed to write vault file sidecar $suffix", it)
-            sidecarFailures += suffix
-        }
-    }
+    val sidecarFailures = writeVaultExportSidecars(wsRepository, destination, envName, entry, meta)
 
     return listOf(
         UIMessagePart.Text(
@@ -319,6 +300,44 @@ private suspend fun runVaultExportFile(
             }.toString(),
         ),
     )
+}
+
+/**
+ * 环境变量指向临时文件 + 伴随说明：.env 可 source，.md 带名称/描述/类型/过期上下文。
+ * 返回写入失败的伴随后缀列表，调用方在结果里显式回报，不静默。
+ */
+private suspend fun writeVaultExportSidecars(
+    wsRepository: WorkspaceRepository,
+    destination: VaultExportDestination,
+    envName: String,
+    entry: VaultCredentialEntity,
+    meta: Map<String, String>,
+): List<String> {
+    val sidecarFailures = mutableListOf<String>()
+    val envContent = "export " + envName + "='" + destination.path.replace("'", "'\\''") + "'\n"
+    val mdContent = VaultFileExportFormat.metadataMarkdown(
+        entryName = entry.name,
+        description = entry.description,
+        type = entry.type,
+        meta = meta,
+        exportedAtMs = System.currentTimeMillis(),
+    )
+    listOf(".env" to envContent, ".md" to mdContent).forEach { (suffix, content) ->
+        runCatching {
+            wsRepository.writeAbsoluteBytes(
+                destination.target.id,
+                destination.path + suffix,
+                content.toByteArray(Charsets.UTF_8),
+                overwrite = true,
+                mode = VAULT_EXPORT_FILE_MODE,
+            )
+        }.onFailure {
+            if (it is CancellationException) throw it
+            AppLog.w("VaultTools", "Failed to write vault file sidecar $suffix", it)
+            sidecarFailures += suffix
+        }
+    }
+    return sidecarFailures
 }
 
 fun vaultDeleteFileExportTool(

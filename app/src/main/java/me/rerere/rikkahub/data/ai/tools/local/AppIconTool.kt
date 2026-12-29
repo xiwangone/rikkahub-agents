@@ -47,6 +47,7 @@ fun updateAppIconTool(
             required = emptyList(),
         )
     },
+    needsApproval = { true },
     execute = { params ->
         val obj = (params.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val presetQuery = obj.optString("preset")?.trim().orEmpty()

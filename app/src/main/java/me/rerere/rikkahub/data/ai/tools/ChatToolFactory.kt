@@ -12,6 +12,7 @@ import me.rerere.rikkahub.costguards.runToolSurfaceReport
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.buildMcpToolName
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.Assistant
@@ -57,6 +58,8 @@ class ChatToolFactory(
         workspaceIdOverride: String? = null,
         conversationExtraWorkspaceIds: Set<String> = emptySet(),
         toolScopeOverride: List<String>? = null,
+        // 本轮历史切片内可见的附件；read_document 只能读这些，未来附件不可见。
+        conversationDocuments: List<UIMessagePart.Document> = emptyList(),
     ): List<Tool> {
         // 模型未启用 TOOL 能力时不装配工具，避免把 use_skill / 工具指引注入系统提示词却不下发 tools schema
         if (!model.abilities.contains(me.rerere.ai.provider.ModelAbility.TOOL)) {
@@ -73,6 +76,15 @@ class ChatToolFactory(
 
         // 会话检索：按需查询历史会话，不静态注入（保提示缓存）。
         addAll(createConversationTools(conversationRepository, assistant.id))
+
+        // 长附件按需读取：只有本轮可见附件超过内联阈值时才下发。
+        addAll(
+            createDocumentTools(
+                documents = conversationDocuments,
+                inlineLimitChars = settings.displaySetting.attachmentInlineThreshold,
+                reader = DocumentReader(context.cacheDir),
+            ),
+        )
 
         if (shouldUseExternalWebSearch(assistant.enableWebSearch, model)) {
             addAll(createSearchTools(settings))
@@ -138,13 +150,14 @@ class ChatToolFactory(
         // 不含 list_tools/get_tool_schema 等检索元工具）。工作区/技能/MCP
         // 工具至此才组装完，此前只认本地工具名正是 -32601 的根因。
         cronExtraKnownToolNames.addAll(listFiltered.map { it.name })
+        val surfaceTools = withComposeSteps(listFiltered, assistant, effectiveToolScope, scopeAsTier)
         // 白名单里拼错/过期的名字不会报错, 只会静默失效; 统一算出未匹配项,
         // 记一条日志并透出给 tool_surface_report, 便于事后自查。
         val onlyToolsUnmatched =
             if (effectiveToolScope.isEmpty()) {
                 emptyList()
             } else {
-                val knownNames = stableFull.mapTo(HashSet()) { it.name }
+                val knownNames = stableFull.mapTo(HashSet()) { it.name } + COMPOSE_STEPS_TOOL_NAME
                 effectiveToolScope.filterNot { it in knownNames }
             }
         if (onlyToolsUnmatched.isNotEmpty()) {
@@ -153,7 +166,7 @@ class ChatToolFactory(
 
         val injected =
             (
-                listFiltered.map {
+                surfaceTools.map {
                     surfaceView(
                         it,
                         invocationCtx.callerConversationId,
@@ -163,7 +176,7 @@ class ChatToolFactory(
                                             )
                 } +
                     buildToolDiscoveryTools(
-                        listFiltered,
+                        surfaceTools,
                         invocationCtx.callerConversationId,
                         extraCold = assistant.extraColdTools.toSet(),
                         context = context,
@@ -185,7 +198,7 @@ class ChatToolFactory(
                                 onlyToolsUnmatched = onlyToolsUnmatched,
                                 // 未裁剪基准：已按白名单过滤、但**未经档位裁剪**的那份。
                                 // 报告拿它与实际注入对比，才能得出真实省幅（自己“估”会双算）。
-                                baselineInput = listFiltered,
+                                baselineInput = surfaceTools,
                             )
                         },
                     )
@@ -315,6 +328,24 @@ class ChatToolFactory(
     }
 }
 
+
+/**
+ * compose_steps binds to the assembled surface (local + workspace + skill +
+ * MCP), so it is injected here rather than in LocalTools. It stays out of
+ * the cron known-tool names: headless direct actions assemble their own
+ * surface without it. The assistant whitelist still applies unless
+ * trimming turns it into a cold tier.
+ */
+private fun withComposeSteps(
+    listFiltered: List<Tool>,
+    assistant: Assistant,
+    effectiveToolScope: List<String>,
+    scopeAsTier: Boolean,
+): List<Tool> {
+    val composeAllowed = LocalToolOption.ComposeSteps in assistant.localTools &&
+        (scopeAsTier || effectiveToolScope.isEmpty() || COMPOSE_STEPS_TOOL_NAME in effectiveToolScope)
+    return if (composeAllowed) listFiltered + composeStepsTool { listFiltered } else listFiltered
+}
 
 /**
  * 冷档工具保留固定名称，但首次只带一行说明和空 schema；get_tool_schema 成功后，

@@ -471,6 +471,9 @@ export function ToolPart({
   const isDenied = tool.approvalState.type === "denied";
   const deniedReason =
     tool.approvalState.type === "denied" ? (tool.approvalState.reason ?? "") : "";
+  const isAutoApproved = tool.approvalState.type === "auto_approved";
+  const autoApprovedReason =
+    tool.approvalState.type === "auto_approved" ? (tool.approvalState.reason ?? "") : "";
   const isExecuted = tool.output.length > 0;
 
   const hasExtraContent =
@@ -482,6 +485,7 @@ export function ToolPart({
         getArrayField(outputContent, "items").length > 0)) ||
     (tool.toolName === TOOL_NAMES.SCRAPE_WEB && Boolean(getStringField(args, "url"))) ||
     isDenied ||
+    isAutoApproved ||
     hasMediaOutput;
 
   const canOpenDrawer = isPending || isExecuted;
@@ -565,6 +569,14 @@ export function ToolPart({
                 {deniedReason
                   ? t("tool_part.denied_with_reason", { reason: deniedReason })
                   : t("tool_part.denied")}
+              </div>
+            )}
+
+            {isAutoApproved && (
+              <div className="text-muted-foreground text-xs">
+                {autoApprovedReason
+                  ? t("tool_part.auto_approved_with_reason", { reason: autoApprovedReason })
+                  : t("tool_part.auto_approved")}
               </div>
             )}
 

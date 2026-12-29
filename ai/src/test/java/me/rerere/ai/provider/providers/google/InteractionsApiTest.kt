@@ -451,6 +451,20 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `connection closed before completion has no finish reason`() {
+        val decoder = InteractionsStreamDecoder(fallbackModel = "gemini-3.8-flash")
+        decoder.accept(
+            event("""{"interaction":{"id":"v1","status":"in_progress"},"event_type":"interaction.created"}""")
+        )
+        decoder.accept(event("""{"status":"in_progress","event_type":"interaction.status_update"}"""))
+
+        assertEquals(
+            StreamChunk.Finish(null, "v1", "gemini-3.8-flash", truncated = true),
+            decoder.onClosed().last(),
+        )
+    }
+
+    @Test
     fun `stream error event is surfaced`() {
         val decoder = InteractionsStreamDecoder()
 

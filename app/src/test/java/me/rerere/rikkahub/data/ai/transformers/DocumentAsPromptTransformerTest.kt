@@ -1,13 +1,10 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import me.rerere.ai.ui.UIMessagePart
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
@@ -26,9 +23,6 @@ import java.io.File
  * is it inside the upload folder, and if so what workspace path is advertised.
  */
 class DocumentAsPromptTransformerTest {
-
-    @get:Rule
-    val tempFolder = TemporaryFolder()
 
     @Test
     fun `file inside the upload folder resolves to its workspace path`() {
@@ -115,83 +109,29 @@ class DocumentAsPromptTransformerTest {
         assertTrue(excerpt.endsWith("y".repeat(1_000)))
     }
 
-    // ---- Plain-text bounded reads: a huge text attachment must never be loaded whole ----
+    // ---- Long-document preview paired with read_document ----
 
     @Test
-    fun `bounded read caps retained chars and flags truncation`() {
-        val file = tempFolder.newFile("big.txt").apply { writeText("x".repeat(100_000)) }
-        val bounded = readTextBounded(file, maxChars = 1_000)
-        assertEquals(1_000, bounded.text.length)
-        assertTrue(bounded.truncated)
-    }
-
-    @Test
-    fun `bounded read returns short files whole without truncation flag`() {
-        val file = tempFolder.newFile("small.txt").apply { writeText("hello") }
-        val bounded = readTextBounded(file, maxChars = 1_000)
-        assertEquals("hello", bounded.text)
-        assertFalse(bounded.truncated)
-    }
-
-    @Test
-    fun `scan counts total chars and keeps only head and tail excerpts`() {
-        val content = "HEAD_MARK" + "x".repeat(50_000) + "TAIL_MARK"
-        val file = tempFolder.newFile("scan.txt").apply { writeText(content) }
-        val scan = scanTextFile(file, probeChars = 8_000)
-        assertEquals(content.length.toLong(), scan.totalChars)
-        assertNull("full text must not be retained past the probe bound", scan.fullText)
-        assertTrue(scan.excerpt().contains("HEAD_MARK"))
-        assertTrue(scan.excerpt().contains("TAIL_MARK"))
-        assertTrue(scan.excerpt().length <= 1_000 + "\n...\n".length + 1_000)
-    }
-
-    @Test
-    fun `scan retains full text while within the probe bound`() {
-        val file = tempFolder.newFile("within.txt").apply { writeText("y".repeat(500)) }
-        val scan = scanTextFile(file, probeChars = 8_000)
-        assertEquals(500L, scan.totalChars)
-        assertEquals("y".repeat(500), scan.fullText)
-    }
-
-    // ---- Binary attachments: reference-only, never inlined as text ----
-
-    @Test
-    fun `archives and unknown binary are binary documents`() {
-        assertTrue(
-            isBinaryDocument(
-                UIMessagePart.Document("file:///y.zip", "y.zip", "application/zip")
-            )
+    fun `document reference prompt carries id chars pages excerpt and read instruction`() {
+        val snapshot = me.rerere.rikkahub.data.files.DocumentTextSnapshot(
+            totalChars = 123_456,
+            retainedText = "HEAD",
+            fullText = null,
+            excerpt = "HEAD\n...\nTAIL",
+            pageCount = 12,
         )
-        assertTrue(
-            isBinaryDocument(
-                UIMessagePart.Document("file:///f.bin", "f.bin", "application/octet-stream")
-            )
+        val prompt = documentReferencePromptText(
+            document = UIMessagePart.Document("file:///data/upload/abc123.pdf", "report.pdf", "application/pdf"),
+            workspacePath = "/upload/abc123.pdf",
+            snapshot = snapshot,
         )
-    }
-
-    @Test
-    fun `text-like documents stay on the text path`() {
-        assertFalse(
-            isBinaryDocument(
-                UIMessagePart.Document("file:///a.txt", "a.txt", "text/plain")
-            )
-        )
-        assertFalse(
-            isBinaryDocument(
-                UIMessagePart.Document("file:///a.json", "a.json", "application/json")
-            )
-        )
-        assertFalse(
-            isBinaryDocument(
-                UIMessagePart.Document("file:///a.pdf", "a.pdf", "application/pdf")
-            )
-        )
-        // octet-stream with a text extension still reads as text
-        assertFalse(
-            isBinaryDocument(
-                UIMessagePart.Document("file:///a.md", "a.md", "application/octet-stream")
-            )
-        )
+        assertTrue(prompt.contains("read_document"))
+        assertTrue(prompt.contains("file_id="))
+        assertTrue(prompt.contains("chars=\"123456\""))
+        assertTrue(prompt.contains("pages=\"12\""))
+        assertTrue(prompt.contains("HEAD"))
+        assertTrue(prompt.contains("TAIL"))
+        assertTrue(prompt.contains("/upload/abc123.pdf"))
     }
 
     @Test

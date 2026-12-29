@@ -2,11 +2,10 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
@@ -25,18 +24,20 @@ import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import me.rerere.common.http.jsonObjectOrNull
-import me.rerere.common.http.jsonArrayOrNull
 
-private fun arcErr(code: String, vararg extra: Pair<String, String>) =
+private fun arcErr(code: String, vararg extra: Pair<String, Any>) =
+    arcErr(code, extra.toList())
+
+private fun arcErr(code: String, extra: List<Pair<String, Any>>) =
     listOf(
         UIMessagePart.Text(
             me.rerere.rikkahub.data.ai.tools.ToolErrors.envelopeFor(
                 error = code,
-                message = extra.firstOrNull { it.first == "detail" }?.second
+                message = extra.firstOrNull { it.first == "detail" }?.second?.toString()
                     ?: me.rerere.rikkahub.data.ai.tools.ToolErrors.messageFor(code),
-                extra = extra.filter { it.first != "detail" }
-                    .associate { it.first to it.second }
-                    .mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) },
+                extra = me.rerere.rikkahub.data.ai.tools.ToolErrors.extraOf(
+                    extra.filter { it.first != "detail" },
+                ),
             ).toString()
         )
     )
@@ -65,10 +66,20 @@ private fun guardArchivePath(raw: String): List<UIMessagePart>? {
         ContentUriSafetyGuard.check(raw)?.let { return arcErr(it.code, "detail" to it.detail) }
         return null
     }
-    val expanded = AgentWorkspace.expand(raw).removePrefix("file://")
-    PathSafetyGuard.check(expanded)?.let { return arcErr(it.code, "detail" to it.detail) }
+    PathSafetyGuard.check(normalizeArchivePath(raw))?.let {
+        return arcErr(it.code, "detail" to it.detail)
+    }
     return null
 }
+
+/**
+ * The one path normalization for archive arguments: content:// passes through,
+ * everything else goes through [resolveAgentReadPath] (file:// stripped, `~`
+ * expanded, /upload//tool_outputs//skills aliases resolved, "/./" collapsed) —
+ * the same form the file-manager tools use.
+ */
+internal fun normalizeArchivePath(raw: String): String =
+    if (isContent(raw)) raw.trim() else resolveAgentReadPath(raw)
 
 // ---------- URI abstraction (file:// or content://) ----------
 
@@ -79,7 +90,7 @@ private fun isContent(raw: String) = raw.startsWith("content://")
 private fun openIn(context: Context, raw: String): InputStream? = if (isContent(raw)) {
     runCatching { ContentUriResolver.openInput(context, raw) }.getOrNull()
 } else {
-    val f = File(raw.removePrefix("file://"))
+    val f = File(stripFileUriPrefix(raw))
     if (f.exists() && f.isFile) runCatching { f.inputStream() }.getOrNull() else null
 }
 
@@ -87,18 +98,18 @@ private fun openIn(context: Context, raw: String): InputStream? = if (isContent(
 private fun openOut(context: Context, raw: String): OutputStream? = if (isContent(raw)) {
     runCatching { ContentUriResolver.openOutput(context, raw) }.getOrNull()
 } else {
-    val f = File(raw.removePrefix("file://"))
+    val f = File(stripFileUriPrefix(raw))
     runCatching { f.parentFile?.mkdirs(); f.outputStream() }.getOrNull()
 }
 
 /** A single concrete file to be added to an archive: its entry name + a stream opener. */
-private data class ArchiveSource(val entryName: String, val open: () -> InputStream?)
+internal data class ArchiveSource(val entryName: String, val open: () -> InputStream?)
 
 /** Recursively collect file sources from a file:// path (file or directory), excluding [excludeCanonical]. */
 private fun collectFileSources(raw: String, baseDir: String?, excludeCanonical: String? = null): List<ArchiveSource> {
-    val root = File(raw.removePrefix("file://"))
+    val root = File(stripFileUriPrefix(raw))
     if (!root.exists()) return emptyList()
-    val base = baseDir?.removePrefix("file://")?.let { File(it) }
+    val base = baseDir?.let { File(stripFileUriPrefix(it)) }
     fun nameOf(f: File): String = when {
         base != null -> f.relativeToOrNull(base)?.path
             ?.takeUnless { it == ".." || it.startsWith(".." + File.separator) } ?: f.name
@@ -145,14 +156,222 @@ private fun collectContentSources(context: Context, raw: String): List<ArchiveSo
 
 // ---------- zip_files ----------
 
+/** Counts bytes actually written to the archive stream (compressed size). */
+private class CountingOutputStream(private val delegate: OutputStream) : OutputStream() {
+    var count = 0L
+        private set
+
+    override fun write(b: Int) {
+        delegate.write(b)
+        count++
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        delegate.write(b, off, len)
+        count += len
+    }
+
+    override fun flush() = delegate.flush()
+    override fun close() = delegate.close()
+}
+
+/** A zip source that could not be opened mid-write; carries its entry name. */
+internal class ZipSourceException(val entryName: String) :
+    java.io.IOException("source unreadable: $entryName")
+
+/** Write one already-opened source stream as the [uniqueName] entry of [zos]. */
+private fun writeSingleZipEntry(zos: ZipOutputStream, uniqueName: String, ins: InputStream) {
+    zos.putNextEntry(ZipEntry(uniqueName))
+    ins.use { input ->
+        val buf = ByteArray(8192)
+        var read: Int
+        while (input.read(buf).also { read = it } >= 0) {
+            zos.write(buf, 0, read)
+        }
+    }
+    zos.closeEntry()
+}
+
+/**
+ * Stream [sources] into [out] as a zip. Returns (entryCount, archiveBytes).
+ * Throws [ZipSourceException] when a source cannot be opened; the caller owns
+ * [out] and decides what a partial archive means for its destination.
+ */
+internal fun writeZipEntries(
+    sources: List<ArchiveSource>,
+    out: OutputStream,
+    level: Int,
+): Pair<Int, Long> {
+    val counting = CountingOutputStream(out)
+    var entryCount = 0
+    ZipOutputStream(counting).use { zos ->
+        zos.setLevel(level)
+        // Zip64 by default so the 65535-entry zip32 ceiling lifts to ~4 billion.
+        runCatching { zos.setMethod(ZipOutputStream.DEFLATED) }
+        val seen = HashSet<String>()
+        for (s in sources) {
+            var name = s.entryName.replace('\\', '/').trimStart('/')
+            if (name.isEmpty()) name = "entry_$entryCount"
+            // De-dupe collisions so the archive stays valid.
+            var unique = name
+            var n = 1
+            while (!seen.add(unique)) {
+                unique = "$name.$n"; n++
+            }
+            val ins = s.open() ?: throw ZipSourceException(name)
+            writeSingleZipEntry(zos, unique, ins)
+            entryCount++
+        }
+    }
+    return entryCount to counting.count
+}
+
+/** Outcome of writing a zip to a file destination. */
+internal data class ZipWriteResult(
+    val entryCount: Int = 0,
+    val bytesWritten: Long = 0,
+    val errorCode: String? = null,
+    val detail: String? = null,
+    val residual: String? = null,
+)
+
+/**
+ * Swap [temp] into [dest]'s place. An existing destination is first renamed
+ * to a backup and only dropped once the new archive lands; a failed swap
+ * restores it. Returns an error detail, or null on success. [rename] is
+ * injectable so the failure branches are unit-testable.
+ */
+internal fun replaceFileAtomically(
+    temp: File,
+    dest: File,
+    rename: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+): String? {
+    if (!dest.exists()) {
+        return if (rename(temp, dest)) null else "could not place archive at ${dest.absolutePath}"
+    }
+    val parent = dest.parentFile ?: return "destination has no parent directory"
+    val backup = File(parent, ".${dest.name}.rkzip-old-${java.util.UUID.randomUUID()}")
+    if (!rename(dest, backup)) {
+        return "could not move the existing destination aside: ${dest.absolutePath}"
+    }
+    if (rename(temp, dest)) {
+        if (!backup.delete()) {
+            return "archive written, but the old destination backup could not be removed: " +
+                backup.absolutePath
+        }
+        return null
+    }
+    val restored = rename(backup, dest)
+    return if (restored) {
+        "could not place archive at ${dest.absolutePath}; original restored"
+    } else {
+        "could not place archive at ${dest.absolutePath} and the original could not be " +
+            "restored; it is kept at ${backup.absolutePath}"
+    }
+}
+
+/**
+ * Write a zip to a file [dest] via a temp sibling + atomic rename: a failed
+ * write never truncates or destroys an existing archive and leaves no
+ * half-written file under the destination name. A temp file that cannot be
+ * cleaned up is reported as [ZipWriteResult.residual], never silent.
+ */
+internal fun zipToFileDestination(
+    sources: List<ArchiveSource>,
+    dest: File,
+    overwrite: Boolean,
+    level: Int,
+    rename: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
+): ZipWriteResult {
+    if (dest.exists() && !overwrite) {
+        return ZipWriteResult(
+            errorCode = "destination_exists",
+            detail = "Destination already exists. Pass overwrite=true to replace it.",
+        )
+    }
+    val parent = dest.parentFile
+        ?: return ZipWriteResult(errorCode = "destination_unwritable", detail = "no parent directory")
+    parent.mkdirs()
+    val temp = File(parent, ".${dest.name}.rkzip-${java.util.UUID.randomUUID()}")
+    val written = try {
+        val out = Files.newOutputStream(
+            temp.toPath(),
+            java.nio.file.StandardOpenOption.CREATE_NEW,
+            java.nio.file.StandardOpenOption.WRITE,
+        )
+        out.use { writeZipEntries(sources, it, level) }
+    } catch (e: ZipSourceException) {
+        return ZipWriteResult(
+            errorCode = "source_unreadable",
+            detail = e.entryName,
+            residual = temp.takeIf { !it.delete() && it.exists() }?.absolutePath,
+        )
+    } catch (e: Throwable) {
+        return ZipWriteResult(
+            errorCode = "zip_failed",
+            detail = e.message ?: e::class.simpleName ?: "unknown",
+            residual = temp.takeIf { !it.delete() && it.exists() }?.absolutePath,
+        )
+    }
+    val swapError = replaceFileAtomically(temp, dest, rename)
+    if (swapError != null) {
+        val tempLeft = temp.exists() && !temp.delete()
+        return ZipWriteResult(
+            entryCount = written.first,
+            bytesWritten = written.second,
+            errorCode = "zip_failed",
+            detail = swapError,
+            residual = if (tempLeft) temp.absolutePath else null,
+        )
+    }
+    return ZipWriteResult(entryCount = written.first, bytesWritten = written.second)
+}
+
+/**
+ * Stream a zip straight to a content:// [destination]: no temp+rename through a
+ * generic provider, so a mid-write failure may leave a partial archive and
+ * says so instead of pretending the destination is untouched.
+ */
+private fun zipToContentDestination(
+    context: Context,
+    destination: String,
+    archiveSources: List<ArchiveSource>,
+    level: Int,
+): List<UIMessagePart> {
+    val out = openOut(context, destination)
+        ?: return arcErr("destination_unwritable")
+    return try {
+        val (entryCount, bytesWritten) = out.use { writeZipEntries(archiveSources, it, level) }
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("success", true)
+            put("bytes_written", bytesWritten)
+            put("entry_count", entryCount)
+        }.toString()))
+    } catch (e: ZipSourceException) {
+        arcErr(
+            "source_unreadable",
+            "path" to e.entryName,
+            "residual" to "destination may contain a partially written archive: $destination",
+        )
+    } catch (e: Throwable) {
+        arcErr(
+            "zip_failed",
+            "detail" to (e.message ?: e::class.simpleName ?: "unknown"),
+            "residual" to "destination may contain a partially written archive: $destination",
+        )
+    }
+}
+
 fun zipFilesTool(context: Context): Tool = Tool(
     name = "zip_files",
     description = """
         Create a .zip archive from a list of files and/or directories. sources and
         destination accept file:// and content:// (USB / SD / Downloads / cloud via SAF
-        grant) URIs. compression_level 0-9 (default 6). Returns {success, bytes_written,
-        entry_count}.
-    """.trimIndent().replace("\n", " "),
+        grant) URIs. overwrite defaults false (an existing destination is refused);
+        file destinations are written via a temp file and atomically renamed, so a
+        failed zip never destroys the previous archive. compression_level 0-9
+        (default 6). Returns {success, bytes_written, entry_count}.
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -173,29 +392,59 @@ fun zipFilesTool(context: Context): Tool = Tool(
                     put("type", "integer"); put("minimum", 0); put("maximum", 9)
                     put("description", "Deflate level 0 (store) to 9 (best); defaults to 6")
                 })
+                put("overwrite", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Replace an existing destination archive; defaults to false")
+                })
             },
             required = listOf("sources", "destination"),
         )
     },
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
-        // `~`-expand every path arg up-front so the guard and the collectors see the same
-        // concrete path the streams will open.
-        val sources = obj["sources"]?.jsonArrayOrNull?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?.map { AgentWorkspace.expand(it) }
-            ?: emptyList()
-        if (sources.isEmpty()) return@Tool arcErr("sources is required")
+        val sourceEntries = parsePathListEntries(obj["sources"])
+            ?: return@Tool arcErr("invalid_argument", "detail" to "sources must be an array of path strings")
+        sourceEntries.firstOrNull { it.path == null }?.let {
+            return@Tool arcErr(
+                "invalid_argument",
+                "detail" to "sources entries must be non-blank path strings, got: ${it.invalidLabel}",
+            )
+        }
+        val sources = sourceEntries.mapNotNull { it.path }.map(::normalizeArchivePath)
+        if (sources.isEmpty()) return@Tool arcErr("invalid_argument", "detail" to "sources is required")
         val destination = (obj.optString("destination")
-            ?: return@Tool arcErr("destination is required")).let { AgentWorkspace.expand(it) }
-        val baseDir = obj.optString("base_dir")?.let { AgentWorkspace.expand(it) }
+            ?: return@Tool arcErr("invalid_argument", "detail" to "destination is required")).let(::normalizeArchivePath)
+        val baseDir = obj.optString("base_dir")?.let(::normalizeArchivePath)
         val level = (obj.optInt("compression_level") ?: 6).coerceIn(0, 9)
+        val overwrite = obj.optBoolean("overwrite") ?: false
 
         // Path-safety: every source and the destination must clear the guard before any
         // stream is opened (file:// → PathSafetyGuard, content:// → ContentUriSafetyGuard).
         for (src in sources) guardArchivePath(src)?.let { return@Tool it }
         guardArchivePath(destination)?.let { return@Tool it }
+        baseDir?.let { guardArchivePath(it)?.let { err -> return@Tool err } }
 
-        val destCanonical = if (isContent(destination)) null else runCatching { File(destination.removePrefix("file://")).canonicalPath }.getOrNull()
+        // Refuse an existing destination up front (overwrite=false) instead of
+        // truncating it and discovering the problem halfway through the write.
+        if (!overwrite) {
+            val destExists = if (isContent(destination)) {
+                ContentUriResolver.resolve(context, destination)?.exists() == true
+            } else {
+                File(stripFileUriPrefix(destination)).exists()
+            }
+            if (destExists) {
+                return@Tool arcErr(
+                    "destination_exists",
+                    "detail" to "Destination already exists. Pass overwrite=true to replace it.",
+                )
+            }
+        }
+
+        val destCanonical = if (isContent(destination)) {
+            null
+        } else {
+            runCatching { File(stripFileUriPrefix(destination)).canonicalPath }.getOrNull()
+        }
         val archiveSources = mutableListOf<ArchiveSource>()
         for (src in sources) {
             val collected = if (isContent(src)) {
@@ -207,50 +456,27 @@ fun zipFilesTool(context: Context): Tool = Tool(
             archiveSources.addAll(collected)
         }
 
-        val out = openOut(context, destination)
-            ?: return@Tool arcErr("destination_unwritable")
-        var bytesWritten = 0L
-        var entryCount = 0
-        return@Tool try {
-            ZipOutputStream(out).use { zos ->
-                zos.setLevel(level)
-                // Zip64 by default so the 65535-entry zip32 ceiling lifts to ~4 billion.
-                runCatching { zos.setMethod(ZipOutputStream.DEFLATED) }
-                val seen = HashSet<String>()
-                for (s in archiveSources) {
-                    var name = s.entryName.replace('\\', '/').trimStart('/')
-                    if (name.isEmpty()) name = "entry_$entryCount"
-                    // De-dupe collisions so the archive stays valid.
-                    var unique = name
-                    var n = 1
-                    while (!seen.add(unique)) {
-                        unique = "$name.$n"; n++
-                    }
-                    val ins = s.open() ?: return@Tool arcErr("source_unreadable", "path" to name)
-                    zos.putNextEntry(ZipEntry(unique))
-                    ins.use { input2 ->
-                        val buf = ByteArray(8192)
-                        var read: Int
-                        while (input2.read(buf).also { read = it } >= 0) {
-                            zos.write(buf, 0, read)
-                            bytesWritten += read
-                        }
-                    }
-                    zos.closeEntry()
-                    entryCount++
-                }
+        if (!isContent(destination)) {
+            val result = zipToFileDestination(
+                archiveSources, File(stripFileUriPrefix(destination)), overwrite, level,
+            )
+            return@Tool if (result.errorCode == null) {
+                listOf(UIMessagePart.Text(buildJsonObject {
+                    put("success", true)
+                    put("bytes_written", result.bytesWritten)
+                    put("entry_count", result.entryCount)
+                }.toString()))
+            } else {
+                arcErr(result.errorCode, listOfNotNull(
+                    "detail" to (result.detail ?: result.errorCode),
+                    result.residual?.let { "residual" to it },
+                ))
             }
-            listOf(UIMessagePart.Text(buildJsonObject {
-                put("success", true)
-                put("bytes_written", bytesWritten)
-                put("entry_count", entryCount)
-            }.toString()))
-        } catch (e: Throwable) {
-            arcErr("zip_failed", "detail" to (e.message ?: e::class.simpleName ?: "unknown"))
         }
+
+        return@Tool zipToContentDestination(context, destination, archiveSources, level)
     },
 )
-
 // ---------- unzip_file ----------
 
 /**
@@ -363,14 +589,41 @@ private fun detectZipFileEntryNameCharset(file: File): Charset {
 
 fun unzipFileTool(context: Context): Tool = unzipFileTool(context, UNZIP_MAX_ENTRIES)
 
+/** Mutable extraction report: what landed, what was skipped, what failed. */
+private class UnzipState {
+    var extracted = 0
+    var entryCount = 0
+    val skipped = mutableListOf<String>()
+    val failed = mutableListOf<Pair<String, String>>()
+    val budget = longArrayOf(UNZIP_MAX_TOTAL_BYTES)
+    val bytesWritten: Long get() = UNZIP_MAX_TOTAL_BYTES - budget[0]
+}
+
+/** Abort envelope that still reports how much was extracted before stopping. */
+private fun unzipAbort(
+    code: String,
+    state: UnzipState,
+    vararg extra: Pair<String, Any>,
+): List<UIMessagePart> = arcErr(
+    code,
+    extra.toList() + listOf(
+        "entries_extracted" to state.extracted,
+        "bytes_written" to state.bytesWritten,
+        "skipped_count" to state.skipped.size,
+        "failed_count" to state.failed.size,
+    ),
+)
+
 @Suppress("CyclomaticComplexMethod") // 原工具逻辑已有此复杂度；测试用成员上限参数改变了 Detekt baseline 的函数签名。
 internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
     name = "unzip_file",
     description = """
         Extract a .zip archive into a directory. source and destination_dir accept file://
         and content:// URIs. Path-traversal entries (../) are rejected. overwrite defaults
-        false. Returns {success, entries_extracted, bytes_written}.
-    """.trimIndent().replace("\n", " "),
+        false: conflicting entries are skipped and reported in skipped, the rest still
+        extract. Returns {success, entries_extracted, bytes_written, skipped_count,
+        skipped, failed_count, failed}; success is false when any entry failed.
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -384,7 +637,7 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                 })
                 put("overwrite", buildJsonObject {
                     put("type", "boolean")
-                    put("description", "Replace existing files; defaults to false (conflicting entries are skipped)")
+                    put("description", "Replace existing files; defaults to false (conflicting entries are skipped and reported)")
                 })
             },
             required = listOf("source", "destination_dir"),
@@ -393,9 +646,11 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val source = (obj.optString("source")
-            ?: return@Tool arcErr("source is required")).let { AgentWorkspace.expand(it) }
+            ?: return@Tool arcErr("invalid_argument", "detail" to "source is required"))
+            .let(::normalizeArchivePath)
         val destDir = (obj.optString("destination_dir")
-            ?: return@Tool arcErr("destination_dir is required")).let { AgentWorkspace.expand(it) }
+            ?: return@Tool arcErr("invalid_argument", "detail" to "destination_dir is required"))
+            .let(::normalizeArchivePath)
         val overwrite = obj.optBoolean("overwrite") ?: false
 
         // Guard both the archive source and the extraction destination before opening
@@ -422,19 +677,13 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                 ?: return@Tool listOf(UIMessagePart.Text(ContentUriResolver.notGrantedEnvelope(destDir)))
         } else null
         val fileDestRoot: File? = if (!isContent(destDir)) {
-            File(destDir.removePrefix("file://")).also {
+            File(stripFileUriPrefix(destDir)).also {
                 if (!it.exists()) it.mkdirs()
                 if (!it.isDirectory) return@Tool arcErr("destination_unwritable")
             }
         } else null
 
-        var extracted = 0
-        // 目录条目同样计入条目上限：只数文件时，一份只含大量空目录条目的 zip
-        // 能绕过 UNZIP_MAX_ENTRIES（每个目录都会落一个 mkdir）。
-        var entryCount = 0
-        // Remaining extraction budget — shared across all entries so a lying declared size
-        // can't slip a bomb past the per-entry skip. Decremented as bytes are written.
-        val budget = longArrayOf(UNZIP_MAX_TOTAL_BYTES)
+        val state = UnzipState()
         return@Tool try {
             ZipInputStream(BufferedInputStream(ins), entryNameCharset).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
@@ -442,64 +691,179 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                 while (entry != null) {
                     val name = entry.name
                     if (isUnsafeZipEntry(name)) {
-                        return@Tool arcErr("unsafe_zip_entry", "entry" to name)
+                        return@Tool unzipAbort("unsafe_zip_entry", state, "entry" to name)
                     }
-                    if (entryCount >= maxEntries) {
-                        return@Tool arcErr(
-                            "zip_bomb",
+                    // 目录条目同样计入条目上限：只数文件时，一份只含大量空目录条目的 zip
+                    // 能绕过 UNZIP_MAX_ENTRIES（每个目录都会落一个 mkdir）。
+                    if (state.entryCount >= maxEntries) {
+                        return@Tool unzipAbort(
+                            "zip_bomb", state,
                             "detail" to "archive has more than $maxEntries entries",
                         )
                     }
-                    entryCount++
+                    state.entryCount++
                     // Declared (central-directory) size sanity check; -1 means unknown
                     // (streamed) and is enforced by the running budget below instead.
                     if (entry.size > UNZIP_MAX_ENTRY_BYTES) {
-                        return@Tool arcErr(
-                            "zip_bomb",
+                        return@Tool unzipAbort(
+                            "zip_bomb", state,
                             "entry" to name,
                             "detail" to "declared entry size exceeds $UNZIP_MAX_ENTRY_BYTES bytes",
                         )
                     }
-                    if (!entry.isDirectory) {
-                        if (fileDestRoot != null) {
-                            val target = File(fileDestRoot, name)
-                            if (!isZipTargetConfined(fileDestRoot, target, name)) {
-                                return@Tool arcErr("unsafe_zip_entry", "entry" to name)
-                            }
-                            if (target.exists() && !overwrite) {
-                                return@Tool arcErr("entry_exists", "entry" to name)
-                            }
-                            target.parentFile?.mkdirs()
-                            target.outputStream().use { os ->
-                                copyStreamCapped(zis, os, budget)
-                            }
-                        } else if (contentDestTree != null) {
-                            // null return == entry already exists and overwrite=false; the
-                            // byte total is tracked via the shared budget, not the return.
-                            writeEntryToTree(
-                                context, contentDestTree, name, overwrite, zis, budget,
-                            ) ?: return@Tool arcErr("entry_exists", "entry" to name)
-                        }
-                        extracted++
-                    }
+                    extractOneEntry(
+                        context, entry, zis, overwrite, fileDestRoot, contentDestTree, state,
+                    )?.let { abort -> return@Tool abort }
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
             }
             listOf(UIMessagePart.Text(buildJsonObject {
-                put("success", true)
-                put("entries_extracted", extracted)
-                put("bytes_written", UNZIP_MAX_TOTAL_BYTES - budget[0])
+                put("success", state.failed.isEmpty())
+                put("entries_extracted", state.extracted)
+                put("bytes_written", state.bytesWritten)
+                put("skipped_count", state.skipped.size)
+                put("skipped", buildJsonArray { state.skipped.take(100).forEach { add(it) } })
+                if (state.skipped.size > 100) put("skipped_truncated", true)
+                put("failed_count", state.failed.size)
+                put("failed", buildJsonArray {
+                    state.failed.take(100).forEach { (entryName, error) ->
+                        addJsonObject {
+                            put("entry", entryName)
+                            put("error", error)
+                        }
+                    }
+                })
+                if (state.failed.size > 100) put("failed_truncated", true)
             }.toString()))
         } catch (e: ZipBombException) {
-            arcErr("zip_bomb", "detail" to "total extracted size exceeds $UNZIP_MAX_TOTAL_BYTES bytes")
+            unzipAbort(
+                "zip_bomb", state,
+                "detail" to "total extracted size exceeds $UNZIP_MAX_TOTAL_BYTES bytes",
+            )
         } catch (e: java.util.zip.ZipException) {
-            arcErr("invalid_zip")
+            unzipAbort("invalid_zip", state)
         } catch (e: Throwable) {
-            arcErr("unzip_failed", "detail" to (e.message ?: e::class.simpleName ?: "unknown"))
+            unzipAbort(
+                "unzip_failed", state,
+                "detail" to (e.message ?: e::class.simpleName ?: "unknown"),
+            )
         }
     },
 )
+
+/**
+ * Extract one entry, recording skipped/failed in [state]. Returns an abort
+ * envelope only for confinement violations; conflicts and per-entry write
+ * failures never abort the rest of the archive.
+ */
+private fun extractOneEntry(
+    context: Context,
+    entry: ZipEntry,
+    zis: ZipInputStream,
+    overwrite: Boolean,
+    fileDestRoot: File?,
+    contentDestTree: DocumentFile?,
+    state: UnzipState,
+): List<UIMessagePart>? {
+    val name = entry.name
+    if (entry.isDirectory) {
+        return extractDirectoryEntry(name, fileDestRoot, contentDestTree, state)
+    }
+    if (fileDestRoot != null) {
+        val target = File(fileDestRoot, name)
+        if (!isZipTargetConfined(fileDestRoot, target, name)) {
+            return unzipAbort("unsafe_zip_entry", state, "entry" to name)
+        }
+        if (target.exists() && !overwrite) {
+            state.skipped += name
+            return null
+        }
+        val error = extractEntryToFile(target, zis, state.budget)
+        if (error == null) state.extracted++ else state.failed += name to error
+        return null
+    }
+    if (contentDestTree != null) {
+        val result = writeEntryToTree(context, contentDestTree, name, overwrite, zis, state.budget)
+        when {
+            result.skipped -> state.skipped += name
+            result.error != null -> state.failed += name to result.error
+            else -> state.extracted++
+        }
+    }
+    return null
+}
+
+private fun extractDirectoryEntry(
+    name: String,
+    fileDestRoot: File?,
+    contentDestTree: DocumentFile?,
+    state: UnzipState,
+): List<UIMessagePart>? {
+    if (fileDestRoot != null) {
+        val target = File(fileDestRoot, name)
+        if (!isZipTargetConfined(fileDestRoot, target, name)) {
+            return unzipAbort("unsafe_zip_entry", state, "entry" to name)
+        }
+        if (target.exists() && !target.isDirectory) {
+            state.failed += name to "destination exists and is not a directory"
+        } else if (!target.exists() && !target.mkdirs() && !target.isDirectory) {
+            state.failed += name to "could not create directory"
+        }
+        return null
+    }
+    if (contentDestTree != null) {
+        val parts = name.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+        val (_, error) = resolveTreeDirectory(
+            contentDestTree, parts,
+            findChild = { dir, child -> dir.findFile(child) },
+            createDirectory = { dir, child -> dir.createDirectory(child) },
+            isDirectory = { it.isDirectory },
+        )
+        if (error != null) state.failed += name to error
+    }
+    return null
+}
+
+/**
+ * Write one entry to a local [target] via a temp sibling + atomic rename, so a
+ * failed or interrupted entry never leaves a half-written file (and an
+ * overwritten original survives a failed replacement). Error detail or null.
+ * [ZipBombException] propagates: the budget abort must stop the whole unzip.
+ */
+private fun extractEntryToFile(target: File, zis: InputStream, budget: LongArray): String? {
+    if (target.isDirectory) return "destination is a directory"
+    val parent = target.parentFile ?: return "destination has no parent directory"
+    parent.mkdirs()
+    val temp = File(parent, ".${target.name}.rkunzip-${java.util.UUID.randomUUID()}")
+    try {
+        Files.newOutputStream(
+            temp.toPath(),
+            java.nio.file.StandardOpenOption.CREATE_NEW,
+            java.nio.file.StandardOpenOption.WRITE,
+        ).use { os -> copyStreamCapped(zis, os, budget) }
+    } catch (e: ZipBombException) {
+        temp.delete()
+        throw e
+    } catch (e: Throwable) {
+        val residual = if (temp.exists() && !temp.delete()) {
+            "; partial temp file left at ${temp.absolutePath}"
+        } else {
+            ""
+        }
+        return (e.message ?: e::class.simpleName ?: "write failed") + residual
+    }
+    val swapError = replaceFileAtomically(temp, target)
+    if (swapError != null) {
+        val residual = if (temp.exists() && !temp.delete()) {
+            "; temp file left at ${temp.absolutePath}"
+        } else {
+            ""
+        }
+        return swapError + residual
+    }
+    return null
+}
 
 /** Thrown when an unzip exceeds [UNZIP_MAX_TOTAL_BYTES] mid-stream (lying declared size). */
 private class ZipBombException : Exception()
@@ -522,10 +886,92 @@ private fun copyStreamCapped(ins: InputStream, os: OutputStream, budget: LongArr
     return total
 }
 
+/** Outcome of writing one entry into a content:// tree. */
+internal data class TreeEntryResult(
+    val bytes: Long? = null,
+    val skipped: Boolean = false,
+    val error: String? = null,
+)
+
 /**
- * Create the nested path [entryName] under [tree] and stream [zis] into it. Returns the
- * byte count, or null when the entry exists and overwrite is false.
+ * Walk/create [parts] as directories under [root]. Returns (directory, null)
+ * or (null, error): a component that exists as a file, or a directory the
+ * provider refuses to create, is a failure — never a silent success.
  */
+internal fun <T> resolveTreeDirectory(
+    root: T,
+    parts: List<String>,
+    findChild: (T, String) -> T?,
+    createDirectory: (T, String) -> T?,
+    isDirectory: (T) -> Boolean,
+): Pair<T?, String?> {
+    var dir = root
+    for (part in parts) {
+        val existing = findChild(dir, part)
+        dir = when {
+            existing == null -> createDirectory(dir, part)
+                ?: return null to "could not create directory: $part"
+            isDirectory(existing) -> existing
+            else -> return null to "path component is not a directory: $part"
+        }
+    }
+    return dir to null
+}
+
+/** Provider operations for [writeEntryToTreeGeneric], injected for testability. */
+internal data class TreeOps<T>(
+    val findChild: (T, String) -> T?,
+    val createDirectory: (T, String) -> T?,
+    val isDirectory: (T) -> Boolean,
+    val delete: (T) -> Boolean,
+    val createFile: (T, String) -> T?,
+    val openOutput: (T) -> OutputStream?,
+)
+
+/**
+ * Create the nested path [entryName] under a tree and stream [zis] into it.
+ * Every provider failure branch (create refused, delete refused, stream
+ * unopenable) is reported as [TreeEntryResult.error] instead of being folded
+ * into a fake success. A conflict with overwrite=false is
+ * [TreeEntryResult.skipped] and [zis] is left for the caller to drain via
+ * closeEntry.
+ */
+internal fun <T> writeEntryToTreeGeneric(
+    root: T,
+    entryName: String,
+    overwrite: Boolean,
+    zis: InputStream,
+    budget: LongArray,
+    ops: TreeOps<T>,
+): TreeEntryResult {
+    val parts = entryName.replace('\\', '/').split('/')
+        .filter { it.isNotEmpty() && it != "." }
+    if (parts.isEmpty()) return TreeEntryResult(error = "empty entry name")
+    val (dir, dirError) = resolveTreeDirectory(
+        root, parts.dropLast(1), ops.findChild, ops.createDirectory, ops.isDirectory,
+    )
+    if (dir == null) return TreeEntryResult(error = dirError ?: "could not create directory")
+    val fileName = parts.last()
+    val existing = ops.findChild(dir, fileName)
+    if (existing != null) {
+        if (!overwrite) return TreeEntryResult(skipped = true)
+        if (ops.isDirectory(existing)) {
+            return TreeEntryResult(error = "destination is a directory")
+        }
+        if (!ops.delete(existing)) {
+            return TreeEntryResult(error = "could not remove existing file: $fileName")
+        }
+    }
+    val created = ops.createFile(dir, fileName)
+        ?: return TreeEntryResult(error = "could not create file: $fileName")
+    val os = ops.openOutput(created)
+        ?: return TreeEntryResult(
+            error = "created $fileName but could not open it for writing; " +
+                "an empty file may remain",
+        )
+    return TreeEntryResult(bytes = os.use { copyStreamCapped(zis, it, budget) })
+}
+/** [writeEntryToTreeGeneric] bound to a real SAF tree. */
 private fun writeEntryToTree(
     context: Context,
     tree: DocumentFile,
@@ -533,33 +979,129 @@ private fun writeEntryToTree(
     overwrite: Boolean,
     zis: InputStream,
     budget: LongArray,
-): Long? {
-    val parts = entryName.replace('\\', '/').split('/').filter { it.isNotEmpty() }
-    if (parts.isEmpty()) return 0L
-    var dir = tree
-    for (i in 0 until parts.size - 1) {
-        dir = dir.findFile(parts[i]) ?: dir.createDirectory(parts[i]) ?: return 0L
-    }
-    val fileName = parts.last()
-    val existing = dir.findFile(fileName)
-    if (existing != null) {
-        if (!overwrite) return null
-        existing.delete()
-    }
-    val created = dir.createFile("application/octet-stream", fileName) ?: return 0L
-    val os = context.contentResolver.openOutputStream(created.uri) ?: return 0L
-    return os.use { copyStreamCapped(zis, it, budget) }
-}
-
+): TreeEntryResult = writeEntryToTreeGeneric(
+    root = tree,
+    entryName = entryName,
+    overwrite = overwrite,
+    zis = zis,
+    budget = budget,
+    ops = TreeOps(
+        findChild = { dir, name -> dir.findFile(name) },
+        createDirectory = { dir, name -> dir.createDirectory(name) },
+        isDirectory = { it.isDirectory },
+        delete = { it.delete() },
+        createFile = { dir, name -> dir.createFile("application/octet-stream", name) },
+        openOutput = { doc -> context.contentResolver.openOutputStream(doc.uri) },
+    ),
+)
 // ---------- list_zip_contents ----------
 
-fun listZipContentsTool(context: Context): Tool = Tool(
+/** Entry cap for one list_zip_contents response; larger archives report truncated. */
+internal const val MAX_LIST_ZIP_ENTRIES = 10_000
+
+/**
+ * List a file:// archive via ZipFile, which reads the central directory, so
+ * size / compressed_size / crc are exact. Every entry is counted even past
+ * [maxEntries], so total_entries stays exact when truncated.
+ */
+private fun listZipContentsFromFile(source: String, maxEntries: Int): List<UIMessagePart> {
+    val f = File(stripFileUriPrefix(source))
+    if (!f.exists() || !f.isFile) return arcErr("invalid_zip")
+    // Cheap probing pass, see detectZipFileEntryNameCharset. Any failure here
+    // (corrupt archive) is deliberately swallowed in favor of UTF-8 — the real
+    // read below hits the same error and already reports it correctly.
+    val entryNameCharset = runCatching { detectZipFileEntryNameCharset(f) }
+        .getOrDefault(Charsets.UTF_8)
+    var total = 0
+    val entries = buildJsonArray {
+        java.util.zip.ZipFile(f, entryNameCharset).use { zf ->
+            for (e in zf.entries()) {
+                total++
+                if (total > maxEntries) continue
+                addJsonObject {
+                    put("name", e.name)
+                    put("size", e.size)
+                    put("compressed_size", e.compressedSize)
+                    put("is_dir", e.isDirectory)
+                    put("modified_at_unix_ms", e.time)
+                    put("crc32", e.crc)
+                }
+            }
+        }
+    }
+    return listOf(UIMessagePart.Text(buildJsonObject {
+        put("entries", entries)
+        put("entry_count", minOf(total, maxEntries))
+        put("total_entries", total)
+        put("truncated", total > maxEntries)
+    }.toString()))
+}
+
+/**
+ * List a content:// archive from a forward stream: size / crc populate only
+ * after an entry's data has been consumed, so each entry is drained first.
+ * Past [maxEntries] the scan stops instead of draining the whole archive;
+ * total_entries is a lower bound in that case.
+ */
+private fun listZipContentsFromStream(
+    context: Context,
+    source: String,
+    maxEntries: Int,
+): List<UIMessagePart> {
+    val ins = openIn(context, source) ?: return arcErr("invalid_zip")
+    // Cheap probing pass (entry names only, `ins` above is left untouched for the
+    // real listing below), see detectZipStreamEntryNameCharset.
+    val entryNameCharset = runCatching {
+        detectZipStreamEntryNameCharset { openIn(context, source) }
+    }.getOrDefault(Charsets.UTF_8)
+    var total = 0
+    var truncated = false
+    val entries = buildJsonArray {
+        ZipInputStream(BufferedInputStream(ins), entryNameCharset).use { zis ->
+            var entry: ZipEntry? = zis.nextEntry
+            if (entry == null) return arcErr("invalid_zip")
+            val drain = ByteArray(8192)
+            while (entry != null) {
+                val e = entry
+                total++
+                if (total > maxEntries) {
+                    truncated = true
+                    break
+                }
+                while (zis.read(drain) >= 0) { /* consume to populate metadata */ }
+                addJsonObject {
+                    put("name", e.name)
+                    put("size", e.size)
+                    put("compressed_size", e.compressedSize)
+                    put("is_dir", e.isDirectory)
+                    put("modified_at_unix_ms", e.time)
+                    put("crc32", e.crc)
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+    }
+    return listOf(UIMessagePart.Text(buildJsonObject {
+        put("entries", entries)
+        put("entry_count", minOf(total, maxEntries))
+        put("total_entries", total)
+        put("truncated", truncated)
+    }.toString()))
+}
+
+fun listZipContentsTool(context: Context): Tool =
+    listZipContentsTool(context, MAX_LIST_ZIP_ENTRIES)
+
+internal fun listZipContentsTool(context: Context, maxEntries: Int): Tool = Tool(
     name = "list_zip_contents",
     description = """
         List the entries of a .zip archive without extracting. source accepts file:// and
-        content:// URIs. Returns {entries: [{name, size, compressed_size, is_dir,
-        modified_at_unix_ms, crc32}]}.
-    """.trimIndent().replace("\n", " "),
+        content:// URIs. At most $MAX_LIST_ZIP_ENTRIES entries are returned; larger
+        archives report truncated=true with total_entries. Returns {entries: [{name,
+        size, compressed_size, is_dir, modified_at_unix_ms, crc32}], entry_count,
+        total_entries, truncated}.
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -572,65 +1114,17 @@ fun listZipContentsTool(context: Context): Tool = Tool(
         )
     },
     execute = { input ->
-        val source = input.jsonObjectOrNull?.optString("source")
-            ?: return@Tool arcErr("source is required")
+        val rawSource = input.jsonObjectOrNull?.optString("source")
+            ?: return@Tool arcErr("invalid_argument", "detail" to "source is required")
+        // Same normalization + guard as zip/unzip: file:// stripped, ~ expanded,
+        // aliases resolved, system/other-app paths refused, relative refused.
+        val source = normalizeArchivePath(rawSource)
+        guardArchivePath(source)?.let { return@Tool it }
         return@Tool try {
-            if (!isContent(source)) {
-                // file:// path — ZipFile reads the central directory, so size /
-                // compressed_size / crc are exact.
-                val f = File(source.removePrefix("file://"))
-                if (!f.exists() || !f.isFile) return@Tool arcErr("invalid_zip")
-                // Cheap probing pass, see detectZipFileEntryNameCharset. Any failure here
-                // (corrupt archive) is deliberately swallowed in favor of UTF-8 — the real
-                // read below hits the same error and already reports it correctly.
-                val entryNameCharset = runCatching { detectZipFileEntryNameCharset(f) }
-                    .getOrDefault(Charsets.UTF_8)
-                val entries = buildJsonArray {
-                    java.util.zip.ZipFile(f, entryNameCharset).use { zf ->
-                        for (e in zf.entries()) {
-                            addJsonObject {
-                                put("name", e.name)
-                                put("size", e.size)
-                                put("compressed_size", e.compressedSize)
-                                put("is_dir", e.isDirectory)
-                                put("modified_at_unix_ms", e.time)
-                                put("crc32", e.crc)
-                            }
-                        }
-                    }
-                }
-                listOf(UIMessagePart.Text(buildJsonObject { put("entries", entries) }.toString()))
+            if (isContent(source)) {
+                listZipContentsFromStream(context, source, maxEntries)
             } else {
-                // content:// — only a forward stream is available; size / crc populate
-                // after the entry's data has been consumed, so drain each entry first.
-                val ins = openIn(context, source) ?: return@Tool arcErr("invalid_zip")
-                // Cheap probing pass (entry names only, `ins` above is left untouched for the
-                // real listing below), see detectZipStreamEntryNameCharset.
-                val entryNameCharset = runCatching {
-                    detectZipStreamEntryNameCharset { openIn(context, source) }
-                }.getOrDefault(Charsets.UTF_8)
-                val entries = buildJsonArray {
-                    ZipInputStream(BufferedInputStream(ins), entryNameCharset).use { zis ->
-                        var entry: ZipEntry? = zis.nextEntry
-                        if (entry == null) return@Tool arcErr("invalid_zip")
-                        val drain = ByteArray(8192)
-                        while (entry != null) {
-                            val e = entry
-                            while (zis.read(drain) >= 0) { /* consume to populate metadata */ }
-                            addJsonObject {
-                                put("name", e.name)
-                                put("size", e.size)
-                                put("compressed_size", e.compressedSize)
-                                put("is_dir", e.isDirectory)
-                                put("modified_at_unix_ms", e.time)
-                                put("crc32", e.crc)
-                            }
-                            zis.closeEntry()
-                            entry = zis.nextEntry
-                        }
-                    }
-                }
-                listOf(UIMessagePart.Text(buildJsonObject { put("entries", entries) }.toString()))
+                listZipContentsFromFile(source, maxEntries)
             }
         } catch (e: java.util.zip.ZipException) {
             arcErr("invalid_zip")

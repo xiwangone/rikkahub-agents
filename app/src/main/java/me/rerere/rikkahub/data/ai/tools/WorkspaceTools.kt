@@ -37,8 +37,15 @@ val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
     "workspace_apply_edits" to false,
+    // 删除不可逆: 默认审批 (与设备侧 delete_file 的中央门同口径), 工作区开关可改。
+    "workspace_delete_file" to true,
+    "workspace_move_file" to false,
+    "workspace_copy_file" to false,
     "workspace_shell" to true,
 )
+
+/** 绑定工作区的类型, 工具描述按它区分措辞: 沙箱不是远程 SSH 主机, 也不是手机 Rootfs。 */
+internal enum class WorkspaceToolKind { LOCAL, SSH, SANDBOX }
 
 fun resolveWorkspaceToolApproval(name: String, overrides: Map<String, Boolean>): Boolean =
     overrides[name] ?: WorkspaceToolDefaultApprovals[name] ?: false
@@ -117,16 +124,23 @@ suspend fun createWorkspaceTools(
     } else {
         null
     }
-    val isRemote = !workspace.capabilities().rootfs
+    val kind = when {
+        workspace.isSandbox() -> WorkspaceToolKind.SANDBOX
+        workspace.isSsh() -> WorkspaceToolKind.SSH
+        else -> WorkspaceToolKind.LOCAL
+    }
 
     val workspaceTools = buildList {
         add(createListTool(workspaceRepository, excludedWorkspaceIds))
-        add(createReadFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
-        add(createWriteFileTool(workspaceId, layout, approval, workspaceRepository, isRemote))
+        add(createReadFileTool(workspaceId, layout, approval, workspaceRepository, kind))
+        add(createWriteFileTool(workspaceId, layout, approval, workspaceRepository, kind))
         add(createEditFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createApplyEditsTool(workspaceId, approval, workspaceRepository))
+        add(createDeleteFileTool(workspaceId, layout, approval, workspaceRepository))
+        add(createMoveFileTool(workspaceId, layout, approval, workspaceRepository))
+        add(createCopyFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createDiffFileTool(workspaceId, layout, approval, workspaceRepository))
-        add(createShellTool(workspaceId, layout, approval, workspaceRepository, shellCwd, supportsBackground, sandboxNote))
+        add(createShellTool(workspaceId, layout, approval, workspaceRepository, shellCwd, supportsBackground, sandboxNote, kind))
         add(createCreateFolderTool(workspaceId, layout, approval, workspaceRepository))
         add(createReadFolderTool(workspaceId, layout, approval, workspaceRepository))
         // 后台任务：本地跑在本机进程里，远程走 SSH detached 进程（见 RemoteBackgroundTasks）；
@@ -179,21 +193,30 @@ private fun createReadFileTool(
     layout: WorkspaceLayout,
     approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
-    isRemote: Boolean = false,
+    kind: WorkspaceToolKind = WorkspaceToolKind.LOCAL,
 ) = Tool(
     name = "workspace_read_file",
     description = buildString {
-        if (isRemote) {
-            append("Read a file on the assistant's bound remote SSH workspace host. ")
-            append("Paths must be absolute on the remote machine; use ${layout.workspaceDir} for the workspace files area ")
-            append("(local Rootfs mounts like /workspace, /upload, /skills, /tool_outputs, and Android /sdcard do not exist on the remote host — use read_file for local device files). ")
-        } else {
-            append("Read a file using the assistant's bound workspace Rootfs. Paths must be absolute inside Rootfs. ")
-            append("Use ${layout.workspaceDir} for the workspace files area. NOTE: use read_file instead for files ")
-            append("on the device outside the workspace Rootfs. ")
+        when (kind) {
+            WorkspaceToolKind.SSH -> {
+                append("Read a file on the assistant's bound remote SSH workspace host. ")
+                append("Paths must be absolute on the remote machine; use ${layout.workspaceDir} for the workspace files area ")
+                append("(local Rootfs mounts like /workspace, /upload, /skills, /tool_outputs, and Android /sdcard do not exist on the remote host — use read_file / write_text_file / list_files for local device files, including the app skill directory at /skills/...). ")
+            }
+            WorkspaceToolKind.SANDBOX -> {
+                append("Read a file inside the assistant's bound sandbox workspace (an isolated sandbox session, not a remote SSH host and not the phone). ")
+                append("Paths must be absolute inside the sandbox; use ${layout.workspaceDir} for the workspace files area ")
+                append("(phone paths like /sdcard and the app skill directory /skills/... are not inside the sandbox — use read_file / write_text_file / list_files for local device files). ")
+            }
+            WorkspaceToolKind.LOCAL -> {
+                append("Read a file using the assistant's bound workspace Rootfs. Paths must be absolute inside Rootfs. ")
+                append("Use ${layout.workspaceDir} for the workspace files area. NOTE: use read_file instead for files ")
+                append("on the device outside the workspace Rootfs. ")
+            }
         }
         append("Supports UTF-8 text files and image files (png, jpg, jpeg, gif, webp, bmp, svg, heic, heif, avif, ico). ")
         append("Non-text (binary) files are returned as base64 with \"binary\": true, \"size\" and \"base64\" fields. ")
+        append("The whole file is read into memory first and must be at most 8MB; larger files are rejected even with start_line / end_line — inspect those with workspace_shell (head/tail/grep) or workspace_search_code instead. ")
         append("Large text files can be read in slices: pass start_line / end_line (1-based, inclusive). ")
         append("Set with_line_numbers=true to prefix each returned line with its line number.")
     },
@@ -295,16 +318,20 @@ private fun createWriteFileTool(
     layout: WorkspaceLayout,
     approval: WorkspaceApprovalContext,
     workspaceRepository: WorkspaceRepository,
-    isRemote: Boolean = false,
+    kind: WorkspaceToolKind = WorkspaceToolKind.LOCAL,
 ) = Tool(
     name = "workspace_write_file",
     description = buildString {
         append("Write a UTF-8 text file in the assistant's bound workspace. Paths must be absolute inside the workspace environment. ")
         append("Use ${layout.workspaceDir} for the workspace files area. ")
-        if (isRemote) {
-            append("This is a remote SSH workspace; use write_text_file for local Android device files.")
-        } else {
-            append("NOTE: use write_text_file instead for files on the Android device outside the workspace Rootfs.")
+        append("overwrite defaults to TRUE here (unlike the device-side write_text_file, which defaults to false): an existing file is replaced unless you pass overwrite=false. ")
+        when (kind) {
+            WorkspaceToolKind.SSH ->
+                append("This is a remote SSH workspace; use write_text_file for local Android device files.")
+            WorkspaceToolKind.SANDBOX ->
+                append("This is a sandbox workspace (not a remote SSH host); use write_text_file for local Android device files.")
+            WorkspaceToolKind.LOCAL ->
+                append("NOTE: use write_text_file instead for files on the Android device outside the workspace Rootfs.")
         }
     },
     parameters = {
@@ -318,7 +345,7 @@ private fun createWriteFileTool(
                 })
                 put("overwrite", buildJsonObject {
                     put("type", "boolean")
-                    put("description", "Whether to overwrite an existing file. Defaults to true.")
+                    put("description", "Whether to overwrite an existing file. Defaults to TRUE (opposite of device-side write_text_file): pass false to fail instead of replacing an existing file.")
                 })
                 put("mode", buildJsonObject {
                     put("type", "string")
@@ -636,9 +663,10 @@ private fun createShellTool(
     defaultCwd: String? = null,
     supportsBackground: Boolean = true,
     sandboxNote: String? = null,
+    kind: WorkspaceToolKind = WorkspaceToolKind.LOCAL,
 ) = Tool(
     name = "workspace_shell",
-    description = buildShellToolDescription(layout, defaultCwd, supportsBackground, sandboxNote),
+    description = buildShellToolDescription(layout, defaultCwd, supportsBackground, sandboxNote, kind),
     parameters = {
         InputSchema.Obj(
             properties = shellToolSchema(defaultCwd, shellPresetsPath(layout)),
@@ -979,7 +1007,7 @@ private fun createListTool(
     name = "workspace_list",
     description = buildString {
         append("List all available workspaces with their label, id, name, type (local, ssh or sandbox), workspaceDir, backgroundShell support, and shell status. ")
-        append("Use a workspace label (name#id-prefix, or the full id) as the 'workspace' parameter of workspace_shell / workspace_read_file / workspace_write_file / workspace_edit_file ")
+        append("Use a workspace label (name#id-prefix, or the full id) as the 'workspace' parameter of workspace_shell / workspace_read_file / workspace_write_file / workspace_edit_file / workspace_delete_file / workspace_move_file / workspace_copy_file ")
         append("to run commands or access files in that workspace instead of the current one. A plain name is not accepted. ")
         append("Set include_orphans to also list directories under the workspace root that have no database record ")
         append("(left over by a failed create or a restored database; invisible in the UI). ")

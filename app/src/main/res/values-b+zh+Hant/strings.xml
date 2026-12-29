@@ -419,6 +419,7 @@
   <string name="code_block_expand">展開</string>
   <string name="vault_desc_expand">展開</string>
   <string name="code_block_preview">預覽</string>
+  <string name="webview_renderer_gone">預覽已停止，點按重試。</string>
   <string name="collapse_translation">收合翻譯</string>
   <string name="confirm">確認</string>
   <string name="confirm_delete">確認刪除</string>
@@ -1528,6 +1529,10 @@
   <string name="assistant_page_local_tools_dialog_dismiss">知道了</string>
   <string name="assistant_page_local_tools_download_desc">從網址下載檔案到公用下載資料夾，並將文字內容（筆記、轉錄、笑話、指令碼）儲存為檔案。</string>
   <string name="assistant_page_local_tools_download_title">下載</string>
+  <string name="assistant_page_local_tools_write_text_file_title">寫入文字檔案</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">把文字內容儲存為裝置上的檔案（與下載分開開關）。</string>
+  <string name="assistant_page_local_tools_compose_steps_title">組合步驟</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">在一次呼叫裡按順序執行多個已啟用工具，步驟間可引用輸出。</string>
   <string name="assistant_page_local_tools_external_automation_desc">讓助理管理外部自動化 Intent API — 即讓 Tasker / MacroDroid / Locale / ADB 向助理傳送 RUN_TASK intent 的通道。預設關閉；助理可以將其開啟、新增受信任的呼叫方套件名稱，並稽核最近的呼叫記錄。</string>
   <string name="assistant_page_local_tools_external_automation_title">外部自動化</string>
   <string name="assistant_page_local_tools_files_desc">讀取、寫入、列出、搜尋、複製、移動、刪除檔案。</string>
@@ -3862,6 +3867,7 @@
   <string name="mcp_page_local_server_error">啟動失敗：%1$s</string>
   <string name="mcp_page_exposed_tools">已公開工具（%1$d 個）</string>
   <string name="mcp_page_exposed_tools_hint">點按查看</string>
+  <string name="mcp_page_exposed_risk_note">風險提示：暴露的工具可被外部 MCP 用戶端依你的審批設定呼叫。開啟區域網路或任意介面監聽前，請先核對暴露清單。</string>
   <string name="mcp_page_capability_editor_title">模型能力編輯器</string>
   <string name="mcp_page_capability_editor_desc">在模型能力編輯器中查看本地 MCP 的公開狀態</string>
   <string name="mcp_page_unnamed">未命名</string>
@@ -3898,6 +3904,8 @@
   <string name="mcp_tool_media_player">媒體播放</string>
   <string name="mcp_tool_media_scanner">媒體掃描</string>
   <string name="mcp_tool_download">下載</string>
+  <string name="mcp_tool_write_text_file">寫入文字檔案</string>
+  <string name="mcp_tool_compose_steps">組合步驟</string>
   <string name="mcp_tool_location">定位</string>
   <string name="mcp_tool_contacts">聯絡人</string>
   <string name="mcp_tool_call_log">通話記錄</string>
@@ -4416,6 +4424,10 @@
   <string name="tool_ui_workspace_list">工作區列表</string>
   <string name="tool_ui_file_info">檔案資訊</string>
   <string name="tool_ui_subagent_dispatch">派發子代理</string>
+  <string name="tool_ui_acp_subagent_list">外部 Agent 執行列表</string>
+  <string name="tool_ui_acp_subagent_get">外部 Agent 執行詳情</string>
+  <string name="tool_ui_acp_subagent_cancel">取消外部 Agent 執行</string>
+  <string name="tool_ui_skill_set_enabled">啟用或停用技能</string>
   <string name="tool_ui_external_agent_task">任務</string>
   <string name="tool_ui_external_agent_result">結果</string>
   <string name="tool_ui_external_agent_status">狀態：%1$s</string>
@@ -5919,4 +5931,11 @@
     <string name="agy_client_agent_exited">Agent 已退出</string>
     <string name="agy_client_channel">通道</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">快速模型預審工具呼叫</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">預設關閉。開啟後，需要你確認的工具呼叫先由快速模型預審，它會看到工具名稱、參數摘要和近期對話。只有明確安全的呼叫才直接執行，其餘仍由你確認。憑證類等部分類別始終由你確認。</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">同時預審 Web 介面工作階段</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">預設關閉。與上方預審開關同時開啟後，你在 Web 介面登入工作階段中發起的工具呼叫也會先經預審。Web API 呼叫永不預審。</string>
+    <string name="chat_page_tool_auto_approval_reviewing">正在預審工具呼叫…</string>
+    <string name="chat_message_tool_auto_approved">預審放行</string>
+    <string name="chat_message_tool_auto_approved_reason">預審放行：%1$s</string>
 </resources>

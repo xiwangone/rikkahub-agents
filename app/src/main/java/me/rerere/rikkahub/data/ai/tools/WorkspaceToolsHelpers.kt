@@ -298,22 +298,38 @@ internal fun buildShellToolDescription(
     defaultCwd: String?,
     supportsBackground: Boolean = true,
     sandboxNote: String? = null,
+    kind: WorkspaceToolKind = WorkspaceToolKind.LOCAL,
 ): String = buildString {
     append("Run a shell command in the assistant's bound workspace. The workspace files area is at ${layout.workspaceDir}. ")
     append("Use cwd for a path relative to the workspace files root. ")
     if (!defaultCwd.isNullOrBlank()) {
         append("Defaults to '$defaultCwd'. ")
     }
-    append("Requires the workspace environment to be installed and ready.")
+    append("Requires the workspace environment to be installed and ready. ")
+    append(
+        "Saved command presets: pass preset=\"<name>\" instead of command to run a preset from " +
+            "${shellPresetsPath(layout)}, filling its \${name} placeholders via preset_args — " +
+            "for example {\"preset\": \"build\", \"preset_args\": {\"abi\": \"arm64-v8a\"}}. " +
+            "When preset is set, command is ignored.",
+    )
     sandboxNote?.let { append(" ").append(it) }
     if (!supportsBackground) {
+        val where = when (kind) {
+            WorkspaceToolKind.SANDBOX -> "inside a sandbox session"
+            WorkspaceToolKind.SSH -> "on a remote SSH host"
+            WorkspaceToolKind.LOCAL -> "in this workspace"
+        }
+        val survives = when (kind) {
+            WorkspaceToolKind.SSH -> "the SSH channel closing"
+            else -> "this shell call returning"
+        }
         append(
-            " This workspace runs commands on a remote host and has NO background-task tools. " +
+            " This workspace runs commands $where and has NO background-task tools. " +
                 "A long or never-ending command blocks until it finishes or the call times out, " +
                 "and its output is lost on timeout. To run one detached, do the whole sequence " +
                 "in a SINGLE command: cd <dir> && setsid nohup <cmd> >/tmp/task.log 2>&1 </dev/null & " +
                 "sleep 2; echo \"pid=\$!\"; tail -n 5 /tmp/task.log — setsid detaches it from the " +
-                "session so it survives the SSH channel closing, and </dev/null stops it waiting on " +
+                "session so it survives $survives, and </dev/null stops it waiting on " +
                 "stdin. Later check with pgrep -f + tail, stop with pkill -f. Do NOT append a bare & " +
                 "without redirecting output: the log is lost and failures become invisible.",
         )
@@ -359,20 +375,25 @@ internal suspend fun validateWorkspaceTargetPath(
     val ws = workspaceRepository.getById(workspaceId) ?: return
     if (ws.isSsh() || ws.isSandbox()) {
         val remoteDir = ws.workspaceDir() ?: "/workspace"
+        val kindLabel = if (ws.isSandbox()) "a sandbox workspace" else "a remote SSH host"
         val hitsLocalRoot = LOCAL_ONLY_ROOTS.firstOrNull { root ->
             (path == root || path.startsWith("$root/")) &&
                 remoteDir != root && !remoteDir.startsWith("$root/")
         }
         require(hitsLocalRoot == null) {
-            "Path '$path' uses local Rootfs mount '$hitsLocalRoot', but workspace '${ws.name}' is a remote SSH host whose workspace directory is '$remoteDir'. Use '$remoteDir/...' for files in this remote workspace, or use device tools (read_file / write_text_file) for local phone files. " +
-                "If '$hitsLocalRoot' really exists on that remote host (e.g. a build machine keeps its repo there), set this workspace's remote directory to it instead — the check only guards against mixing up environments, not against genuine remote paths."
+            "Path '$path' uses local Rootfs mount '$hitsLocalRoot', but workspace '${ws.name}' is $kindLabel whose workspace directory is '$remoteDir'. Use '$remoteDir/...' for files in this workspace, or use device tools (read_file / write_text_file) for local phone files. " +
+                if (ws.isSandbox()) {
+                    "The check only guards against mixing up the phone Rootfs with the sandbox session."
+                } else {
+                    "If '$hitsLocalRoot' really exists on that remote host (e.g. a build machine keeps its repo there), set this workspace's remote directory to it instead — the check only guards against mixing up environments, not against genuine remote paths."
+                }
         }
         val hitsAndroidStorage = ANDROID_STORAGE_ROOTS.firstOrNull { root ->
             (path == root || path.startsWith("$root/")) &&
                 remoteDir != root && !remoteDir.startsWith("$root/")
         }
         require(hitsAndroidStorage == null) {
-            "Path '$path' is an Android phone storage path, but workspace '${ws.name}' is a remote SSH host ('$remoteDir'). Use device tools (read_file / write_text_file / list_files) to access Android phone storage."
+            "Path '$path' is an Android phone storage path, but workspace '${ws.name}' is $kindLabel ('$remoteDir'). Use device tools (read_file / write_text_file / list_files) to access Android phone storage."
         }
     } else if (!workspaceRepository.sdcardEnabledNow()) {
         // 工作区显式配置的 storage_mounts 是比全局开关更强的意图表达，且自带 approvalRoots

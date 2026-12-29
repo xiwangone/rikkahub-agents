@@ -12,6 +12,7 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -267,6 +268,14 @@ private fun WebViewHost(
             File(ctx.filesDir, "browser-profile").apply { if (!exists()) mkdirs() }
 
             webViewClient = object : WebViewClient() {
+                // 渲染进程崩溃或被系统回收时返回 true 只丢页面，返回 false 整个 App 跟着退出。
+                // 本实例此后不可用，明示用户重开浏览器页，不静默留白屏。
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    AppLog.e("RikkaWebView", "onRenderProcessGone: didCrash=${detail.didCrash()}")
+                    ctx.showToastOnMainThread(ctx.getString(R.string.webview_renderer_gone))
+                    return true
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,
@@ -472,6 +481,15 @@ private fun WebViewHost(
                         // 临时 WebView 也要走同一套渲染设置，否则新窗口页可能白屏。
                         configureWebViewForRikka(this)
                         webViewClient = object : WebViewClient() {
+                            override fun onRenderProcessGone(
+                                view: WebView,
+                                detail: RenderProcessGoneDetail,
+                            ): Boolean {
+                                AppLog.e("RikkaWebView", "temp onRenderProcessGone: didCrash=${detail.didCrash()}")
+                                view.post { view.destroy() }
+                                return true
+                            }
+
                             // 是否已经把这次打开处理完：onPageStarted 和
                             // shouldOverrideUrlLoading 都可能先触发，只处理一次。
                             var handled = false

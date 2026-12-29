@@ -31,6 +31,7 @@ import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -53,6 +54,18 @@ class MessageQueueTest {
         assertEquals(text("second"), second.parts)
         assertFalse(second.answer)
         assertNull(queue.takeNext())
+    }
+
+    @Test
+    fun `queued messages keep their origin and unlabelled ones default to external`() {
+        val queue = MessageQueue()
+        queue.enqueue(text("from web"), origin = ConversationOrigin.WEB_API)
+        queue.enqueue(text("from app"), origin = ConversationOrigin.APP)
+        queue.enqueue(text("unlabelled"))
+
+        assertEquals(ConversationOrigin.WEB_API, queue.takeNext()?.origin)
+        assertEquals(ConversationOrigin.APP, queue.takeNext()?.origin)
+        assertEquals(ConversationOrigin.EXTERNAL, queue.takeNext()?.origin)
     }
 
     @Test

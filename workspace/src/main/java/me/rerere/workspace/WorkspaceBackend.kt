@@ -28,6 +28,43 @@ interface WorkspaceBackend {
     /** 与 [listFiles] 相同, 但额外返回是否因上限截断以及截断前的总数 */
     fun listFilesDetailed(area: WorkspaceStorageArea, path: String, limit: Int? = null): WorkspaceListResult
 
+    /**
+     * 递归目录树, [path] 为环境内绝对路径; 条目 path 相对起始目录, 直接子项 depth=1,
+     * 目录优先按名排序, 条目数与深度超限时 truncated=true。
+     *
+     * 默认实现按存储区映射逐层 [listFilesDetailed] 广度优先拼树 (云沙箱等只有
+     * listFiles 的后端直接可用); 有原生遍历的后端 (SSH SFTP / 本地 Rootfs 挂载映射)
+     * 覆写本方法。软链只列出本身、不展开指向的目录, 避免沿软链循环下钻。
+     */
+    fun folderTree(path: String, maxDepth: Int = 10): WorkspaceTreeResult {
+        val normalized = normalizeWorkspacePath(path)
+        val (area, startRelative) = areaOfAbsolutePath(layout, normalized)
+        val entries = mutableListOf<WorkspaceTreeEntry>()
+        var truncated = false
+        var frontier = listOf(startRelative to 1)
+        while (frontier.isNotEmpty() && !truncated) {
+            val next = mutableListOf<Pair<String, Int>>()
+            for ((dir, depth) in frontier) {
+                if (depth > maxDepth) {
+                    truncated = true
+                    break
+                }
+                val remaining = MAX_FOLDER_TREE_ENTRIES - entries.size
+                // 多取一条判断是否截断; listFilesDetailed 本身也会报 truncated/totalCount
+                val listed = listFilesDetailed(area, dir, remaining + 1)
+                val children = listed.entries
+                    .sortedWith(compareBy<WorkspaceFileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
+                if (appendFolderTreeChildren(children, startRelative, depth, entries, next)) {
+                    truncated = true
+                }
+                if (listed.truncated && listed.totalCount > children.size) truncated = true
+                if (truncated) break
+            }
+            frontier = next
+        }
+        return WorkspaceTreeResult(entries = entries, truncated = truncated)
+    }
+
     /** 读取文件区内的文本, 自带大小保护 */
     fun readText(path: String): String
 
@@ -134,6 +171,53 @@ data class WorkspaceLayout(
             }
             return segments.joinToString(separator = "/", prefix = "/")
         }
+    }
+}
+
+/** [WorkspaceBackend.folderTree] 默认实现的条目上限, 与 [WorkspaceConfig.maxListEntries] 默认值同口径。 */
+const val MAX_FOLDER_TREE_ENTRIES = 500
+
+/**
+ * 把一层目录的子项追加进目录树: 条目 path 相对起始目录, 真实目录 (非软链)
+ * 排进下一层 [next]。达到条目上限时停下并返回 true (截断)。
+ */
+internal fun appendFolderTreeChildren(
+    children: List<WorkspaceFileEntry>,
+    startRelative: String,
+    depth: Int,
+    entries: MutableList<WorkspaceTreeEntry>,
+    next: MutableList<Pair<String, Int>>,
+): Boolean {
+    for (child in children) {
+        if (entries.size >= MAX_FOLDER_TREE_ENTRIES) return true
+        val relative = child.path.removePrefix(
+            if (startRelative.isEmpty()) "" else "$startRelative/",
+        )
+        entries += WorkspaceTreeEntry(
+            path = relative,
+            name = child.name,
+            isDirectory = child.isDirectory,
+            sizeBytes = if (child.isDirectory) 0L else child.sizeBytes,
+            depth = depth,
+            isSymlink = child.isSymlink,
+        )
+        if (child.isDirectory && !child.isSymlink) next += child.path to depth + 1
+    }
+    return false
+}
+
+/**
+ * 环境内绝对路径落在哪个存储区, 以及相对该存储区根的路径:
+ * [WorkspaceLayout.workspaceDir] 内为 FILES, 其余为 LINUX (环境根)。
+ * 本地 Rootfs 的 bind mount 路径 (/skills 等) 不在此映射内, 本地后端覆写 folderTree 走挂载映射。
+ */
+fun areaOfAbsolutePath(layout: WorkspaceLayout, path: String): Pair<WorkspaceStorageArea, String> {
+    val normalized = normalizeWorkspacePath(path)
+    val dir = layout.workspaceDir.trimEnd('/').ifEmpty { "/" }
+    return if (normalized == dir || normalized.startsWith("$dir/")) {
+        WorkspaceStorageArea.FILES to normalized.removePrefix(dir).trimStart('/')
+    } else {
+        WorkspaceStorageArea.LINUX to normalized.trimStart('/')
     }
 }
 

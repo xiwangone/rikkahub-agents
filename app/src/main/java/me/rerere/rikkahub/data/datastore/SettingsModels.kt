@@ -73,6 +73,10 @@ data class Settings(
     val translatePrompt: String = DEFAULT_TRANSLATION_PROMPT,
     val translateThinkingBudget: Int = 0,
     val enableSuggestion: Boolean = true,
+    /** 工具调用预审开关：开启后需确认的调用先经快速模型预审，明确放行才直接执行（默认关） */
+    val enableToolAutoApproval: Boolean = false,
+    /** Web 界面登录会话的预审开关：与总开关同时开启才预审 Web 界面发起的调用（默认关） */
+    val enableToolAutoApprovalForWebUi: Boolean = false,
     /** Automatically create a title when a conversation completes. */
     val autoGenerateTitle: Boolean = true,
     /** 流式响应失败重试次数上限（0-10，默认 5） */

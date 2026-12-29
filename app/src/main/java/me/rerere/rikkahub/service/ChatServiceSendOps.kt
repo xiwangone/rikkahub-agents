@@ -13,12 +13,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.ai.GenerationRunTracker
 import me.rerere.rikkahub.data.ai.withoutBudgetHints
 import me.rerere.rikkahub.data.datastore.findModelById
@@ -37,6 +39,9 @@ import kotlin.uuid.Uuid
 
 
 private const val TAG = "ChatServiceSendOps"
+
+/** 停止时等生成任务收尾的上限，超时先行收尾待审批与队列，不无限挂住。 */
+private const val STOP_JOIN_TIMEOUT_MS = 3_000L
 
     /**
      * 生成结束后派发队首消息。由 [sendMessageNow] 的收尾统一调用，
@@ -102,7 +107,7 @@ internal fun ChatService.dispatchNextQueuedMessageImpl(
         val next = queue.takeNext() ?: return
         AppLog.i(TAG, "msg-dequeue conv=$conversationId remaining=${queue.size}")
         // 带上传出的条目：本次发起失败时由 sendMessageNow 的失败分支放回队首，避免「已出队、没发出」。
-        sendMessageNow(conversationId, next.parts, next.answer, next.reply, requeueOnFailure = next)
+        sendMessageNow(conversationId, next.parts, next.answer, next.reply, requeueOnFailure = next, origin = next.origin)
     }
 
     // catch 内要先统一做 completeExceptionally 与日志，再按「是否取消 / 是否 headless」分流放行 rethrow；
@@ -114,7 +119,9 @@ internal fun ChatService.sendMessageNowImpl(
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
         requeueOnFailure: QueuedMessage? = null,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
+        runOrigins[conversationId] = origin
 
         // 消息事件日志（只记事件 + 会话 id，不记文本，隐私边界）
         val isUserTurn = content.any { it is UIMessagePart.Text && it.text.isNotBlank() }
@@ -190,7 +197,7 @@ internal fun ChatService.sendMessageNowImpl(
 
                     // 开始补全 — only if router didn't handle the turn
                     if (answer && !routedHandled) {
-                        handleMessageComplete(conversationId)
+                        handleMessageComplete(conversationId, origin = origin)
                     }
 
                     AppLog.i(TAG, "msg-done conv=$conversationId routed=$routedHandled")
@@ -421,20 +428,25 @@ internal fun ChatService.preprocessUserInputParts(
      * [ChatService.retryLastGeneration] 的实现：找到最后一条用户消息后复用
      * [regenerateAtMessageImpl] 重新生成；没有用户消息时静默跳过。
      */
-    internal fun ChatService.retryLastGenerationImpl(conversationId: Uuid) {
+    internal fun ChatService.retryLastGenerationImpl(
+        conversationId: Uuid,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
+    ) {
         val message = findLastUserMessage(getOrCreateSession(conversationId).state.value)
         if (message == null) {
             AppLog.i(TAG, "retryLastGeneration: no user message in conv=$conversationId; skipping")
             return
         }
-        regenerateAtMessage(conversationId, message)
+        regenerateAtMessage(conversationId, message, origin = origin)
     }
 
     internal fun ChatService.regenerateAtMessageImpl(
         conversationId: Uuid,
         message: UIMessage,
         regenerateAssistantMsg: Boolean = true,
+        origin: ConversationOrigin = ConversationOrigin.EXTERNAL,
     ) {
+        runOrigins[conversationId] = origin
         val session = getOrCreateSession(conversationId)
         val previousJob = session.getJob()
         previousJob?.cancel()
@@ -484,10 +496,10 @@ internal fun ChatService.preprocessUserInputParts(
                                 messageNodes = cleaned.messageNodes.subList(0, cleanedIndexAt + 1),
                             )
                         saveConversation(conversationId, newConversation)
-                        handleMessageComplete(conversationId)
+                        handleMessageComplete(conversationId, origin = origin)
                     } else {
                         if (regenerateAssistantMsg) {
-                            handleMessageComplete(conversationId, messageRange = 0..<indexAt)
+                            handleMessageComplete(conversationId, messageRange = 0..<indexAt, origin = origin)
                         } else {
                             saveConversation(conversationId, conversation)
                         }
@@ -611,15 +623,27 @@ internal suspend fun ChatService.stopGenerationImpl(conversationId: Uuid) {
         GenerationRunTracker.markCancelled(conversationId.toString(), "user_stop")
         // cancelAndJoin BEFORE the mutex so the cancelled coroutine can drain its own
         // writes (which may try to acquire the same mutex via their save path).
+        // 后端连接路径：本地协程取消不会让服务端停下，必须显式通知取消，
+        // 否则服务端 turn 会一直挂着并阻塞后续提交（表现为「停止无效、再发无反应」）。
+        // 与本地取消并行发出，不排在 join 后面等收尾——收尾慢时服务端也要马上停。
+        val backendCancel = appScope.launch {
+            runCatching { cancelBackendGenerationIfNeeded(conversationId) }
+        }
         sessions[conversationId]?.let { session ->
             // 接续语义下可能同时存在多个任务（审批接续链），停止时须全部取消再等待收尾。
             val jobs = runCatching { session.cancelJobs() }.getOrNull() ?: emptyList()
-            jobs.forEach { runCatching { it.join() } }
+            // join 给上限：个别工具在 NonCancellable 里等进程/网络时，停止不能无限挂住，
+            // 否则待审批收尾与队列派发全被堵。超时后任务仍在后台自行退出，
+            // 其最终形状投递与下方收尾同走会话状态，不丢消息。
+            val joined = withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {
+                jobs.forEach { runCatching { it.join() } }
+                true
+            }
+            if (joined == null) {
+                AppLog.w(TAG, "stopGeneration: join timed out after ${STOP_JOIN_TIMEOUT_MS}ms, proceeding")
+            }
         }
-
-        // 后端连接路径：本地协程取消不会让服务端停下，必须显式通知取消，
-        // 否则服务端 turn 会一直挂着并阻塞后续提交（表现为「停止无效、再发无反应」）。
-        runCatching { cancelBackendGenerationIfNeeded(conversationId) }
+        backendCancel.join()
 
         convMutex.withLock {
             // Hydrate from disk so we mark Pending tools cancelled even when the user

@@ -54,6 +54,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.service.ChatService
 import org.koin.compose.koinInject
 
@@ -155,6 +156,7 @@ fun BrowserMiniChat(
                     chatService.sendMessage(
                         conversationId = conversationId,
                         content = listOf(UIMessagePart.Text(text)),
+                        origin = ConversationOrigin.APP,
                     )
                 },
                 onCollapse = { expanded = false },

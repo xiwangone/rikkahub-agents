@@ -225,3 +225,19 @@ data class AskOption(
     val label: String = "",
     val description: String? = null,
 )
+
+/**
+ * True when [finishReason] says generation stopped at the output-token limit,
+ * so the reply text is cut off even though the stream ended cleanly
+ * ([StreamChunk.Finish.truncated] stays false for these). Spellings by
+ * protocol: Chat Completions `length`, Claude `max_tokens`, Gemini
+ * `MAX_TOKENS`, Responses `incomplete:max_output_tokens` (bare `incomplete`
+ * when the gateway omits the detail). Consumers that must not persist a
+ * partial reply (context-compaction summaries) reject these as incomplete.
+ */
+fun isLengthTruncationFinishReason(finishReason: String?): Boolean =
+    when (finishReason?.trim()?.lowercase()) {
+        "length", "max_tokens", "max_output_tokens",
+        "incomplete", "incomplete:max_output_tokens" -> true
+        else -> false
+    }

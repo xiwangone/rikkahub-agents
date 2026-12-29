@@ -53,7 +53,9 @@ import me.rerere.hugeicons.stroke.Contact
 import me.rerere.hugeicons.stroke.Cpu
 import me.rerere.hugeicons.stroke.CursorPointer01
 import me.rerere.hugeicons.stroke.Database01
+import me.rerere.hugeicons.stroke.CheckList
 import me.rerere.hugeicons.stroke.Download04
+import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.File01
 import me.rerere.hugeicons.stroke.FingerPrint
 import me.rerere.hugeicons.stroke.Flash
@@ -832,6 +834,8 @@ internal fun iconForLocalToolOption(option: LocalToolOption): ImageVector =
         LocalToolOption.NotificationListener -> HugeIcons.Notification01
         LocalToolOption.Files -> HugeIcons.Folder01
         LocalToolOption.Download -> HugeIcons.Download04
+        LocalToolOption.WriteTextFile -> HugeIcons.PencilEdit01
+        LocalToolOption.ComposeSteps -> HugeIcons.CheckList
         LocalToolOption.MediaPlayer -> HugeIcons.Play
         LocalToolOption.MediaScanner -> HugeIcons.Search01
         LocalToolOption.Ssh -> HugeIcons.Connect
@@ -893,6 +897,7 @@ internal fun colorForLocalToolOption(option: LocalToolOption): ToolIconColor =
         LocalToolOption.MediaScanner -> ToolIconColor.BLUE
         LocalToolOption.Files,
         LocalToolOption.Download,
+        LocalToolOption.WriteTextFile,
         LocalToolOption.ExternalStorage,
         LocalToolOption.Archive,
         LocalToolOption.AppBackup -> ToolIconColor.GREEN
@@ -901,6 +906,7 @@ internal fun colorForLocalToolOption(option: LocalToolOption): ToolIconColor =
         LocalToolOption.Ssh,
         LocalToolOption.Shizuku,
         LocalToolOption.Workflows,
+        LocalToolOption.ComposeSteps,
         LocalToolOption.SubAgents,
         LocalToolOption.AcpSubagent,
         LocalToolOption.SkillImport,

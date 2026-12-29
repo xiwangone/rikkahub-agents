@@ -59,20 +59,21 @@ class ShizukuBindFailureTest {
     }
 
     @Test
-    fun `bind_threw and binding_died keep the re-grant recovery text`() {
-        val expectedRecovery = "Could not bind the Shizuku user service. Retry; if it keeps failing, restart the Shizuku service and re-grant permission from Settings -> Shizuku."
+    fun `bind_threw and binding_died keep the re-grant hint text`() {
+        val expectedHint = "Could not bind the Shizuku user service. Retry; if it keeps failing, restart the Shizuku service and re-grant permission from Settings -> Shizuku."
         for (failure in listOf(BindResult.Failure.BindThrew(RuntimeException("x")), BindResult.Failure.BindingDied)) {
-            assertEquals(expectedRecovery, bindFailedResponse(failure)["data"]!!.jsonObject["recovery"]!!.jsonPrimitive.content)
+            assertEquals(expectedHint, bindFailedResponse(failure)["data"]!!.jsonObject["hint"]!!.jsonPrimitive.content)
+            assertEquals("retry", bindFailedResponse(failure)["data"]!!.jsonObject["recovery"]!!.jsonPrimitive.content)
         }
     }
 
     @Test
-    fun `bind_timeout recovery points at a stale Shizuku server, not permission`() {
+    fun `bind_timeout hint points at a stale Shizuku server, not permission`() {
         // A timeout means the server accepted the bind (an unauthorised caller fails at
         // bind_threw), so re-granting cannot help; an outdated running server can (#45).
-        val recovery = bindFailedResponse(BindResult.Failure.Timeout)["data"]!!.jsonObject["recovery"]!!.jsonPrimitive.content
-        assertTrue(recovery.contains("older than"))
-        assertFalse(recovery.contains("re-grant"))
+        val hint = bindFailedResponse(BindResult.Failure.Timeout)["data"]!!.jsonObject["hint"]!!.jsonPrimitive.content
+        assertTrue(hint.contains("older than"))
+        assertFalse(hint.contains("re-grant"))
     }
 
     @Test

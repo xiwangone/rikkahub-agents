@@ -40,4 +40,52 @@ class ChatErrorHelperTest {
         assertEquals(0, helper.errors.value.forConversation(convA).size)
         assertEquals(listOf("quota"), helper.errors.value.forConversation(convB).map { it.error.message })
     }
+
+    @Test
+    fun `persistent errors keep only the latest per conversation and clear on restart`() {
+        val helper = ChatErrorHelper()
+        val convA = Uuid.random()
+        val convB = Uuid.random()
+
+        helper.addError(
+            RuntimeException("compress failed 1"),
+            conversationId = convA,
+            title = "Compression failed",
+            autoDismiss = false,
+        )
+        helper.addError(
+            RuntimeException("compress failed 2"),
+            conversationId = convA,
+            title = "Compression failed",
+            autoDismiss = false,
+        )
+        helper.addError(
+            RuntimeException("compress failed B"),
+            conversationId = convB,
+            title = "Compression failed",
+            autoDismiss = false,
+        )
+        helper.addError(RuntimeException("transient"), conversationId = convA, title = "Send failed")
+
+        assertEquals(
+            listOf("compress failed 2", "transient"),
+            helper.errors.value.forConversation(convA).map { it.error.message },
+        )
+        assertEquals(
+            listOf("compress failed B"),
+            helper.errors.value.forConversation(convB).map { it.error.message },
+        )
+
+        // 重新压缩时只清本对话的持久错误，普通错误与别的对话不受影响
+        helper.clearPersistentErrors(convA)
+
+        assertEquals(
+            listOf("transient"),
+            helper.errors.value.forConversation(convA).map { it.error.message },
+        )
+        assertEquals(
+            listOf("compress failed B"),
+            helper.errors.value.forConversation(convB).map { it.error.message },
+        )
+    }
 }

@@ -1098,11 +1098,9 @@ class WorkspaceRepository(
                 manager.rootfsTree(workspace.root, path, maxDepth)
             }
         }
-        // 远程工作区: 没有 Rootfs 路径映射, 在一次连接里逐层 ls 拼出树
-        return readFromBackend(workspace) { backend ->
-            (backend as? SshWorkspaceBackend)?.folderTree(path, maxDepth)
-                ?: error("Folder tree is not supported for workspace ${workspace.id}")
-        }
+        // 非本地工作区 (SSH / 云沙箱 / 自托管沙箱): 走后端 folderTree,
+        // SSH 有 SFTP 原生遍历, 沙箱用接口默认实现逐层 listFiles 拼树。
+        return readFromBackend(workspace) { backend -> backend.folderTree(path, maxDepth) }
     }
 
     /**

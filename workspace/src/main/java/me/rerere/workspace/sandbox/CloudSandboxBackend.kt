@@ -11,6 +11,8 @@ import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceListResult
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.workspace.normalizeWorkspacePath
+import me.rerere.workspace.ssh.buildRelocateCommand
+import me.rerere.workspace.ssh.relocateGuardError
 
 /**
  * 云沙箱会话的 [WorkspaceBackend] 视图：文件读写走 envd 数据面，
@@ -42,6 +44,17 @@ class CloudSandboxBackend(
         limit: Int?,
     ): WorkspaceListResult {
         val absolute = sandboxAbsolutePath(area, path)
+        // 与本地/SSH 同口径: 起点不存在或不是目录明确报错, 不把文件当空目录返回。
+        val probe = runShell(
+            "if [ -d ${shellQuote(absolute)} ]; then printf dir; " +
+                "elif [ -e ${shellQuote(absolute)} ] || [ -L ${shellQuote(absolute)} ]; then printf file; " +
+                "else printf missing; fi",
+        )
+        when (probe.stdout.trim()) {
+            "dir" -> Unit
+            "file" -> throw IllegalArgumentException("Path is not a directory: $path")
+            else -> throw IllegalArgumentException("Path does not exist: $path")
+        }
         val command = "find ${shellQuote(absolute)} -maxdepth 1 -mindepth 1 " +
             "-printf '%f\\t%y\\t%s\\t%T@\\t%l\\n' 2>/dev/null"
         val result = runShell(command)
@@ -95,7 +108,7 @@ class CloudSandboxBackend(
         sandboxStatSize(provider, sessionId, sandboxAbsolutePath(area, path))
 
     override fun exportFile(area: WorkspaceStorageArea, path: String, outputStream: OutputStream) {
-        outputStream.write(readBytesAbsolute(sandboxAbsolutePath(area, path)))
+        outputStream.write(sandboxReadBytesAbsolute(provider, sessionId, sandboxAbsolutePath(area, path)))
         outputStream.flush()
     }
 
@@ -104,9 +117,25 @@ class CloudSandboxBackend(
         require(absolute != "/" && absolute != SandboxConfig.CLOUD_WORKSPACE_DIR) {
             "Refusing to delete sandbox root: $absolute"
         }
+        // 与本地/SSH 同口径: 不存在返回 false; 真实目录 (非软链) 须 recursive=true;
+        // 指向目录的软链只删链接本身。rm -rf 对不存在路径也返回 0, 不能拿它判存在。
+        val probe = runShell(
+            "if [ -L ${shellQuote(absolute)} ]; then printf link; " +
+                "elif [ -d ${shellQuote(absolute)} ]; then printf dir; " +
+                "elif [ -e ${shellQuote(absolute)} ]; then printf file; " +
+                "else printf missing; fi",
+        )
+        when (probe.stdout.trim()) {
+            "missing" -> return false
+            "dir" -> require(recursive) { "Directory delete requires recursive = true" }
+            else -> Unit
+        }
         val flags = if (recursive) "-rf" else "-f"
         val result = runShell("rm $flags -- ${shellQuote(absolute)}")
-        return result.exitCode == 0
+        if (result.exitCode != 0) {
+            throw IOException("Delete sandbox file failed: $absolute (${result.stderr.trim()})")
+        }
+        return true
     }
 
     override fun moveFile(
@@ -114,44 +143,59 @@ class CloudSandboxBackend(
         source: String,
         target: String,
         overwrite: Boolean,
-    ): WorkspaceFileEntry {
-        val from = sandboxAbsolutePath(area, source)
-        val to = sandboxAbsolutePath(area, target)
-        if (!overwrite && sandboxShellExists(provider, sessionId, sandboxAbsolutePath(area, target))) {
-            throw IOException("Sandbox target already exists: $target")
-        }
-        sandboxEnsureParentDir(provider, sessionId, to)
-        val result = runShell("mv -f -- ${shellQuote(from)} ${shellQuote(to)}")
-        if (result.exitCode != 0) {
-            throw IOException("Move sandbox file failed: ${result.stderr.trim()}")
-        }
-        return entryOf(area, target)
-    }
+    ): WorkspaceFileEntry = relocate(area, source, target, overwrite, copy = false)
 
     override fun copyFile(
         area: WorkspaceStorageArea,
         source: String,
         target: String,
         overwrite: Boolean,
+    ): WorkspaceFileEntry = relocate(area, source, target, overwrite, copy = true)
+
+    /**
+     * 移动/复制与 SSH 后端同一 staged 语义 (复用 [buildRelocateCommand]):
+     * 目标是精确目的地 (已存在目录时不移进其内部), overwrite=false 时目标存在
+     * (含断链) 即报错, 替换时先备份旧目标、失败可恢复, 源/目标同路径或互为祖先拒绝。
+     */
+    private fun relocate(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean,
+        copy: Boolean,
     ): WorkspaceFileEntry {
         val from = sandboxAbsolutePath(area, source)
         val to = sandboxAbsolutePath(area, target)
-        if (!overwrite && sandboxShellExists(provider, sessionId, sandboxAbsolutePath(area, target))) {
-            throw IOException("Sandbox target already exists: $target")
+        val areaRoot = when (area) {
+            WorkspaceStorageArea.FILES -> SandboxConfig.CLOUD_WORKSPACE_DIR
+            WorkspaceStorageArea.LINUX -> "/"
         }
-        sandboxEnsureParentDir(provider, sessionId, to)
-        val result = runShell("cp -a -- ${shellQuote(from)} ${shellQuote(to)}")
+        relocateGuardError(from, to, areaRoot)?.let { throw IllegalArgumentException(it) }
+        val result = runShell(
+            buildRelocateCommand(from, to, overwrite, copy, source, target),
+            // 大目录 cp -a 在 30 秒内跑不完会留半截目标, 与 SSH 后端同给 10 分钟。
+            timeoutMillis = if (copy) RELOCATE_COPY_TIMEOUT_MILLIS else SHELL_TIMEOUT_MILLIS,
+        )
+        if (result.timedOut) {
+            throw IOException(
+                "${if (copy) "Copy" else "Move"} sandbox file timed out; " +
+                    "the target may have been left partially ${if (copy) "copied" else "moved"}",
+            )
+        }
         if (result.exitCode != 0) {
-            throw IOException("Copy sandbox file failed: ${result.stderr.trim()}")
+            val message = result.stderr.ifBlank { result.stdout }.trim()
+            throw IOException(
+                message.ifBlank { "${if (copy) "Copy" else "Move"} sandbox file failed: $source -> $target" },
+            )
         }
-        return entryOf(area, target)
+        return sandboxEntryOf(provider, sessionId, area, target)
     }
 
     override fun absoluteFileSize(path: String): Long =
         sandboxStatSize(provider, sessionId, normalizeWorkspacePath(path))
 
     override fun exportAbsoluteFile(path: String, outputStream: OutputStream) {
-        outputStream.write(readBytesAbsolute(normalizeWorkspacePath(path)))
+        outputStream.write(sandboxReadBytesAbsolute(provider, sessionId, normalizeWorkspacePath(path)))
         outputStream.flush()
     }
 
@@ -166,7 +210,7 @@ class CloudSandboxBackend(
             throw IOException("Sandbox file already exists: $absolute")
         }
         sandboxEnsureParentDir(provider, sessionId, absolute)
-        writeBytesAbsolute(absolute, bytes)
+        sandboxWriteBytesAbsolute(provider, sessionId, absolute, bytes)
         mode?.let {
             require(it.matches(Regex("[0-7]{3,4}"))) { "Invalid file mode: $it" }
             runShell("chmod $it -- ${shellQuote(absolute)}")
@@ -210,8 +254,11 @@ class CloudSandboxBackend(
 
     // ---------- 内部 ----------
 
-    private fun runShell(command: String): WorkspaceCommandResult =
-        provider.execute(sessionId, command, ".", SHELL_TIMEOUT_MILLIS, null, emptyMap())
+    private fun runShell(
+        command: String,
+        timeoutMillis: Long = SHELL_TIMEOUT_MILLIS,
+    ): WorkspaceCommandResult =
+        provider.execute(sessionId, command, ".", timeoutMillis, null, emptyMap())
 
     private fun writeBytesAt(
         area: WorkspaceStorageArea,
@@ -224,7 +271,7 @@ class CloudSandboxBackend(
             throw IOException("Sandbox file already exists: $path")
         }
         sandboxEnsureParentDir(provider, sessionId, sandboxAbsolutePath(area, relative))
-        writeBytesAbsolute(sandboxAbsolutePath(area, relative), bytes)
+        sandboxWriteBytesAbsolute(provider, sessionId, sandboxAbsolutePath(area, relative), bytes)
         return WorkspaceFileEntry(
             path = relative,
             name = relative.substringAfterLast('/'),
@@ -234,67 +281,9 @@ class CloudSandboxBackend(
         )
     }
 
-    private fun entryOf(area: WorkspaceStorageArea, path: String): WorkspaceFileEntry {
-        val relative = relativeSessionPath(path)
-        val absolute = sandboxAbsolutePath(area, relative)
-        val result = runShell(
-            "stat -c '%F\\t%s\\t%Y' -- ${shellQuote(absolute)} 2>/dev/null",
-        )
-        if (result.exitCode != 0) throw IOException("Sandbox entry not found: $path")
-        val parts = result.stdout.trim().split('\t')
-        return WorkspaceFileEntry(
-            path = relative,
-            name = relative.substringAfterLast('/'),
-            isDirectory = parts.getOrNull(0)?.contains("directory") == true,
-            sizeBytes = parts.getOrNull(1)?.toLongOrNull() ?: 0,
-            updatedAt = (parts.getOrNull(2)?.toLongOrNull() ?: 0) * 1000,
-        )
-    }
-
-    /**
-     * 文件区内走 envd 文件面；区外绝对路径（LINUX 区）走 shell：
-     * 读用 base64 输出、写用 stdin 重定向，不绕过路径越界校验。
-     */
-    private fun readBytesAbsolute(absolute: String): ByteArray {
-        val relative = relativeInsideWorkspace(absolute)
-        if (relative != null) return provider.readFile(sessionId, relative)
-        val result = runShell("base64 -w 0 -- ${shellQuote(absolute)}")
-        if (result.exitCode != 0) {
-            throw IOException("Read sandbox file failed: $absolute (${result.stderr.trim()})")
-        }
-        return java.util.Base64.getDecoder().decode(result.stdout.trim())
-    }
-
-    private fun writeBytesAbsolute(absolute: String, bytes: ByteArray) {
-        val relative = relativeInsideWorkspace(absolute)
-        if (relative != null) {
-            provider.writeFile(sessionId, relative, bytes)
-            return
-        }
-        val result = provider.execute(
-            sessionId,
-            "cat > ${shellQuote(absolute)}",
-            ".",
-            SHELL_TIMEOUT_MILLIS,
-            bytes,
-            emptyMap(),
-        )
-        if (result.exitCode != 0) {
-            throw IOException("Write sandbox file failed: $absolute (${result.stderr.trim()})")
-        }
-    }
-
-    private fun relativeInsideWorkspace(absolute: String): String? {
-        val root = SandboxConfig.CLOUD_WORKSPACE_DIR
-        return when {
-            absolute == root -> ""
-            absolute.startsWith("$root/") -> absolute.removePrefix("$root/")
-            else -> null
-        }
-    }
-
     companion object {
         private const val SHELL_TIMEOUT_MILLIS = 30_000L
+        private const val RELOCATE_COPY_TIMEOUT_MILLIS = 10 * 60 * 1000L
     }
 }
 
@@ -381,5 +370,82 @@ internal fun sandboxEnsureParentDir(
     val parent = absolute.substringBeforeLast('/', "")
     if (parent.isNotEmpty()) {
         sandboxShell(provider, sessionId, "mkdir -p -- ${shellQuote(parent)}")
+    }
+}
+
+/** stat 一个会话内条目并转成 [WorkspaceFileEntry]（移动/复制后回读目标用）。 */
+internal fun sandboxEntryOf(
+    provider: CloudSandboxProvider,
+    sessionId: String,
+    area: WorkspaceStorageArea,
+    path: String,
+): WorkspaceFileEntry {
+    val relative = relativeSessionPath(path)
+    val absolute = sandboxAbsolutePath(area, relative)
+    val result = sandboxShell(
+        provider,
+        sessionId,
+        "stat -c '%F\\t%s\\t%Y' -- ${shellQuote(absolute)} 2>/dev/null",
+    )
+    if (result.exitCode != 0) throw IOException("Sandbox entry not found: $path")
+    val parts = result.stdout.trim().split('\t')
+    return WorkspaceFileEntry(
+        path = relative,
+        name = relative.substringAfterLast('/'),
+        isDirectory = parts.getOrNull(0)?.contains("directory") == true,
+        sizeBytes = parts.getOrNull(1)?.toLongOrNull() ?: 0,
+        updatedAt = (parts.getOrNull(2)?.toLongOrNull() ?: 0) * 1000,
+    )
+}
+
+/**
+ * 文件区内走 envd 文件面；区外绝对路径（LINUX 区）走 shell：
+ * 读用 base64 输出、写用 stdin 重定向，不绕过路径越界校验。
+ */
+internal fun sandboxReadBytesAbsolute(
+    provider: CloudSandboxProvider,
+    sessionId: String,
+    absolute: String,
+): ByteArray {
+    val relative = sandboxRelativeInsideWorkspace(absolute)
+    if (relative != null) return provider.readFile(sessionId, relative)
+    val result = sandboxShell(provider, sessionId, "base64 -w 0 -- ${shellQuote(absolute)}")
+    if (result.exitCode != 0) {
+        throw IOException("Read sandbox file failed: $absolute (${result.stderr.trim()})")
+    }
+    return java.util.Base64.getDecoder().decode(result.stdout.trim())
+}
+
+internal fun sandboxWriteBytesAbsolute(
+    provider: CloudSandboxProvider,
+    sessionId: String,
+    absolute: String,
+    bytes: ByteArray,
+) {
+    val relative = sandboxRelativeInsideWorkspace(absolute)
+    if (relative != null) {
+        provider.writeFile(sessionId, relative, bytes)
+        return
+    }
+    val result = provider.execute(
+        sessionId,
+        "cat > ${shellQuote(absolute)}",
+        ".",
+        30_000L,
+        bytes,
+        emptyMap(),
+    )
+    if (result.exitCode != 0) {
+        throw IOException("Write sandbox file failed: $absolute (${result.stderr.trim()})")
+    }
+}
+
+/** 绝对路径在文件区内时返回相对文件区根的路径，区外返回 null。 */
+internal fun sandboxRelativeInsideWorkspace(absolute: String): String? {
+    val root = SandboxConfig.CLOUD_WORKSPACE_DIR
+    return when {
+        absolute == root -> ""
+        absolute.startsWith("$root/") -> absolute.removePrefix("$root/")
+        else -> null
     }
 }

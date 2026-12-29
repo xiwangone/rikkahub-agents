@@ -25,12 +25,23 @@ class ToolErrorsEnvelopeGuardTest {
         "ToolErrors.kt" to Int.MAX_VALUE,
         // appendHumanErrorToToolResult 对旧扁平形状的兼容分支（输入侧，非新错误）
         "LocalToolOption.kt" to 1,
-        // 嵌套数据：batch 汇总每项的 error（删除汇总与批量汇总两处）
-        "FileBatchTools.kt" to 2,
+        // Nested per-step error text inside the compose_steps summary object;
+        // the step error itself is a ToolErrors envelope string.
+        "ComposeStepsTool.kt" to 1,
+        // 嵌套数据：batch 逐项结果的 error（dry-run 预览每项、删除汇总
+        // failed 每项、批量汇总 failed 每项，共三处）——逐项结构嵌在
+        // 顶层汇总对象内，非顶层错误信封，改走信封会丢逐项 path 对应关系
+        "FileBatchTools.kt" to 3,
         // 嵌套数据：逐路径删除结果每项的 error
         "FileManagerTool.kt" to 6,
-        // Nested per-item error in the move result object (split out of FileManagerTool)
-        "FileManagerMoveOps.kt" to 1,
+        // Nested per-item errors in per-path result objects (split out of
+        // FileManagerTool): the delete-guard violation and the invalid
+        // paths-entry result, each embedded as one item of a batch result
+        // list — not a top-level envelope.
+        "FileManagerMoveOps.kt" to 2,
+        // 嵌套数据：unzip 汇总 failed 数组每项的 error（entry 名 + 原因），
+        // 嵌在顶层汇总对象内，非顶层错误信封
+        "ArchiveTools.kt" to 1,
         // 嵌套数据：batch_read 每项与删除预览对象的 error
         "FileAuditTools.kt" to 7,
         // 嵌套数据：tried_hosts 数组元素的 error

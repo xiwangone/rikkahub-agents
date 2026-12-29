@@ -19,6 +19,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.agentrun.AgentRunKind
 import me.rerere.rikkahub.data.agentrun.AgentRunRepository
 import me.rerere.rikkahub.data.agentrun.AgentRunStatus
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.HeadlessConversations
 import me.rerere.rikkahub.data.ai.tools.LocalTools
@@ -386,7 +387,7 @@ class CronJobWorker(
         chatService.initializeConversation(conv.id)
         HeadlessConversations.mark(conv.id)
         try {
-            chatService.sendMessage(conv.id, listOf(UIMessagePart.Text(prompt)))
+            chatService.sendMessage(conv.id, listOf(UIMessagePart.Text(prompt)), origin = ConversationOrigin.HEADLESS)
             // Wait for the generation job to clear, with a 15-min wall-clock cap.
             // See awaitGenerationTerminal's KDoc for the Unit-sentinel rationale.
             val completed =

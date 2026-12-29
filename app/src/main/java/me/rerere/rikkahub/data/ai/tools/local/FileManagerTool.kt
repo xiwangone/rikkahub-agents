@@ -42,6 +42,37 @@ private const val TAG = "FileManagerTool"
 internal const val CONTENT_URI_DESC =
     " Path supports file:// and content:// (USB / SD / Downloads / cloud / shared media via SAF grant or share intent)."
 
+/**
+ * Unified suffix for every native (device) file tool: these tools never touch the
+ * bound Linux workspace Rootfs, and the app-private aliases resolve the same way
+ * in all of them. Appended after [CONTENT_URI_DESC] where content:// is accepted,
+ * or on its own where it is not.
+ */
+internal const val DEVICE_FILES_DESC =
+    " Device files only (not the bound Linux workspace Rootfs; use workspace_* tools for /workspace)." +
+        " Aliases: ~/..., /upload/..., /tool_outputs/..., /skills/... ."
+
+/** [CONTENT_URI_DESC] + [DEVICE_FILES_DESC], for tools accepting both forms. */
+internal const val FILE_TOOL_DESC_SUFFIX = CONTENT_URI_DESC + DEVICE_FILES_DESC
+
+/**
+ * Strip a leading `file://` URI prefix, the one way every device file tool does it:
+ * `file:///sdcard/x` and `file://localhost/sdcard/x` both become `/sdcard/x`, and a
+ * bare `file://sdcard/x` (host form some models emit) becomes `/sdcard/x` too.
+ * Non-file:// input is returned unchanged (content:// routing happens before this).
+ */
+internal fun stripFileUriPrefix(raw: String): String {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("file://", ignoreCase = true)) return trimmed
+    val rest = trimmed.substring("file://".length)
+    return when {
+        rest.startsWith("/") -> rest
+        rest.startsWith("localhost/", ignoreCase = true) -> "/" + rest.substring("localhost/".length)
+        rest.isEmpty() -> "/"
+        else -> "/$rest"
+    }
+}
+
 /** Render a DocumentFile entry into the same JSON shape as a [File] entry, plus is_content_uri. */
 internal fun documentEntryJson(doc: DocumentFile) = buildJsonObject {
     put("path", doc.uri.toString())
@@ -62,7 +93,7 @@ internal fun resolveAgentReadPath(
     raw: String,
     filesDirProvider: () -> File = { fmContext().filesDir },
 ): String {
-    val trimmed = raw.trim()
+    val trimmed = stripFileUriPrefix(raw)
     val norm = trimmed.replace('\\', '/')
     if (norm.contains('\u0000') || norm.contains("%2e", ignoreCase = true)) {
         return AgentWorkspace.expand(trimmed)
@@ -72,13 +103,18 @@ internal fun resolveAgentReadPath(
             me.rerere.rikkahub.data.files.FileFolders.UPLOAD to norm.removePrefix("/upload").trimStart('/')
         norm == "/tool_outputs" || norm.startsWith("/tool_outputs/") ->
             me.rerere.rikkahub.data.files.FileFolders.TOOL_OUTPUTS to norm.removePrefix("/tool_outputs").trimStart('/')
+        norm == "/skills" || norm.startsWith("/skills/") ->
+            me.rerere.rikkahub.data.files.FileFolders.SKILLS to norm.removePrefix("/skills").trimStart('/')
         else -> null
     } ?: return AgentWorkspace.expand(trimmed)
 
-    val (folder, rel) = mapping
-    if (rel.split('/').any { it == ".." || it == "." }) {
+    val (folder, relRaw) = mapping
+    // "." and empty segments name the same place (/skills/./x == /skills/x,
+    // /skills//x likewise); ".." still refuses to resolve inside the alias directory.
+    if (relRaw.split('/').any { it == ".." }) {
         return AgentWorkspace.expand(trimmed)
     }
+    val rel = relRaw.split('/').filter { it.isNotEmpty() && it != "." }.joinToString("/")
     val baseDir = File(filesDirProvider(), folder)
     val baseCanonical = runCatching { baseDir.canonicalFile }.getOrNull() ?: return AgentWorkspace.expand(trimmed)
     val target = if (rel.isEmpty()) baseDir else File(baseDir, rel)
@@ -93,7 +129,7 @@ internal fun fmContext(): Context =
 
 // ---------- Error helpers ----------
 
-private val LINUX_WORKSPACE_PREFIXES = listOf("/workspace", "/skills")
+private val LINUX_WORKSPACE_PREFIXES = listOf("/workspace")
 
 /**
  * 从错误文案里提取绝对路径 token。
@@ -111,7 +147,7 @@ internal fun fmErrEnvelope(code: String, detail: String): String {
         LINUX_WORKSPACE_PREFIXES.any { root -> path == root || path.startsWith("$root/") }
     }
     val hint = if (hitsWorkspaceMount) {
-        "Paths under /workspace or /skills live inside the bound Linux workspace Rootfs, not the Android device filesystem. Use workspace_read_file / workspace_write_file / workspace_read_folder / workspace_shell instead (or '~/...', '/upload/...', '/tool_outputs/...')."
+        "Paths under /workspace live inside the bound Linux workspace Rootfs, not the Android device filesystem. Use workspace_read_file / workspace_write_file / workspace_read_folder / workspace_shell instead (or device file tools with '~/...', '/upload/...', '/tool_outputs/...', '/skills/...' — /skills is the app skill directory and is reachable with read_file / write_text_file / list_files)."
     } else {
         null
     }
@@ -141,6 +177,27 @@ internal fun readUpTo(stream: java.io.InputStream, maxBytes: Int): ByteArray {
         off += n
     }
     return if (off <= 0) ByteArray(0) else buf.copyOf(off)
+}
+
+/**
+ * Skip exactly [count] bytes from [stream] (streaming pagination: the skipped
+ * prefix is never loaded into memory). InputStream.skip may skip fewer bytes
+ * than asked, and pipe-backed providers may return 0 while data is still
+ * coming, so fall back to single-byte reads. Returns bytes actually skipped
+ * (< [count] only at EOF).
+ */
+internal fun skipFully(stream: java.io.InputStream, count: Long): Long {
+    var remaining = count
+    while (remaining > 0) {
+        val skipped = stream.skip(remaining)
+        if (skipped > 0) {
+            remaining -= skipped
+        } else {
+            if (stream.read() < 0) break
+            remaining--
+        }
+    }
+    return count - remaining
 }
 
 /**
@@ -293,6 +350,19 @@ object PathSafetyGuard {
             return Violation("path_blocked", "Path traversal sequences ('..') are not allowed.")
         }
 
+        // A relative path would silently resolve against the process working
+        // directory, which is never what the caller meant on Android. Refuse it
+        // and say what shape is accepted instead of reading/writing the wrong file.
+        if (!File(raw).isAbsolute) {
+            return Violation(
+                "invalid_path",
+                "Path must be absolute, not relative: $raw. " +
+                    "Use an absolute device path (/sdcard/...), ~/..., an app alias " +
+                    "(/upload/..., /tool_outputs/..., /skills/... where supported), " +
+                    "or a content:// URI where supported.",
+            )
+        }
+
         return null
     }
 }
@@ -424,7 +494,7 @@ fun listFilesTool(): Tool = Tool(
         (e.g. *.mp3, **/*.pdf). recursive defaults false. limit caps results (default 50,
         max 500). Returns {files: [{path, name, size_bytes, modified_at_ms, is_directory,
         mime?}], truncated}.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -511,7 +581,7 @@ private fun collectFilesForList(
 
 // ---------- read_file ----------
 
-private const val DEFAULT_READ_BYTES = 65536
+internal const val DEFAULT_READ_BYTES = 65536
 internal const val MAX_READ_BYTES = 1048576
 internal const val MAX_WRITE_BINARY_BYTES = 16L * 1024 * 1024
 internal const val MAX_WRITE_BINARY_BASE64_CHARS = ((MAX_WRITE_BINARY_BYTES + 2L) / 3L) * 4L
@@ -620,25 +690,32 @@ internal fun atomicWriteBinaryFile(
 }
 
 /** 设备侧读凭证类文件同样要掩，与 workspace_read_file 同口径（抽成函数也避开 LongMethod）。 */
-private fun redactSensitiveIfNeeded(path: String, text: String): String =
+internal fun redactSensitiveIfNeeded(path: String, text: String): String =
     if (isSensitiveCredentialPath(path)) redactCredentialFileText(text) else text
 
 /**
  * read_file 的二进制分支返回体：凭据类文件（.p12/.jks 等）整个文件就是机密，
  * 只回脱敏标记，其余按 base64 内联。抽成独立函数同时压住 readFileTool 的 LongMethod。
+ * [offsetBytes] / [totalBytes] 让大文件能按 offset_bytes 真分页续读。
  */
-private fun readFileBinaryPayload(
+internal fun readFileBinaryPayload(
     rawPath: String,
     bytes: ByteArray,
     truncated: Boolean,
+    offsetBytes: Long = 0,
+    totalBytes: Long? = null,
+    displayPath: String = rawPath,
 ): List<UIMessagePart> {
     if (isSensitiveCredentialPath(rawPath)) {
         return fmTextPart(buildJsonObject {
-            put("path", rawPath)
+            put("path", displayPath)
             put("binary", true)
             put("redacted", true)
             put("bytes_read", bytes.size)
+            put("offset_bytes", offsetBytes)
+            totalBytes?.let { put("total_bytes", it) }
             put("truncated", truncated)
+            if (truncated) put("next_offset_bytes", offsetBytes + bytes.size)
             put("note", CREDENTIAL_WITHHELD_NOTE)
         }.toString())
     }
@@ -646,7 +723,10 @@ private fun readFileBinaryPayload(
         put("content_base64", JBase64.getEncoder().encodeToString(bytes))
         put("binary", true)
         put("bytes_read", bytes.size)
+        put("offset_bytes", offsetBytes)
+        totalBytes?.let { put("total_bytes", it) }
         put("truncated", truncated)
+        if (truncated) put("next_offset_bytes", offsetBytes + bytes.size)
     }.toString())
 }
 
@@ -654,12 +734,15 @@ fun readFileTool(): Tool = Tool(
     name = "read_file",
     description = """
         Read the content of a file on the device. max_bytes defaults to 65536, max 1048576 (1 MB).
+        offset_bytes pages through large files: start at 0, then follow next_offset_bytes
+        while truncated is true. start_line/end_line select a line window (streamed, so it
+        reaches past max_bytes); total_lines is reported only when the whole file was seen.
         encoding defaults UTF-8 with BOM detection. For binary files returns base64 with
-        "binary": true. Returns {content, truncated, bytes_read, encoding} or
-        {content_base64, binary: true, bytes_read, truncated}.
+        "binary": true. Returns {content, truncated, bytes_read, offset_bytes, encoding} or
+        {content_base64, binary: true, bytes_read, offset_bytes, truncated}.
         NOTE: use workspace_read_file instead when reading files inside the assistant's
         bound workspace Rootfs (paths under /workspace).
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = { readFileParameters() },
     execute = { input ->
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
@@ -676,84 +759,11 @@ fun readFileTool(): Tool = Tool(
         val file = File(safePath)
         if (!file.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "File not found: $rawPath"))
         if (file.isDirectory) return@Tool fmTextPart(fmErrEnvelope("is_directory", "Path is a directory, not a file."))
-
-        val maxBytes = (obj.optInt("max_bytes") ?: DEFAULT_READ_BYTES)
-            .coerceIn(1, MAX_READ_BYTES)
-        val startLine = obj.optString("start_line")?.toIntOrNull()
-        val endLine = obj.optString("end_line")?.toIntOrNull()
-        val withLineNumbers = obj.optString("with_line_numbers")?.toBooleanStrictOrNull() ?: false
-        val encodingHint = obj.optString("encoding")?.ifBlank { null }
-
-        val bytes = try {
-            file.inputStream().use { readUpTo(it, maxBytes) }
-        } catch (e: SecurityException) {
-            return@Tool fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
-        } catch (e: IOException) {
-            return@Tool fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
-        }
-
-        val truncated = file.length() > maxBytes
-
-        // BOM detection + binary sniff
-        val isBom = bytes.size >= 3 &&
-            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
-        // isBom 分支与 else 同为 UTF-8，三者可合并：解析失败的 encodingHint 也回落 UTF-8。
-        val charset = encodingHint?.let { runCatching { charset(it) }.getOrNull() } ?: Charsets.UTF_8
-
-        // Heuristic binary check: if >15% of the first 512 bytes are non-printable, treat as binary
-        val sample = bytes.take(minOf(512, bytes.size))
-        val nonPrintable = countNonPrintable(sample)
-        val isBinary = sample.isNotEmpty() && (nonPrintable.toDouble() / sample.size) > 0.15
-
-        if (isBinary) {
-            // 凭据类文件只回脱敏标记，其余按 base64 内联（抽函数同时压住 LongMethod）。
-            readFileBinaryPayload(rawPath, bytes, truncated)
-        } else {
-            val startOffset = if (isBom) 3 else 0
-            val text = redactSensitiveIfNeeded(rawPath, String(bytes, startOffset, bytes.size - startOffset, charset))
-            val defaultMaxLines = 500
-            val lines = text.split("\n")
-            val total = lines.size
-            val hasLineWindow = startLine != null || endLine != null || withLineNumbers
-            if (!hasLineWindow && total <= defaultMaxLines) {
-                fmTextPart(buildJsonObject {
-                    put("content", text)
-                    put("truncated", truncated)
-                    put("bytes_read", bytes.size)
-                    put("encoding", charset.name())
-                    put("total_lines", total)
-                    if (truncated) {
-                        // Byte-capped, not line-windowed: continue by raising max_bytes or by
-                        // reading a line range (start_line/end_line) — next_start_line only makes
-                        // sense for line windows.
-                        put("next_action", "byte_capped: raise max_bytes (<= $MAX_READ_BYTES) or pass start_line/end_line to continue")
-                    }
-                }.toString())
-            } else {
-                val from = (startLine ?: 1).coerceIn(1, maxOf(1, total))
-                val to = (endLine ?: if (startLine == null && total > defaultMaxLines) defaultMaxLines else total).coerceIn(from, maxOf(from, total))
-                val slice = lines.subList(from - 1, minOf(to, total))
-                val body = if (withLineNumbers) {
-                    slice.mapIndexed { i, line -> "${from + i}| $line" }.joinToString("\n")
-                } else {
-                    slice.joinToString("\n")
-                }
-                val nextStart = if (to < total) to + 1 else 0
-                fmTextPart(buildJsonObject {
-                    put("content", body)
-                    put("start_line", from)
-                    put("end_line", minOf(to, total))
-                    put("total_lines", total)
-                    put("truncated", truncated || from > 1 || to < total)
-                    put("bytes_read", bytes.size)
-                    put("encoding", charset.name())
-                    if (nextStart > 0) put("next_start_line", nextStart)
-                    if (startLine == null && endLine == null && to < total) {
-                        put("hint", "File has $total lines. Showing first $to lines to prevent context blowout. Pass start_line and end_line to inspect specific sections.")
-                    }
-                }.toString())
-            }
-        }
+        val (req, parseError) = parseReadWindow(obj)
+        if (parseError != null) return@Tool parseError
+        // parseReadWindow returns exactly one of request/error.
+        val window = requireNotNull(req) { "parseReadWindow returned neither a request nor an error" }
+        readFileLocal(file, rawPath, window)
     },
 )
 
@@ -763,8 +773,9 @@ fun writeBinaryFileTool(): Tool = Tool(
     name = "write_binary_file",
     description = """
         Write a binary blob (base64-encoded) to a file path. overwrite defaults false
-        (returns error if file already exists). Returns {success, path, bytes_written}.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+        (returns error if file already exists). Decoded payload is capped at 16 MiB
+        unless allow_large=true. Returns {success, path, bytes_written}.
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -938,7 +949,7 @@ fun deleteFileTool(): Tool = Tool(
         the files. Single path returns {success, path, deleted_count, bytes_freed};
         batch returns {success, deleted, failed, bytes_freed, results:[per-path
         objects]} where success is true only when every path was deleted.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -967,10 +978,9 @@ fun deleteFileTool(): Tool = Tool(
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val recursive = obj.optBoolean("recursive") ?: false
         val dryRun = obj.optBoolean("dry_run") ?: false
-        val batchPaths = (obj["paths"] as? kotlinx.serialization.json.JsonArray)
-            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-            ?.filter { it.isNotBlank() }
-        if (!batchPaths.isNullOrEmpty()) {
+        val batchEntries = parsePathListEntries(obj["paths"])
+        if (!batchEntries.isNullOrEmpty()) {
+            val batchPaths = batchEntries
             if (batchPaths.size > MAX_BATCH_DELETE_PATHS) {
                 return@Tool fmTextPart(
                     fmErrEnvelope(
@@ -979,8 +989,11 @@ fun deleteFileTool(): Tool = Tool(
                     )
                 )
             }
-            val results = batchPaths.map { raw ->
-                if (ContentUriSafetyGuard.isContentUri(raw)) {
+            val results = batchPaths.map { entry ->
+                val raw = entry.path
+                if (raw == null) {
+                    invalidPathEntryResult(entry.invalidLabel ?: "(invalid)")
+                } else if (ContentUriSafetyGuard.isContentUri(raw)) {
                     buildJsonObject {
                         put("success", false)
                         put("path", raw)
@@ -1108,7 +1121,7 @@ fun moveFileTool(): Tool = Tool(
     description = """
         Move or rename a file or directory. overwrite defaults false.
         Returns {success, from, to}.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -1166,7 +1179,7 @@ fun copyFileTool(): Tool = Tool(
     description = """
         Copy a file or directory to a new location. overwrite defaults false.
         Returns {success, from, to, bytes_copied}.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -1235,7 +1248,7 @@ fun createDirectoryTool(): Tool = Tool(
         Returns {success, path, created} where created=false if it already existed.
         For a content:// parent tree, pass the parent tree URI as path and the new
         directory name as name.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -1317,7 +1330,7 @@ fun fileInfoTool(): Tool = Tool(
         Returns {path, exists, size_bytes?, modified_at_ms?, is_directory?, mime?, sha256?};
         for regular files up to 2 MiB it also reports is_text / line_count / editable
         (editable = write_text_file edit mode can target it: text + <=2 MiB).
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -1392,7 +1405,7 @@ fun findFilesTool(): Tool = Tool(
         query is matched against the filename (not the full path). recursive defaults true.
         limit caps results (default 50, max 500). Visits at most 10,000 entries to avoid OOM.
         Returns same shape as list_files.
-    """.trimIndent().replace("\n", " ") + CONTENT_URI_DESC,
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {

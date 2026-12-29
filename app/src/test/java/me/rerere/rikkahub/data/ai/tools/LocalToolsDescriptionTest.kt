@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
@@ -127,7 +129,7 @@ class LocalToolsDescriptionTest {
     }
 
     @Test
-    fun `addHumanErrorEnvelopes leaves json without error unchanged`() = runBlocking {
+    fun `addHumanErrorEnvelopes adds applied to success json`() = runBlocking {
         val text = """{"ok":true}"""
         val tool = Tool(
             name = "read_file",
@@ -138,7 +140,12 @@ class LocalToolsDescriptionTest {
         val result = addHumanErrorEnvelopes(tool).execute(Json.parseToJsonElement("{}")).single()
             as UIMessagePart.Text
 
-        assertEquals(text, result.text)
+        val json = Json.parseToJsonElement(result.text).jsonObject
+        assertEquals(true, json["ok"]?.jsonPrimitive?.boolean)
+        assertEquals(
+            listOf("read_file"),
+            json["applied"]?.jsonArray?.map { it.jsonPrimitive.content },
+        )
     }
 
     @Test

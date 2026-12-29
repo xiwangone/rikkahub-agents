@@ -736,6 +736,7 @@ fun mcpTestTool(settingsStore: SettingsStore, manager: McpManager): Tool = Tool(
             required = listOf("id"),
         )
     },
+    needsApproval = { true },
     execute = { args ->
         val params = args.jsonObject
         val rawId = params.optString("id")

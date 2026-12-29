@@ -428,6 +428,7 @@
   <string name="code_block_expand">展開</string>
   <string name="vault_desc_expand">展開</string>
   <string name="code_block_preview">プレビュー</string>
+  <string name="webview_renderer_gone">プレビューが停止しました。タップして再試行してください。</string>
   <string name="collapse_translation">翻訳を折りたたむ</string>
   <string name="confirm">確認</string>
   <string name="confirm_delete">削除を確認</string>
@@ -1503,6 +1504,10 @@
   <string name="assistant_page_local_tools_dialog_dismiss">了解</string>
   <string name="assistant_page_local_tools_download_desc">URL からファイルを公開ダウンロードフォルダにダウンロードし、テキスト内容（メモ、書き起こし、ジョーク、スクリプト）をそこにファイルとして保存します。</string>
   <string name="assistant_page_local_tools_download_title">ダウンロード</string>
+  <string name="assistant_page_local_tools_write_text_file_title">テキストファイル書き込み</string>
+  <string name="assistant_page_local_tools_write_text_file_desc">テキスト内容をデバイス上のファイルとして保存します（ダウンロードとは別スイッチ）。</string>
+  <string name="assistant_page_local_tools_compose_steps_title">ステップ合成</string>
+  <string name="assistant_page_local_tools_compose_steps_desc">有効なツールを1回の呼び出しで順番に実行し、ステップ間で出力を参照できます。</string>
   <string name="assistant_page_local_tools_external_automation_desc">アシスタントが外部自動化 Intent API を管理できます — Tasker / MacroDroid / Locale / ADB がアシスタントに RUN_TASK インテントを送信できる経路です。デフォルトはオフ。アシスタントはこれをオンにし、信頼できる呼び出し元パッケージを追加し、最近の呼び出しログを監査できます。</string>
   <string name="assistant_page_local_tools_external_automation_title">外部自動化</string>
   <string name="assistant_page_local_tools_files_desc">ファイルの読み取り、書き込み、一覧表示、検索、コピー、移動、削除を行います。</string>
@@ -3203,6 +3208,7 @@
   <string name="mcp_page_local_server_error">起動に失敗しました：%1$s</string>
   <string name="mcp_page_exposed_tools">公開中のツール（%1$d 個）</string>
   <string name="mcp_page_exposed_tools_hint">タップして表示</string>
+  <string name="mcp_page_exposed_risk_note">注意：公開したツールは、承認設定に従って外部 MCP クライアントから呼び出せます。LAN または全インターフェースで待ち受ける前に、公開リストを確認してください。</string>
   <string name="mcp_page_capability_editor_title">モデル能力エディタ</string>
   <string name="mcp_page_capability_editor_desc">モデル能力エディタでローカル MCP の公開状態を確認</string>
   <string name="mcp_page_unnamed">名称未設定</string>
@@ -3239,6 +3245,8 @@
   <string name="mcp_tool_media_player">メディア再生</string>
   <string name="mcp_tool_media_scanner">メディアスキャン</string>
   <string name="mcp_tool_download">ダウンロード</string>
+  <string name="mcp_tool_write_text_file">テキストファイル書き込み</string>
+  <string name="mcp_tool_compose_steps">ステップ合成</string>
   <string name="mcp_tool_location">位置情報</string>
   <string name="mcp_tool_contacts">連絡先</string>
   <string name="mcp_tool_call_log">通話履歴</string>
@@ -4411,6 +4419,10 @@
   <string name="tool_ui_workspace_list">ワークスペース一覧</string>
   <string name="tool_ui_file_info">ファイル情報</string>
   <string name="tool_ui_subagent_dispatch">サブエージェントを起動</string>
+  <string name="tool_ui_acp_subagent_list">外部エージェント実行一覧</string>
+  <string name="tool_ui_acp_subagent_get">外部エージェント実行</string>
+  <string name="tool_ui_acp_subagent_cancel">外部エージェント実行をキャンセル</string>
+  <string name="tool_ui_skill_set_enabled">スキルの有効化・無効化</string>
   <string name="tool_ui_external_agent_task">タスク</string>
   <string name="tool_ui_external_agent_result">結果</string>
   <string name="tool_ui_external_agent_status">ステータス: %1$s</string>
@@ -5920,4 +5932,11 @@
     <string name="agy_client_agent_exited">エージェントが終了しました</string>
     <string name="agy_client_channel">チャネル</string>
     <string name="agy_option_mode_yolo">YOLO</string>
+    <string name="setting_model_page_enable_tool_auto_approval">高速モデルによるツール呼び出しの事前審査</string>
+    <string name="setting_model_page_enable_tool_auto_approval_desc">デフォルトはオフ。オンにすると、確認が必要なツール呼び出しを高速モデルが事前に審査します。モデルにはツール名、引数の概要、最近の会話が渡されます。明確に安全な呼び出しだけがすぐに実行され、それ以外は引き続き確認を求めます。認証情報系など一部のカテゴリは常に確認を求めます。</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui">Web UI セッションも事前審査する</string>
+    <string name="setting_model_page_enable_tool_auto_approval_web_ui_desc">デフォルトはオフ。上の事前審査スイッチと両方オンの場合、ログイン済み Web UI セッションからのツール呼び出しも事前審査されます。Web API からの呼び出しは事前審査されません。</string>
+    <string name="chat_page_tool_auto_approval_reviewing">ツール呼び出しを審査中…</string>
+    <string name="chat_message_tool_auto_approved">事前審査で承認</string>
+    <string name="chat_message_tool_auto_approved_reason">事前審査で承認：%1$s</string>
 </resources>

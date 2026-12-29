@@ -27,9 +27,11 @@ class LocalToolCatalogTest {
         assertEquals(ToolCapability.SHIZUKU, LocalToolCatalog.capabilityOf(LocalToolOption.Shizuku))
 
     @Test
-    fun `Termux and SpeechToText require TERMUX`() {
+    fun `Termux requires TERMUX but SpeechToText does not`() {
         assertEquals(ToolCapability.TERMUX, LocalToolCatalog.capabilityOf(LocalToolOption.Termux))
-        assertEquals(ToolCapability.TERMUX, LocalToolCatalog.capabilityOf(LocalToolOption.SpeechToText))
+        // speech_to_text uses the Android SpeechRecognizer, not Termux: gating it on
+        // TERMUX hid the tool whenever Termux was off even though it would work.
+        assertEquals(ToolCapability.NONE, LocalToolCatalog.capabilityOf(LocalToolOption.SpeechToText))
     }
 
     @Test

@@ -293,6 +293,81 @@ fun resolveKeyboardApiVersionVerdict(remoteVersion: Int): KeyboardApiVersionVerd
     else -> KeyboardApiVersionVerdict.COMPATIBLE
 }
 
+/**
+ * 键盘侧 getApiInfo 的自述：接口版本、键盘包名与 bind action。
+ * 握手时与 getApiVersion 的返回值及绑定目标三方核对，任一对不上都说明
+ * 对端方法表与本客户端不一致（transaction code 错位时调用会落到别的
+ * 方法上、甚至假成功），必须拒绝使用而不是带病调用 v2 方法。
+ */
+data class KeyboardApiInfo(
+    val apiVersion: Int,
+    val packageName: String,
+    val bindAction: String,
+)
+
+/**
+ * 解析 getApiInfo 的 `apiVersion=<n>|package=<pkg>|action=<bind action>`。
+ * 形态严格：恰好三段、键名与键盘侧契约逐字一致、无重复键、版本为整数、
+ * 包名与 action 非空；任何偏离返回 null，调用方按校验失败明示，
+ * 不猜、不补默认值。
+ */
+fun parseKeyboardApiInfo(raw: String?): KeyboardApiInfo? {
+    if (raw.isNullOrBlank()) return null
+    val segments = raw.split('|')
+    if (segments.size != 3) return null
+    val fields = mutableMapOf<String, String>()
+    for (segment in segments) {
+        val separator = segment.indexOf('=')
+        if (separator <= 0) return null
+        val key = segment.substring(0, separator)
+        val value = segment.substring(separator + 1)
+        if (value.isBlank() || fields.put(key, value) != null) return null
+    }
+    if (fields.keys != setOf("apiVersion", "package", "action")) return null
+    val apiVersion = fields.getValue("apiVersion").toIntOrNull() ?: return null
+    return KeyboardApiInfo(
+        apiVersion = apiVersion,
+        packageName = fields.getValue("package"),
+        bindAction = fields.getValue("action"),
+    )
+}
+
+/** getApiInfo 三方核对结论；非 [OK] 一律拒绝握手，不调用 v2 方法。 */
+enum class KeyboardApiInfoVerdict {
+    OK,
+
+    /** 返回为空或形态对不上契约，无法证明对端方法表一致。 */
+    MALFORMED,
+
+    /** 自述版本与 getApiVersion 返回值不一致。 */
+    VERSION_MISMATCH,
+
+    /** 自述包名与绑定目标包名不一致。 */
+    PACKAGE_MISMATCH,
+
+    /** 自述 bind action 与绑定目标 action 不一致。 */
+    ACTION_MISMATCH,
+}
+
+/**
+ * getApiInfo 核对纯函数：自述版本须等于握手读到的 [remoteVersion]，
+ * 自述包名与 action 须逐字等于绑定 [target]。逐项分开判，调用方把
+ * 结论写进错误信封 detail，明示是哪一项对不上。
+ */
+fun resolveKeyboardApiInfoVerdict(
+    raw: String?,
+    remoteVersion: Int,
+    target: KeyboardTarget,
+): KeyboardApiInfoVerdict {
+    val info = parseKeyboardApiInfo(raw) ?: return KeyboardApiInfoVerdict.MALFORMED
+    return when {
+        info.apiVersion != remoteVersion -> KeyboardApiInfoVerdict.VERSION_MISMATCH
+        info.packageName != target.packageName -> KeyboardApiInfoVerdict.PACKAGE_MISMATCH
+        info.bindAction != target.bindAction -> KeyboardApiInfoVerdict.ACTION_MISMATCH
+        else -> KeyboardApiInfoVerdict.OK
+    }
+}
+
 /** 下发给键盘的主题模式，数值与接口契约一致：0=跟随系统，1=浅色，2=深色。 */
 enum class KeyboardThemeMode(val value: Int) {
     SYSTEM(0),

@@ -371,4 +371,36 @@ class ScheduleJobToolValidationTest {
         assertTrue(r.detail.contains("vault_ssh_exec"))
         assertTrue(r.detail.contains("can never run unattended"))
     }
+
+    @Test
+    fun `action field selects mode and legacy mode still works`() {
+        val viaAction = buildJsonObject {
+            put("name", "test"); put("action", "llm")
+            put("schedule_type", "cron"); put("cron_expression", "@hourly")
+            put("prompt", "do a thing")
+        }
+        assertNull(ScheduleJobValidator.validate(viaAction, knownTools, none))
+        assertEquals("llm", ScheduleJobValidator.resolvedMode(viaAction))
+        assertEquals("llm", ScheduleJobValidator.resolvedMode(base()))
+    }
+
+    @Test
+    fun `conflicting action and mode rejected`() {
+        val conflicting = buildJsonObject {
+            put("name", "test"); put("action", "llm"); put("mode", "direct")
+            put("schedule_type", "cron"); put("cron_expression", "@hourly")
+            put("prompt", "do a thing")
+        }
+        assertEquals("bad_mode", ScheduleJobValidator.validate(conflicting, knownTools, none)?.code)
+    }
+
+    @Test
+    fun `missing action and mode rejected`() {
+        val missing = buildJsonObject {
+            put("name", "test")
+            put("schedule_type", "cron"); put("cron_expression", "@hourly")
+            put("prompt", "do a thing")
+        }
+        assertEquals("bad_mode", ScheduleJobValidator.validate(missing, knownTools, none)?.code)
+    }
 }

@@ -29,6 +29,12 @@ class LocalWorkspaceBackend(
         return manager.listFilesDetailed(root, path, area, limit)
     }
 
+    /** 本地走 Rootfs 挂载映射 (/skills、/upload 等 bind mount), 不用存储区默认映射。 */
+    override fun folderTree(path: String, maxDepth: Int): WorkspaceTreeResult {
+        manager.ensureWorkspace(root)
+        return manager.rootfsTree(root, path, maxDepth)
+    }
+
     override fun readText(path: String): String {
         manager.ensureWorkspace(root)
         return manager.readText(root, path)
@@ -161,7 +167,7 @@ class LocalWorkspaceBackend(
         val fileName = File(requestedPath).name
         require(fileName.isNotEmpty()) { "Path must name a file: $path" }
         val resolvedParent = resolveGuestPath(parent)
-        val resolvedTarget = joinAbsolute(resolvedParent, fileName)
+        val resolvedTarget = localJoinAbsolute(resolvedParent, fileName)
         require(isResolvedWorkspaceWriteTargetAllowed(layout, requestedPath, resolvedTarget)) {
             "Path '$path' resolves to '$resolvedTarget' outside a no-prompt writable root. " +
                 "Use the resolved destination path directly so the normal approval flow can handle it."
@@ -190,9 +196,6 @@ class LocalWorkspaceBackend(
         ).stdout
         return parseCanonicalGuestPath(output)
     }
-
-    private fun joinAbsolute(parent: String, name: String): String =
-        if (parent == "/") "/$name" else "$parent/$name"
 
     /**
      * stat 输出解析失败时，`single()` 的裸报错（"List is empty" /
@@ -233,6 +236,9 @@ class LocalWorkspaceBackend(
         val OCTAL_MODE = Regex("^[0-7]{3,4}$")
     }
 }
+
+internal fun localJoinAbsolute(parent: String, name: String): String =
+    if (parent == "/") "/$name" else "$parent/$name"
 
 /**
  * 本地后端写文件 shell 命令：同目录临时文件先以 0600 独占创建

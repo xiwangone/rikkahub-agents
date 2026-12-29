@@ -685,6 +685,7 @@ internal fun MarkdownNode(
                     formula,
                     modifier = modifier.padding(horizontal = 1.dp),
                     fontSize = LocalTextStyle.current.fontSize,
+                    selectable = true,
                 )
             } else {
                 Text(

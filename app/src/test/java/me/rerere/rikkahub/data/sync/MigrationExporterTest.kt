@@ -66,7 +66,10 @@ class MigrationExporterTest {
         assertTrue(MigrationPackage.hasLogicalPayload(listOf(names.getValue("toolApprovals"))))
     }
 
-    /** v1-v3 旧包（无独立配置段）必须仍可导入；高于当前版本则整体拒绝，避免静默丢段。 */
+    /**
+     * v1-v5 旧包必须仍可导入（当前版本 CURRENT_VERSION = 5）；
+     * 高于当前版本则整体拒绝，避免静默丢段。
+     */
     @Test
     fun `v1 manifest still imports while future versions are rejected`() {
         val v1 = MigrationManifest(version = 1, exportedAt = 1L, items = listOf("SETTINGS"))
@@ -78,8 +81,19 @@ class MigrationExporterTest {
         val v3 = MigrationManifest(version = 3, exportedAt = 1L, items = listOf("SETTINGS"))
         assertEquals(3, MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v3))?.version)
 
+        val v4 = MigrationManifest(version = 4, exportedAt = 1L, items = listOf("SETTINGS"))
+        assertEquals(4, MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v4))?.version)
+
         val v5 = MigrationManifest(version = 5, exportedAt = 1L, items = listOf("SETTINGS"))
-        assertNull(MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v5)))
+        assertEquals(5, MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v5))?.version)
+
+        // Future version (CURRENT_VERSION + 1) is rejected wholesale.
+        val v6 = MigrationManifest(
+            version = MigrationPackage.CURRENT_VERSION + 1,
+            exportedAt = 1L,
+            items = listOf("SETTINGS"),
+        )
+        assertNull(MigrationPackage.parseManifest(MigrationPackage.encodeManifest(v6)))
     }
 
     @Test

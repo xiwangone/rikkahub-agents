@@ -665,6 +665,7 @@ private fun AssistantLocalToolContent(
                 },
             )
             toolSwitchItem(R.string.assistant_page_local_tools_download_title, R.string.assistant_page_local_tools_download_desc, assistant.localTools.contains(LocalToolOption.Download), option = LocalToolOption.Download) { toggleLocalTool(LocalToolOption.Download, it) }
+            toolSwitchItem(R.string.assistant_page_local_tools_write_text_file_title, R.string.assistant_page_local_tools_write_text_file_desc, assistant.localTools.contains(LocalToolOption.WriteTextFile), option = LocalToolOption.WriteTextFile) { toggleLocalTool(LocalToolOption.WriteTextFile, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_media_player_title, R.string.assistant_page_local_tools_media_player_desc, assistant.localTools.contains(LocalToolOption.MediaPlayer), option = LocalToolOption.MediaPlayer) { toggleLocalTool(LocalToolOption.MediaPlayer, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_media_scanner_title, R.string.assistant_page_local_tools_media_scanner_desc, assistant.localTools.contains(LocalToolOption.MediaScanner), option = LocalToolOption.MediaScanner) { toggleLocalTool(LocalToolOption.MediaScanner, it) }
         }
@@ -771,6 +772,7 @@ private fun AssistantLocalToolContent(
                     )
                 },
             )
+            toolSwitchItem(R.string.assistant_page_local_tools_compose_steps_title, R.string.assistant_page_local_tools_compose_steps_desc, assistant.localTools.contains(LocalToolOption.ComposeSteps), option = LocalToolOption.ComposeSteps) { toggleLocalTool(LocalToolOption.ComposeSteps, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_sub_agents_title, R.string.assistant_page_local_tools_sub_agents_desc, assistant.localTools.contains(LocalToolOption.SubAgents), option = LocalToolOption.SubAgents) { toggleLocalTool(LocalToolOption.SubAgents, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_acp_subagent_title, R.string.assistant_page_local_tools_acp_subagent_desc, assistant.localTools.contains(LocalToolOption.AcpSubagent), option = LocalToolOption.AcpSubagent, usePermissionedSwitch = false) { toggleLocalTool(LocalToolOption.AcpSubagent, it) }
             toolSwitchItem(R.string.assistant_page_local_tools_skill_import_title, R.string.assistant_page_local_tools_skill_import_desc, assistant.localTools.contains(LocalToolOption.SkillImport), option = LocalToolOption.SkillImport) { toggleLocalTool(LocalToolOption.SkillImport, it) }

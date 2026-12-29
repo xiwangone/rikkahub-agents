@@ -44,12 +44,6 @@ fun Context.copyMessageToClipboard(message: UIMessage) {
 
 private val ALLOWED_MIME_TYPES =
     setOf(
-        "text/plain",
-        "text/html",
-        "text/css",
-        "text/javascript",
-        "text/csv",
-        "text/xml",
         "application/json",
         "application/javascript",
         "application/pdf",
@@ -62,75 +56,19 @@ private val ALLOWED_MIME_TYPES =
         "application/epub+zip",
     )
 
-private val ALLOWED_FILE_EXTENSIONS =
-    setOf(
-        "txt",
-        "md",
-        "csv",
-        "json",
-        "js",
-        "jsx",
-        "mjs",
-        "cjs",
-        "html",
-        "css",
-        "vue",
-        "svelte",
-        "xml",
-        "agc",
-        "py",
-        "rb",
-        "lua",
-        "luau",
-        "sql",
-        "java",
-        "kt",
-        "ts",
-        "tsx",
-        "dart",
-        "php",
-        "swift",
-        "go",
-        "bat",
-        "cmd",
-        "ps1",
-        "psm1",
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "c",
-        "h",
-        "cpp",
-        "cc",
-        "cxx",
-        "hpp",
-        "hh",
-        "hxx",
-        "rs",
-        "cs",
-        "markdown",
-        "mdx",
-        "toml",
-        "ini",
-        "env",
-        "gradle",
-        "kts",
-        "properties",
-        "proto",
-        "graphql",
-        "gql",
-        "yml",
-        "yaml",
-        "patch",
-        "diff",
-    )
-
+/**
+ * Whether a picked file may be attached as a document. Known document MIME
+ * types and any text MIME type pass without reading the file; everything else
+ * is decided by content via [isTextContent], so a text file is accepted
+ * whatever its extension (`.dat`, `.eml`, `.agc`, ...) and binary content is
+ * rejected even with a text-like name. The callback is only invoked when the
+ * MIME type alone cannot decide.
+ */
 fun isAllowedFileType(
-    fileName: String,
     mime: String,
+    isTextContent: () -> Boolean,
 ): Boolean {
-    if (mime in ALLOWED_MIME_TYPES || mime.startsWith("text/")) return true
-    val extension = fileName.substringAfterLast('.', "").lowercase()
-    return extension in ALLOWED_FILE_EXTENSIONS
+    val normalized = mime.substringBefore(';').trim().lowercase()
+    if (normalized in ALLOWED_MIME_TYPES || normalized.startsWith("text/")) return true
+    return isTextContent()
 }

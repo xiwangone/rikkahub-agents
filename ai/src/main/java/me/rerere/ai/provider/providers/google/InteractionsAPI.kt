@@ -62,14 +62,13 @@ import me.rerere.ai.util.retainedHistoryImages
 import me.rerere.ai.util.retryAfterMs
 import me.rerere.ai.util.sseErrorAsHttpException
 import me.rerere.ai.util.stringSafe
+import me.rerere.ai.util.toJsonRequestBody
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -229,7 +228,7 @@ internal class InteractionsAPI(
             .url(url)
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .configureSessionHeaders(url, params.sessionId)
-            .method("POST", json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .method("POST", requestBody.toJsonRequestBody())
             .configureReferHeaders(baseUrl)
             .build()
         return authorize(providerSetting, request)

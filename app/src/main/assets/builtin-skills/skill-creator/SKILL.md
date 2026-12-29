@@ -11,17 +11,20 @@ A skill is a directory with a `SKILL.md` file (YAML frontmatter + Markdown instr
 
 ## Where skills live
 
-- User skills: `/skills/<name>/` in the workspace. This directory is writable; create and edit files there directly with `workspace_write_file` / `workspace_edit_file`.
-- Built-in skills: `/builtin_skills/<name>/`, read-only. To customize one, copy it to `/skills/<same-name>/` and edit the copy; a user skill overrides a built-in skill with the same name.
+- User skills live in the app's private skill directory, addressed as `/skills/<name>/`. The device file tools reach it directly, whatever workspace is bound (local, remote SSH, cloud sandbox, or none): use `list_files` / `read_file` to inspect, `create_directory` for the skill directory and any subdirectories, and `write_text_file` to create or edit files (full write with `content`, anchored edit with `old_text` + `new_text`). This is the preferred creation path, and the only one that can write a multi-file skill (references, scripts, assets) file by file.
+- When a local workspace is bound, the same directory is also mounted at `/skills` inside it, so `workspace_write_file` / `workspace_edit_file` / `workspace_shell` targeting the local workspace work too. Either surface writes the same files; prefer the device file tools unless you also need the shell.
+- A remote SSH workspace or cloud sandbox has no connection to the app's skill directory: a `skills` folder created there (for example `~/skills`) will not appear in the app's skill list. Never write skill files to a remote workspace or sandbox, and do not upload them there to "install" a skill. Binding a remote workspace does not block creation — write to `/skills/<name>/` with the device file tools instead.
+- Single-file shortcut: when the skill is just one `SKILL.md` and the `skill_install_from_text` tool is available, it can install the text directly (the user approves each install individually). It cannot install supporting files; for anything multi-file, write each file with the device file tools.
+- Built-in skills are read-only. To customize one, read its current content with `use_skill` or `skill_get_content`, then write the modified copy to `/skills/<same-name>/` with the device file tools; a user skill overrides a built-in skill with the same name.
 - A new skill shows up in the app's skill list automatically, but is disabled by default. Always tell the user to enable it for their assistant (Skills tab of the extensions panel in the chat input, or the assistant's extension settings).
 
 ## Workflow
 
 1. **Understand the use cases.** Figure out what the skill should do, when it should trigger, and what good output looks like. If the conversation already shows the workflow (e.g. "turn what we just did into a skill"), extract it instead of asking. Ask only about what you cannot infer, and keep questions few.
 2. **Plan the contents.** Decide what goes in `SKILL.md`, what belongs in reference files, and what repetitive or fragile work should be a script.
-3. **Check for conflicts.** Run `ls /skills`. If `/skills/<name>/` already exists, read it first and confirm with the user before overwriting.
-4. **Write the files.**
-5. **Validate** with the checklist below. Run every script at least once.
+3. **Check for conflicts.** List `/skills` with `list_files` (or `ls /skills` in a bound local workspace). If `/skills/<name>/` already exists, read it first and confirm with the user before overwriting.
+4. **Write the files.** Create `/skills/<name>/` (plus `references/` / `scripts/` / `assets/` as needed) with `create_directory`, then write each file with `write_text_file`. A single-file skill may instead go through `skill_install_from_text` when that tool is available.
+5. **Validate** with the checklist below. Scripts can only be run when a local workspace is bound (see Scripts); if none is bound, say so instead of claiming they were tested.
 6. **Report** the files created, remind the user to enable the skill, and suggest a prompt to try it.
 
 ## SKILL.md format
@@ -61,11 +64,11 @@ Use this layout:
 
 - **References**: link each one from `SKILL.md` with a relative Markdown link, e.g. `[API reference](references/api.md)`. The `use_skill` tool only loads files whose paths appear in such links. Say when each file should be read. Keep references one level deep, and do not chain references to other references.
 - **Scripts**: use them for deterministic or repetitive work where writing code each time would be wasteful or error-prone.
-  - Scripts only run when the assistant has a workspace.
+  - Scripts can be created from anywhere (device file tools write them like any other file), but they only run when the assistant has a local workspace; a remote workspace or sandbox cannot run a skill's scripts. If the skill depends on scripts, declare that in `compatibility` (for example `Requires a local workspace with python3`) so the requirement is visible before enabling.
   - In `SKILL.md`, refer to scripts by absolute path (e.g. `/skills/my-skill/scripts/convert.py`) so they work from any working directory, and document their arguments and output.
-  - Start each script with a shebang and run `chmod +x` on it.
+  - Start each script with a shebang. When a local workspace is bound, run `chmod +x` on it there and execute it at least once to validate; without one, note that the executable bit and a test run are still pending.
   - The workspace rootfs is chosen by the user, so do not assume any interpreter or package is installed. Check with `command -v python3` (or similar), and declare requirements in `compatibility`.
-- **Assets**: `use_skill` can only read text files. Binary files can only be used from the workspace.
+- **Assets**: `use_skill` can only read text files. Binary assets can be written with `write_binary_file`, but can only be used from a local workspace.
 
 Do not add README, CHANGELOG or other files that do not help the model do the task.
 
@@ -77,9 +80,9 @@ Do not add README, CHANGELOG or other files that do not help the model do the ta
 - Give output templates when the result must follow a fixed structure.
 - For a multi-step process, use a numbered checklist the model can follow.
 
-## Without a workspace
+## When no file tools are available
 
-If workspace tools are unavailable, you cannot write files. Instead, output the complete `SKILL.md` in a single code block, and tell the user to add it manually from the Agent Skills page (tap **+**, choose **Add manually**, and paste the content). A skill with multiple files can be packed as a `.zip` and added with **Import from file**.
+Creating a skill does not require a workspace: with the device file tools (or `skill_install_from_text` for a single file) it works with a local, remote, or sandbox workspace bound, and with none bound at all. Only fall back to manual output when none of those tools are available to you. In that case, output the complete `SKILL.md` in a single code block, and tell the user to add it manually from the Agent Skills page (tap **+**, choose **Add manually**, and paste the content). A skill with multiple files can be packed as a `.zip` and added with **Import from file**. Never write skill files into a remote workspace or sandbox as a substitute — the app will not see them there.
 
 ## Validation checklist
 
@@ -87,5 +90,5 @@ If workspace tools are unavailable, you cannot write files. Instead, output the 
 - [ ] The frontmatter parses as YAML: it starts on line 1, is closed with `---`, and special characters are quoted.
 - [ ] `description` says what the skill does and when to use it, in at most 1024 characters.
 - [ ] Every file linked from `SKILL.md` exists at that relative path.
-- [ ] Every script is executable, has been run successfully, and its requirements are listed in `compatibility`.
-- [ ] Nothing in the skill conflicts with or duplicates an existing skill in `/skills` or `/builtin_skills`.
+- [ ] Every script's requirements are listed in `compatibility`; when a local workspace is bound, every script is executable and has been run successfully (otherwise the report says this is still pending).
+- [ ] Nothing in the skill conflicts with or duplicates an existing skill in `/skills` or a built-in skill (unless it is an intentional same-name override).

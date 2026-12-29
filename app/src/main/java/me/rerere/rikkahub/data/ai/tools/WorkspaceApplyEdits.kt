@@ -35,6 +35,8 @@ internal fun createApplyEditsTool(
         in memory) before ANY file is written; if one fails, no file changes at all. Prefer
         this over repeated workspace_edit_file calls when one change spans several files.
         Per file: {path, edits: [{old_text, new_text}], replace_all?}. Paths absolute inside the workspace.
+        Example: {"files": [{"path": "/workspace/src/A.kt", "edits": [{"old_text": "val x = 1", "new_text": "val x = 2"}]},
+        {"path": "/workspace/src/B.kt", "replace_all": true, "edits": [{"old_text": "oldName", "new_text": "newName"}]}]}
     """.trimIndent().replace("\n", " "),
     parameters = { applyEditsParameters() },
     // 与 workspace_write_file / edit_file / create_folder 一致：任一路径落在可写区之外就要审批。

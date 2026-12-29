@@ -7,6 +7,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.common.http.optBoolean
+import me.rerere.common.http.optInt
+import me.rerere.common.http.optLong
+import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.ai.tools.isSensitiveCredentialPath
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.workspace.deleteRecursivelyNoFollow
 
@@ -153,10 +158,14 @@ internal fun readFileParameters(): InputSchema.Obj =
             })
             put("max_bytes", buildJsonObject {
                 put("type", "integer"); put("minimum", 1); put("maximum", MAX_READ_BYTES)
-                put("description", "Cap on bytes returned; larger files are truncated (response carries truncated=true)")
+                put("description", "Cap on bytes returned; larger files are truncated (response carries truncated=true and next_offset_bytes)")
+            })
+            put("offset_bytes", buildJsonObject {
+                put("type", "integer"); put("minimum", 0)
+                put("description", "Byte offset to start reading from (streaming skip, prefix is not loaded); page large files by following next_offset_bytes. Defaults to 0.")
             })
             put("start_line", buildJsonObject {
-                put("type", "integer"); put("description", "Optional 1-based first line to return (inclusive). Omit to start at line 1.")
+                put("type", "integer"); put("description", "Optional 1-based first line to return (inclusive), streamed so it can reach past max_bytes. Omit to start at line 1. Past EOF returns empty content with out_of_range=true.")
             })
             put("end_line", buildJsonObject {
                 put("type", "integer"); put("description", "Optional 1-based last line to return (inclusive). Omit to read to the end.")
@@ -171,3 +180,451 @@ internal fun readFileParameters(): InputSchema.Obj =
         },
         required = listOf("path"),
     )
+
+// ---------- read_file window helpers (split out of FileManagerTool.kt) ----------
+
+/** Parsed read_file window arguments (byte paging + optional line window). */
+internal data class ReadWindowRequest(
+    val maxBytes: Int,
+    val offsetBytes: Long,
+    val startLine: Int?,
+    val endLine: Int?,
+    val withLineNumbers: Boolean,
+    val encodingHint: String?,
+) {
+    val hasLineWindow: Boolean get() = startLine != null || endLine != null || withLineNumbers
+}
+
+/** Parse + validate read window args; error envelope parts on invalid input. */
+internal fun parseReadWindow(obj: JsonObject): Pair<ReadWindowRequest?, List<UIMessagePart>?> {
+    val offset = obj.optLong("offset_bytes") ?: obj.optString("offset_bytes")?.toLongOrNull() ?: 0L
+    if (offset < 0) {
+        return null to fmTextPart(
+            fmErrEnvelope("invalid_argument", "offset_bytes must be >= 0, got $offset"),
+        )
+    }
+    val startLine = obj.optInt("start_line") ?: obj.optString("start_line")?.toIntOrNull()
+    val endLine = obj.optInt("end_line") ?: obj.optString("end_line")?.toIntOrNull()
+    if (startLine != null && startLine < 1) {
+        return null to fmTextPart(
+            fmErrEnvelope("invalid_argument", "start_line must be >= 1, got $startLine"),
+        )
+    }
+    if (endLine != null && endLine < 1) {
+        return null to fmTextPart(
+            fmErrEnvelope("invalid_argument", "end_line must be >= 1, got $endLine"),
+        )
+    }
+    if (startLine != null && endLine != null && endLine < startLine) {
+        return null to fmTextPart(
+            fmErrEnvelope(
+                "invalid_argument",
+                "end_line ($endLine) must be >= start_line ($startLine)",
+            ),
+        )
+    }
+    val withLineNumbers = obj.optBoolean("with_line_numbers")
+        ?: obj.optString("with_line_numbers")?.toBooleanStrictOrNull() ?: false
+    return ReadWindowRequest(
+        maxBytes = (obj.optInt("max_bytes") ?: DEFAULT_READ_BYTES).coerceIn(1, MAX_READ_BYTES),
+        offsetBytes = offset,
+        startLine = startLine,
+        endLine = endLine,
+        withLineNumbers = withLineNumbers,
+        encodingHint = obj.optString("encoding")?.ifBlank { null },
+    ) to null
+}
+
+/** Heuristic binary sniff shared by the file:// and content:// read branches. */
+internal fun isBinaryReadSample(bytes: ByteArray): Boolean {
+    val sample = bytes.take(minOf(512, bytes.size))
+    return sample.isNotEmpty() && (countNonPrintable(sample).toDouble() / sample.size) > 0.15
+}
+
+/**
+ * Split decoded text into lines. A trailing newline terminates the last line
+ * instead of starting a phantom empty one, and empty text has zero lines —
+ * so total_lines means the same thing in chunk and line-window reads.
+ */
+internal fun splitReadLines(text: String): List<String> = when {
+    text.isEmpty() -> emptyList()
+    text.endsWith("\n") -> text.dropLast(1).split("\n")
+    else -> text.split("\n")
+}
+
+/**
+ * Text chunk payload (no line window). total_lines is reported only when it is
+ * actually known — the whole file was read from offset 0. A byte-capped chunk
+ * reports truncated + next_offset_bytes instead of passing its partial line
+ * count off as the file total.
+ */
+internal fun readTextChunkPayload(
+    rawPath: String,
+    text: String,
+    bytesRead: Int,
+    offsetBytes: Long,
+    truncated: Boolean,
+    totalBytes: Long?,
+    charsetName: String,
+): List<UIMessagePart> = fmTextPart(buildJsonObject {
+    put("content", redactSensitiveIfNeeded(rawPath, text))
+    if (isSensitiveCredentialPath(rawPath)) put("redacted", true)
+    put("truncated", truncated)
+    put("bytes_read", bytesRead)
+    put("offset_bytes", offsetBytes)
+    totalBytes?.let { put("total_bytes", it) }
+    put("encoding", charsetName)
+    if (!truncated && offsetBytes == 0L) {
+        put("total_lines", splitReadLines(text).size)
+    } else {
+        put("lines_read", splitReadLines(text).size)
+    }
+    if (truncated) {
+        put("next_offset_bytes", offsetBytes + bytesRead)
+        put(
+            "next_action",
+            "byte_capped: continue with offset_bytes=${offsetBytes + bytesRead} " +
+                "(and the same max_bytes), or pass start_line/end_line for a line window",
+        )
+    }
+}.toString())
+
+/**
+ * Line-window payload over an already-read chunk (content:// branch, where a
+ * second streaming pass is not available). The window applies to lines inside
+ * this chunk: a start_line past the chunk never clamps onto the last line —
+ * it returns empty content, flagged out_of_range when the chunk is the whole
+ * file, or truncated + next_offset_bytes when more bytes remain to page.
+ */
+internal fun readLineChunkPayload(
+    rawPath: String,
+    text: String,
+    bytesRead: Int,
+    offsetBytes: Long,
+    byteTruncated: Boolean,
+    totalBytes: Long?,
+    charsetName: String,
+    req: ReadWindowRequest,
+): List<UIMessagePart> {
+    val lines = splitReadLines(text)
+    val from = req.startLine ?: 1
+    val toLimit = req.endLine ?: if (req.startLine == null) DEFAULT_READ_LINES else Int.MAX_VALUE
+    val outOfRange = from > lines.size
+    val slice = if (outOfRange) {
+        emptyList()
+    } else {
+        lines.subList(from - 1, minOf(toLimit, lines.size))
+    }
+    val endLine = if (slice.isEmpty()) from - 1 else from + slice.size - 1
+    val moreLinesInChunk = endLine < lines.size
+    val truncated = byteTruncated || moreLinesInChunk || from > 1
+    val body = if (req.withLineNumbers) {
+        slice.mapIndexed { i, line -> "${from + i}| $line" }.joinToString("\n")
+    } else {
+        slice.joinToString("\n")
+    }
+    return fmTextPart(buildJsonObject {
+        put("content", redactSensitiveIfNeeded(rawPath, body))
+        if (isSensitiveCredentialPath(rawPath)) put("redacted", true)
+        put("start_line", from)
+        put("end_line", endLine)
+        if (!byteTruncated && offsetBytes == 0L) put("total_lines", lines.size)
+        put("lines_read", slice.size)
+        put("truncated", truncated)
+        put("bytes_read", bytesRead)
+        put("offset_bytes", offsetBytes)
+        totalBytes?.let { put("total_bytes", it) }
+        put("encoding", charsetName)
+        if (outOfRange && !byteTruncated) put("out_of_range", true)
+        if (moreLinesInChunk) put("next_start_line", endLine + 1)
+        if (byteTruncated) {
+            put("next_offset_bytes", offsetBytes + bytesRead)
+            put(
+                "next_action",
+                "byte_capped: this chunk ends at byte ${offsetBytes + bytesRead}; " +
+                    "continue with offset_bytes=${offsetBytes + bytesRead} or a start_line " +
+                    "window on a file:// path",
+            )
+        }
+    }.toString())
+}
+
+private const val DEFAULT_READ_LINES = 500
+
+/** Cap on bytes scanned to reach a start_line, so a huge line number cannot scan forever. */
+internal const val MAX_LINE_SCAN_BYTES = 256L * 1024 * 1024
+
+/** Mutable state for [readLineWindowLocal]'s streaming scan. */
+private class LineWindowScan(
+    val from: Int,
+    val toLimit: Int,
+    val maxBytes: Int,
+) {
+    val collected = mutableListOf<String>()
+    var collectedBytes = 0
+    var lineNo = 0
+    var pos = 0L
+    var nextOffset: Long? = null
+    var nextStartLine: Int? = null
+    var truncated = false
+    var reachedEof = false
+    var scanLimitHit = false
+}
+
+/**
+ * Read one raw line (bytes up to and including '\n') from [stream], or null at
+ * EOF with no bytes. Only the first [keepBytes] bytes are retained; the rest
+ * of an over-long line is still consumed and counted in the returned length.
+ */
+private fun readRawLine(
+    stream: java.io.InputStream,
+    keepBytes: Int,
+): Pair<ByteArray, Long>? {
+    val kept = java.io.ByteArrayOutputStream()
+    var total = 0L
+    while (true) {
+        val b = stream.read()
+        if (b < 0) break
+        total++
+        if (kept.size() < keepBytes) kept.write(b)
+        if (b == '\n'.code) break
+    }
+    return if (total == 0L) null else kept.toByteArray() to total
+}
+
+/**
+ * Streaming line window over a local file: skips to offset_bytes, then scans
+ * line by line (discarding lines before start_line, never loading the prefix)
+ * and collects up to end_line / [DEFAULT_READ_LINES] lines / max_bytes.
+ * total_lines is reported only when the scan reached EOF from offset 0;
+ * otherwise truncated + next_start_line / next_offset_bytes say how to
+ * continue. A start_line past EOF returns empty content with out_of_range
+ * instead of silently clamping onto the last line.
+ */
+internal fun readLineWindowLocal(
+    file: File,
+    rawPath: String,
+    req: ReadWindowRequest,
+    charset: java.nio.charset.Charset,
+    maxScanBytes: Long = MAX_LINE_SCAN_BYTES,
+): List<UIMessagePart> {
+    val scan = LineWindowScan(
+        from = req.startLine ?: 1,
+        toLimit = req.endLine ?: if (req.startLine == null) DEFAULT_READ_LINES else Int.MAX_VALUE,
+        maxBytes = req.maxBytes,
+    )
+    try {
+        java.io.BufferedInputStream(file.inputStream()).use { stream ->
+            scan.pos = skipFully(stream, req.offsetBytes)
+            scanLineWindow(stream, scan, req, charset, maxScanBytes)
+        }
+    } catch (e: SecurityException) {
+        return fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
+    } catch (e: IOException) {
+        return fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
+    }
+    if (scan.scanLimitHit) {
+        return fmTextPart(
+            fmErrEnvelope(
+                "file_too_large",
+                "start_line ${scan.from} was not reached within $maxScanBytes scanned bytes. " +
+                    "Page by bytes instead: read_file with offset_bytes (start at 0, then " +
+                    "follow next_offset_bytes, max_bytes up to $MAX_READ_BYTES), or locate " +
+                    "the line with grep_files first.",
+            ),
+        )
+    }
+    return lineWindowPayload(file, rawPath, req, charset, scan)
+}
+
+private fun scanLineWindow(
+    stream: java.io.InputStream,
+    scan: LineWindowScan,
+    req: ReadWindowRequest,
+    charset: java.nio.charset.Charset,
+    maxScanBytes: Long,
+) {
+    while (true) {
+        val lineStartPos = scan.pos
+        val inWindow = scan.lineNo + 1 in scan.from..scan.toLimit
+        val keep = if (inWindow) scan.maxBytes - scan.collectedBytes else 0
+        val raw = readRawLine(stream, keep.coerceAtLeast(0))
+        if (raw == null) {
+            scan.reachedEof = true
+            return
+        }
+        val (keptBytes, lineBytes) = raw
+        scan.lineNo++
+        scan.pos += lineBytes
+        if (scan.lineNo < scan.from) {
+            if (scan.pos - req.offsetBytes > maxScanBytes) {
+                scan.scanLimitHit = true
+                return
+            }
+            continue
+        }
+        if (scan.lineNo > scan.toLimit) {
+            // One line past the window exists: there is more to read.
+            scan.truncated = true
+            scan.nextStartLine = scan.lineNo
+            scan.nextOffset = lineStartPos
+            return
+        }
+        val decoded = String(keptBytes, charset).removeSuffix("\n")
+        val lineText = if (scan.lineNo == 1 && req.offsetBytes == 0L) {
+            decoded.removePrefix("\uFEFF")
+        } else {
+            decoded
+        }
+        scan.collected += lineText
+        scan.collectedBytes += keptBytes.size
+        if (keptBytes.size.toLong() < lineBytes) {
+            // max_bytes cut this line in the middle: resume mid-line by bytes.
+            scan.truncated = true
+            scan.nextOffset = lineStartPos + keptBytes.size
+            return
+        }
+        if (scan.collectedBytes >= scan.maxBytes) {
+            if (stream.read() < 0) {
+                scan.reachedEof = true
+            } else {
+                scan.truncated = true
+                scan.nextStartLine = scan.lineNo + 1
+                scan.nextOffset = scan.pos
+            }
+            return
+        }
+    }
+}
+
+private fun lineWindowPayload(
+    file: File,
+    rawPath: String,
+    req: ReadWindowRequest,
+    charset: java.nio.charset.Charset,
+    scan: LineWindowScan,
+): List<UIMessagePart> {
+    val from = scan.from
+    val endLine = if (scan.collected.isEmpty()) from - 1 else from + scan.collected.size - 1
+    val outOfRange = scan.reachedEof && scan.collected.isEmpty() && from > scan.lineNo
+    val body = if (req.withLineNumbers) {
+        scan.collected.mapIndexed { i, line -> "${from + i}| $line" }.joinToString("\n")
+    } else {
+        scan.collected.joinToString("\n")
+    }
+    val truncated = scan.truncated || from > 1
+    return fmTextPart(buildJsonObject {
+        put("content", redactSensitiveIfNeeded(rawPath, body))
+        if (isSensitiveCredentialPath(rawPath)) put("redacted", true)
+        put("start_line", from)
+        put("end_line", endLine)
+        if (scan.reachedEof && req.offsetBytes == 0L) put("total_lines", scan.lineNo)
+        put("lines_read", scan.collected.size)
+        put("truncated", truncated)
+        put("bytes_read", scan.collectedBytes)
+        put("offset_bytes", req.offsetBytes)
+        put("total_bytes", file.length())
+        put("encoding", charset.name())
+        if (outOfRange) put("out_of_range", true)
+        scan.nextStartLine?.let { put("next_start_line", it) }
+        scan.nextOffset?.let { put("next_offset_bytes", it) }
+        if (req.startLine == null && req.endLine == null && scan.truncated) {
+            put(
+                "hint",
+                "Showing the first ${scan.collected.size} lines to prevent context blowout. " +
+                    "Continue with start_line=${scan.nextStartLine ?: (endLine + 1)} or " +
+                    "offset_bytes=${scan.nextOffset ?: scan.pos}.",
+            )
+        }
+    }.toString())
+}
+
+/** Local-file read: byte chunk, binary payload, or streaming line window. */
+internal fun readFileLocal(
+    file: File,
+    rawPath: String,
+    req: ReadWindowRequest,
+): List<UIMessagePart> {
+    val charset = req.encodingHint?.let { runCatching { charset(it) }.getOrNull() }
+        ?: Charsets.UTF_8
+    val bytes = try {
+        file.inputStream().use { stream ->
+            skipFully(stream, req.offsetBytes)
+            readUpTo(stream, req.maxBytes)
+        }
+    } catch (e: SecurityException) {
+        return fmTextPart(fmErrEnvelope("permission_denied", e.message ?: "Permission denied"))
+    } catch (e: IOException) {
+        return fmTextPart(fmErrEnvelope("io_error", e.message ?: "IO error"))
+    }
+    if (req.offsetBytes > file.length()) {
+        return fmTextPart(
+            fmErrEnvelope(
+                "offset_out_of_range",
+                "offset_bytes ${req.offsetBytes} is past the end of the file " +
+                    "(${file.length()} bytes). Start at offset_bytes=0 and follow " +
+                    "next_offset_bytes.",
+            ),
+        )
+    }
+    val truncated = req.offsetBytes + bytes.size < file.length()
+    if (isBinaryReadSample(bytes)) {
+        return readFileBinaryPayload(rawPath, bytes, truncated, req.offsetBytes, file.length())
+    }
+    if (req.hasLineWindow) {
+        val wideCharset = charset.name().startsWith("UTF-16") ||
+            charset.name().startsWith("UTF-32")
+        if (!wideCharset) return readLineWindowLocal(file, rawPath, req, charset)
+        val chunkText = String(bytes, charset)
+        return readLineChunkPayload(
+            rawPath, chunkText, bytes.size, req.offsetBytes, truncated,
+            file.length(), charset.name(), req,
+        )
+    }
+    val isBom = req.offsetBytes == 0L && bytes.size >= 3 &&
+        bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+    val startOffset = if (isBom) 3 else 0
+    val text = String(bytes, startOffset, bytes.size - startOffset, charset)
+    if (splitReadLines(text).size > DEFAULT_READ_LINES) {
+        // Too many lines for one response: serve the first window by streaming,
+        // which also yields an honest next_start_line / next_offset_bytes.
+        return readLineWindowLocal(file, rawPath, req, charset)
+    }
+    return readTextChunkPayload(
+        rawPath, text, bytes.size, req.offsetBytes, truncated, file.length(), charset.name(),
+    )
+}
+
+// ---------- paths-array parsing (batch tools) ----------
+
+/**
+ * One entry of a model-supplied paths array: either a usable [path], or an
+ * [invalidLabel] describing the entry as given. Batch tools report invalid
+ * entries in their failed list instead of silently dropping them, so the
+ * summary counts always add up to what was asked for.
+ */
+internal data class PathListEntry(val path: String?, val invalidLabel: String?)
+
+/** Parse a paths array keeping invalid entries; null when [element] is not an array. */
+internal fun parsePathListEntries(
+    element: kotlinx.serialization.json.JsonElement?,
+): List<PathListEntry>? {
+    val array = element as? kotlinx.serialization.json.JsonArray ?: return null
+    return array.map { item ->
+        val primitive = item as? kotlinx.serialization.json.JsonPrimitive
+        val content = primitive?.takeIf { it.isString }?.content
+        when {
+            content == null -> PathListEntry(null, item.toString().take(80))
+            content.isBlank() -> PathListEntry(null, "(blank)")
+            else -> PathListEntry(content, null)
+        }
+    }
+}
+
+/** Per-path failure object for an invalid paths entry. */
+internal fun invalidPathEntryResult(label: String): JsonObject = buildJsonObject {
+    put("success", false)
+    put("path", label)
+    put("error", "invalid_path_entry")
+    put("detail", "paths entries must be non-blank path strings")
+}

@@ -15,6 +15,7 @@ import me.rerere.common.http.jsonObjectOrNull
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 
 /**
@@ -51,15 +52,19 @@ fun writeTextFileTool(context: Context): Tool = Tool(
         Full write: pass `content` (overwrite=true truncates; append=true appends; default refuses
         to clobber). Edit: pass `old_text` + `new_text` instead of `content` — replaces one exact
         anchor (tiered whitespace-tolerant matching), refuses when ambiguous unless replace_all=true,
-        empty new_text deletes it. Refuses system/other-app sandbox paths (path-safety guard);
+        empty new_text deletes it. Full write caps at 1 MiB of encoded bytes per call: split larger
+        text into chunks (first overwrite=true, rest append=true) or use edit mode for small changes
+        to a large file. encoding selects the written charset: UTF-8 (default), GBK, UTF-16 (with BOM),
+        UTF-16LE or UTF-16BE; characters the charset cannot represent are refused, never replaced.
+        Edit mode is UTF-8 only. App-private aliases /skills/... (skill directory), /upload/... and /tool_outputs/... resolve to the app files directory, so skills can be created without a workspace. Refuses system/other-app sandbox paths (path-safety guard);
         edit mode caps at 2 MiB and does not support content:// URIs.
-    """.trimIndent().replace("\n", " "),
+    """.trimIndent().replace("\n", " ") + FILE_TOOL_DESC_SUFFIX,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("path", buildJsonObject {
                     put("type", "string")
-                    put("description", "Absolute path to write. e.g. /sdcard/Download/notes.txt")
+                    put("description", "Absolute path to write. e.g. /sdcard/Download/notes.txt, or /skills/my-skill/SKILL.md for the app skill directory")
                 })
                 put("content", buildJsonObject {
                     put("type", "string")
@@ -81,6 +86,10 @@ fun writeTextFileTool(context: Context): Tool = Tool(
                     put("type", "string")
                     put("description", "Edit mode: replacement text. Required with old_text; an empty string deletes the anchor.")
                 })
+                put("encoding", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Full-write charset: UTF-8 (default), GBK, UTF-16 (writes a BOM), UTF-16LE or UTF-16BE. Example: encoding=GBK writes legacy Chinese text files read_file can read back with encoding=GBK. Not supported in edit mode (UTF-8 only); append=true refuses UTF-16 because its BOM would land mid-file.")
+                })
                 put("replace_all", buildJsonObject {
                     put("type", "boolean")
                     put("description", "Edit mode: replace every occurrence instead of refusing when old_text matches more than once. Default false.")
@@ -97,6 +106,14 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             return@Tool errEnvelope("missing_path", "path is required (absolute path or ~/...)")
         }
 
+        val encodingName = params.optString("encoding")?.trim()?.takeIf { it.isNotEmpty() }
+        val writeCharset = resolveWriteCharset(encodingName)
+            ?: return@Tool errEnvelope(
+                "invalid_encoding",
+                "unsupported encoding '$encodingName'; supported: UTF-8, GBK, UTF-16, UTF-16LE, UTF-16BE",
+                hint = "Re-call with one of the supported encoding names, or omit encoding for UTF-8.",
+            )
+
         // ---- Edit mode: old_text + new_text, no full content needed ----
         val oldText = params.optString("old_text")
         if (!oldText.isNullOrEmpty()) {
@@ -111,13 +128,21 @@ fun writeTextFileTool(context: Context): Tool = Tool(
                     "missing_new_text",
                     "new_text is required in edit mode (pass an empty string to delete the anchor)"
                 )
+            if (writeCharset != Charsets.UTF_8) {
+                return@Tool errEnvelope(
+                    "invalid_encoding",
+                    "edit mode is UTF-8 only; encoding=${writeCharset.name()} is not supported there",
+                    hint = "Use a full write with content=... and encoding=${writeCharset.name()}, " +
+                        "or convert the file to UTF-8 and edit it without encoding.",
+                )
+            }
             if (ContentUriSafetyGuard.isContentUri(rawPath)) {
                 return@Tool errEnvelope(
                     "edit_unsupported",
                     "edit mode does not support content:// URIs; use content=… for a full write"
                 )
             }
-            val editPath = AgentWorkspace.expand(rawPath)
+            val editPath = resolveAgentReadPath(rawPath) { context.filesDir }
             PathSafetyGuard.check(editPath)?.let { v -> return@Tool errEnvelope(v.code, v.detail) }
             allFilesAccessGuard(editPath)?.let { return@Tool listOf(UIMessagePart.Text(it)) }
             val editFile = File(editPath)
@@ -133,7 +158,12 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             if (editFile.length() > MAX_EDIT_BYTES) {
                 return@Tool errEnvelope(
                     "file_too_large",
-                    "file is ${editFile.length()} bytes; edit mode caps at $MAX_EDIT_BYTES — use read_file + write_text_file(content=…) for large files"
+                    "file is ${editFile.length()} bytes; edit mode caps at $MAX_EDIT_BYTES",
+                    hint = "Page through it with read_file(offset_bytes=0, max_bytes=1048576), " +
+                        "then follow next_offset_bytes while truncated is true. To change it, " +
+                        "rewrite in chunks with write_text_file: first chunk with " +
+                        "overwrite=true, remaining chunks with append=true — or use a " +
+                        "shell/workspace tool for an in-place edit.",
                 )
             }
             val priorBytes = try {
@@ -185,6 +215,31 @@ fun writeTextFileTool(context: Context): Tool = Tool(
         val content = params.optString("content")
             ?: return@Tool errEnvelope("missing_content", "content is required (or pass old_text + new_text for an anchored edit)")
 
+        if (params.optBoolean("append") == true && writeCharset.name() == "UTF-16") {
+            return@Tool errEnvelope(
+                "invalid_encoding",
+                "append=true with encoding=UTF-16 would write a BOM mid-file",
+                hint = "Append with encoding=UTF-16LE (or UTF-16BE) matching the existing file, " +
+                    "or rewrite the whole file with encoding=UTF-16.",
+            )
+        }
+        val encoded = encodeTextStrict(content, writeCharset)
+            ?: return@Tool errEnvelope(
+                "encoding_unmappable",
+                "content contains characters that ${writeCharset.name()} cannot represent; nothing was written",
+                hint = "Write with encoding=UTF-8 instead, or remove/replace the unrepresentable characters.",
+            )
+        if (encoded.size > MAX_FULL_WRITE_BYTES) {
+            return@Tool errEnvelope(
+                "content_too_large",
+                "content is ${encoded.size} bytes in ${writeCharset.name()}; full write caps at " +
+                    "$MAX_FULL_WRITE_BYTES bytes (1 MiB) per call; nothing was written",
+                hint = "Split the text into chunks of at most 1 MiB: first chunk with " +
+                    "overwrite=true, remaining chunks with append=true (same encoding). " +
+                    "For a small change to an existing file, use edit mode (old_text + new_text) instead.",
+            )
+        }
+
         // content:// path — route through the SAF resolver. append is unsupported on
         // content:// (no universal seek-to-end), so append on a content:// URI is an error.
         if (ContentUriSafetyGuard.isContentUri(rawPath)) {
@@ -194,15 +249,20 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             if (params.optBoolean("append") == true) {
                 return@Tool errEnvelope("append_unsupported", "append is not supported on content:// URIs")
             }
+            val contentOverwrite = params.optBoolean("overwrite") == true
+            val existingDoc = ContentUriResolver.resolve(context, rawPath)
+            contentOverwriteError(existingDoc?.exists() == true, contentOverwrite, "file_exists")
+                ?.let { return@Tool listOf(UIMessagePart.Text(it)) }
             return@Tool try {
                 val os = ContentUriResolver.openOutput(context, rawPath)
                     ?: return@Tool listOf(UIMessagePart.Text(ContentUriResolver.notGrantedEnvelope(rawPath)))
-                val bytes = content.toByteArray(Charsets.UTF_8)
+                val bytes = encoded
                 os.use { it.write(bytes) }
                 listOf(UIMessagePart.Text(buildJsonObject {
                     put("success", true)
                     put("path", rawPath)
                     put("bytes_written", bytes.size)
+                    put("encoding", writeCharset.name())
                     put("appended", false)
                 }.toString()))
             } catch (e: SecurityException) {
@@ -212,7 +272,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             }
         }
 
-        val path = AgentWorkspace.expand(rawPath)
+        val path = resolveAgentReadPath(rawPath) { context.filesDir }
 
         val append = params.optBoolean("append") == true
         val overwrite = params.optBoolean("overwrite") == true
@@ -250,7 +310,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
             )
         }
 
-        val bytes = content.toByteArray(Charsets.UTF_8)
+        val bytes = encoded
         val priorSize = if (file.exists()) file.length() else 0L
 
         return@Tool try {
@@ -263,6 +323,7 @@ fun writeTextFileTool(context: Context): Tool = Tool(
                 put("success", true)
                 put("path", file.absolutePath)
                 put("bytes_written", bytes.size)
+                put("encoding", writeCharset.name())
                 put("appended", append)
                 put("prior_size", priorSize)
                 put("new_size", file.length())
@@ -273,17 +334,69 @@ fun writeTextFileTool(context: Context): Tool = Tool(
     }
 )
 
-private fun errEnvelope(code: String, detail: String): List<UIMessagePart> =
-    ToolErrors.partsFor(code, detail)
+private fun errEnvelope(
+    code: String,
+    detail: String,
+    hint: String? = null,
+): List<UIMessagePart> =
+    ToolErrors.partsFor(code, detail, hint = hint)
 
 /** Edit-mode size cap: above this, a full read+replace risks OOM on a phone. */
 private const val MAX_EDIT_BYTES = 2L * 1024 * 1024
 
-internal fun shouldAutoCreateParent(rawPath: String, expandedPath: String): Boolean =
-    rawPath.startsWith("~/") ||
+/**
+ * Full-write cap per call, in encoded bytes. Matches the read side's 1 MiB
+ * page (read_file max_bytes), so anything written in one call can be read
+ * back in one call; larger text goes through append chunks or edit mode.
+ */
+internal const val MAX_FULL_WRITE_BYTES = 1024 * 1024
+
+/**
+ * Charset for a full write, or null for an unsupported [name]. The write
+ * side deliberately accepts the same family the read side can decode
+ * (UTF-8 with BOM detection, GBK / UTF-16 via the encoding hint) instead
+ * of every JVM charset, so a typo fails loudly instead of producing a
+ * file nothing else in the tool surface expects.
+ */
+internal fun resolveWriteCharset(name: String?): Charset? = when (
+    name?.trim()?.uppercase()?.replace('_', '-')
+) {
+    null, "", "UTF-8", "UTF8" -> Charsets.UTF_8
+    "GBK" -> Charset.forName("GBK")
+    "UTF-16", "UTF16" -> Charsets.UTF_16
+    "UTF-16LE" -> Charsets.UTF_16LE
+    "UTF-16BE" -> Charsets.UTF_16BE
+    else -> null
+}
+
+/**
+ * Strict encode; null when [content] holds characters [charset] cannot
+ * represent. A lenient encode would silently write '?' replacements and
+ * corrupt the text, so the caller refuses the whole write instead.
+ */
+internal fun encodeTextStrict(content: String, charset: Charset): ByteArray? = try {
+    val buffer = charset.newEncoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .encode(java.nio.CharBuffer.wrap(content))
+    ByteArray(buffer.remaining()).also { buffer.get(it) }
+} catch (_: CharacterCodingException) {
+    null
+}
+
+internal fun shouldAutoCreateParent(rawPath: String, expandedPath: String): Boolean {
+    // file:// prefix and "/./" segments name the same alias target.
+    var normalized = stripFileUriPrefix(rawPath)
+    while (normalized.contains("/./")) normalized = normalized.replace("/./", "/")
+    if (normalized.endsWith("/.")) normalized = normalized.dropLast(2)
+    return normalized.startsWith("~/") ||
+        normalized == "/skills" || normalized.startsWith("/skills/") ||
+        normalized == "/upload" || normalized.startsWith("/upload/") ||
+        normalized == "/tool_outputs" || normalized.startsWith("/tool_outputs/") ||
         expandedPath.startsWith("/storage/emulated/0/Documents/Yao/") ||
         expandedPath.startsWith("/storage/emulated/0/Download/Yao/") ||
         expandedPath.startsWith("/storage/emulated/0/Pictures/Yao/")
+}
 
 /** Strict UTF-8 decode; null when [bytes] is not valid UTF-8. */
 internal fun decodeUtf8Strict(bytes: ByteArray): String? = try {

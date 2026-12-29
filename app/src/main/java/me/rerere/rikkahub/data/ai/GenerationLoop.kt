@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import me.rerere.ai.agent.ApprovalReview
 import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.withRetry
 import me.rerere.ai.core.MessageRole
@@ -427,6 +428,16 @@ class GenerationLoop(
         // closure that reads ToolApprovalAllowList + ToolApprovalPreferences. Default
         // returns false so callers that don't care still get vanilla approval gating.
         isToolAutoApproved: suspend (toolName: String) -> Boolean = { false },
+        // 工具调用预审：等待确认的调用先经快速模型预审，只有明确放行才直接执行。
+        // [isToolAutoApprovalEnabled] 每次新鲜读取（开关默认关；关闭后已放行未执行的
+        // 调用恢复人工确认）；[reviewToolApprovals] 返回各调用 id 的预审结果，
+        // 没有结果/未放行都保持等待确认。默认不预审，调用方不关心时行为不变。
+        isToolAutoApprovalEnabled: () -> Boolean = { false },
+        reviewToolApprovals: suspend (
+            history: List<UIMessage>,
+            calls: List<UIMessagePart.Tool>,
+            tools: List<Tool>,
+        ) -> Map<String, ApprovalReview> = { _, _, _ -> emptyMap() },
         // Optional per-call addendum appended to the system prompt. Used by surfaces that
         // need the model to know runtime context (e.g. "you're talking via Telegram, the
         // chat_id is 12345") without polluting the user message body — without this the
@@ -512,6 +523,8 @@ class GenerationLoop(
                 onBeforeModelRequest = onBeforeModelRequest,
                 hasQueuedMessages = hasQueuedMessages,
                 isToolAutoApproved = isToolAutoApproved,
+                isToolAutoApprovalEnabled = isToolAutoApprovalEnabled,
+                reviewToolApprovals = reviewToolApprovals,
                 systemAddendum = systemAddendum,
                 conversationSystemPrompt = conversationSystemPrompt,
                 conversationId = conversationId,
@@ -742,6 +755,7 @@ internal fun appendApprovalProvenance(
         when (approvalState) {
             ToolApprovalState.Auto -> "[approval: auto]"
             is ToolApprovalState.Approved -> "[approval: approved-by-user]"
+            is ToolApprovalState.AutoApproved -> "[approval: auto-approved-by-fast-model]"
             ToolApprovalState.Pending -> "[approval: pending]"
             is ToolApprovalState.Denied -> "[approval: denied-by-user]"
             is ToolApprovalState.Interrupted -> "[approval: interrupted]"

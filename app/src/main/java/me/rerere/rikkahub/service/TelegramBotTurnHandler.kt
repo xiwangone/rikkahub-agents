@@ -3,6 +3,7 @@ package me.rerere.rikkahub.service
 
 import kotlin.uuid.Uuid
 
+import me.rerere.rikkahub.data.ai.ConversationOrigin
 import me.rerere.rikkahub.data.log.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -271,7 +272,7 @@ private suspend fun TelegramBotService.prepareAndSendTelegramTurnInput(
             ?.currentMessages
             ?.size ?: 0
 
-    chatService.sendMessage(convId, parts)
+    chatService.sendMessage(convId, parts, origin = ConversationOrigin.TELEGRAM)
     return baselineMessageCount
 }
 

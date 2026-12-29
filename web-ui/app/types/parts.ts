@@ -6,6 +6,7 @@ export type ToolApprovalState =
   | { type: "auto" }
   | { type: "pending" }
   | { type: "approved" }
+  | { type: "auto_approved"; reason?: string }
   | { type: "denied"; reason: string }
   | { type: "answered"; answer: string };
 

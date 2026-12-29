@@ -22,7 +22,8 @@ class McpAlwaysAllowExclusionTest {
     }
 
     @Test fun `other side-effecting MCP tools allow always-allow`() {
-        assertTrue(ToolApprovalDefaults.allowsAlwaysAllow("mcp_delete"))
+        // mcp_delete is delete-class: per-call confirmation, no standing grant.
+        assertFalse(ToolApprovalDefaults.allowsAlwaysAllow("mcp_delete"))
         assertTrue(ToolApprovalDefaults.allowsAlwaysAllow("mcp_set_enabled"))
         assertTrue(ToolApprovalDefaults.allowsAlwaysAllow("mcp_set_tool_approval"))
     }

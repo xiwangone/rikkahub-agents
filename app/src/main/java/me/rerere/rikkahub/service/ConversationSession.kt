@@ -72,6 +72,12 @@ class ConversationSession(
     /** 当前活跃的生成任务（含接续链）。停止生成时全部取消。 */
     private val activeJobs = java.util.Collections.synchronizedSet(mutableSetOf<Job>())
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
+
+    // 用户已点停止、生成任务还在收尾（落最终形状/等工具协程退出）的窗口。
+    // UI 生成态看这个标记立即停转，不必等 job 完成才清；job 本身语义不变，
+    // 发送/审批等逻辑仍按 job 存在与否判断，避免收尾期并发写入。
+    private val _stopping = MutableStateFlow(false)
+    val stopping: StateFlow<Boolean> = _stopping.asStateFlow()
     val isGenerating: Boolean get() = _generationJob.value?.isActive == true
     val isInUse: Boolean get() = refCount.get() > 0 || isGenerating || _generationJob.value != null
 
@@ -118,6 +124,7 @@ class ConversationSession(
      */
     @Synchronized
     fun setJob(job: Job?, cancelPrevious: Boolean = true) {
+        if (job != null) _stopping.value = false
         val previous = _generationJob.getAndUpdate { job }
         if (cancelPrevious && previous != null) {
             if (previous.isActive) {
@@ -137,6 +144,7 @@ class ConversationSession(
             activeJobs.remove(job)
             if (!cancelPrevious && cause is CancellationException) previous?.cancel()
             if (_generationJob.compareAndSet(job, null)) {
+                _stopping.value = false
                 if (refCount.get() <= 0) {
                     scheduleIdleCheck()
                 }
@@ -146,6 +154,11 @@ class ConversationSession(
 
     /** 取消所有活跃生成任务（含接续链），返回被取消的任务快照。 */
     fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
+        if (jobs.isNotEmpty()) {
+            // 先置停止标记再取消：UI 同帧停转，处理状态文案一并清掉。
+            _stopping.value = true
+            processingStatus.value = null
+        }
         jobs.asReversed().forEach { it.cancel() }
     }
 
@@ -175,6 +188,7 @@ class ConversationSession(
     }
 
     fun cleanup() {
+        _stopping.value = false
         val job = _generationJob.getAndUpdate { null }
         job?.cancel()
         idleCheckJob?.cancel()

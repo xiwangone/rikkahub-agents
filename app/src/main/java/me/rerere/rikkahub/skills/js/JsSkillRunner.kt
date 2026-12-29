@@ -6,6 +6,7 @@ import android.content.Context
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -198,6 +199,16 @@ class JsSkillRunner(private val context: Context) {
                     }
                 }
                 wv.webViewClient = object : WebViewClient() {
+                    // 渲染进程失效后脚本不可能再回结果，立即失败而不是等满超时，
+                    // 也不让整个 App 跟着退出。
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        AppLog.e(TAG, "onRenderProcessGone: didCrash=${detail.didCrash()}")
+                        deferred.completeExceptionally(
+                            IllegalStateException("WebView renderer gone (didCrash=${detail.didCrash()})"),
+                        )
+                        return true
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest,

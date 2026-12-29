@@ -40,6 +40,7 @@ fun toastTool(
             required = listOf("text")
         )
     },
+    needsApproval = { true },
     execute = {
         wakeScreenIfNeeded(context)
         val params = (it.jsonObjectOrNull ?: JsonObject(emptyMap()))
