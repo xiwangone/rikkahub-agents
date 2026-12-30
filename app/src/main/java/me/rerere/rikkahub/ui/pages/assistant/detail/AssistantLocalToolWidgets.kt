@@ -190,8 +190,13 @@ internal fun rememberKeyboardProbe(): KeyboardProbe? {
     }
 }
 
+/**
+ * 键盘卡片 supporting 区的状态行（圆点 + 状态文案）。模式开关、共存说明
+ * 等详情放卡片下方全宽区（[KeyboardStatusDetails]），不挤在 supporting
+ * 中列里，否则模式开关与主开关不在同一右列、说明文案被挤成窄列。
+ */
 @Composable
-internal fun KeyboardStatusRowSubtitle() {
+internal fun KeyboardStatusLine() {
     val selected = rememberKeyboardProbe()
     val modePreferences = org.koin.compose.koinInject<KeyboardModePreferences>()
     val foregroundMode by modePreferences.foregroundFlow()
@@ -262,20 +267,29 @@ internal fun KeyboardStatusRowSubtitle() {
             }
         }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        androidx.compose.foundation.layout.Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            androidx.compose.foundation.Canvas(modifier = Modifier.size(10.dp)) {
-                drawCircle(color = dotColor)
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    androidx.compose.foundation.layout.Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.size(10.dp)) {
+            drawCircle(color = dotColor)
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 键盘卡片下方全宽详情区：引导按钮、模式开关、共存说明、版本更新。 */
+@Composable
+internal fun KeyboardStatusDetails() {
+    val selected = rememberKeyboardProbe()
+    val modePreferences = org.koin.compose.koinInject<KeyboardModePreferences>()
+    val foregroundMode by modePreferences.foregroundFlow()
+        .collectAsStateWithLifecycle(initialValue = false)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         KeyboardGuideButton(selected, foregroundMode)
         KeyboardModeRow(selected, foregroundMode, modePreferences)
         KeyboardCoexistNote(selected, foregroundMode)
@@ -533,39 +547,39 @@ internal fun KeyboardModeRow(
     val scope = rememberCoroutineScope()
     val guideFailedText =
         stringResource(R.string.assistant_page_local_tools_keyboard_guide_failed)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    // 标题 + 开关一行，开关右对齐与卡片主开关同列；说明文案在下方全宽
+    // 分段，不与开关同行挤成窄列。
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = stringResource(
                     R.string
                         .assistant_page_local_tools_keyboard_mode_foreground_title,
                 ),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
             )
-            Text(
-                text = stringResource(
-                    R.string
-                        .assistant_page_local_tools_keyboard_mode_foreground_desc,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Switch(
+                checked = foregroundMode,
+                onCheckedChange = { foreground ->
+                    scope.launch { modePreferences.setForeground(foreground) }
+                    if (!showImePicker(ctx)) {
+                        toaster.show(guideFailedText, type = ToastType.Error)
+                    }
+                },
             )
         }
-        Switch(
-            checked = foregroundMode,
-            onCheckedChange = { foreground ->
-                scope.launch { modePreferences.setForeground(foreground) }
-                if (!showImePicker(ctx)) {
-                    toaster.show(guideFailedText, type = ToastType.Error)
-                }
-            },
+        Text(
+            text = stringResource(
+                R.string
+                    .assistant_page_local_tools_keyboard_mode_foreground_desc,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

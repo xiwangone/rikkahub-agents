@@ -1228,7 +1228,7 @@
   <string name="setting_provider_page_api_path">مسار API</string>
   <string name="setting_provider_page_avaliable_models">النماذج المتاحة</string>
   <string name="setting_provider_page_balance_api_path">مسار API للرصيد</string>
-  <string name="setting_provider_page_balance_info">\"الحصول على رصيد الحساب \"</string>
+  <string name="setting_provider_page_balance_info">الحصول على رصيد الحساب</string>
   <string name="setting_provider_page_balance_json_key">مفتاح Json للنتيجة</string>
   <string name="setting_provider_page_balance_fields">حقول الرصيد (متعددة الأسطر)</string>
   <string name="setting_provider_page_balance_add_field">إضافة حقل</string>

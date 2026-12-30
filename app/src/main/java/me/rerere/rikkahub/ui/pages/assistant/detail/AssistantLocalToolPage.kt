@@ -869,13 +869,15 @@ private fun AssistantLocalToolContent(
                 },
             )
             val kbChecked = assistant.localTools.contains(LocalToolOption.KeyboardControl)
-            item(
+            // formItem：状态行留 supporting，模式开关等详情进下方全宽区，
+            // 模式开关与主开关同右列对齐，说明文案不被挤成窄列
+            formItem(
                 leadingContent = { ToolOptionGroupIcon(LocalToolOption.KeyboardControl, kbChecked) },
                 headlineContent = {
                     Text(stringResource(R.string.assistant_page_local_tools_keyboard_title))
                 },
                 supportingContent = {
-                    KeyboardStatusRowSubtitle()
+                    KeyboardStatusLine()
                 },
                 trailingContent = {
                     PermissionedSwitch(
@@ -889,7 +891,9 @@ private fun AssistantLocalToolContent(
                         },
                     )
                 },
-            )
+            ) {
+                KeyboardStatusDetails()
+            }
         }
 
         // Hardware control section

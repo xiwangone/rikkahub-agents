@@ -1504,7 +1504,7 @@
   <string name="setting_provider_page_tool_name_prefix">Tool Name Prefix (e.g. rh_ for OpenClaw)</string>
   <string name="setting_provider_page_avaliable_models">Avaliable Models</string>
   <string name="setting_provider_page_balance_api_path">Balance API Path</string>
-  <string name="setting_provider_page_balance_info">\"Get account balance \"</string>
+  <string name="setting_provider_page_balance_info">Get account balance</string>
   <string name="setting_provider_page_balance_json_key">Result Json Key</string>
   <string name="setting_provider_page_balance_fields">Balance fields (multi-line)</string>
   <string name="setting_provider_page_balance_add_field">Add field</string>
