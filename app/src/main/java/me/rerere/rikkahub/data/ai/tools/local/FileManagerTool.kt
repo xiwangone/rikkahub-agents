@@ -406,7 +406,9 @@ internal fun allFilesAccessGuard(
     rawPath: String,
     sdkInt: Int = Build.VERSION.SDK_INT,
     packageName: String = BuildConfig.APPLICATION_ID,
-    isManager: () -> Boolean = { Environment.isExternalStorageManager() },
+    isManager: () -> Boolean = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else false
+    },
 ): String? {
     if (sdkInt < Build.VERSION_CODES.R) return null
     // Path-shape check first so JVM unit tests on /tmp paths never call

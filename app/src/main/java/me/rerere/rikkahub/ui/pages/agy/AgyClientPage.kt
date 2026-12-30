@@ -326,174 +326,174 @@ fun AgyClientPage(hostName: String) {
         try {
         val client = agyChannelFor(
             me.rerere.rikkahub.data.ai.tools.local.AgyChannelConfig(
-            channel = settings.agyChannel,
-            sshHostName = hostName,
-            sandboxRoot = settings.agySandboxRoot,
-            directHost = settings.agyDirectHost,
-            directPort = settings.agyDirectPort,
-            directTokenRef = settings.agyDirectTokenRef,
-            context = context.applicationContext,
-            repo = repo,
-            vaultRepository = vaultRepo,
-            workspaceManager = workspaceManager,
-            workspaceRepository = workspaceRepository,
+                channel = settings.agyChannel,
+                sshHostName = hostName,
+                sandboxRoot = settings.agySandboxRoot,
+                directHost = settings.agyDirectHost,
+                directPort = settings.agyDirectPort,
+                directTokenRef = settings.agyDirectTokenRef,
+                context = context.applicationContext,
+                repo = repo,
+                vaultRepository = vaultRepo,
+                workspaceManager = workspaceManager,
+                workspaceRepository = workspaceRepository,
+            )
         )
-        )
-            // Precheck sign-in by exit code before starting the agent, so a
-            // signed-out host fails here with a clear state instead of
-            // hanging inside authenticate.
-            when (val bind = client.probeBindState()) {
-                is AgyBindState.SignedIn -> Unit
-                is AgyBindState.NotInstalled ->
-                    throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
-                        bind.detail.ifBlank { resources.getString(R.string.agy_client_not_installed) },
-                    )
-                is AgyBindState.Failed ->
-                    throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
-                        bind.message,
-                    )
-                else -> throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
-                    resources.getString(R.string.agy_client_not_signed_in),
-                )
-            }
-            channelClient = client
-            if (!agyCwdLooksValid(cwd)) {
+        // Precheck sign-in by exit code before starting the agent, so a
+        // signed-out host fails here with a clear state instead of
+        // hanging inside authenticate.
+        when (val bind = client.probeBindState()) {
+            is AgyBindState.SignedIn -> Unit
+            is AgyBindState.NotInstalled ->
                 throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
-                    resources.getString(R.string.agy_default_cwd_invalid),
+                    bind.detail.ifBlank { resources.getString(R.string.agy_client_not_installed) },
                 )
-            }
-            if (cwd.isBlank()) cwd = client.remoteHome()
-            // MCP mount (opt-in): start the app endpoint for this session
-            // only. Direct channel needs LAN reachability; SSH and sandbox
-            // stay on loopback (reverse forward / shared namespace).
-            val mount = if (settings.agyMcpMountEnabled) {
-                runCatching {
-                    AgyMcpHttpServer(
-                        AgyMcpToolProvider(memoryRepo, vaultRepo),
-                        bindAllInterfaces = settings.agyChannel == "direct",
-                    ).also { it.start() }
-                }.onFailure { e ->
-                    if (e is CancellationException) throw e
-                    folder.addNotice(
-                        resources.getString(R.string.agy_mcp_mount_failed, e.message ?: ""),
-                    )
-                }.getOrNull()
-            } else {
-                null
-            }
-            mcpServer = mount
-            val opened = client.openClientSession(
-                acpCommandWithTurbo(
-                    settings.acpSubagentCommand.trim().ifBlank { "agy acp --process-per-session" },
-                    agyTurboFor(
-                        settings.agyTurboByChannel,
-                        settings.agyTurboEnabled,
-                        agyChannelKey(
-                            settings.agyChannel, hostName, settings.agySandboxRoot,
-                            settings.agyDirectHost, settings.agyDirectPort,
-                        ),
+            is AgyBindState.Failed ->
+                throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
+                    bind.message,
+                )
+            else -> throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
+                resources.getString(R.string.agy_client_not_signed_in),
+            )
+        }
+        channelClient = client
+        if (!agyCwdLooksValid(cwd)) {
+            throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
+                resources.getString(R.string.agy_default_cwd_invalid),
+            )
+        }
+        if (cwd.isBlank()) cwd = client.remoteHome()
+        // MCP mount (opt-in): start the app endpoint for this session
+        // only. Direct channel needs LAN reachability; SSH and sandbox
+        // stay on loopback (reverse forward / shared namespace).
+        val mount = if (settings.agyMcpMountEnabled) {
+            runCatching {
+                AgyMcpHttpServer(
+                    AgyMcpToolProvider(memoryRepo, vaultRepo),
+                    bindAllInterfaces = settings.agyChannel == "direct",
+                ).also { it.start() }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                folder.addNotice(
+                    resources.getString(R.string.agy_mcp_mount_failed, e.message ?: ""),
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+        mcpServer = mount
+        val opened = client.openClientSession(
+            acpCommandWithTurbo(
+                settings.acpSubagentCommand.trim().ifBlank { "agy acp --process-per-session" },
+                agyTurboFor(
+                    settings.agyTurboByChannel,
+                    settings.agyTurboEnabled,
+                    agyChannelKey(
+                        settings.agyChannel, hostName, settings.agySandboxRoot,
+                        settings.agyDirectHost, settings.agyDirectPort,
                     ),
                 ),
-                mount?.port,
-            )
-            if (mount != null) {
-                val url = when {
-                    settings.agyChannel == "direct" ->
-                        agyMcpLanUrl(mount.port)
-                    opened.mcpRemotePort != null ->
-                        "http://127.0.0.1:" + opened.mcpRemotePort + "/mcp"
-                    else -> null
-                }
-                if (url != null) {
-                    mcpServers = kotlinx.serialization.json.JsonArray(
-                        listOf(agyMcpServersEntry(url, mount.token)),
-                    )
-                    folder.addNotice(resources.getString(R.string.agy_mcp_mounted))
-                } else {
-                    folder.addNotice(
-                        resources.getString(R.string.agy_mcp_mount_failed, resources.getString(R.string.agy_client_channel)),
-                    )
-                    mount.close()
-                    mcpServer = null
-                }
-                refreshItems()
+            ),
+            mount?.port,
+        )
+        if (mount != null) {
+            val url = when {
+                settings.agyChannel == "direct" ->
+                    agyMcpLanUrl(mount.port)
+                opened.mcpRemotePort != null ->
+                    "http://127.0.0.1:" + opened.mcpRemotePort + "/mcp"
+                else -> null
             }
-            session = opened
-            scope.launch {
-                opened.events.collect { event ->
-                    try {
-                    when (event) {
-                        is AgyClientEvent.SessionUpdate -> {
-                            folder.onSessionUpdate(event.params)
-                            refreshItems()
-                        }
-                        is AgyClientEvent.PermissionRequest -> {
-                            pendingPermission = PendingPermission(
-                                event.requestId,
-                                event.params,
-                                acpPermissionOptions(event.params),
-                            )
-                            notifyPermission(acpPermissionSummary(event.params, null))
-                        }
-                        is AgyClientEvent.AgentExited -> {
-                            errorText = event.detail.ifBlank { resources.getString(R.string.agy_client_agent_exited) }
-                            busy = false
-                            disconnected = true
-                            val resumeId = sessionId
-                            session = null
-                            runCatching { mcpServer?.close() }
-                            mcpServer = null
-                            // Keep the conversation alive across a dropped
-                            // channel: bounded backoff, then manual retry.
-                            scope.launch {
-                                while (true) {
-                                    val nextAttempt = reconnectAttempt + 1
-                                    val wait = acpReconnectDelayMillis(
-                                        nextAttempt,
-                                        settings.agyReconnectMaxAttempts,
-                                        settings.agyReconnectBaseDelaySeconds,
-                                    ) ?: break
-                                    reconnectAttempt = nextAttempt
-                                    delay(wait)
-                                    connect(resumeId)
-                                    if (!disconnected) break
-                                }
+            if (url != null) {
+                mcpServers = kotlinx.serialization.json.JsonArray(
+                    listOf(agyMcpServersEntry(url, mount.token)),
+                )
+                folder.addNotice(resources.getString(R.string.agy_mcp_mounted))
+            } else {
+                folder.addNotice(
+                    resources.getString(R.string.agy_mcp_mount_failed, resources.getString(R.string.agy_client_channel)),
+                )
+                mount.close()
+                mcpServer = null
+            }
+            refreshItems()
+        }
+        session = opened
+        scope.launch {
+            opened.events.collect { event ->
+                try {
+                when (event) {
+                    is AgyClientEvent.SessionUpdate -> {
+                        folder.onSessionUpdate(event.params)
+                        refreshItems()
+                    }
+                    is AgyClientEvent.PermissionRequest -> {
+                        pendingPermission = PendingPermission(
+                            event.requestId,
+                            event.params,
+                            acpPermissionOptions(event.params),
+                        )
+                        notifyPermission(acpPermissionSummary(event.params, null))
+                    }
+                    is AgyClientEvent.AgentExited -> {
+                        errorText = event.detail.ifBlank { resources.getString(R.string.agy_client_agent_exited) }
+                        busy = false
+                        disconnected = true
+                        val resumeId = sessionId
+                        session = null
+                        runCatching { mcpServer?.close() }
+                        mcpServer = null
+                        // Keep the conversation alive across a dropped
+                        // channel: bounded backoff, then manual retry.
+                        scope.launch {
+                            while (true) {
+                                val nextAttempt = reconnectAttempt + 1
+                                val wait = acpReconnectDelayMillis(
+                                    nextAttempt,
+                                    settings.agyReconnectMaxAttempts,
+                                    settings.agyReconnectBaseDelaySeconds,
+                                ) ?: break
+                                reconnectAttempt = nextAttempt
+                                delay(wait)
+                                connect(resumeId)
+                                if (!disconnected) break
                             }
                         }
                     }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: IllegalStateException) {
-                        AppLog.w("AgyClientPage", "event failed: ${e.message}")
-                        errorText = e.message ?: e.javaClass.simpleName
-                        busy = false
-                    }
+                }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    AppLog.w("AgyClientPage", "event failed: ${e.message}")
+                    errorText = e.message ?: e.javaClass.simpleName
+                    busy = false
                 }
             }
-            opened.initializeAndAuthenticate()
-            val listResult = runCatching {
-                opened.request("session/list", acpSessionListParams(null))
-            }.getOrNull()
-            if (listResult != null) sessions = acpParseSessionList(listResult)
-            // Reconnect restores the same conversation via session/load so
-            // history replays into the existing list; only a fresh entry
-            // starts a new session.
-            val newResult = if (resumeSessionId != null) {
-                opened.request(
-                    "session/load",
-                    acpSessionLoadParams(resumeSessionId, cwd, mcpServers),
-                )
-            } else {
-                opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
-            }
-            sessionId = resumeSessionId ?: newResult["sessionId"]?.let {
-                (it as? kotlinx.serialization.json.JsonPrimitive)?.content
-            }
-            opened.activeSessionId = sessionId
-            applySessionOptions(newResult)
-            disconnected = false
-            reconnectAttempt = 0
-            if (resumeSessionId == null) applySessionDefaults(opened, sessionId)
+        }
+        opened.initializeAndAuthenticate()
+        val listResult = runCatching {
+            opened.request("session/list", acpSessionListParams(null))
+        }.getOrNull()
+        if (listResult != null) sessions = acpParseSessionList(listResult)
+        // Reconnect restores the same conversation via session/load so
+        // history replays into the existing list; only a fresh entry
+        // starts a new session.
+        val newResult = if (resumeSessionId != null) {
+            opened.request(
+                "session/load",
+                acpSessionLoadParams(resumeSessionId, cwd, mcpServers),
+            )
+        } else {
+            opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
+        }
+        sessionId = resumeSessionId ?: newResult["sessionId"]?.let {
+            (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+        }
+        opened.activeSessionId = sessionId
+        applySessionOptions(newResult)
+        disconnected = false
+        reconnectAttempt = 0
+        if (resumeSessionId == null) applySessionDefaults(opened, sessionId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {

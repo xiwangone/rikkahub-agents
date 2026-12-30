@@ -174,6 +174,12 @@ private fun WebViewHost(
             errorCodeTemplate = stringResource(R.string.browser_error_code),
         ),
     )
+    // Download / renderer-gone toasts: resolve in the Composable scope so the
+    // WebView callbacks never query resources off LocalContext (stale on config change).
+    val downloadBlockedSchemeText = rememberUpdatedState(stringResource(R.string.browser_download_blocked_scheme))
+    val downloadBlockedPrivateText = rememberUpdatedState(stringResource(R.string.browser_download_blocked_private))
+    val downloadFailedText = rememberUpdatedState(stringResource(R.string.browser_download_failed))
+    val rendererGoneText = rememberUpdatedState(stringResource(R.string.webview_renderer_gone))
     // Construct the WebView ONCE — `remember` survives recomp + (with key=Unit) survives
     // configuration changes (the Activity declares `configChanges` so the system never
     // recreates us). Recreating per-recomp would reset history, scroll, and JS state.
@@ -211,7 +217,7 @@ private fun WebViewHost(
                 // URL and other schemes must not reach DownloadManager.
                 if (!isHttpOrHttpsUrl(url)) {
                     AppLog.w("RikkaWebView", "download dropped: non-http(s) scheme")
-                    ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_blocked_scheme))
+                    ctx.showToastOnMainThread(downloadBlockedSchemeText.value)
                     return@setDownloadListener
                 }
                 // 模型驱动会话的下载与页面请求同一道私网闸：字面量在此同步判，
@@ -219,7 +225,7 @@ private fun WebViewHost(
                 // 绕过拦截层去连私网地址。
                 if (isPrivateTargetRequestBlocked(Uri.parse(url))) {
                     AppLog.w("RikkaWebView", "download dropped: private target in model-driven session")
-                    ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_blocked_private))
+                    ctx.showToastOnMainThread(downloadBlockedPrivateText.value)
                     return@setDownloadListener
                 }
                 val fileName = sanitizeDownloadFileName(
@@ -245,10 +251,10 @@ private fun WebViewHost(
                             "RikkaWebView",
                             "download dropped: host resolves to a private address in model-driven session",
                         )
-                        ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_blocked_private))
+                        ctx.showToastOnMainThread(downloadBlockedPrivateText.value)
                     } else if (dm == null) {
                         AppLog.w("RikkaWebView", "download dropped: DownloadManager unavailable")
-                        ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_failed))
+                        ctx.showToastOnMainThread(downloadFailedText.value)
                     } else {
                         runCatching { dm.enqueue(request) }
                             .onSuccess {
@@ -256,7 +262,7 @@ private fun WebViewHost(
                             }
                             .onFailure { error ->
                                 AppLog.w("RikkaWebView", "download enqueue failed: ${error.message}")
-                                ctx.showToastOnMainThread(ctx.getString(R.string.browser_download_failed))
+                                ctx.showToastOnMainThread(downloadFailedText.value)
                             }
                     }
                 }.apply { isDaemon = true; name = "browser-download-guard" }.start()
@@ -272,7 +278,7 @@ private fun WebViewHost(
                 // 本实例此后不可用，明示用户重开浏览器页，不静默留白屏。
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     AppLog.e("RikkaWebView", "onRenderProcessGone: didCrash=${detail.didCrash()}")
-                    ctx.showToastOnMainThread(ctx.getString(R.string.webview_renderer_gone))
+                    ctx.showToastOnMainThread(rendererGoneText.value)
                     return true
                 }
 
