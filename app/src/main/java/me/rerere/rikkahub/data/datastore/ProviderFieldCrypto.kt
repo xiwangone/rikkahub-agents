@@ -396,12 +396,48 @@ private fun Model.withDecryptedSecrets(ownerId: String): Model = copy(
 internal fun withRedactedProviderSecretsForBackup(settings: Settings): Settings =
     settings.copy(providers = settings.providers.map { it.withRedactedSecretsForBackup() })
 
+private val backupVaultRef = Regex("""\$\$[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_.\-]+)?""")
+private val backupBalanceTemplate = Regex("""\{\{\s*(?:apiKey|baseUrl)\s*\}\}""")
+
+// 凭证引用只认整串形态（$$名字 / $$名字.字段）；引用后混字面内容按明文脱敏。
+private fun redactBackupSecret(v: String): String = if (backupVaultRef.matches(v.trim())) v else ""
+
+// 余额头/体：纯模板、纯引用与结构性字面（Bearer 前缀、JSON 键名与标点）可保留；
+// 模板与字面内容混写时无法区分字面部分是否敏感，整段脱敏，不整段保留。
+private fun redactBackupBalanceValue(v: String): String {
+    val safeLiteralValues = setOf(
+        "application/json",
+        "application/x-www-form-urlencoded",
+        "text/plain",
+        "*/*",
+    )
+    if (v.isBlank() || v.trim().lowercase() in safeLiteralValues) return v
+    if (!backupBalanceTemplate.containsMatchIn(v) && !backupVaultRef.containsMatchIn(v)) return ""
+    var remainder = backupBalanceTemplate.replace(v, "")
+    remainder = backupVaultRef.replace(remainder, "")
+    // JSON 键名是结构不是值；其余字母/数字字面一律视为可能敏感。
+    remainder = Regex(""""[A-Za-z0-9_.\- ]+"\s*:""").replace(remainder, "")
+    remainder = Regex("""(?i)\b(?:Bearer|Basic)\b""").replace(remainder, "")
+    return if (remainder.all { it.isWhitespace() || it in "{}[]\"':,._-/=+;()" }) v else ""
+}
+
+// 余额地址：路径本身是非敏感配置保留；查询串里敏感参数的字面值脱敏，模板值保留。
+private fun redactBackupBalancePath(v: String): String =
+    Regex("""([?&](?:api[_-]?key|access[_-]?token|key|token|secret|password|auth)=)([^&]*)""")
+        .replace(v) { match ->
+            val value = match.groupValues[2]
+            if (backupBalanceTemplate.containsMatchIn(value) || backupVaultRef.matches(value)) {
+                match.value
+            } else {
+                match.groupValues[1]
+            }
+        }
+
 internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
-    fun redact(v: String): String = if (v.startsWith(VAULT_REF_PREFIX)) v else ""
-    // 余额头/体：模板与凭证引用不含明文密钥可保留，字面值一律脱敏（与自定义请求头同口径）。
-    fun redactBalance(v: String): String =
-        if (v.startsWith(VAULT_REF_PREFIX) || v.contains("{{")) v else ""
+    fun redact(v: String): String = redactBackupSecret(v)
+    fun redactBalance(v: String): String = redactBackupBalanceValue(v)
     val cleanBalance = balanceOption.copy(
+        apiPath = redactBackupBalancePath(balanceOption.apiPath),
         headers = balanceOption.headers.map { h -> h.copy(value = redactBalance(h.value)) },
         body = redactBalance(balanceOption.body),
     )

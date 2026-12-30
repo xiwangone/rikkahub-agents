@@ -473,4 +473,38 @@ class ProviderFieldEncryptionTest {
         assertEquals("", balance.body)
         assertEquals("POST", balance.method)
     }
+
+    @Test
+    fun `backup export redacts mixed template and literal balance values`() {
+        val provider = ProviderSetting.OpenAI(
+            id = openAiId,
+            name = "BalanceMixedRedact",
+            customHeaders = listOf(
+                CustomHeader("X-Vault-Mixed", "\$\$VAULT_REF synthetic-custom-secret"),
+            ),
+            balanceOption = BalanceOption(
+                enabled = true,
+                apiPath = "/credits?key=synthetic-path-secret&region=eu",
+                method = "POST",
+                headers = listOf(
+                    CustomHeader("Authorization", "Bearer {{apiKey}} synthetic-header-secret"),
+                    CustomHeader("X-Pure-Template", "{{apiKey}}"),
+                    CustomHeader("Content-Type", "application/json"),
+                    CustomHeader("X-Vault", "\$\$VAULT_REF"),
+                    CustomHeader("X-Vault-Mixed", "\$\$VAULT_REF synthetic-balance-secret"),
+                ),
+                body = "{\"token\":\"{{apiKey}}\",\"extra\":\"synthetic-body-secret\"}",
+            ),
+        )
+        val exported = withRedactedProviderSecretsForBackup(Settings(providers = listOf(provider)))
+        val balance = exported.providers.single().balanceOption
+        assertEquals("", balance.headers[0].value)
+        assertEquals("{{apiKey}}", balance.headers[1].value)
+        assertEquals("application/json", balance.headers[2].value)
+        assertEquals("\$\$VAULT_REF", balance.headers[3].value)
+        assertEquals("", balance.headers[4].value)
+        assertEquals("", balance.body)
+        assertEquals("/credits?key=&region=eu", balance.apiPath)
+        assertEquals("", exported.providers.single().customHeaders.single().value)
+    }
 }
