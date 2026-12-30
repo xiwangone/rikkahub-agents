@@ -2968,10 +2968,10 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">去系统设置启用</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">切换键盘</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">打不开系统键盘设置</string>
-  <string name="assistant_page_local_tools_keyboard_coexist_note">系统同一时间只能有一个默认输入法，配套键盘与主用输入法是轮流使用、不是同时生效。长按空格或点地球键可快速切换；智能体操作时切到 Yao 键盘，用完再切回主用输入法。</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">系统只能有一个默认输入法，两键盘轮流使用。长按空格或点地球键切换。</string>
   <string name="assistant_page_local_tools_keyboard_open_status">打开连接状态页</string>
   <string name="assistant_page_local_tools_keyboard_mode_foreground_title">前台模式</string>
-  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">开：设为默认输入法，正常打字且智能体可直接输入。关（后台模式）：只启用不设默认，主用输入法继续打字；连接与设置可用，文本输入类操作会明确报不可用，切到前台模式后恢复。</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">开：设为默认输入法，可正常打字与智能体输入。\n关（后台）：只启用不设默认，主用输入法继续打字；连接与设置可用，文本输入不可用。</string>
   <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s 已启用（后台模式）- 连接与设置可用，文本输入需切前台模式</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">配套键盘版本 %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">正在检查键盘更新…</string>

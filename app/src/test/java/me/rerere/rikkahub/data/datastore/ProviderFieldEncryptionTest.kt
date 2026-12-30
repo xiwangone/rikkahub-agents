@@ -507,4 +507,60 @@ class ProviderFieldEncryptionTest {
         assertEquals("/credits?key=&region=eu", balance.apiPath)
         assertEquals("", exported.providers.single().customHeaders.single().value)
     }
+
+    @Test
+    fun `backup export redacts balance query params regardless of name case`() {
+        val literal = ProviderSetting.OpenAI(
+            id = openAiId,
+            name = "BalanceQueryCaseRedact",
+            balanceOption = BalanceOption(
+                enabled = true,
+                apiPath = "/credits?apiKey=synthetic-a&APIKEY=synthetic-b&Authorization=synthetic-c" +
+                    "&aUtHoRiZaTiOn=synthetic-d&AccessToken=synthetic-e&X-Api-Key=synthetic-f" +
+                    "&clientSecret=synthetic-g&region=eu&page=2;APIKEY=synthetic-h",
+                method = "POST",
+                headers = listOf(
+                    CustomHeader("AUTHORIZATION", "Bearer synthetic-header-secret"),
+                    CustomHeader("authorization", "bEaReR {{apiKey}}"),
+                    CustomHeader("content-type", "Application/JSON; charset=UTF-8"),
+                ),
+                body = "{\"APIKEY\":\"synthetic-body-secret\"}",
+            ),
+        )
+        val templated = ProviderSetting.OpenAI(
+            id = openAiId,
+            name = "BalanceQueryTemplateKeep",
+            balanceOption = BalanceOption(
+                enabled = true,
+                apiPath = "/credits?apiKey={{apiKey}}&APIKEY={{apiKey}}&Authorization={{apiKey}}" +
+                    "&auth=\$\$VAULT_REF&token={{apiKey}}synthetic-mixed&region=eu",
+                method = "POST",
+                headers = listOf(
+                    CustomHeader("Content-Type", "application/json; charset=utf-8"),
+                ),
+                body = "{\"ApiKey\":\"{{apiKey}}\"}",
+            ),
+        )
+        val exported = withRedactedProviderSecretsForBackup(
+            Settings(providers = listOf(literal, templated)),
+        )
+        val redacted = exported.providers[0].balanceOption
+        assertEquals(
+            "/credits?apiKey=&APIKEY=&Authorization=&aUtHoRiZaTiOn=&AccessToken=" +
+                "&X-Api-Key=&clientSecret=&region=eu&page=2;APIKEY=",
+            redacted.apiPath,
+        )
+        assertEquals("", redacted.headers[0].value)
+        assertEquals("bEaReR {{apiKey}}", redacted.headers[1].value)
+        assertEquals("Application/JSON; charset=UTF-8", redacted.headers[2].value)
+        assertEquals("", redacted.body)
+        val kept = exported.providers[1].balanceOption
+        assertEquals(
+            "/credits?apiKey={{apiKey}}&APIKEY={{apiKey}}&Authorization={{apiKey}}" +
+                "&auth=\$\$VAULT_REF&token=&region=eu",
+            kept.apiPath,
+        )
+        assertEquals("application/json; charset=utf-8", kept.headers[0].value)
+        assertEquals("{\"ApiKey\":\"{{apiKey}}\"}", kept.body)
+    }
 }

@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yao Keyboard <keyboard@rikkahub-agents.local>
+Date: Wed, 30 Dec 2026 13:35:00 +0800
+Subject: [PATCH 9/9] Fix connection status screen text visibility
+
+The plain-view status screen inherited light text on a light window
+from the Compose-tuned app theme, so the body was invisible. Pick
+explicit day/night background and foreground colors, add spacing,
+and pad for system bar insets under edge-to-edge.
+---
+ .../florisboard/api/ApiStatusActivity.kt
+
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+index eb75c0f..c23f52b 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiStatusActivity.kt
+@@ -12,9 +12,12 @@ package dev.patrickgold.florisboard.api
+ 
+ import android.app.Activity
+ import android.content.Context
++import android.content.res.Configuration
++import android.graphics.Color
+ import android.os.Bundle
+ import android.provider.Settings
+ import android.view.ViewGroup
++import android.view.WindowInsets
+ import android.widget.Button
+ import android.widget.LinearLayout
+ import android.widget.TextView
+@@ -37,8 +40,16 @@ class ApiStatusActivity : Activity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         val padding = (16 * resources.displayMetrics.density).toInt()
++        // The app theme is tuned for the Compose settings UI and leaves
++        // plain views with light text on a light window, so pick explicit
++        // day/night colors here to keep the status text readable.
++        val night = resources.configuration.uiMode and
++            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
++        val background = if (night) Color.rgb(18, 18, 18) else Color.WHITE
++        val foreground = if (night) Color.WHITE else Color.rgb(18, 18, 18)
+         val root = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
++            setBackgroundColor(background)
+             setPadding(padding, padding, padding, padding)
+             layoutParams = ViewGroup.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+@@ -48,8 +59,15 @@ class ApiStatusActivity : Activity() {
+         root.addView(TextView(this).apply {
+             text = getString(R.string.api_status__title)
+             textSize = 20f
++            setTextColor(foreground)
++            setPadding(0, 0, 0, padding)
+         })
+-        body = TextView(this).apply { textSize = 16f }
++        body = TextView(this).apply {
++            textSize = 16f
++            setTextColor(foreground)
++            setLineSpacing(0f, 1.25f)
++            setPadding(0, 0, 0, padding)
++        }
+         root.addView(body)
+         root.addView(Button(this).apply {
+             text = getString(R.string.api_status__refresh)
+@@ -66,6 +84,16 @@ class ApiStatusActivity : Activity() {
+                 )
+             }
+         })
++        root.setOnApplyWindowInsetsListener { view, insets ->
++            val bars = insets.getInsets(WindowInsets.Type.systemBars())
++            view.setPadding(
++                padding + bars.left,
++                padding + bars.top,
++                padding + bars.right,
++                padding + bars.bottom,
++            )
++            insets
++        }
+         setContentView(root)
+     }
+ 
+-- 
+2.47.3

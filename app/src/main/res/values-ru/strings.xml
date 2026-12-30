@@ -3620,10 +3620,10 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">Включить в настройках системы</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">Сменить клавиатуру</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">Не удалось открыть настройки клавиатуры системы</string>
-  <string name="assistant_page_local_tools_keyboard_coexist_note">В Android одновременно может быть только одна клавиатура по умолчанию, поэтому эта клавиатура и ваша основная работают по очереди, а не вместе. Долгое нажатие пробела или клавиша с глобусом быстро переключают клавиатуру: на время ввода агентом выберите Yao Keyboard, а затем вернитесь обратно.</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">Клавиатура по умолчанию может быть только одна, поэтому две клавиатуры работают по очереди. Переключайте долгим нажатием пробела или клавишей с глобусом.</string>
   <string name="assistant_page_local_tools_keyboard_open_status">Открыть состояние подключения</string>
   <string name="assistant_page_local_tools_keyboard_mode_foreground_title">Режим переднего плана</string>
-  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">Вкл.: клавиатура по умолчанию для обычного ввода и ввода агентом. Выкл. (фоновый режим): только включена, не по умолчанию - основная клавиатура продолжает ввод; подключение и настройки работают, а текстовый ввод явно недоступен до переключения.</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">Вкл.: клавиатура по умолчанию для ввода и агента.\nВыкл. (фон): только включена, ввод остаётся на основной клавиатуре. Подключение и настройки работают, текстовый ввод недоступен.</string>
   <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s включена в фоновом режиме - подключение и настройки работают; для текстового ввода нужен режим переднего плана</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">Версия сопутствующей клавиатуры %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">Проверка обновлений клавиатуры…</string>

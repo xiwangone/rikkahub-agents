@@ -2293,10 +2293,10 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">Enable in system settings</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">Switch keyboard</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">Could not open the system keyboard settings</string>
-  <string name="assistant_page_local_tools_keyboard_coexist_note">Android allows only one default keyboard at a time, so this keyboard and your main keyboard take turns rather than run together. Long-press the space bar or tap the globe key to switch quickly; switch to Yao Keyboard while the agent is typing, and switch back afterwards.</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">Only one default keyboard at a time - the two keyboards take turns. Long-press space or tap the globe key to switch.</string>
   <string name="assistant_page_local_tools_keyboard_open_status">Open connection status</string>
   <string name="assistant_page_local_tools_keyboard_mode_foreground_title">Foreground mode</string>
-  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">On: set as the default keyboard for normal typing and agent input. Off (background mode): enabled only, not the default - your main keyboard keeps typing; connection and settings work, text input actions report unavailable until you switch.</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">On: default keyboard, for typing and agent input.\nOff (background): enabled only; your main keyboard keeps typing. Connection and settings work, text input does not.</string>
   <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s is enabled in background mode - connection and settings work; text input needs foreground mode</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">Companion keyboard version %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">Checking for keyboard updates…</string>

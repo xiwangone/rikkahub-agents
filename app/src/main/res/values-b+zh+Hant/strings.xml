@@ -3143,10 +3143,10 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">去系統設定啟用</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">切換鍵盤</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">打不開系統鍵盤設定</string>
-  <string name="assistant_page_local_tools_keyboard_coexist_note">系統同一時間只能有一個預設輸入法，配套鍵盤與主用輸入法是輪流使用、不是同時生效。長按空白鍵或點地球鍵可快速切換；智慧體操作時切到 Yao 鍵盤，用完再切回主用輸入法。</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">系統只能有一個預設輸入法，兩鍵盤輪流使用。長按空白鍵或點地球鍵切換。</string>
   <string name="assistant_page_local_tools_keyboard_open_status">開啟連接狀態頁</string>
   <string name="assistant_page_local_tools_keyboard_mode_foreground_title">前台模式</string>
-  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">開：設為預設輸入法，正常打字且智慧體可直接輸入。關（後台模式）：只啟用不設預設，主用輸入法繼續打字；連接與設定可用，文本輸入類操作會明確報不可用，切到前台模式後恢復。</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">開：設為預設輸入法，可正常打字與智慧體輸入。\n關（後台）：只啟用不設預設，主用輸入法繼續打字；連接與設定可用，文本輸入不可用。</string>
   <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s 已啟用（後台模式）- 連接與設定可用，文本輸入需切前台模式</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">配套鍵盤版本 %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">正在檢查鍵盤更新…</string>

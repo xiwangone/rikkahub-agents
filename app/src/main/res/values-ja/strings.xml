@@ -3623,10 +3623,10 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">システム設定で有効化</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">キーボードを切り替え</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">システムのキーボード設定を開けませんでした</string>
-  <string name="assistant_page_local_tools_keyboard_coexist_note">Android では既定のキーボードは一度に1つだけです。このキーボードと普段のキーボードは同時にではなく交代で使います。スペースキーの長押しや地球儀キーで素早く切り替えられます。エージェントが入力する間は Yao Keyboard に切り替え、終わったら戻してください。</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">既定のキーボードは1つだけです。2つのキーボードは交代で使います。スペース長押しや地球儀キーで切り替えられます。</string>
   <string name="assistant_page_local_tools_keyboard_open_status">接続状態を開く</string>
   <string name="assistant_page_local_tools_keyboard_mode_foreground_title">フォアグラウンドモード</string>
-  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">オン：既定のキーボードとして通常入力とエージェント入力ができます。オフ（バックグラウンドモード）：有効化のみで既定にせず、普段のキーボードで入力を続けます。接続と設定は使えますが、テキスト入力操作は利用不可と明示され、切り替えると復旧します。</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">オン：既定のキーボードとして入力とエージェント入力ができます。\nオフ（バックグラウンド）：有効化のみで、普段のキーボードで入力します。接続と設定は使えますが、テキスト入力はできません。</string>
   <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s はバックグラウンドモードで有効です - 接続と設定は利用可能、テキスト入力にはフォアグラウンドモードが必要です</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">連携キーボードのバージョン %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">キーボードの更新を確認中…</string>

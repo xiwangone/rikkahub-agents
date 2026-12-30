@@ -2963,10 +2963,10 @@
   <string name="assistant_page_local_tools_keyboard_guide_enable">التفعيل في إعدادات النظام</string>
   <string name="assistant_page_local_tools_keyboard_guide_switch">تبديل لوحة المفاتيح</string>
   <string name="assistant_page_local_tools_keyboard_guide_failed">تعذر فتح إعدادات لوحة مفاتيح النظام</string>
-  <string name="assistant_page_local_tools_keyboard_coexist_note">يسمح Android بلوحة مفاتيح افتراضية واحدة فقط في كل مرة، لذا تعمل هذه اللوحة ولوحتك الرئيسية بالتناوب لا معًا. اضغط مطولًا على المسافة أو انقر مفتاح الكرة الأرضية للتبديل بسرعة؛ بدّل إلى Yao Keyboard أثناء كتابة الوكيل ثم عد بعد الانتهاء.</string>
+  <string name="assistant_page_local_tools_keyboard_coexist_note">لوحة افتراضية واحدة فقط في كل مرة، لذا تعمل اللوحتان بالتناوب. بدّل بالضغط المطول على المسافة أو مفتاح الكرة الأرضية.</string>
   <string name="assistant_page_local_tools_keyboard_open_status">فتح حالة الاتصال</string>
   <string name="assistant_page_local_tools_keyboard_mode_foreground_title">وضع المقدمة</string>
-  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">تشغيل: تُعيَّن لوحة افتراضية للكتابة العادية وإدخال الوكيل. إيقاف (وضع الخلفية): مفعّلة فقط دون تعيينها افتراضية، وتواصل لوحتك الرئيسية الكتابة؛ يعمل الاتصال والإعدادات، وتُبلَّغ عمليات إدخال النص صراحة بأنها غير متاحة حتى التبديل.</string>
+  <string name="assistant_page_local_tools_keyboard_mode_foreground_desc">تشغيل: لوحة افتراضية للكتابة وإدخال الوكيل.\nإيقاف (خلفية): مفعّلة فقط، والكتابة بلوحتك الرئيسية. يعمل الاتصال والإعدادات، وإدخال النص غير متاح.</string>
   <string name="assistant_page_local_tools_keyboard_status_background_ready">%1$s مفعّلة في وضع الخلفية - يعمل الاتصال والإعدادات؛ إدخال النص يحتاج وضع المقدمة</string>
   <string name="assistant_page_local_tools_keyboard_version_installed">إصدار لوحة المفاتيح المرافقة %1$s</string>
   <string name="assistant_page_local_tools_keyboard_update_checking">جارٍ التحقق من تحديثات لوحة المفاتيح…</string>

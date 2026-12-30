@@ -10,6 +10,7 @@ import me.rerere.ai.provider.BalanceOption
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.util.isSecretKey
 import me.rerere.rikkahub.data.datastore.SettingsStore.Companion.PROVIDERS
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.utils.JsonInstant
@@ -405,13 +406,13 @@ private fun redactBackupSecret(v: String): String = if (backupVaultRef.matches(v
 // 余额头/体：纯模板、纯引用与结构性字面（Bearer 前缀、JSON 键名与标点）可保留；
 // 模板与字面内容混写时无法区分字面部分是否敏感，整段脱敏，不整段保留。
 private fun redactBackupBalanceValue(v: String): String {
-    val safeLiteralValues = setOf(
-        "application/json",
-        "application/x-www-form-urlencoded",
-        "text/plain",
-        "*/*",
+    // 非敏感字面白名单大小写不敏感；Content-Type/Accept 常见参数只放行 charset/q，
+    // 其余参数值仍按可能敏感处理，不整段保留。
+    val safeLiteral = Regex(
+        """(?:application/json|application/x-www-form-urlencoded|text/plain|\*/\*)""" +
+            """(?:\s*;\s*(?:charset|q)=[a-z0-9._\-]+)*""",
     )
-    if (v.isBlank() || v.trim().lowercase() in safeLiteralValues) return v
+    if (v.isBlank() || safeLiteral.matches(v.trim().lowercase())) return v
     if (!backupBalanceTemplate.containsMatchIn(v) && !backupVaultRef.containsMatchIn(v)) return ""
     var remainder = backupBalanceTemplate.replace(v, "")
     remainder = backupVaultRef.replace(remainder, "")
@@ -421,17 +422,35 @@ private fun redactBackupBalanceValue(v: String): String {
     return if (remainder.all { it.isWhitespace() || it in "{}[]\"':,._-/=+;()" }) v else ""
 }
 
-// 余额地址：路径本身是非敏感配置保留；查询串里敏感参数的字面值脱敏，模板值保留。
-private fun redactBackupBalancePath(v: String): String =
-    Regex("""([?&](?:api[_-]?key|access[_-]?token|key|token|secret|password|auth)=)([^&]*)""")
-        .replace(v) { match ->
-            val value = match.groupValues[2]
-            if (backupBalanceTemplate.containsMatchIn(value) || backupVaultRef.matches(value)) {
-                match.value
+// 余额地址：路径本身是非敏感配置保留；查询串里敏感参数的字面值脱敏，纯模板/纯引用值保留。
+// 参数名敏感判断复用 ai 侧 isSecretKey（大小写不敏感、去分隔符后后缀匹配），
+// apiKey/APIKEY/Authorization/accessToken/X-Api-Key 等写法同口径，不再本地维护词表。
+private fun redactBackupBalancePath(v: String): String {
+    val queryStart = v.indexOf('?')
+    if (queryStart < 0) return v
+    val fragmentStart = v.indexOf('#', queryStart)
+    val queryEnd = if (fragmentStart >= 0) fragmentStart else v.length
+    val query = v.substring(queryStart + 1, queryEnd)
+    if (query.isEmpty()) return v
+    val redactedQuery = Regex("""[^&;]+""").replace(query) { match ->
+        val pair = match.value
+        val eq = pair.indexOf('=')
+        if (eq <= 0) {
+            pair
+        } else {
+            val name = pair.substring(0, eq)
+            val value = pair.substring(eq + 1)
+            // 纯模板/纯引用（及 Bearer 前缀形态）与头/体同口径保留；
+            // 模板混字面内容时 redactBackupBalanceValue 返回空串，整值脱敏。
+            if (!isSecretKey(name) || redactBackupBalanceValue(value) == value) {
+                pair
             } else {
-                match.groupValues[1]
+                "$name="
             }
         }
+    }
+    return v.substring(0, queryStart + 1) + redactedQuery + v.substring(queryEnd)
+}
 
 internal fun ProviderSetting.withRedactedSecretsForBackup(): ProviderSetting {
     fun redact(v: String): String = redactBackupSecret(v)
