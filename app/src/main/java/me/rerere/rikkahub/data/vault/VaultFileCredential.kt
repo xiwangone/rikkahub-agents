@@ -7,10 +7,6 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import org.yaml.snakeyaml.Yaml
 
 /**
@@ -51,6 +47,12 @@ object VaultFileCredential {
         val bytes: ByteArray,
         /** 证书最早到期时间（epoch ms）；非证书为 null。 */
         val notAfterMs: Long? = null,
+        /** Non-sensitive metadata extracted from cloud credential JSON. */
+        val extraMeta: Map<String, String> = emptyMap(),
+        /** Suggested credential type on import (null = file-credential). */
+        val suggestedType: String? = null,
+        /** Suggested stored value on import (null = encoded file bytes). */
+        val suggestedValue: String? = null,
     ) {
         val sizeBytes: Int get() = bytes.size
 
@@ -63,6 +65,7 @@ object VaultFileCredential {
             put("file_kind", kind.id)
             put("file_size", sizeBytes.toString())
             notAfterMs?.let { put("file_not_after", it.toString()) }
+            putAll(extraMeta)
         }
 
         override fun equals(other: Any?): Boolean =
@@ -109,7 +112,7 @@ object VaultFileCredential {
         if (text != null) {
             // 云凭证 JSON / kubeconfig 内部嵌有 PEM 文本，必须先于 PEM 识别，
             // 否则会被误判成坏 PEM。
-            parseCloudJson(safeName, bytes, text)?.let { return it }
+            VaultCloudCredentialJson.parse(safeName, bytes, text)?.let { return it }
             parseKubeconfig(safeName, bytes, text)?.let { return it }
         }
         if (text != null && text.contains("-----BEGIN ")) {
@@ -250,23 +253,5 @@ object VaultFileCredential {
             return ParseOutcome.Rejected(RejectCode.MALFORMED, "kubeconfig structure")
         }
         return ParseOutcome.Ok(ParsedFile(fileName, Kind.KUBECONFIG, bytes))
-    }
-
-    private fun parseCloudJson(fileName: String, bytes: ByteArray, text: String): ParseOutcome? {
-        val trimmed = text.trimStart()
-        if (!trimmed.startsWith("{")) return null
-        val obj = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
-            ?: return ParseOutcome.Rejected(RejectCode.MALFORMED, "json parse")
-        fun str(key: String): String? = obj[key]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
-        val isGcpServiceAccount = str("type") == "service_account" &&
-            !str("private_key").isNullOrBlank() && !str("client_email").isNullOrBlank()
-        val isAwsStyle = listOf("access_key_id", "aws_access_key_id", "AccessKeyId")
-            .any { !str(it).isNullOrBlank() } &&
-            listOf("secret_access_key", "aws_secret_access_key", "SecretAccessKey")
-                .any { !str(it).isNullOrBlank() }
-        val isAzureStyle = !str("tenantId").isNullOrBlank() &&
-            (!str("clientSecret").isNullOrBlank() || !str("clientId").isNullOrBlank())
-        if (!isGcpServiceAccount && !isAwsStyle && !isAzureStyle) return null
-        return ParseOutcome.Ok(ParsedFile(fileName, Kind.CLOUD_CREDENTIALS, bytes))
     }
 }

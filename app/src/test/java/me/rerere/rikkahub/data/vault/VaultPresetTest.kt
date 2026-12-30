@@ -12,7 +12,9 @@ class VaultPresetTest {
         assertEquals(
             listOf(
                 "eos", "volc", "aliyun", "tencent", "huawei", "google", "microsoft",
-                "netcup-legacy", "github",
+                "netcup-legacy", "aws", "azure", "gcp", "oci", "hetzner", "cloudflare",
+                "vultr", "digitalocean", "linode", "contabo", "ovh", "racknerd", "gitlab",
+                "docker-registry", "npm", "pypi", "database", "webhook-signing", "jwt-static", "github",
             ),
             VAULT_PRESETS.map { it.id },
         )

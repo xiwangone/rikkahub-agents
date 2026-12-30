@@ -1207,6 +1207,14 @@
   <string name="setting_provider_page_image">Изображение</string>
   <string name="setting_provider_page_image_model">Изображение</string>
   <string name="setting_provider_page_video_model">Видео</string>
+  <string name="setting_provider_page_live_voice_model">Голос Live</string>
+  <string name="setting_provider_page_music_model">Музыка</string>
+  <string name="setting_provider_page_translation_model">Перевод</string>
+  <string name="setting_provider_page_robotics_model">Робототехника</string>
+  <string name="setting_provider_page_decision_model">Решение</string>
+  <string name="setting_provider_page_transcription_model">Транскрипция</string>
+  <string name="setting_provider_page_tts_model">Синтез речи</string>
+  <string name="setting_provider_page_model_kind_all">Все</string>
   <string name="setting_provider_page_image_qr_decode_failed">Не удалось распознать QR-код с изображения: %s</string>
   <string name="setting_provider_page_import_dialog_message">Выберите способ импорта:</string>
   <string name="setting_provider_page_import_dialog_title">Импортировать конфигурацию поставщика</string>
@@ -4461,6 +4469,7 @@
   <string name="vault_type_cloud_ak">Ключ доступа облака (AK/SK)</string>
   <string name="vault_type_oauth2_cc">OAuth2 клиентские учётные данные</string>
   <string name="vault_type_oauth2_refresh">OAuth2 refresh-токен</string>
+  <string name="vault_type_oauth2_jwt">Учётные данные OAuth2 JWT Bearer</string>
   <string name="vault_type_multi_fields">Многопольные учётные данные</string>
   <string name="vault_type_mtls">Клиентский сертификат mTLS</string>
   <string name="vault_type_ssh_certificate">SSH-сертификат</string>
@@ -5174,6 +5183,11 @@
   <string name="setting_ssh_host_fallback_address_max">Не более %1$d резервных адресов</string>
   <string name="setting_ssh_host_fallback_address_move_up">Вверх</string>
   <string name="setting_ssh_host_fallback_address_move_down">Вниз</string>
+  <string name="setting_ssh_host_connect_via">Адрес подключения</string>
+  <string name="setting_ssh_host_connect_auto">Авто (основной, затем резервные)</string>
+  <string name="setting_ssh_host_connect_primary">Основной · %1$s</string>
+  <string name="setting_ssh_host_connect_fallback">Резервный · %1$s</string>
+  <string name="ssh_terminal_dial_address_not_configured">Адрес %1$s больше не настроен для этого хоста. Выберите другой адрес в списке хостов.</string>
   <string name="setting_ssh_allow_host_key_rotation">Разрешить смену ключа хоста</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">Автоматически доверять новому ключу при смене ключа хоста</string>
   <string name="setting_page_trusted_keys">Доверенные ключи хостов</string>

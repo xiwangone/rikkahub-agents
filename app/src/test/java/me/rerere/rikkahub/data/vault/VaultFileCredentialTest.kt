@@ -251,4 +251,31 @@ class VaultFileCredentialTest {
         )
         assertEquals(null, vaultFileExportRelativePathFromApprovedPath(null, "config"))
     }
+
+    @Test
+    fun `gcp authorized user converts to refresh token`() {
+        val json = "{\"type\":\"authorized_user\",\"client_id\":\"cid\"," +
+            "\"client_secret\":\"cs\",\"refresh_token\":\"rt\",\"quota_project_id\":\"proj\"}" // ALLOW-FAKE-SECRET
+        val file = ok(VaultFileCredential.parse("adc.json", json.toByteArray()))
+        assertEquals(CredentialType.OAUTH2_REFRESH, file.suggestedType)
+        assertEquals("cid", file.meta()["client_id"])
+        assertEquals("proj", file.meta()["project_id"])
+        assertTrue(file.suggestedValue.orEmpty().contains("refresh_token"))
+    }
+
+    @Test
+    fun `gcp external and impersonated recognized`() {
+        val ext = "{\"type\":\"external_account\",\"audience\":\"//iam.googleapis.com/x\"}" // ALLOW-FAKE-SECRET
+        assertEquals(
+            VaultFileCredential.Kind.CLOUD_CREDENTIALS,
+            ok(VaultFileCredential.parse("ext.json", ext.toByteArray())).kind,
+        )
+        val imp = "{\"type\":\"impersonated_service_account\"," +
+            "\"service_account_impersonation_url\":\"https://iamcredentials.googleapis.com/v1/x\"}" // ALLOW-FAKE-SECRET
+        assertEquals(
+            VaultFileCredential.Kind.CLOUD_CREDENTIALS,
+            ok(VaultFileCredential.parse("imp.json", imp.toByteArray())).kind,
+        )
+    }
+
 }

@@ -80,7 +80,7 @@ import me.rerere.rikkahub.ui.components.setting.SshKeyPairDialog
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
 import me.rerere.rikkahub.ui.components.vault.sortVaultEntries
 import me.rerere.rikkahub.ui.components.vault.VaultTypeMark
-import me.rerere.rikkahub.ui.components.vault.vaultTypeLabel
+import me.rerere.rikkahub.ui.components.vault.vaultTypeLabelText
 import me.rerere.rikkahub.ui.theme.UiSpacing
 import org.koin.compose.koinInject
 import androidx.compose.material3.TopAppBar
@@ -439,7 +439,7 @@ fun VaultCredentialsPage() {
                                 FilterChip(
                                     selected = typeFilter == t,
                                     onClick = { typeFilter = t },
-                                    label = { Text(vaultTypeLabel(ctx, t)) },
+                                    label = { Text(vaultTypeLabelText(t)) },
                                     leadingIcon = { VaultTypeMark(t, size = 20.dp) },
                                 )
                             }

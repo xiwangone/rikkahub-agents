@@ -287,7 +287,7 @@ internal fun VaultFileImportDialog(
                                 fieldsError = true
                                 return@launch
                             }
-                            val baseValue = file.encodeValue()
+                            val baseValue = file.suggestedValue ?: file.encodeValue()
                             val storedValue =
                                 if (fields.isEmpty()) {
                                     baseValue
@@ -299,7 +299,7 @@ internal fun VaultFileImportDialog(
                                 value = storedValue,
                                 description = description,
                                 group = "Other",
-                                type = CredentialType.FILE,
+                                type = file.suggestedType ?: CredentialType.FILE,
                                 metaJson = CredentialMeta.encode(file.meta()),
                             )
                             repository.logAccess(finalName, "manual", "file_import")

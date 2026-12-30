@@ -137,6 +137,7 @@ internal object RestoreFileTransaction {
     }
 
     fun resolveUnderRoot(root: File, relative: String): File {
+        check(!Files.isSymbolicLink(root.toPath())) { "Restore root is a symbolic link" }
         val canonicalRoot = root.canonicalFile
         val target = File(canonicalRoot, relative).canonicalFile
         check(target.path.startsWith(canonicalRoot.path + File.separator)) {
@@ -147,7 +148,6 @@ internal object RestoreFileTransaction {
             check(!Files.isSymbolicLink(cursor.toPath())) { "Restore target traverses a symbolic link" }
             cursor = cursor.parentFile
         }
-        check(!Files.isSymbolicLink(canonicalRoot.toPath())) { "Restore root is a symbolic link" }
         return target
     }
 

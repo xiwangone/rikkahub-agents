@@ -57,7 +57,7 @@ fun vaultCredentialUpdateTool(
                     put("description", buildJsonObject { put("type", "string"); put("description", "Optional new description") })
                     put("group", buildJsonObject { put("type", "string"); put("description", "Optional new group: " + VAULT_KNOWN_GROUPS.joinToString("/")) })
                     put("public_key", buildJsonObject { put("type", "string"); put("description", "Optional SSH public key line (plaintext). Empty string clears it; omit to keep unchanged.") })
-                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (e.g. ssh-key / ssh-certificate / api-key / basic-auth / totp / custom-fields / cloud-ak / oauth2-client-credentials / multi-fields / mtls-client-cert / cookie-session / saml-assertion). Empty string resets to unclassified.") })
+                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (e.g. ssh-key / ssh-certificate / api-key / basic-auth / totp / custom-fields / cloud-ak / file-credential / oauth2-client-credentials / oauth2-refresh-token / oauth2-jwt-bearer / multi-fields / mtls-client-cert / cookie-session / saml-assertion). Empty string resets to unclassified.") })
                     put("meta", buildJsonObject {
                         put("type", "object")
                         put(
@@ -252,7 +252,7 @@ fun vaultCredentialBulkUpdateTool(
                                             put("new_name", buildJsonObject { put("type", "string"); put("description", "Optional new name (rename)") })
                                             put("description", buildJsonObject { put("type", "string"); put("description", "Optional new description") })
                                             put("group", buildJsonObject { put("type", "string"); put("description", "Optional new group") })
-                                            put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (ssh-key / ssh-certificate / api-key / basic-auth / totp / custom-fields / cloud-ak / oauth2-client-credentials / multi-fields / mtls-client-cert / cookie-session / saml-assertion)") })
+                                            put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type id (ssh-key / ssh-certificate / api-key / basic-auth / totp / custom-fields / cloud-ak / file-credential / oauth2-client-credentials / oauth2-refresh-token / oauth2-jwt-bearer / multi-fields / mtls-client-cert / cookie-session / saml-assertion)") })
                                             put("meta", buildJsonObject { put("type", "object"); put("description", "Optional NON-sensitive metadata, merged key-by-key (an empty-string value deletes that key). Allowed keys: account / access_key_id / user_id / domain_id / project_id / region / endpoint / path / header / prefix / username / algorithm / digits / period") })
                                         },
                                     )

@@ -72,7 +72,7 @@ fun vaultCredentialNamesTool(repository: CredentialVaultRepository): Tool = Tool
                 buildJsonObject {
                     put("group", buildJsonObject { put("type", "string"); put("description", "Filter by group: " + VAULT_KNOWN_GROUPS.joinToString("/")) })
                     put("keyword", buildJsonObject { put("type", "string"); put("description", "Optional search keyword (matches name or description, case-insensitive)") })
-                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type filter (e.g. api-key / ssh-key / ssh-certificate / basic-auth / totp / custom-fields / cloud-ak / oauth2-client-credentials / multi-fields / mtls-client-cert / cookie-session / saml-assertion)") })
+                    put("type", buildJsonObject { put("type", "string"); put("description", "Optional credential type filter (e.g. api-key / ssh-key / ssh-certificate / basic-auth / totp / custom-fields / cloud-ak / file-credential / oauth2-client-credentials / oauth2-refresh-token / oauth2-jwt-bearer / multi-fields / mtls-client-cert / cookie-session / saml-assertion)") })
                     put("compact", buildJsonObject { put("type", "boolean"); put("description", "When true, print only name/group/type/use per line (no meta, vfp, description) for large vaults; default false") })
                     put("sort", buildJsonObject { put("type", "string"); put("description", "Sort order: name / group / length (default group-then-name)") })
                     put("duplicates", buildJsonObject { put("type", "boolean"); put("description", "When true, also report same-value entries (exact match by value fingerprint; plaintext is never compared) as a read-only hint") })

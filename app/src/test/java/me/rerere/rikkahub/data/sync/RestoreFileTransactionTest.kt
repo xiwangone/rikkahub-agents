@@ -91,6 +91,22 @@ class RestoreFileTransactionTest {
     }
 
     @Test
+    fun rejectsSymlinkedRestoreRootBeforeCanonicalizingIt() {
+        val fixture = Files.createTempDirectory("restore-root-symlink").toFile()
+        try {
+            val realRoot = File(fixture, "real-root").apply { mkdirs() }
+            val target = File(realRoot, "target").apply { writeText("untouched") }
+            val linkedRoot = File(fixture, "linked-root")
+            Files.createSymbolicLink(linkedRoot.toPath(), realRoot.toPath())
+
+            assertThrows(IllegalStateException::class.java) {
+                RestoreFileTransaction.resolveUnderRoot(linkedRoot, "target")
+            }
+            assertEquals("untouched", target.readText())
+        } finally { fixture.deleteRecursively() }
+    }
+
+    @Test
     fun rejectsTraversalAndCanonicalPrefixConfusionWithoutChangingExistingState() {
         val fixture = Files.createTempDirectory("restore-path").toFile()
         try {

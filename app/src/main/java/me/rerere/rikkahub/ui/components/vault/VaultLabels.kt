@@ -29,6 +29,7 @@ import me.rerere.hugeicons.stroke.Globe
 import me.rerere.hugeicons.stroke.Grid
 import me.rerere.hugeicons.stroke.Internet
 import me.rerere.hugeicons.stroke.Key01
+import me.rerere.hugeicons.stroke.KeyRound
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.ShieldKey
@@ -80,25 +81,6 @@ internal fun vaultGroupLabelText(grp: String): String = when (grp) {
     else -> grp
 }
 
-/** 类型显示名；未知值回退原值。 */
-internal fun vaultTypeLabel(context: Context, type: String): String = when (CredentialType.normalize(type)) {
-    CredentialType.SSH_KEY -> context.getString(R.string.vault_type_ssh_key)
-    CredentialType.API_KEY -> context.getString(R.string.vault_type_api_key)
-    CredentialType.BASIC_AUTH -> context.getString(R.string.vault_type_basic_auth)
-    CredentialType.TOTP -> context.getString(R.string.vault_type_totp)
-    CredentialType.CUSTOM -> context.getString(R.string.vault_type_custom_fields)
-    CredentialType.CLOUD_AK -> context.getString(R.string.vault_type_cloud_ak)
-    CredentialType.OAUTH2_CC -> context.getString(R.string.vault_type_oauth2_cc)
-    CredentialType.OAUTH2_REFRESH -> context.getString(R.string.vault_type_oauth2_refresh)
-    CredentialType.FILE -> context.getString(R.string.vault_type_file)
-    CredentialType.MULTI -> context.getString(R.string.vault_type_multi_fields)
-    CredentialType.MTLS -> context.getString(R.string.vault_type_mtls)
-    CredentialType.SSH_CERT -> context.getString(R.string.vault_type_ssh_certificate)
-    CredentialType.COOKIE -> context.getString(R.string.vault_type_cookie_session)
-    CredentialType.SAML -> context.getString(R.string.vault_type_saml)
-    else -> type
-}
-
 /** 类型显示名（Composable 版）。 */
 @Composable
 internal fun vaultTypeLabelText(type: String): String = when (CredentialType.normalize(type)) {
@@ -110,6 +92,7 @@ internal fun vaultTypeLabelText(type: String): String = when (CredentialType.nor
     CredentialType.CLOUD_AK -> stringResource(R.string.vault_type_cloud_ak)
     CredentialType.OAUTH2_CC -> stringResource(R.string.vault_type_oauth2_cc)
     CredentialType.OAUTH2_REFRESH -> stringResource(R.string.vault_type_oauth2_refresh)
+    CredentialType.OAUTH2_JWT -> stringResource(R.string.vault_type_oauth2_jwt)
     CredentialType.FILE -> stringResource(R.string.vault_type_file)
     CredentialType.MULTI -> stringResource(R.string.vault_type_multi_fields)
     CredentialType.MTLS -> stringResource(R.string.vault_type_mtls)
@@ -172,6 +155,7 @@ internal fun vaultTypeDesign(type: String): VaultTypeDesign = when (CredentialTy
     CredentialType.FILE -> VaultTypeDesign(HugeIcons.File01, VaultTypeTone.BLUE, VaultBadgeShape.CUT)
     CredentialType.OAUTH2_CC -> VaultTypeDesign(HugeIcons.Connect, VaultTypeTone.PURPLE, VaultBadgeShape.ROUNDED)
     CredentialType.OAUTH2_REFRESH -> VaultTypeDesign(HugeIcons.Refresh01, VaultTypeTone.PURPLE, VaultBadgeShape.CIRCLE)
+    CredentialType.OAUTH2_JWT -> VaultTypeDesign(HugeIcons.KeyRound, VaultTypeTone.PURPLE, VaultBadgeShape.CUT)
     CredentialType.MULTI -> VaultTypeDesign(HugeIcons.Grid, VaultTypeTone.PURPLE, VaultBadgeShape.SQUARE)
     CredentialType.SAML -> VaultTypeDesign(HugeIcons.Globe, VaultTypeTone.PURPLE, VaultBadgeShape.LEAF)
     CredentialType.BASIC_AUTH -> VaultTypeDesign(HugeIcons.User, VaultTypeTone.PINK, VaultBadgeShape.SQUARE)

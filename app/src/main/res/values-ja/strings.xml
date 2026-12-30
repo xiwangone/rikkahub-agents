@@ -1212,6 +1212,14 @@
   <string name="setting_provider_page_image">画像</string>
   <string name="setting_provider_page_image_model">画像</string>
   <string name="setting_provider_page_video_model">動画</string>
+  <string name="setting_provider_page_live_voice_model">音声 Live</string>
+  <string name="setting_provider_page_music_model">音楽</string>
+  <string name="setting_provider_page_translation_model">翻訳</string>
+  <string name="setting_provider_page_robotics_model">ロボティクス</string>
+  <string name="setting_provider_page_decision_model">意思決定</string>
+  <string name="setting_provider_page_transcription_model">文字起こし</string>
+  <string name="setting_provider_page_tts_model">音声合成</string>
+  <string name="setting_provider_page_model_kind_all">すべて</string>
   <string name="setting_provider_page_image_qr_decode_failed">画像からのQRコード解析に失敗しました：%s</string>
   <string name="setting_provider_page_import_dialog_message">インポート方法を選択してください：</string>
   <string name="setting_provider_page_import_dialog_title">プロバイダー設定をインポート</string>
@@ -4457,6 +4465,7 @@
   <string name="vault_type_cloud_ak">クラウドアクセスキー（AK/SK）</string>
   <string name="vault_type_oauth2_cc">OAuth2 クライアント認証情報</string>
   <string name="vault_type_oauth2_refresh">OAuth2 リフレッシュトークン</string>
+  <string name="vault_type_oauth2_jwt">OAuth2 JWT ベアラー資格情報</string>
   <string name="vault_type_multi_fields">複数フィールド認証情報</string>
   <string name="vault_type_mtls">mTLS クライアント証明書</string>
   <string name="vault_type_ssh_certificate">SSH 証明書</string>
@@ -5170,6 +5179,11 @@
   <string name="setting_ssh_host_fallback_address_max">フォールバックアドレスは最大 %1$d 件まで</string>
   <string name="setting_ssh_host_fallback_address_move_up">上へ</string>
   <string name="setting_ssh_host_fallback_address_move_down">下へ</string>
+  <string name="setting_ssh_host_connect_via">接続先アドレスを選択</string>
+  <string name="setting_ssh_host_connect_auto">自動（メイン、失敗時に予備へ）</string>
+  <string name="setting_ssh_host_connect_primary">メイン · %1$s</string>
+  <string name="setting_ssh_host_connect_fallback">予備 · %1$s</string>
+  <string name="ssh_terminal_dial_address_not_configured">アドレス %1$s はこのホストに設定されていません。ホスト一覧から選び直してください。</string>
   <string name="setting_ssh_allow_host_key_rotation">ホスト鍵のローテーションを許可</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">ホスト鍵が変更されたときに新しい鍵を自動的に信頼する</string>
   <string name="setting_page_trusted_keys">信頼済みホスト鍵</string>

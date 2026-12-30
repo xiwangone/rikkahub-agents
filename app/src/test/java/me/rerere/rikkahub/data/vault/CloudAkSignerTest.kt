@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -142,6 +143,18 @@ class CloudAkSignerTest {
     }
 
     @Test
+    fun parseQueryKeepsLiteralPlus() {
+        // raw query 里 + 是字面加号，不是表单空格：解码成空格再编码 %20
+        // 会让 OCI request-target 与服务端不一致、签名对不上。
+        assertEquals(listOf("q" to "a+b"), CloudAkCrypto.parseQuery("q=a+b"))
+        assertEquals(listOf("q" to "a b"), CloudAkCrypto.parseQuery("q=a%20b"))
+        assertEquals(
+            "q=a%2Bb",
+            CloudAkCrypto.canonicalQuery(CloudAkCrypto.parseQuery("q=a+b")),
+        )
+    }
+
+    @Test
     fun configMissingFieldsReported() {
         assertNull(CloudAkConfig.fromMeta(mapOf("sign_profile" to "volc")))
         val missing = CloudAkConfig.missingFields(mapOf("sign_profile" to "volc"))
@@ -180,4 +193,37 @@ class CloudAkSignerTest {
             assertTrue(e.message.orEmpty().contains("\"stage\":\"resolve_config\""))
         }
     }
+
+    @Test
+    fun ociSigningVerifiesWithGeneratedKey() {
+        val pair = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+            .generateKeyPair()
+        val pem = "-----BEGIN " + "PRIVATE KEY-----\n" +
+            java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
+                .encodeToString(pair.private.encoded) +
+            "\n-----END PRIVATE KEY-----\n"
+        val meta = mapOf(
+            "sign_profile" to "oci",
+            "tenancy_ocid" to "ocid1.tenancy.oc1..aaa",
+            "user_ocid" to "ocid1.user.oc1..bbb",
+            "fingerprint" to "aa:bb:cc",
+            "api_base_url" to "https://iaas.us-ashburn-1.oraclecloud.com",
+        )
+        val config = CloudAkConfig.fromMeta(meta)
+        assertNotNull(config)
+        val signed = CloudAkSigner.sign(
+            config!!, pem, "GET",
+            "https://iaas.us-ashburn-1.oraclecloud.com/20160918/instances?compartmentId=ocid1.compartment.oc1..ccc",
+            "", now = Instant.parse("2026-12-30T12:00:00Z"),
+        )
+        val auth = signed.headers["Authorization"].orEmpty()
+        assertTrue(auth.startsWith("Signature version=\"1\""))
+        assertTrue(auth.contains("keyId=\"ocid1.tenancy.oc1..aaa/ocid1.user.oc1..bbb/aa:bb:cc\""))
+        assertTrue(signed.headers.values.none { it.contains("PRIVATE KEY") })
+        assertEquals(
+            listOf("tenancy_ocid", "user_ocid", "fingerprint"),
+            CloudAkConfig.missingFields(mapOf("sign_profile" to "oci")),
+        )
+    }
+
 }

@@ -959,21 +959,8 @@ private fun ModelItem(
 
 @Composable
 fun ModelTypeTag(model: Model) {
-    Tag(
-        type = TagType.INFO,
-    ) {
-        Text(
-            text =
-                stringResource(
-                    when (model.type) {
-                        ModelType.CHAT -> R.string.setting_provider_page_chat_model
-                        ModelType.EMBEDDING -> R.string.setting_provider_page_embedding_model
-                        ModelType.IMAGE -> R.string.setting_provider_page_image_model
-                        ModelType.VIDEO -> R.string.setting_provider_page_video_model
-                    },
-                ),
-        )
-    }
+    // 种类徽标比四类类型更细（语音 Live/音乐/翻译/机器人），判定见 ModelKind.kt
+    ModelKindTag(model = model)
 }
 
 @Composable

@@ -323,11 +323,12 @@ class WorkspaceManager(
 
     fun ensureWorkspace(root: String): File {
         val dir = workspaceDir(root)
-        listOf(filesDir(root), linuxDir(root), tempDir(root)).forEach { subdir ->
+        listOf(filesDir(root), linuxDir(root)).forEach { subdir ->
             if (!subdir.mkdirs() && !subdir.isDirectory) {
                 error("Failed to create workspace directory: ${subdir.path}")
             }
         }
+        ensureWorkspaceTempDir(tempDir(root))
         return dir
     }
 
@@ -783,10 +784,12 @@ class WorkspaceManager(
             if (!root.matches(ROOT_NAME_REGEX)) continue
             val workspaceRoot = runCatching { workspaceDir(root) }.getOrNull() ?: continue
             // PRoot temp files：整个目录删（下次使用会自动重建）。
-            // 直接拼路径不用 tempDir()：tmp 本身是软链时清理只删链接本身，
+            // 直接拼路径不用 tempDir()：tmp 本身是软链时跳过清理、保留链接，
             // 不顺着链接删到区外，也不让整个清理抛错中断其余工作区。
             File(workspaceRoot, TEMP_DIR).let {
-                if (Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteRecursivelyNoFollow(it)
+                if (Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    deleteRecursivelyNoFollow(it)
+                }
             }
             // Rootfs 的 /tmp 与 /var/tmp：只清内容、**保留目录本身**。
             // 删目录会让容器里这两个路径消失（要等下一次 RootfsPatcher 才重建），
@@ -952,3 +955,21 @@ data class WorkspaceDistroInfo(
     val version: String?,
     val prettyName: String,
 )
+
+/**
+ * tmp 是可重建的临时区：被普通文件占位时（shell 在工作区根 `touch tmp`、
+ * 恢复残留等）不能让整个工作区初始化失败。把占位文件改名保留
+ * （`tmp.blocked-<时间戳>`，不删用户数据）再建目录；软链已由调用方的
+ * 目录校验拒绝，不顺着链接写到区外。
+ */
+private fun ensureWorkspaceTempDir(tmp: File) {
+    if (tmp.exists() && !tmp.isDirectory) {
+        val aside = File(tmp.parentFile, "tmp.blocked-${System.currentTimeMillis()}")
+        check(tmp.renameTo(aside)) {
+            "Workspace temp path is blocked by a file and cannot be moved aside: ${tmp.path}"
+        }
+    }
+    if (!tmp.mkdirs() && !tmp.isDirectory) {
+        error("Failed to create workspace directory: ${tmp.path}")
+    }
+}

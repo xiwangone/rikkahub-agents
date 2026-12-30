@@ -192,7 +192,7 @@ internal suspend fun loadTerminalHost(repo: SshHostRepository, name: String): Te
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Suppress("LocalContextGetResourceValueCall")
 @Composable
-fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() -> Unit)? = null) {
+fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() -> Unit)? = null, dialAddress: String? = null) {
     val hostRepo: SshHostRepository = koinInject()
     val vaultRepo: CredentialVaultRepository = koinInject()
     val settingsStore: SettingsStore = koinInject()
@@ -428,7 +428,16 @@ fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() ->
             // 拨号候选：主地址在先，备用地址按序跟后。多个候选时每地址只试一次
             // （失败就换下一条路，不在同一地址上烧两轮）；只有一个地址时保留旧的
             // “失败睡 800ms 再试一次”。
-            val dialTargets = host.dialTargets()
+            // 自选地址单独连接：只拨选中的那一个，不自动切其它地址；地址已不在
+            // 配置内（被编辑删掉）时显式报错，不静默回落主地址。
+            val dialTargets = me.rerere.workspace.ssh.selectDialTargets(
+                host.host, host.port, host.fallbackAddresses(), dialAddress,
+            ) ?: run {
+                connectError = appContext.getString(
+                    R.string.ssh_terminal_dial_address_not_configured, dialAddress.orEmpty(),
+                )
+                return@withContext
+            }
             val attemptsPerAddress = if (dialTargets.size > 1) 1 else 2
             dialLoop@ for ((targetHost, targetPort) in dialTargets) {
                 val dialAddress = me.rerere.workspace.ssh.SshFallbackAddress(targetHost, targetPort).displayAddress(host.port)
@@ -518,7 +527,7 @@ fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() ->
                                 // 一个会话只能用一个）：记一条警告，不静默（工具侧同口径）。
                                 AppLog.w("SshTerm", "proxy command ignored for ${host.host}: jump host takes precedence")
                             } else {
-                                session.setProxy(buildSshProxy(proxyCommand, host.host, host.port))
+                                session.setProxy(buildSshProxy(proxyCommand, targetHost, targetPort))
                             }
                         }
                         session.connect(10000)

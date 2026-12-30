@@ -45,6 +45,23 @@ class WorkspaceFileSystemDeleteTest {
     }
 
     @Test
+    fun `deleting missing path succeeds`() {
+        assertTrue(deleteRecursivelyNoFollow(File(tempFolder.root, "missing")))
+    }
+
+    @Test
+    fun `deleting top level directory symlink removes only the link`() {
+        val targetDir = tempFolder.newFolder("target")
+        File(targetDir, "keep.txt").writeText("keep")
+        val link = File(tempFolder.root, "link")
+        Files.createSymbolicLink(link.toPath(), targetDir.toPath())
+
+        assertTrue(deleteRecursivelyNoFollow(link))
+        assertFalse(Files.exists(link.toPath(), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("keep", File(targetDir, "keep.txt").readText())
+    }
+
+    @Test
     fun `deletes tree with unreadable directory`() {
         val root = tempFolder.newFolder("workspace")
         val locked = File(root, "locked").apply { mkdirs() }

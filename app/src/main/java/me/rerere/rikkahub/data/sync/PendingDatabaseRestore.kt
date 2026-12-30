@@ -10,12 +10,15 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import me.rerere.rikkahub.data.db.ImportedDatabaseReconciler
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.workspace.deleteRecursivelyNoFollow
@@ -31,31 +34,46 @@ internal object PendingDatabaseRestore {
     private val databaseNames = setOf("rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm")
     private val allowedFileRoots = setOf("avatars", "upload", "skills", "fonts", "images", "tool_outputs", "workspaces", "AGENTS.md", "workspace", "media_creation")
     private val stageByteCounters = ConcurrentHashMap<String, AtomicLong>()
+    private val processInstallLock = ReentrantLock()
 
     fun createStage(context: Context): File {
         val root = root(context)
-        check(!File(root, "pending").exists()) { "Another restore is pending" }
-        check(root.isDirectory || root.mkdirs()) { "Cannot create restore staging root" }
-        cleanupStaleStages(root)
-        return File(root, "incoming-${UUID.randomUUID()}").also {
-            check(it.mkdirs())
-            stageByteCounters[it.absolutePath] = AtomicLong(0L)
-        }
-    }
-
-    private fun cleanupStaleStages(root: File) {
-        val cutoff = System.currentTimeMillis() - STALE_STAGE_MAX_AGE_MS
-        root.listFiles().orEmpty().forEach { dir ->
-            if (dir.isDirectory && dir.name.startsWith("incoming-") && dir.lastModified() < cutoff) {
-                stageByteCounters.remove(dir.absolutePath)
-                runCatching { deleteRecursivelyNoFollow(dir) }
+        return withInstallLock(root) {
+            check(!Files.exists(File(root, "pending").toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Another restore is pending"
+            }
+            cleanupStaleStages(root)
+            File(root, "incoming-${UUID.randomUUID()}").also {
+                check(it.mkdirs())
+                stageByteCounters[it.absolutePath] = AtomicLong(0L)
             }
         }
     }
 
+    private fun cleanupStaleStages(root: File) {
+        // 根目录或暂存目录本身是软链时跳过：列目录会穿过链接删到目标内容。
+        if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        val cutoff = System.currentTimeMillis() - STALE_STAGE_MAX_AGE_MS
+        val directories = root.listFiles()
+            ?: throw IllegalStateException("Cannot list restore staging root: ${root.path}")
+        directories.forEach { dir ->
+            if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
+            if (!dir.name.startsWith("incoming-")) return@forEach
+            if (dir.lastModified() >= cutoff || stageByteCounters.containsKey(dir.absolutePath)) return@forEach
+            stageByteCounters.remove(dir.absolutePath)
+            runCatching { deleteRecursivelyNoFollow(dir) }
+        }
+    }
+
     fun discardStage(stage: File) {
-        stageByteCounters.remove(stage.absolutePath)
-        if (stage.exists()) deleteRecursivelyNoFollow(stage)
+        val root = stage.parentFile ?: return
+        withInstallLock(root) {
+            check(stage.name.startsWith("incoming-") && stage.parentFile?.canonicalFile == root.canonicalFile) {
+                "Invalid restore stage"
+            }
+            stageByteCounters.remove(stage.absolutePath)
+            if (Files.exists(stage.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteRecursivelyNoFollow(stage)
+        }
     }
 
     /**
@@ -74,8 +92,11 @@ internal object PendingDatabaseRestore {
 
     /** 丢弃已发布的挂起恢复（发布后、安装前失败时用，保证重试不受阻）。 */
     fun discardPending(context: Context) {
-        val pending = File(root(context), "pending")
-        if (pending.exists()) deleteRecursivelyNoFollow(pending)
+        val root = root(context)
+        withInstallLock(root) {
+            val pending = File(root, "pending")
+            if (Files.exists(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteRecursivelyNoFollow(pending)
+        }
     }
 
     fun extractEntry(stage: File, entryName: String, input: InputStream) {
@@ -126,94 +147,101 @@ internal object PendingDatabaseRestore {
     }
 
     fun publish(context: Context, stage: File, logicalId: String? = null) {
-        stageByteCounters.remove(stage.absolutePath)
-        val database = File(stage, DatabaseBackup.ARCHIVE_DATABASE)
-        if (database.exists()) DatabaseBackup.validate(database)
-        val payloadRoot = File(stage, "payload")
-        val payload = payloadRoot.walkTopDown().filter { it.isFile }.map {
-            it.relativeTo(payloadRoot).invariantSeparatorsPath
-        }.sorted().toList()
-        require(database.exists() || payload.isNotEmpty()) { "Restore archive has no selected payload" }
-        // 清单 v2：路径 Base64url 编码，含换行/制表符的合法文件名无损往返；
-        // logical 记录同批逻辑段暂存 id，启动安装后据此提交逻辑段。
-        durableWrite(File(stage, "manifest"), buildString {
-            append("v2\n")
-            append("database=").append(database.exists()).append('\n')
-            append("logical=").append(logicalId ?: "-").append('\n')
-            payload.forEach { append("file=").append(encodeManifestPath(it)).append('\n') }
-        })
-        // 发布前用启动端同一解析器复核刚写出的清单，解析不了就不发布。
-        val verified = readManifest(stage)
-        check(verified.database == database.exists() && verified.files == payload &&
-            verified.logicalId == logicalId) { "Staged restore manifest does not round-trip" }
-        syncDirectory(stage)
         val root = root(context)
-        val pending = File(root, "pending")
-        check(!pending.exists()) { "Another restore is pending" }
-        move(stage, pending)
-        syncDirectory(root)
+        withInstallLock(root) {
+            check(stage.name.startsWith("incoming-") && stage.parentFile?.canonicalFile == root.canonicalFile) {
+                "Invalid restore stage"
+            }
+            check(!Files.isSymbolicLink(stage.toPath()) && Files.isDirectory(stage.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Restore stage is not a regular directory"
+            }
+            val database = File(stage, DatabaseBackup.ARCHIVE_DATABASE)
+            if (database.exists()) DatabaseBackup.validate(database)
+            val payloadRoot = File(stage, "payload")
+            val payload = payloadRoot.walkTopDown().filter { it.isFile }.map {
+                it.relativeTo(payloadRoot).invariantSeparatorsPath
+            }.sorted().toList()
+            require(database.exists() || payload.isNotEmpty()) { "Restore archive has no selected payload" }
+            // 清单 v2：路径 Base64url 编码，含换行/制表符的合法文件名无损往返；
+            // logical 记录同批逻辑段暂存 id，启动安装后据此提交逻辑段。
+            durableWrite(File(stage, "manifest"), buildString {
+                append("v2\n")
+                append("database=").append(database.exists()).append('\n')
+                append("logical=").append(logicalId ?: "-").append('\n')
+                payload.forEach { append("file=").append(encodeManifestPath(it)).append('\n') }
+            })
+            // 发布前用启动端同一解析器复核刚写出的清单，解析不了就不发布。
+            val verified = readManifest(stage)
+            check(verified.database == database.exists() && verified.files == payload &&
+                verified.logicalId == logicalId) { "Staged restore manifest does not round-trip" }
+            syncDirectory(stage)
+            val pending = File(root, "pending")
+            check(!Files.exists(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Another restore is pending" }
+            moveNew(stage, pending)
+            stageByteCounters.remove(stage.absolutePath)
+            syncDirectory(root)
+        }
     }
 
     /** Must be invoked synchronously in Application.attachBaseContext, before providers/Koin/Room. */
     fun applyAtStartup(context: Context): Boolean {
         val root = root(context)
-        if (!root.exists()) return false
-        check(root.isDirectory) { "Restore root is not a directory" }
-        RandomAccessFile(File(root, "install.lock"), "rw").channel.use { channel ->
-            channel.lock().use {
-                refuseIfOtherAppProcess(context)
-                recoverInterruptedInstall(context, root)
-                val pending = File(root, "pending")
-                if (!pending.exists()) return false
-                // 安装前的校验失败（坏清单/暂存库损坏）时原件尚未动过：隔离
-                // pending 保留数据、按现状启动，而不是每次启动都在同一份坏
-                // 暂存上崩溃。安装事务本身的失败仍走回滚并上抛。
-                val manifest = try {
-                    readManifest(pending).also { parsed ->
-                        if (parsed.database) {
-                            DatabaseBackup.validate(File(pending, DatabaseBackup.ARCHIVE_DATABASE))
-                        }
-                        parsed.files.filter { it.startsWith("datastore/") }.forEach {
-                            check(it == "datastore/settings.preferences_pb" &&
-                                File(pending, "payload/$it").isFile) {
-                                "Unsupported staged settings target"
-                            }
+        if (!Files.exists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        return withInstallLock(root) {
+            refuseIfOtherAppProcess(context)
+            recoverInterruptedInstall(context, root)
+            val pending = File(root, "pending")
+            if (!Files.exists(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) return@withInstallLock false
+            check(!Files.isSymbolicLink(pending.toPath()) &&
+                Files.isDirectory(pending.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Pending restore is not a regular directory"
+            }
+            // 安装前的校验失败（坏清单/暂存库损坏）时原件尚未动过：隔离
+            // pending 保留数据、按现状启动，而不是每次启动都在同一份坏
+            // 暂存上崩溃。安装事务本身的失败仍走回滚并上抛。
+            val manifest = try {
+                readManifest(pending).also { parsed ->
+                    if (parsed.database) {
+                        DatabaseBackup.validate(File(pending, DatabaseBackup.ARCHIVE_DATABASE))
+                    }
+                    parsed.files.filter { it.startsWith("datastore/") }.forEach {
+                        check(it == "datastore/settings.preferences_pb" &&
+                            File(pending, "payload/$it").isFile) {
+                            "Unsupported staged settings target"
                         }
                     }
-                } catch (failure: Throwable) {
-                    quarantinePending(root, pending, failure)
-                    return false
                 }
-                installWithRollback(context, root, pending, manifest)
-                // 库与文件已安装，同批逻辑段此刻才提交：此前进程退出时逻辑段
-                // 保持未提交，不会写进旧库；提交失败留 adopt 记录供写回阶段补提交。
-                manifest.logicalId?.let { logicalId ->
-                    runCatching { PendingLogicalApply.commitStaged(context, logicalId) }
-                        .onFailure { failure ->
-                            AppLog.e(TAG, "applyAtStartup: cannot commit staged logical payload", failure)
-                            runCatching { PendingLogicalApply.recordAdoption(context, logicalId) }
-                                .onFailure {
-                                    // 提交与补提交记录都失败：逻辑段不会再被应用，
-                                    // 落失败标记让启动后明示，不能按恢复成功报。
-                                    AppLog.e(TAG, "applyAtStartup: cannot record logical adoption", it)
-                                    recordRestoreFailure(root)
-                                }
-                        }
-                }
-                return true
+            } catch (failure: Throwable) {
+                quarantinePending(root, pending, failure)
+                return@withInstallLock false
             }
+            installWithRollback(context, root, pending, manifest)
+            // 库与文件已安装，同批逻辑段此刻才提交：此前进程退出时逻辑段
+            // 保持未提交，不会写进旧库；提交失败留 adopt 记录供写回阶段补提交。
+            manifest.logicalId?.let { logicalId ->
+                runCatching { PendingLogicalApply.commitStaged(context, logicalId) }
+                    .onFailure { failure ->
+                        AppLog.e(TAG, "applyAtStartup: cannot commit staged logical payload", failure)
+                        runCatching { PendingLogicalApply.recordAdoption(context, logicalId) }
+                            .onFailure {
+                                // 提交与补提交记录都失败：逻辑段不会再被应用，
+                                // 落失败标记让启动后明示，不能按恢复成功报。
+                                AppLog.e(TAG, "applyAtStartup: cannot record logical adoption", it)
+                                recordRestoreFailure(root)
+                            }
+                    }
+            }
+            true
         }
     }
 
     /** Commit only after Application has opened the restored Room database successfully. */
     fun confirmStartup(context: Context) {
         val root = root(context)
-        RandomAccessFile(File(root, "install.lock"), "rw").channel.use { channel ->
-            channel.lock().use {
-                refuseIfOtherAppProcess(context)
-                RestoreFileTransaction.confirm(File(root, "installing"), File(root, "pending"))
-                syncDirectory(root)
-            }
+        withInstallLock(root) {
+            refuseIfOtherAppProcess(context)
+            RestoreFileTransaction.confirm(File(root, "installing"), File(root, "pending"))
+            syncDirectory(root)
         }
     }
 
@@ -430,6 +458,17 @@ internal object PendingDatabaseRestore {
         }
     }
 
+    private inline fun <T> withInstallLock(root: File, action: () -> T): T =
+        processInstallLock.withLock {
+            check(!Files.isSymbolicLink(root.toPath())) { "Restore root is a symbolic link" }
+            check(root.isDirectory || root.mkdirs()) { "Cannot create restore staging root" }
+            val lockFile = File(root, "install.lock")
+            check(!Files.isSymbolicLink(lockFile.toPath())) { "Restore install lock is a symbolic link" }
+            RandomAccessFile(lockFile, "rw").channel.use { channel ->
+                channel.lock().use { action() }
+            }
+        }
+
     private fun root(context: Context) = File(context.noBackupFilesDir, ROOT)
 
     private fun durableWrite(file: File, text: String) {
@@ -442,6 +481,13 @@ internal object PendingDatabaseRestore {
         val parent = requireNotNull(target.parentFile)
         check(parent.isDirectory || parent.mkdirs())
         try { Files.move(source.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING) }
+        catch (_: java.nio.file.AtomicMoveNotSupportedException) { error("Filesystem does not support atomic restore rename") }
+    }
+
+    private fun moveNew(source: File, target: File) {
+        val parent = requireNotNull(target.parentFile)
+        check(parent.isDirectory || parent.mkdirs())
+        try { Files.move(source.toPath(), target.toPath(), ATOMIC_MOVE) }
         catch (_: java.nio.file.AtomicMoveNotSupportedException) { error("Filesystem does not support atomic restore rename") }
     }
 }

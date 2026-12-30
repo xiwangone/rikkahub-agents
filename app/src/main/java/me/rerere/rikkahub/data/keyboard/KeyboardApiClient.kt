@@ -4,14 +4,40 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.BadParcelableException
 import android.os.IBinder
+import android.os.RemoteException
 import dev.patrickgold.florisboard.api.EditorInfoBundle
 import dev.patrickgold.florisboard.api.IKeyboardApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.log.AppLog
+
+/** 等待一次绑定结果；仅在超时且等待仍未完成时清理。 */
+internal suspend fun awaitKeyboardBindResult(
+    deferred: CompletableDeferred<IKeyboardApi?>,
+    timeoutMs: Long,
+    onTimeout: suspend () -> Unit,
+): IKeyboardApi? {
+    val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
+    if (result == null && !deferred.isCompleted) onTimeout()
+    return result
+}
+
+/** 布尔型 Binder 操作只执行一次：超时可能掩盖已完成的副作用。 */
+internal suspend fun executeBooleanCallOnce(
+    attempt: suspend () -> KeyboardApiClient.Result<Boolean>,
+): KeyboardApiClient.Result<Unit> = when (val result = attempt()) {
+    is KeyboardApiClient.Result.Ok ->
+        if (result.value) KeyboardApiClient.Result.Ok(Unit)
+        else KeyboardApiClient.Result.Err(KeyboardApiClient.Failure.OPERATION_FAILED)
+    is KeyboardApiClient.Result.Err -> result
+}
 
 /**
  * 绑定配套键盘的 AIDL 服务，驱动当前活动文本字段。
@@ -27,8 +53,9 @@ import me.rerere.rikkahub.data.log.AppLog
  *    证明两侧方法表（transaction code）对齐；核对不过拒绝握手，不带病
  *    调用 v2 方法。v1 旧键盘不读 getApiInfo，基础工具保持可用。
  *  - **握手**：每次绑定调一次 connect 缓存会话令牌，后续调用复用。
- *  - **恢复**：绑定掉线清缓存，下次调用重绑重握手；调用返回失败哨兵
- *    （false / null）时用新握手重试一次，令牌过期与操作失败在接口边界长得一样。
+ *  - **恢复**：绑定掉线清缓存，下次调用重绑重握手；只读调用可以在失败后
+ *    重新握手并安全重试。输入、删除、清空和设置等布尔型操作不自动重放，
+ *    响应不确定时明确返回结果未知，让助手先核验状态再决定。
  *
  * 每次调用都有时间上限（[CALL_TIMEOUT_MS]），挂死的 binder 事务拖不住工具调用。
  * 调用审计写应用内日志：操作名、目标包名、结果，不记文本内容。
@@ -73,12 +100,21 @@ class KeyboardApiClient(
 
         /** 已绑定握手，但操作本身失败（无焦点字段、密码字段、限速、非当前输入法）。 */
         OPERATION_FAILED,
+
+        /** Binder 调用超时或连接中断，远端操作可能已完成；先核验状态再决定是否重试。 */
+        OPERATION_OUTCOME_UNKNOWN,
     }
 
     /** 成功值 [T]，或带原因与可选详情的失败。 */
     sealed interface Result<out T> {
         data class Ok<T>(val value: T) : Result<T>
         data class Err(val failure: Failure, val detail: String? = null) : Result<Nothing>
+    }
+
+    private sealed interface BinderCall<out T> {
+        data class Completed<T>(val value: T) : BinderCall<T>
+        data class Failed(val cause: Throwable) : BinderCall<Nothing>
+        object TimedOut : BinderCall<Nothing>
     }
 
     private val lock = Mutex()
@@ -138,7 +174,13 @@ class KeyboardApiClient(
     // -- call machinery -----------------------------------------------------------------
 
     /**
-     * 布尔返回值调用：false 是失败哨兵。用新握手重试一次后才报操作失败。
+     * 布尔返回值调用只执行一次：超时或 Binder 异常不能证明远端没有完成副作用，
+     * 因而不能盲目重放输入、删除、清空或设置操作；返回 false 同样不重放
+     * （按键序列可能已部分应用）。
+     *
+     * 令牌恢复不靠重放：false 可能是会话令牌已失效，此时失效缓存令牌与
+     * 协商版本，下一次调用重新握手，不让过期令牌被反复复用而永久失败。
+     * 只读调用无副作用，仍可在失败后新握手重试一次（见 stringCall）。
      */
     internal suspend fun boolCall(
         op: String,
@@ -146,25 +188,18 @@ class KeyboardApiClient(
         requireActiveIme: Boolean = true,
         block: (IKeyboardApi, String) -> Boolean,
     ): Result<Unit> {
-        val first = invoke(op, minApiVersion = minApiVersion, requireActiveIme = requireActiveIme) {
-            api, t -> if (block(api, t)) true else null
+        val result = executeBooleanCallOnce {
+            invoke(op, minApiVersion = minApiVersion, requireActiveIme = requireActiveIme) { api, t ->
+                if (block(api, t)) true else null
+            }
         }
-        if (first is Result.Ok) return Result.Ok(Unit)
-        if (first is Result.Err && first.failure != Failure.OPERATION_FAILED) return first
-        val retry = invoke(
-            op,
-            forceHandshake = true,
-            minApiVersion = minApiVersion,
-            requireActiveIme = requireActiveIme,
-        ) { api, t ->
-            if (block(api, t)) true else null
+        if (result is Result.Err && result.failure == Failure.OPERATION_FAILED) {
+            lock.withLock {
+                sessionToken = null
+                negotiatedApiVersion = null
+            }
         }
-        // 重试后仍是明确失败（如需升级键盘）时保留原信封，不降级成笼统的操作失败。
-        return when {
-            retry is Result.Ok -> Result.Ok(Unit)
-            retry is Result.Err && retry.failure != Failure.OPERATION_FAILED -> retry
-            else -> Result.Err(Failure.OPERATION_FAILED)
-        }
+        return result
     }
 
     /**
@@ -178,14 +213,14 @@ class KeyboardApiClient(
     ): Result<String?> {
         val first = invoke(op) { api, t -> block(api, t) ?: SENTINEL_NULL }
         if (first is Result.Ok) return Result.Ok(first.value.takeIf { it != SENTINEL_NULL })
-        if (first is Result.Err && first.failure != Failure.OPERATION_FAILED) return first
+        if (first is Result.Err && !first.failure.isSafeReadRetryFailure()) return first
         val retry = invoke(op, forceHandshake = true) { api, t ->
             block(api, t) ?: SENTINEL_NULL
         }
         return if (retry is Result.Ok) {
             Result.Ok(retry.value.takeIf { it != SENTINEL_NULL })
         } else {
-            Result.Err(Failure.OPERATION_FAILED)
+            retry as Result.Err
         }
     }
 
@@ -195,9 +230,9 @@ class KeyboardApiClient(
     ): Result<EditorInfoBundle?> {
         val first = invoke(op) { api, t -> block(api, t) }
         if (first is Result.Ok) return Result.Ok(first.value)
-        if (first is Result.Err && first.failure != Failure.OPERATION_FAILED) return first
+        if (first is Result.Err && !first.failure.isSafeReadRetryFailure()) return first
         val retry = invoke(op, forceHandshake = true) { api, t -> block(api, t) }
-        return if (retry is Result.Ok) retry else Result.Err(Failure.OPERATION_FAILED)
+        return retry
     }
 
     /**
@@ -262,16 +297,48 @@ class KeyboardApiClient(
                 ),
             )
         }
-        val value = withTimeoutOrNull(CALL_TIMEOUT_MS) {
-            runCatching { block(api, (handshake as Result.Ok).value) }.getOrElse { t ->
-                AppLog.w(TAG, "AIDL call threw — dropping binding", t)
+        val outcome = callBinder { block(api, (handshake as Result.Ok).value) }
+        val result: Result<T> = when (outcome) {
+            is BinderCall.Completed -> outcome.value?.let { Result.Ok(it) }
+                ?: Result.Err(Failure.OPERATION_FAILED)
+            is BinderCall.Failed -> {
+                AppLog.w(TAG, "AIDL call op=$op lost its response — dropping binding", outcome.cause)
                 resetBinding()
-                null
+                Result.Err(
+                    Failure.OPERATION_OUTCOME_UNKNOWN,
+                    detail = "The keyboard response was interrupted; the operation may have completed.",
+                )
+            }
+            BinderCall.TimedOut -> {
+                AppLog.w(TAG, "AIDL call op=$op timed out — dropping binding")
+                resetBinding()
+                Result.Err(
+                    Failure.OPERATION_OUTCOME_UNKNOWN,
+                    detail = "The keyboard call timed out; the operation may have completed.",
+                )
             }
         }
-        val result =
-            if (value != null) Result.Ok(value) else Result.Err(Failure.OPERATION_FAILED)
         return audit(op, target, result)
+    }
+
+    /** 同步 Binder 事务放到 IO 线程执行，等待有上限。 */
+    private suspend fun <T> callBinder(block: () -> T): BinderCall<T> {
+        val outcome = withTimeoutOrNull(CALL_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+                try {
+                    BinderCall.Completed(block())
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: RemoteException) {
+                    BinderCall.Failed(error)
+                } catch (error: SecurityException) {
+                    BinderCall.Failed(error)
+                } catch (error: BadParcelableException) {
+                    BinderCall.Failed(error)
+                }
+            }
+        }
+        return outcome ?: BinderCall.TimedOut
     }
 
     /** 调用审计：只记操作、目标包名与结果，不记文本内容。 */
@@ -301,9 +368,57 @@ class KeyboardApiClient(
         force: Boolean,
     ): Result<String> = lock.withLock {
         if (!force && negotiatedApiVersion != null) sessionToken?.let { return Result.Ok(it) }
-        val remoteVersion = withTimeoutOrNull(CALL_TIMEOUT_MS) {
-            runCatching { api.getApiVersion() }.getOrNull()
-        } ?: return Result.Err(Failure.BIND_REFUSED, detail = "getApiVersion failed")
+        val remoteVersion = when (val compatibility = readCompatibleApiVersion(api, target)) {
+            is Result.Ok -> compatibility.value
+            is Result.Err -> return Result.Err(compatibility.failure, compatibility.detail)
+        }
+        val fresh = when (val call = callBinder { api.connect() }) {
+            is BinderCall.Completed -> call.value
+            is BinderCall.Failed -> {
+                AppLog.w(TAG, "keyboard connect failed target=${target.packageName}", call.cause)
+                resetBindingLocked()
+                return Result.Err(Failure.BIND_REFUSED, detail = "connect failed")
+            }
+            BinderCall.TimedOut -> {
+                AppLog.w(TAG, "keyboard connect timed out target=${target.packageName}")
+                resetBindingLocked()
+                return Result.Err(Failure.BIND_REFUSED, detail = "connect timed out")
+            }
+        }
+        val token = fresh?.takeIf { it.isNotBlank() }
+        sessionToken = token
+        negotiatedApiVersion = if (token != null) remoteVersion else null
+        if (token != null) {
+            AppLog.i(
+                TAG,
+                "keyboard handshake ok target=${target.packageName} api=v$remoteVersion",
+            )
+            syncThemeAfterConnect(api, token, remoteVersion)
+            Result.Ok(token)
+        } else {
+            resetBindingLocked()
+            Result.Err(Failure.BIND_REFUSED, detail = "connect returned no session")
+        }
+    }
+
+    /** 版本与 v2 方法表核对在 connect 及任何改状态调用之前完成。 */
+    private suspend fun readCompatibleApiVersion(
+        api: IKeyboardApi,
+        target: KeyboardTarget,
+    ): Result<Int> {
+        val remoteVersion = when (val call = callBinder { api.getApiVersion() }) {
+            is BinderCall.Completed -> call.value
+            is BinderCall.Failed -> {
+                AppLog.w(TAG, "keyboard getApiVersion failed target=${target.packageName}", call.cause)
+                resetBindingLocked()
+                return Result.Err(Failure.BIND_REFUSED, detail = "getApiVersion failed")
+            }
+            BinderCall.TimedOut -> {
+                AppLog.w(TAG, "keyboard getApiVersion timed out target=${target.packageName}")
+                resetBindingLocked()
+                return Result.Err(Failure.BIND_REFUSED, detail = "getApiVersion timed out")
+            }
+        }
         when (resolveKeyboardApiVersionVerdict(remoteVersion)) {
             KeyboardApiVersionVerdict.KEYBOARD_TOO_OLD -> {
                 AppLog.w(
@@ -347,8 +462,18 @@ class KeyboardApiClient(
         // 不会下发）。v1 旧键盘可能没有这个事务，基础工具照常可用，
         // 不调用它；v2 功能另有 minApiVersion 门挡住旧键盘。
         if (remoteVersion >= KeyboardCompanion.SETTINGS_API_VERSION) {
-            val rawApiInfo = withTimeoutOrNull(CALL_TIMEOUT_MS) {
-                runCatching { api.getApiInfo() }.getOrNull()
+            val rawApiInfo = when (val call = callBinder { api.getApiInfo() }) {
+                is BinderCall.Completed -> call.value
+                is BinderCall.Failed -> {
+                    AppLog.w(TAG, "keyboard getApiInfo failed target=${target.packageName}", call.cause)
+                    resetBindingLocked()
+                    return Result.Err(Failure.BIND_REFUSED, detail = "getApiInfo failed")
+                }
+                BinderCall.TimedOut -> {
+                    AppLog.w(TAG, "keyboard getApiInfo timed out target=${target.packageName}")
+                    resetBindingLocked()
+                    return Result.Err(Failure.BIND_REFUSED, detail = "getApiInfo timed out")
+                }
             }
             val verdict = resolveKeyboardApiInfoVerdict(rawApiInfo, remoteVersion, target)
             if (verdict != KeyboardApiInfoVerdict.OK) {
@@ -370,21 +495,7 @@ class KeyboardApiClient(
                 )
             }
         }
-        val fresh = withTimeoutOrNull(CALL_TIMEOUT_MS) {
-            runCatching { api.connect() }.getOrNull()
-        }
-        sessionToken = fresh
-        negotiatedApiVersion = if (fresh != null) remoteVersion else null
-        if (fresh != null) {
-            AppLog.i(
-                TAG,
-                "keyboard handshake ok target=${target.packageName} api=v$remoteVersion",
-            )
-            syncThemeAfterConnect(api, fresh, remoteVersion)
-            Result.Ok(fresh)
-        } else {
-            Result.Err(Failure.BIND_REFUSED, detail = "connect returned no session")
-        }
+        return Result.Ok(remoteVersion)
     }
 
     /**
@@ -406,14 +517,17 @@ class KeyboardApiClient(
             )
             return
         }
-        val ok = withTimeoutOrNull(CALL_TIMEOUT_MS) {
-            runCatching { api.setThemeMode(token, mode.value) }.getOrDefault(false)
-        } ?: false
-        if (ok) {
-            lastSyncedThemeMode = mode
-            AppLog.i(TAG, "keyboard theme synced after connect mode=${mode.name}")
-        } else {
-            AppLog.w(TAG, "keyboard theme sync after connect failed mode=${mode.name}")
+        when (val outcome = callBinder { api.setThemeMode(token, mode.value) }) {
+            is BinderCall.Completed -> if (outcome.value) {
+                lastSyncedThemeMode = mode
+                AppLog.i(TAG, "keyboard theme synced after connect mode=${mode.name}")
+            } else {
+                AppLog.w(TAG, "keyboard theme sync after connect was rejected mode=${mode.name}")
+            }
+            is BinderCall.Failed ->
+                AppLog.w(TAG, "keyboard theme sync after connect lost its response mode=${mode.name}", outcome.cause)
+            BinderCall.TimedOut ->
+                AppLog.w(TAG, "keyboard theme sync after connect timed out mode=${mode.name}")
         }
     }
 
@@ -435,7 +549,14 @@ class KeyboardApiClient(
             deferred = bindWaiter!!
         }
         if (needBind) startBind(target, deferred)
-        return withTimeoutOrNull(BIND_TIMEOUT_MS) { deferred.await() }
+        return awaitKeyboardBindResult(deferred, BIND_TIMEOUT_MS) {
+            lock.withLock {
+                if (bindWaiter === deferred) {
+                    AppLog.w(TAG, "keyboard bind timed out target=${target.packageName}")
+                    resetBindingLocked()
+                }
+            }
+        }
     }
 
     private suspend fun startBind(
@@ -455,40 +576,83 @@ class KeyboardApiClient(
                     )
                     null
                 }
+                val serviceConnection = this
+                var acceptedApi: IKeyboardApi? = null
                 runCatchingBlocking {
                     lock.withLock {
-                        binder = api
-                        boundTarget = if (api != null) target else null
-                        sessionToken = null
-                        negotiatedApiVersion = null
-                        lastSyncedThemeMode = null
-                        bindWaiter = null
+                        if (connection === serviceConnection) {
+                            if (api == null) {
+                                resetBindingLocked()
+                            } else {
+                                binder = api
+                                boundTarget = target
+                                sessionToken = null
+                                negotiatedApiVersion = null
+                                lastSyncedThemeMode = null
+                                bindWaiter = null
+                                acceptedApi = api
+                            }
+                        }
                     }
                 }
-                deferred.complete(api)
+                deferred.complete(acceptedApi)
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 AppLog.w(TAG, "keyboard service disconnected: ${name?.packageName}")
-                runCatchingBlocking { resetBinding() }
+                val serviceConnection = this
+                runCatchingBlocking {
+                    lock.withLock {
+                        if (connection === serviceConnection) resetBindingLocked()
+                    }
+                }
             }
 
             override fun onBindingDied(name: ComponentName?) {
                 AppLog.w(TAG, "keyboard binding died: ${name?.packageName}")
-                runCatchingBlocking { resetBinding() }
+                val serviceConnection = this
+                runCatchingBlocking {
+                    lock.withLock {
+                        if (connection === serviceConnection) resetBindingLocked()
+                    }
+                }
                 if (!deferred.isCompleted) deferred.complete(null)
             }
+
+            override fun onNullBinding(name: ComponentName?) {
+                AppLog.w(TAG, "keyboard service returned a null binder: ${name?.packageName}")
+                val serviceConnection = this
+                runCatchingBlocking {
+                    lock.withLock {
+                        if (connection === serviceConnection) resetBindingLocked()
+                    }
+                }
+                if (!deferred.isCompleted) deferred.complete(null)
+            }
+        }
+        val canStart = lock.withLock {
+            if (bindWaiter === deferred) {
+                // bindService 之前先存连接对象：服务即时回调或超时清理时
+                // 都能按身份比对，不误清新绑定。
+                connection = conn
+                true
+            } else {
+                false
+            }
+        }
+        if (!canStart) {
+            deferred.complete(null)
+            return
         }
         val intent = Intent(target.bindAction).setPackage(target.packageName)
         val ok = runCatching {
             context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
-        if (ok) {
-            lock.withLock { connection = conn }
-        } else {
+        if (!ok) {
             AppLog.w(TAG, "bindService refused for ${target.packageName}")
-            runCatching { context.unbindService(conn) }
-            lock.withLock { bindWaiter = null }
+            lock.withLock {
+                if (connection === conn) resetBindingLocked()
+            }
             deferred.complete(null)
         }
     }
@@ -507,14 +671,10 @@ class KeyboardApiClient(
         connection = null
     }
 
-    private fun runCatchingBlocking(block: suspend () -> Unit) {
-        runCatching { kotlinx.coroutines.runBlocking { block() } }
-    }
-
     companion object {
         private const val TAG = "KeyboardApiClient"
         private const val BIND_TIMEOUT_MS = 5_000L
-        private const val CALL_TIMEOUT_MS = 5_000L
+        private const val CALL_TIMEOUT_MS = 10_000L
 
         /** 任一已知键盘是否已在系统输入法列表启用（不证明已选中）。 */
         fun isEnabledAsIme(context: Context): Boolean =
@@ -522,4 +682,12 @@ class KeyboardApiClient(
 
         private const val SENTINEL_NULL = "\u0000__keyboard_api_null__"
     }
+}
+
+private fun KeyboardApiClient.Failure.isSafeReadRetryFailure(): Boolean =
+    this == KeyboardApiClient.Failure.OPERATION_FAILED ||
+        this == KeyboardApiClient.Failure.OPERATION_OUTCOME_UNKNOWN
+
+private fun runCatchingBlocking(block: suspend () -> Unit) {
+    runCatching { kotlinx.coroutines.runBlocking { block() } }
 }

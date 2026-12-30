@@ -1,0 +1,276 @@
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiMainThreadCall.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiMainThreadCall.kt
+new file mode 100644
+index 0000000..63b4534
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/ApiMainThreadCall.kt
+@@ -0,0 +1,109 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicReference
++
++/** Coordinates one bounded call that is scheduled onto the keyboard's main thread. */
++internal class ApiMainThreadCall(
++    private val timeoutMs: Long,
++    private val post: ((() -> Unit)) -> Boolean,
++) {
++    init {
++        require(timeoutMs > 0) { "timeoutMs must be positive" }
++    }
++
++    fun <T> execute(block: () -> T): T {
++        val latch = CountDownLatch(1)
++        val state = AtomicReference(State.QUEUED)
++        val result = AtomicReference<Result<T>?>(null)
++        val callback = {
++            if (state.compareAndSet(State.QUEUED, State.RUNNING)) {
++                try {
++                    result.set(Result.success(block()))
++                } catch (t: Throwable) {
++                    result.set(Result.failure(t))
++                } finally {
++                    state.set(State.COMPLETED)
++                    latch.countDown()
++                }
++            } else {
++                latch.countDown()
++            }
++        }
++
++        if (!post(callback)) {
++            state.compareAndSet(State.QUEUED, State.CANCELLED)
++            throw ApiMainThreadCallException(
++                ApiMainThreadCallException.Kind.SCHEDULER_REJECTED,
++                "keyboard main-thread handler rejected the API callback",
++            )
++        }
++
++        try {
++            if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
++                if (state.compareAndSet(State.QUEUED, State.CANCELLED)) {
++                    throw ApiMainThreadCallException(
++                        ApiMainThreadCallException.Kind.TIMEOUT_BEFORE_START,
++                        "keyboard API timed out before main-thread execution; queued callback was cancelled",
++                    )
++                }
++                if (state.get() != State.COMPLETED) {
++                    throw ApiMainThreadCallException(
++                        ApiMainThreadCallException.Kind.TIMEOUT_AFTER_START,
++                        "keyboard API timed out after main-thread execution started; operation outcome is unknown",
++                    )
++                }
++            }
++        } catch (e: InterruptedException) {
++            val cancelledBeforeStart = state.compareAndSet(State.QUEUED, State.CANCELLED)
++            Thread.currentThread().interrupt()
++            throw ApiMainThreadCallException(
++                if (cancelledBeforeStart) {
++                    ApiMainThreadCallException.Kind.INTERRUPTED_BEFORE_START
++                } else {
++                    ApiMainThreadCallException.Kind.INTERRUPTED_AFTER_START
++                },
++                if (cancelledBeforeStart) {
++                    "keyboard API wait was interrupted before execution; queued callback was cancelled"
++                } else {
++                    "keyboard API wait was interrupted after execution started; operation outcome is unknown"
++                },
++                e,
++            )
++        }
++
++        return checkNotNull(result.get()) { "main-thread callback completed without a result" }.getOrThrow()
++    }
++
++    private enum class State {
++        QUEUED,
++        RUNNING,
++        COMPLETED,
++        CANCELLED,
++    }
++}
++
++internal class ApiMainThreadCallException(
++    val kind: Kind,
++    message: String,
++    cause: Throwable? = null,
++) : RuntimeException(message, cause) {
++    enum class Kind {
++        SCHEDULER_REJECTED,
++        TIMEOUT_BEFORE_START,
++        TIMEOUT_AFTER_START,
++        INTERRUPTED_BEFORE_START,
++        INTERRUPTED_AFTER_START,
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+index d03067d..2255270 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/api/KeyboardApiImpl.kt
+@@ -13,6 +13,7 @@ package dev.patrickgold.florisboard.api
+ import android.os.Binder
+ import android.os.Handler
+ import android.os.Looper
++import android.os.RemoteException
+ import android.text.InputType
+ import android.view.KeyEvent
+ import android.view.inputmethod.EditorInfo
+@@ -28,8 +29,6 @@ import kotlinx.coroutines.withTimeoutOrNull
+ import dev.patrickgold.florisboard.lib.devtools.LogTopic
+ import dev.patrickgold.florisboard.lib.devtools.flogInfo
+ import dev.patrickgold.florisboard.lib.devtools.flogWarning
+-import java.util.concurrent.CountDownLatch
+-import java.util.concurrent.atomic.AtomicReference
+ 
+ /**
+  * Implementation of the agent-keyboard AIDL surface.
+@@ -315,36 +314,24 @@ class KeyboardApiImpl(
+         return null
+     }
+ 
+-    /** Runs [block] on the IME main thread and blocks until it returns. */
++    /** Runs [block] on the IME main thread with a bounded wait for remote callers. */
+     private fun <T> runOnMain(block: () -> T): T {
+         if (Looper.myLooper() == Looper.getMainLooper()) {
+             return block()
+         }
+-        val latch = CountDownLatch(1)
+-        val ref = AtomicReference<Any?>(null)
+-        val errRef = AtomicReference<Throwable?>(null)
+-        mainHandler.post {
+-            try {
+-                ref.set(block() as Any?)
+-            } catch (t: Throwable) {
+-                errRef.set(t)
+-            } finally {
+-                latch.countDown()
+-            }
+-        }
+         try {
+-            latch.await()
+-        } catch (_: InterruptedException) {
+-            Thread.currentThread().interrupt()
+-            return null as T
++            return ApiMainThreadCall(MAIN_THREAD_CALL_TIMEOUT_MS) { callback ->
++                mainHandler.post { callback() }
++            }.execute(block)
++        } catch (e: ApiMainThreadCallException) {
++            throw RemoteException(e.message ?: "keyboard main-thread API call failed")
+         }
+-        errRef.get()?.let { throw it }
+-        return ref.get() as T
+     }
+ 
+     companion object {
+         const val API_VERSION = 2
+         private const val MAX_FIELD_READ = 1_000_000
++        private const val MAIN_THREAD_CALL_TIMEOUT_MS = 10_000L
+         private const val PREFS_LOAD_TIMEOUT_MS = 5_000L
+         private const val MAX_FIELD_LINES = 100_000
+ 
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/api/ApiMainThreadCallTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/api/ApiMainThreadCallTest.kt
+new file mode 100644
+index 0000000..e024ccf
+--- /dev/null
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/api/ApiMainThreadCallTest.kt
+@@ -0,0 +1,90 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.api
++
++import io.kotest.assertions.throwables.shouldThrow
++import io.kotest.core.spec.style.FunSpec
++import io.kotest.matchers.shouldBe
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicReference
++
++class ApiMainThreadCallTest : FunSpec({
++    test("a queued callback is cancelled when it times out before starting") {
++        val queuedCallback = AtomicReference<(() -> Unit)?>(null)
++        val executed = AtomicBoolean(false)
++        val call = ApiMainThreadCall(timeoutMs = 20) { callback ->
++            queuedCallback.set(callback)
++            true
++        }
++
++        val error = shouldThrow<ApiMainThreadCallException> {
++            call.execute {
++                executed.set(true)
++                "unexpected"
++            }
++        }
++
++        error.kind shouldBe ApiMainThreadCallException.Kind.TIMEOUT_BEFORE_START
++        queuedCallback.get()?.invoke()
++        executed.get() shouldBe false
++    }
++
++    test("a running callback reports an unknown outcome on timeout") {
++        val started = CountDownLatch(1)
++        val release = CountDownLatch(1)
++        val worker = AtomicReference<Thread?>(null)
++        val call = ApiMainThreadCall(timeoutMs = 30) { callback ->
++            val thread = Thread(callback)
++            worker.set(thread)
++            thread.start()
++            started.await(1, TimeUnit.SECONDS) shouldBe true
++            true
++        }
++
++        val error = try {
++            call.execute {
++                started.countDown()
++                release.await()
++                "finished"
++            }
++            error("running call should time out")
++        } catch (e: ApiMainThreadCallException) {
++            e
++        } finally {
++            release.countDown()
++            worker.get()?.join(1_000)
++        }
++
++        error.kind shouldBe ApiMainThreadCallException.Kind.TIMEOUT_AFTER_START
++        error.message?.contains("outcome is unknown") shouldBe true
++    }
++
++    test("a completed callback returns its result") {
++        val call = ApiMainThreadCall(timeoutMs = 100) { callback ->
++            callback()
++            true
++        }
++
++        call.execute { "complete" } shouldBe "complete"
++    }
++
++    test("a rejected main-thread post is reported") {
++        val call = ApiMainThreadCall(timeoutMs = 100) { false }
++
++        val error = shouldThrow<ApiMainThreadCallException> {
++            call.execute { "unreachable" }
++        }
++
++        error.kind shouldBe ApiMainThreadCallException.Kind.SCHEDULER_REJECTED
++    }
++})

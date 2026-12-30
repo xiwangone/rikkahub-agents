@@ -68,13 +68,32 @@ fun parseFallbackAddressText(raw: String): SshFallbackAddress? {
     return SshFallbackAddress(text, null)
 }
 
+/** 整表解析可编辑行：空行放行，任一非法非空行整表拒绝，不静默丢行。 */
+fun parseFallbackAddressLines(lines: List<String>): List<SshFallbackAddress>? {
+    val parsed = ArrayList<SshFallbackAddress>(lines.size)
+    for (line in lines) {
+        if (line.isBlank()) continue
+        parsed += parseFallbackAddressText(line) ?: return null
+    }
+    return normalizeFallbackAddresses(parsed)
+}
+
 /**
  * 主机名字面量校验：空格与非法字符直接拒（拨号时才失败太晚，UI 行内标红靠它）。
  * 域名 / IPv4 走字符集；含 `:` 的走 IPv6 字面量校验。
  */
+private fun isValidIpv4Literal(host: String): Boolean {
+    val octets = host.split('.')
+    return octets.size == 4 && octets.all { octet ->
+        octet.isNotEmpty() && octet.all { it in '0'..'9' } &&
+            octet.toIntOrNull()?.let { it in 0..255 } == true
+    }
+}
+
 private fun isValidFallbackHost(host: String): Boolean {
     if (host.isEmpty() || host.any { it.isWhitespace() }) return false
     if (host.contains(':')) return isValidIpv6Literal(host)
+    if ('.' in host && host.all { it in '0'..'9' || it == '.' }) return isValidIpv4Literal(host)
     return host.all { it in 'a'..'z' || it in 'A'..'Z' || it.isDigit() || it == '.' || it == '-' || it == '_' }
 }
 
@@ -97,26 +116,46 @@ private fun hasFullIpv6Groups(groups: List<String>): Boolean {
 
 /** IPv4 段只能出现在末组。 */
 private fun hasMisplacedIpv4Group(groups: List<String>): Boolean =
-    groups.any { it.contains('.') && it != groups.last() }
+    groups.dropLast(1).any { it.contains('.') }
 
 /** 非 IPv4 组最多 4 个十六进制字符。 */
 private fun hasOversizedIpv6Group(groups: List<String>): Boolean =
     groups.any { !it.contains('.') && it.length > 4 }
 
-/** IPv6 字面量校验（只拦明显非法：非法字符、`:::`、单边冒号、组数超限）。 */
-private fun isValidIpv6Literal(host: String): Boolean {
-    if (host.isEmpty()) return false
-    if (!isIpv6Charset(host)) return false
+/** IPv6 不能包含三连冒号，也不能只有单边冒号。 */
+private fun hasValidIpv6Boundaries(host: String): Boolean {
     if (":::" in host) return false
     if (host.startsWith(':') && !host.startsWith("::")) return false
     if (host.endsWith(':') && !host.endsWith("::")) return false
+    return true
+}
+
+/** 嵌入式 IPv4 只能位于末组，且必须占用最后两个 IPv6 组。 */
+private fun hasValidIpv4Tail(host: String, groups: List<String>): Boolean {
+    val ipv4Tail = groups.lastOrNull()?.takeIf { it.contains('.') }
+    if (ipv4Tail == null) return groups.none { it.contains('.') }
+    if (!host.endsWith(ipv4Tail)) return false
+    return isValidIpv4Literal(ipv4Tail)
+}
+
+/** 未压缩 IPv6 用满全部 8 组；压缩 IPv6 至少要压掉一组。 */
+private fun hasValidIpv6GroupCount(compressionSegments: Int, groups: List<String>): Boolean =
+    when (compressionSegments) {
+        1 -> hasFullIpv6Groups(groups)
+        2 -> groups.size + (if (groups.lastOrNull()?.contains('.') == true) 1 else 0) <= 7
+        else -> false
+    }
+
+/** IPv6 字面量校验（只拦明显非法：非法字符、`:::`、单边冒号、组数超限）。 */
+private fun isValidIpv6Literal(host: String): Boolean {
+    if (host.isEmpty() || !isIpv6Charset(host)) return false
+    if (!hasValidIpv6Boundaries(host)) return false
     val compressed = host.split("::")
-    if (compressed.size > 2) return false
     val groups = host.replace("::", ":").split(':').filter { it.isNotEmpty() }
     if (hasMisplacedIpv4Group(groups)) return false
+    if (!hasValidIpv4Tail(host, groups)) return false
     if (hasOversizedIpv6Group(groups)) return false
-    if (compressed.size == 1 && !hasFullIpv6Groups(groups)) return false
-    if (compressed.size == 2 && groups.size > 7) return false
+    if (!hasValidIpv6GroupCount(compressed.size, groups)) return false
     return groups.isNotEmpty() || host == "::"
 }
 
@@ -196,4 +235,25 @@ fun fallbackAddressTargets(
         out += target
     }
     return out
+}
+
+/**
+ * 按用户/助手自选地址收窄拨号候选：[requested] 为空返回全部候选（主地址在先、
+ * 备用按序，失败自动切换且调用方记录实际地址）；非空时只返回与之匹配的那一个
+ * （单独连接，不自动切其它地址），匹配不上返回 null 由调用方显式报错，
+ * 不静默回落到主地址。地址写法同 [parseFallbackAddressText]，端口缺省取主端口。
+ */
+fun selectDialTargets(
+    primaryHost: String,
+    primaryPort: Int,
+    fallbacks: List<SshFallbackAddress>,
+    requested: String?,
+): List<Pair<String, Int>>? {
+    val all = fallbackAddressTargets(primaryHost, primaryPort, fallbacks)
+    val text = requested?.trim().orEmpty()
+    if (text.isEmpty()) return all
+    val parsed = parseFallbackAddressText(text) ?: return null
+    val wantedPort = parsed.port ?: primaryPort
+    return all.filter { it.first.equals(parsed.host, ignoreCase = true) && it.second == wantedPort }
+        .takeIf { it.isNotEmpty() }
 }

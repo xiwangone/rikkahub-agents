@@ -170,13 +170,12 @@ class SshWorkspaceDraftSettingsTest {
                 "64.205.78.70",
                 "2606:6680:5:1::1:2222",
                 "[2606:6680:5:1::1]:2222",
-                "not an address",
                 "10.0.0.2",
                 "10.0.0.3",
                 "10.0.0.4",
             ),
         ).toSettings(previousVaultRef())
-        // 非法行丢弃、去重、上限 5；裸 IPv6（多个 `:`）整行当主机名、无端口。
+        // 去重、上限 5；裸 IPv6（多个 `:`）整行当主机名、无端口。
         assertEquals(
             listOf(
                 me.rerere.workspace.ssh.SshFallbackAddress("64.205.78.70", null),
@@ -187,5 +186,23 @@ class SshWorkspaceDraftSettingsTest {
             ),
             settings.fallbackAddresses,
         )
+    }
+
+    @Test
+    fun `parseFallbackAddressTextsOrThrow rejects invalid lines instead of dropping`() {
+        assertEquals(
+            listOf(me.rerere.workspace.ssh.SshFallbackAddress("10.0.0.2", 2222)),
+            me.rerere.rikkahub.data.repository.parseFallbackAddressTextsOrThrow(
+                listOf("", "10.0.0.2:2222"),
+            ),
+        )
+        try {
+            me.rerere.rikkahub.data.repository.parseFallbackAddressTextsOrThrow(
+                listOf("not an address"),
+            )
+            fail("invalid fallback address must be rejected")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
     }
 }

@@ -380,10 +380,12 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
     description = """
         Persist an SSH host (host, port, user, credentials) under a short name so the LLM can
         reference it later via ssh_exec_saved / ssh_upload / ssh_download without re-typing
-        credentials. Replaces any existing host with the same name. Pass password, private_key
-        or vault_credential for authentication; omit all three for none authentication (only
-        servers that accept it, e.g. token-username relays). A certificate additionally
-        requires its matching private_key (or vault_credential).
+        credentials. Saving an existing name edits it in place: omitted fields keep their
+        stored values, so one aspect (e.g. fallback_addresses, or vault_credential pointing
+        at a vault entry) can be changed without re-sending the rest; host/user are only
+        required for a new host. Pass password, private_key or vault_credential for
+        authentication; a new host omitting all three uses none authentication. A certificate
+        additionally requires its matching private_key (or vault_credential).
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -398,6 +400,12 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
                 put("vault_credential", buildJsonObject { put("type", "string"); put("description", "Optional Vault credential name holding the SSH private key (preferred over private_key — the key is never stored in plaintext). See vault_credential_names.") })
                 put("certificate", buildJsonObject { put("type", "string"); put("description", "Optional OpenSSH user certificate text (contents of a -cert.pub file). Requires its matching private_key (or vault_credential); it is validated before connect and never silently falls back to another method.") })
                 put("vault_certificate", buildJsonObject { put("type", "string"); put("description", "Optional Vault credential name holding the OpenSSH user certificate text (preferred over certificate).") })
+                put("fallback_addresses", buildJsonObject {
+                    put("type", "array")
+                    put("items", buildJsonObject { put("type", "string") })
+                    put("description", "Optional array of alternate dial addresses for THIS machine (same credentials, e.g. public IP / IPv6 / forwarded port), each 'host', 'host:port' or '[ipv6]:port'; port defaults to the main port, at most 5. Tried in order when the main address is unreachable; the address actually used is reported. Present (even empty) replaces the stored list; omitted keeps it. See list_ssh_hosts for current values.")
+                })
+                put("title", buildJsonObject { put("type", "string"); put("description", "Optional display title shown in lists/terminal; blank clears it. Omitted keeps the stored title.") })
                 put("fallback_hosts", buildJsonObject {
                     put("type", "array")
                     put("items", buildJsonObject { put("type", "string") })
@@ -407,7 +415,7 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
                 put("platform", buildJsonObject { put("type", "string"); put("description", "Remote platform: 'auto' (default), 'linux' or 'windows'. Stored on the host and used for command wrapping and preset selection on later calls; omit to leave it automatic.") })
                 put("ssh_options", buildJsonObject { put("type", "string"); put("description", "Optional custom ssh config, one 'key value' per line (e.g. ConnectTimeout 5 / Ciphers ...). Applied as JSch config overrides for this host; # starts a comment line. Host-key trust keys (StrictHostKeyChecking, HashKnownHosts, prefer_known_host_key_types) are ignored; use ssh_forget_host_key for a rotated key.") })
             },
-            required = listOf("name", "host", "user")
+            required = listOf("name")
         )
     },
     execute = { input ->
@@ -435,8 +443,23 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
         // 它是本地命令，只能由用户在设置页填写，模型不得设置（见 sshHostEntityFromSaveInput）。
         // 必填字段缺失/空白或端口越界时映射层抛 IllegalArgumentException，这里转成
         // invalid_argument 信封返回给模型自纠，而不是把空串坏行存进库。
+        val existingForEdit = p.optString("name")?.takeIf { it.isNotBlank() }?.let { hostName ->
+            try {
+                repo.getByNameForEdit(hostName)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@Tool listOf(UIMessagePart.Text(
+                    ToolErrors.envelopeFor(
+                        error = "internal_error",
+                        message = "Could not safely load the saved SSH host for editing; no changes were saved.",
+                        hint = "Retry after checking storage availability.",
+                    ).toString(),
+                ))
+            }
+        }
         val entity = try {
-            sshHostEntityFromSaveInput(p, System.currentTimeMillis())
+            sshHostEntityFromSaveInput(p, System.currentTimeMillis(), existingForEdit)
         } catch (e: IllegalArgumentException) {
             return@Tool listOf(UIMessagePart.Text(
                 ToolErrors.envelopeFor(
@@ -446,26 +469,20 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
                 ).toString(),
             ))
         }
-        // 模型只给得出可编辑列（保存映射里列出的那些）。用户侧列——自定义标题、备用拨号
-        // 地址、最近连接记录、主机密钥轮换开关、来源样板、代理命令——保存是整行写回，
-        // 不在这里沿用原行，一次 save_ssh_host 就会把它们清空（设置页配好的
-        // 备用地址与标题静默丢失）。模型拿不到这些列，沿用不会引入注入面。
-        // 读原行失败（如密钥不可解）时按全新行处理：不能因为“读不到旧值”让保存整体失败。
-        val existing = try {
-            repo.getByName(entity.name)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            null
-        }
+        // 模型只给得出可编辑列（保存映射里列出的那些）。用未解密原行做合并，沿用
+        // 用户侧列（自定义标题、备用拨号地址、最近连接记录、主机密钥轮换开关、
+        // 来源样板、代理命令）与密文字段；保存是整行写回，不沿用就会静默清空。
+        // 密文只作为不透明存储值原样传递，不暴露给模型或用于认证：密钥不可用时
+        // 不碰凭证的部分编辑照常保存、密文不丢，连接时仍由单主机读取明示
+        // 无法解密并请用户重填。原行读取失败时在写库前返回错误，不能把旧主机
+        // 误当新主机而清空凭证或元数据。
+        val existing = existingForEdit
         val merged = if (existing == null) {
             entity
         } else {
             entity.copy(
                 // 沿用原行稳定 id：同名保存更新同一行，不拆成两行。
                 id = existing.id,
-                title = existing.title,
-                fallbackAddressesJson = existing.fallbackAddressesJson,
                 lastConnectedAtMs = existing.lastConnectedAtMs,
                 lastConnectedAddress = existing.lastConnectedAddress,
                 lastConnectionOk = existing.lastConnectionOk,
@@ -487,7 +504,7 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
 /** List saved hosts. Secrets omitted — only metadata + which auth method is configured. */
 fun listSshHostsTool(repo: SshHostRepository): Tool = Tool(
     name = "list_ssh_hosts",
-    description = "List all saved SSH hosts (name, host, port, user, has_password, has_private_key, has_certificate, has_proxy_command). Secrets are not returned.".trimIndent().replace("\n", " "),
+    description = "List all saved SSH hosts (name, title, host, port, user, fallback_addresses, vault_credential name, has_password, has_private_key, has_certificate, has_proxy_command). Secrets are not returned.".trimIndent().replace("\n", " "),
     parameters = { InputSchema.Obj(properties = buildJsonObject {}) },
     execute = {
         val all = repo.getAll()
@@ -503,6 +520,16 @@ fun listSshHostsTool(repo: SshHostRepository): Tool = Tool(
                         put("has_private_key", !h.privateKey.isNullOrBlank())
                         put("has_certificate", !h.certificate.isNullOrBlank() || !h.vaultCertificateRef.isNullOrBlank())
                         put("has_proxy_command", !h.proxyCommand.isNullOrBlank())
+                        put("title", h.title ?: "")
+                        put("vault_credential", h.vaultCredentialRef ?: "")
+                        put("fallback_addresses", buildJsonArray {
+                            h.dialTargets().drop(1).forEach { (addrHost, addrPort) ->
+                                add(JsonPrimitive(
+                                    me.rerere.workspace.ssh.SshFallbackAddress(addrHost, addrPort)
+                                        .displayAddress(h.port),
+                                ))
+                            }
+                        })
                         put("fallback_hosts", h.fallbackHostsJson ?: "")
                         put("jump_host", h.jumpHost ?: "")
                         put("ssh_options", h.sshOptions ?: "")
@@ -720,6 +747,7 @@ fun sshExecSavedTool(
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout, default 30, max 300") })
                 put("host_id", buildJsonObject { put("type", "string"); put("description", "Stable saved-host id, normally filled by approval preparation from name; when present it must match the entry name resolves to.") })
                 put("bound_host_id", buildJsonObject { put("type", "string"); put("description", "Task-scope bound saved-host id; when present only that entry is tried (no fallback entries). Normally set by the runner, not the caller.") })
+                put("dial_address", buildJsonObject { put("type", "string"); put("description", "Optional specific address to dial for this call ('host', 'host:port' or '[ipv6]:port'), chosen from the host's main/fallback addresses (see list_ssh_hosts). Only that address is tried, no automatic switching; omitted tries main then fallbacks in order and reports the address used. An address not configured on the host is rejected.") })
             },
             required = listOf("name")
         )
@@ -867,6 +895,22 @@ fun sshExecSavedTool(
             allCandidates,
             p.optString("bound_host_id"),
         ) { it.id }
+        // 自选拨号地址：只试选中的那一个（单独连接），不自动切其它地址/备用主机；
+        // 地址不在该主机配置内直接拒绝，不静默回落主地址。
+        val requestedDialAddress = p.optString("dial_address")?.takeIf { it.isNotBlank() }
+        val selectedDialTargets = if (requestedDialAddress == null) {
+            null
+        } else {
+            me.rerere.workspace.ssh.selectDialTargets(
+                h.host, h.port, h.fallbackAddresses(), requestedDialAddress,
+            ) ?: return@Tool listOf(UIMessagePart.Text(
+                ToolErrors.envelopeFor(
+                    error = "invalid_argument",
+                    message = "dial_address '$requestedDialAddress' is not a configured address of host '$name'",
+                    hint = "Pick the main address or one of fallback_addresses from list_ssh_hosts, or save it first with save_ssh_host fallback_addresses.",
+                ).toString(),
+            ))
+        }
 
         // 跳板解析：主 host 的 jumpHost 名 → 跳板实体 + 凭证（顶层共享函数，SFTP 共用）。
 
@@ -876,7 +920,7 @@ fun sshExecSavedTool(
         var result: JsonObject? = null
         var usedHost: String? = null
         var usedBgLogPath: String? = null
-        candidateLoop@ for (cand in candidates) {
+        candidateLoop@ for (cand in if (selectedDialTargets != null) listOf(h) else candidates) {
             val candAuth = when (val r = resolveHostAuthDetailed(cand, vaultRepository, context)) {
                 is HostAuthResolution.Ready -> r.auth
                 is HostAuthResolution.Unusable -> {
@@ -930,7 +974,7 @@ fun sshExecSavedTool(
             // 拨号候选：主地址在先，本机备用地址按序跟后（同一台机器、同一套凭据，
             // 只换条路拨号）。凭据与跳板按实体解析一次，各地址共用；跳板本身只走
             // 主地址，不展开备用地址。
-            for ((dialHost, dialPort) in cand.dialTargets()) {
+            for ((dialHost, dialPort) in selectedDialTargets ?: cand.dialTargets()) {
                 val dialAddress = SshFallbackAddress(dialHost, dialPort).displayAddress(cand.port)
                 val label = if (dialHost == cand.host && dialPort == cand.port) cand.name else "${cand.name} ($dialAddress)"
                 val candCached = probePreferredWindows(context, dialHost, dialPort, cand.user)

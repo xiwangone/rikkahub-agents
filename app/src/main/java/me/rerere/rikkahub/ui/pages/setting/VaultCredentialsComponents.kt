@@ -102,7 +102,7 @@ import me.rerere.rikkahub.data.vault.VaultKeyHealth
 import me.rerere.rikkahub.data.vault.VaultPreferences
 import me.rerere.rikkahub.ui.components.vault.VaultEntryHeadline
 import me.rerere.rikkahub.ui.components.vault.vaultGroupLabel
-import me.rerere.rikkahub.ui.components.vault.vaultTypeLabel
+import me.rerere.rikkahub.ui.components.vault.vaultTypeLabelText
 import me.rerere.rikkahub.ui.components.vault.vaultIconShape
 import me.rerere.rikkahub.ui.components.vault.vaultToneColors
 import me.rerere.rikkahub.ui.components.vault.VaultTypeMark
@@ -775,8 +775,7 @@ private fun CredentialEditorDialogContent(
                         }
                     },
                     optionToString = {
-                        val typeCtx = androidx.compose.ui.platform.LocalContext.current
-                        if (it == "auto") stringResource(R.string.vault_type_auto) else vaultTypeLabel(typeCtx, it)
+                        if (it == "auto") stringResource(R.string.vault_type_auto) else vaultTypeLabelText(it)
                     },
                     leading = { VaultTypeMark(type, size = 28.dp) },
                     optionLeading = { VaultTypeMark(if (it == "auto") "" else it, size = 28.dp) },

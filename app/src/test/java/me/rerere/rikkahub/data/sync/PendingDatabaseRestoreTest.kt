@@ -236,4 +236,21 @@ class PendingDatabaseRestoreTest {
         )
         assertFalse(PendingDatabaseRestore.consumeRestoreFailure(context))
     }
+
+    @Test
+    fun `stale cleanup preserves an active stage from this process`() {
+        val active = PendingDatabaseRestore.createStage(context)
+        val oldTimestamp = System.currentTimeMillis() - 3L * 60 * 60 * 1000
+        assertTrue(active.setLastModified(oldTimestamp))
+        try {
+            val another = PendingDatabaseRestore.createStage(context)
+            try {
+                assertTrue(active.isDirectory)
+            } finally {
+                PendingDatabaseRestore.discardStage(another)
+            }
+        } finally {
+            PendingDatabaseRestore.discardStage(active)
+        }
+    }
 }

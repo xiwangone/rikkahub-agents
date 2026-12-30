@@ -152,16 +152,24 @@ private fun failureEnvelope(err: KeyboardApiClient.Result.Err): List<UIMessagePa
             "row in assistant settings has a switch button), then call " +
             "keyboard_status to confirm before retrying.",
     )
+    KeyboardApiClient.Failure.OPERATION_OUTCOME_UNKNOWN -> errEnvelope(
+        error = "keyboard_operation_outcome_unknown",
+        detail = "The keyboard call timed out or lost its response; the operation may " +
+            "already have completed. It was not automatically replayed.",
+        recovery = "Check the current non-sensitive field or state before deciding what " +
+            "to do next. If the requested change is already present, do not repeat it; " +
+            "if it is absent and the existing task authorization still applies, retry.",
+    )
     KeyboardApiClient.Failure.OPERATION_FAILED -> errEnvelope(
         error = "keyboard_operation_failed",
         detail = "The keyboard could not perform the action: there may be no focused text " +
             "field, the field may be a password / sensitive field, the request was " +
-            "rate-limited, or agent-keyboard is not the active keyboard.",
-        recovery = "Make sure a text field is focused and the companion keyboard is " +
-            "the active keyboard (keyboard_status confirms). Password and sensitive " +
-            "fields are always refused - do not retry those. If the keyboard is " +
-            "rate-limiting, wait a few seconds and retry once; typing and key " +
-            "presses are not idempotent, so read the field back before re-typing.",
+            "rate-limited, or agent-keyboard is not the active keyboard. The call was " +
+            "not automatically replayed; a key sequence may have been partially applied.",
+        recovery = "Check keyboard_status and focus first. For text-changing operations, " +
+            "verify the target state before retrying; do not repeat a possibly applied " +
+            "action. Password and sensitive fields are refused. If rate-limited, wait " +
+            "before the next authorized attempt.",
     )
 }
 

@@ -12,6 +12,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 class OAuth2TokenClientTest {
 
@@ -162,13 +165,13 @@ class OAuth2TokenClientTest {
     }
 
     @Test
-    fun `refresh lock serializes same credential`() {
+    fun `credential lock serializes token exchanges for the same credential`() {
         val active = AtomicInteger(0)
         val maxActive = AtomicInteger(0)
         runBlocking {
             val jobs = (1..8).map {
                 async {
-                    VaultOAuth2Tokens.withRefreshLock("REFRESH_CRED") {
+                    VaultOAuth2Tokens.withCredentialLock("REFRESH_CRED") {
                         val now = active.incrementAndGet()
                         maxActive.accumulateAndGet(now) { a, b -> maxOf(a, b) }
                         delay(20)
@@ -180,4 +183,103 @@ class OAuth2TokenClientTest {
         }
         assertEquals(1, maxActive.get())
     }
+
+    @Test
+    fun `jwt assertion signed rs256 with generated key`() {
+        val pair = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+            .generateKeyPair()
+        val pem = "-----BEGIN " + "PRIVATE KEY-----\n" +
+            java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
+                .encodeToString(pair.private.encoded) +
+            "\n-----END PRIVATE KEY-----\n"
+        val secret = VaultJwtBearer.parseJwtSecret(pem, "sa@proj.iam.gserviceaccount.com")
+        assertNotNull(secret)
+        val jwt = VaultJwtBearer.buildJwtAssertion(
+            secret!!, "https://oauth2.googleapis.com/token",
+            "https://www.googleapis.com/auth/cloud-platform", 1_700_000_000,
+        )
+        val parts = jwt.split(".")
+        assertEquals(3, parts.size)
+        val verifier = java.security.Signature.getInstance("SHA256withRSA")
+        verifier.initVerify(pair.public)
+        verifier.update((parts[0] + "." + parts[1]).toByteArray(Charsets.UTF_8))
+        assertTrue(
+            verifier.verify(java.util.Base64.getUrlDecoder().decode(parts[2])),
+        )
+        // 无显式委派时不得带 sub（sub 是域级委派 claim，不是服务账号自己）。
+        val claims = String(java.util.Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
+        assertTrue(claims.contains("\"iss\":\"sa@proj.iam.gserviceaccount.com\""))
+        assertTrue(!claims.contains("\"sub\""))
+        assertTrue(claims.contains("\"scope\":\"https://www.googleapis.com/auth/cloud-platform\""))
+        // 显式委派才带 sub；缺 scope 直接拒绝签发。
+        val delegated = VaultJwtBearer.buildJwtAssertion(
+            secret, "https://oauth2.googleapis.com/token",
+            "https://www.googleapis.com/auth/cloud-platform", 1_700_000_000,
+            delegatedSubject = "user@example.com",
+        )
+        val delegatedClaims = String(
+            java.util.Base64.getUrlDecoder().decode(delegated.split(".")[1]), Charsets.UTF_8,
+        )
+        assertTrue(delegatedClaims.contains("\"sub\":\"user@example.com\""))
+        try {
+            VaultJwtBearer.buildJwtAssertion(
+                secret, "https://oauth2.googleapis.com/token", "", 1_700_000_000,
+            )
+            throw AssertionError("blank scope must be rejected")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+        // 特殊字符走 JSON 转义：邮箱/kid/scope/sub 含引号与换行也能解析回原值。
+        val escapedSecret = secret.copy(
+            clientEmail = "sa\"quoted@example.com",
+            privateKeyId = "kid\"quoted",
+        )
+        val escapedJwt = VaultJwtBearer.buildJwtAssertion(
+            escapedSecret,
+            "https://oauth2.googleapis.com/token",
+            "scope \"quoted\"\nsecond-line",
+            1_700_000_000,
+            delegatedSubject = "user\"quoted@example.com",
+        )
+        val escapedParts = escapedJwt.split(".")
+        val escapedHeader = Json.parseToJsonElement(
+            String(java.util.Base64.getUrlDecoder().decode(escapedParts[0]), Charsets.UTF_8),
+        ).jsonObject
+        val escapedClaims = Json.parseToJsonElement(
+            String(java.util.Base64.getUrlDecoder().decode(escapedParts[1]), Charsets.UTF_8),
+        ).jsonObject
+        assertEquals(escapedSecret.privateKeyId, (escapedHeader["kid"] as JsonPrimitive).content)
+        assertEquals(escapedSecret.clientEmail, (escapedClaims["iss"] as JsonPrimitive).content)
+        assertEquals("user\"quoted@example.com", (escapedClaims["sub"] as JsonPrimitive).content)
+        assertEquals("scope \"quoted\"\nsecond-line", (escapedClaims["scope"] as JsonPrimitive).content)
+        val req = VaultJwtBearer.buildJwtBearerRequest(
+            OAuth2ClientConfig("sa@proj.iam.gserviceaccount.com",
+                "https://oauth2.googleapis.com/token", "", ""),
+            jwt,
+        )
+        assertEquals("POST", req.method)
+    }
+
+
+    @Test
+    fun `token cache separates explicit delegated subjects`() {
+        var fetches = 0
+        val cache = OAuth2TokenCache(
+            fetch = { _, _, at ->
+                fetches++
+                OAuth2CachedToken("token-$fetches", at + 3_600_000L)
+            },
+            clock = { 0L },
+        )
+        assertEquals(
+            "token-1",
+            cache.tokenFor("JWT", config.copy(delegatedSubject = "user-a"), "same-secret"),
+        )
+        assertEquals(
+            "token-2",
+            cache.tokenFor("JWT", config.copy(delegatedSubject = "user-b"), "same-secret"),
+        )
+        assertEquals(2, fetches)
+    }
+
 }

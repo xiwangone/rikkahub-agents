@@ -400,6 +400,7 @@ object ToolErrors {
         "keyboard_not_enabled" to SERVER_ERROR,
         "keyboard_not_installed" to SERVER_ERROR,
         "keyboard_signature_incompatible" to SERVER_ERROR,
+        "keyboard_operation_outcome_unknown" to SERVER_ERROR,
         "launch_did_not_focus" to SERVER_ERROR,
         "listener_unavailable" to SERVER_ERROR,
         "listing_not_supported" to SERVER_ERROR,
@@ -533,7 +534,6 @@ object ToolErrors {
         "clipboard_write_failed" to RECOVERY_RETRY,
         "credential_unavailable" to RECOVERY_RETRY,
         "http_request_failed" to RECOVERY_RETRY,
-        "keyboard_operation_failed" to RECOVERY_RETRY,
         "listener_unavailable" to RECOVERY_RETRY,
         "navigation_not_ready" to RECOVERY_RETRY,
         "query_unavailable" to RECOVERY_RETRY,
@@ -575,6 +575,8 @@ object ToolErrors {
         "entry_exists" to RECOVERY_FIX_PARAM, // 改名或显式 overwrite 后再调
         "ffmpeg_conversion_failed" to RECOVERY_FIX_PARAM,
         "file_exists" to RECOVERY_FIX_PARAM, // 改名或显式 overwrite 后再调
+        "keyboard_operation_failed" to RECOVERY_FIX_PARAM, // 先核对焦点与字段状态，避免重复应用
+        "keyboard_operation_outcome_unknown" to RECOVERY_FIX_PARAM, // 远端可能已执行，先核验状态再决定
         "js_failed" to RECOVERY_FIX_PARAM,
         "partial_delete" to RECOVERY_FIX_PARAM, // 已删一部分，先核对剩余项再决定是否续删，勿无脑重试
         "readability_failed" to RECOVERY_FIX_PARAM,

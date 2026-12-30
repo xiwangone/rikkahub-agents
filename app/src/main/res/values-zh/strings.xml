@@ -1449,6 +1449,14 @@
   <string name="setting_provider_page_image">图片</string>
   <string name="setting_provider_page_image_model">图像</string>
   <string name="setting_provider_page_video_model">视频</string>
+  <string name="setting_provider_page_live_voice_model">语音 Live</string>
+  <string name="setting_provider_page_music_model">音乐</string>
+  <string name="setting_provider_page_translation_model">翻译</string>
+  <string name="setting_provider_page_robotics_model">机器人</string>
+  <string name="setting_provider_page_decision_model">决策</string>
+  <string name="setting_provider_page_transcription_model">转写</string>
+  <string name="setting_provider_page_tts_model">语音合成</string>
+  <string name="setting_provider_page_model_kind_all">全部</string>
   <string name="setting_provider_page_image_qr_decode_failed">解析图片中的二维码失败：%s</string>
   <string name="setting_provider_page_import_dialog_message">请选择导入方式：</string>
   <string name="setting_provider_page_import_dialog_title">导入供应商配置</string>
@@ -3350,6 +3358,11 @@
   <string name="setting_ssh_host_fallback_address_max">备用地址最多 %1$d 个</string>
   <string name="setting_ssh_host_fallback_address_move_up">上移</string>
   <string name="setting_ssh_host_fallback_address_move_down">下移</string>
+  <string name="setting_ssh_host_connect_via">选择连接地址</string>
+  <string name="setting_ssh_host_connect_auto">自动（主地址，失败切备用）</string>
+  <string name="setting_ssh_host_connect_primary">主地址 · %1$s</string>
+  <string name="setting_ssh_host_connect_fallback">备用地址 · %1$s</string>
+  <string name="ssh_terminal_dial_address_not_configured">地址 %1$s 已不在该主机配置中，请从主机列表重新选择。</string>
   <string name="setting_ssh_allow_host_key_rotation">允许主机密钥轮换</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">主机密钥变更时自动信任新密钥</string>
   <string name="setting_trusted_keys_title">受信主机密钥</string>
@@ -4587,6 +4600,7 @@
   <string name="vault_type_cloud_ak">云访问密钥（AK/SK）</string>
   <string name="vault_type_oauth2_cc">OAuth2 客户端凭证</string>
   <string name="vault_type_oauth2_refresh">OAuth2 刷新令牌</string>
+  <string name="vault_type_oauth2_jwt">OAuth2 JWT Bearer 凭证</string>
   <string name="vault_type_multi_fields">多字段凭证</string>
   <string name="vault_type_mtls">mTLS 客户端证书</string>
   <string name="vault_type_ssh_certificate">SSH 证书</string>

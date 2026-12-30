@@ -69,6 +69,31 @@ class TemporaryChatIsolationTest {
     }
 
     @Test
+    fun cleanupSkipsRootThatIsSymbolicLink() {
+        val fakeCache = Files.createTempDirectory("temp-chat-link-test").toFile()
+        val outside = Files.createTempDirectory("temp-chat-outside").toFile()
+        try {
+            val conv = Uuid.random()
+            val outsideConv = File(outside, conv.toString()).apply { mkdirs() }
+            File(outsideConv, "keep.pdf").writeText("keep")
+            Files.createSymbolicLink(
+                TemporaryChatAttachmentStore.rootDir(fakeCache).toPath(),
+                outside.toPath(),
+            )
+
+            assertFalse(TemporaryChatAttachmentStore.cleanupAll(fakeCache))
+            assertFalse(TemporaryChatAttachmentStore.deleteConversationFiles(fakeCache, conv))
+            assertTrue(File(outsideConv, "keep.pdf").exists())
+            assertTrue(
+                Files.isSymbolicLink(TemporaryChatAttachmentStore.rootDir(fakeCache).toPath()),
+            )
+        } finally {
+            fakeCache.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cleanupAllWipesTemporaryAttachmentRootOnStartup() {
         val fakeCache = Files.createTempDirectory("temp-chat-startup-test").toFile()
         try {

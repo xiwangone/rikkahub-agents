@@ -16,9 +16,9 @@ import kotlinx.serialization.Serializable
  * delete-old-row + insert-new-row, and saving can no longer silently
  * overwrite a different host that happens to share the name.
  *
- * Secrets (password, privateKey, passphrase) are stored in plaintext in Room. This is the
- * same posture as the rest of the app's stored credentials (provider API keys, etc.).
- * Encryption-at-rest via Android Keystore would be a future hardening.
+ * Secrets (password, privateKey, passphrase) are stored as `enc:v1:` AES-GCM ciphertext in
+ * Room by [me.rerere.rikkahub.data.repository.SshHostRepository], using an Android Keystore
+ * key. Normal repository reads decrypt them; Vault references remain names, not secret values.
  */
 @Serializable
 @Entity(tableName = "ssh_hosts", indices = [Index(value = ["name"], unique = true)])

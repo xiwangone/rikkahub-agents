@@ -733,6 +733,8 @@ internal fun clearDirectoryContents(
     delete: (File) -> Boolean = ::deleteRecursivelyNoFollow,
 ): Long {
     var freed = 0L
+    // 目录本身是软链时跳过：列它等于列链接目标，清理会删到目标内容。
+    if (java.nio.file.Files.isSymbolicLink(dir.toPath())) return 0L
     runCatching {
         dir.listFiles()?.forEach { f ->
             val size = directorySize(f)

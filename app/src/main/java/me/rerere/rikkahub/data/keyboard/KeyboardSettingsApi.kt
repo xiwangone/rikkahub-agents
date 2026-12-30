@@ -14,8 +14,11 @@ suspend fun KeyboardApiClient.exportSettings(): KeyboardApiClient.Result<String>
         requireActiveIme = false,
     ) { api, t -> api.exportSettings(t)?.takeIf { it.isNotBlank() } }
     if (first is KeyboardApiClient.Result.Ok) return first
-    if (first is KeyboardApiClient.Result.Err && first.failure != KeyboardApiClient.Failure.OPERATION_FAILED) return first
-    // 令牌过期与操作失败在边界上长得一样：新握手重试一次。
+    if (first is KeyboardApiClient.Result.Err &&
+        first.failure != KeyboardApiClient.Failure.OPERATION_FAILED &&
+        first.failure != KeyboardApiClient.Failure.OPERATION_OUTCOME_UNKNOWN
+    ) return first
+    // 导出是只读操作：结果不确定或令牌过期都可新握手重试一次。
     return invoke(
         op = "export_settings",
         forceHandshake = true,
@@ -57,4 +60,3 @@ suspend fun KeyboardApiClient.setThemeMode(mode: KeyboardThemeMode): KeyboardApi
     }
     return result
 }
-

@@ -1255,6 +1255,14 @@
   <string name="setting_provider_page_image">صورة</string>
   <string name="setting_provider_page_image_model">صورة</string>
   <string name="setting_provider_page_video_model">فيديو</string>
+  <string name="setting_provider_page_live_voice_model">صوت Live</string>
+  <string name="setting_provider_page_music_model">موسيقى</string>
+  <string name="setting_provider_page_translation_model">ترجمة</string>
+  <string name="setting_provider_page_robotics_model">روبوتات</string>
+  <string name="setting_provider_page_decision_model">قرار</string>
+  <string name="setting_provider_page_transcription_model">نسخ صوتي</string>
+  <string name="setting_provider_page_tts_model">تحويل النص إلى كلام</string>
+  <string name="setting_provider_page_model_kind_all">الكل</string>
   <string name="setting_provider_page_image_qr_decode_failed">فشل تحليل رمز QR من الصورة: %s</string>
   <string name="setting_provider_page_import_dialog_message">من فضلك اختر طريقة الاستيراد:</string>
   <string name="setting_provider_page_import_dialog_title">استيراد تكوين المزوّد</string>
@@ -4464,6 +4472,7 @@
   <string name="vault_type_cloud_ak">مفتاح وصول سحابي (AK/SK)</string>
   <string name="vault_type_oauth2_cc">بيانات اعتماد عميل OAuth2</string>
   <string name="vault_type_oauth2_refresh">رمز تحديث OAuth2</string>
+  <string name="vault_type_oauth2_jwt">بيانات اعتماد حامل JWT عبر OAuth2</string>
   <string name="vault_type_multi_fields">بيانات اعتماد متعددة الحقول</string>
   <string name="vault_type_mtls">شهادة عميل mTLS</string>
   <string name="vault_type_ssh_certificate">شهادة SSH</string>
@@ -5177,6 +5186,11 @@
   <string name="setting_ssh_host_fallback_address_max">%1$d عناوين احتياطية كحد أقصى</string>
   <string name="setting_ssh_host_fallback_address_move_up">لأعلى</string>
   <string name="setting_ssh_host_fallback_address_move_down">لأسفل</string>
+  <string name="setting_ssh_host_connect_via">عنوان الاتصال</string>
+  <string name="setting_ssh_host_connect_auto">تلقائي (الرئيسي ثم الاحتياطي)</string>
+  <string name="setting_ssh_host_connect_primary">الرئيسي · %1$s</string>
+  <string name="setting_ssh_host_connect_fallback">الاحتياطي · %1$s</string>
+  <string name="ssh_terminal_dial_address_not_configured">العنوان %1$s لم يعد مضبوطًا لهذا المضيف. اختر عنوانًا آخر من قائمة المضيفين.</string>
   <string name="setting_ssh_allow_host_key_rotation">السماح بتدوير مفتاح المضيف</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">الوثوق تلقائيًا بالمفتاح الجديد عند تغيير مفتاح المضيف</string>
   <string name="setting_page_trusted_keys">مفاتيح المضيف الموثوقة</string>

@@ -312,10 +312,9 @@ internal fun SshWorkspaceDraft.toSettings(previous: SshWorkspaceSettings?): SshW
             inlineCredential = inline,
             jumpHost = jumpHost.trim().ifEmpty { null },
             jumpHostKey = jumpHostKey,
-            // 备用地址：草稿里的文本行在这里解析、去重、截到上限；非法行丢弃。
-            fallbackAddresses = normalizeFallbackAddresses(
-                fallbackAddressTexts.mapNotNull { parseFallbackAddressText(it) },
-            ),
+            // 备用地址：草稿里的文本行在这里解析、去重、截到上限。非法行显式
+            // 拒绝（界面已标红并禁用保存，这里是兜底），不静默丢弃用户填的地址。
+            fallbackAddresses = parseFallbackAddressTextsOrThrow(fallbackAddressTexts),
         )
     }
 
@@ -812,3 +811,13 @@ internal suspend fun WorkspaceRepository.updateShellState(
         )
     }
 
+
+/** 备用地址文本行解析：非法行显式拒绝，不静默丢弃用户填的地址。 */
+internal fun parseFallbackAddressTextsOrThrow(
+    texts: List<String>,
+): List<me.rerere.workspace.ssh.SshFallbackAddress> = normalizeFallbackAddresses(
+    texts.filter { it.isNotBlank() }.map { text ->
+        parseFallbackAddressText(text)
+            ?: throw IllegalArgumentException("Invalid fallback address: $text")
+    },
+)

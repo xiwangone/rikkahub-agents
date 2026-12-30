@@ -62,6 +62,34 @@ class SshFallbackAddressTest {
     }
 
     @Test
+    fun `parse rejects invalid IPv4 octets including embedded IPv4 in IPv6`() {
+        assertEquals(null, parseFallbackAddressText("999.999.999.999"))
+        assertEquals(null, parseFallbackAddressText("256.0.0.1"))
+        assertEquals(null, parseFallbackAddressText("192.0.2.1::"))
+        assertEquals(null, parseFallbackAddressText("2001:db8::192.0.2.999"))
+        assertEquals(null, parseFallbackAddressText("1:2:3:4:5:6::192.0.2.1"))
+        assertEquals(SshFallbackAddress("192.0.2.1", null), parseFallbackAddressText("192.0.2.1"))
+        assertEquals(
+            SshFallbackAddress("1:2:3:4:5::192.0.2.1", null),
+            parseFallbackAddressText("1:2:3:4:5::192.0.2.1"),
+        )
+        assertEquals(
+            SshFallbackAddress("::ffff:192.0.2.1", null),
+            parseFallbackAddressText("::ffff:192.0.2.1"),
+        )
+    }
+
+    @Test
+    fun `parse fallback address lines reject any nonblank invalid row`() {
+        assertEquals(
+            listOf(SshFallbackAddress("192.0.2.1"), SshFallbackAddress("host.example", 2222)),
+            parseFallbackAddressLines(listOf("192.0.2.1", "", "host.example:2222")),
+        )
+        assertEquals(null, parseFallbackAddressLines(listOf("192.0.2.1", "bad host!")))
+        assertEquals(emptyList<SshFallbackAddress>(), parseFallbackAddressLines(listOf("", "   ")))
+    }
+
+    @Test
     fun `normalize trims dedupes and caps at five`() {
         val input = listOf(
             SshFallbackAddress("  10.0.0.2  ", null),
@@ -197,6 +225,39 @@ class SshFallbackAddressTest {
                     SshFallbackAddress("203.0.113.70", null),
                 ),
             ),
+        )
+    }
+
+    @Test
+    fun `select dial targets auto returns all in order`() {
+        assertEquals(
+            listOf("10.0.0.1" to 22, "10.0.0.2" to 22),
+            selectDialTargets("10.0.0.1", 22, listOf(SshFallbackAddress("10.0.0.2")), null),
+        )
+    }
+
+    @Test
+    fun `select dial targets specific address returns only it`() {
+        val fallbacks = listOf(SshFallbackAddress("10.0.0.2"), SshFallbackAddress("2001:db8::1", 2222))
+        assertEquals(
+            listOf("10.0.0.2" to 22),
+            selectDialTargets("10.0.0.1", 22, fallbacks, "10.0.0.2"),
+        )
+        assertEquals(
+            listOf("2001:db8::1" to 2222),
+            selectDialTargets("10.0.0.1", 22, fallbacks, "[2001:db8::1]:2222"),
+        )
+    }
+
+    @Test
+    fun `select dial targets unconfigured address returns null`() {
+        assertEquals(
+            null,
+            selectDialTargets("10.0.0.1", 22, listOf(SshFallbackAddress("10.0.0.2")), "10.0.0.9"),
+        )
+        assertEquals(
+            null,
+            selectDialTargets("10.0.0.1", 22, emptyList(), "bad host!"),
         )
     }
 }

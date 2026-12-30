@@ -1212,6 +1212,14 @@
   <string name="setting_provider_page_image">이미지</string>
   <string name="setting_provider_page_image_model">이미지</string>
   <string name="setting_provider_page_video_model">동영상</string>
+  <string name="setting_provider_page_live_voice_model">음성 Live</string>
+  <string name="setting_provider_page_music_model">음악</string>
+  <string name="setting_provider_page_translation_model">번역</string>
+  <string name="setting_provider_page_robotics_model">로보틱스</string>
+  <string name="setting_provider_page_decision_model">의사결정</string>
+  <string name="setting_provider_page_transcription_model">전사</string>
+  <string name="setting_provider_page_tts_model">음성 합성</string>
+  <string name="setting_provider_page_model_kind_all">전체</string>
   <string name="setting_provider_page_image_qr_decode_failed">이미지에서 QR 코드 파싱 실패: %s</string>
   <string name="setting_provider_page_import_dialog_message">가져오기 방법을 선택하세요:</string>
   <string name="setting_provider_page_import_dialog_title">제공업체 구성 가져오기</string>
@@ -4457,6 +4465,7 @@
   <string name="vault_type_cloud_ak">클라우드 액세스 키(AK/SK)</string>
   <string name="vault_type_oauth2_cc">OAuth2 클라이언트 자격 증명</string>
   <string name="vault_type_oauth2_refresh">OAuth2 새로고침 토큰</string>
+  <string name="vault_type_oauth2_jwt">OAuth2 JWT Bearer 자격 증명</string>
   <string name="vault_type_multi_fields">다중 필드 자격 증명</string>
   <string name="vault_type_mtls">mTLS 클라이언트 인증서</string>
   <string name="vault_type_ssh_certificate">SSH 인증서</string>
@@ -5170,6 +5179,11 @@
   <string name="setting_ssh_host_fallback_address_max">대체 주소는 최대 %1$d개까지</string>
   <string name="setting_ssh_host_fallback_address_move_up">위로</string>
   <string name="setting_ssh_host_fallback_address_move_down">아래로</string>
+  <string name="setting_ssh_host_connect_via">연결 주소 선택</string>
+  <string name="setting_ssh_host_connect_auto">자동 (기본, 실패 시 예비)</string>
+  <string name="setting_ssh_host_connect_primary">기본 · %1$s</string>
+  <string name="setting_ssh_host_connect_fallback">예비 · %1$s</string>
+  <string name="ssh_terminal_dial_address_not_configured">주소 %1$s는 더 이상 이 호스트에 설정되어 있지 않습니다. 호스트 목록에서 다시 선택하세요.</string>
   <string name="setting_ssh_allow_host_key_rotation">호스트 키 교체 허용</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">호스트 키가 변경되면 새 키를 자동으로 신뢰</string>
   <string name="setting_page_trusted_keys">신뢰할 수 있는 호스트 키</string>

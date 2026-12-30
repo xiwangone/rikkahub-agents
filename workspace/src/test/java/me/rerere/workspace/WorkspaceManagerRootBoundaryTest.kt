@@ -2,7 +2,6 @@ package me.rerere.workspace
 
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -95,7 +94,7 @@ class WorkspaceManagerRootBoundaryTest {
     }
 
     @Test
-    fun `subdirectory symlinks are rejected and cleanup only removes the link`() {
+    fun `subdirectory symlinks are rejected and temp cleanup skips the link`() {
         val manager = WorkspaceManager(tmp.newFolder("workspaces"))
         manager.ensureWorkspace("ws")
         val outside = tmp.newFolder("outside-sub")
@@ -118,9 +117,9 @@ class WorkspaceManagerRootBoundaryTest {
             }
             assertTrue("outside marker must remain", marker.readText() == "preserve")
             if (name == "tmp") {
-                // 清理只删链接本身，区外内容不动。
+                // 临时目录本身是软链时跳过清理：链接与区外内容都不动。
                 manager.cleanupAllTempDirs()
-                assertTrue(!Files.exists(sub.toPath(), LinkOption.NOFOLLOW_LINKS))
+                assertTrue(Files.isSymbolicLink(sub.toPath()))
                 assertTrue(marker.readText() == "preserve")
             } else {
                 assertTrue(sub.delete())
@@ -134,6 +133,20 @@ class WorkspaceManagerRootBoundaryTest {
         val manager = WorkspaceManager(tmp.newFolder("workspaces"))
         assertEquals(".cache", manager.workspaceDir(".cache").name)
         assertEquals("root..backup", manager.workspaceDir("root..backup").name)
+    }
+
+    @Test
+    fun `tmp blocked by ordinary file is moved aside and workspace initializes`() {
+        val manager = WorkspaceManager(tmp.newFolder("workspaces"))
+        val dir = manager.ensureWorkspace("ws-tmp-file")
+        // 模拟 shell 在工作区根 touch tmp：删目录后放普通文件占位。
+        assertTrue(File(dir, "tmp").delete())
+        File(dir, "tmp").writeText("blocking")
+        manager.ensureWorkspace("ws-tmp-file")
+        assertTrue(File(dir, "tmp").isDirectory)
+        val aside = dir.listFiles().orEmpty().filter { it.name.startsWith("tmp.blocked-") }
+        assertEquals(1, aside.size)
+        assertEquals("blocking", aside.single().readText())
     }
 
     private fun expectIllegalArgument(block: () -> Unit) {

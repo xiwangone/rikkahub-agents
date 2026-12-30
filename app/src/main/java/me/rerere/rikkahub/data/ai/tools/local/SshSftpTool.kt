@@ -146,6 +146,17 @@ private data class SftpDialContext(
     val block: (Session) -> JsonObject,
 )
 
+/** 自选地址只拨该地址，绝不自动切换到其他已配置路由；省略则主地址→备用按序。 */
+internal fun selectSftpDialTargets(
+    host: SshHostEntity,
+    requestedDialAddress: String?,
+): List<Pair<String, Int>>? = me.rerere.workspace.ssh.selectDialTargets(
+    host.host,
+    host.port,
+    host.fallbackAddresses(),
+    requestedDialAddress,
+)
+
 /** 单个备用地址的 SFTP 尝试：连通即跑 block 并返回结果，不可用换下一个地址，认证 / 主机密钥类失败直接返回错误信封。 */
 private suspend fun trySftpAddress(dial: SftpDialContext, dialHost: String, dialPort: Int): SftpAddressOutcome {
     val outcome = if (dial.jumpOutcome != null) {
@@ -221,12 +232,19 @@ private suspend fun withSavedHostSession(
     repo: SshHostRepository,
     vaultRepository: CredentialVaultRepository,
     name: String,
+    dialAddress: String?,
     timeoutMs: Int,
     sessionRef: AtomicReference<Session?>,
     block: (Session) -> JsonObject,
 ): JsonObject {
     val h = repo.getByName(name)
         ?: return ToolErrors.envelopeFor(error = "invalid_argument", message = "no saved host: $name", hint = "Check the parameter values and retry with corrected arguments.")
+    val dialTargets = selectSftpDialTargets(h, dialAddress)
+        ?: return ToolErrors.envelopeFor(
+            error = "invalid_argument",
+            message = "dial_address '$dialAddress' is not configured for saved host '$name'",
+            hint = "Use a primary or alternate address returned by list_ssh_hosts, or omit dial_address to try configured addresses in order.",
+        )
     val auth = when (val r = resolveHostAuthDetailed(h, vaultRepository, context)) {
         is HostAuthResolution.Ready -> r.auth
         is HostAuthResolution.Unusable -> return ToolErrors.envelopeFor(
@@ -269,7 +287,7 @@ private suspend fun withSavedHostSession(
     var lastErrorHost = h.host
     var lastUnreachable: Triple<String, Int, ProbeOutcome>? = null
     val dial = SftpDialContext(context, repo, h, auth, jumpSpec, jumpOutcome, timeoutMs, sessionRef, block)
-    for ((dialHost, dialPort) in h.dialTargets()) {
+    for ((dialHost, dialPort) in dialTargets) {
         when (val attempted = trySftpAddress(dial, dialHost, dialPort)) {
             is SftpAddressOutcome.Done -> return attempted.result
             is SftpAddressOutcome.Abort -> return attempted.envelope
@@ -307,6 +325,7 @@ fun sshUploadTool(
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("name", buildJsonObject { put("type", "string"); put("description", "Saved host name") })
+                put("dial_address", buildJsonObject { put("type", "string"); put("description", "Optional configured primary or alternate address to use exclusively (host, host:port, [ipv6]:port, or bare IPv6). Omit to try configured addresses in order; an explicit address never falls back.") })
                 put("local_path", buildJsonObject { put("type", "string"); put("description", "Absolute path on the device, or /upload/... / /tool_outputs/... inside the app files dir") })
                 put("remote_path", buildJsonObject { put("type", "string"); put("description", "Absolute remote path (full filename)") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout, default 60, max 600") })
@@ -342,7 +361,15 @@ fun sshUploadTool(
             timeoutSec * 1000L,
             onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
         ) { sessionRef ->
-            withSavedHostSession(context, repo, vaultRepository, name, timeoutSec * 1000, sessionRef) { session ->
+            withSavedHostSession(
+                context = context,
+                repo = repo,
+                vaultRepository = vaultRepository,
+                name = name,
+                dialAddress = p.optString("dial_address"),
+                timeoutMs = timeoutSec * 1000,
+                sessionRef = sessionRef,
+            ) { session ->
                 sftpUpload(session, localFile, remotePath, timeoutSec * 1000, maxBytes, p.optString("hash"))
             }
         }
@@ -366,6 +393,7 @@ fun sshDownloadTool(
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("name", buildJsonObject { put("type", "string"); put("description", "Saved host name") })
+                put("dial_address", buildJsonObject { put("type", "string"); put("description", "Optional configured primary or alternate address to use exclusively (host, host:port, [ipv6]:port, or bare IPv6). Omit to try configured addresses in order; an explicit address never falls back.") })
                 put("remote_path", buildJsonObject { put("type", "string"); put("description", "Absolute remote file path") })
                 put("local_path", buildJsonObject { put("type", "string"); put("description", "Absolute local path on the device, or /upload/... / /tool_outputs/... inside the app files dir") })
                 put("timeout_seconds", buildJsonObject { put("type", "integer"); put("description", "Total timeout, default 60, max 600") })
@@ -397,7 +425,15 @@ fun sshDownloadTool(
             timeoutSec * 1000L,
             onForceDisconnect = { sharedSshSessionCache.invalidateSession(it) },
         ) { sessionRef ->
-            withSavedHostSession(context, repo, vaultRepository, name, timeoutSec * 1000, sessionRef) { session ->
+            withSavedHostSession(
+                context = context,
+                repo = repo,
+                vaultRepository = vaultRepository,
+                name = name,
+                dialAddress = p.optString("dial_address"),
+                timeoutMs = timeoutSec * 1000,
+                sessionRef = sessionRef,
+            ) { session ->
                 sftpDownload(session, remotePath, localFile, timeoutSec * 1000, maxBytes, p.optString("hash"))
             }
         }

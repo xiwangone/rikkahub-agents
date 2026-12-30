@@ -26,7 +26,8 @@ internal object CloudAkProfile {
     const val HUAWEI = "huawei"
     const val AWS_SIGV4 = "aws-sigv4"
     const val GENERIC_HMAC = "generic-hmac"
-    val KNOWN: Set<String> = setOf(VOLC, ALIYUN_RPC, TENCENT_TC3, HUAWEI, AWS_SIGV4, GENERIC_HMAC)
+    const val OCI = "oci"
+    val KNOWN: Set<String> = setOf(VOLC, ALIYUN_RPC, TENCENT_TC3, HUAWEI, AWS_SIGV4, GENERIC_HMAC, OCI)
 }
 
 /** 签名配置（全部来自明文元数据，无秘密）。 */
@@ -36,13 +37,20 @@ internal data class CloudAkConfig(
     val region: String,
     val service: String,
     val apiBaseUrl: String?,
+    val tenancyOcid: String = "",
+    val userOcid: String = "",
+    val fingerprint: String = "",
 ) {
     companion object {
         /** 配置不全返回 null，调用方以统一信封报错并指出缺哪项。 */
         fun fromMeta(meta: Map<String, String>): CloudAkConfig? {
             val profile = meta["sign_profile"]?.trim()?.lowercase().orEmpty()
             val ak = meta["access_key_id"]?.trim().orEmpty()
-            if (profile !in CloudAkProfile.KNOWN || ak.isEmpty()) return null
+            if (profile !in CloudAkProfile.KNOWN) return null
+            if (profile != CloudAkProfile.OCI && ak.isEmpty()) return null
+            val ociIncomplete = profile == CloudAkProfile.OCI &&
+                listOf("tenancy_ocid", "user_ocid", "fingerprint").any { meta[it].isNullOrBlank() }
+            if (ociIncomplete) return null
             val region = meta["region"]?.trim().orEmpty()
             val service = meta["service"]?.trim().orEmpty()
             // 需要 scope 的 profile 缺 region/service 时签名必然被拒，提前判配置不全。
@@ -50,14 +58,23 @@ internal data class CloudAkConfig(
                 (region.isEmpty() || service.isEmpty())
             ) return null
             if (profile == CloudAkProfile.TENCENT_TC3 && service.isEmpty()) return null
-            return CloudAkConfig(profile, ak, region, service, meta["api_base_url"]?.trim()?.ifBlank { null })
+            return CloudAkConfig(
+                profile, ak, region, service, meta["api_base_url"]?.trim()?.ifBlank { null },
+                tenancyOcid = meta["tenancy_ocid"]?.trim().orEmpty(),
+                userOcid = meta["user_ocid"]?.trim().orEmpty(),
+                fingerprint = meta["fingerprint"]?.trim().orEmpty(),
+            )
         }
 
         fun missingFields(meta: Map<String, String>): List<String> {
             val missing = mutableListOf<String>()
             val profile = meta["sign_profile"]?.trim()?.lowercase().orEmpty()
             if (profile !in CloudAkProfile.KNOWN) missing += "sign_profile(${CloudAkProfile.KNOWN.joinToString("/")})"
-            if (meta["access_key_id"].isNullOrBlank()) missing += "access_key_id"
+            if (profile == CloudAkProfile.OCI) {
+                if (meta["tenancy_ocid"].isNullOrBlank()) missing += "tenancy_ocid"
+                if (meta["user_ocid"].isNullOrBlank()) missing += "user_ocid"
+                if (meta["fingerprint"].isNullOrBlank()) missing += "fingerprint"
+            } else if (meta["access_key_id"].isNullOrBlank()) missing += "access_key_id"
             if (profile in setOf(CloudAkProfile.VOLC, CloudAkProfile.AWS_SIGV4)) {
                 if (meta["region"].isNullOrBlank()) missing += "region"
                 if (meta["service"].isNullOrBlank()) missing += "service"
@@ -131,6 +148,7 @@ internal object CloudAkSigner {
             CloudAkProfile.TENCENT_TC3 -> signTencent(config, secret, method, host, path, query, body, contentType, now)
             CloudAkProfile.ALIYUN_RPC -> signAliyun(config, secret, method, query, now, nonce)
             CloudAkProfile.GENERIC_HMAC -> signGeneric(config, secret, method, path, query, body, now)
+            CloudAkProfile.OCI -> signOci(config, secret, method, host, path, query, body, contentType, now)
             else -> throw CloudAkException(
                 "unknown_profile", "resolve_config",
                 "sign_profile must be one of ${CloudAkProfile.KNOWN.joinToString("/")}",
@@ -277,6 +295,62 @@ internal object CloudAkSigner {
         return CloudAkSigned(emptyMap(), params + ("Signature" to signature))
     }
 
+    // Oracle OCI HTTP signatures: RSA-SHA256 over (request-target)/host/date,
+    // plus x-content-sha256/content-type/content-length for body methods.
+    // Secret value is the API signing private key PEM (PKCS#8).
+    private fun signOci(
+        c: CloudAkConfig, secret: String, method: String, host: String, path: String,
+        query: List<Pair<String, String>>, body: String, contentType: String, now: Instant,
+    ): CloudAkSigned {
+        val date = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+            .withZone(ZoneOffset.UTC).format(now)
+        val target = if (query.isEmpty()) path else "$path?${CloudAkCrypto.canonicalQuery(query)}"
+        val bodyMethod = method in setOf("POST", "PUT", "PATCH")
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        val contentSha = Base64.getEncoder().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(bodyBytes),
+        )
+        val lines = mutableListOf(
+            "(request-target): ${method.lowercase()} $target",
+            "host: $host",
+            "date: $date",
+        )
+        val headerNames = mutableListOf("(request-target)", "host", "date")
+        if (bodyMethod) {
+            lines += "x-content-sha256: $contentSha"
+            lines += "content-type: $contentType"
+            lines += "content-length: ${bodyBytes.size}"
+            headerNames += listOf("x-content-sha256", "content-type", "content-length")
+        }
+        val signingString = lines.joinToString("\n")
+        val pemBody = secret.lineSequence().filterNot { it.contains("-----") }
+            .joinToString("") { it.trim() }
+        val signature = runCatching {
+            val der = Base64.getDecoder().decode(pemBody)
+            val key = java.security.KeyFactory.getInstance("RSA")
+                .generatePrivate(java.security.spec.PKCS8EncodedKeySpec(der))
+            val signer = java.security.Signature.getInstance("SHA256withRSA")
+            signer.initSign(key)
+            signer.update(signingString.toByteArray(Charsets.UTF_8))
+            Base64.getEncoder().encodeToString(signer.sign())
+        }.getOrElse {
+            throw CloudAkException("oci_key_parse_failed", "sign",
+                "credential value must be the OCI API signing private key in PKCS#8 PEM form")
+        }
+        val keyId = "${c.tenancyOcid}/${c.userOcid}/${c.fingerprint}"
+        val headers = mutableMapOf(
+            "Authorization" to "Signature version=\"1\",keyId=\"$keyId\"," +
+                "algorithm=\"rsa-sha256\",headers=\"${headerNames.joinToString(" ")}\"," +
+                "signature=\"$signature\"",
+            "Date" to date,
+        )
+        if (bodyMethod) {
+            headers["X-Content-Sha256"] = contentSha
+            headers["Content-Type"] = contentType
+        }
+        return CloudAkSigned(headers)
+    }
+
     // 通用 HMAC 兜底：签 method/path?query/timestamp/bodyHash，
     // 头 X-Api-Key / X-Timestamp / X-Signature(hex)。
     private fun signGeneric(
@@ -324,8 +398,33 @@ internal object CloudAkCrypto {
         URLEncoder.encode(value, Charsets.UTF_8.name())
             .replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
 
-    private fun percentDecode(value: String): String =
-        runCatching { java.net.URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
+    /**
+     * Percent-decode a raw query component. `+` stays a literal plus: the raw
+     * query is RFC 3986 form, not application/x-www-form-urlencoded, and
+     * URLDecoder would turn `a+b` into `a b`, re-encoding as `a%20b` and
+     * breaking signatures (OCI request-target) for values containing `+`.
+     */
+    private fun percentDecode(value: String): String {
+        if ('%' !in value) return value
+        val bytes = java.io.ByteArrayOutputStream(value.length)
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            val hex = if (c == '%' && i + 2 < value.length) {
+                value.substring(i + 1, i + 3).toIntOrNull(16)
+            } else {
+                null
+            }
+            if (hex != null) {
+                bytes.write(hex)
+                i += 3
+            } else {
+                bytes.write(c.toString().toByteArray(Charsets.UTF_8))
+                i++
+            }
+        }
+        return String(bytes.toByteArray(), Charsets.UTF_8)
+    }
 
     internal fun sha256Hex(value: String): String =
         CloudAkCrypto.hex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))

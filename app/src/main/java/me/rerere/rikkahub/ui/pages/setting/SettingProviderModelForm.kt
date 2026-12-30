@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -25,6 +28,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -67,7 +71,12 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
+import me.rerere.rikkahub.ui.components.ai.ModelKind
+import me.rerere.rikkahub.ui.components.ai.ModelKindTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
+import me.rerere.rikkahub.ui.components.ai.kindLabel
+import me.rerere.rikkahub.ui.components.ai.modelKind
+import me.rerere.rikkahub.ui.components.ai.shouldShowModelKindFilter
 import me.rerere.rikkahub.ui.components.ui.AutoModelIcon
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
@@ -475,7 +484,8 @@ internal fun ModelPicker(
                 ),
         ) {
             var filterText by remember { mutableStateOf("") }
-            val filteredModels = remember(models, filterText) { models.filterByKeywords(filterText) }
+            // 按种类筛选：null = 全部。种类判定与行内徽标同一份（ModelKind）。
+            var kindFilter by remember { mutableStateOf<ModelKind?>(null) }
             val selectedIdSet = remember(selectedModels) { selectedModels.mapTo(HashSet()) { it.modelId } }
             val optimisticOverrides = remember { mutableStateMapOf<String, Boolean>() }
             LaunchedEffect(selectedIdSet) {
@@ -484,6 +494,15 @@ internal fun ModelPicker(
             val enrichedMap by produceState(initialValue = emptyMap<String, Model>(), models) {
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     models.associate { m -> m.modelId to m.enrichCapabilities() }
+                }
+            }
+            // 种类计数只列实际出现的种类，芯片上带数量，长列表先看分布再筛。
+            val kindCounts = remember(models, enrichedMap) {
+                models.groupingBy { (enrichedMap[it.modelId] ?: it).modelKind() }.eachCount()
+            }
+            val filteredModels = remember(models, filterText, kindFilter, enrichedMap) {
+                models.filterByKeywords(filterText).filter { model ->
+                    kindFilter == null || (enrichedMap[model.modelId] ?: model).modelKind() == kindFilter
                 }
             }
             Column(
@@ -544,6 +563,34 @@ internal fun ModelPicker(
                                 stringResource(R.string.setting_provider_page_deselect_models)
                             },
                         )
+                    }
+                }
+
+                if (shouldShowModelKindFilter(kindCounts, kindFilter)) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(UiSpacing.micro),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = kindFilter == null,
+                                onClick = { kindFilter = null },
+                                label = {
+                                    Text(
+                                        stringResource(R.string.setting_provider_page_model_kind_all) +
+                                            " " + models.size,
+                                    )
+                                },
+                            )
+                        }
+                        items(ModelKind.entries.filter { it in kindCounts }) { kind ->
+                            FilterChip(
+                                selected = kindFilter == kind,
+                                onClick = { kindFilter = if (kindFilter == kind) null else kind },
+                                label = { Text(kind.kindLabel() + " " + kindCounts.getValue(kind)) },
+                            )
+                        }
                     }
                 }
 
@@ -643,11 +690,14 @@ internal fun ModelPicker(
                                         style = MaterialTheme.typography.titleSmall,
                                     )
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(UiSpacing.micro),
+                                        verticalArrangement = Arrangement.spacedBy(UiSpacing.micro),
                                     ) {
                                         val modelMeta = enrichedMap[it.modelId] ?: it
+                                        ModelKindTag(
+                                            model = modelMeta,
+                                        )
                                         ModelModalityTag(
                                             model = modelMeta,
                                         )

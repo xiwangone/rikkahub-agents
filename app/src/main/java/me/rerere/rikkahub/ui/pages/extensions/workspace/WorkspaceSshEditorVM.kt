@@ -64,6 +64,7 @@ class WorkspaceSshEditorVM(
         HOST_BLANK,
         USERNAME_BLANK,
         PORT_INVALID,
+        FALLBACK_ADDRESS_INVALID,
         CREDENTIAL_MISSING,
     }
 
@@ -212,6 +213,12 @@ class WorkspaceSshEditorVM(
                     )
             // NONE 不需要任何凭证材料（编辑页不提供该选项，此分支只为穷举）。
             SshAuthType.NONE -> true
+        }
+        if (draft.fallbackAddressTexts.any {
+                it.isNotBlank() && me.rerere.workspace.ssh.parseFallbackAddressText(it) == null
+            }
+        ) {
+            blockers += SubmitBlocker.FALLBACK_ADDRESS_INVALID
         }
         if (!credentialOk) blockers += SubmitBlocker.CREDENTIAL_MISSING
         return blockers

@@ -205,10 +205,132 @@ class SshHostSaveDeleteToolTest {
         assertNull(runBlocking { repo.getByName("relay") })
     }
 
+
+    @Test
+    fun `partial edit adds fallback addresses and keeps credentials`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(
+                name = "eos", host = "159.195.170.7", user = "deploy",
+                vaultCredentialRef = "eos-key", createdAtMs = 1L,
+            ))
+        }
+        val out = exec(
+            saveSshHostTool(repo),
+            """{"name":"eos","fallback_addresses":["159.195.177.191","[2a05:8907:10::1bf]:22"]}""",
+        )
+        assertTrue(Json.parseToJsonElement(out).jsonObject.getValue("success").jsonPrimitive.content.toBoolean())
+        val saved = requireNotNull(runBlocking { repo.getByName("eos") })
+        assertEquals("159.195.170.7", saved.host)
+        assertEquals("deploy", saved.user)
+        assertEquals("eos-key", saved.vaultCredentialRef)
+        assertEquals(
+            listOf("159.195.170.7" to 22, "159.195.177.191" to 22, "2a05:8907:10::1bf" to 22),
+            saved.dialTargets(),
+        )
+    }
+
+    @Test
+    fun `partial edit can point at vault credential and clear fallbacks`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(
+                name = "eos", host = "h.example", user = "u", password = "pw",
+                fallbackAddressesJson = "[{\"host\":\"10.0.0.2\"}]", createdAtMs = 1L,
+            ))
+        }
+        exec(saveSshHostTool(repo), """{"name":"eos","vault_credential":"my-key","fallback_addresses":[]}""")
+        val saved = requireNotNull(runBlocking { repo.getByName("eos") })
+        assertEquals("my-key", saved.vaultCredentialRef)
+        assertNull(saved.password)
+        assertNull(saved.fallbackAddressesJson)
+    }
+
+@Test
+    fun `partial edit preserves encrypted secrets when keystore key is unavailable`() {
+        runBlocking {
+            repo.upsert(
+                SshHostEntity(
+                    name = "sealed",
+                    host = "192.0.2.10",
+                    user = "deploy",
+                    password = "synthetic-password",
+                    privateKey = "synthetic-private-key",
+                    passphrase = "synthetic-passphrase",
+                    title = "Synthetic host",
+                    createdAtMs = 1L,
+                ),
+            )
+        }
+        val before = requireNotNull(dao.rawByName("sealed"))
+        assertTrue(before.password!!.startsWith("enc:v1:"))
+        assertTrue(before.privateKey!!.startsWith("enc:v1:"))
+        assertTrue(before.passphrase!!.startsWith("enc:v1:"))
+
+        // 密钥不可用时不碰凭证的部分编辑照常保存，密文字段原样保留不清空。
+        SyntheticSettingsKeyStore.unavailable = true
+        val out = exec(
+            saveSshHostTool(repo),
+            """{"name":"sealed","fallback_addresses":["192.0.2.11"]}""",
+        )
+
+        assertTrue(
+            Json.parseToJsonElement(out).jsonObject.getValue("success")
+                .jsonPrimitive.content.toBoolean(),
+        )
+        val after = requireNotNull(dao.rawByName("sealed"))
+        assertEquals(before.password, after.password)
+        assertEquals(before.privateKey, after.privateKey)
+        assertEquals(before.passphrase, after.passphrase)
+        assertEquals("Synthetic host", after.title)
+        assertEquals("192.0.2.11", after.fallbackAddresses().single().host)
+
+        SyntheticSettingsKeyStore.unavailable = false
+        val restored = requireNotNull(runBlocking { repo.getByName("sealed") })
+        assertEquals("synthetic-password", restored.password)
+        assertEquals("synthetic-private-key", restored.privateKey)
+        assertEquals("synthetic-passphrase", restored.passphrase)
+    }
+
+    @Test
+    fun `invalid fallback address is rejected and stores nothing new`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(name = "eos", host = "h.example", user = "u", createdAtMs = 1L))
+        }
+        val out = exec(saveSshHostTool(repo), """{"name":"eos","fallback_addresses":["bad host!"]}""")
+        assertEquals("invalid_argument", errorOf(out))
+        assertNull(runBlocking { repo.getByName("eos") }?.fallbackAddressesJson)
+    }
+
+    @Test
+    fun `new host without host or user is still rejected`() {
+        val out = exec(saveSshHostTool(repo), """{"name":"newbie"}""")
+        assertEquals("invalid_argument", errorOf(out))
+        assertNull(runBlocking { repo.getByName("newbie") })
+    }
+
+    @Test
+    fun `list shows fallback addresses and vault credential name`() {
+        runBlocking {
+            repo.upsert(SshHostEntity(
+                name = "eos", host = "159.195.170.7", user = "deploy",
+                vaultCredentialRef = "eos-key",
+                fallbackAddressesJson = "[{\"host\":\"159.195.177.191\"}]",
+                createdAtMs = 1L,
+            ))
+        }
+        val out = exec(listSshHostsTool(repo), "{}")
+        val host = Json.parseToJsonElement(out).jsonObject.getValue("hosts").jsonArray[0].jsonObject
+        assertEquals("eos-key", host.getValue("vault_credential").jsonPrimitive.content)
+        assertEquals(
+            listOf("159.195.177.191:22"),
+            host.getValue("fallback_addresses").jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
     private class FakeSshHostDao : SshHostDao {
         private val store = LinkedHashMap<String, SshHostEntity>()
         override suspend fun getAll(): List<SshHostEntity> = store.values.sortedBy { it.name }
         override suspend fun getByName(name: String): SshHostEntity? = store[name]
+        fun rawByName(name: String): SshHostEntity? = store[name]
         override suspend fun getById(id: String): SshHostEntity? = store.values.firstOrNull { it.id == id }
         override suspend fun getByHost(host: String): SshHostEntity? = store.values.firstOrNull { it.host == host }
         override suspend fun getByHostAndPort(host: String, port: Int): SshHostEntity? = store.values.firstOrNull { it.host == host && it.port == port }

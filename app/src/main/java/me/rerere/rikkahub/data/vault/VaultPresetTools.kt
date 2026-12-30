@@ -143,6 +143,228 @@ internal val VAULT_PRESETS: List<VaultPreset> = listOf(
             "the app merges the stored auth fields into param in-process. A login action returns a session id " +
             "for follow-up calls. Least privilege: a dedicated Legacy API key/password pair for this use.",
     ),
+VaultPreset(
+        id = "aws", version = 1, type = CredentialType.CLOUD_AK, group = "ECS",
+        meta = mapOf(
+            "sign_profile" to "aws-sigv4", "region" to "us-east-1", "service" to "ec2",
+            "endpoint" to "https://ec2.amazonaws.com",
+            "api_base_url" to "https://ec2.amazonaws.com",
+        ),
+        summary = "AWS SigV4 signing; meta access_key_id/region/service, value=secret access key",
+        guide = "Fill meta access_key_id; the credential value is the secret access key. " +
+            "Change meta service/region/endpoint per product (ec2, s3, sts); SigV4 signing happens " +
+            "in-process. Session tokens are not carried; use long-lived IAM user keys scoped by policy.",
+    ),
+    VaultPreset(
+        id = "azure", version = 1, type = CredentialType.OAUTH2_CC, group = "ECS",
+        meta = mapOf(
+            "token_url" to "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            "scope" to "https://management.azure.com/.default",
+            "api_base_url" to "https://management.azure.com",
+            "endpoint" to "https://management.azure.com",
+        ),
+        summary = "Azure service principal; meta client_id/tenant in token_url, value=client secret",
+        guide = "Replace common in token_url with the tenant id; fill meta client_id with the " +
+            "application (client) id; the credential value is the client secret. Call ARM paths " +
+            "such as /subscriptions/{id}/resourceGroups?api-version=2021-04-01; token exchange " +
+            "happens in-process. Least privilege: RBAC role on one resource group.",
+    ),
+    VaultPreset(
+        id = "gcp", version = 1, type = CredentialType.OAUTH2_JWT, group = "ECS",
+        meta = mapOf(
+            "token_url" to "https://oauth2.googleapis.com/token",
+            "scope" to "https://www.googleapis.com/auth/cloud-platform",
+            "api_base_url" to "https://www.googleapis.com",
+            "endpoint" to "https://www.googleapis.com",
+        ),
+        summary = "GCP service account JWT bearer; value=service account JSON or PEM, meta client_email",
+        guide = "Import the service account JSON file (type and client_email/project_id/private_key_id " +
+            "metadata are extracted) or store the PEM private key as value with meta client_email. " +
+            "Narrow meta scope per API (required, import defaults to cloud-platform); " +
+            "set meta delegated_subject only for domain-wide delegation. " +
+            "The app signs a JWT and exchanges a Bearer token in-process. " +
+            "Change api_base_url/endpoint to the product host when calling non-googleapis endpoints.",
+    ),
+    VaultPreset(
+        id = "oci", version = 1, type = CredentialType.CLOUD_AK, group = "ECS",
+        meta = mapOf(
+            "sign_profile" to "oci", "region" to "us-ashburn-1",
+            "endpoint" to "https://iaas.us-ashburn-1.oraclecloud.com",
+            "api_base_url" to "https://iaas.us-ashburn-1.oraclecloud.com",
+        ),
+        summary = "Oracle OCI API signing; meta tenancy_ocid/user_ocid/fingerprint, value=private key PEM",
+        guide = "Fill meta tenancy_ocid, user_ocid and the API key fingerprint; the credential value " +
+            "is the API signing private key in PKCS#8 PEM form. Change region/endpoint per service " +
+            "(iaas, identity); HTTP signature signing happens in-process.",
+    ),
+
+    VaultPreset(
+        id = "hetzner", version = 1, type = CredentialType.API_KEY, group = "ECS",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+            "endpoint" to "https://api.hetzner.cloud/v1",
+            "api_base_url" to "https://api.hetzner.cloud/v1",
+        ),
+        summary = "Hetzner Cloud API token Bearer injection; value=API token",
+        guide = "The credential value is the Hetzner Cloud API token, injected as Authorization: Bearer. " +
+            "Call relative paths such as /servers. Least privilege: read-only or scoped token where offered.",
+    ),
+
+    VaultPreset(
+        id = "cloudflare", version = 1, type = CredentialType.API_KEY, group = "ECS",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+            "endpoint" to "https://api.cloudflare.com/client/v4",
+            "api_base_url" to "https://api.cloudflare.com/client/v4",
+        ),
+        summary = "Cloudflare API token Bearer injection; value=API token",
+        guide = "The credential value is the Cloudflare API token, injected as Authorization: Bearer. " +
+            "Call relative paths such as /user/tokens/verify. Least privilege: read-only or scoped token where offered.",
+    ),
+
+    VaultPreset(
+        id = "vultr", version = 1, type = CredentialType.API_KEY, group = "ECS",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+            "endpoint" to "https://api.vultr.com/v2",
+            "api_base_url" to "https://api.vultr.com/v2",
+        ),
+        summary = "Vultr API token Bearer injection; value=API token",
+        guide = "The credential value is the Vultr API token, injected as Authorization: Bearer. " +
+            "Call relative paths such as /instances. Least privilege: read-only or scoped token where offered.",
+    ),
+
+    VaultPreset(
+        id = "digitalocean", version = 1, type = CredentialType.API_KEY, group = "ECS",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+            "endpoint" to "https://api.digitalocean.com/v2",
+            "api_base_url" to "https://api.digitalocean.com/v2",
+        ),
+        summary = "DigitalOcean API token Bearer injection; value=API token",
+        guide = "The credential value is the DigitalOcean API token, injected as Authorization: Bearer. " +
+            "Call relative paths such as /droplets. Least privilege: read-only or scoped token where offered.",
+    ),
+
+    VaultPreset(
+        id = "linode", version = 1, type = CredentialType.API_KEY, group = "ECS",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+            "endpoint" to "https://api.linode.com/v4",
+            "api_base_url" to "https://api.linode.com/v4",
+        ),
+        summary = "Linode/Akamai API token Bearer injection; value=API token",
+        guide = "The credential value is the Linode/Akamai API token, injected as Authorization: Bearer. " +
+            "Call relative paths such as /linode/instances. Least privilege: read-only or scoped token where offered.",
+    ),
+
+    VaultPreset(
+        id = "contabo", version = 1, type = CredentialType.OAUTH2_CC, group = "ECS",
+        meta = mapOf(
+            "token_url" to "https://auth.contabo.com/auth/realms/contabo/protocol/openid-connect/token",
+            "api_base_url" to "https://api.contabo.com",
+            "endpoint" to "https://api.contabo.com",
+        ),
+        summary = "Contabo OAuth2 client-credentials; meta client_id, value=client secret",
+        guide = "Fill meta client_id; the credential value is the client secret. Call paths such as " +
+            "/v1/compute/instances; token exchange happens in-process.",
+    ),
+
+    VaultPreset(
+        id = "ovh", version = 1, type = CredentialType.MULTI, group = "ECS",
+        meta = mapOf(
+            "endpoint" to "https://api.ovh.com/1.0",
+            "api_base_url" to "https://api.ovh.com/1.0",
+            "field_names" to "application_key,application_secret,consumer_key",
+        ),
+        summary = "OVHcloud multi-field; value JSON fields application_key/application_secret/consumer_key",
+        guide = "OVH requests are SHA1-signed per request (application secret + consumer key + method + " +
+            "url + body + timestamp) in X-Ovh-* headers; signing is not done in-process yet, so use the " +
+            "stored fields from a workspace script with \$\$NAME.field references, or the OVH console. " +
+            "Regional endpoints differ (api.ovh.com, ca.api.ovh.com, eu.api.ovh.com).",
+    ),
+    VaultPreset(
+        id = "racknerd", version = 1, type = CredentialType.MULTI, group = "ECS",
+        meta = mapOf(
+            "field_names" to "api_key,api_hash",
+        ),
+        summary = "RackNerd/SolusVM multi-field; value JSON fields api_key/api_hash",
+        guide = "SolusVM-style panel API: pass key/hash as query parameters to the panel endpoint " +
+            "from a workspace script with \$\$NAME.field references; panel host varies per account, " +
+            "set meta endpoint to your panel API base. No in-process injection posture.",
+    ),
+VaultPreset(
+        id = "gitlab", version = 1, type = CredentialType.API_KEY, group = "Git",
+        meta = mapOf(
+            "header" to "PRIVATE-TOKEN", "prefix" to "raw",
+            "endpoint" to "https://gitlab.com/api/v4",
+            "api_base_url" to "https://gitlab.com/api/v4",
+        ),
+        summary = "GitLab token header injection; value=personal/project access token",
+        guide = "The credential value is a GitLab access token, injected as PRIVATE-TOKEN. " +
+            "Call relative paths such as /user or /projects. Self-hosted: change endpoint host.",
+    ),
+    VaultPreset(
+        id = "docker-registry", version = 1, type = CredentialType.BASIC_AUTH, group = "Other",
+        meta = mapOf(
+            "endpoint" to "https://registry-1.docker.io/v2",
+            "api_base_url" to "https://registry-1.docker.io/v2",
+        ),
+        summary = "Docker registry basic auth; meta username, value=password or access token",
+        guide = "Fill meta username; the credential value is the registry password or access token. " +
+            "Works for Docker Hub and GHCR (ghcr.io) style registries; change endpoint per registry. " +
+            "Token exchange via the registry auth realm is not done in-process.",
+    ),
+    VaultPreset(
+        id = "npm", version = 1, type = CredentialType.API_KEY, group = "Other",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+            "endpoint" to "https://registry.npmjs.org",
+            "api_base_url" to "https://registry.npmjs.org",
+        ),
+        summary = "npm registry token Bearer injection; value=npm access token",
+        guide = "The credential value is an npm access token, injected as Authorization: Bearer. " +
+            "Call relative paths such as /-/whoami. Granular tokens scoped per package preferred.",
+    ),
+    VaultPreset(
+        id = "pypi", version = 1, type = CredentialType.BASIC_AUTH, group = "Other",
+        meta = mapOf(
+            "username" to "__token__",
+            "endpoint" to "https://upload.pypi.org/legacy",
+            "api_base_url" to "https://upload.pypi.org/legacy",
+        ),
+        summary = "PyPI upload basic auth; username __token__, value=API token",
+        guide = "Username is __token__; the credential value is the PyPI API token. " +
+            "Project-scoped tokens preferred over account-wide tokens.",
+    ),
+    VaultPreset(
+        id = "database", version = 1, type = CredentialType.MULTI, group = "Other",
+        meta = mapOf(
+            "field_names" to "host,port,database,username,password",
+        ),
+        summary = "Database connection multi-field; value JSON fields host/port/database/username/password",
+        guide = "Connection parts are stored as named fields; use 2088580NAME.field references in a " +
+            "workspace script to build the connection string in-process. No direct DB driver posture.",
+    ),
+    VaultPreset(
+        id = "webhook-signing", version = 1, type = CredentialType.CLOUD_AK, group = "Other",
+        meta = mapOf(
+            "sign_profile" to "generic-hmac",
+        ),
+        summary = "Webhook HMAC signing; meta access_key_id, value=signing secret",
+        guide = "Generic HMAC-SHA256 over method/path/timestamp/body hash, sent as " +
+            "X-Api-Key/X-Timestamp/X-Signature. Provider-specific schemes (Stripe/GitHub style " +
+            "header formats) differ; verify against the receiver docs.",
+    ),
+    VaultPreset(
+        id = "jwt-static", version = 1, type = CredentialType.API_KEY, group = "Other",
+        meta = mapOf(
+            "header" to "Authorization", "prefix" to "Bearer",
+        ),
+        summary = "Static JWT Bearer injection; value=JWT, set meta endpoint/api_base_url",
+        guide = "The credential value is a pre-issued JWT, injected as Authorization: Bearer. " +
+            "Set meta endpoint to the API base and expires_at to the token expiry for reminders.",
+    ),
     VaultPreset(
         id = "github", version = 1, type = CredentialType.API_KEY, group = "Git",
         meta = mapOf(
@@ -162,7 +384,7 @@ internal fun vaultPresetById(id: String): VaultPreset? =
     VAULT_PRESETS.firstOrNull { it.id == id.trim().lowercase() }
 
 /** Identity fields a preset refresh must never overwrite with template values. */
-private val PRESET_PRESERVE_KEYS = setOf("client_id", "access_key_id", "account", "username", "project_id", "value_fp", "trashed_at")
+private val PRESET_PRESERVE_KEYS = setOf("client_id", "access_key_id", "account", "username", "project_id", "value_fp", "trashed_at", "client_email", "private_key_id", "tenant_id", "tenancy_ocid", "user_ocid", "fingerprint")
 
 /**
  * Merge a preset template into existing metadata. Template keys win for
@@ -387,7 +609,8 @@ fun vaultCredentialPostureTool(
     description =
         "Credential usage postures so a fresh conversation never re-guesses how a secret is used. " +
             "action=list_presets: one-line summaries of built-in templates (eos/volc/aliyun/tencent/huawei/" +
-            "google/microsoft/netcup-legacy/github). action=get_preset preset_id=...: full template + guide (load on demand). " +
+            "aws/azure/gcp/oci/google/microsoft/netcup-legacy/github/hetzner/cloudflare/vultr/" +
+            "digitalocean/linode/contabo/ovh/racknerd/gitlab/docker-registry/npm/pypi/database/webhook-signing/jwt-static). action=get_preset preset_id=...: full template + guide (load on demand). " +
             "action=apply_preset name=... preset_id=...: bind template metadata to a credential " +
             "(creates a placeholder if missing; secret value is filled by the user, never by tools). " +
             "action=define_custom name=... mode=header/query/basic/oauth2/oauth2-refresh/aksk-sign/multi-template/cookie/mtls/saml-form/ssh-certificate " +

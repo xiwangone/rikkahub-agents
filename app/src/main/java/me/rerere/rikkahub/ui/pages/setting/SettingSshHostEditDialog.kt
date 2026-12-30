@@ -61,6 +61,7 @@ import me.rerere.rikkahub.ui.components.vault.SecretRefFieldState
 import me.rerere.rikkahub.ui.components.vault.VaultCredentialPickerDialog
 import me.rerere.workspace.ssh.MAX_FALLBACK_ADDRESSES
 import me.rerere.workspace.ssh.encodeFallbackAddresses
+import me.rerere.workspace.ssh.parseFallbackAddressLines
 import me.rerere.workspace.ssh.parseFallbackAddressText
 import me.rerere.rikkahub.ui.theme.UiSpacing
 
@@ -85,7 +86,7 @@ internal fun SshHostEditDialog(
     var host by remember { mutableStateOf(initial?.host ?: "") }
     var port by remember { mutableStateOf((initial?.port ?: 22).toString()) }
     // 备用地址：每行一个文本输入（`host` / `host:port` / `[ipv6]` / `[ipv6]:port` /
-    // 裸 IPv6）。保存时解析、去重、截到上限；非法行丢弃（不拦保存，行内会标红提示）。
+    // 裸 IPv6）。保存时整表校验、去重、截到上限；非法非空行保留并阻止保存。
     var fallbackTexts by remember {
         mutableStateOf(
             initial?.fallbackAddresses().orEmpty()
@@ -143,6 +144,7 @@ internal fun SshHostEditDialog(
     fun currentFormHost(): SshHostEntity? {
         val hostV = host.trim()
         val userV = user.trim()
+        val fallbackAddresses = parseFallbackAddressLines(fallbackTexts) ?: return null
         val portV = port.toIntOrNull() ?: return null
         if (hostV.isBlank() || userV.isBlank()) return null
         return SshHostEntity(
@@ -164,9 +166,7 @@ internal fun SshHostEditDialog(
             platform = platform.preferenceName,
             allowHostKeyRotation = allowHostKeyRotation,
             title = title.trim().ifBlank { null },
-            fallbackAddressesJson = encodeFallbackAddresses(
-                fallbackTexts.mapNotNull { parseFallbackAddressText(it) },
-            ),
+            fallbackAddressesJson = encodeFallbackAddresses(fallbackAddresses),
             createdAtMs = initial?.createdAtMs ?: System.currentTimeMillis(),
         )
     }
@@ -681,7 +681,12 @@ internal fun SshHostEditDialog(
                     val userV = user.trim()
                     val fieldsInvalid = nameV.isBlank() || hostV.isBlank() || userV.isBlank()
                     val portRangeInvalid = portV == null || portV !in 1..65535
-                    if (fieldsInvalid || portRangeInvalid || nameTaken) {
+                    val fallbackAddresses = parseFallbackAddressLines(fallbackTexts)
+                    if (fieldsInvalid || portRangeInvalid) {
+                        validationAttempted = true
+                        return@TextButton
+                    }
+                    if (nameTaken || fallbackAddresses == null) {
                         validationAttempted = true
                         return@TextButton
                     }
@@ -709,9 +714,7 @@ internal fun SshHostEditDialog(
                             platform = platform.preferenceName,
                             allowHostKeyRotation = allowHostKeyRotation,
                             title = title.trim().ifBlank { null },
-                            fallbackAddressesJson = encodeFallbackAddresses(
-                                fallbackTexts.mapNotNull { parseFallbackAddressText(it) },
-                            ),
+                            fallbackAddressesJson = encodeFallbackAddresses(fallbackAddresses),
                             lastConnectedAtMs = initial?.lastConnectedAtMs,
                             lastConnectedAddress = initial?.lastConnectedAddress,
                             lastConnectionOk = initial?.lastConnectionOk,

@@ -1223,6 +1223,14 @@
   <string name="setting_provider_page_image">圖片</string>
   <string name="setting_provider_page_image_model">圖像</string>
   <string name="setting_provider_page_video_model">影片</string>
+  <string name="setting_provider_page_live_voice_model">語音 Live</string>
+  <string name="setting_provider_page_music_model">音樂</string>
+  <string name="setting_provider_page_translation_model">翻譯</string>
+  <string name="setting_provider_page_robotics_model">機器人</string>
+  <string name="setting_provider_page_decision_model">決策</string>
+  <string name="setting_provider_page_transcription_model">轉寫</string>
+  <string name="setting_provider_page_tts_model">語音合成</string>
+  <string name="setting_provider_page_model_kind_all">全部</string>
   <string name="setting_provider_page_image_qr_decode_failed">解析圖片中的二維碼失敗：%s</string>
   <string name="setting_provider_page_import_dialog_message">請選擇匯入方式：</string>
   <string name="setting_provider_page_import_dialog_title">匯入供應商配置</string>
@@ -4462,6 +4470,7 @@
   <string name="vault_type_cloud_ak">雲端存取金鑰（AK/SK）</string>
   <string name="vault_type_oauth2_cc">OAuth2 用戶端憑證</string>
   <string name="vault_type_oauth2_refresh">OAuth2 重新整理權杖</string>
+  <string name="vault_type_oauth2_jwt">OAuth2 JWT Bearer 憑證</string>
   <string name="vault_type_multi_fields">多欄位憑證</string>
   <string name="vault_type_mtls">mTLS 用戶端憑證</string>
   <string name="vault_type_ssh_certificate">SSH 憑證</string>
@@ -5175,6 +5184,11 @@
   <string name="setting_ssh_host_fallback_address_max">備用位址最多 %1$d 個</string>
   <string name="setting_ssh_host_fallback_address_move_up">上移</string>
   <string name="setting_ssh_host_fallback_address_move_down">下移</string>
+  <string name="setting_ssh_host_connect_via">選擇連線位址</string>
+  <string name="setting_ssh_host_connect_auto">自動（主位址，失敗切備用）</string>
+  <string name="setting_ssh_host_connect_primary">主位址 · %1$s</string>
+  <string name="setting_ssh_host_connect_fallback">備用位址 · %1$s</string>
+  <string name="ssh_terminal_dial_address_not_configured">位址 %1$s 已不在該主機設定中，請從主機列表重新選擇。</string>
   <string name="setting_ssh_allow_host_key_rotation">允許主機金鑰輪換</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">主機金鑰變更時自動信任新金鑰</string>
   <string name="setting_page_trusted_keys">受信主機金鑰</string>

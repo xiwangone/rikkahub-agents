@@ -9,6 +9,7 @@ import java.nio.file.FileSystems
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import me.rerere.common.log.AppLogger
 import java.nio.file.PathMatcher
@@ -41,6 +42,8 @@ class WorkspaceFileSystem(
 ) {
     private companion object {
         const val TAG = "WorkspaceFileSystem"
+        /** Imports from all WorkspaceFileSystem instances share one conflict-selection lock. */
+        val IMPORT_LOCK = Any()
     }
 
     fun list(
@@ -59,12 +62,11 @@ class WorkspaceFileSystem(
         limit: Int = config.maxListEntries,
     ): WorkspaceListResult {
         val dir = resolvePath(root, path)
-        require(dir.exists()) { "Path does not exist: $path" }
-        require(dir.isDirectory) { "Path is not a directory: $path" }
+        val attributes = attributesIfExists(dir)
+        require(attributes != null) { "Path does not exist: $path" }
+        require(attributes.isDirectory) { "Path is not a directory: $path" }
         val all =
-            dir
-                .listFiles()
-                .orEmpty()
+            listDirectoryOrThrow(dir)
                 .filter { !it.name.startsWith(".l2s.") }
                 .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
         return WorkspaceListResult(
@@ -80,8 +82,9 @@ class WorkspaceFileSystem(
         charset: Charset = StandardCharsets.UTF_8,
     ): String {
         val file = resolvePath(root, path)
-        require(file.exists()) { "File does not exist: $path" }
-        require(file.isFile) { "Path is not a file: $path" }
+        val attributes = attributesIfExists(file)
+        require(attributes != null) { "File does not exist: $path" }
+        require(attributes.isRegularFile) { "Path is not a file: $path" }
         // 有界读取：不先信 length()，读到上限+1 字节即报错，避免 TOCTOU 下文件变大撑满内存
         val out = java.io.ByteArrayOutputStream()
         file.inputStream().use { input ->
@@ -115,11 +118,13 @@ class WorkspaceFileSystem(
                 "Split it into smaller writes, or write it via shell in chunks."
         }
         val file = resolvePath(root, path)
-        require(!file.exists() || overwrite) { "File already exists: $path" }
-        require(!file.exists() || file.isFile) { "Path is not a file: $path" }
+        val existing = attributesIfExists(file)
+        require(existing == null || overwrite) { "File already exists: $path" }
+        require(existing == null || existing.isRegularFile) { "Path is not a file: $path" }
         val parent = file.parentFile ?: root
         parent.mkdirs()
-        val temp = File(parent, ".${file.name}.tmp-${System.nanoTime()}")
+        check(parent.isDirectory) { "Cannot create parent directory for: $path" }
+        val temp = File.createTempFile(".${file.name}.tmp-", "", parent)
         try {
             temp.outputStream().use { out ->
                 out.write(bytes)
@@ -136,21 +141,20 @@ class WorkspaceFileSystem(
         root: File,
         path: String,
         inputStream: InputStream,
-    ): WorkspaceFileEntry {
+    ): WorkspaceFileEntry = synchronized(IMPORT_LOCK) {
         val file = resolvePath(root, path)
-        file.parentFile?.mkdirs()
         val parent = file.parentFile ?: root
         parent.mkdirs()
-        val target = if (!file.exists()) file else resolveConflict(file)
-        val temp = File(parent, ".${target.name}.import-tmp-${System.nanoTime()}")
-        runCatching {
+        check(parent.isDirectory) { "Cannot create parent directory for: $path" }
+        val target = if (attributesIfExists(file) == null) file else resolveConflict(file)
+        val temp = File.createTempFile(".${target.name}.import-tmp-", "", parent)
+        try {
             copyToTargetWithLimit(inputStream, temp, config.maxImportBytes)
             replaceFilePreservingTarget(temp, target)
-        }.onFailure {
+        } finally {
             runCatching { temp.delete() }
-            runCatching { target.delete() }
-        }.getOrThrow()
-        return target.toEntry(root)
+        }
+        target.toEntry(root)
     }
 
     private fun copyToTargetWithLimit(input: InputStream, target: File, maxBytes: Long) {
@@ -181,7 +185,7 @@ class WorkspaceFileSystem(
         do {
             candidate = File(file.parentFile, "$stem ($n)$ext")
             n++
-        } while (candidate.exists())
+        } while (attributesIfExists(candidate) != null)
         return candidate
     }
 
@@ -420,8 +424,9 @@ class WorkspaceFileSystem(
      */
     fun tree(root: File, path: String = "", maxDepth: Int = 10): WorkspaceTreeResult {
         val start = resolvePath(root, path)
-        require(start.exists()) { "Path does not exist: $path" }
-        require(start.isDirectory) { "Path is not a directory: $path" }
+        val attributes = attributesIfExists(start)
+        require(attributes != null) { "Path does not exist: $path" }
+        require(attributes.isDirectory) { "Path is not a directory: $path" }
 
         val entries = mutableListOf<WorkspaceTreeEntry>()
         var truncated = false
@@ -431,8 +436,7 @@ class WorkspaceFileSystem(
                 truncated = true
                 return
             }
-            val children = dir.listFiles()
-                .orEmpty()
+            val children = listDirectoryOrThrow(dir)
                 .filter { !it.name.startsWith(".l2s.") }
                 .sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
             for (child in children) {
@@ -494,7 +498,7 @@ class WorkspaceFileSystem(
     ): WorkspaceGlobResult {
         require(pattern.isNotBlank()) { "Glob pattern is required" }
         val start = resolvePath(root, path)
-        require(start.exists()) { "Path does not exist: $path" }
+        require(attributesIfExists(start) != null) { "Path does not exist: $path" }
         val matcher = globMatcher(pattern)
         val entries =
             walk(start) { paths ->
@@ -553,7 +557,7 @@ class WorkspaceFileSystem(
     ): WorkspaceSearchResult {
         require(query.isNotBlank()) { "Search query is required" }
         val start = resolvePath(root, path)
-        require(start.exists()) { "Path does not exist: $path" }
+        require(attributesIfExists(start) != null) { "Path does not exist: $path" }
         val options = if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
         // Caller-supplied pattern: an invalid one (including braces the
         // Android ICU engine rejects) is a clear argument error, not a crash.
@@ -625,6 +629,14 @@ class WorkspaceFileSystem(
             block(stream.iterator().asSequence())
         }
 
+    private fun attributesIfExists(file: File): BasicFileAttributes? = try {
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (failure: IOException) {
+        throw IllegalStateException("Cannot inspect path: ${file.path}", failure)
+    }
+
     private fun resolvePath(
         root: File,
         path: String,
@@ -678,6 +690,13 @@ class WorkspaceFileSystem(
 
     private fun Path.relativeToString(): String = joinToString("/") { it.name }
 }
+
+/** `File.listFiles() == null` can mean unreadable or failed, not an empty directory. */
+private fun listDirectoryOrThrow(directory: File): List<File> =
+    directory.listFiles()?.toList()
+        ?: throw IllegalStateException(
+            "Cannot list directory: ${directory.path} (permission denied or I/O error)",
+        )
 
 /**
  * 解析删除目标：末级字面定位，见 [resolveLeafTarget]。
@@ -752,6 +771,8 @@ fun resolveLeafTarget(
  */
 fun deleteRecursivelyNoFollow(file: File): Boolean {
     if (Files.isSymbolicLink(file.toPath())) return file.delete()
+    // 不存在即已删净（与 File.deleteRecursively 语义一致），清理残留判定不误报。
+    if (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
     if (!file.isDirectory) return file.delete()
     val visitor = DeleteTreeVisitor()
     return runCatching {
@@ -776,8 +797,7 @@ fun copyRecursivelyNoFollow(source: File, target: File) {
         require(target.mkdirs() || target.isDirectory) {
             "Failed to create directory: ${target.name}"
         }
-        source.listFiles()
-            .orEmpty()
+        listDirectoryOrThrow(source)
             .sortedBy { it.name.lowercase() }
             .forEach { copyRecursivelyNoFollow(it, File(target, it.name)) }
         return

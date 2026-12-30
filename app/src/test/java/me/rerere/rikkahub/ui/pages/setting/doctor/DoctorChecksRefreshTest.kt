@@ -221,4 +221,14 @@ class DoctorChecksRefreshTest {
     @Test fun `clearDirectoryContents on a missing dir frees nothing`() {
         assertEquals(0L, clearDirectoryContents(File(tempDir, "gone")))
     }
+
+    @Test fun `clearDirectoryContents skips a directory that is a symlink`() {
+        val outside = File(tempDir, "outside").apply { mkdirs() }
+        val kept = File(outside, "keep.bin").apply { writeBytes(ByteArray(100)) }
+        val link = File(tempDir, "link")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), outside.toPath())
+        assertEquals(0L, clearDirectoryContents(link))
+        assertTrue(kept.exists())
+        assertTrue(java.nio.file.Files.isSymbolicLink(link.toPath()))
+    }
 }

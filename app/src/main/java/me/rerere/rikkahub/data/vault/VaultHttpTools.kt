@@ -188,12 +188,13 @@ fun vaultHttpExecTool(
         append("a token yourself. Example: an EOS credential with meta token_url=https://auth.eoscloud.io/oauth2/token ")
         append("and api_base_url=https://compute.eoscloud.io can call https://compute.eoscloud.io/v1/... directly. ")
         append("For a cloud-ak credential with meta sign_profile set (volc / aliyun-rpc / tencent-tc3 / huawei / ")
-        append("aws-sigv4 / generic-hmac, plus access_key_id and region/service as the profile needs), pass its name ")
+        append("aws-sigv4 / oci / generic-hmac, plus access_key_id and region/service as the profile needs; oci uses meta tenancy_ocid/user_ocid/fingerprint and the private key PEM as value), pass its name ")
         append("and call the API URL directly: the app signs the request inside the process and the secret key never ")
         append("leaves the vault; do not compute signatures yourself. Example: a volc credential with ")
         append("sign_profile=volc, region=cn-beijing, service=ecs can call ")
         append("https://open.volcengineapi.com/?Action=DescribeInstances&Version=2020-04-01 directly. ")
         append("Signing failures return a JSON envelope with code/stage/hint. ")
+        append("An oauth2-jwt-bearer credential (GCP service account JSON or PEM private key as value, meta client_email/token_url/scope/api_base_url) signs a JWT and exchanges a Bearer token inside the process; call the API URL directly. ")
         append("A basic-auth credential injects Authorization: Basic from metadata username/account plus the stored password. ")
         append("An oauth2-refresh-token credential exchanges its stored refresh token inside the process (Google: token_url=https://oauth2.googleapis.com/token; Microsoft: token_url=https://login.microsoftonline.com/common/oauth2/v2.0/token, both with meta client_id and api_base_url); rotated refresh tokens are written back encrypted. ")
         append("For services that take the key as a URL query parameter, pass query_param (or set metadata query_param) instead of pasting the key into url; the app appends it and masks it in output. ")
@@ -391,7 +392,7 @@ private suspend fun runVaultHttpExec(
     val effectiveBody = posture.bodyOverride ?: body
     // Refresh-token grant: exchange before the request so a rotated refresh
     // token can be written back encrypted; access token stays in memory cache.
-    val refreshToken = resolveRefreshAccessToken(repository, granted, credName, url)
+    val refreshToken = resolveBearerAccessToken(repository, granted, credName, url)
         .getOrElse { e ->
             if (e is CancellationException) throw e
             return fail(e.message ?: "OAuth2 refresh failed")
@@ -849,6 +850,60 @@ private suspend fun resolveVaultHttpCredential(
  * (encrypted at rest, same metadata/type/group); a write-back failure is an
  * explicit error rather than silently keeping a possibly-revoked old token.
  */
+private suspend fun resolveBearerAccessToken(
+    repository: CredentialVaultRepository,
+    granted: CredentialResolution.Granted,
+    credName: String,
+    url: String,
+): Result<String?> {
+    val jwt = resolveJwtAccessToken(granted, credName, url)
+    if (jwt.isFailure || jwt.getOrNull() != null) return jwt
+    return resolveRefreshAccessToken(repository, granted, credName, url)
+}
+
+/** JWT-bearer grant: sign assertion and exchange Bearer in-process, cached like other OAuth2 tokens. */
+private suspend fun resolveJwtAccessToken(
+    granted: CredentialResolution.Granted,
+    credName: String,
+    url: String,
+): Result<String?> {
+    if (granted.entry.type != CredentialType.OAUTH2_JWT) return Result.success(null)
+    val meta = CredentialMeta.decode(granted.entry.metaJson)
+    val secret = VaultJwtBearer.parseJwtSecret(granted.value, meta["client_email"].orEmpty())
+        ?: return Result.failure(
+            OAuth2TokenException(
+                "JWT bearer credential $credName needs a service account JSON value " +
+                    "or a PEM private key value with meta client_email",
+            ),
+        )
+    val config = OAuth2ClientConfig(
+        clientId = secret.clientEmail,
+        tokenUrl = meta["token_url"]?.trim()?.ifBlank { null } ?: "https://oauth2.googleapis.com/token",
+        scope = meta["scope"]?.trim().orEmpty(),
+        apiBaseUrl = meta["api_base_url"]?.trim().orEmpty(),
+        // 委派主体只有一个键名 delegated_subject：进 config 后同时供
+        // assertion 的 sub 与 token 缓存键使用，不同主体不串缓存。
+        delegatedSubject = meta["delegated_subject"]?.trim().orEmpty(),
+    )
+    OAuth2TokenClient.validateApiTarget(config, url)?.let {
+        return Result.failure(OAuth2TokenException(it))
+    }
+    // JWT 兑换与 refresh 共用凭证级锁单飞，缓存复查在锁内：
+    // 并发调用只兑换一次，后到者直接用先到者写入的缓存。
+    return VaultOAuth2Tokens.withCredentialLock(granted.entry.name) {
+        VaultOAuth2Tokens.cache.usable(credName, config, granted.value)?.let {
+            return@withCredentialLock Result.success(it)
+        }
+        runCatching {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                VaultJwtBearer.fetchJwtToken(config, secret, System.currentTimeMillis())
+            }
+            VaultOAuth2Tokens.cache.put(credName, config, fresh, granted.value)
+            fresh.accessToken
+        }
+    }
+}
+
 private suspend fun resolveRefreshAccessToken(
     repository: CredentialVaultRepository,
     granted: CredentialResolution.Granted,
@@ -857,7 +912,7 @@ private suspend fun resolveRefreshAccessToken(
 ): Result<String?> =
     // One refresh at a time per credential: concurrent exchanges would replay
     // the same old refresh token, and rotating providers may revoke the family.
-    VaultOAuth2Tokens.withRefreshLock(granted.entry.name) {
+    VaultOAuth2Tokens.withCredentialLock(granted.entry.name) {
         resolveRefreshAccessTokenLocked(repository, granted, credName, url)
     }
 
@@ -1135,6 +1190,7 @@ internal fun templateMainValueVisible(type: String, meta: Map<String, String>): 
         CredentialType.MTLS,
         CredentialType.OAUTH2_CC,
         CredentialType.OAUTH2_REFRESH,
+        CredentialType.OAUTH2_JWT,
         CredentialType.MULTI,
         -> false
         CredentialType.CLOUD_AK -> meta["sign_profile"].isNullOrBlank()

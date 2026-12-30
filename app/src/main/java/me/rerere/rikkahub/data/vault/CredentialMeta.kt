@@ -82,6 +82,9 @@ object CredentialMeta {
         "saml_not_after",
         "saml_field", // form field name, default SAMLResponse
         "relay_state",
+        // Cloud identity metadata (identifiers only; keys/secrets stay encrypted).
+        "client_email", "private_key_id", "tenant_id", "delegated_subject",
+        "tenancy_ocid", "user_ocid", "fingerprint", "cloud_provider",
     )
 
     /** 自定义字段键前缀：`custom.<标签>`。值是**明文备注**，禁止放密钥/口令。 */

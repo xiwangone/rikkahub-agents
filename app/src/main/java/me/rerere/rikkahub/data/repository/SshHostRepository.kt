@@ -54,6 +54,12 @@ class SshHostRepository(
      */
     suspend fun getAll(): List<SshHostEntity> = dao.getAll().map { it.withSecretsDecrypted(lenient = true) }
 
+    /**
+     * 未解密原行，仅供保存合并：密文字段保持盘上原样，调用方不得展示，
+     * 也不得当认证材料使用（连接路径仍走 [getByName]，解不开即抛错明示）。
+     */
+    internal suspend fun getByNameForEdit(name: String): SshHostEntity? = dao.getByName(name)
+
     /** 单主机读取（连接路径）：任一加密字段解不开即抛 [UndecryptableCredentialException]。 */
     suspend fun getByName(name: String): SshHostEntity? = dao.getByName(name)?.withSecretsDecrypted(lenient = false)
 

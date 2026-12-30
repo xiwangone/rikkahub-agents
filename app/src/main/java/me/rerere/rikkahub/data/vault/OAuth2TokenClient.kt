@@ -27,6 +27,8 @@ internal data class OAuth2ClientConfig(
     val tokenUrl: String,
     val scope: String,
     val apiBaseUrl: String,
+    /** 域级委派主体（meta delegated_subject）；进缓存键，不同主体不串 token。 */
+    val delegatedSubject: String = "",
 ) {
     companion object {
         /** 从元数据解析；缺 client_id / token_url 返回 null（调用方显式报错，不静默回落）。 */
@@ -39,6 +41,7 @@ internal data class OAuth2ClientConfig(
                 tokenUrl = tokenUrl,
                 scope = meta["scope"]?.trim().orEmpty(),
                 apiBaseUrl = meta["api_base_url"]?.trim().orEmpty(),
+                delegatedSubject = meta["delegated_subject"]?.trim().orEmpty(),
             )
         }
     }
@@ -192,7 +195,7 @@ internal object OAuth2TokenClient {
 
     private const val DEFAULT_EXPIRES_IN_SEC = 300L
 
-    private val tokenHttpClient: OkHttpClient by lazy {
+    internal val tokenHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             // Token URLs already reject public plain http; the gate keeps the
             // same policy if a caller ever bypasses that validation.
@@ -248,7 +251,7 @@ internal object OAuth2TokenClient {
 }
 
 /** 限读 token 响应体（上限 [OAuth2TokenClient] 内部常量口径），不无界载入。 */
-private fun readTokenResponseBody(resp: okhttp3.Response): String {
+internal fun readTokenResponseBody(resp: okhttp3.Response): String {
     val input = resp.body?.byteStream() ?: return ""
     input.use {
         val buffer = ByteArray(64 * 1024)
@@ -284,7 +287,7 @@ internal class OAuth2TokenCache(
             .digest(secret.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
             .take(16)
-        return "$credentialName\n${config.tokenUrl}\n${config.clientId}\n${config.scope}\n$digest"
+        return "$credentialName\n${config.tokenUrl}\n${config.clientId}\n${config.scope}\n${config.delegatedSubject}\n$digest"
     }
 
     @Synchronized
@@ -330,12 +333,16 @@ internal object VaultOAuth2Tokens {
         OAuth2TokenClient.fetchToken(config, secret, now)
     })
 
-    private val refreshLocks = mutableMapOf<String, Mutex>()
+    private val credentialLocks = mutableMapOf<String, Mutex>()
 
-    private fun refreshLockFor(credentialName: String): Mutex =
-        synchronized(refreshLocks) { refreshLocks.getOrPut(credentialName) { Mutex() } }
+    private fun credentialLockFor(credentialName: String): Mutex =
+        synchronized(credentialLocks) { credentialLocks.getOrPut(credentialName) { Mutex() } }
 
-    /** 同一凭证的 refresh 换取单飞：后到者等先到者完成，再走缓存/新值重读。 */
+    /** 同一凭证的 token 兑换单飞；JWT 与 refresh grant 共用锁，避免重复兑换。 */
+    suspend fun <T> withCredentialLock(credentialName: String, block: suspend () -> T): T =
+        credentialLockFor(credentialName).withLock { block() }
+
+    /** 保留旧调用名，所有 grant 共享凭证级锁。 */
     suspend fun <T> withRefreshLock(credentialName: String, block: suspend () -> T): T =
-        refreshLockFor(credentialName).withLock { block() }
+        withCredentialLock(credentialName, block)
 }

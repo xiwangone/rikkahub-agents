@@ -70,6 +70,18 @@ class SshProxyCommandTest {
     }
 
     @Test
+    fun `proxy placeholders expand to the selected alternate address`() {
+        assertEquals(
+            listOf("cloudflared", "access", "ssh", "--hostname", "203.0.113.70", "2222"),
+            splitProxyCommand(
+                "cloudflared access ssh --hostname %h %p",
+                "203.0.113.70",
+                2222,
+            ),
+        )
+    }
+
+    @Test
     fun buildSshProxyRejectsMalformedCommand() {
         assertThrows(JSchException::class.java) {
             buildSshProxy("nc 'unbalanced", "10.0.0.1", 22)

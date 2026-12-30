@@ -18,6 +18,8 @@ import me.rerere.rikkahub.data.files.ChatDraftStore
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.ui.activity.RestartTrampoline
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -702,7 +704,10 @@ class RikkaHubApp : Application() {
             val dir = appTempFolder
             // Startup cleanup: a failed delete leaves stale temp files behind;
             // log it instead of assuming the next launch will succeed either.
-            if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
+            // 临时目录本身是软链时跳过清理、保留链接，不碰它指向的内容。
+            if (Files.isSymbolicLink(dir.toPath())) {
+                AppLog.w(TAG, "deleteTempFiles: temp dir is a symbolic link, skipping cleanup")
+            } else if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                 AppLog.w(TAG, "deleteTempFiles: could not delete temp dir ${dir.absolutePath}")
             }
             // 超龄的导出/分享/预览缓存与备份临时残片一并清理，避免 cacheDir 只增不减；
@@ -722,7 +727,9 @@ class RikkaHubApp : Application() {
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 val dir = File(filesDir, FileFolders.TOOL_OUTPUTS)
-                if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
+                if (Files.isSymbolicLink(dir.toPath())) {
+                    AppLog.w(TAG, "cleanupToolOutputs: tool outputs dir is a symbolic link, skipping cleanup")
+                } else if (dir.exists() && !deleteRecursivelyNoFollow(dir)) {
                     AppLog.w(TAG, "cleanupToolOutputs: could not delete tool outputs dir ${dir.absolutePath}")
                 }
             }
@@ -1084,11 +1091,12 @@ internal fun cleanupStaleCacheArtifacts(
     maxAgeMs: Long = STALE_CACHE_ARTIFACT_MAX_AGE_MS,
     nowMs: Long = System.currentTimeMillis(),
 ) {
-    if (!cacheDir.isDirectory) return
+    if (!Files.isDirectory(cacheDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
     val cutoff = nowMs - maxAgeMs
     STALE_CACHE_SUBDIRS.forEach { subdirName ->
         val subdir = File(cacheDir, subdirName)
-        if (!subdir.isDirectory) return@forEach
+        // 子目录本身是软链时跳过：列它等于列链接目标，超龄条目会删到目标内容。
+        if (!Files.isDirectory(subdir.toPath(), LinkOption.NOFOLLOW_LINKS)) return@forEach
         subdir.listFiles().orEmpty().forEach { entry ->
             if (entry.lastModified() < cutoff) {
                 runCatching { deleteRecursivelyNoFollow(entry) }

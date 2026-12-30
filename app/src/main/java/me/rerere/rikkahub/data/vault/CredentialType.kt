@@ -52,6 +52,13 @@ internal object CredentialType {
     const val OAUTH2_REFRESH = "oauth2-refresh-token"
 
     /**
+     * OAuth2 JWT bearer（服务账号）：密文 = 服务账号 JSON 或 PEM 私钥，
+     * 明文元数据带 client_email / token_url / scope / api_base_url。
+     * vault_http_exec 进程内 RS256 签 JWT 换 Bearer，私钥不进模型上下文。
+     */
+    const val OAUTH2_JWT = "oauth2-jwt-bearer"
+
+    /**
      * 多字段凭证：密文 = JSON 字段对象（客户号 + apikey + apipassword 这类
      * 多个秘密必须一起注入的形态）；注入姿势（body/header 模板、字段名清单）
      * 在明文元数据，字段值只在进程内拼进请求，见 VaultMultiField。
@@ -85,7 +92,7 @@ internal object CredentialType {
     /** 已知类型集合（供校验与展示）。 */
     val KNOWN: Set<String> = setOf(
         SSH_KEY, API_KEY, BASIC_AUTH, TOTP, CUSTOM, CLOUD_AK, FILE,
-        OAUTH2_CC, OAUTH2_REFRESH, MULTI, MTLS, SSH_CERT, COOKIE, SAML,
+        OAUTH2_CC, OAUTH2_REFRESH, OAUTH2_JWT, MULTI, MTLS, SSH_CERT, COOKIE, SAML,
     )
 
     /**
@@ -100,7 +107,8 @@ internal object CredentialType {
         "ssh-cert" to SSH_CERT, "openssh-certificate" to SSH_CERT,
         "cookie" to COOKIE, "session-cookie" to COOKIE, "session" to COOKIE,
         "saml" to SAML, "saml-response" to SAML,
-        "oauth2" to OAUTH2_CC, "ssh" to SSH_KEY, "password" to BASIC_AUTH,
+        "oauth2" to OAUTH2_CC, "jwt-bearer" to OAUTH2_JWT,
+        "gcp-service-account" to OAUTH2_JWT, "service-account" to OAUTH2_JWT, "ssh" to SSH_KEY, "password" to BASIC_AUTH,
         "api_key" to API_KEY, "custom" to CUSTOM,
     )
 

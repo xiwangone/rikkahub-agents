@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -114,6 +116,8 @@ fun SettingSshHostsPage() {
     var editing by remember { mutableStateOf<SshHostEntity?>(null) }
     var showEdit by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SshHostEntity?>(null) }
+    // 连接地址选择：主机配了备用地址时先选走哪条路（自动切换或单独某个地址）。
+    var connectTarget by remember { mutableStateOf<SshHostEntity?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     // 正在测连通性的主机名（一次只测一台，测完才允许再点，避免并发握手互相干扰）。
     var testingHost by remember { mutableStateOf<String?>(null) }
@@ -414,7 +418,11 @@ fun SettingSshHostsPage() {
                                     }
                                     FilledTonalButton(
                                         onClick = {
-                                            navController.navigate(Screen.SshTerminal(host.name))
+                                            if (host.dialTargets().size > 1) {
+                                                connectTarget = host
+                                            } else {
+                                                navController.navigate(Screen.SshTerminal(host.name))
+                                            }
                                         },
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     ) {
@@ -506,6 +514,57 @@ fun SettingSshHostsPage() {
                         )
                         toaster.show(saveFailedFormat.format(e.message ?: e.javaClass.simpleName))
                     }
+                }
+            },
+        )
+    }
+
+    connectTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { connectTarget = null },
+            title = { Text(stringResource(R.string.setting_ssh_host_connect_via)) },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = {
+                            connectTarget = null
+                            navController.navigate(Screen.SshTerminal(target.name))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_ssh_host_connect_auto),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    target.dialTargets().forEachIndexed { index, (addrHost, addrPort) ->
+                        val address = me.rerere.workspace.ssh.SshFallbackAddress(addrHost, addrPort)
+                            .displayAddress(target.port)
+                        TextButton(
+                            onClick = {
+                                connectTarget = null
+                                navController.navigate(
+                                    Screen.SshTerminal(target.name, dialAddress = address),
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (index == 0) R.string.setting_ssh_host_connect_primary
+                                    else R.string.setting_ssh_host_connect_fallback,
+                                    address,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { connectTarget = null }) {
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )

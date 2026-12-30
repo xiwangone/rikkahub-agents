@@ -152,9 +152,13 @@ class ToolErrorCodeRegistrationGuardTest {
         // 部分删除/删除失败：核对剩余项与路径权限后再调，不无脑重试也不放弃。
         assertTrue(ToolErrors.recoveryFor("partial_delete") == ToolErrors.RECOVERY_FIX_PARAM)
         assertTrue(ToolErrors.recoveryFor("delete_failed") == ToolErrors.RECOVERY_FIX_PARAM)
+        // 键盘动作可能已部分应用；先核验当前状态，不盲目重放。
+        assertTrue(ToolErrors.recoveryFor("keyboard_operation_failed") == ToolErrors.RECOVERY_FIX_PARAM)
+        assertTrue(ToolErrors.recoveryFor("keyboard_operation_outcome_unknown") == ToolErrors.RECOVERY_FIX_PARAM)
         // 显式登记的四码分类。
         assertTrue(ToolErrors.categoryFor("permission_denied") == ToolErrors.SERVER_ERROR)
         assertTrue(ToolErrors.categoryFor("timeout") == ToolErrors.SERVER_ERROR)
+        assertTrue(ToolErrors.categoryFor("keyboard_operation_outcome_unknown") == ToolErrors.SERVER_ERROR)
         assertTrue(ToolErrors.categoryFor("invalid_path") == ToolErrors.INVALID_PARAMS)
         assertTrue(ToolErrors.categoryFor("unsupported") == ToolErrors.SERVER_ERROR)
         assertTrue(ToolErrors.categoryFor("authorization_required") == ToolErrors.SERVER_ERROR)
