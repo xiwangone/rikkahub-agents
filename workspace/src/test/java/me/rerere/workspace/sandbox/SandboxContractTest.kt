@@ -24,7 +24,8 @@ class SandboxContractTest {
     fun `sandbox workspace capabilities match the batch contract`() {
         val caps = WorkspaceType.SANDBOX.capabilities
         assertFalse(caps.rootfs)
-        assertFalse(caps.terminal)
+        // 沙箱能力层已允许终端（云档走 envd PTY）；自托管档由 WorkspaceEntity.supportsTerminal 再门控。
+        assertTrue(caps.terminal)
         assertFalse(caps.localFiles)
         assertTrue(caps.fileWriteTools)
         assertFalse(caps.backgroundShell)
