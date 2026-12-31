@@ -477,9 +477,10 @@ object ToolApprovalDefaults {
         "workflow_delete",
         "workspace_delete_file",
         "telegram_delete_commands",
-        // compose_steps aggregates other tools into one call: approval is
-        // per compose call (the card shows every step), never a standing
-        // grant that later steps could ride on.
+        // compose_steps aggregates other tools into one call: never a
+        // persistent standing grant. A chat-session grant may cover a
+        // read-only batch only (parameter-aware, see allowsChatScope);
+        // batches with a write step ask on every compose call.
         "compose_steps",
     )
 
@@ -491,15 +492,28 @@ object ToolApprovalDefaults {
      * persistence, not tool kind).
      */
     val NO_CHAT_SCOPE: Set<String> = setOf(
-        "compose_steps",
         "vault_export_env",
         "vault_export_loadcreds",
         "vault_export_file",
         "vault_credential_permanent_delete",
     )
 
-    /** Whether a tool may be granted once for the current conversation. */
-    fun allowsChatScope(toolName: String): Boolean = toolName !in NO_CHAT_SCOPE
+    /**
+     * Whether a tool may be granted once for the current conversation.
+     * Parameter-aware for compose_steps: with the call input supplied, the
+     * grant covers read-only batches only ([isComposeStepsChatScopeEligible])
+     * and a batch containing a write step asks again even when a grant is
+     * stored. Without input, compose_steps is grantable in principle (the
+     * stored grant is still only honoured for read-only batches at the
+     * enforcement sites, which pass the input). Other tools ignore input.
+     */
+    fun allowsChatScope(toolName: String, inputJson: String? = null): Boolean =
+        when {
+            toolName in NO_CHAT_SCOPE -> false
+            toolName == COMPOSE_STEPS_TOOL_NAME && inputJson != null ->
+                isComposeStepsChatScopeEligible(inputJson)
+            else -> true
+        }
 
     fun allowsAlwaysAllow(toolName: String): Boolean = toolName !in NO_ALWAYS_ALLOW
 

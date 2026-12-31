@@ -147,9 +147,49 @@ class ComposeStepsToolTest {
 
     @Test
     fun `step count cap is enforced`() {
-        val steps = (1..21).joinToString(",") { """{"tool":"first_tool","args":{}}""" }
+        val steps = (1..51).joinToString(",") { """{"tool":"first_tool","args":{}}""" }
         val result = run(listOf(echoTool("first_tool")), """{"steps":[$steps]}""")
-        assertTrue(result.toString().contains("1..20"))
+        assertTrue(result.toString().contains("1..50"))
+    }
+
+    @Test
+    fun `embedded refs render inside larger strings and keys`() {
+        val result = run(
+            listOf(echoTool("first_tool"), echoTool("second_tool")),
+            """{"steps":[
+                {"tool":"first_tool","args":{"n":41}},
+                {"tool":"second_tool","args":{
+                    "cmd":"echo ${'$'}ref:0.id count=${'$'}ref:0.echo.n done",
+                    "obj":"x ${'$'}ref:0.echo y",
+                    "${'$'}ref:0.id":"keyed"
+                }}
+            ]}""",
+        )
+        assertEquals("true", checkNotNull(result["success"]).jsonPrimitive.content)
+        val secondEcho = checkNotNull(result["steps"]).jsonArray[1].jsonObject["output"]
+            ?.jsonObject?.get("echo")?.jsonObject ?: error("missing echo")
+        assertEquals(
+            "echo first_tool-1 count=41 done",
+            checkNotNull(secondEcho["cmd"]).jsonPrimitive.content,
+        )
+        assertEquals(
+            """x {"n":41} y""",
+            checkNotNull(secondEcho["obj"]).jsonPrimitive.content,
+        )
+        assertEquals("keyed", checkNotNull(secondEcho["first_tool-1"]).jsonPrimitive.content)
+    }
+
+    @Test
+    fun `chat scope eligibility is read-only batches only`() {
+        fun eligible(json: String) =
+            isComposeStepsChatScopeEligible(Json.parseToJsonElement(json))
+        assertTrue(eligible("""{"steps":[{"tool":"list_files","args":{}},{"tool":"read_file","args":{}}]}"""))
+        assertTrue(eligible("""{"steps":[{"tool":"delete_file","args":{"dry_run":true}}]}"""))
+        assertTrue(!eligible("""{"steps":[{"tool":"list_files","args":{}},{"tool":"write_text_file","args":{}}]}"""))
+        assertTrue(!eligible("""{"steps":[{"tool":"workspace_shell","args":{}}]}"""))
+        assertTrue(!eligible("""{"steps":[{"tool":"mcp__srv__read","args":{}}]}"""))
+        assertTrue(!eligible("""{"steps":[{"tool":"compose_steps","args":{}}]}"""))
+        assertTrue(!eligible("""{"steps":[]}"""))
     }
 
     @Test

@@ -25,15 +25,18 @@ import me.rerere.common.http.jsonObjectOrNull
  * Deliberately not a scripting language: no loops, no variables beyond
  * `$ref`, at most [MAX_STEPS] steps and one total timeout.
  *
- * Approval: the compose call itself asks whenever any step would ask
- * (the approval card shows every step), and it is per-call only
- * (NO_ALWAYS_ALLOW + NO_CHAT_SCOPE). Steps that require their own
+ * Approval grading: the compose call asks once for the whole batch
+ * whenever any step would ask (the card shows every step). A batch of
+ * read-only steps may be granted for the chat session
+ * ([isComposeStepsChatScopeEligible]); a batch containing a write step
+ * asks again on every compose call, and steps that require their own
  * per-call confirmation (NO_ALWAYS_ALLOW, e.g. delete-class tools) are
  * refused here and must be called directly, unless the step is a
- * dry_run preview. Hardline checks run per step on the resolved args.
+ * dry_run preview. No persistent always-allow. Hardline checks run per
+ * step on the resolved args.
  */
 internal const val COMPOSE_STEPS_TOOL_NAME = "compose_steps"
-internal const val COMPOSE_MAX_STEPS = 20
+internal const val COMPOSE_MAX_STEPS = 50
 internal const val COMPOSE_DEFAULT_TIMEOUT_MS = 120_000L
 internal const val COMPOSE_MAX_TIMEOUT_MS = 600_000L
 private const val COMPOSE_OUTPUT_CAP_CHARS = 64_000
@@ -61,13 +64,17 @@ fun composeStepsTool(toolsProvider: () -> List<Tool>): Tool = Tool(
             "known up front and later steps only need values from earlier outputs; prefer plain " +
             "sequential calls when you need to reason between steps. Each step: {tool, args, when?}. " +
             "Reference an earlier output field inside args with a string \"\$ref:<stepIndex>.<field.path>\" " +
-            "(typed value) or {\"\$ref\": \"<stepIndex>.<field.path>\"}. when gates a step: " +
+            "(whole string keeps the typed value), embedded in a larger string such as " +
+            "\"prefix \$ref:0.stdout suffix\" (scalars render as text, objects/arrays as JSON), " +
+            "or {\"\$ref\": \"<stepIndex>.<field.path>\"}. when gates a step: " +
             "\"success\"/\"failure\" (previous step), or {step, status: \"success\"|\"failure\"}, or " +
             "{step, field, equals}. Without when, a step runs unless an earlier step failed " +
             "(when-gated steps still evaluate, so a recovery step can run after a failure). " +
             "At most $COMPOSE_MAX_STEPS steps; timeout_ms caps the whole sequence " +
             "(default $COMPOSE_DEFAULT_TIMEOUT_MS, max $COMPOSE_MAX_TIMEOUT_MS). No loops and no " +
-            "nesting compose_steps or ask_user. Steps needing their own per-call confirmation " +
+            "nesting compose_steps or ask_user. Approval is one card for the whole batch; " +
+            "read-only batches can be allowed for the chat session, batches with a write step " +
+            "ask every time. Steps needing their own per-call confirmation " +
             "(for example delete-class tools) are refused here; call those directly. " +
             "Example: {\"steps\":[{\"tool\":\"list_files\",\"args\":{\"path\":\"/sdcard/Download\"}}," +
             "{\"tool\":\"write_text_file\",\"args\":{\"path\":\"/sdcard/Download/index.txt\"," +
@@ -281,16 +288,37 @@ private suspend fun runComposeStep(
     }
 }
 
-/** Resolve `$ref:<step>[.<path>]` strings (typed) and `{"$ref": "..."}` objects. */
+private val EMBEDDED_REF = Regex("\\\$ref:(\\d+(?:\\.[A-Za-z0-9_-]+)*)")
+
+private fun renderRefForEmbedding(value: JsonElement): String = when (value) {
+    is JsonPrimitive -> if (value.isString) value.content else value.toString()
+    else -> value.toString()
+}
+
+/** Substitute embedded `$ref:<step>[.<path>]` occurrences inside a larger string. */
+private fun resolveEmbeddedRefs(raw: String, outputs: Map<Int, JsonElement?>): String =
+    EMBEDDED_REF.replace(raw) { match ->
+        renderRefForEmbedding(lookupRef(match.groupValues[1], outputs))
+    }
+
+/**
+ * Resolve `$ref:<step>[.<path>]` references. A whole-string reference keeps
+ * the typed value; a reference embedded in a larger string (or in an object
+ * key) renders scalars as text and objects/arrays as compact JSON.
+ * `{"$ref": "..."}` objects resolve typed as before.
+ */
 internal fun resolveRefs(element: JsonElement, outputs: Map<Int, JsonElement?>): Result<JsonElement> =
     runCatching {
         when (element) {
             is JsonPrimitive -> {
                 val raw = element.takeIf { it.isString }?.contentOrNull
-                if (raw != null && raw.startsWith("\$ref:")) {
-                    lookupRef(raw.removePrefix("\$ref:"), outputs)
-                } else {
-                    element
+                when {
+                    raw == null -> element
+                    raw.startsWith("\$ref:") &&
+                        EMBEDDED_REF.matchEntire(raw) != null ->
+                        lookupRef(raw.removePrefix("\$ref:"), outputs)
+                    raw.contains("\$ref:") -> JsonPrimitive(resolveEmbeddedRefs(raw, outputs))
+                    else -> element
                 }
             }
             is JsonArray -> JsonArray(element.map { resolveRefs(it, outputs).getOrThrow() })
@@ -299,11 +327,52 @@ internal fun resolveRefs(element: JsonElement, outputs: Map<Int, JsonElement?>):
                 if (ref != null && element.size == 1) {
                     lookupRef(ref, outputs)
                 } else {
-                    JsonObject(element.mapValues { (_, value) -> resolveRefs(value, outputs).getOrThrow() })
+                    JsonObject(
+                        element.entries.associate { (key, value) ->
+                            val resolvedKey =
+                                if (key.contains("\$ref:")) resolveEmbeddedRefs(key, outputs) else key
+                            resolvedKey to resolveRefs(value, outputs).getOrThrow()
+                        },
+                    )
                 }
             }
         }
     }
+
+/**
+ * Read-only steps whose approval may ride a chat-session grant. Gated reads
+ * (file listing/reading and friends) are listed explicitly; tools that do
+ * not ask at all and dry_run previews are eligible by construction in
+ * [isComposeStepsChatScopeEligible]. Anything else (writes, shell, MCP
+ * relays, unknown names) keeps the batch per-call.
+ */
+internal val COMPOSE_READ_ONLY_STEPS: Set<String> = setOf(
+    "list_files", "read_file", "file_info", "find_files", "batch_read",
+    "grep_files", "storage_audit", "list_zip_contents",
+    "workspace_read_file", "workspace_read_folder", "workspace_search_code",
+    "workspace_list", "workspace_background_status",
+    "diagnostics", "list_tools", "list_ssh_hosts", "list_jobs",
+    "list_storage_volumes", "list_granted_directories",
+)
+
+/**
+ * Whether this compose call may be covered by a chat-session grant: every
+ * step is read-only (explicit set), free of approval by name, or a dry_run
+ * preview. Parse failures and nested shapes are not eligible.
+ */
+internal fun isComposeStepsChatScopeEligible(input: JsonElement): Boolean {
+    val steps = parseComposeSteps(input).getOrNull() ?: return false
+    return steps.all { step ->
+        step.toolName in COMPOSE_READ_ONLY_STEPS ||
+            isDryRunPreview(step.toolName, step.args) ||
+            (!ToolApprovalDefaults.requiresApproval(step.toolName) &&
+                step.toolName != COMPOSE_STEPS_TOOL_NAME && step.toolName != "ask_user")
+    }
+}
+
+internal fun isComposeStepsChatScopeEligible(inputJson: String): Boolean =
+    runCatching { Json.parseToJsonElement(inputJson) }.getOrNull()
+        ?.let { isComposeStepsChatScopeEligible(it) } ?: false
 
 private fun lookupRef(ref: String, outputs: Map<Int, JsonElement?>): JsonElement {
     val segments = ref.split(".").filter { it.isNotEmpty() }

@@ -453,7 +453,7 @@ internal class GenerationAgentRun(
     private val onBeforeModelRequest: suspend () -> Unit,
     /** 用户在生成期间是否排了补充消息（只查不取：消费必须由 turn-end 派发统一做，否则消息会丢）。 */
     private val hasQueuedMessages: () -> Boolean = { false },
-    private val isToolAutoApproved: suspend (String) -> Boolean,
+    private val isToolAutoApproved: suspend (String, String) -> Boolean,
     private val isToolAutoApprovalEnabled: () -> Boolean = { false },
     private val reviewToolApprovals: suspend (
         history: List<UIMessage>,
@@ -1122,7 +1122,7 @@ internal class GenerationAgentRun(
                 AppLog.i(TAG, "approval-auto ${tool.toolName}: safe /tool_outputs/ read auto-approved")
                 return ToolApprovalState.Auto
             }
-            return if (isToolAutoApproved(tool.toolName)) {
+            return if (isToolAutoApproved(tool.toolName, tool.input)) {
                 AppLog.i(TAG, "approval-auto ${tool.toolName}: auto-approved, running without prompt")
                 ToolApprovalState.Auto
             } else {

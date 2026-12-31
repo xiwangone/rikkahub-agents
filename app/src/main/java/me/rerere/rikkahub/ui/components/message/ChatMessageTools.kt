@@ -620,7 +620,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 .allowsAlwaysAllow(tool.toolName)
                         val allowChatScopeButton =
                             me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
-                                .allowsChatScope(tool.toolName)
+                                .allowsChatScope(tool.toolName, tool.input)
                         ApprovalDecisionRow(
                             inFlight = inFlight,
                             showAlwaysAllow = allowAlwaysButton,

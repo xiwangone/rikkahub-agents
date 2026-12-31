@@ -427,7 +427,7 @@ class GenerationLoop(
         // below skips the Pending flip and lets the tool execute. ChatService injects the
         // closure that reads ToolApprovalAllowList + ToolApprovalPreferences. Default
         // returns false so callers that don't care still get vanilla approval gating.
-        isToolAutoApproved: suspend (toolName: String) -> Boolean = { false },
+        isToolAutoApproved: suspend (toolName: String, inputJson: String) -> Boolean = { _, _ -> false },
         // 工具调用预审：等待确认的调用先经快速模型预审，只有明确放行才直接执行。
         // [isToolAutoApprovalEnabled] 每次新鲜读取（开关默认关；关闭后已放行未执行的
         // 调用恢复人工确认）；[reviewToolApprovals] 返回各调用 id 的预审结果，

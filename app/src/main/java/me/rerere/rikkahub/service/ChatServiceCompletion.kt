@@ -448,6 +448,7 @@ private suspend fun ChatService.buildToolsForCompletion(
 private suspend fun ChatService.isToolAutoApprovedForConversation(
     conversationId: Uuid,
     toolName: String,
+    inputJson: String,
 ): Boolean =
     if (toolName == "ask_user") {
         me.rerere.rikkahub.data.ai.tools.HeadlessConversations
@@ -456,7 +457,7 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
         // NO_ALWAYS_ALLOW blocks YOLO, headless auto-approval, and persistent grants. A per-chat
         // grant is accepted only when allowsChatScope permits it; plaintext Vault exports are
         // in NO_CHAT_SCOPE and therefore require a fresh human decision for every invocation.
-        me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName) &&
+        me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName, inputJson) &&
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
                 .isAllowedForChat(conversationId, toolName)
     } else {
@@ -474,7 +475,7 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
         ) ||
             me.rerere.rikkahub.data.ai.tools.HeadlessConversations
                 .shouldAutoApprove(conversationId) ||
-            me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName) &&
+            me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName, inputJson) &&
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
                 .isAllowedForChat(conversationId, toolName)
     }
@@ -532,7 +533,9 @@ private suspend fun ChatService.runGenerationStream(
                     .ConversationSystemAddendum
                     .get(conversationId),
             ),
-            isToolAutoApproved = { toolName -> isToolAutoApprovedForConversation(conversationId, toolName) },
+            isToolAutoApproved = { toolName, inputJson ->
+                isToolAutoApprovedForConversation(conversationId, toolName, inputJson)
+            },
             isToolAutoApprovalEnabled = { isToolAutoApprovalEnabledFor(conversationId, origin) },
             reviewToolApprovals = { history, calls, tools ->
                 reviewToolApprovals(
