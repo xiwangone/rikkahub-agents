@@ -478,9 +478,9 @@ object ToolApprovalDefaults {
         "workspace_delete_file",
         "telegram_delete_commands",
         // compose_steps aggregates other tools into one call: never a
-        // persistent standing grant. A chat-session grant may cover a
-        // read-only batch only (parameter-aware, see allowsChatScope);
-        // batches with a write step ask on every compose call.
+        // persistent standing grant (no yolo / always-allow). A chat-session
+        // grant may cover read-only and write batches alike (parameter-aware,
+        // see allowsChatScope); every call can always be confirmed singly.
         "compose_steps",
     )
 
@@ -501,11 +501,12 @@ object ToolApprovalDefaults {
     /**
      * Whether a tool may be granted once for the current conversation.
      * Parameter-aware for compose_steps: with the call input supplied, the
-     * grant covers read-only batches only ([isComposeStepsChatScopeEligible])
-     * and a batch containing a write step asks again even when a grant is
-     * stored. Without input, compose_steps is grantable in principle (the
-     * stored grant is still only honoured for read-only batches at the
-     * enforcement sites, which pass the input). Other tools ignore input.
+     * grant covers any parseable batch, read-only or with write steps alike
+     * ([isComposeStepsChatScopeEligible]). compose_steps stays outside yolo /
+     * always-allow (NO_ALWAYS_ALLOW), so a chat-session grant is the widest
+     * standing approval it can carry, and a single call can always be confirmed
+     * on its own. Without input, compose_steps is grantable in principle.
+     * Other tools ignore input.
      */
     fun allowsChatScope(toolName: String, inputJson: String? = null): Boolean =
         when {

@@ -26,14 +26,13 @@ import me.rerere.common.http.jsonObjectOrNull
  * `$ref`, at most [MAX_STEPS] steps and one total timeout.
  *
  * Approval grading: the compose call asks once for the whole batch
- * whenever any step would ask (the card shows every step). A batch of
- * read-only steps may be granted for the chat session
- * ([isComposeStepsChatScopeEligible]); a batch containing a write step
- * asks again on every compose call, and steps that require their own
+ * whenever any step would ask (the card shows every step). Any batch —
+ * read-only or with write steps — may be granted for the chat session
+ * ([isComposeStepsChatScopeEligible]); compose_steps itself is never
+ * yolo / always-allow (NO_ALWAYS_ALLOW), and steps that require their own
  * per-call confirmation (NO_ALWAYS_ALLOW, e.g. delete-class tools) are
  * refused here and must be called directly, unless the step is a
- * dry_run preview. No persistent always-allow. Hardline checks run per
- * step on the resolved args.
+ * dry_run preview. Hardline checks run per step on the resolved args.
  */
 internal const val COMPOSE_STEPS_TOOL_NAME = "compose_steps"
 internal const val COMPOSE_MAX_STEPS = 50
@@ -72,9 +71,12 @@ fun composeStepsTool(toolsProvider: () -> List<Tool>): Tool = Tool(
             "(when-gated steps still evaluate, so a recovery step can run after a failure). " +
             "At most $COMPOSE_MAX_STEPS steps; timeout_ms caps the whole sequence " +
             "(default $COMPOSE_DEFAULT_TIMEOUT_MS, max $COMPOSE_MAX_TIMEOUT_MS). No loops and no " +
-            "nesting compose_steps or ask_user. Approval is one card for the whole batch; " +
-            "read-only batches can be allowed for the chat session, batches with a write step " +
-            "ask every time. Steps needing their own per-call confirmation " +
+            "nesting compose_steps or ask_user. Embedded \$ref is a plain text substitution: " +
+            "when the referenced value may contain newlines or quotes, pass it as a whole-string " +
+            "reference rather than embedding it in a command. Approval is one card for the whole " +
+            "batch; any batch (read-only or with writes) can be allowed for the chat session, " +
+            "and compose_steps never gets a persistent always-allow. Steps needing their own " +
+            "per-call confirmation " +
             "(for example delete-class tools) are refused here; call those directly. " +
             "Example: {\"steps\":[{\"tool\":\"list_files\",\"args\":{\"path\":\"/sdcard/Download\"}}," +
             "{\"tool\":\"write_text_file\",\"args\":{\"path\":\"/sdcard/Download/index.txt\"," +
@@ -340,35 +342,16 @@ internal fun resolveRefs(element: JsonElement, outputs: Map<Int, JsonElement?>):
     }
 
 /**
- * Read-only steps whose approval may ride a chat-session grant. Gated reads
- * (file listing/reading and friends) are listed explicitly; tools that do
- * not ask at all and dry_run previews are eligible by construction in
- * [isComposeStepsChatScopeEligible]. Anything else (writes, shell, MCP
- * relays, unknown names) keeps the batch per-call.
+ * Whether this compose call may be covered by a chat-session grant. Any
+ * parseable batch qualifies — read-only and write steps alike: the chat
+ * grant is the session-level approval for compose_steps, a single call can
+ * still be confirmed on its own, and compose_steps is never part of yolo /
+ * always-allow (see NO_ALWAYS_ALLOW). Parse failures are refused so a
+ * malformed call cannot ride a stored grant; nested compose_steps / ask_user
+ * are rejected at run time.
  */
-internal val COMPOSE_READ_ONLY_STEPS: Set<String> = setOf(
-    "list_files", "read_file", "file_info", "find_files", "batch_read",
-    "grep_files", "storage_audit", "list_zip_contents",
-    "workspace_read_file", "workspace_read_folder", "workspace_search_code",
-    "workspace_list", "workspace_background_status",
-    "diagnostics", "list_tools", "list_ssh_hosts", "list_jobs",
-    "list_storage_volumes", "list_granted_directories",
-)
-
-/**
- * Whether this compose call may be covered by a chat-session grant: every
- * step is read-only (explicit set), free of approval by name, or a dry_run
- * preview. Parse failures and nested shapes are not eligible.
- */
-internal fun isComposeStepsChatScopeEligible(input: JsonElement): Boolean {
-    val steps = parseComposeSteps(input).getOrNull() ?: return false
-    return steps.all { step ->
-        step.toolName in COMPOSE_READ_ONLY_STEPS ||
-            isDryRunPreview(step.toolName, step.args) ||
-            (!ToolApprovalDefaults.requiresApproval(step.toolName) &&
-                step.toolName != COMPOSE_STEPS_TOOL_NAME && step.toolName != "ask_user")
-    }
-}
+internal fun isComposeStepsChatScopeEligible(input: JsonElement): Boolean =
+    parseComposeSteps(input).isSuccess
 
 internal fun isComposeStepsChatScopeEligible(inputJson: String): Boolean =
     runCatching { Json.parseToJsonElement(inputJson) }.getOrNull()

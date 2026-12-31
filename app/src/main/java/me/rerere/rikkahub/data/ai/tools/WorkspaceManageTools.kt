@@ -215,7 +215,7 @@ private fun saveRemoteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<
         "Credentials are vault references only: password_ref / private_key_ref / passphrase_ref take '\$\$NAME' " +
         "(create the entry in the credential vault first); plaintext secrets are rejected and never echoed. " +
         "fallback_addresses replaces the alternate dial list when present (empty clears). " +
-        "After saving, verify with workspace_shell on the returned label.",
+        "After saving, verify with workspace_shell on the returned label (saving does not test the connection).",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -257,7 +257,12 @@ private fun saveRemoteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<
                     put("port", s.port)
                     put("username", s.username)
                     put("remoteDir", s.remoteDir)
+                    put("fallbackAddresses", buildJsonArray {
+                        s.fallbackAddresses.forEach { add(JsonPrimitive(it.displayAddress(s.port))) }
+                    })
                 }
+                put("connectivityChecked", false)
+                put("note", "Connectivity is not tested while saving; verify with workspace_shell on the returned label.")
             }
         } catch (e: CancellationException) {
             throw e

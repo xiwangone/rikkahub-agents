@@ -38,11 +38,10 @@ class ToolIconColorTest {
 
     @Test
     fun `all registered renderers have a family color`() {
-        // 129 registered before the ACP background family; acp_subagent_list /
-        // acp_subagent_get / acp_subagent_cancel / skill_set_enabled add four
-        // TitledToolUI keys (133); save_remote_workspace / save_sandbox_workspace /
-        // delete_workspace add three more, bringing the registry to 136.
-        assertEquals(136, ToolUIRegistry.rendererMap.size)
+        // No fixed count: a hard-coded size drifts every time a renderer is
+        // added. The loop below is the real contract — every registered
+        // renderer must pick one of the family colours (not the mono default).
+        assertTrue(ToolUIRegistry.rendererMap.isNotEmpty())
         for ((toolName, renderer) in ToolUIRegistry.rendererMap) {
             val key = renderer.iconColorKey(contextFor(toolName))
             assertTrue("渲染器无家族色（回退默认单色）: $toolName", key in familyGroups)

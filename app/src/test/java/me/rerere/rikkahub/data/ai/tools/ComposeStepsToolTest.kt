@@ -180,16 +180,15 @@ class ComposeStepsToolTest {
     }
 
     @Test
-    fun `chat scope eligibility is read-only batches only`() {
+    fun `chat scope eligibility covers read and write batches`() {
         fun eligible(json: String) =
             isComposeStepsChatScopeEligible(Json.parseToJsonElement(json))
         assertTrue(eligible("""{"steps":[{"tool":"list_files","args":{}},{"tool":"read_file","args":{}}]}"""))
         assertTrue(eligible("""{"steps":[{"tool":"delete_file","args":{"dry_run":true}}]}"""))
-        assertTrue(!eligible("""{"steps":[{"tool":"list_files","args":{}},{"tool":"write_text_file","args":{}}]}"""))
-        assertTrue(!eligible("""{"steps":[{"tool":"workspace_shell","args":{}}]}"""))
-        assertTrue(!eligible("""{"steps":[{"tool":"mcp__srv__read","args":{}}]}"""))
-        assertTrue(!eligible("""{"steps":[{"tool":"compose_steps","args":{}}]}"""))
+        assertTrue(eligible("""{"steps":[{"tool":"list_files","args":{}},{"tool":"write_text_file","args":{}}]}"""))
+        assertTrue(eligible("""{"steps":[{"tool":"workspace_shell","args":{}}]}"""))
         assertTrue(!eligible("""{"steps":[]}"""))
+        assertTrue(!eligible("""{"steps":[{"tool":""}]}"""))
     }
 
     @Test

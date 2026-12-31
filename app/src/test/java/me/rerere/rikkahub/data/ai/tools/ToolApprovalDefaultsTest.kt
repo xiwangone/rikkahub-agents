@@ -127,7 +127,7 @@ class ToolApprovalDefaultsTest {
     }
 
     @Test
-    fun `compose_steps chat scope covers read-only batches only`() {
+    fun `compose_steps chat scope covers read and write batches`() {
         assertTrue(ToolApprovalDefaults.requiresApproval("compose_steps"))
         assertFalse(ToolApprovalDefaults.allowsAlwaysAllow("compose_steps"))
         assertFalse(ToolApprovalDefaults.isAutoApprovable("compose_steps"))
@@ -139,7 +139,7 @@ class ToolApprovalDefaultsTest {
                 """{"steps":[{"tool":"list_files","args":{}}]}""",
             ),
         )
-        assertFalse(
+        assertTrue(
             ToolApprovalDefaults.allowsChatScope(
                 "compose_steps",
                 """{"steps":[{"tool":"write_text_file","args":{}}]}""",
