@@ -168,6 +168,15 @@ internal val SshJobPollToolUI =
 internal val WorkspaceListToolUI =
     TitledToolUI("workspace_list", R.string.tool_ui_workspace_list, HugeIcons.ListSetting)
 
+internal val SaveRemoteWorkspaceToolUI =
+    TitledToolUI("save_remote_workspace", R.string.tool_ui_save_remote_workspace, HugeIcons.ServerStack01)
+
+internal val SaveSandboxWorkspaceToolUI =
+    TitledToolUI("save_sandbox_workspace", R.string.tool_ui_save_sandbox_workspace, HugeIcons.ServerStack01)
+
+internal val DeleteWorkspaceToolUI =
+    TitledToolUI("delete_workspace", R.string.tool_ui_delete_workspace, HugeIcons.Delete03)
+
 internal val FileInfoToolUI =
     TitledToolUI("file_info", R.string.tool_ui_file_info, HugeIcons.InformationCircle)
 

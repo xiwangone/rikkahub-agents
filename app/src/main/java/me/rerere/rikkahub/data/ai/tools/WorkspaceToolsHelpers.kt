@@ -287,6 +287,12 @@ internal fun JsonObjectBuilder.putSandboxListFields(
     )
     put("sandboxSessionCreated", workspace.sandboxId != null)
     put("credentialInjectionAllowed", sandboxConfig?.credentialInjectionAllowed ?: false)
+    // 编辑面读摘要：端点/模板/超时/引用名（只回引用名不回值）。
+    sandboxConfig?.endpoint?.let { put("sandboxEndpoint", it) }
+    sandboxConfig?.template?.let { put("sandboxTemplate", it) }
+    sandboxConfig?.let { put("idleTimeoutSeconds", it.idleTimeoutSeconds) }
+    sandboxConfig?.apiKeyRef?.let { put("apiKeyRef", it) }
+    sandboxConfig?.publicHostBase?.let { put("publicHostBase", it) }
 }
 
 /**

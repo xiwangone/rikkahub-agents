@@ -26,6 +26,9 @@ import me.rerere.rikkahub.data.ai.tools.local.getVolumeTool
 import me.rerere.rikkahub.data.ai.tools.local.globalActionTool
 import me.rerere.rikkahub.data.ai.tools.local.testModelTool
 import me.rerere.rikkahub.data.ai.tools.local.updateAppIconTool
+import me.rerere.rikkahub.data.ai.tools.local.manageProviderModelTool
+import me.rerere.rikkahub.data.ai.tools.local.manageProviderSensitiveTool
+import me.rerere.rikkahub.data.ai.tools.local.manageProviderTool
 import me.rerere.rikkahub.data.ai.tools.local.updateProviderIconTool
 import me.rerere.rikkahub.data.ai.tools.local.listContactsTool
 import me.rerere.rikkahub.data.ai.tools.local.listSmsInboxTool
@@ -784,9 +787,12 @@ class LocalTools(
     ToolEntry(LocalToolOption.ModelTesting) { tools, invocationContext ->
         tools.add(testModelTool(providerManager, settingsStore, context, invocationContext))
     },
-    // 提供商图标运行时更新（写工具，单独注册，不放进诊断工具）。
+    // 提供商管理（写工具，单独注册，不放进诊断工具）：图标 + 整理/模型/敏感面。
     ToolEntry(LocalToolOption.ProviderIcon) { tools, _ ->
         tools.add(updateProviderIconTool(context, settingsStore, okHttpClient))
+        tools.add(manageProviderTool(settingsStore, providerManager))
+        tools.add(manageProviderSensitiveTool(settingsStore))
+        tools.add(manageProviderModelTool(settingsStore, providerManager))
     },
     ToolEntry(LocalToolOption.AppIcon) { tools, _ ->
         tools.add(updateAppIconTool(context, settingsStore))

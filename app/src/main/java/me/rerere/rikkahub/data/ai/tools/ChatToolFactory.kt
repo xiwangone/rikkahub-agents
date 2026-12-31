@@ -286,14 +286,20 @@ class ChatToolFactory(
         workspaceCwd: String?,
         conversationExtraWorkspaceIds: Set<String> = emptySet(),
     ): List<Tool> = buildList {
-        addAll(
-            createWorkspaceToolsIfReady(
-                workspaceIdOverride ?: assistant.workspaceId?.toString(),
-                workspaceCwd,
-                assistant.extraWorkspaceIds.map { it.toString() }.toSet() + conversationExtraWorkspaceIds,
-                assistant.excludedWorkspaceIds.map { it.toString() }.toSet(),
-            )
+        val excludedIds = assistant.excludedWorkspaceIds.map { it.toString() }.toSet()
+        val boundTools = createWorkspaceToolsIfReady(
+            workspaceIdOverride ?: assistant.workspaceId?.toString(),
+            workspaceCwd,
+            assistant.extraWorkspaceIds.map { it.toString() }.toSet() + conversationExtraWorkspaceIds,
+            excludedIds,
         )
+        addAll(boundTools)
+        // 新建/编辑远程工作区与云沙箱不依赖已绑定工作区：没绑时也要能建第一个，
+        // 列表工具随之补上供发现现有条目。排除集内的工作区在工具内拒绝触碰。
+        if (boundTools.none { it.name == "workspace_list" }) {
+            add(createWorkspaceListTool(workspaceRepository, excludedIds))
+        }
+        addAll(createWorkspaceManageTools(workspaceRepository, excludedIds))
         // Offered whenever skills are installed, not only when some are enabled:
         // skill_search discovery must work for disabled and catalog-truncated
         // skills. createSkillTools returns empty when nothing is installed.

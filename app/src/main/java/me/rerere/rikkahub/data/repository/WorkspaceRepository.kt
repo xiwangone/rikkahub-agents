@@ -548,6 +548,12 @@ class WorkspaceRepository(
     /** 凭证库条目名清单（只回名字），供创建云沙箱时选择 apiKeyRef。 */
     suspend fun sandboxCredentialNames(): List<String> = sandboxCredentialNamesImpl()
 
+    /** 更新已有沙箱工作区的配置（端点/模板/引用/超时/端口等），providerType 不可改。 */
+    suspend fun updateSandboxConfig(
+        id: String,
+        config: me.rerere.workspace.sandbox.SandboxConfig,
+    ): WorkspaceEntity = updateSandboxConfigImpl(id, config)
+
     /** 沙箱会话当前状态；无会话返回 null，不为查状态而建会话。 */
     suspend fun sandboxState(id: String) = sandboxStateImpl(id)
 

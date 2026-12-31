@@ -83,6 +83,10 @@ data class SshHostEntity(
     /** 列表与终端页的显示标题：自定义标题为空时回落主机名。 */
     fun displayTitle(): String = title?.trim()?.takeIf { it.isNotEmpty() } ?: name
 
+    /** 展示用 `user@host:port`：IPv6 主地址加方括号，与备用地址展示同口径。 */
+    fun displayEndpoint(): String =
+        "$user@" + me.rerere.workspace.ssh.SshFallbackAddress(host, port).displayAddress(port)
+
     /** 解析后的备用地址列表（损坏当空，不抛错）。 */
     fun fallbackAddresses(): List<me.rerere.workspace.ssh.SshFallbackAddress> =
         me.rerere.workspace.ssh.parseFallbackAddressesJson(fallbackAddressesJson)

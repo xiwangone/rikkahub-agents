@@ -1495,8 +1495,8 @@
   <string name="assistant_page_local_tools_audio_info_title">オーディオ情報</string>
   <string name="assistant_page_local_tools_battery_desc">バッテリー残量、充電状態、接続タイプ、温度、状態を読み取ります。</string>
   <string name="assistant_page_local_tools_device_info_title">デバイス情報</string>
-  <string name="assistant_page_local_tools_provider_icon_title">プロバイダーアイコン</string>
-  <string name="assistant_page_local_tools_provider_icon_desc">アシスタントがプロバイダーのアイコンを設定または解除できるようにします。</string>
+  <string name="assistant_page_local_tools_provider_icon_title">プロバイダー管理</string>
+  <string name="assistant_page_local_tools_provider_icon_desc">アシスタントがプロバイダーとモデルを整理し、アイコン設定や残高照会の設定を行えます。エンドポイント、キー参照、作成、削除は毎回確認が必要です。</string>
   <string name="assistant_page_local_tools_device_info_desc">バッテリー、オーディオ、通話、Wi-Fi、ストレージ、センサー。</string>
   <string name="assistant_page_local_tools_battery_title">バッテリー</string>
   <string name="assistant_page_local_tools_brightness_desc">画面の明るさを読み取り、設定します。設定には WRITE_SETTINGS 権限が必要です。</string>
@@ -3306,7 +3306,7 @@
   <string name="mcp_tool_app_logs">アプリログ</string>
   <string name="mcp_tool_diagnostics">診断とログ</string>
   <string name="mcp_tool_model_testing">モデルテスト</string>
-  <string name="mcp_tool_provider_icon">プロバイダーアイコン</string>
+  <string name="mcp_tool_provider_icon">プロバイダー管理</string>
   <string name="mcp_category_device_control">デバイス操作</string>
   <string name="mcp_category_media">メディアと入力</string>
   <string name="mcp_category_files">ファイルと保存</string>
@@ -4435,6 +4435,9 @@
   <string name="tool_ui_ssh_save_host">SSH ホストを保存</string>
   <string name="tool_ui_ssh_job_poll">バックグラウンドジョブを確認</string>
   <string name="tool_ui_workspace_list">ワークスペース一覧</string>
+  <string name="tool_ui_save_remote_workspace">リモートワークスペースを保存</string>
+  <string name="tool_ui_save_sandbox_workspace">サンドボックスワークスペースを保存</string>
+  <string name="tool_ui_delete_workspace">ワークスペースを削除</string>
   <string name="tool_ui_file_info">ファイル情報</string>
   <string name="tool_ui_subagent_dispatch">サブエージェントを起動</string>
   <string name="tool_ui_acp_subagent_list">外部エージェント実行一覧</string>
@@ -5183,6 +5186,7 @@
   <string name="setting_ssh_host_connect_auto">自動（メイン、失敗時に予備へ）</string>
   <string name="setting_ssh_host_connect_primary">メイン · %1$s</string>
   <string name="setting_ssh_host_connect_fallback">予備 · %1$s</string>
+  <string name="setting_ssh_host_fallback_summary">予備アドレス：%1$s</string>
   <string name="ssh_terminal_dial_address_not_configured">アドレス %1$s はこのホストに設定されていません。ホスト一覧から選び直してください。</string>
   <string name="setting_ssh_allow_host_key_rotation">ホスト鍵のローテーションを許可</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">ホスト鍵が変更されたときに新しい鍵を自動的に信頼する</string>

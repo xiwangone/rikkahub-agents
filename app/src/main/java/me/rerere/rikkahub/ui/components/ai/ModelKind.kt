@@ -1,14 +1,31 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.Connect
+import me.rerere.hugeicons.stroke.Image02
+import me.rerere.hugeicons.stroke.Mic01
+import me.rerere.hugeicons.stroke.MusicNote03
+import me.rerere.hugeicons.stroke.Robot01
+import me.rerere.hugeicons.stroke.Route01
+import me.rerere.hugeicons.stroke.Translate
+import me.rerere.hugeicons.stroke.Video01
+import me.rerere.hugeicons.stroke.Voice
+import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
+import me.rerere.rikkahub.utils.toDp
 
 /**
  * 模型种类：列表徽标与按种类筛选共用一份判定。
@@ -113,12 +130,36 @@ fun ModelKind.kindLabel(): String = stringResource(
     },
 )
 
-/** 种类徽标：对话用默认色，专用种类用信息色，一眼分开能聊的和专用的。 */
+/** 种类图标：行内徽标与顶部筛选芯片共用一份，图标语义与种类一一对应。 */
+fun ModelKind.kindIcon(): ImageVector =
+    when (this) {
+        ModelKind.CHAT -> HugeIcons.BubbleChat
+        ModelKind.IMAGE -> HugeIcons.Image02
+        ModelKind.VIDEO -> HugeIcons.Video01
+        ModelKind.LIVE_VOICE -> HugeIcons.Mic01
+        ModelKind.MUSIC -> HugeIcons.MusicNote03
+        ModelKind.EMBEDDING -> HugeIcons.Connect
+        ModelKind.TRANSLATION -> HugeIcons.Translate
+        ModelKind.ROBOTICS -> HugeIcons.Robot01
+        ModelKind.DECISION -> HugeIcons.Route01
+        ModelKind.TRANSCRIPTION -> HugeIcons.Voice
+        ModelKind.TTS -> HugeIcons.VolumeHigh
+    }
+
+/**
+ * 种类徽标：纯图标，与模态/能力徽标同尺寸同排版；对话用默认色，专用种类用信息色，
+ * 一眼分开能聊的和专用的。种类名走 contentDescription，读屏仍能读出。
+ */
 @Composable
 fun ModelKindTag(model: Model) {
     val kind = model.modelKind()
     Tag(type = if (kind == ModelKind.CHAT) TagType.DEFAULT else TagType.INFO) {
-        Text(text = kind.kindLabel())
+        Icon(
+            imageVector = kind.kindIcon(),
+            contentDescription = kind.kindLabel(),
+            tint = LocalTextStyle.current.color,
+            modifier = Modifier.size(LocalTextStyle.current.lineHeight.toDp()),
+        )
     }
 }
 

@@ -50,6 +50,10 @@ object ToolApprovalDefaults {
         "ssh_forget_host_key",
         "save_ssh_host",
         "delete_ssh_host",
+        // 远程工作区/云沙箱管理：与 save_ssh_host 同口径，决定凭据发往何处。
+        "save_remote_workspace",
+        "save_sandbox_workspace",
+        "delete_workspace",
 
         // Shizuku-privileged shell (shell UID, adb-shell level)
         "shizuku_exec",
@@ -113,6 +117,12 @@ object ToolApprovalDefaults {
         "show_toast",        // intrusive on-screen popup, same family as post_notification
         "update_app_icon",   // changes the launcher icon, same family as set_wallpaper
         "test_model",        // fires real requests at a provider endpoint (cost + credential use)
+        // Provider management writes: ordinary organizing is session-scopable;
+        // the sensitive surface (create/delete/endpoint/key reference) is
+        // per-call only via NO_ALWAYS_ALLOW below.
+        "manage_provider",
+        "manage_provider_sensitive",
+        "manage_provider_model",
 
         // Privacy reads — PII leaves the device into the model's context
         "list_call_log",
@@ -435,6 +445,17 @@ object ToolApprovalDefaults {
         // blanket 放行，一个无人值守的回合就能"先改条目指向别处、再 ssh_exec_saved"，等于绕开
         // vault_ssh_exec 的逐次确认。保存是低频操作，逐次确认代价很小。
         "save_ssh_host",
+        // save_remote_workspace / save_sandbox_workspace 同理：改 host/endpoint/引用
+        // 就改了凭据目的地，逐次确认、无常驻放行；delete_workspace 是删除类。
+        "save_remote_workspace",
+        "save_sandbox_workspace",
+        "delete_workspace",
+        // Provider sensitive surface decides where credentials are sent
+        // (endpoint) and which vault reference is used, and can delete a
+        // provider outright; per-call confirmation, no standing grant.
+        // Ordinary organizing (manage_provider / manage_provider_model)
+        // stays session-scopable.
+        "manage_provider_sensitive",
         // Phase 13 — External Automation mutations: flipping any of these changes
         // who's allowed to fire the assistant from outside the app (privilege
         // escalation). A standing "Always Allow" would let an unattended turn

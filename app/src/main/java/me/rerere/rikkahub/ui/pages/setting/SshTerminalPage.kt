@@ -472,7 +472,7 @@ fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() ->
                             jumpJsch.hostKeyRepository = jumpRepo
                             jumpHostKeyRepo = jumpRepo
                             jumpPendingHost = jEntity.host
-                            jumpPendingAddress = "${jEntity.user}@${jEntity.host}:${jEntity.port}"
+                            jumpPendingAddress = jEntity.displayEndpoint()
                             val (jhHost, jhPort) = if (!jAuth.proxyCommand.isNullOrBlank()) {
                                 jEntity.host to jEntity.port
                             } else {
@@ -606,9 +606,9 @@ fun SshTerminalPage(hostName: String, initialCwd: String? = null, onBack: (() ->
                 val changed = if (jumpKeyPending) jumpHostKeyRepo?.changedKey else hostKeyRepo?.changedKey
                 val pendingHost = if (jumpKeyPending) jumpPendingHost ?: host.host else host.host
                 val pendingAddress = if (jumpKeyPending) {
-                    jumpPendingAddress ?: "${host.user}@${host.host}:${host.port}"
+                    jumpPendingAddress ?: host.displayEndpoint()
                 } else {
-                    "${host.user}@${host.host}:${host.port}"
+                    host.displayEndpoint()
                 }
                 when {
                     unknown != null -> {

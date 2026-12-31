@@ -1520,8 +1520,8 @@
   <string name="assistant_page_local_tools_audio_info_title">音訊資訊</string>
   <string name="assistant_page_local_tools_battery_desc">讀取電量、充電狀態、充電方式、溫度和健康度。</string>
   <string name="assistant_page_local_tools_device_info_title">裝置資訊</string>
-  <string name="assistant_page_local_tools_provider_icon_title">提供商圖標</string>
-  <string name="assistant_page_local_tools_provider_icon_desc">讓助手設定或清除提供商的圖標。</string>
+  <string name="assistant_page_local_tools_provider_icon_title">提供商管理</string>
+  <string name="assistant_page_local_tools_provider_icon_desc">讓助手整理提供商與模型、設定圖標、配置餘額查詢。端點、鑰匙引用、新建與刪除需逐次確認。</string>
   <string name="assistant_page_local_tools_device_info_desc">電池、音訊、通話、Wi-Fi、儲存與感測器。</string>
   <string name="assistant_page_local_tools_battery_title">電池</string>
   <string name="assistant_page_local_tools_brightness_desc">讀取和設定螢幕亮度。設定需要 WRITE_SETTINGS 權限。</string>
@@ -3970,7 +3970,7 @@
   <string name="mcp_tool_app_logs">應用日誌</string>
   <string name="mcp_tool_diagnostics">診斷與日誌</string>
   <string name="mcp_tool_model_testing">模型測試</string>
-  <string name="mcp_tool_provider_icon">提供商圖標</string>
+  <string name="mcp_tool_provider_icon">提供商管理</string>
   <string name="mcp_category_device_control">裝置控制</string>
   <string name="mcp_category_media">媒體與輸入</string>
   <string name="mcp_category_files">檔案與儲存</string>
@@ -4440,6 +4440,9 @@
   <string name="tool_ui_ssh_save_host">儲存 SSH 主機</string>
   <string name="tool_ui_ssh_job_poll">輪詢背景任務</string>
   <string name="tool_ui_workspace_list">工作區列表</string>
+  <string name="tool_ui_save_remote_workspace">保存遠端工作區</string>
+  <string name="tool_ui_save_sandbox_workspace">保存沙箱工作區</string>
+  <string name="tool_ui_delete_workspace">刪除工作區</string>
   <string name="tool_ui_file_info">檔案資訊</string>
   <string name="tool_ui_subagent_dispatch">派發子代理</string>
   <string name="tool_ui_acp_subagent_list">外部 Agent 執行列表</string>
@@ -5188,6 +5191,7 @@
   <string name="setting_ssh_host_connect_auto">自動（主位址，失敗切備用）</string>
   <string name="setting_ssh_host_connect_primary">主位址 · %1$s</string>
   <string name="setting_ssh_host_connect_fallback">備用位址 · %1$s</string>
+  <string name="setting_ssh_host_fallback_summary">備用位址：%1$s</string>
   <string name="ssh_terminal_dial_address_not_configured">位址 %1$s 已不在該主機設定中，請從主機列表重新選擇。</string>
   <string name="setting_ssh_allow_host_key_rotation">允許主機金鑰輪換</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">主機金鑰變更時自動信任新金鑰</string>

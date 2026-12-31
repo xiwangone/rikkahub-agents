@@ -129,6 +129,40 @@ private suspend fun WorkspaceRepository.insertSandboxWorkspace(
     return workspace
 }
 
+/**
+ * 更新已有沙箱工作区的配置。providerType 不可改（换档等于换服务，新建再删旧）；
+ * apiKeyRef 指向的条目先核对存在，与创建时同一口径。已有会话不自动重置：
+ * 端点/模板/引用变更对新会话生效，旧会话由用户显式重置，避免静默丢文件。
+ */
+internal suspend fun WorkspaceRepository.updateSandboxConfigImpl(
+    id: String,
+    config: SandboxConfig,
+): WorkspaceEntity {
+    val existing = dao.getById(id) ?: error("Workspace not found: $id")
+    require(existing.isSandbox()) { "Not a sandbox workspace: $id" }
+    val current = existing.sandboxSettings()
+    require(config.providerType == current.providerType) {
+        "Sandbox provider type cannot be changed: ${current.providerType} -> ${config.providerType}"
+    }
+    if (config.providerType != SandboxProviderType.SELF_HOSTED) {
+        val refName = requireNotNull(config.apiKeyRef).removePrefix(VAULT_REF_PREFIX)
+        val entry = vaultRepository.getByName(refName)
+            ?: throw IOException(
+                "Sandbox API key credential does not exist: $refName " +
+                    "(create it in the credential vault first, then pick it here)",
+            )
+        require(!isVaultEntryTrashed(entry.metaJson)) {
+            "Sandbox API key credential is in the recycle bin: $refName"
+        }
+    }
+    val updated = existing.copy(
+        sandboxConfig = config.encode(),
+        updatedAt = System.currentTimeMillis(),
+    )
+    dao.upsert(updated)
+    return updated
+}
+
 /** 凭证库条目名清单（只回名字不回值），供创建沙箱时选择 apiKeyRef。 */
 internal suspend fun WorkspaceRepository.sandboxCredentialNamesImpl(): List<String> =
     vaultRepository.getAll()

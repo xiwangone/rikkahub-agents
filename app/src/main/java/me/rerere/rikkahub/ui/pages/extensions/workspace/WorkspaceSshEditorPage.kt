@@ -709,7 +709,7 @@ fun WorkspaceSshEditorPage(id: String? = null) {
                                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                     Text(h.name, style = MaterialTheme.typography.bodyMedium)
                                     Text(
-                                        "${h.user}@${h.host}:${h.port}",
+                                        h.displayEndpoint(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

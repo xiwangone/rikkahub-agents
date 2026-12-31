@@ -32,6 +32,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.ui.components.ai.modelKind
 
 /**
  * AI 自诊断/自管理工具（第一批，纯读，风险零）。
@@ -733,8 +734,25 @@ internal suspend fun modelsPayload(
                         put("id", p.id.toString())
                         put("name", p.name)
                         put("enabled", p.enabled)
-                        put("type", p::class.simpleName.orEmpty())
+                        put("type", p.providerKey)
                         put("builtIn", p.builtIn)
+                        // 管理面摘要（脱敏）：端点只给 host，钥匙只给状态/引用名，
+                        // 参数只给键名，余额只给开关与方法。
+                        val endpointHost = endpointHostOf(p)
+                        if (endpointHost == null) {
+                            put("endpoint_host", JsonNull)
+                        } else {
+                            put("endpoint_host", endpointHost)
+                        }
+                        val (keyState, keyRef) = keyStateOf(p)
+                        put("key_state", keyState)
+                        if (keyRef != null) put("key_ref", "$$" + keyRef)
+                        put("custom_header_keys", JsonArray(p.customHeaders.map { JsonPrimitive(it.name) }))
+                        put("balance", buildJsonObject {
+                            put("enabled", p.balanceOption.enabled)
+                            put("method", p.balanceOption.method)
+                            put("field_count", p.balanceOption.fields.size)
+                        })
                         put(
                             "models",
                             JsonArray(
@@ -744,7 +762,30 @@ internal suspend fun modelsPayload(
                                         put("modelId", m.modelId)
                                         put("displayName", m.displayName)
                                         put("type", m.type.name)
+                                        put("kind", m.modelKind().name.lowercase())
                                         put("abilities", JsonArray(m.abilities.map { JsonPrimitive(it.name) }))
+                                        put(
+                                            "input_modalities",
+                                            JsonArray(m.inputModalities.map { JsonPrimitive(it.name) }),
+                                        )
+                                        put(
+                                            "output_modalities",
+                                            JsonArray(m.outputModalities.map { JsonPrimitive(it.name) }),
+                                        )
+                                        val contextLength = m.contextLength
+                                        if (contextLength == null) {
+                                            put("context_length", JsonNull)
+                                        } else {
+                                            put("context_length", contextLength)
+                                        }
+                                        put(
+                                            "custom_header_keys",
+                                            JsonArray(m.customHeaders.map { JsonPrimitive(it.name) }),
+                                        )
+                                        put(
+                                            "custom_body_keys",
+                                            JsonArray(m.customBodies.map { JsonPrimitive(it.key) }),
+                                        )
                                         put("bound_to_assistant", m.id == bound)
                                         put("favorite", m.id in settings.favoriteModels)
                                     }

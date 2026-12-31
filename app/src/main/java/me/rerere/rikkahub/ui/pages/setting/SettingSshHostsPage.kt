@@ -327,9 +327,26 @@ fun SettingSshHostsPage() {
                             supportingContent = {
                                 Column(verticalArrangement = Arrangement.spacedBy(UiSpacing.micro)) {
                                     Text(
-                                        text = "${host.user}@${host.host}:${host.port}",
+                                        text = host.displayEndpoint(),
                                         fontFamily = FontFamily.Monospace,
                                     )
+                                    val fallbackTargets = host.dialTargets().drop(1)
+                                    if (fallbackTargets.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.setting_ssh_host_fallback_summary,
+                                                fallbackTargets.joinToString(", ") { (addrHost, addrPort) ->
+                                                    me.rerere.workspace.ssh.SshFallbackAddress(addrHost, addrPort)
+                                                        .displayAddress(host.port)
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     // 上次连通状态：绿点 = 上次连通、红点 = 上次连接类失败，
                                     // 后面跟“上次连通的是哪个地址 + 什么时候”。从未连过不显示这行。
                                     if (host.lastConnectedAtMs != null) {
@@ -492,7 +509,12 @@ fun SettingSshHostsPage() {
             savedHosts = hosts,
             onOpenTerminal = { hostName ->
                 showEdit = false
-                navController.navigate(Screen.SshTerminal(hostName))
+                val target = hosts.firstOrNull { it.name == hostName }
+                if (target != null && target.dialTargets().size > 1) {
+                    connectTarget = target
+                } else {
+                    navController.navigate(Screen.SshTerminal(hostName))
+                }
             },
             onDismiss = { showEdit = false },
             onSave = { entity ->

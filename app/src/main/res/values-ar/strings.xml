@@ -90,8 +90,8 @@
   <string name="assistant_page_local_tools_audio_info_title">معلومات الصوت</string>
   <string name="assistant_page_local_tools_battery_desc">قراءة مستوى البطارية وحالة الشحن ونوع التوصيل ودرجة الحرارة والصحة.</string>
   <string name="assistant_page_local_tools_device_info_title">معلومات الجهاز</string>
-  <string name="assistant_page_local_tools_provider_icon_title">أيقونة موفر الخدمة</string>
-  <string name="assistant_page_local_tools_provider_icon_desc">السماح للمساعد بتعيين أيقونة موفر الخدمة أو مسحها.</string>
+  <string name="assistant_page_local_tools_provider_icon_title">إدارة موفري الخدمة</string>
+  <string name="assistant_page_local_tools_provider_icon_desc">يمكن للمساعد تنظيم موفري الخدمة والنماذج وتعيين الأيقونات وإعداد استعلام الرصيد. تتطلب نقطة النهاية ومرجع المفتاح والإنشاء والحذف تأكيدًا في كل مرة.</string>
   <string name="assistant_page_local_tools_device_info_desc">البطارية والصوت والاتصال وWi-Fi والتخزين والمستشعرات.</string>
   <string name="assistant_page_local_tools_battery_title">البطارية</string>
   <string name="assistant_page_local_tools_brightness_desc">قراءة وتعيين سطوع الشاشة. يتطلب التعيين إذن WRITE_SETTINGS.</string>
@@ -2642,7 +2642,7 @@
   <string name="mcp_tool_app_logs">سجلات التطبيق</string>
   <string name="mcp_tool_diagnostics">التشخيص</string>
   <string name="mcp_tool_model_testing">اختبار النماذج</string>
-  <string name="mcp_tool_provider_icon">أيقونة موفر الخدمة</string>
+  <string name="mcp_tool_provider_icon">إدارة موفري الخدمة</string>
   <string name="mcp_category_device_control">التحكم بالجهاز</string>
   <string name="mcp_category_media">الوسائط والإدخال</string>
   <string name="mcp_category_files">الملفات والتخزين</string>
@@ -4442,6 +4442,9 @@
   <string name="tool_ui_ssh_save_host">حفظ مضيف SSH</string>
   <string name="tool_ui_ssh_job_poll">استعلام المهمة الخلفية</string>
   <string name="tool_ui_workspace_list">مساحات العمل</string>
+  <string name="tool_ui_save_remote_workspace">حفظ مساحة العمل البعيدة</string>
+  <string name="tool_ui_save_sandbox_workspace">حفظ مساحة عمل الصندوق</string>
+  <string name="tool_ui_delete_workspace">حذف مساحة العمل</string>
   <string name="tool_ui_file_info">معلومات الملف</string>
   <string name="tool_ui_subagent_dispatch">تشغيل وكيل فرعي</string>
   <string name="tool_ui_acp_subagent_list">قائمة تشغيلات الوكيل الخارجي</string>
@@ -5190,6 +5193,7 @@
   <string name="setting_ssh_host_connect_auto">تلقائي (الرئيسي ثم الاحتياطي)</string>
   <string name="setting_ssh_host_connect_primary">الرئيسي · %1$s</string>
   <string name="setting_ssh_host_connect_fallback">الاحتياطي · %1$s</string>
+  <string name="setting_ssh_host_fallback_summary">العناوين الاحتياطية: %1$s</string>
   <string name="ssh_terminal_dial_address_not_configured">العنوان %1$s لم يعد مضبوطًا لهذا المضيف. اختر عنوانًا آخر من قائمة المضيفين.</string>
   <string name="setting_ssh_allow_host_key_rotation">السماح بتدوير مفتاح المضيف</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">الوثوق تلقائيًا بالمفتاح الجديد عند تغيير مفتاح المضيف</string>

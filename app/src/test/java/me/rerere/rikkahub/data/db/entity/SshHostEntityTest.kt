@@ -40,6 +40,13 @@ class SshHostEntityTest {
     }
 
     @Test
+    fun `displayEndpoint brackets ipv6 host and leaves ipv4 and hostname bare`() {
+        assertEquals("tester@[2606:6680:5:1::1]:22", host(hostAddr = "2606:6680:5:1::1").displayEndpoint())
+        assertEquals("tester@100.66.66.1:22", host().displayEndpoint())
+        assertEquals("tester@relay.example:22", host(hostAddr = "relay.example").displayEndpoint())
+    }
+
+    @Test
     fun `dialTargets order primary first then fallbacks deduped`() {
         val h = host(
             fallbackAddressesJson = """[{"host":"64.205.78.70"},{"host":"2606:6680:5:1::1","port":2222},{"host":"100.66.66.1"}]""",

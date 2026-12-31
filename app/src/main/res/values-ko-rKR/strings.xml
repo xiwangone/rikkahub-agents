@@ -1492,8 +1492,8 @@
   <string name="assistant_page_local_tools_audio_info_title">오디오 정보</string>
   <string name="assistant_page_local_tools_battery_desc">배터리 잔량, 충전 상태, 연결 유형, 온도, 상태를 읽습니다.</string>
   <string name="assistant_page_local_tools_device_info_title">기기 정보</string>
-  <string name="assistant_page_local_tools_provider_icon_title">제공자 아이콘</string>
-  <string name="assistant_page_local_tools_provider_icon_desc">어시스턴트가 제공자 아이콘을 설정하거나 해제할 수 있습니다.</string>
+  <string name="assistant_page_local_tools_provider_icon_title">제공자 관리</string>
+  <string name="assistant_page_local_tools_provider_icon_desc">어시스턴트가 제공자와 모델을 정리하고 아이콘과 잔액 조회를 설정할 수 있습니다. 엔드포인트, 키 참조, 생성, 삭제는 매번 확인이 필요합니다.</string>
   <string name="assistant_page_local_tools_device_info_desc">배터리, 오디오, 통화, Wi-Fi, 저장공간, 센서.</string>
   <string name="assistant_page_local_tools_battery_title">배터리</string>
   <string name="assistant_page_local_tools_brightness_desc">화면 밝기를 읽고 설정합니다. 설정하려면 WRITE_SETTINGS 권한이 필요합니다.</string>
@@ -3306,7 +3306,7 @@
   <string name="mcp_tool_app_logs">앱 로그</string>
   <string name="mcp_tool_diagnostics">진단 및 로그</string>
   <string name="mcp_tool_model_testing">모델 테스트</string>
-  <string name="mcp_tool_provider_icon">제공자 아이콘</string>
+  <string name="mcp_tool_provider_icon">제공자 관리</string>
   <string name="mcp_category_device_control">기기 제어</string>
   <string name="mcp_category_media">미디어 및 입력</string>
   <string name="mcp_category_files">파일 및 저장소</string>
@@ -4435,6 +4435,9 @@
   <string name="tool_ui_ssh_save_host">SSH 호스트 저장</string>
   <string name="tool_ui_ssh_job_poll">백그라운드 작업 폴링</string>
   <string name="tool_ui_workspace_list">워크스페이스 목록</string>
+  <string name="tool_ui_save_remote_workspace">원격 워크스페이스 저장</string>
+  <string name="tool_ui_save_sandbox_workspace">샌드박스 워크스페이스 저장</string>
+  <string name="tool_ui_delete_workspace">워크스페이스 삭제</string>
   <string name="tool_ui_file_info">파일 정보</string>
   <string name="tool_ui_subagent_dispatch">하위 에이전트 실행</string>
   <string name="tool_ui_acp_subagent_list">외부 에이전트 실행 목록</string>
@@ -5183,6 +5186,7 @@
   <string name="setting_ssh_host_connect_auto">자동 (기본, 실패 시 예비)</string>
   <string name="setting_ssh_host_connect_primary">기본 · %1$s</string>
   <string name="setting_ssh_host_connect_fallback">예비 · %1$s</string>
+  <string name="setting_ssh_host_fallback_summary">예비 주소: %1$s</string>
   <string name="ssh_terminal_dial_address_not_configured">주소 %1$s는 더 이상 이 호스트에 설정되어 있지 않습니다. 호스트 목록에서 다시 선택하세요.</string>
   <string name="setting_ssh_allow_host_key_rotation">호스트 키 교체 허용</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">호스트 키가 변경되면 새 키를 자동으로 신뢰</string>

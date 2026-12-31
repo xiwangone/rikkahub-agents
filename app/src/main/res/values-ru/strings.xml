@@ -1490,8 +1490,8 @@
   <string name="assistant_page_local_tools_audio_info_title">Сведения об аудио</string>
   <string name="assistant_page_local_tools_battery_desc">Чтение уровня заряда, состояния зарядки, типа подключения, температуры и состояния батареи.</string>
   <string name="assistant_page_local_tools_device_info_title">Сведения об устройстве</string>
-  <string name="assistant_page_local_tools_provider_icon_title">Значок провайдера</string>
-  <string name="assistant_page_local_tools_provider_icon_desc">Разрешить ассистенту задавать или сбрасывать значок провайдера.</string>
+  <string name="assistant_page_local_tools_provider_icon_title">Управление провайдерами</string>
+  <string name="assistant_page_local_tools_provider_icon_desc">Ассистент может организовывать провайдеров и модели, задавать значки и настраивать запрос баланса. Конечная точка, ссылка на ключ, создание и удаление требуют подтверждения каждый раз.</string>
   <string name="assistant_page_local_tools_device_info_desc">Батарея, звук, связь, Wi-Fi, память и датчики.</string>
   <string name="assistant_page_local_tools_battery_title">Батарея</string>
   <string name="assistant_page_local_tools_brightness_desc">Чтение и установка яркости экрана. Для установки требуется WRITE_SETTINGS.</string>
@@ -3301,7 +3301,7 @@
   <string name="mcp_tool_app_logs">Журналы приложения</string>
   <string name="mcp_tool_diagnostics">Диагностика</string>
   <string name="mcp_tool_model_testing">Тестирование моделей</string>
-  <string name="mcp_tool_provider_icon">Значок провайдера</string>
+  <string name="mcp_tool_provider_icon">Управление провайдерами</string>
   <string name="mcp_category_device_control">Управление устройством</string>
   <string name="mcp_category_media">Медиа и ввод</string>
   <string name="mcp_category_files">Файлы и хранилище</string>
@@ -4439,6 +4439,9 @@
   <string name="tool_ui_ssh_save_host">Сохранить SSH-хост</string>
   <string name="tool_ui_ssh_job_poll">Опрос фоновой задачи</string>
   <string name="tool_ui_workspace_list">Рабочие области</string>
+  <string name="tool_ui_save_remote_workspace">Сохранить удалённую рабочую область</string>
+  <string name="tool_ui_save_sandbox_workspace">Сохранить песочницу</string>
+  <string name="tool_ui_delete_workspace">Удалить рабочую область</string>
   <string name="tool_ui_file_info">Сведения о файле</string>
   <string name="tool_ui_subagent_dispatch">Запуск суб-агента</string>
   <string name="tool_ui_acp_subagent_list">Список запусков внешнего агента</string>
@@ -5187,6 +5190,7 @@
   <string name="setting_ssh_host_connect_auto">Авто (основной, затем резервные)</string>
   <string name="setting_ssh_host_connect_primary">Основной · %1$s</string>
   <string name="setting_ssh_host_connect_fallback">Резервный · %1$s</string>
+  <string name="setting_ssh_host_fallback_summary">Резервные адреса: %1$s</string>
   <string name="ssh_terminal_dial_address_not_configured">Адрес %1$s больше не настроен для этого хоста. Выберите другой адрес в списке хостов.</string>
   <string name="setting_ssh_allow_host_key_rotation">Разрешить смену ключа хоста</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">Автоматически доверять новому ключу при смене ключа хоста</string>

@@ -63,6 +63,7 @@ import me.rerere.ai.registry.ModelRegistry
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.Grid
 import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Settings03
@@ -74,6 +75,7 @@ import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
 import me.rerere.rikkahub.ui.components.ai.ModelKind
 import me.rerere.rikkahub.ui.components.ai.ModelKindTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
+import me.rerere.rikkahub.ui.components.ai.kindIcon
 import me.rerere.rikkahub.ui.components.ai.kindLabel
 import me.rerere.rikkahub.ui.components.ai.modelKind
 import me.rerere.rikkahub.ui.components.ai.shouldShowModelKindFilter
@@ -582,6 +584,13 @@ internal fun ModelPicker(
                                             " " + models.size,
                                     )
                                 },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = HugeIcons.Grid,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                             )
                         }
                         items(ModelKind.entries.filter { it in kindCounts }) { kind ->
@@ -589,6 +598,13 @@ internal fun ModelPicker(
                                 selected = kindFilter == kind,
                                 onClick = { kindFilter = if (kindFilter == kind) null else kind },
                                 label = { Text(kind.kindLabel() + " " + kindCounts.getValue(kind)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = kind.kindIcon(),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                             )
                         }
                     }

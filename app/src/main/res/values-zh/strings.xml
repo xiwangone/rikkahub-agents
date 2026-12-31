@@ -1799,8 +1799,8 @@
   <string name="assistant_page_local_tools_audio_info_title">音频信息</string>
   <string name="assistant_page_local_tools_battery_desc">读取电量、充电状态、充电方式、温度和健康度。</string>
   <string name="assistant_page_local_tools_device_info_title">设备信息</string>
-  <string name="assistant_page_local_tools_provider_icon_title">提供商图标</string>
-  <string name="assistant_page_local_tools_provider_icon_desc">让助手设置或清除提供商的图标。</string>
+  <string name="assistant_page_local_tools_provider_icon_title">提供商管理</string>
+  <string name="assistant_page_local_tools_provider_icon_desc">让助手整理提供商与模型、设置图标、配置余额查询。端点、钥匙引用、新建与删除需逐次确认。</string>
   <string name="assistant_page_local_tools_device_info_desc">电池、音频、通话、Wi-Fi、存储与传感器。</string>
   <string name="assistant_page_local_tools_battery_title">电池</string>
   <string name="assistant_page_local_tools_brightness_desc">读取和设置屏幕亮度。设置需要 WRITE_SETTINGS 权限。</string>
@@ -3362,6 +3362,7 @@
   <string name="setting_ssh_host_connect_auto">自动（主地址，失败切备用）</string>
   <string name="setting_ssh_host_connect_primary">主地址 · %1$s</string>
   <string name="setting_ssh_host_connect_fallback">备用地址 · %1$s</string>
+  <string name="setting_ssh_host_fallback_summary">备用地址：%1$s</string>
   <string name="ssh_terminal_dial_address_not_configured">地址 %1$s 已不在该主机配置中，请从主机列表重新选择。</string>
   <string name="setting_ssh_allow_host_key_rotation">允许主机密钥轮换</string>
   <string name="setting_ssh_allow_host_key_rotation_desc">主机密钥变更时自动信任新密钥</string>
@@ -4135,7 +4136,7 @@
   <string name="mcp_tool_app_logs">应用日志</string>
   <string name="mcp_tool_diagnostics">诊断与日志</string>
   <string name="mcp_tool_model_testing">模型测试</string>
-  <string name="mcp_tool_provider_icon">提供商图标</string>
+  <string name="mcp_tool_provider_icon">提供商管理</string>
   <string name="mcp_category_device_control">设备控制</string>
   <string name="mcp_category_media">媒体与输入</string>
   <string name="mcp_category_files">文件与存储</string>
@@ -4570,6 +4571,9 @@
   <string name="tool_ui_ssh_save_host">保存 SSH 主机</string>
   <string name="tool_ui_ssh_job_poll">轮询后台任务</string>
   <string name="tool_ui_workspace_list">工作区列表</string>
+  <string name="tool_ui_save_remote_workspace">保存远程工作区</string>
+  <string name="tool_ui_save_sandbox_workspace">保存沙箱工作区</string>
+  <string name="tool_ui_delete_workspace">删除工作区</string>
   <string name="tool_ui_file_info">文件信息</string>
   <string name="tool_ui_subagent_dispatch">派发子代理</string>
   <string name="tool_ui_acp_subagent_list">外部 Agent 运行列表</string>

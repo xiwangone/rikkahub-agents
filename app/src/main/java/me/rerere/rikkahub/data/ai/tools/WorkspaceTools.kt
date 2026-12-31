@@ -1000,6 +1000,11 @@ private fun createBackgroundKillTool(
 )
 
 
+internal fun createWorkspaceListTool(
+    workspaceRepository: WorkspaceRepository,
+    excludedWorkspaceIds: Set<String> = emptySet(),
+): Tool = createListTool(workspaceRepository, excludedWorkspaceIds)
+
 private fun createListTool(
     workspaceRepository: WorkspaceRepository,
     excludedWorkspaceIds: Set<String> = emptySet(),
@@ -1075,6 +1080,7 @@ private fun createListTool(
                                     put("workspaceDir", w.workspaceDir() ?: WorkspaceManager.ROOTFS_WORKSPACE_DIR)
                                     put("backgroundShell", w.capabilities().backgroundShell)
                                     put("shellStatus", w.shellStatus)
+                                    putSshListFields(w)
                                     putSandboxListFields(w)
                                 }
                             )
