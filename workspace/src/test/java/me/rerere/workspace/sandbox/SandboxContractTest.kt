@@ -179,6 +179,55 @@ class SandboxContractTest {
         }
     }
 
+    @Test
+    fun `docker pause failure is explicit and keeps running state`() {
+        val host = FakeBackend("/home/user/ws")
+        host.commandHandler = { command ->
+            when {
+                command.contains("DOCKER_OK") -> WorkspaceCommandResult(0, "DOCKER_OK\n", "")
+                command.contains("docker stop") -> WorkspaceCommandResult(1, "", "daemon busy")
+                else -> WorkspaceCommandResult(0, "ok\n", "")
+            }
+        }
+        val provider = SelfHostedSandboxProvider(
+            hostBackend = host,
+            sessionBackendFactory = { dir -> FakeBackend(dir, host.files) },
+            idGenerator = { "session-docker" },
+        )
+        val session = provider.createSession("ws-1", SandboxConfig())
+        assertEquals(SandboxIsolation.DOCKER, session.isolation)
+        try {
+            provider.pauseSession(session.id)
+            fail("expected IllegalStateException")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message.orEmpty().contains("daemon busy"))
+        }
+        assertEquals(SandboxSessionState.RUNNING, provider.sessionState(session.id))
+    }
+
+    @Test
+    fun `terminate failure is explicit and retryable`() {
+        val host = FakeBackend("/home/user/ws")
+        val provider = SelfHostedSandboxProvider(
+            hostBackend = host,
+            sessionBackendFactory = { dir -> FakeBackend(dir, host.files) },
+            idGenerator = { "session-term" },
+        )
+        val session = provider.createSession("ws-1", SandboxConfig())
+        host.deleteFailure = true
+        try {
+            provider.terminateSession(session.id)
+            fail("expected IllegalStateException")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message.orEmpty().contains("delete session dir"))
+        }
+        // 本地记录保留，修好后可重试终止。
+        assertEquals(SandboxSessionState.RUNNING, provider.sessionState(session.id))
+        host.deleteFailure = false
+        provider.terminateSession(session.id)
+        assertEquals(SandboxSessionState.LOST, provider.sessionState(session.id))
+    }
+
     private fun assertThrowsSandboxConfig(block: () -> Unit) {
         try {
             block()
@@ -194,6 +243,8 @@ private class FakeBackend(
     private val dir: String,
     val files: MutableMap<String, ByteArray> = mutableMapOf(),
 ) : WorkspaceBackend {
+    var commandHandler: ((String) -> WorkspaceCommandResult?)? = null
+    var deleteFailure: Boolean = false
     override val layout: WorkspaceLayout = WorkspaceLayout(dir, listOf(dir))
 
     override fun shell(): String = "/bin/sh"
@@ -231,6 +282,7 @@ private class FakeBackend(
     }
 
     override fun deleteFile(area: WorkspaceStorageArea, path: String, recursive: Boolean): Boolean {
+        if (deleteFailure) error("delete failed")
         val prefix = layout.absolutePath(area, path)
         val keys = files.keys.filter { it == prefix || it.startsWith("$prefix/") }
         keys.forEach { files.remove(it) }
@@ -281,7 +333,7 @@ private class FakeBackend(
         timeoutMillis: Long,
         stdin: ByteArray?,
         env: Map<String, String>,
-    ): WorkspaceCommandResult = when {
+    ): WorkspaceCommandResult = commandHandler?.invoke(command) ?: when {
         command.contains("DOCKER_OK") -> WorkspaceCommandResult(0, "NO_DOCKER\n", "")
         command.contains("PROOT_OK") -> WorkspaceCommandResult(0, "NO_PROOT\n", "")
         else -> WorkspaceCommandResult(0, "ok\n", "")

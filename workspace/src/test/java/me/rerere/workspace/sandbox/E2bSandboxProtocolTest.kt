@@ -74,8 +74,12 @@ class E2bSandboxProtocolTest {
 
     @Test
     fun `e2b create sends allowPublicTraffic true only when configured`() {
-        val transport = MockTransport {
-            jsonResponse(201, """{"sandboxID":"sbx-2","envdAccessToken":"tok"}""")
+        val transport = MockTransport { request ->
+            if (request.method == "GET") {
+                jsonResponse(200, """{"state":"running"}""")
+            } else {
+                jsonResponse(201, """{"sandboxID":"sbx-2","envdAccessToken":"tok"}""")
+            }
         }
         val config = e2bConfig(allowPublicTraffic = true)
         val provider = E2bSandboxProvider(config, apiKey = "k", transport = transport)
@@ -482,4 +486,28 @@ class E2bSandboxProtocolTest {
         assertEquals(0L, weird?.sizeBytes)
         assertEquals(0L, weird?.updatedAt)
     }
+    @Test
+    fun `session state maps terminated and error without claiming running`() {
+        fun providerReturning(state: String): E2bSandboxProvider {
+            val transport = MockTransport {
+                jsonResponse(200, """{"state":"$state"}""")
+            }
+            return E2bSandboxProvider(e2bConfig(), apiKey = "k", transport = transport)
+        }
+        assertEquals(
+            SandboxSessionState.TERMINATED,
+            providerReturning("terminated").sessionState("sbx-t"),
+        )
+        assertEquals(
+            SandboxSessionState.LOST,
+            providerReturning("error").sessionState("sbx-e"),
+        )
+        try {
+            providerReturning("mystery").sessionState("sbx-u")
+            fail("expected SandboxApiException for unknown state")
+        } catch (expected: SandboxApiException) {
+            assertTrue(expected.message.orEmpty().contains("mystery"))
+        }
+    }
+
 }

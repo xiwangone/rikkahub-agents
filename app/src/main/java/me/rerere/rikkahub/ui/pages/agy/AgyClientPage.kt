@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -94,6 +96,7 @@ import me.rerere.rikkahub.data.ai.tools.local.acpPermissionOptions
 import me.rerere.rikkahub.data.ai.tools.local.acpKnownOptionLabelKey
 import me.rerere.rikkahub.data.ai.tools.local.acpKnownSlashCommandKey
 import me.rerere.rikkahub.data.ai.tools.local.acpPermissionSummary
+import me.rerere.rikkahub.data.ai.tools.local.acpPermissionDetail
 import me.rerere.rikkahub.data.ai.tools.local.AcpUsageLabels
 import me.rerere.rikkahub.data.ai.tools.local.acpGroupModels
 import me.rerere.rikkahub.data.ai.tools.local.acpLocalizeUsageText
@@ -185,7 +188,10 @@ fun AgyClientPage(hostName: String) {
     var busy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
-    var pendingPermission by remember { mutableStateOf<PendingPermission?>(null) }
+    val pendingPermissions = remember { mutableStateListOf<PendingPermission>() }
+    var connectGeneration by remember { mutableStateOf(0) }
+    var eventsJob by remember { mutableStateOf<Job?>(null) }
+    var reconnectJob by remember { mutableStateOf<Job?>(null) }
     var availableModes by remember { mutableStateOf<List<AcpSessionOption>>(emptyList()) }
     var currentMode by remember { mutableStateOf<String?>(null) }
     var availableModels by remember { mutableStateOf<List<AcpSessionOption>>(emptyList()) }
@@ -321,8 +327,27 @@ fun AgyClientPage(hostName: String) {
     }
 
     suspend fun connect(resumeSessionId: String? = null) {
+        // Generation guard: a newer connect (channel switch, manual
+        // retry) supersedes this one. Stale attempts close what they
+        // opened and never touch shared state, so parallel connects
+        // cannot leak sessions or cross-wire channels.
+        val generation = ++connectGeneration
+        fun stale() = generation != connectGeneration
         connecting = true
         errorText = null
+        // Tear down the previous session first: its event collector,
+        // MCP endpoint and pending permissions belong to the old target.
+        eventsJob?.cancel()
+        eventsJob = null
+        runCatching { session?.close() }
+        session = null
+        runCatching { mcpServer?.close() }
+        mcpServer = null
+        mcpServers = kotlinx.serialization.json.JsonArray(emptyList())
+        pendingPermissions.clear()
+        cancelPermissionNotification()
+        var openedRef: AgyClientSession? = null
+        var mountRef: AgyMcpHttpServer? = null
         try {
         val client = agyChannelFor(
             me.rerere.rikkahub.data.ai.tools.local.AgyChannelConfig(
@@ -356,6 +381,7 @@ fun AgyClientPage(hostName: String) {
                 resources.getString(R.string.agy_client_not_signed_in),
             )
         }
+        if (stale()) return
         channelClient = client
         if (!agyCwdLooksValid(cwd)) {
             throw me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException(
@@ -363,24 +389,44 @@ fun AgyClientPage(hostName: String) {
             )
         }
         if (cwd.isBlank()) cwd = client.remoteHome()
+        if (stale()) return
         // MCP mount (opt-in): start the app endpoint for this session
-        // only. Direct channel needs LAN reachability; SSH and sandbox
-        // stay on loopback (reverse forward / shared namespace).
-        val mount = if (settings.agyMcpMountEnabled) {
-            runCatching {
-                AgyMcpHttpServer(
-                    AgyMcpToolProvider(memoryRepo, vaultRepo),
-                    bindAllInterfaces = settings.agyChannel == "direct",
-                ).also { it.start() }
-            }.onFailure { e ->
-                if (e is CancellationException) throw e
-                folder.addNotice(
-                    resources.getString(R.string.agy_mcp_mount_failed, e.message ?: ""),
-                )
-            }.getOrNull()
+        // only. Direct channel binds the concrete LAN/tailnet address
+        // the agent will dial; SSH and sandbox stay on loopback
+        // (reverse forward / shared namespace).
+        val directAddress = if (settings.agyChannel == "direct") {
+            agyMcpLanAddress()
         } else {
             null
         }
+        val mount = if (settings.agyMcpMountEnabled) {
+            if (settings.agyChannel == "direct" && directAddress == null) {
+                folder.addNotice(
+                    resources.getString(
+                        R.string.agy_mcp_mount_failed,
+                        resources.getString(R.string.agy_client_channel),
+                    ),
+                )
+                refreshItems()
+                null
+            } else {
+                runCatching {
+                    AgyMcpHttpServer(
+                        AgyMcpToolProvider(memoryRepo, vaultRepo),
+                        bindAddress = directAddress
+                            ?: java.net.InetAddress.getByName("127.0.0.1"),
+                    ).also { it.start() }
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    folder.addNotice(
+                        resources.getString(R.string.agy_mcp_mount_failed, e.message ?: ""),
+                    )
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+        mountRef = mount
         mcpServer = mount
         val opened = client.openClientSession(
             acpCommandWithTurbo(
@@ -396,10 +442,16 @@ fun AgyClientPage(hostName: String) {
             ),
             mount?.port,
         )
+        openedRef = opened
+        if (stale()) {
+            runCatching { opened.close() }
+            runCatching { mount?.close() }
+            return
+        }
         if (mount != null) {
             val url = when {
-                settings.agyChannel == "direct" ->
-                    agyMcpLanUrl(mount.port)
+                settings.agyChannel == "direct" && directAddress != null ->
+                    "http://" + directAddress.hostAddress + ":" + mount.port + "/mcp"
                 opened.mcpRemotePort != null ->
                     "http://127.0.0.1:" + opened.mcpRemotePort + "/mcp"
                 else -> null
@@ -414,13 +466,17 @@ fun AgyClientPage(hostName: String) {
                     resources.getString(R.string.agy_mcp_mount_failed, resources.getString(R.string.agy_client_channel)),
                 )
                 mount.close()
+                mountRef = null
                 mcpServer = null
             }
             refreshItems()
         }
         session = opened
-        scope.launch {
+        eventsJob = scope.launch {
             opened.events.collect { event ->
+                // Events from a superseded session must not mutate the
+                // current conversation or trigger a competing reconnect.
+                if (session !== opened) return@collect
                 try {
                 when (event) {
                     is AgyClientEvent.SessionUpdate -> {
@@ -428,10 +484,14 @@ fun AgyClientPage(hostName: String) {
                         refreshItems()
                     }
                     is AgyClientEvent.PermissionRequest -> {
-                        pendingPermission = PendingPermission(
-                            event.requestId,
-                            event.params,
-                            acpPermissionOptions(event.params),
+                        // Queue instead of overwriting: an unanswered
+                        // request would hang the agent turn forever.
+                        pendingPermissions.add(
+                            PendingPermission(
+                                event.requestId,
+                                event.params,
+                                acpPermissionOptions(event.params),
+                            ),
                         )
                         notifyPermission(acpPermissionSummary(event.params, null))
                     }
@@ -443,20 +503,26 @@ fun AgyClientPage(hostName: String) {
                         session = null
                         runCatching { mcpServer?.close() }
                         mcpServer = null
+                        mcpServers = kotlinx.serialization.json.JsonArray(emptyList())
+                        pendingPermissions.clear()
+                        cancelPermissionNotification()
                         // Keep the conversation alive across a dropped
                         // channel: bounded backoff, then manual retry.
-                        scope.launch {
-                            while (true) {
-                                val nextAttempt = reconnectAttempt + 1
-                                val wait = acpReconnectDelayMillis(
-                                    nextAttempt,
-                                    settings.agyReconnectMaxAttempts,
-                                    settings.agyReconnectBaseDelaySeconds,
-                                ) ?: break
-                                reconnectAttempt = nextAttempt
-                                delay(wait)
-                                connect(resumeId)
-                                if (!disconnected) break
+                        // One loop only, however many exit events arrive.
+                        if (reconnectJob?.isActive != true) {
+                            reconnectJob = scope.launch {
+                                while (true) {
+                                    val nextAttempt = reconnectAttempt + 1
+                                    val wait = acpReconnectDelayMillis(
+                                        nextAttempt,
+                                        settings.agyReconnectMaxAttempts,
+                                        settings.agyReconnectBaseDelaySeconds,
+                                    ) ?: break
+                                    reconnectAttempt = nextAttempt
+                                    delay(wait)
+                                    connect(resumeId)
+                                    if (!disconnected) break
+                                }
                             }
                         }
                     }
@@ -471,6 +537,11 @@ fun AgyClientPage(hostName: String) {
             }
         }
         opened.initializeAndAuthenticate()
+        if (stale()) {
+            runCatching { opened.close() }
+            runCatching { mountRef?.close() }
+            return
+        }
         val listResult = runCatching {
             opened.request("session/list", acpSessionListParams(null))
         }.getOrNull()
@@ -486,6 +557,11 @@ fun AgyClientPage(hostName: String) {
         } else {
             opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
         }
+        if (stale()) {
+            runCatching { opened.close() }
+            runCatching { mountRef?.close() }
+            return
+        }
         sessionId = resumeSessionId ?: newResult["sessionId"]?.let {
             (it as? kotlinx.serialization.json.JsonPrimitive)?.content
         }
@@ -495,19 +571,42 @@ fun AgyClientPage(hostName: String) {
         reconnectAttempt = 0
         if (resumeSessionId == null) applySessionDefaults(opened, sessionId)
         } catch (e: CancellationException) {
+            runCatching { openedRef?.close() }
+            runCatching { mountRef?.close() }
             throw e
         } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {
             AppLog.w("AgyClientPage", "connect failed: ${e.message}")
-            errorText = e.message ?: e.javaClass.simpleName
+            if (!stale()) {
+                errorText = e.message ?: e.javaClass.simpleName
+                disconnected = true
+            }
+            runCatching { openedRef?.close() }
+            runCatching { mountRef?.close() }
+            if (session === openedRef) session = null
+            if (mcpServer === mountRef) mcpServer = null
         } catch (e: java.io.IOException) {
             AppLog.w("AgyClientPage", "connect failed: ${e.message}")
-            errorText = e.message ?: e.javaClass.simpleName
+            if (!stale()) {
+                errorText = e.message ?: e.javaClass.simpleName
+                disconnected = true
+            }
+            runCatching { openedRef?.close() }
+            runCatching { mountRef?.close() }
+            if (session === openedRef) session = null
+            if (mcpServer === mountRef) mcpServer = null
         } catch (e: IllegalStateException) {
             // Agent exited between open and session setup.
             AppLog.w("AgyClientPage", "connect failed: ${e.message}")
-            errorText = e.message ?: e.javaClass.simpleName
+            if (!stale()) {
+                errorText = e.message ?: e.javaClass.simpleName
+                disconnected = true
+            }
+            runCatching { openedRef?.close() }
+            runCatching { mountRef?.close() }
+            if (session === openedRef) session = null
+            if (mcpServer === mountRef) mcpServer = null
         } finally {
-            connecting = false
+            if (!stale()) connecting = false
         }
     }
 
@@ -519,6 +618,9 @@ fun AgyClientPage(hostName: String) {
     LaunchedEffect(targetKey) { connect() }
     DisposableEffect(Unit) {
         onDispose {
+            connectGeneration++
+            eventsJob?.cancel()
+            reconnectJob?.cancel()
             runCatching { session?.close() }
             runCatching { mcpServer?.close() }
         }
@@ -570,8 +672,11 @@ fun AgyClientPage(hostName: String) {
 
     fun loadSession(summary: AcpSessionSummary) {
         val active = session ?: return
+        if (busy) return
         showSessions = false
         busy = true
+        val backup = folder.backup()
+        val previousId = sessionId
         scope.launch {
             try {
                 val loadCwd = summary.cwd ?: cwd
@@ -593,14 +698,27 @@ fun AgyClientPage(hostName: String) {
                 refreshItems()
                 result["sessionId"] // replay arrives as session/update events
             } catch (e: CancellationException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
+                refreshItems()
                 throw e
             } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } catch (e: java.io.IOException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } catch (e: IllegalStateException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } finally {
@@ -611,7 +729,10 @@ fun AgyClientPage(hostName: String) {
 
     fun newSession() {
         val active = session ?: return
+        if (busy) return
         busy = true
+        val backup = folder.backup()
+        val previousId = sessionId
         scope.launch {
             try {
                 sessionId?.let { active.closeSession(it) }
@@ -624,14 +745,27 @@ fun AgyClientPage(hostName: String) {
                 applySessionOptions(result)
                 applySessionDefaults(active, sessionId)
             } catch (e: CancellationException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
+                refreshItems()
                 throw e
             } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } catch (e: java.io.IOException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } catch (e: IllegalStateException) {
+                folder.restore(backup)
+                sessionId = previousId
+                active.activeSessionId = previousId
                 folder.addNotice(e.message ?: e.javaClass.simpleName)
                 refreshItems()
             } finally {
@@ -653,7 +787,9 @@ fun AgyClientPage(hostName: String) {
             if (busy) continue
             runCatching { client.usageBuckets() }
                 .onSuccess { buckets ->
-                    if (buckets.isNotEmpty()) {
+                    if (buckets.isEmpty()) {
+                        quotaLine = resources.getString(R.string.agy_usage_empty)
+                    } else {
                         quotaLine = buckets.joinToString(" · ") { bucket ->
                             val percent = bucket.remainingFraction
                                 ?.let { (it * 100).toInt().toString() } ?: "-"
@@ -678,11 +814,43 @@ fun AgyClientPage(hostName: String) {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        stringResource(R.string.agy_client_title, hostName),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.agy_client_title, hostName),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        // Persistent Turbo indicator: permission prompts
+                        // are skipped this session, never silently.
+                        if (agyTurboFor(
+                                settings.agyTurboByChannel,
+                                settings.agyTurboEnabled,
+                                agyChannelKey(
+                                    settings.agyChannel, hostName,
+                                    settings.agySandboxRoot,
+                                    settings.agyDirectHost, settings.agyDirectPort,
+                                ),
+                            )
+                        ) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Text(
+                                    stringResource(R.string.agy_turbo_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(
+                                        horizontal = 6.dp, vertical = 2.dp,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 },
                 navigationIcon = { BackButton() },
                 actions = {
@@ -1014,6 +1182,7 @@ fun AgyClientPage(hostName: String) {
                         )
                         Button(
                             onClick = {
+                                reconnectJob?.cancel()
                                 reconnectAttempt = 0
                                 scope.launch { connect(sessionId) }
                             },
@@ -1133,12 +1302,12 @@ fun AgyClientPage(hostName: String) {
         )
     }
 
-    pendingPermission?.let { pending ->
+    pendingPermissions.firstOrNull()?.let { pending ->
         AlertDialog(
             onDismissRequest = {
                 // Dismissing is a refusal, never an implicit grant.
                 val active = session
-                pendingPermission = null
+                pendingPermissions.remove(pending)
                 cancelPermissionNotification()
                 if (active != null) {
                     scope.launch {
@@ -1149,7 +1318,14 @@ fun AgyClientPage(hostName: String) {
             title = { Text(stringResource(R.string.agy_client_permission_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(acpUnescapeDisplayText(acpPermissionSummary(pending.params, null)))
+                    // Full command, scrollable: approval must never be
+                    // blind because the summary truncated at 100 chars.
+                    Column(
+                        modifier = Modifier.heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(acpUnescapeDisplayText(acpPermissionDetail(pending.params)))
+                    }
                     Text(
                         stringResource(R.string.agy_client_permission_desc),
                         style = MaterialTheme.typography.bodySmall,
@@ -1158,9 +1334,9 @@ fun AgyClientPage(hostName: String) {
                 }
             },
             confirmButton = {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     pending.options.forEach { option ->
                         val label = acpOptionLabel(option.optionId, option.name, option.kind)
@@ -1169,7 +1345,7 @@ fun AgyClientPage(hostName: String) {
                         )
                         val onPick = {
                             val active = session
-                            pendingPermission = null
+                            pendingPermissions.remove(pending)
                             cancelPermissionNotification()
                             if (active != null) {
                                 scope.launch {
@@ -1179,7 +1355,7 @@ fun AgyClientPage(hostName: String) {
                                 }
                             }
                         }
-                        val buttonModifier = Modifier.weight(1f).height(40.dp)
+                        val buttonModifier = Modifier.fillMaxWidth().height(44.dp)
                         val compactPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                         when {
                             labelKey == "deny" || labelKey == "reject_once" ||
@@ -1229,7 +1405,7 @@ fun AgyClientPage(hostName: String) {
             dismissButton = {
                 TextButton(onClick = {
                     val active = session
-                    pendingPermission = null
+                    pendingPermissions.remove(pending)
                     cancelPermissionNotification()
                     if (active != null) {
                         scope.launch {
@@ -1266,17 +1442,27 @@ private fun acpOptionLabel(id: String?, name: String, kind: String? = null): Str
         else -> name
     }
 
-/** Phone LAN IPv4 URL for the direct channel MCP endpoint, when present. */
-private fun agyMcpLanUrl(port: Int): String? {
+/** Phone LAN/tailnet IPv4 address for the direct MCP endpoint, when present. */
+private fun agyMcpLanAddress(): java.net.InetAddress? {
     val interfaces = runCatching {
         java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
     }.getOrDefault(emptyList())
-    val address = interfaces.asSequence()
+    return interfaces.asSequence()
         .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
         .flatMap { it.inetAddresses.toList().asSequence() }
-        .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
-        ?: return null
-    return "http://" + address.hostAddress + ":" + port + "/mcp"
+        .firstOrNull { addr ->
+            addr is java.net.Inet4Address &&
+                (addr.isSiteLocalAddress || isTailnetAddress(addr))
+        }
+}
+
+/** 100.64.0.0/10 tailnet range, not site-local per InetAddress. */
+private fun isTailnetAddress(addr: java.net.InetAddress): Boolean {
+    val bytes = addr.address
+    if (bytes.size != 4) return false
+    val first = bytes[0].toInt() and 0xFF
+    val second = bytes[1].toInt() and 0xFF
+    return first == 100 && second in 64..127
 }
 
 /**

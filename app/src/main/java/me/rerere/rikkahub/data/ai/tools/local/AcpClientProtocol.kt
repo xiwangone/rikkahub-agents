@@ -120,6 +120,28 @@ internal class AcpClientItemFolder {
 
     fun snapshot(): List<AcpClientItem> = items.toList()
 
+    /** Opaque backup so a failed session switch can restore the view. */
+    internal class Backup internal constructor(
+        val items: List<AcpClientItem>,
+        val modeId: String?,
+        val modelId: String?,
+        val commands: List<AcpSlashCommand>,
+        val usage: AcpUsageSummary?,
+    )
+
+    fun backup(): Backup = Backup(
+        items.toList(), currentModeId, currentModelId, availableCommands, lastUsage,
+    )
+
+    fun restore(backup: Backup) {
+        items.clear()
+        items.addAll(backup.items)
+        currentModeId = backup.modeId
+        currentModelId = backup.modelId
+        availableCommands = backup.commands
+        lastUsage = backup.usage
+    }
+
     /** Drop all folded items and metadata, e.g. before replaying a session. */
     fun clear() {
         items.clear()

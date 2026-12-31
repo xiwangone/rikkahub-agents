@@ -599,8 +599,9 @@ fun batchDeleteTool(): Tool = Tool(
     description = """
         Delete many files or directories in one call. Provide either paths (an explicit list,
         /upload/<name> alias supported) or root + pattern (a glob), not both. recursive
-        defaults false (a non-empty directory fails unless recursive=true). Deletion is
-        permanent (no recycle bin); always call with dry_run=true first to preview the
+        defaults false (a non-empty directory fails unless recursive=true). By default
+        paths move to a .rikka-trash directory beside each parent (kept 24h);
+        permanent=true deletes immediately. Always call with dry_run=true first to preview the
         resolved list, file_count and bytes_freed without deleting, then repeat without
         dry_run to delete. Managed attachment records are removed with the files. Every
         path is checked by the path-safety guard. Returns {success: N, total, bytes_freed,
@@ -617,6 +618,10 @@ fun batchDeleteTool(): Tool = Tool(
                     put("type", "boolean")
                     put("description", "Preview only: report resolved paths, file_count and bytes_freed, delete nothing")
                 })
+                put("permanent", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Delete immediately instead of moving to .rikka-trash; use to free space now")
+                })
             },
         )
     },
@@ -624,17 +629,24 @@ fun batchDeleteTool(): Tool = Tool(
         val obj = input.jsonObjectOrEmpty
         val recursive = obj.optBoolean("recursive") ?: false
         val dryRun = obj.optBoolean("dry_run") ?: false
+        val permanent = obj.optBoolean("permanent") ?: false
         val resolved = resolveBatchSources(obj)
             .getOrElse { return@Tool batchErr(it.message ?: "bad input") }
         fmTextPart(
-            runBatchDelete(resolved.sources, resolved.invalid, recursive, dryRun).toString()
+            runBatchDelete(resolved.sources, resolved.invalid, recursive, dryRun, permanent).toString()
         )
     },
 )
 
-private class BatchDeleteRun(private val recursive: Boolean, private val dryRun: Boolean) {
+private class BatchDeleteRun(
+    private val recursive: Boolean,
+    private val dryRun: Boolean,
+    private val permanent: Boolean = false,
+) {
     var success = 0
     var bytesFreed = 0L
+    var bytesTrashed = 0L
+    val trashPaths = mutableListOf<String>()
     val deletedPaths = mutableListOf<String>()
     val previewed = mutableListOf<JsonObject>()
     val failed = mutableListOf<Pair<String, String>>()
@@ -675,6 +687,17 @@ private class BatchDeleteRun(private val recursive: Boolean, private val dryRun:
 
     private fun deleteOne(path: String, file: File, bytes: Long) {
         try {
+            if (!permanent) {
+                val trashed = moveToTrash(file)
+                if (trashed != null) {
+                    success++
+                    bytesTrashed += bytes
+                    trashPaths += trashed.absolutePath
+                    deletedPaths += path
+                    return
+                }
+                // Already inside a trash directory: permanent delete below.
+            }
             if (deleteRecursivelyNoFollow(file)) {
                 success++
                 bytesFreed += bytes
@@ -684,6 +707,9 @@ private class BatchDeleteRun(private val recursive: Boolean, private val dryRun:
             }
         } catch (e: SecurityException) {
             failed += path to (e.message ?: "permission_denied")
+        } catch (e: IOException) {
+            // Trash move failed: report it, never silently delete permanently.
+            failed += path to "trash_failed: ${e.message ?: "IO error"}"
         }
     }
 }
@@ -693,8 +719,9 @@ private suspend fun runBatchDelete(
     invalid: List<Pair<String, String>>,
     recursive: Boolean,
     dryRun: Boolean,
+    permanent: Boolean = false,
 ): JsonObject {
-    val run = BatchDeleteRun(recursive, dryRun)
+    val run = BatchDeleteRun(recursive, dryRun, permanent)
     run.failed += invalid
     sources.forEach { run.runOne(it) }
     val (managedRemoved, syncError) =
@@ -704,6 +731,10 @@ private suspend fun runBatchDelete(
         put("total", run.success + run.failed.size)
         if (dryRun) put("dry_run", true)
         put("bytes_freed", run.bytesFreed)
+        if (run.bytesTrashed > 0) put("bytes_trashed", run.bytesTrashed)
+        if (run.trashPaths.isNotEmpty()) {
+            put("trash_paths", buildJsonArray { run.trashPaths.forEach { add(it) } })
+        }
         put("managed_records_removed", managedRemoved)
         syncError?.let { put("managed_sync_error", it) }
         if (dryRun) put("preview", buildJsonArray { run.previewed.forEach { add(it) } })

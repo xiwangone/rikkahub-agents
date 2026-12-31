@@ -218,10 +218,17 @@ class E2bSandboxProvider(
         }
         if (!response.isSuccess) throw apiError(response, "get sandbox state")
         val json = parseJsonObject(response, "get sandbox state")
-        val state = when (json.stringField("state", "status")?.lowercase()) {
+        val rawState = json.stringField("state", "status")?.lowercase()
+        val state = when (rawState) {
             "running" -> SandboxSessionState.RUNNING
             "paused" -> SandboxSessionState.PAUSED
-            else -> SandboxSessionState.RUNNING
+            "terminated", "stopped", "killed" -> SandboxSessionState.TERMINATED
+            "error", "failed" -> SandboxSessionState.LOST
+            // 未知/缺失状态不谎报 RUNNING：明示抛错，调用方按失败处理。
+            else -> throw SandboxApiException(
+                response.status,
+                "Unknown sandbox state: ${rawState ?: "(missing)"}",
+            )
         }
         val info = infoOf(sessionId)
         info.state = state

@@ -36,6 +36,48 @@ internal fun deleteGuardViolation(rawArg: String, rawPath: String, dryRun: Boole
 }
 
 
+/** Per-path delete failure object. */
+internal fun deleteFailureResult(rawArg: String, error: String, detail: String): JsonObject =
+    buildJsonObject {
+        put("success", false)
+        put("path", rawArg)
+        put("error", error)
+        put("detail", detail)
+    }
+
+/**
+ * Pre-delete checks for deleteOneLocalPath: path safety, all-files-access
+ * gate, existence (no-follow, so a broken link still deletes), and the
+ * non-empty-directory recursive requirement. Returns the failure object,
+ * or null when the delete may proceed.
+ */
+internal fun deletePrecheckFailure(
+    rawArg: String,
+    rawPath: String,
+    file: File,
+    recursive: Boolean,
+    dryRun: Boolean,
+): JsonObject? {
+    val safetyViolation = PathSafetyGuard.check(rawPath)
+        ?: if (recursive) PathSafetyGuard.checkRecursiveDelete(rawPath) else null
+    if (safetyViolation != null) {
+        return deleteFailureResult(rawArg, safetyViolation.code, safetyViolation.detail)
+    }
+    deleteGuardViolation(rawArg, rawPath, dryRun)?.let { return it }
+    if (!file.existsNoFollow()) {
+        return deleteFailureResult(rawArg, "not_found", "Path does not exist: $rawPath")
+    }
+    // A symlink to a directory deletes the link itself, no recursive needed.
+    if (file.isNonEmptyRealDirectory() && !recursive) {
+        return deleteFailureResult(
+            rawArg,
+            "not_empty",
+            "Directory is not empty. Pass recursive=true to delete it and its contents.",
+        )
+    }
+    return null
+}
+
 /** Dry-run preview result for deleteOneLocalPath. */
 internal fun deleteDryRunResult(
     rawArg: String,
@@ -56,6 +98,97 @@ internal fun deleteDryRunResult(
     put("bytes_freed", bytesFreed)
 }
 
+/** Trash directory name created beside a deleted path's parent. */
+internal const val TRASH_DIR_NAME = ".rikka-trash"
+
+/** How long trashed entries are kept before opportunistic purge. */
+internal const val TRASH_RETENTION_MS = 24L * 60 * 60 * 1000
+
+/**
+ * Move [file] into a `.rikka-trash` directory beside its parent instead of
+ * deleting it, so a mistaken delete can be undone by moving it back.
+ * Returns the trash entry, or null when the file is already inside a trash
+ * directory (deleting from trash is permanent) or has no parent.
+ * Throws [IOException] when the move fails; callers must report that
+ * instead of silently falling back to a permanent delete.
+ */
+internal fun moveToTrash(file: File, nowMs: Long = System.currentTimeMillis()): File? {
+    val parent = file.absoluteFile.parentFile ?: return null
+    if (parent.name == TRASH_DIR_NAME) return null
+    val trashDir = File(parent, TRASH_DIR_NAME)
+    if (!trashDir.isDirectory && !trashDir.mkdirs() && !trashDir.isDirectory) {
+        throw IOException("could not create trash directory: ${trashDir.absolutePath}")
+    }
+    purgeOldTrash(trashDir, nowMs)
+    val entry = File(trashDir, "${file.name}.$nowMs-${System.nanoTime()}")
+    if (!file.renameTo(entry)) {
+        throw IOException("could not move to trash: ${file.absolutePath}")
+    }
+    return entry
+}
+
+/**
+ * Recoverable-delete result for deleteOneLocalPath: move [file] to trash and
+ * report it. Returns null when the file already sits in a trash directory
+ * (caller falls through to a permanent delete). A failed trash move is
+ * reported, never silently upgraded to a permanent delete.
+ */
+internal fun trashDeleteResult(
+    rawArg: String,
+    rawPath: String,
+    file: File,
+    preview: JsonObject,
+    bytesTrashed: Long,
+): JsonObject? {
+    val fileCount = (preview["file_count"] as? kotlinx.serialization.json.JsonPrimitive)
+        ?.content?.toIntOrNull() ?: 0
+    return try {
+        val trashed = moveToTrash(file) ?: return null
+        buildJsonObject {
+            put("success", true)
+            put("path", rawArg)
+            put("resolved_path", rawPath)
+            put("deleted_count", fileCount)
+            put("bytes_freed", 0L)
+            put("bytes_trashed", bytesTrashed)
+            put("trashed", true)
+            put("trash_path", trashed.absolutePath)
+        }
+    } catch (e: IOException) {
+        buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", "trash_failed")
+            put(
+                "detail",
+                "Could not move to trash (${e.message ?: "IO error"}). " +
+                    "Nothing was deleted; pass permanent=true to delete permanently.",
+            )
+        }
+    } catch (e: SecurityException) {
+        buildJsonObject {
+            put("success", false)
+            put("path", rawArg)
+            put("error", "permission_denied")
+            put("detail", e.message ?: "Permission denied")
+        }
+    }
+}
+
+/** Best-effort removal of trash entries older than [TRASH_RETENTION_MS]. */
+internal fun purgeOldTrash(trashDir: File, nowMs: Long = System.currentTimeMillis()) {
+    val entries = trashDir.listFiles() ?: return
+    for (entry in entries) {
+        val stamp = entry.name.substringAfterLast('.', "").substringBefore('-').toLongOrNull()
+        val aged = if (stamp != null) {
+            nowMs - stamp > TRASH_RETENTION_MS
+        } else {
+            nowMs - entry.lastModified() > TRASH_RETENTION_MS
+        }
+        if (aged) deleteRecursivelyNoFollow(entry)
+    }
+}
+
 /**
  * Move [src] to [dst] on the local filesystem; error parts or null on
  * success. Overwriting never deletes the old destination until the new
@@ -63,6 +196,25 @@ internal fun deleteDryRunResult(
  * to keep that factory under the LongMethod threshold.
  */
 internal fun moveLocalFile(src: File, dst: File, rawSrc: String?): List<UIMessagePart>? {
+    // Same-file guard: when src is a symlink to dst (or vice versa) the
+    // canonical paths match, and the overwrite swap would rename the real
+    // file aside as a backup and then delete it, leaving a dangling link.
+    val srcCanonical = runCatching { src.canonicalPath }.getOrNull()
+    val dstCanonical = runCatching { dst.canonicalPath }.getOrNull()
+    if (srcCanonical != null && srcCanonical == dstCanonical) {
+        return fmTextPart(
+            fmErrEnvelope("source_equals_destination", "Source and destination are the same file: $rawSrc"),
+        )
+    }
+    // A directory cannot move into itself or its own subtree: the copy
+    // fallback would walk a tree that grows as it copies.
+    val dstInsideSrc = srcCanonical != null && dstCanonical != null &&
+        dstCanonical.startsWith(srcCanonical.trimEnd('/') + "/")
+    if (!src.isSymlinkEntry() && src.isDirectory && dstInsideSrc) {
+        return fmTextPart(
+            fmErrEnvelope("invalid_destination", "Cannot move a directory into itself: $rawSrc"),
+        )
+    }
     try {
         dst.parentFile?.mkdirs()
         if (dst.exists()) return moveLocalFileOverwrite(src, dst, rawSrc)

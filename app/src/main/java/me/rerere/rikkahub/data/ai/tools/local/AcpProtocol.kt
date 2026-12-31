@@ -363,6 +363,35 @@ internal fun acpPermissionSummary(params: JsonObject, optionId: String?): String
     return summary.take(ACP_PERMISSION_SUMMARY_MAX_CHARS)
 }
 
+/**
+ * Full permission detail for the approval dialog: the complete command
+ * (or title) the user is about to authorise, sanitized and masked but
+ * not truncated to summary length, so approval is never blind. The
+ * dialog scrolls; only a generous safety cap applies, marked visibly.
+ */
+internal fun acpPermissionDetail(params: JsonObject): String {
+    val toolCall = params["toolCall"]?.jsonObjectOrNull
+    val raw = toolCall?.get("rawInput")?.jsonObjectOrNull?.optString("command")
+        ?.takeIf { it.isNotBlank() }
+        ?: toolCall?.optString("title")?.takeIf { it.isNotBlank() }
+        ?: params.optString("title")?.takeIf { it.isNotBlank() }
+        ?: return acpPermissionSummary(params, null)
+    val cleaned = LogRedactor.maskText(
+        raw.map { ch ->
+            if (ch.isISOControl() && ch != '\n' && ch != '\t') ' ' else ch
+        }.joinToString("").trim(),
+    )
+    val kind = acpPermissionKind(params)
+    val body = if (cleaned.length > ACP_PERMISSION_DETAIL_MAX_CHARS) {
+        cleaned.take(ACP_PERMISSION_DETAIL_MAX_CHARS) + "\n…"
+    } else {
+        cleaned
+    }
+    return if (kind != null) "$kind: $body" else body
+}
+
+private const val ACP_PERMISSION_DETAIL_MAX_CHARS = 8_000
+
 /** The `optionId` whose kind is `allow_once` in a permission request, if any. */
 internal fun acpAllowOnceOptionId(params: JsonObject): String? {
     val options = params["options"]?.jsonArrayOrNull ?: return null

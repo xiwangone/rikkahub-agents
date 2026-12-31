@@ -12,6 +12,13 @@ import java.util.zip.ZipFile
 // dropped or held in memory without bound.
 private const val MAX_TOTAL_CHARS = 5_000_000
 
+// List levels come straight from the document XML and drive a repeat() that
+// allocates the indent string before the total cap is checked, so an
+// out-of-range level must be clamped at parse time. Real documents stay
+// well under this; the bound only stops a crafted level from allocating
+// an indent proportional to its claimed value.
+private const val MAX_LIST_INDENT_LEVEL = 20
+
 private data class ListInfo(
     val level: Int,
     val isNumbered: Boolean,
@@ -386,7 +393,8 @@ object DocxParser {
                                         when (parser.name) {
                                             "ilvl" -> {
                                                 listLevel =
-                                                    parser.getAttributeValue(null, "val")?.toIntOrNull() ?: 0
+                                                    (parser.getAttributeValue(null, "val")?.toIntOrNull() ?: 0)
+                                                        .coerceIn(0, MAX_LIST_INDENT_LEVEL)
                                             }
 
                                             "numId" -> {

@@ -5644,6 +5644,13 @@
     <string name="archive_empty_hint">Archived conversations are hidden from your main list and search, and can be restored anytime.</string>
     <string name="temporary_chat_action">Temporary chat</string>
     <string name="temporary_chat_badge">Temporary</string>
+    <string name="approval_grants_badge">Allowed %1$d</string>
+    <string name="approval_grants_title">Session approvals</string>
+    <string name="approval_grants_revoke">Revoke</string>
+    <string name="approval_grants_tainted">This chat fetched external web content. Review high-sensitivity approvals carefully.</string>
+    <string name="approval_undo_title">Recent config changes</string>
+    <string name="approval_undo_action">Undo</string>
+    <string name="approval_grants_empty">No session approvals</string>
     <string name="temporary_chat_leave_title">Leave temporary chat?</string>
     <string name="temporary_chat_leave_message">Messages and temporary attachments in this chat will be permanently discarded.</string>
     <string name="temporary_chat_leave_confirm">Discard</string>
@@ -5883,6 +5890,7 @@ Changed: %3$s</string>
     <string name="agy_auto_connect_title">Auto-connect on open</string>
     <string name="agy_auto_connect_desc">Probe the host and check sign-in state when this page opens. Off by default; use Recheck to connect manually.</string>
     <string name="agy_turbo_title">Turbo (skip permission prompts)</string>
+    <string name="agy_turbo_badge">Turbo</string>
     <string name="agy_turbo_desc">Start the agent with --dangerously-skip-permissions so commands run without asking. Off by default; takes effect on the next connection.</string>
     <string name="agy_turbo_channel_desc">This switch applies to the currently selected channel only; each channel keeps its own value.</string>
     <string name="agy_default_mode_title">Default mode</string>

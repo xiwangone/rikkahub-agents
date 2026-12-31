@@ -206,4 +206,29 @@ class ComposeStepsToolTest {
             ),
         )
     }
+    @Test
+    fun `path gated step with ref asks approval, others do not`() {
+        val tool = composeStepsTool {
+            listOf(echoTool("workspace_write_file"), echoTool("read_file"))
+        }
+        fun asks(json: String) = tool.needsApproval(Json.parseToJsonElement(json))
+        assertTrue(
+            asks(
+                """{"steps":[{"tool":"read_file","args":{}},""" +
+                    """{"tool":"workspace_write_file","args":{"path":"/workspace/${'$'}ref:0.name","content":"x"}}]}""",
+            ),
+        )
+        assertTrue(
+            asks(
+                """{"steps":[{"tool":"workspace_write_file","args":{"path":{"${'$'}ref":"0.path"}}}]}""",
+            ),
+        )
+        assertTrue(
+            !asks("""{"steps":[{"tool":"workspace_write_file","args":{"path":"/workspace/a.txt"}}]}"""),
+        )
+        assertTrue(
+            !asks("""{"steps":[{"tool":"read_file","args":{"path":"/workspace/${'$'}ref:0.name"}}]}"""),
+        )
+    }
+
 }

@@ -197,7 +197,7 @@ internal class AgyDirectChannel(
             tokenRef,
             me.rerere.rikkahub.data.vault.CredentialPurpose.SSH_AUTH,
             caller = "agy-bridge",
-            audit = false,
+            audit = true,
         )
         return (result as? me.rerere.rikkahub.data.vault.CredentialResolution.Granted)?.value
             ?: throw AgyRemoteException("bridge token is unavailable from the vault")
@@ -236,7 +236,9 @@ internal class AgyDirectChannel(
             runCatching { socket.close() }
             throw e
         }
-        val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+        val stderr = BoundedOutputStream(64 * 1024)
+        val trailer = AgyBridgeTrailerStream(socket.getInputStream(), stderr)
+        val reader = BufferedReader(InputStreamReader(trailer, Charsets.UTF_8))
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
         // The bridge sends one status line before relaying agent output.
         // Bound the wait: a bridge that accepts but never replies must
@@ -260,8 +262,12 @@ internal class AgyDirectChannel(
         return AgyProcessHandle(
             reader = reader,
             writer = writer,
-            exitCodeProvider = { if (socket.isClosed) 0 else null },
+            // Real exit code from the bridge trailer. socket.isClosed
+            // only reports a local close, so it stayed null after a
+            // remote exit and every probe read as signed-out.
+            exitCodeProvider = { trailer.exitCode },
             closeAction = { runCatching { socket.close() } },
+            stderr = stderr,
         )
     }
 
@@ -324,4 +330,131 @@ internal fun agyChannelFor(config: AgyChannelConfig): AgyChannel = when (config.
     else -> AgyRemoteClient(
         config.context, config.repo, config.vaultRepository, config.sshHostName,
     )
+}
+
+/**
+ * Strips the bridge exit trailer (`\n\0AGY_EXIT:<code>:<len>\n<stderr>`)
+ * from the agent stream, capturing the exit code and bounded stderr.
+ * A stream that ends without a trailer (older bridge) reports exit -1
+ * (unknown) instead of hanging or guessing success.
+ */
+internal class AgyBridgeTrailerStream(
+    private val input: java.io.InputStream,
+    private val stderr: BoundedOutputStream,
+) : java.io.InputStream() {
+    @Volatile
+    var exitCode: Int? = null
+        private set
+
+    private val marker = "\n\u0000AGY_EXIT:".toByteArray(Charsets.UTF_8)
+    private var pending = ByteArray(0)
+    private var pos = 0
+    private var underlyingEof = false
+    private var trailerDone = false
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        val n = read(one, 0, 1)
+        return if (n < 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        while (true) {
+            val available = pending.size - pos
+            val markerAt = indexOfMarker()
+            if (markerAt >= 0) {
+                if (markerAt > pos) {
+                    val n = minOf(len, markerAt - pos)
+                    System.arraycopy(pending, pos, b, off, n)
+                    pos += n
+                    return n
+                }
+                consumeTrailer()
+                return -1
+            }
+            if (underlyingEof) {
+                if (available > 0) {
+                    val n = minOf(len, available)
+                    System.arraycopy(pending, pos, b, off, n)
+                    pos += n
+                    return n
+                }
+                if (exitCode == null) exitCode = -1
+                return -1
+            }
+            // Hold back a possible split marker at the tail.
+            val serve = available - (marker.size - 1)
+            if (serve > 0) {
+                val n = minOf(len, serve)
+                System.arraycopy(pending, pos, b, off, n)
+                pos += n
+                return n
+            }
+            if (!fill()) underlyingEof = true
+        }
+    }
+
+    private fun indexOfMarker(): Int {
+        if (trailerDone) return -1
+        outer@ for (i in pos..pending.size - marker.size) {
+            for (j in marker.indices) {
+                if (pending[i + j] != marker[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    private fun fill(): Boolean {
+        val chunk = ByteArray(8192)
+        val n = input.read(chunk)
+        if (n < 0) return false
+        val kept = pending.copyOfRange(pos, pending.size)
+        pending = kept + chunk.copyOf(n)
+        pos = 0
+        return true
+    }
+
+    private fun consumeTrailer() {
+        trailerDone = true
+        // Need the full header line.
+        var headerEnd = -1
+        while (headerEnd < 0) {
+            // Skip the marker itself: its leading newline is not the
+            // header terminator.
+            for (i in pos + marker.size until pending.size) {
+                if (pending[i] == '\n'.code.toByte()) {
+                    headerEnd = i
+                    break
+                }
+            }
+            if (headerEnd < 0 && !fill()) break
+        }
+        if (headerEnd < 0) {
+            exitCode = -1
+            pos = pending.size
+            return
+        }
+        val header = String(pending, pos, headerEnd - pos, Charsets.UTF_8)
+        pos = headerEnd + 1
+        val parts = header.removePrefix("\n\u0000AGY_EXIT:").split(":")
+        exitCode = parts.getOrNull(0)?.toIntOrNull() ?: -1
+        var remaining = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 64 * 1024) ?: 0
+        while (remaining > 0) {
+            val available = pending.size - pos
+            if (available > 0) {
+                val n = minOf(remaining, available)
+                stderr.write(pending, pos, n)
+                pos += n
+                remaining -= n
+            } else if (!fill()) {
+                break
+            }
+        }
+    }
+
+    override fun close() {
+        runCatching { input.close() }
+    }
 }

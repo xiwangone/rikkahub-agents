@@ -248,6 +248,7 @@ object PathSafetyGuard {
         "/files/datastore",
         "/files/browser-profile",
         "/files/vault_known_hosts",
+        "/no_backup",
     )
 
     data class Violation(val code: String, val detail: String)
@@ -867,41 +868,20 @@ internal fun deleteOneLocalPath(
     rawArg: String,
     recursive: Boolean,
     dryRun: Boolean = false,
+    permanent: Boolean = false,
 ): JsonObject {
     val rawPath = resolveAgentReadPath(rawArg)
-    val safetyViolation = PathSafetyGuard.check(rawPath)
-        ?: if (recursive) PathSafetyGuard.checkRecursiveDelete(rawPath) else null
-    safetyViolation?.let { v ->
-        return buildJsonObject {
-            put("success", false)
-            put("path", rawArg)
-            put("error", v.code)
-            put("detail", v.detail)
-        }
-    }
-    deleteGuardViolation(rawArg, rawPath, dryRun)?.let { return it }
     val file = File(rawPath)
-    if (!file.existsNoFollow()) {
-        return buildJsonObject {
-            put("success", false)
-            put("path", rawArg)
-            put("error", "not_found")
-            put("detail", "Path does not exist: $rawPath")
-        }
-    }
-    // 指向目录的软链只删链接本身，不要求 recursive，也不展开目标内容。
-    if (file.isNonEmptyRealDirectory() && !recursive) {
-        return buildJsonObject {
-            put("success", false)
-            put("path", rawArg)
-            put("error", "not_empty")
-            put("detail", "Directory is not empty. Pass recursive=true to delete it and its contents.")
-        }
-    }
+    deletePrecheckFailure(rawArg, rawPath, file, recursive, dryRun)?.let { return it }
     val preview = previewDelete(file, recursive)
     val bytesFreed = (preview["bytes"] as? kotlinx.serialization.json.JsonPrimitive)
         ?.content?.toLongOrNull() ?: 0L
     if (dryRun) return deleteDryRunResult(rawArg, rawPath, preview, bytesFreed)
+    if (!permanent) {
+        // Default delete is recoverable via .rikka-trash (see trashDeleteResult);
+        // null means already in trash, so fall through to permanent below.
+        trashDeleteResult(rawArg, rawPath, file, preview, bytesFreed)?.let { return it }
+    }
     var count = 0
     fun deleteRecursive(f: File) {
         // 软链（顶层或嵌套）只删链接本身，绝不进入目标目录。
@@ -945,9 +925,12 @@ fun deleteFileTool(): Tool = Tool(
     description = """
         Delete a file or directory, or a batch of them via paths (max 50 per call).
         The /upload/<name> alias deletes from the app-private attachment directory.
-        For non-empty directories, recursive must be true. Deletion is permanent
-        (no recycle bin); pass dry_run=true first to preview file_count and
-        bytes_freed without deleting. Managed attachment records are removed with
+        For non-empty directories, recursive must be true. By default the path is
+        moved to a .rikka-trash directory beside its parent (kept 24h, result
+        carries trashed=true and trash_path; move it back to undo); pass
+        permanent=true to delete immediately and free the space. Pass
+        dry_run=true first to preview file_count and bytes_freed without
+        deleting. Managed attachment records are removed with
         the files. Single path returns {success, path, deleted_count, bytes_freed};
         batch returns {success, deleted, failed, bytes_freed, results:[per-path
         objects]} where success is true only when every path was deleted.
@@ -972,6 +955,10 @@ fun deleteFileTool(): Tool = Tool(
                     put("type", "boolean")
                     put("description", "Preview only: report file_count and bytes_freed, delete nothing")
                 })
+                put("permanent", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Delete immediately instead of moving to .rikka-trash; use to free space now")
+                })
             },
             required = emptyList(),
         )
@@ -980,6 +967,7 @@ fun deleteFileTool(): Tool = Tool(
         val obj = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val recursive = obj.optBoolean("recursive") ?: false
         val dryRun = obj.optBoolean("dry_run") ?: false
+        val permanent = obj.optBoolean("permanent") ?: false
         val batchEntries = parsePathListEntries(obj["paths"])
         if (!batchEntries.isNullOrEmpty()) {
             val batchPaths = batchEntries
@@ -1003,7 +991,7 @@ fun deleteFileTool(): Tool = Tool(
                         put("detail", "content:// paths are deleted one at a time via path, not in a batch")
                     }
                 } else {
-                    deleteOneLocalPath(raw, recursive, dryRun)
+                    deleteOneLocalPath(raw, recursive, dryRun, permanent)
                 }
             }
             return@Tool fmTextPart(deleteBatchSummary(results, dryRun).toString())
@@ -1015,7 +1003,7 @@ fun deleteFileTool(): Tool = Tool(
         if (ContentUriSafetyGuard.isContentUri(rawArg)) {
             return@Tool deleteFileContent(fmContext(), rawArg, obj)
         }
-        val result = deleteOneLocalPath(rawArg, recursive, dryRun)
+        val result = deleteOneLocalPath(rawArg, recursive, dryRun, permanent)
         val ok = (result["success"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
         if (!ok) {
             val error = (result["error"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "delete_failed"
@@ -1055,6 +1043,18 @@ internal fun removeMovedSource(
  * copied.
  */
 internal fun copyTreeNoFollow(src: File, dst: File, overwrite: Boolean): Long {
+    // Same-file and into-itself copies destroy or grow the source tree:
+    // canonical equality catches symlink aliases of the same file.
+    val srcCanonical = runCatching { src.canonicalPath }.getOrNull()
+    val dstCanonical = runCatching { dst.canonicalPath }.getOrNull()
+    if (srcCanonical != null && srcCanonical == dstCanonical) {
+        throw IOException("source and destination are the same file: ${src.absolutePath}")
+    }
+    val dstInsideSrc = srcCanonical != null && dstCanonical != null &&
+        dstCanonical.startsWith(srcCanonical.trimEnd('/') + "/")
+    if (!Files.isSymbolicLink(src.toPath()) && src.isDirectory && dstInsideSrc) {
+        throw IOException("cannot copy a directory into itself: ${src.absolutePath}")
+    }
     if (Files.isSymbolicLink(src.toPath())) {
         throw IOException("refusing to copy symbolic link: ${src.absolutePath}")
     }

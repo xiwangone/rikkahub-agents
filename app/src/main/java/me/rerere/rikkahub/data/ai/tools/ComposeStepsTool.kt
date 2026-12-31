@@ -41,6 +41,25 @@ internal const val COMPOSE_MAX_TIMEOUT_MS = 600_000L
 private const val COMPOSE_OUTPUT_CAP_CHARS = 64_000
 private const val COMPOSE_DISPLAY_CAP_CHARS = 4_000
 
+/** Tools whose approval depends on the resolved path (needsApprovalForPath*). */
+private val COMPOSE_PATH_GATED_TOOLS = setOf(
+    "workspace_write_file",
+    "workspace_edit_file",
+    "workspace_create_folder",
+    "workspace_delete_file",
+    "workspace_move_file",
+    "workspace_copy_file",
+    "workspace_apply_edits",
+)
+
+private fun argsContainRef(element: JsonElement): Boolean = when (element) {
+    is JsonPrimitive -> element.isString && element.content.contains("\$ref:")
+    is JsonArray -> element.any { argsContainRef(it) }
+    is JsonObject -> element.containsKey("\$ref") ||
+        element.values.any { argsContainRef(it) }
+    else -> false
+}
+
 private data class ComposeStep(
     val index: Int,
     val toolName: String,
@@ -118,11 +137,19 @@ fun composeStepsTool(toolsProvider: () -> List<Tool>): Tool = Tool(
     },
     needsApproval = { input ->
         // Ask when any step would ask on its own (dry_run previews do not).
+        // Path-gated steps whose args carry a $ref also ask: the approval
+        // check sees the placeholder path (e.g. /workspace/$ref:0.name looks
+        // writable), while the resolved path may land outside writable
+        // roots. This stays chat-scope eligible, so an already-granted
+        // session sees no extra prompt.
         runCatching {
             val toolsByName = toolsProvider().associateBy { it.name }
             parseComposeSteps(input).getOrNull().orEmpty().any { step ->
                 val tool = toolsByName[step.toolName]
-                tool != null && tool.needsApproval(step.args)
+                tool != null && (tool.needsApproval(step.args) ||
+                    (step.toolName in COMPOSE_PATH_GATED_TOOLS &&
+                        argsContainRef(step.args) &&
+                        !isDryRunPreview(step.toolName, step.args)))
             }
         }.getOrDefault(true)
     },

@@ -4,11 +4,15 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.model.SshInlineCredentials
@@ -285,21 +289,33 @@ private suspend fun WorkspaceRepository.resolveSandboxApiKey(config: SandboxConf
         ?: throw IOException("Sandbox API key is unavailable: ${resolution.message}")
 }
 
+/**
+ * 按工作区条纹锁（同 RemoteBackgroundTasks 口径）：并发首次使用
+ * 只建一个会话，避免双份计费沙箱其中一份成孤儿。
+ */
+private object SandboxSessionLocks {
+    private val stripes = Array(64) { Mutex() }
+    fun lockFor(workspaceId: String): Mutex =
+        stripes[(workspaceId.hashCode() and Int.MAX_VALUE) % stripes.size]
+}
+
 private suspend fun WorkspaceRepository.ensureSandboxSession(
     workspace: WorkspaceEntity,
     provider: CloudSandboxProvider,
-): String {
-    val existingId = workspace.sandboxId
+): String = SandboxSessionLocks.lockFor(workspace.id).withLock {
+    // 锁内重读：调用方实体可能是并发创建前的旧快照。
+    val current = dao.getById(workspace.id) ?: workspace
+    val existingId = current.sandboxId
     if (existingId != null) {
         val state = runInterruptible(Dispatchers.IO) { provider.sessionState(existingId) }
         if (state == SandboxSessionState.LOST || state == SandboxSessionState.TERMINATED) {
             throw SandboxLostException(existingId)
         }
-        return existingId
+        return@withLock existingId
     }
-    val config = workspace.sandboxSettings()
+    val config = current.sandboxSettings()
     val session = runInterruptible(Dispatchers.IO) {
-        provider.createSession(workspace.id, config)
+        provider.createSession(current.id, config)
     }
     if (session.degradedReason != null) {
         AppLog.w(
@@ -307,13 +323,29 @@ private suspend fun WorkspaceRepository.ensureSandboxSession(
             "sandbox session ${session.id} degraded: ${session.degradedReason}",
         )
     }
-    dao.upsert(
-        workspace.copy(
-            sandboxId = session.id,
-            updatedAt = System.currentTimeMillis(),
+    val upsertFailure = runCatching {
+        dao.upsert(
+            current.copy(
+                sandboxId = session.id,
+                updatedAt = System.currentTimeMillis(),
+            )
         )
-    )
-    return session.id
+    }.exceptionOrNull()
+    if (upsertFailure != null) {
+        // 回填失败则刚建的会话无人引用：尽力终止防孤儿计费，再抛原错。
+        withContext(NonCancellable) {
+            runCatching {
+                runInterruptible(Dispatchers.IO) { provider.terminateSession(session.id) }
+            }.onFailure { cleanup ->
+                AppLog.w(
+                    "WorkspaceRepository",
+                    "sandbox session ${session.id} orphan cleanup failed: ${cleanup.message}",
+                )
+            }
+        }
+        throw upsertFailure
+    }
+    session.id
 }
 
 /** 沙箱会话当前状态。无会话（尚未首次使用）返回 null，不为查状态而建会话。 */
@@ -603,19 +635,21 @@ internal suspend fun WorkspaceRepository.terminateSandboxForDelete(
     force: Boolean,
 ) {
     val sessionId = workspace.sandboxId ?: return
-    SandboxIdleScheduler.forget(sessionId)
     val failure = runCatching {
         val provider = sandboxProviderOf(workspace)
         runInterruptible(Dispatchers.IO) { provider.terminateSession(sessionId) }
     }.exceptionOrNull()
     if (failure != null) {
         if (failure is CancellationException) throw failure
+        // 终止失败且不强删：工作区保留，闲置暂停登记也保留，
+        // 不让会话失去自动暂停一直计费。
         if (!force) throw SandboxTerminationException(workspace.id, failure)
         AppLog.w(
             "WorkspaceRepository",
             "delete: sandbox terminate failed, deleting anyway (force): ${failure.message}",
         )
     }
+    SandboxIdleScheduler.forget(sessionId)
 }
 
 /**

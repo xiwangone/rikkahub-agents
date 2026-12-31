@@ -5654,6 +5654,13 @@
     <string name="archive_empty_hint">تُخفى المحادثات المؤرشفة من القائمة الرئيسية والبحث، ويمكن استعادتها أو حذفها في أي وقت.</string>
     <string name="temporary_chat_action">محادثة مؤقتة</string>
     <string name="temporary_chat_badge">مؤقتة</string>
+    <string name="approval_grants_badge">مسموح %1$d</string>
+    <string name="approval_grants_title">أذونات هذه المحادثة</string>
+    <string name="approval_grants_revoke">إلغاء</string>
+    <string name="approval_grants_tainted">جلبت هذه المحادثة محتوى ويب خارجيًا. راجع الموافقات الحساسة بعناية.</string>
+    <string name="approval_undo_title">تغييرات الإعدادات الأخيرة</string>
+    <string name="approval_undo_action">تراجع</string>
+    <string name="approval_grants_empty">لا توجد أذونات في هذه المحادثة</string>
     <string name="temporary_chat_leave_title">مغادرة المحادثة المؤقتة؟</string>
     <string name="temporary_chat_leave_message">سيتم التخلص من الرسائل والمرفقات المؤقتة في هذه المحادثة نهائياً.</string>
     <string name="temporary_chat_leave_confirm">تجاهل ومغادرة</string>
@@ -5893,6 +5900,7 @@
     <string name="agy_auto_connect_title">الاتصال التلقائي عند الفتح</string>
     <string name="agy_auto_connect_desc">فحص المضيف وحالة تسجيل الدخول عند فتح هذه الصفحة. متوقف افتراضيًا؛ عند إيقافه اتصل يدويًا بإعادة الفحص.</string>
     <string name="agy_turbo_title">Turbo (تخطي تأكيد الأذونات)</string>
+    <string name="agy_turbo_badge">Turbo</string>
     <string name="agy_turbo_desc">البدء مع --dangerously-skip-permissions لتنفيذ الأوامر دون سؤال. متوقف افتراضيًا ويُطبق عند الاتصال التالي.</string>
     <string name="agy_turbo_channel_desc">ينطبق هذا المفتاح على القناة المحددة حاليًا فقط؛ لكل قناة قيمتها الخاصة.</string>
     <string name="agy_default_mode_title">الوضع الافتراضي</string>

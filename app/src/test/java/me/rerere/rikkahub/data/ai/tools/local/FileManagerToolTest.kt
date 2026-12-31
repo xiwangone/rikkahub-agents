@@ -576,6 +576,53 @@ class FileManagerToolTest : FileManagerToolTestBase() {
         assertFalse(tmp.root.listFiles()!!.any { it.name.contains(".rkmv-") })
     }
 
+    @Test fun `move_file symlink source onto its own target keeps the real file`() {
+        assumePosix()
+        val real = tmp.newFile("real-target.txt")
+        real.writeText("keep me")
+        val alias = File(tmp.root, "alias-link.txt")
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), real.toPath())
+        val result = invokeTool(moveFileTool(),
+            """{"src":"${jp(alias.absolutePath)}","dst":"${jp(real.absolutePath)}","overwrite":true}""")
+        assertEquals(
+            "source_equals_destination",
+            result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content,
+        )
+        assertEquals("keep me", real.readText())
+    }
+
+    @Test fun `move_file refuses directory into its own subtree`() {
+        val dir = tmp.newFolder("selfmove")
+        File(dir, "a.txt").writeText("a")
+        val dst = File(dir, "inner/moved")
+        val result = invokeTool(moveFileTool(),
+            """{"src":"${jp(dir.absolutePath)}","dst":"${jp(dst.absolutePath)}"}""")
+        assertEquals(
+            "invalid_destination",
+            result["data"]!!.jsonObject["error"]?.jsonPrimitive?.content,
+        )
+        assertEquals("a", File(dir, "a.txt").readText())
+    }
+
+    @Test fun `delete_file trashes by default and permanent frees`() {
+        val f = tmp.newFile("trash-me.txt")
+        f.writeText("recoverable")
+        val result = invokeTool(deleteFileTool(), """{"path":"${jp(f.absolutePath)}"}""")
+        assertTrue(result["success"]!!.jsonPrimitive.boolean)
+        assertFalse(f.exists())
+        assertTrue(result["trashed"]!!.jsonPrimitive.boolean)
+        val trashPath = result["trash_path"]!!.jsonPrimitive.content
+        assertEquals("recoverable", File(trashPath).readText())
+
+        val g = tmp.newFile("perm.txt")
+        g.writeText("gone")
+        val perm = invokeTool(deleteFileTool(),
+            """{"path":"${jp(g.absolutePath)}","permanent":true}""")
+        assertTrue(perm["success"]!!.jsonPrimitive.boolean)
+        assertFalse(g.exists())
+        assertNull(perm["trashed"])
+    }
+
     // ========== copy_file ==========
 
     @Test fun `copy_file copies content`() {

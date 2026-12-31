@@ -13,6 +13,13 @@ private const val MAX_SLIDES = 500
 private const val MAX_TOTAL_CHARS = 5_000_000
 private const val MAX_SLIDE_CHARS = 1_000_000
 
+// Bullet levels come straight from the slide XML and drive a repeat() that
+// allocates the indent string before the slide cap is checked, so an
+// out-of-range level must be clamped at parse time. Real decks stay well
+// under this; the bound only stops a crafted level from allocating an
+// indent proportional to its claimed value.
+private const val MAX_BULLET_INDENT_LEVEL = 20
+
 private val SLIDE_NAME_RE = Regex("ppt/slides/slide\\d+\\.xml")
 
 object PptxParser {
@@ -423,7 +430,8 @@ private fun extractBulletInfo(parser: XmlPullParser): Triple<Boolean, Int, Boole
     // it). A previous version looked for a child element named "lvl", which pptx never
     // emits, so the level was always 0.
     var hasBullet = false
-    var level = parser.getAttributeValue(null, "lvl")?.toIntOrNull() ?: 0
+    var level = (parser.getAttributeValue(null, "lvl")?.toIntOrNull() ?: 0)
+        .coerceIn(0, MAX_BULLET_INDENT_LEVEL)
     var isNumbered = false
 
     while (parser.next() != XmlPullParser.END_DOCUMENT) {

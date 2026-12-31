@@ -89,10 +89,25 @@ class SelfHostedSandboxProvider(
         SandboxSessionTransitions.requireTransition(current.state, SandboxSessionState.PAUSED)
         if (current.state == SandboxSessionState.PAUSED) return current
         if (current.isolation == SandboxIsolation.DOCKER) {
-            runHostCommand("docker stop ${quote(containerName(sessionId))}", HOST_COMMAND_TIMEOUT_MS)
+            val result = runHostCommand(
+                "docker stop ${quote(containerName(sessionId))}",
+                HOST_COMMAND_TIMEOUT_MS,
+            )
+            if (result.exitCode != 0) {
+                if (isNoSuchContainer(result.stderr)) {
+                    updateState(current, SandboxSessionState.LOST)
+                    throw SandboxLostException(sessionId)
+                }
+                // 停容器失败不谎报已暂停：状态保持原样，错误明示给调用方重试。
+                throw IllegalStateException(
+                    "Failed to pause sandbox container $sessionId (exit ${result.exitCode}): " +
+                        result.stderr.trim().take(MAX_REASON_CHARS),
+                )
+            }
         }
         // 暂停即断端口映射：闲置暂停后公网链接失效，不留悬空入口。
-        runCatching { closePortMappings(sessionId) }
+        // 断映射失败同样明示，不静默留悬空公网入口还报暂停成功。
+        closePortMappings(sessionId)
         return updateState(current, SandboxSessionState.PAUSED)
     }
 
@@ -115,17 +130,34 @@ class SelfHostedSandboxProvider(
     }
 
     override fun terminateSession(sessionId: String) {
+        // 每步都试、失败汇总明示：任一步失败都不删本地记录，
+        // 调用方（删工作区 force=false）能看到失败并重试，
+        // 不静默留下孤儿容器/目录还报终止成功。
+        val failures = mutableListOf<String>()
         runCatching { closePortMappings(sessionId) }
+            .onFailure { failures += "close port mappings: ${it.message}" }
         val current = runCatching { requireSession(sessionId) }.getOrNull()
-        if (current?.isolation == SandboxIsolation.DOCKER) {
+        if (current == null || current.isolation == SandboxIsolation.DOCKER) {
             runCatching {
                 runHostCommand("docker rm -f ${quote(containerName(sessionId))}", HOST_COMMAND_TIMEOUT_MS)
-            }
+            }.onSuccess { result ->
+                val alreadyGone = isNoSuchContainer(result.stderr) ||
+                    (current == null && result.stderr.contains("command not found"))
+                if (result.exitCode != 0 && !alreadyGone) {
+                    failures += "docker rm (exit ${result.exitCode}): " +
+                        result.stderr.trim().take(MAX_REASON_CHARS)
+                }
+            }.onFailure { failures += "docker rm: ${it.message}" }
         }
         // 会话目录是本实现创建的隔离目录，终止即整目录删除；
-        // 目录已不存在视为已终止，不抛错（删除工作区时可重复调用）。
+        // 目录已不存在（deleteFile 返回 false）视为已终止，可重复调用。
         runCatching {
             hostBackend.deleteFile(WorkspaceStorageArea.LINUX, sessionDir(sessionId).trimStart('/'), true)
+        }.onFailure { failures += "delete session dir: ${it.message}" }
+        if (failures.isNotEmpty()) {
+            throw IllegalStateException(
+                "Failed to terminate sandbox session $sessionId: " + failures.joinToString("; "),
+            )
         }
         sessions.remove(sessionId)
         configs.remove(sessionId)
@@ -365,6 +397,9 @@ class SelfHostedSandboxProvider(
     ): WorkspaceCommandResult =
         hostBackend.executeCommand(command, "", timeoutMillis, stdin, env)
 
+    private fun isNoSuchContainer(stderr: String): Boolean =
+        stderr.contains("No such container", ignoreCase = true)
+
     private fun containerName(sessionId: String): String =
         "rikka-sandbox-" + sessionId.replace(Regex("[^A-Za-z0-9_.-]"), "-").take(40)
 
@@ -405,13 +440,13 @@ private class SelfHostedTunnelOpener(
     }
 
     override fun close(sessionId: String, containerPort: Int) {
-        runCatching {
-            hostBackend.deleteFile(
-                WorkspaceStorageArea.LINUX,
-                "${sessionDirOf(sessionId)}/port-$containerPort.txt".trimStart('/'),
-                false,
-            )
-        }
+        // 登记文件已不存在时 deleteFile 返回 false 不抛错；真失败往上抛，
+        // 不静默留悬空公网入口。
+        hostBackend.deleteFile(
+            WorkspaceStorageArea.LINUX,
+            "${sessionDirOf(sessionId)}/port-$containerPort.txt".trimStart('/'),
+            false,
+        )
     }
 }
 

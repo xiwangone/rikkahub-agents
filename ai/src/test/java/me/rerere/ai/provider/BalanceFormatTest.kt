@@ -122,6 +122,45 @@ class BalanceFormatTest {
     }
 
     @Test
+    fun `cross origin balance url does not get default bearer`() {
+        val resolved = resolveBalanceRequest(
+            BalanceOption(apiPath = "https://billing.example.com/credits"),
+            baseUrl = "https://api.example.com/v1",
+            apiKey = "key-x",
+        )
+        assertTrue(resolved.headers.none { it.name == "Authorization" })
+    }
+
+    @Test
+    fun `cross origin explicit authorization header is kept`() {
+        val resolved = resolveBalanceRequest(
+            BalanceOption(
+                apiPath = "https://billing.example.com/credits",
+                headers = listOf(CustomHeader("Authorization", "Bearer {{apiKey}}")),
+            ),
+            baseUrl = "https://api.example.com/v1",
+            apiKey = "key-x",
+        )
+        assertEquals(
+            listOf(CustomHeader("Authorization", "Bearer key-x")),
+            resolved.headers,
+        )
+    }
+
+    @Test
+    fun `same origin absolute balance url keeps default bearer`() {
+        val resolved = resolveBalanceRequest(
+            BalanceOption(apiPath = "https://api.example.com/credits"),
+            baseUrl = "https://api.example.com/v1",
+            apiKey = "key-x",
+        )
+        assertEquals(
+            listOf(CustomHeader("Authorization", "Bearer key-x")),
+            resolved.headers,
+        )
+    }
+
+    @Test
     fun `unsupported method is a config error`() {
         try {
             resolveBalanceRequest(

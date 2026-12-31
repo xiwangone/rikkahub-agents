@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -128,6 +129,7 @@ private suspend fun fetchRemote(
     val remote = runCatching {
         providerManager.getProviderByType(provider).listModels(provider)
     }.getOrElse { e ->
+        if (e is CancellationException) throw e
         return providerErr(
             ToolErrors.TOOL_FAILED,
             "fetching remote models for '${provider.name}' failed: ${e.message}",
@@ -337,6 +339,7 @@ private suspend fun addByKind(
     val remote = runCatching {
         providerManager.getProviderByType(provider).listModels(provider)
     }.getOrElse { e ->
+        if (e is CancellationException) throw e
         return providerErr(
             ToolErrors.TOOL_FAILED,
             "fetching remote models for '${provider.name}' failed: ${e.message}",

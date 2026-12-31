@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -12,6 +13,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.datastore.SettingsStore
 
@@ -74,6 +76,35 @@ fun manageProviderTool(
     },
 )
 
+/**
+ * 配置撤销快照：写入前存旧提供商对象（内存态，不落盘），顶栏清单可一键恢复。
+ * 恢复时按 id 替换当前条目；条目已被删则重新加回。
+ */
+private fun recordProviderUndo(
+    settingsStore: SettingsStore,
+    label: String,
+    previous: ProviderSetting?,
+    createdId: kotlin.uuid.Uuid? = null,
+) {
+    ConfigUndoStore.record(label) {
+        settingsStore.update { settings ->
+            when {
+                previous != null && settings.providers.any { it.id == previous.id } ->
+                    settings.copy(
+                        providers = settings.providers.map {
+                            if (it.id == previous.id) previous else it
+                        },
+                    )
+                previous != null ->
+                    settings.copy(providers = settings.providers + previous)
+                createdId != null ->
+                    settings.copy(providers = settings.providers.filter { it.id != createdId })
+                else -> settings
+            }
+        }
+    }
+}
+
 private suspend fun updateProvider(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
@@ -107,6 +138,8 @@ private suspend fun updateProvider(
         customHeaders = headers ?: provider.customHeaders,
         balanceOption = balance ?: provider.balanceOption,
     )
+    recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider)
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(updated) }
     return providerOk(buildJsonObject {
         put("ok", true)
@@ -121,6 +154,7 @@ private suspend fun toggleProvider(
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     val target = params.optBoolean("enabled") ?: !provider.enabled
     val updated = provider.copyProvider(enabled = target)
+    recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(updated) }
     return providerOk(buildJsonObject {
         put("ok", true)
@@ -151,6 +185,7 @@ private suspend fun testProviderBalance(
             })
         },
         onFailure = { e ->
+            if (e is CancellationException) throw e
             providerErr(
                 ToolErrors.TOOL_FAILED,
                 "balance query failed for '${provider.name}': ${e.message}",
@@ -241,6 +276,7 @@ private suspend fun createProvider(
             "type must be openai, google, claude, deepseek or backend. " +
                 "Subscription providers are created by their login flow in settings.",
         )
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: $name", null, created.id)
     settingsStore.update { it.copy(providers = it.providers + created) }
     return providerOk(buildJsonObject {
         put("ok", true)
@@ -260,6 +296,7 @@ private suspend fun deleteProvider(
             "Disable it instead with manage_provider action=toggle_enabled enabled=false.",
         )
     }
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider)
     settingsStore.update { settings ->
         settings.copy(
             providers = settings.providers.filter { it.id != provider.id },
@@ -287,6 +324,7 @@ private suspend fun updateEndpoint(
                 "responses_path, use_response_api, vertex_ai, location, project_id).",
         )
     }
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(result.provider) }
     return providerOk(buildJsonObject {
         put("ok", true)

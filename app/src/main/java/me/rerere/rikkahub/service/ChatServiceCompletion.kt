@@ -78,7 +78,7 @@ fun ChatService.handleToolApproval(
                                 runCatching { withTimeoutOrNull(PREV_JOB_JOIN_TIMEOUT_MS) { prev.join() } }
                                     .onFailure { if (it is CancellationException) throw it }
                             }
-                            val decidedToolName = applyToolApprovalDecisionInLock(
+                            val decided = applyToolApprovalDecisionInLock(
                                 conversationId = conversationId,
                                 session = session,
                                 toolCallId = toolCallId,
@@ -90,12 +90,14 @@ fun ChatService.handleToolApproval(
                             // 持久授权只在真实待审批调用被决定后写入，工具名以
                             // 服务端记录为准，不采信调用方自报的名字；不存在的
                             // toolCallId 不产生任何授权。
-                            val scopeGrantToolName = decidedToolName?.takeIf {
+                            val scopeGrant = decided?.takeIf {
                                 allowScopeGrant && approved &&
                                     scope != ChatService.ApprovalScope.Once
                             }
-                            if (scopeGrantToolName != null) {
-                                persistToolApprovalScopeGrant(conversationId, scopeGrantToolName, scope)
+                            if (scopeGrant != null) {
+                                persistToolApprovalScopeGrant(
+                                    conversationId, scopeGrant.first, scope, scopeGrant.second,
+                                )
                             }
                         }
                         if (!hasAnyPendingTools(session.state.value)) {
@@ -143,6 +145,7 @@ private fun ChatService.persistToolApprovalScopeGrant(
     conversationId: Uuid,
     toolName: String,
     scope: ChatService.ApprovalScope,
+    inputJson: String? = null,
 ) {
     appScope.launch(NonCancellable) {
         runCatching {
@@ -151,7 +154,12 @@ private fun ChatService.persistToolApprovalScopeGrant(
                     if (me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName)) {
                         me.rerere.rikkahub.data.ai.tools
                             .ToolApprovalAllowList
-                            .grantForChat(conversationId, toolName)
+                            .grantForChat(
+                                conversationId,
+                                toolName,
+                                me.rerere.rikkahub.data.ai.tools.ApprovalTarget
+                                    .extract(toolName, inputJson),
+                            )
                     }
                 }
 
@@ -178,7 +186,7 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
     reason: String,
     answer: String?,
     scope: ChatService.ApprovalScope = ChatService.ApprovalScope.Once,
-): String? {
+): Pair<String, String?>? {
     val conversation = session.state.value
     val newApprovalState =
         when {
@@ -189,6 +197,7 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
 
     var foundActivePending = false
     var answeredToolName: String? = null
+    var answeredInput: String? = null
     val updatedNodes =
         conversation.messageNodes.map { node ->
             node.copy(
@@ -200,6 +209,7 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
                                     if (part is UIMessagePart.Tool && part.toolCallId == toolCallId && part.isPending) {
                                         foundActivePending = true
                                         answeredToolName = part.toolName
+                                        answeredInput = part.input
                                         part.copy(approvalState = newApprovalState)
                                     } else {
                                         part
@@ -222,7 +232,7 @@ private suspend fun ChatService.applyToolApprovalDecisionInLock(
             failed = false,
         )
     }
-    return answeredToolName
+    return answeredToolName?.let { it to answeredInput }
 }
 
 /**
@@ -449,8 +459,10 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
     conversationId: Uuid,
     toolName: String,
     inputJson: String,
-): Boolean =
-    if (toolName == "ask_user") {
+): Boolean {
+    // 外部网页轻标记：抓过外部内容后顶栏可见，只提示不硬拦。
+    me.rerere.rikkahub.data.ai.tools.ExternalWebTaint.markIfWebTool(conversationId, toolName)
+    return if (toolName == "ask_user") {
         me.rerere.rikkahub.data.ai.tools.HeadlessConversations
             .shouldAutoApprove(conversationId)
     } else if (!me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.isAutoApprovable(toolName)) {
@@ -459,7 +471,11 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
         // in NO_CHAT_SCOPE and therefore require a fresh human decision for every invocation.
         me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName, inputJson) &&
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
-                .isAllowedForChat(conversationId, toolName)
+                .isAllowedForChat(
+                    conversationId,
+                    toolName,
+                    me.rerere.rikkahub.data.ai.tools.ApprovalTarget.extract(toolName, inputJson),
+                )
     } else {
         // The YOLO / persistent-grant half is the shared headless policy
         // (ToolApprovalDefaults.isHeadlessAutoApproved) — the same decision the
@@ -477,8 +493,13 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
                 .shouldAutoApprove(conversationId) ||
             me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName, inputJson) &&
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
-                .isAllowedForChat(conversationId, toolName)
+                .isAllowedForChat(
+                    conversationId,
+                    toolName,
+                    me.rerere.rikkahub.data.ai.tools.ApprovalTarget.extract(toolName, inputJson),
+                )
     }
+}
 
 // 节流状态容器：字段虽多（时间戳 / 后台任务 / 完成标记）但由同一组节流逻辑一起读写，
 // 拆成子类会引入无内聚的层级，故此处保持平铺。

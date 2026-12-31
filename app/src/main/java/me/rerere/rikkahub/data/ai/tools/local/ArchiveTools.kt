@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -24,6 +25,7 @@ import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.rikkahub.data.log.AppLog
 
 private fun arcErr(code: String, vararg extra: Pair<String, Any>) =
     arcErr(code, extra.toList())
@@ -53,6 +55,17 @@ private const val UNZIP_MAX_ENTRIES = 100_000
 /** Skip any single entry whose declared (central-directory) size exceeds this. 1 GiB. */
 private const val UNZIP_MAX_ENTRY_BYTES = 1L * 1024 * 1024 * 1024
 
+/**
+ * Cap on bytes the entry-name charset probe inflates while skipping entry
+ * data. The probe only needs names, but a forward stream cannot reach the
+ * next name without inflating the current entry, so without a cap a crafted
+ * archive makes the probe inflate everything before the extraction ceilings
+ * above ever run. Past the cap the probe stops and decides from the names
+ * seen so far; a malformed name beyond it may decode wrong, while the real
+ * pass still enforces its own ceilings. 64 MiB.
+ */
+private const val CHARSET_PROBE_MAX_DRAIN_BYTES = 64L * 1024 * 1024
+
 // ---------- path-safety guard ----------
 
 /**
@@ -68,6 +81,29 @@ private fun guardArchivePath(raw: String): List<UIMessagePart>? {
     }
     PathSafetyGuard.check(normalizeArchivePath(raw))?.let {
         return arcErr(it.code, "detail" to it.detail)
+    }
+    return null
+}
+
+/**
+ * All-files-access gate for one archive path argument, mirroring the
+ * file-manager tools: without the permission, shared-storage sources
+ * enumerate as empty (an archive tool would then report success on a
+ * near-empty result) and shared-storage destinations fail without guidance.
+ * content:// paths skip it; the SAF grant is their gate. Returns null when
+ * access is OK, otherwise the permission_denied envelope to return verbatim.
+ */
+private fun allFilesGuardArchivePath(raw: String): List<UIMessagePart>? {
+    if (isContent(raw)) return null
+    return allFilesAccessGuard(stripFileUriPrefix(raw))
+        ?.let { listOf(UIMessagePart.Text(it)) }
+}
+
+/** Path-safety plus all-files-access gate for a source/destination pair. */
+private fun guardArchivePair(source: String, destDir: String): List<UIMessagePart>? {
+    for (p in listOf(source, destDir)) {
+        guardArchivePath(p)?.let { return it }
+        allFilesGuardArchivePath(p)?.let { return it }
     }
     return null
 }
@@ -306,6 +342,9 @@ internal fun zipToFileDestination(
             detail = e.entryName,
             residual = temp.takeIf { !it.delete() && it.exists() }?.absolutePath,
         )
+    } catch (e: CancellationException) {
+        temp.delete()
+        throw e
     } catch (e: Throwable) {
         return ZipWriteResult(
             errorCode = "zip_failed",
@@ -353,6 +392,8 @@ private fun zipToContentDestination(
             "path" to e.entryName,
             "residual" to "destination may contain a partially written archive: $destination",
         )
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Throwable) {
         arcErr(
             "zip_failed",
@@ -423,6 +464,13 @@ fun zipFilesTool(context: Context): Tool = Tool(
         for (src in sources) guardArchivePath(src)?.let { return@Tool it }
         guardArchivePath(destination)?.let { return@Tool it }
         baseDir?.let { guardArchivePath(it)?.let { err -> return@Tool err } }
+
+        // All-files-access gate before collecting anything: without it a
+        // shared-storage source enumerates as empty and the zip would
+        // report success on a near-empty archive. base_dir only shapes
+        // entry names, so it is not gated here.
+        for (src in sources) allFilesGuardArchivePath(src)?.let { return@Tool it }
+        allFilesGuardArchivePath(destination)?.let { return@Tool it }
 
         // Refuse an existing destination up front (overwrite=false) instead of
         // truncating it and discovering the problem halfway through the write.
@@ -547,22 +595,45 @@ internal fun isMalformedZipEntryName(name: String): Boolean = name.contains('\uF
  * mis-guessing GBK for a truly corrupt archive just means the real pass below hits the same
  * exception again and reports `invalid_zip` exactly as it did before this change.
  *
- * [openStream] must return a fresh, unconsumed stream on every call: this reads every entry
- * name once (skipping each entry's data via [ZipInputStream.closeEntry]) and never attempts
- * to reset or reuse the stream afterwards.
+ * [openStream] must return a fresh, unconsumed stream on every call: this reads entry
+ * names until one is malformed or a probe ceiling is hit, and never attempts to reset or
+ * reuse the stream afterwards. Skipping an entry's data means inflating it, so the skip
+ * is bounded instead of an unbounded [ZipInputStream.closeEntry]: a declared size past
+ * the remaining probe budget stops the probe before any of that entry is inflated, the
+ * actual drain is counted against [CHARSET_PROBE_MAX_DRAIN_BYTES] in case the declared
+ * size lies, and the entry count is capped at [UNZIP_MAX_ENTRIES]. A malformed name
+ * decides the answer at once; the rest of the archive is not read.
  */
 private fun detectZipStreamEntryNameCharset(openStream: () -> InputStream?): Charset {
     val ins = openStream() ?: return Charsets.UTF_8
     val malformed = try {
         ZipInputStream(BufferedInputStream(ins), Charsets.UTF_8).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
-            var bad = false
+            var scanned = 0
+            var budget = CHARSET_PROBE_MAX_DRAIN_BYTES
+            val drain = ByteArray(8192)
             while (entry != null) {
-                if (isMalformedZipEntryName(entry.name)) bad = true
+                if (isMalformedZipEntryName(entry.name)) return GBK_CHARSET
+                scanned++
+                if (scanned > UNZIP_MAX_ENTRIES) break
+                // Declared size first: -1 means unknown and falls through to
+                // the counted drain below.
+                if (entry.size > budget) break
+                var exhausted = false
+                while (true) {
+                    val read = zis.read(drain)
+                    if (read < 0) break
+                    budget -= read
+                    if (budget < 0) {
+                        exhausted = true
+                        break
+                    }
+                }
+                if (exhausted) break
                 zis.closeEntry()
                 entry = zis.nextEntry
             }
-            bad
+            false
         }
     } catch (e: IllegalArgumentException) {
         true
@@ -596,6 +667,10 @@ private class UnzipState {
     val skipped = mutableListOf<String>()
     val failed = mutableListOf<Pair<String, String>>()
     val budget = longArrayOf(UNZIP_MAX_TOTAL_BYTES)
+    // Separate ceiling for inflating entry data that is not written out
+    // (skipped conflicts, directory entries carrying data), so bytesWritten
+    // stays a written-bytes figure while total inflation stays bounded.
+    val drainBudget = longArrayOf(UNZIP_MAX_TOTAL_BYTES)
     val bytesWritten: Long get() = UNZIP_MAX_TOTAL_BYTES - budget[0]
 }
 
@@ -652,13 +727,7 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
             ?: return@Tool arcErr("invalid_argument", "detail" to "destination_dir is required"))
             .let(::normalizeArchivePath)
         val overwrite = obj.optBoolean("overwrite") ?: false
-
-        // Guard both the archive source and the extraction destination before opening
-        // any stream, so a poisoned source path can't be read and entries can't be
-        // written outside a safe destination.
-        guardArchivePath(source)?.let { return@Tool it }
-        guardArchivePath(destDir)?.let { return@Tool it }
-
+        guardArchivePair(source, destDir)?.let { return@Tool it }
         val ins = openIn(context, source) ?: return@Tool arcErr("invalid_zip")
 
         // Cheap probing pass (entry names only, `ins` above is left untouched for the real
@@ -666,10 +735,8 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
         // detectZipStreamEntryNameCharset. Any failure here (corrupt archive, read error) is
         // deliberately swallowed in favor of UTF-8 — the real pass below hits the same error
         // and already reports it correctly (invalid_zip / unzip_failed).
-        val entryNameCharset = runCatching {
-            detectZipStreamEntryNameCharset { openIn(context, source) }
-        }.getOrDefault(Charsets.UTF_8)
-
+        val entryNameCharset = runCatching { detectZipStreamEntryNameCharset { openIn(context, source) } }
+            .onFailure { if (it is CancellationException) throw it }.getOrDefault(Charsets.UTF_8)
         // content:// destinations must be a granted tree directory; file:// destinations
         // a plain directory. Both write per-entry via a small writer closure.
         val contentDestTree: DocumentFile? = if (isContent(destDir)) {
@@ -714,6 +781,11 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                     extractOneEntry(
                         context, entry, zis, overwrite, fileDestRoot, contentDestTree, state,
                     )?.let { abort -> return@Tool abort }
+                    // Drain whatever extraction left unread (skipped conflict,
+                    // directory entry carrying data, partial failure) against
+                    // the drain ceiling: a bare closeEntry would inflate it
+                    // without limit and without debiting any ceiling.
+                    copyStreamCapped(zis, null, state.drainBudget)
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
@@ -736,6 +808,8 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                 })
                 if (state.failed.size > 100) put("failed_truncated", true)
             }.toString()))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ZipBombException) {
             unzipAbort(
                 "zip_bomb", state,
@@ -845,6 +919,9 @@ private fun extractEntryToFile(target: File, zis: InputStream, budget: LongArray
     } catch (e: ZipBombException) {
         temp.delete()
         throw e
+    } catch (e: CancellationException) {
+        temp.delete()
+        throw e
     } catch (e: Throwable) {
         val residual = if (temp.exists() && !temp.delete()) {
             "; partial temp file left at ${temp.absolutePath}"
@@ -869,17 +946,19 @@ private fun extractEntryToFile(target: File, zis: InputStream, budget: LongArray
 private class ZipBombException : Exception()
 
 /**
- * Copy [ins] into [os], debiting [budget]\[0] (remaining total bytes) as it goes. Throws
- * [ZipBombException] the moment the running total would exceed the extraction ceiling, so a
- * deflate bomb with a forged declared size is stopped before it fills storage.
+ * Copy [ins] into [os] (or drain and discard it when [os] is null), debiting
+ * [budget]\[0] (remaining total bytes) as it goes. Throws [ZipBombException]
+ * the moment the running total would exceed the ceiling, so a deflate bomb
+ * with a forged declared size is stopped before it fills storage or burns
+ * unbounded inflation time on data nobody writes out.
  */
-private fun copyStreamCapped(ins: InputStream, os: OutputStream, budget: LongArray): Long {
+private fun copyStreamCapped(ins: InputStream, os: OutputStream?, budget: LongArray): Long {
     val buf = ByteArray(8192)
     var total = 0L
     var read: Int
     while (ins.read(buf).also { read = it } >= 0) {
         if (read > budget[0]) throw ZipBombException()
-        os.write(buf, 0, read)
+        os?.write(buf, 0, read)
         budget[0] -= read
         total += read
     }
@@ -933,8 +1012,8 @@ internal data class TreeOps<T>(
  * Every provider failure branch (create refused, delete refused, stream
  * unopenable) is reported as [TreeEntryResult.error] instead of being folded
  * into a fake success. A conflict with overwrite=false is
- * [TreeEntryResult.skipped] and [zis] is left for the caller to drain via
- * closeEntry.
+ * [TreeEntryResult.skipped] and [zis] is left for the caller to drain
+ * against its drain ceiling before closing the entry.
  */
 internal fun <T> writeEntryToTreeGeneric(
     root: T,
@@ -1011,6 +1090,7 @@ private fun listZipContentsFromFile(source: String, maxEntries: Int): List<UIMes
     // (corrupt archive) is deliberately swallowed in favor of UTF-8 — the real
     // read below hits the same error and already reports it correctly.
     val entryNameCharset = runCatching { detectZipFileEntryNameCharset(f) }
+        .onFailure { if (it is CancellationException) throw it }
         .getOrDefault(Charsets.UTF_8)
     var total = 0
     val entries = buildJsonArray {
@@ -1040,8 +1120,10 @@ private fun listZipContentsFromFile(source: String, maxEntries: Int): List<UIMes
 /**
  * List a content:// archive from a forward stream: size / crc populate only
  * after an entry's data has been consumed, so each entry is drained first.
- * Past [maxEntries] the scan stops instead of draining the whole archive;
- * total_entries is a lower bound in that case.
+ * Past [maxEntries], or once the drained total crosses the extraction
+ * ceiling [UNZIP_MAX_TOTAL_BYTES], the scan stops instead of inflating the
+ * whole archive just to list it; truncated is set and total_entries is a
+ * lower bound in that case.
  */
 private fun listZipContentsFromStream(
     context: Context,
@@ -1053,14 +1135,16 @@ private fun listZipContentsFromStream(
     // real listing below), see detectZipStreamEntryNameCharset.
     val entryNameCharset = runCatching {
         detectZipStreamEntryNameCharset { openIn(context, source) }
-    }.getOrDefault(Charsets.UTF_8)
+    }.onFailure { if (it is CancellationException) throw it }
+        .getOrDefault(Charsets.UTF_8)
     var total = 0
+    var listed = 0
     var truncated = false
+    val drainBudget = longArrayOf(UNZIP_MAX_TOTAL_BYTES)
     val entries = buildJsonArray {
         ZipInputStream(BufferedInputStream(ins), entryNameCharset).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
             if (entry == null) return arcErr("invalid_zip")
-            val drain = ByteArray(8192)
             while (entry != null) {
                 val e = entry
                 total++
@@ -1068,7 +1152,17 @@ private fun listZipContentsFromStream(
                     truncated = true
                     break
                 }
-                while (zis.read(drain) >= 0) { /* consume to populate metadata */ }
+                try {
+                    // Consume to populate metadata, counted against the
+                    // extraction ceiling so listing cannot inflate without
+                    // limit. An entry cut off by the ceiling is not listed:
+                    // its size / crc never populated.
+                    copyStreamCapped(zis, null, drainBudget)
+                } catch (ex: ZipBombException) {
+                    AppLog.w("ArchiveTools", "list_zip_contents drain ceiling hit: $source", ex)
+                    truncated = true
+                    break
+                }
                 addJsonObject {
                     put("name", e.name)
                     put("size", e.size)
@@ -1077,6 +1171,7 @@ private fun listZipContentsFromStream(
                     put("modified_at_unix_ms", e.time)
                     put("crc32", e.crc)
                 }
+                listed++
                 zis.closeEntry()
                 entry = zis.nextEntry
             }
@@ -1084,7 +1179,7 @@ private fun listZipContentsFromStream(
     }
     return listOf(UIMessagePart.Text(buildJsonObject {
         put("entries", entries)
-        put("entry_count", minOf(total, maxEntries))
+        put("entry_count", listed)
         put("total_entries", total)
         put("truncated", truncated)
     }.toString()))
@@ -1120,12 +1215,15 @@ internal fun listZipContentsTool(context: Context, maxEntries: Int): Tool = Tool
         // aliases resolved, system/other-app paths refused, relative refused.
         val source = normalizeArchivePath(rawSource)
         guardArchivePath(source)?.let { return@Tool it }
+        allFilesGuardArchivePath(source)?.let { return@Tool it }
         return@Tool try {
             if (isContent(source)) {
                 listZipContentsFromStream(context, source, maxEntries)
             } else {
                 listZipContentsFromFile(source, maxEntries)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: java.util.zip.ZipException) {
             arcErr("invalid_zip")
         } catch (e: Throwable) {

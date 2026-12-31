@@ -5651,6 +5651,13 @@
     <string name="archive_empty_hint">Архивные диалоги скрыты из основного списка и поиска; их можно восстановить или удалить в любой момент.</string>
     <string name="temporary_chat_action">Временный чат</string>
     <string name="temporary_chat_badge">Временный</string>
+    <string name="approval_grants_badge">Разрешено: %1$d</string>
+    <string name="approval_grants_title">Разрешения этого чата</string>
+    <string name="approval_grants_revoke">Отозвать</string>
+    <string name="approval_grants_tainted">Этот чат загружал внешний веб-контент. Внимательно проверяйте важные подтверждения.</string>
+    <string name="approval_undo_title">Недавние изменения настроек</string>
+    <string name="approval_undo_action">Отменить</string>
+    <string name="approval_grants_empty">В этом чате нет разрешений</string>
     <string name="temporary_chat_leave_title">Выйти из временного чата?</string>
     <string name="temporary_chat_leave_message">Сообщения и временные вложения в этом чате будут безвозвратно удалены.</string>
     <string name="temporary_chat_leave_confirm">Удалить и выйти</string>
@@ -5890,6 +5897,7 @@
     <string name="agy_auto_connect_title">Автоподключение при открытии</string>
     <string name="agy_auto_connect_desc">Проверять хост и состояние входа при открытии страницы. По умолчанию выключено; при выключенном — подключение вручную кнопкой повторной проверки.</string>
     <string name="agy_turbo_title">Turbo (без подтверждений)</string>
+    <string name="agy_turbo_badge">Turbo</string>
     <string name="agy_turbo_desc">Запуск с --dangerously-skip-permissions: команды выполняются без запросов. По умолчанию выключено; действует со следующего подключения.</string>
     <string name="agy_turbo_channel_desc">Этот переключатель действует только для выбранного канала; у каждого канала своё значение.</string>
     <string name="agy_default_mode_title">Режим по умолчанию</string>

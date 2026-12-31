@@ -35,6 +35,7 @@ private const val AGY_MCP_MAX_HEAD_BYTES = 16 * 1024
 private const val AGY_MCP_MEMORY_LIMIT = 20
 private const val AGY_MCP_VAULT_LIMIT = 50
 private const val AGY_MCP_TEXT_CAP = 12_000
+private const val AGY_MCP_MAX_CONCURRENT = 8
 
 /**
  * MCP mount for the external-agent client: the app offers its memory and
@@ -301,17 +302,17 @@ internal fun agyMcpIsTrashed(metaJson: String): Boolean =
  */
 internal class AgyMcpHttpServer(
     private val tools: AgyMcpTools,
-    bindAllInterfaces: Boolean,
+    bindAddress: InetAddress = InetAddress.getByName("127.0.0.1"),
 ) {
     val token: String = ByteArray(32).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
-    private val socket = ServerSocket(
-        0,
-        16,
-        if (bindAllInterfaces) null else InetAddress.getByName("127.0.0.1"),
-    )
+    // Bind one concrete address (loopback, or the LAN/tailnet address
+    // the direct-channel agent will dial) instead of every interface:
+    // 0.0.0.0 would also expose the endpoint on unrelated networks.
+    private val socket = ServerSocket(0, 16, bindAddress)
     val port: Int get() = socket.localPort
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = java.util.concurrent.Semaphore(AGY_MCP_MAX_CONCURRENT)
 
     fun start() {
         scope.launch {
@@ -324,7 +325,27 @@ internal class AgyMcpHttpServer(
                     }
                     break
                 }
-                launch { handle(client) }
+                if (!inFlight.tryAcquire()) {
+                    // Bounded concurrency: excess connections are refused
+                    // visibly instead of queueing unbounded coroutines.
+                    runCatching {
+                        client.getOutputStream().write(
+                            (
+                                "HTTP/1.1 503 Service Unavailable\r\n" +
+                                    "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                                ).toByteArray(Charsets.UTF_8),
+                        )
+                    }
+                    runCatching { client.close() }
+                    continue
+                }
+                launch {
+                    try {
+                        handle(client)
+                    } finally {
+                        inFlight.release()
+                    }
+                }
             }
         }
     }

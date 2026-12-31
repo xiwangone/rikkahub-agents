@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -97,6 +98,8 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     val workspaceManager: WorkspaceManager = koinInject()
     val workspaceRepository: WorkspaceRepository = koinInject()
     val settings = LocalSettings.current
+    var showTurboConfirm by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val client = remember(
         context, repo, vaultRepo, settings.agyChannel, hostName,
         settings.agySandboxRoot, settings.agyDirectHost,
@@ -128,6 +131,8 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
         settings.agyDirectHost, settings.agyDirectPort, settings.agyDirectTokenRef,
     )
     val currentTargetKey by rememberUpdatedState(targetKey)
+    val latestClient by rememberUpdatedState(client)
+    val latestSettings by rememberUpdatedState(settings)
     var state by remember(targetKey) { mutableStateOf<AgyBindState>(AgyBindState.Unknown) }
     var loginHandle by remember { mutableStateOf<AgyLoginHandle?>(null) }
     var showRebindConfirm by remember { mutableStateOf(false) }
@@ -152,14 +157,23 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     }
 
     fun refresh() {
+        // Commit any deferred-field draft first (focus loss), then probe
+        // with the latest settings/client so a just-typed direct host is
+        // not silently probed at its old value.
+        focusManager.clearFocus()
         if (settings.agyChannel == "ssh" && hostName.isBlank()) {
             state = AgyBindState.Unknown
             return
         }
         state = AgyBindState.Checking
-        val probedKey = targetKey
-        val probedClient = client
         scope.launch {
+            delay(300)
+            val probedKey = currentTargetKey
+            val probedClient = latestClient
+            if (latestSettings.agyChannel == "ssh" && hostName.isBlank()) {
+                state = AgyBindState.Unknown
+                return@launch
+            }
             // A dead cached SSH session surfaces here; land in the failed
             // state with a recheck button instead of crashing settings.
             val result = runCatching { probedClient.probeBindState() }
@@ -181,8 +195,10 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     }
 
     fun startBind() {
+        focusManager.clearFocus()
         scope.launch {
-            runCatching { client.startLogin() }
+            delay(300)
+            runCatching { latestClient.startLogin() }
                 .onSuccess { loginHandle = it }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
@@ -301,7 +317,7 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
             ) {
                 when (state) {
                     is AgyBindState.SignedIn -> {
-                        Button(onClick = onOpenClient, modifier = Modifier.weight(1f)) {
+                        Button(onClick = { focusManager.clearFocus(); onOpenClient() }, modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.agy_open_client))
                         }
                         OutlinedButton(
@@ -392,13 +408,20 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                         ),
                     ),
                     onCheckedChange = { wanted ->
-                        val key = agyChannelKey(
-                            settings.agyChannel, hostName, settings.agySandboxRoot,
-                            settings.agyDirectHost, settings.agyDirectPort,
-                        )
-                        scope.launch {
-                            settingsStore.update {
-                                it.copy(agyTurboByChannel = it.agyTurboByChannel + (key to wanted))
+                        // Enabling Turbo skips every permission prompt:
+                        // one explicit confirmation against a stray tap.
+                        // Disabling stays immediate.
+                        if (wanted) {
+                            showTurboConfirm = true
+                        } else {
+                            val key = agyChannelKey(
+                                settings.agyChannel, hostName, settings.agySandboxRoot,
+                                settings.agyDirectHost, settings.agyDirectPort,
+                            )
+                            scope.launch {
+                                settingsStore.update {
+                                    it.copy(agyTurboByChannel = it.agyTurboByChannel + (key to false))
+                                }
                             }
                         }
                     },
@@ -414,6 +437,32 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (showTurboConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showTurboConfirm = false },
+                    title = { Text(stringResource(R.string.agy_turbo_title)) },
+                    text = { Text(stringResource(R.string.agy_turbo_desc)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showTurboConfirm = false
+                            val key = agyChannelKey(
+                                settings.agyChannel, hostName, settings.agySandboxRoot,
+                                settings.agyDirectHost, settings.agyDirectPort,
+                            )
+                            scope.launch {
+                                settingsStore.update {
+                                    it.copy(agyTurboByChannel = it.agyTurboByChannel + (key to true))
+                                }
+                            }
+                        }) { Text(stringResource(R.string.confirm)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showTurboConfirm = false }) {
+                            Text(stringResource(R.string.agy_bind_cancel))
+                        }
+                    },
+                )
+            }
             Text(
                 text = stringResource(R.string.agy_default_mode_title),
                 style = MaterialTheme.typography.titleSmall,

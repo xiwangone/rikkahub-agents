@@ -5644,6 +5644,13 @@
     <string name="archive_empty_hint">归档后的会话会从主列表与搜索中隐藏，随时可以在这里查看、恢复或删除。</string>
     <string name="temporary_chat_action">临时会话</string>
     <string name="temporary_chat_badge">临时无痕</string>
+    <string name="approval_grants_badge">已放行 %1$d</string>
+    <string name="approval_grants_title">本会话已放行</string>
+    <string name="approval_grants_revoke">撤回</string>
+    <string name="approval_grants_tainted">本会话抓过外部网页内容，高敏审批请多看一眼。</string>
+    <string name="approval_undo_title">最近配置变更</string>
+    <string name="approval_undo_action">撤销</string>
+    <string name="approval_grants_empty">本会话暂无放行项</string>
     <string name="temporary_chat_leave_title">离开临时会话？</string>
     <string name="temporary_chat_leave_message">当前临时会话中的消息和临时附件将被立即丢弃且无法恢复。</string>
     <string name="temporary_chat_leave_confirm">丢弃并离开</string>
@@ -5883,6 +5890,7 @@
     <string name="agy_auto_connect_title">进入页面自动连接</string>
     <string name="agy_auto_connect_desc">打开本页时自动探测主机并检查登录状态。默认关，关时点「重新检查」手动连接。</string>
     <string name="agy_turbo_title">Turbo（跳过权限确认）</string>
+    <string name="agy_turbo_badge">Turbo</string>
     <string name="agy_turbo_desc">启动时带 --dangerously-skip-permissions，命令不再逐次询问。默认关，下次连接生效。</string>
     <string name="agy_turbo_channel_desc">此开关只对当前所选通道生效，各通道独立保存。</string>
     <string name="agy_default_mode_title">默认模式</string>

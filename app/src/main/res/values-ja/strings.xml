@@ -5647,6 +5647,13 @@
     <string name="archive_empty_hint">アーカイブした会話は一覧と検索から非表示になり、いつでも復元または削除できます。</string>
     <string name="temporary_chat_action">一時チャット</string>
     <string name="temporary_chat_badge">一時モード</string>
+    <string name="approval_grants_badge">許可済み %1$d</string>
+    <string name="approval_grants_title">この会話の許可</string>
+    <string name="approval_grants_revoke">取り消す</string>
+    <string name="approval_grants_tainted">この会話は外部Webコンテンツを取得しました。重要な承認は慎重に確認してください。</string>
+    <string name="approval_undo_title">最近の設定変更</string>
+    <string name="approval_undo_action">元に戻す</string>
+    <string name="approval_grants_empty">この会話の許可はありません</string>
     <string name="temporary_chat_leave_title">一時チャットを終了しますか？</string>
     <string name="temporary_chat_leave_message">この一時チャットのメッセージと一時添付ファイルは完全に破棄されます。</string>
     <string name="temporary_chat_leave_confirm">破棄して終了</string>
@@ -5886,6 +5893,7 @@
     <string name="agy_auto_connect_title">ページを開いたら自動接続</string>
     <string name="agy_auto_connect_desc">このページを開いたときにホストを検出し、サインイン状態を確認します。既定はオフで、オフのときは再確認で手動接続します。</string>
     <string name="agy_turbo_title">Turbo（権限確認をスキップ）</string>
+    <string name="agy_turbo_badge">Turbo</string>
     <string name="agy_turbo_desc">--dangerously-skip-permissions 付きで起動し、コマンドを確認なしで実行します。既定はオフで、次回接続から有効です。</string>
     <string name="agy_turbo_channel_desc">このスイッチは現在選択中のチャンネルにのみ適用され、チャンネルごとに個別に保存されます。</string>
     <string name="agy_default_mode_title">デフォルトモード</string>

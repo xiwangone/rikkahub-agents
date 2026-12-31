@@ -618,6 +618,7 @@ internal fun TopBar(
                             }
                         }
                     }
+                    TopBarApprovalBadge(conversationId = conversation.id)
                     TopBarTunnelStatusBadge(settings = settings, nodeStatus = tunnelStatus)
                 }
 
@@ -674,6 +675,124 @@ internal fun TopBar(
                         titleState.dismiss()
                     },
                 ) {
+                    Text(stringResource(R.string.chat_page_cancel))
+                }
+            },
+        )
+    }
+}
+
+/**
+ * 顶栏已放行徽章：本会话有会话级授权、外部网页标记或可撤销配置变更时显示，
+ * 点开清单可单项撤回授权 / 撤销配置。无任何一项时不占位、不打扰。
+ */
+@Composable
+private fun TopBarApprovalBadge(conversationId: Uuid) {
+    val grantsFlow by me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList.grantsFlow
+        .collectAsStateWithLifecycle()
+    val taintedFlow by me.rerere.rikkahub.data.ai.tools.ExternalWebTaint.flow
+        .collectAsStateWithLifecycle()
+    val undoFlow by me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.flow
+        .collectAsStateWithLifecycle()
+    val grants = remember(grantsFlow, conversationId) {
+        me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList.listGrantsForChat(conversationId)
+    }
+    val tainted = conversationId.toString() in taintedFlow
+    if (grants.isEmpty() && !tainted && undoFlow.isEmpty()) return
+    var showDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    androidx.compose.material3.Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.clickable { showDialog = true },
+    ) {
+        Text(
+            text = stringResource(R.string.approval_grants_badge, grants.size),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(stringResource(R.string.approval_grants_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (tainted) {
+                        Text(
+                            text = stringResource(R.string.approval_grants_tainted),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (grants.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.approval_grants_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    grants.forEach { grant ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (grant.target == null) {
+                                    grant.toolName
+                                } else {
+                                    "${grant.toolName} @ ${grant.target}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
+                                        .revokeForChat(conversationId, grant.toolName, grant.target)
+                                },
+                            ) {
+                                Text(stringResource(R.string.approval_grants_revoke))
+                            }
+                        }
+                    }
+                    if (undoFlow.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            text = stringResource(R.string.approval_undo_title),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        undoFlow.forEach { entry ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
+                                                .undo(entry.id)
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.approval_undo_action))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDialog = false }) {
                     Text(stringResource(R.string.chat_page_cancel))
                 }
             },

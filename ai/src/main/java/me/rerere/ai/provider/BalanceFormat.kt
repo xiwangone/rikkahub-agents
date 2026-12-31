@@ -1,6 +1,7 @@
 package me.rerere.ai.provider
 
 import kotlinx.serialization.json.JsonObject
+import java.net.URI
 import java.util.Locale
 import me.rerere.common.http.getByKey
 
@@ -48,7 +49,7 @@ internal fun expandBalanceTemplate(text: String, baseUrl: String, apiKey: String
  * 把 [BalanceOption] 解析成可直接发出的请求：
  * - 地址：含模板先展开；展开后以 http 开头按绝对地址，否则拼在 baseUrl 后（旧行为）；
  * - 方法：只认 GET / POST（大小写不敏感），其余值按配置错误抛出，不静默改发；
- * - 请求头：自定义头逐项展开模板；没有自定义 Authorization 时补默认 Bearer 头，
+ * - 请求头：自定义头逐项展开模板；同源且没有自定义 Authorization 时补默认 Bearer 头，跨源完整 URL 不自动暗带（显式 header 仍放行），
  *   POST 没有自定义 Content-Type 时补 `application/json`；
  * - 请求体：POST 时展开模板，空白发 `{}`；GET 时忽略。
  */
@@ -67,7 +68,9 @@ internal fun resolveBalanceRequest(
         .filter { it.name.isNotBlank() }
         .map { CustomHeader(it.name.trim(), expandBalanceTemplate(it.value, baseUrl, apiKey)) }
         .toMutableList()
-    if (headers.none { it.name.equals("Authorization", ignoreCase = true) }) {
+    if (headers.none { it.name.equals("Authorization", ignoreCase = true) } &&
+        isSameOrigin(url, baseUrl)
+    ) {
         headers += CustomHeader("Authorization", "Bearer $apiKey")
     }
     if (method == "POST" && headers.none { it.name.equals("Content-Type", ignoreCase = true) }) {
@@ -79,4 +82,17 @@ internal fun resolveBalanceRequest(
         null
     }
     return ResolvedBalanceRequest(method = method, url = url, headers = headers, body = body)
+}
+
+/** scheme/host/有效端口全同才算同源；解析不了按跨源处理（不暗带）。 */
+private fun isSameOrigin(url: String, baseUrl: String): Boolean {
+    val target = runCatching { URI(url) }.getOrNull() ?: return false
+    val base = runCatching { URI(baseUrl) }.getOrNull() ?: return false
+    val targetHost = target.host ?: return false
+    val baseHost = base.host ?: return false
+    fun effectivePort(uri: URI): Int =
+        if (uri.port >= 0) uri.port else if (uri.scheme.equals("https", true)) 443 else 80
+    return target.scheme.equals(base.scheme, ignoreCase = true) &&
+        targetHost.equals(baseHost, ignoreCase = true) &&
+        effectivePort(target) == effectivePort(base)
 }

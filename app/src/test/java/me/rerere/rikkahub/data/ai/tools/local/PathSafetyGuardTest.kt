@@ -112,6 +112,10 @@ class PathSafetyGuardTest {
         val bp = PathSafetyGuard.check("/data/data/${BuildConfig.APPLICATION_ID}/files/browser-profile/Cookies")
         assertNotNull(bp)
         assertEquals("path_blocked", bp!!.code)
+
+        val nb = PathSafetyGuard.check("/data/data/${BuildConfig.APPLICATION_ID}/no_backup/chatgpt_accounts.enc")
+        assertNotNull(nb)
+        assertEquals("path_blocked", nb!!.code)
     }
 
     @Test fun `data data root itself is blocked`() {
