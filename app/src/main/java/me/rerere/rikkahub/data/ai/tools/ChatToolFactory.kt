@@ -133,7 +133,12 @@ class ChatToolFactory(
     }.let { full ->
         // 固定按工具名排序：工具顺序参与请求前缀，排序后集合与顺序稳定，避免
         // MCP/技能装配顺序抖动击穿缓存。
-        val stableFull = full.sortedBy { it.name }
+        // 统一出口审批包装：LocalTools 内部已有同口径包装，但工作区/技能等
+        // 在本装配点直加的工具不经过它，漏写 needsApproval 就会免确认执行
+        // （save_remote_workspace 等三工具曾因此绕过逐次确认）。在此对全部
+        // 来源统一补中央门，compose_steps 在此之后注入、不受影响（其审批
+        // 按步骤参数判定，只读批次不弹卡）。
+        val stableFull = applyCentralApprovalGate(full).sortedBy { it.name }
         // 注入视图：冷档固定保留工具名，但未解锁时只发空 schema；工具集合/顺序不变。
         // get_tool_schema 成功后按会话记忆，下一次请求恢复完整 schema。
         // 检索元工具与其余工具**一起参与排序**：此前它们是追加在列表末尾的，使注入集
@@ -334,6 +339,28 @@ class ChatToolFactory(
     }
 }
 
+
+/**
+ * 装配出口统一审批包装：中央集合（[ToolApprovalDefaults.requiresApproval]）
+ * 命中的工具，无论来自哪个装配来源，needsApproval 都补上中央判定，与工具
+ * 自带的参数感知判定取或（自带判定只增不减，如工作区可写区外路径）。
+ * dry_run 预览豁免由 [needsApprovalFor] 保留。
+ *
+ * MCP 中转工具（`mcp__*`）除外：其判定是名字规则与单工具开关取与
+ * （[ToolApprovalDefaults.mcpRelayNeedsApproval]），用户拨关单个只读工具
+ * 是既有契约，统一取或会把开关顶掉；装配时已单独包装。
+ */
+internal fun applyCentralApprovalGate(tools: List<Tool>): List<Tool> =
+    tools.map { tool ->
+        if (tool.name.startsWith("mcp__") || !ToolApprovalDefaults.requiresApproval(tool.name)) {
+            tool
+        } else {
+            val original = tool.needsApproval
+            tool.copy(
+                needsApproval = { args -> original(args) || needsApprovalFor(tool.name, args) },
+            )
+        }
+    }
 
 /**
  * compose_steps binds to the assembled surface (local + workspace + skill +

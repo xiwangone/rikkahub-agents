@@ -240,6 +240,8 @@ private fun saveRemoteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<
             required = emptyList(),
         )
     },
+    // 逐次确认：决定凭据发往何处，与 save_ssh_host 同口径；装配出口另有统一包装兜底。
+    needsApproval = { true },
     execute = { input ->
         val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
         try {
@@ -309,6 +311,8 @@ private fun saveSandboxWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set
             required = emptyList(),
         )
     },
+    // 逐次确认：决定凭据发往何处，与 save_ssh_host 同口径；装配出口另有统一包装兜底。
+    needsApproval = { true },
     execute = { input ->
         val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
         try {
@@ -395,6 +399,8 @@ private fun deleteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<Stri
             required = listOf("workspace"),
         )
     },
+    // 逐次确认：决定凭据发往何处，与 save_ssh_host 同口径；装配出口另有统一包装兜底。
+    needsApproval = { true },
     execute = { input ->
         val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
         try {
