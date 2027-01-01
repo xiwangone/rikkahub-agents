@@ -529,13 +529,16 @@ index 46c3abc..fe6fadd 100644
      </LinearLayout>
 
      <LinearLayout
-diff --git a/app/src/main/res/values-ar/yao_keyboard.xml b/app/src/main/res/values-ar/yao_keyboard.xml
-new file mode 100644
-index 0000000..7583c5a
---- /dev/null
-+++ b/app/src/main/res/values-ar/yao_keyboard.xml
-@@ -0,0 +1,12 @@
-+<resources>
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index bacc09d..0ad1f4c 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -922,4 +922,16 @@
+     <string name="api_status__last_rejection">آخر رفض: %1$s</string>
+     <string name="api_status__open_settings">فتح إعدادات لوحة المفاتيح</string>
+     <string name="api_status__last_error">آخر خطأ: %1$s</string>
++
++    <!-- Modified for Yao Keyboard. -->
 +    <string name="yao__privacy_title">الخصوصية</string>
 +    <string name="yao__privacy_summary">كيف تتعامل Yao Keyboard مع بياناتك</string>
 +    <string name="yao__privacy_network">لا تملك Yao Keyboard إذن الوصول إلى الإنترنت. قد ترسل التطبيقات التي تكتب فيها أو التي تتصل بلوحة المفاتيح بيانات عبر الشبكة.</string>
@@ -546,7 +549,7 @@ index 0000000..7583c5a
 +    <string name="yao__auto_space_warning">إضافة مسافة تلقائيًا بعد علامات الترقيم ميزة تجريبية. يمكنك إبلاغ فريق Yao بالمشكلات على GitHub.</string>
 +    <string name="yao__issue_tracker">المشكلات على GitHub</string>
 +    <string name="yao__crash_instructions">تحقق أولًا من المشكلات التي أُبلغ عنها في Yao. عند فتح بلاغ عام، اشرح خطوات إعادة إنتاج العطل واحذف المعلومات الخاصة من السجلات قبل مشاركتها.</string>
-+</resources>
+ </resources>
 diff --git a/app/src/main/res/values-b+zh+Hant/yao_keyboard.xml b/app/src/main/res/values-b+zh+Hant/yao_keyboard.xml
 new file mode 100644
 index 0000000..59c22b7
@@ -565,13 +568,16 @@ index 0000000..59c22b7
 +    <string name="yao__issue_tracker">GitHub 問題清單</string>
 +    <string name="yao__crash_instructions">請先查看 Yao 的問題清單。若要公開提出新問題，請說明重現步驟，並在分享記錄前移除私人資訊。</string>
 +</resources>
-diff --git a/app/src/main/res/values-ja/yao_keyboard.xml b/app/src/main/res/values-ja/yao_keyboard.xml
-new file mode 100644
-index 0000000..2a3b138
---- /dev/null
-+++ b/app/src/main/res/values-ja/yao_keyboard.xml
-@@ -0,0 +1,12 @@
-+<resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 6e62821..6e9a3f9 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -997,4 +997,16 @@
+     <string name="api_status__last_rejection">直近の拒否: %1$s</string>
+     <string name="api_status__open_settings">キーボード設定を開く</string>
+     <string name="api_status__last_error">直近のエラー: %1$s</string>
++
++    <!-- Modified for Yao Keyboard. -->
 +    <string name="yao__privacy_title">プライバシー</string>
 +    <string name="yao__privacy_summary">Yao Keyboard でのデータの取り扱い</string>
 +    <string name="yao__privacy_network">Yao Keyboard にはインターネットへのアクセス権限がありません。文字を入力するアプリやキーボードに接続したアプリは、ネットワーク経由でデータを送信することがあります。</string>
@@ -582,14 +588,17 @@ index 0000000..2a3b138
 +    <string name="yao__auto_space_warning">句読点の後に自動でスペースを入れる機能は試験段階です。問題があれば GitHub で Yao にご報告ください。</string>
 +    <string name="yao__issue_tracker">GitHub の課題</string>
 +    <string name="yao__crash_instructions">まず Yao の既存の課題を確認してください。新しい課題を公開する場合は再現手順を記載し、共有するログから個人情報を削除してください。</string>
-+</resources>
-diff --git a/app/src/main/res/values-ko-rKR/yao_keyboard.xml b/app/src/main/res/values-ko-rKR/yao_keyboard.xml
-new file mode 100644
-index 0000000..b95afac
---- /dev/null
-+++ b/app/src/main/res/values-ko-rKR/yao_keyboard.xml
-@@ -0,0 +1,12 @@
-+<resources>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 47bd61d..0696b9b 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -579,4 +579,16 @@
+     <string name="api_status__last_rejection">최근 거부: %1$s</string>
+     <string name="api_status__open_settings">키보드 설정 열기</string>
+     <string name="api_status__last_error">최근 오류: %1$s</string>
++
++    <!-- Modified for Yao Keyboard. -->
 +    <string name="yao__privacy_title">개인정보 안내</string>
 +    <string name="yao__privacy_summary">Yao Keyboard의 데이터 처리 방식</string>
 +    <string name="yao__privacy_network">Yao Keyboard에는 인터넷 접속 권한이 없습니다. 텍스트를 입력하는 앱이나 키보드에 연결된 앱은 네트워크로 데이터를 전송할 수 있습니다.</string>
@@ -600,9 +609,9 @@ index 0000000..b95afac
 +    <string name="yao__auto_space_warning">문장 부호 뒤 자동 띄어쓰기는 실험 기능입니다. 문제가 있으면 GitHub에서 Yao에 알려 주세요.</string>
 +    <string name="yao__issue_tracker">GitHub 이슈</string>
 +    <string name="yao__crash_instructions">기존 Yao 이슈를 먼저 확인하세요. 새 공개 이슈를 작성할 때는 재현 방법을 설명하고 공유할 로그에서 개인정보를 삭제하세요.</string>
-+</resources>
+ </resources>
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
-index f072f85..fe59d2e 100644
+index f072f85..d2bf303 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -560,10 +560,8 @@
@@ -642,13 +651,11 @@ index f072f85..fe59d2e 100644
      <string name="crash_multiple_notification__body" comment="Body of the notification for consecutive crashes">Возвращение к предыдущей клавиатуре, чтобы остановить бесконечный цикл сбоя. Нажмите, чтобы просмотреть детали об ошибке.</string>
      <!-- Clipboard strings -->
      <string name="clipboard__header_title">Буфер обмена</string>
-diff --git a/app/src/main/res/values-ru/yao_keyboard.xml b/app/src/main/res/values-ru/yao_keyboard.xml
-new file mode 100644
-index 0000000..9c1899a
---- /dev/null
-+++ b/app/src/main/res/values-ru/yao_keyboard.xml
-@@ -0,0 +1,12 @@
-+<resources>
+@@ -1071,4 +1069,15 @@
+     <string name="api_status__last_rejection">Последний отказ: %1$s</string>
+     <string name="api_status__open_settings">Открыть настройки клавиатуры</string>
+     <string name="api_status__last_error">Последняя ошибка: %1$s</string>
++
 +    <string name="yao__privacy_title">Конфиденциальность</string>
 +    <string name="yao__privacy_summary">Как Yao Keyboard обрабатывает ваши данные</string>
 +    <string name="yao__privacy_network">У Yao Keyboard нет разрешения на доступ в интернет. Приложения, в которых вы печатаете или которые подключаются к клавиатуре, могут передавать данные по сети.</string>
@@ -659,7 +666,7 @@ index 0000000..9c1899a
 +    <string name="yao__auto_space_warning">Автоматический пробел после знаков препинания — экспериментальная функция. Об ошибках можно сообщить разработчикам Yao на GitHub.</string>
 +    <string name="yao__issue_tracker">Ошибки на GitHub</string>
 +    <string name="yao__crash_instructions">Проверьте, сообщали ли уже об этом сбое на GitHub. Если создаёте новое обращение, опишите, как повторить сбой. Перед публикацией удалите личные данные из журналов.</string>
-+</resources>
+ </resources>
 diff --git a/app/src/main/res/values-zh-rCN/yao_keyboard.xml b/app/src/main/res/values-zh-rCN/yao_keyboard.xml
 new file mode 100644
 index 0000000..6a43e30
@@ -678,6 +685,27 @@ index 0000000..6a43e30
 +    <string name="yao__issue_tracker">GitHub 问题列表</string>
 +    <string name="yao__crash_instructions">请先查看 Yao 的问题列表。若要公开提交新问题，请说明复现步骤，并在分享日志前删除隐私信息。</string>
 +</resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 95384f1..c0cfeed 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1177,4 +1177,16 @@
+     <string name="api_status__last_rejection">Last rejection: %1$s</string>
+     <string name="api_status__open_settings">Open keyboard settings</string>
+     <string name="api_status__last_error">Last error: %1$s</string>
++
++    <!-- Modified for Yao Keyboard. -->
++    <string name="yao__privacy_title">Privacy</string>
++    <string name="yao__privacy_summary">How Yao Keyboard handles your data</string>
++    <string name="yao__privacy_network">Yao Keyboard has no Internet permission. Apps you type in and apps connected to the keyboard may send data online.</string>
++    <string name="yao__privacy_access">Apps signed with the same key as the keyboard or on its allowlist can use its API to read and edit text in the active field. The API blocks these actions in fields marked as passwords.</string>
++    <string name="yao__privacy_storage">If you enable clipboard history, the keyboard saves copied items on this device. Android may back up settings and your personal dictionary.</string>
++    <string name="yao__privacy_reports">Crash reports are saved locally. Debug logs may include text you type. Remove personal data before sharing a report.</string>
++    <string name="yao__base_license">Based on FlorisBoard (Apache 2.0)</string>
++    <string name="yao__auto_space_warning">Automatic spacing after punctuation is experimental. You can report problems to Yao on GitHub.</string>
++    <string name="yao__issue_tracker">Issues on GitHub</string>
++    <string name="yao__crash_instructions">Check existing Yao issues first. If you open a public issue, describe how to reproduce the crash and remove private information from any logs you share.</string>
+ </resources>
 diff --git a/app/src/main/res/values/strings_dont_translate.xml b/app/src/main/res/values/strings_dont_translate.xml
 index cbd8ded..018ae92 100644
 --- a/app/src/main/res/values/strings_dont_translate.xml
@@ -713,24 +741,6 @@ index 5c74701..13a3d24 100644
 
          <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
      </style>
-diff --git a/app/src/main/res/values/yao_keyboard.xml b/app/src/main/res/values/yao_keyboard.xml
-new file mode 100644
-index 0000000..b947e47
---- /dev/null
-+++ b/app/src/main/res/values/yao_keyboard.xml
-@@ -0,0 +1,12 @@
-+<resources>
-+    <string name="yao__privacy_title">Privacy</string>
-+    <string name="yao__privacy_summary">How Yao Keyboard handles your data</string>
-+    <string name="yao__privacy_network">Yao Keyboard has no Internet permission. Apps you type in and apps connected to the keyboard may send data online.</string>
-+    <string name="yao__privacy_access">Apps signed with the same key as the keyboard or on its allowlist can use its API to read and edit text in the active field. The API blocks these actions in fields marked as passwords.</string>
-+    <string name="yao__privacy_storage">If you enable clipboard history, the keyboard saves copied items on this device. Android may back up settings and your personal dictionary.</string>
-+    <string name="yao__privacy_reports">Crash reports are saved locally. Debug logs may include text you type. Remove personal data before sharing a report.</string>
-+    <string name="yao__base_license">Based on FlorisBoard (Apache 2.0)</string>
-+    <string name="yao__auto_space_warning">Automatic spacing after punctuation is experimental. You can report problems to Yao on GitHub.</string>
-+    <string name="yao__issue_tracker">Issues on GitHub</string>
-+    <string name="yao__crash_instructions">Check existing Yao issues first. If you open a public issue, describe how to reproduce the crash and remove private information from any logs you share.</string>
-+</resources>
 diff --git a/app/src/main/res/xml/method.xml b/app/src/main/res/xml/method.xml
 index 98bac24..36782b0 100644
 --- a/app/src/main/res/xml/method.xml
