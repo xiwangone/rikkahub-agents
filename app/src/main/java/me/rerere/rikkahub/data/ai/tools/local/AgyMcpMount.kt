@@ -347,12 +347,12 @@ internal class AgyMcpHttpServer(
                     } catch (error: kotlinx.coroutines.CancellationException) {
                         throw error
                     } catch (error: java.io.IOException) {
-                        // Closing the socket on shutdown (or a peer dropping
-                        // mid-request) surfaces as an IOException in the
-                        // interrupted read; it is not a server failure and
-                        // must not escape the coroutine as uncaught.
-                        AppLog.w(TAG_AGY_MCP, "mcp client read aborted: ${error.javaClass.simpleName}")
-                        runCatching { client.close() }
+                        // Client disconnect, read timeout, or close() shutting
+                        // the socket mid-read are normal connection lifecycles,
+                        // not server failures: they must not escape uncaught.
+                        if (!socket.isClosed) {
+                            AppLog.w(TAG_AGY_MCP, "client connection ended: ${error.javaClass.simpleName}")
+                        }
                     } finally {
                         activeClients.remove(client)
                         inFlight.release()
