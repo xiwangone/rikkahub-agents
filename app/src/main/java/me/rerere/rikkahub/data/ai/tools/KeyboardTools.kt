@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -142,14 +143,18 @@ private fun failureEnvelope(err: KeyboardApiClient.Result.Err): List<UIMessagePa
             "in the system input method list.",
         recovery = "Ask the user to enable it in Settings > System > Languages & " +
             "input > On-screen keyboard (the keyboard row in assistant settings " +
-            "has a button that jumps there), then call keyboard_status to confirm.",
+            "has a button that jumps there), then call keyboard_status to confirm. " +
+            "For text entry only, keyboard_type falls back to accessibility ACTION_SET_TEXT " +
+            "automatically when the accessibility service is enabled.",
     )
     KeyboardApiClient.Failure.KEYBOARD_NOT_ACTIVE -> errEnvelope(
         error = "keyboard_not_active",
         detail = "The companion keyboard is enabled but is not the active keyboard.",
         recovery = "Ask the user to switch to the companion keyboard (the keyboard " +
             "row in assistant settings has a switch button), then call " +
-            "keyboard_status to confirm before retrying.",
+            "keyboard_status to confirm before retrying. For text entry only, " +
+            "keyboard_type falls back to accessibility ACTION_SET_TEXT automatically " +
+            "when the accessibility service is enabled.",
     )
     KeyboardApiClient.Failure.OPERATION_OUTCOME_UNKNOWN -> errEnvelope(
         error = "keyboard_operation_outcome_unknown",
@@ -172,6 +177,39 @@ private fun failureEnvelope(err: KeyboardApiClient.Result.Err): List<UIMessagePa
     )
 }
 
+/**
+ * 键盘 API 走不通（键盘未激活 / 未启用 / 未安装）时的无障碍兜底：对当前窗口的
+ * 聚焦可编辑节点直接 ACTION_SET_TEXT —— 不需要配套键盘是当前输入法。
+ * 密码字段拒绝；无无障碍服务 / 无焦点可编辑节点 / 动作被拒 → 返回 null，
+ * 调用方照常报键盘错误。
+ */
+private suspend fun accessibilityTypeFallback(
+    text: String,
+    submit: Boolean,
+): List<UIMessagePart>? {
+    val service = me.rerere.rikkahub.service.RikkaAccessibilityService.instance ?: return null
+    val root = service.rootInActiveWindow ?: return null
+    val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        ?.takeIf { it.isEditable }
+        ?: return null
+    if (node.isPassword) return null
+    val args = android.os.Bundle().apply {
+        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    }
+    if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return null
+    var submitted = false
+    if (submit && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        submitted = runCatching {
+            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }.getOrDefault(false)
+    }
+    return ok {
+        put("typed", text.length)
+        put("via", "accessibility")
+        if (submit) put("submitted", submitted)
+    }
+}
+
 private inline fun <T> handle(
     result: KeyboardApiClient.Result<T>,
     onOk: (T) -> List<UIMessagePart>,
@@ -190,7 +228,10 @@ fun keyboardTypeTool(client: KeyboardApiClient): Tool = Tool(
         "call, which can race the app and garble input (especially in terminals). Fails if " +
         "no field is focused or the field is a password field. In terminal-like apps " +
         "keyboard_read_field returns empty, so take a screenshot first to confirm the prompt " +
-        "is ready before typing. Example: keyboard_type(text=\"whoami\", submit=true). Not idempotent: retrying after an uncertain result duplicates text - read back first, or pass verify=true to get a readback match in the same call." + KEYBOARD_PRECONDITION,
+        "is ready before typing. Example: keyboard_type(text=\"whoami\", submit=true). Not idempotent: retrying after an uncertain result duplicates text - read back first, or pass verify=true to get a readback match in the same call. " +
+        "If the companion keyboard is not the active keyboard, falls back to the accessibility " +
+        "ACTION_SET_TEXT path (needs the accessibility service enabled and a focused editable field). " +
+        KEYBOARD_PRECONDITION,
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -225,7 +266,17 @@ fun keyboardTypeTool(client: KeyboardApiClient): Tool = Tool(
         val submit = args.jsonObjectOrNull?.optBoolean("submit") ?: false
         val verify = args.jsonObjectOrNull?.optBoolean("verify") ?: false
         when (val typed = client.typeText(text)) {
-            is KeyboardApiClient.Result.Err -> failureEnvelope(typed)
+            is KeyboardApiClient.Result.Err -> {
+                // 键盘 API 走不通（未激活 / 未启用 / 未安装）时退到无障碍填字：
+                // ACTION_SET_TEXT 不需要键盘是当前输入法。
+                if (typed.failure == KeyboardApiClient.Failure.KEYBOARD_NOT_ACTIVE ||
+                    typed.failure == KeyboardApiClient.Failure.KEYBOARD_NOT_ENABLED ||
+                    typed.failure == KeyboardApiClient.Failure.NOT_INSTALLED
+                ) {
+                    accessibilityTypeFallback(text, submit)?.let { return@Tool it }
+                }
+                failureEnvelope(typed)
+            }
             is KeyboardApiClient.Result.Ok -> {
                 // Read back before Enter fires, while the typed text is still in
                 // the field; after submit the field is often cleared.
