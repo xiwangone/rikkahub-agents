@@ -223,8 +223,17 @@ class StreamChunkHandler(private val model: Model? = null) {
         copy(parts = parts.map { part ->
             // 工具调用可以并行生成，通过 toolCallId 而不是 part 位置识别目标。
             if (part is UIMessagePart.Tool && part.toolCallId == chunk.id) {
+                // 有些流式网关在后续 chunk 里重复下发完整工具名：直接拼接会把名字
+                // 拼成 "keyboard_statuskeyboard_status"。整名重复就不再拼，分片名
+                // （前缀不同）仍照旧累加。
+                val nameDelta =
+                    if (chunk.toolNameDelta.isNotEmpty() && chunk.toolNameDelta == part.toolName) {
+                        ""
+                    } else {
+                        chunk.toolNameDelta
+                    }
                 part.copy(
-                    toolName = part.toolName + chunk.toolNameDelta,
+                    toolName = part.toolName + nameDelta,
                     input = part.input + chunk.inputDelta,
                     metadata = chunk.metadata ?: part.metadata,
                 )
