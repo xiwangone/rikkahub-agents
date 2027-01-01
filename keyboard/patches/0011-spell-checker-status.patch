@@ -1,0 +1,554 @@
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerServiceSelector.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerServiceSelector.kt
+index acd779c..71504bf 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerServiceSelector.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerServiceSelector.kt
+@@ -16,112 +16,90 @@
+
+ package dev.patrickgold.florisboard.app.settings.typing
+
+-import android.content.ComponentName
++import android.content.ActivityNotFoundException
++import android.content.Context
+ import android.content.Intent
+-import android.graphics.drawable.Drawable
++import android.provider.Settings
++import android.widget.Toast
+ import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.requiredSize
+ import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.automirrored.filled.HelpOutline
++import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
++import androidx.compose.material3.Card
+ import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.MutableState
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+ import dev.patrickgold.florisboard.R
+-import dev.patrickgold.florisboard.lib.util.launchActivity
+-import org.florisboard.lib.android.AndroidSettings
+ import org.florisboard.lib.compose.FlorisCanvasIcon
+-import org.florisboard.lib.compose.FlorisErrorCard
+-import org.florisboard.lib.compose.FlorisSimpleCard
+-import org.florisboard.lib.compose.FlorisWarningCard
+-import org.florisboard.lib.compose.observeAsState
+ import org.florisboard.lib.compose.stringRes
+
+ @Composable
+-fun SpellCheckerServiceSelector(florisSpellCheckerEnabled: MutableState<Boolean>) {
++internal fun SpellCheckerServiceSelector(status: SpellCheckerStatus) {
+     val context = LocalContext.current
+-
+-    val systemSpellCheckerId by AndroidSettings.Secure.observeAsState(
+-        key = "selected_spell_checker",
+-        foregroundOnly = true,
+-    )
+-    val systemSpellCheckerEnabled by AndroidSettings.Secure.observeAsState(
+-        key = "spell_checker_enabled",
+-        foregroundOnly = true,
+-    )
+-    val systemSpellCheckerPkgName = remember(systemSpellCheckerId) {
+-        runCatching {
+-            ComponentName.unflattenFromString(systemSpellCheckerId!!)!!.packageName
+-        }.getOrDefault("null")
+-    }
+-    val openSystemSpellCheckerSettings = {
+-        val componentToLaunch = ComponentName(
+-            "com.android.settings",
+-            "com.android.settings.Settings\$SpellCheckersSettingsActivity",
+-        )
+-        context.launchActivity {
+-            it.addCategory(Intent.CATEGORY_DEFAULT)
+-            it.component = componentToLaunch
+-        }
+-    }
+-    florisSpellCheckerEnabled.value =
+-        systemSpellCheckerEnabled == "1" &&
+-        systemSpellCheckerPkgName == context.packageName
+-
+-    Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+-        if (systemSpellCheckerEnabled == "1") {
+-            if (systemSpellCheckerId == null) {
+-                FlorisWarningCard(
+-                    text = stringRes(R.string.pref__spelling__active_spellchecker__summary_none),
+-                    onClick = openSystemSpellCheckerSettings,
++    Card(
++        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
++        onClick = { context.openSpellCheckerSettings() },
++    ) {
++        Row(
++            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            if (status is SpellCheckerStatus.Active && status.icon != null) {
++                FlorisCanvasIcon(
++                    modifier = Modifier.padding(end = 12.dp).requiredSize(32.dp),
++                    drawable = status.icon,
+                 )
+-            } else {
+-                var spellCheckerIcon: Drawable?
+-                var spellCheckerLabel = "Unknown"
+-                try {
+-                    val pm = context.packageManager
+-                    val remoteAppInfo = pm.getApplicationInfo(systemSpellCheckerPkgName, 0)
+-                    spellCheckerIcon = pm.getApplicationIcon(remoteAppInfo)
+-                    spellCheckerLabel = pm.getApplicationLabel(remoteAppInfo).toString()
+-                } catch (e: Exception) {
+-                    spellCheckerIcon = null
++            }
++            Column(modifier = Modifier.weight(1f)) {
++                val title = when (status) {
++                    SpellCheckerStatus.Disabled -> stringRes(R.string.pref__spelling__active_spellchecker__summary_disabled)
++                    SpellCheckerStatus.NoneSelected -> stringRes(R.string.pref__spelling__active_spellchecker__summary_none)
++                    SpellCheckerStatus.Unavailable -> stringRes(R.string.pref__spelling__active_spellchecker__summary_unavailable)
++                    is SpellCheckerStatus.Active -> status.label
++                }
++                Text(text = title, style = MaterialTheme.typography.titleMedium)
++                if (status is SpellCheckerStatus.Active) {
++                    Text(text = status.packageName, style = MaterialTheme.typography.bodySmall)
+                 }
+-                FlorisSimpleCard(
+-                    icon = {
+-                        if (spellCheckerIcon != null) {
+-                            FlorisCanvasIcon(
+-                                modifier = Modifier
+-                                    .padding(end = 8.dp)
+-                                    .requiredSize(32.dp),
+-                                drawable = spellCheckerIcon,
+-                            )
+-                        } else {
+-                            Icon(
+-                                modifier = Modifier
+-                                    .padding(end = 8.dp)
+-                                    .requiredSize(32.dp),
+-                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+-                                contentDescription = null,
+-                            )
+-                        }
++                Text(
++                    text = if (status == SpellCheckerStatus.Disabled) {
++                        stringRes(R.string.setup__enable_ime__open_settings_btn)
++                    } else {
++                        stringRes(R.string.pref__spelling__active_spellchecker__select)
+                     },
+-                    text = spellCheckerLabel,
+-                    secondaryText = systemSpellCheckerPkgName,
+-                    contentPadding = PaddingValues(all = 8.dp),
+-                    onClick = openSystemSpellCheckerSettings,
++                    modifier = Modifier.padding(top = 4.dp),
++                    style = MaterialTheme.typography.labelLarge,
++                    color = MaterialTheme.colorScheme.primary,
+                 )
+             }
+-        } else {
+-            FlorisErrorCard(
+-                text = stringRes(R.string.pref__spelling__active_spellchecker__summary_disabled),
+-                onClick = openSystemSpellCheckerSettings,
+-            )
++            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
++        }
++    }
++}
++
++private fun Context.openSpellCheckerSettings() {
++    val spelling = Intent().setClassName(
++        "com.android.settings",
++        "com.android.settings.Settings\$SpellCheckersSettingsActivity",
++    )
++    // The AOSP spelling activity is not a public contract. OEMs may hide or replace it.
++    for (intent in listOf(spelling, Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))) {
++        try {
++            startActivity(intent)
++            return
++        } catch (_: ActivityNotFoundException) {
++            continue
++        } catch (_: SecurityException) {
++            continue
+         }
+     }
++    Toast.makeText(this, R.string.error__snackbar_message, Toast.LENGTH_LONG).show()
+ }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerStatus.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerStatus.kt
+new file mode 100644
+index 0000000..f3af27f
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerStatus.kt
+@@ -0,0 +1,130 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.app.settings.typing
++
++import android.Manifest
++import android.content.BroadcastReceiver
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.content.IntentFilter
++import android.graphics.drawable.Drawable
++import android.service.textservice.SpellCheckerService
++import android.view.textservice.TextServicesManager
++import androidx.core.content.ContextCompat
++import dev.patrickgold.florisboard.FlorisSpellCheckerService
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.channels.awaitClose
++import kotlinx.coroutines.flow.callbackFlow
++import kotlinx.coroutines.flow.conflate
++import kotlinx.coroutines.flow.flowOn
++import kotlinx.coroutines.flow.map
++import org.florisboard.lib.android.AndroidSettings
++import org.florisboard.lib.android.AndroidVersion
++import org.florisboard.lib.android.SystemSettingsObserver
++
++private const val ENABLED = "spell_checker_enabled"
++private const val SELECTED = "selected_spell_checker"
++
++internal sealed interface SpellCheckerStatus {
++    data object Disabled : SpellCheckerStatus
++    data object NoneSelected : SpellCheckerStatus
++    data object Unavailable : SpellCheckerStatus
++    data class Active(
++        val packageName: String,
++        val serviceName: String,
++        val label: String,
++        val icon: Drawable?,
++    ) : SpellCheckerStatus
++
++    fun isLocal(packageName: String) = this is Active && this.packageName == packageName &&
++        serviceName == FlorisSpellCheckerService::class.java.name
++}
++
++// Before API 31, match TextServicesManagerService's default for a missing secure setting.
++internal fun legacySpellCheckerEnabled(value: String?) = (value?.toIntOrNull() ?: 1) == 1
++
++internal fun resolveSpellCheckerStatus(
++    enabled: Boolean,
++    savedId: String?,
++    currentId: String? = savedId,
++    lookup: (String) -> SpellCheckerStatus.Active?,
++): SpellCheckerStatus {
++    if (!enabled) return SpellCheckerStatus.Disabled
++    if (currentId.isNullOrBlank()) {
++        return if (savedId.isNullOrBlank()) SpellCheckerStatus.NoneSelected else SpellCheckerStatus.Unavailable
++    }
++    return lookup(currentId) ?: SpellCheckerStatus.Unavailable
++}
++
++private fun Context.readSpellCheckerStatus(): SpellCheckerStatus {
++    val savedId = AndroidSettings.Secure.getString(this, SELECTED)
++    if (AndroidVersion.ATLEAST_API31_S) {
++        val manager = getSystemService(TextServicesManager::class.java) ?: return SpellCheckerStatus.Unavailable
++        val enabled = manager.isSpellCheckerEnabled
++        val current = if (enabled) manager.currentSpellCheckerInfo else null
++        // A null current service can mean Android has rejected a stale saved component.
++        return resolveSpellCheckerStatus(enabled, savedId, current?.id) { id ->
++            findSpellChecker(id, current?.loadLabel(packageManager))
++        }
++    }
++    val enabled = legacySpellCheckerEnabled(AndroidSettings.Secure.getString(this, ENABLED))
++    return resolveSpellCheckerStatus(enabled, savedId) { id -> findSpellChecker(id) }
++}
++
++private fun Context.findSpellChecker(id: String, label: CharSequence? = null): SpellCheckerStatus.Active? {
++    val component = ComponentName.unflattenFromString(id) ?: return null
++    val intent = Intent(SpellCheckerService.SERVICE_INTERFACE).setPackage(component.packageName)
++    // A package can still be installed after its spell checker has been disabled or removed.
++    val service = packageManager.queryIntentServices(intent, 0).firstOrNull {
++        val info = it.serviceInfo
++        info.name == component.className && info.packageName == component.packageName &&
++            info.exported && info.permission == Manifest.permission.BIND_TEXT_SERVICE
++    }?.serviceInfo ?: return null
++    return SpellCheckerStatus.Active(
++        packageName = service.packageName,
++        serviceName = service.name,
++        label = (label?.takeIf { it.isNotBlank() } ?: service.loadLabel(packageManager)).toString(),
++        icon = service.loadIcon(packageManager),
++    )
++}
++
++internal fun Context.spellCheckerStatuses() = callbackFlow {
++    val observer = SystemSettingsObserver(this@spellCheckerStatuses) { trySend(Unit) }
++    val packages = object : BroadcastReceiver() {
++        override fun onReceive(context: Context, intent: Intent) {
++            trySend(Unit)
++        }
++    }
++    val filter = IntentFilter().apply {
++        addAction(Intent.ACTION_PACKAGE_ADDED)
++        addAction(Intent.ACTION_PACKAGE_REMOVED)
++        addAction(Intent.ACTION_PACKAGE_CHANGED)
++        addDataScheme("package")
++    }
++    ContextCompat.registerReceiver(this@spellCheckerStatuses, packages, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
++    try {
++        for (key in listOf(ENABLED, SELECTED)) {
++            AndroidSettings.Secure.getUriFor(key)?.let { contentResolver.registerContentObserver(it, false, observer) }
++        }
++    } catch (_: SecurityException) {
++        // Some devices restrict secure settings. Still refresh on resume and package changes.
++    }
++    trySend(Unit)
++    awaitClose {
++        contentResolver.unregisterContentObserver(observer)
++        unregisterReceiver(packages)
++    }
++}.conflate().map {
++    try {
++        readSpellCheckerStatus()
++    } catch (_: SecurityException) {
++        SpellCheckerStatus.Unavailable
++    }
++}.flowOn(Dispatchers.IO)
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+index 90fc27d..532d926 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+@@ -27,12 +27,14 @@ import androidx.compose.material3.Card
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.vectorResource
+ import androidx.compose.ui.unit.dp
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import dev.patrickgold.florisboard.R
+ import dev.patrickgold.florisboard.app.LocalNavController
+ import dev.patrickgold.florisboard.app.Routes
+@@ -138,21 +140,24 @@ fun TypingScreen() = FlorisScreen {
+         }
+
+         PreferenceGroup(title = stringRes(R.string.pref__spelling__title)) {
+-            val florisSpellCheckerEnabled = remember { mutableStateOf(false) }
+-            SpellCheckerServiceSelector(florisSpellCheckerEnabled)
++            val context = LocalContext.current
++            val status by remember(context) { context.spellCheckerStatuses() }
++                .collectAsStateWithLifecycle(initialValue = null, minActiveState = Lifecycle.State.RESUMED)
++            status?.let { SpellCheckerServiceSelector(it) }
++            val florisSpellCheckerEnabled = status?.isLocal(context.packageName) == true
+             ListPreference(
+                 prefs.spelling.languageMode,
+                 icon = Icons.Default.Language,
+                 title = stringRes(R.string.pref__spelling__language_mode__label),
+                 entries = enumDisplayEntriesOf(SpellingLanguageMode::class),
+-                enabledIf = { florisSpellCheckerEnabled.value },
++                enabledIf = { florisSpellCheckerEnabled },
+             )
+             SwitchPreference(
+                 prefs.spelling.useContacts,
+                 icon = Icons.Default.Contacts,
+                 title = stringRes(R.string.pref__spelling__use_contacts__label),
+                 summary = stringRes(R.string.pref__spelling__use_contacts__summary),
+-                enabledIf = { florisSpellCheckerEnabled.value },
++                enabledIf = { florisSpellCheckerEnabled },
+                 visibleIf = { false }, // For now
+             )
+             SwitchPreference(
+@@ -160,7 +165,7 @@ fun TypingScreen() = FlorisScreen {
+                 icon = Icons.AutoMirrored.Filled.LibraryBooks,
+                 title = stringRes(R.string.pref__spelling__use_udm_entries__label),
+                 summary = stringRes(R.string.pref__spelling__use_udm_entries__summary),
+-                enabledIf = { florisSpellCheckerEnabled.value },
++                enabledIf = { florisSpellCheckerEnabled },
+                 visibleIf = { false }, // For now
+             )
+         }
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 85549a7..bacc09d 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -341,8 +341,10 @@
+     <string name="pref__correction__double_space_period__label" comment="Preference title">نقطة المسافة المزدوجة</string>
+     <string name="pref__correction__double_space_period__summary" comment="Preference summary">الضغط مرتين على مفتاح المسافة يضيف نقطة متبوعة بمسافة</string>
+     <string name="pref__spelling__title" comment="Preference group title">التدقيق الإملائي</string>
+-    <string name="pref__spelling__active_spellchecker__summary_disabled">معطل على مستوى النظام. لن تظهر أي خطوط حمراء في الحقول النصية للكلمات غير الصحيحة. انقر للتغيير.</string>
+-    <string name="pref__spelling__active_spellchecker__summary_none">لم يتم تعيين خدمة المدقق الإملائي للنص المضمّن. انقر للتغيير.</string>
++    <string name="pref__spelling__active_spellchecker__summary_disabled">التدقيق الإملائي متوقف في Android</string>
++    <string name="pref__spelling__active_spellchecker__summary_none">لم يتم اختيار مدقق إملائي</string>
++    <string name="pref__spelling__active_spellchecker__summary_unavailable">المدقق الإملائي غير متاح</string>
++    <string name="pref__spelling__active_spellchecker__select">اختيار مدقق إملائي</string>
+     <string name="pref__spelling__language_mode__label" comment="Label of Language mode pref">اللغات</string>
+     <string name="pref__spelling__use_contacts__label" comment="Label of Use contact list pref">استخدم الأسماء من جهات الاتصال</string>
+     <string name="pref__spelling__use_contacts__summary" comment="Summary of Use contact list pref">استخدم الأسماء من جهات الاتصال</string>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 218f747..6e62821 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -427,8 +427,10 @@
+     <string name="pref__correction__double_space_period__label" comment="Preference title">ダブルスペースでピリオド入力</string>
+     <string name="pref__correction__double_space_period__summary" comment="Preference summary">スペースバーを2回タップするとピリオドとスペースを挿入</string>
+     <string name="pref__spelling__title" comment="Preference group title">スペル</string>
+-    <string name="pref__spelling__active_spellchecker__summary_disabled">システム全体で無効。誤った単語のテキストフィールドに赤い線は表示されません。タップして変更。</string>
+-    <string name="pref__spelling__active_spellchecker__summary_none">インラインテキストスペルチェッカーサービスが設定されていません。タップして変更。</string>
++    <string name="pref__spelling__active_spellchecker__summary_disabled">Android のスペルチェックはオフです</string>
++    <string name="pref__spelling__active_spellchecker__summary_none">スペルチェッカーが選択されていません</string>
++    <string name="pref__spelling__active_spellchecker__summary_unavailable">スペルチェッカーを利用できません</string>
++    <string name="pref__spelling__active_spellchecker__select">スペルチェッカーを選択</string>
+     <string name="pref__spelling__language_mode__label" comment="Label of Language mode pref">言語</string>
+     <string name="pref__spelling__use_contacts__label" comment="Label of Use contact list pref">連絡先から名前を使用</string>
+     <string name="pref__spelling__use_contacts__summary" comment="Summary of Use contact list pref">連絡先リストから名前を検索します</string>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 331c7fc..47bd61d 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -247,7 +247,10 @@
+     <string name="pref__correction__double_space_period__label" comment="Preference title">스페이스 두 번으로 마침표 입력</string>
+     <string name="pref__correction__double_space_period__summary" comment="Preference summary">스페이스 바를 두 번 눌러 마침표 입력</string>
+     <string name="pref__spelling__title" comment="Preference group title">맞춤법 검사</string>
+-    <string name="pref__spelling__active_spellchecker__summary_none">설정한 맞춤법 검사기 서비스가 없습니다. 여기를 눌러 서비스를 설정하세요.</string>
++    <string name="pref__spelling__active_spellchecker__summary_disabled">Android에서 맞춤법 검사가 꺼져 있습니다</string>
++    <string name="pref__spelling__active_spellchecker__summary_none">선택한 맞춤법 검사기가 없습니다</string>
++    <string name="pref__spelling__active_spellchecker__summary_unavailable">맞춤법 검사기를 사용할 수 없습니다</string>
++    <string name="pref__spelling__active_spellchecker__select">맞춤법 검사기 선택</string>
+     <string name="pref__spelling__language_mode__label" comment="Label of Language mode pref">언어</string>
+     <string name="pref__spelling__use_contacts__label" comment="Label of Use contact list pref">연락처 이름 사용</string>
+     <string name="pref__spelling__use_contacts__summary" comment="Summary of Use contact list pref">연락처 목록에서 이름을 찾아 표시</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index b831634..f072f85 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -450,8 +450,10 @@
+     <string name="pref__correction__double_space_period__label" comment="Preference title">Замена двойного пробела</string>
+     <string name="pref__correction__double_space_period__summary" comment="Preference summary">При двойном нажатии на пробел вставляется точка, за которой следует пробел</string>
+     <string name="pref__spelling__title" comment="Preference group title">Орфография</string>
+-    <string name="pref__spelling__active_spellchecker__summary_disabled">Отключено для всей системы. В случае написания слов неправильно в текстовых полях не появятся красные подчёркивания. Нажмите, чтобы изменить.</string>
+-    <string name="pref__spelling__active_spellchecker__summary_none">Не настроена служба проверки орфографии текстовых полей. Нажмите, чтобы изменить.</string>
++    <string name="pref__spelling__active_spellchecker__summary_disabled">Проверка орфографии отключена в Android</string>
++    <string name="pref__spelling__active_spellchecker__summary_none">Служба проверки орфографии не выбрана</string>
++    <string name="pref__spelling__active_spellchecker__summary_unavailable">Служба проверки орфографии недоступна</string>
++    <string name="pref__spelling__active_spellchecker__select">Выбрать службу</string>
+     <string name="pref__spelling__language_mode__label" comment="Label of Language mode pref">Язык</string>
+     <string name="pref__spelling__use_contacts__label" comment="Label of Use contact list pref">Использовать имена из контактов</string>
+     <string name="pref__spelling__use_contacts__summary" comment="Summary of Use contact list pref">Поиск имен в списке контактов</string>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 5c1311b..7f6481f 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -455,8 +455,10 @@
+     <string name="pref__correction__double_space_period__label" comment="Preference title">双空格句号</string>
+     <string name="pref__correction__double_space_period__summary" comment="Preference summary">在空格键上点击两次会插入一个句号加一个空格</string>
+     <string name="pref__spelling__title" comment="Preference group title">拼写</string>
+-    <string name="pref__spelling__active_spellchecker__summary_disabled">已在系统范围内禁用。对于不正确的单词，文本框中不会出现红线。点击进行更改。</string>
+-    <string name="pref__spelling__active_spellchecker__summary_none">未设置内嵌式文本拼写检查服务。点击进行更改。</string>
++    <string name="pref__spelling__active_spellchecker__summary_disabled">系统拼写检查已关闭</string>
++    <string name="pref__spelling__active_spellchecker__summary_none">未选择拼写检查服务</string>
++    <string name="pref__spelling__active_spellchecker__summary_unavailable">拼写检查服务不可用</string>
++    <string name="pref__spelling__active_spellchecker__select">选择拼写检查服务</string>
+     <string name="pref__spelling__language_mode__label" comment="Label of Language mode pref">语言</string>
+     <string name="pref__spelling__use_contacts__label" comment="Label of Use contact list pref">使用通讯录姓名</string>
+     <string name="pref__spelling__use_contacts__summary" comment="Summary of Use contact list pref">从您的通讯录中查找姓名</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 7281b00..95384f1 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -496,8 +496,10 @@
+     <string name="pref__correction__double_space_period__label" comment="Preference title">Double-space period</string>
+     <string name="pref__correction__double_space_period__summary" comment="Preference summary">Tapping twice on spacebar inserts a period followed by a space</string>
+     <string name="pref__spelling__title" comment="Preference group title">Spelling</string>
+-    <string name="pref__spelling__active_spellchecker__summary_disabled">Disabled system-wide. No red lines will appear in text fields for incorrect words. Tap to change.</string>
+-    <string name="pref__spelling__active_spellchecker__summary_none">No inline text spell checker service set. Tap to change.</string>
++    <string name="pref__spelling__active_spellchecker__summary_disabled">Spell checking is off in Android</string>
++    <string name="pref__spelling__active_spellchecker__summary_none">No spell checker selected</string>
++    <string name="pref__spelling__active_spellchecker__summary_unavailable">Spell checker unavailable</string>
++    <string name="pref__spelling__active_spellchecker__select">Choose spell checker</string>
+     <string name="pref__spelling__language_mode__label" comment="Label of Language mode pref">Languages</string>
+     <string name="pref__spelling__use_contacts__label" comment="Label of Use contact list pref">Use names from contacts</string>
+     <string name="pref__spelling__use_contacts__summary" comment="Summary of Use contact list pref">Look up names from your contact list</string>
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerStatusTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerStatusTest.kt
+new file mode 100644
+index 0000000..3c0b8fb
+--- /dev/null
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/app/settings/typing/SpellCheckerStatusTest.kt
+@@ -0,0 +1,73 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.app.settings.typing
++
++import dev.patrickgold.florisboard.FlorisSpellCheckerService
++import io.kotest.core.spec.style.FunSpec
++import io.kotest.matchers.shouldBe
++
++class SpellCheckerStatusTest : FunSpec({
++    val local = SpellCheckerStatus.Active(
++        packageName = "wo.yao.keyboard",
++        serviceName = FlorisSpellCheckerService::class.java.name,
++        label = "Yao Keyboard",
++        icon = null,
++    )
++    val id = "${local.packageName}/${local.serviceName}"
++
++    test("an unset legacy switch defaults to enabled") {
++        legacySpellCheckerEnabled(null) shouldBe true
++        legacySpellCheckerEnabled("1") shouldBe true
++        legacySpellCheckerEnabled("0") shouldBe false
++    }
++
++    test("disabled takes precedence over a previously selected service") {
++        resolveSpellCheckerStatus(false, id) { error("unexpected lookup") } shouldBe SpellCheckerStatus.Disabled
++    }
++
++    test("missing and blank selections do not trigger a package lookup") {
++        for (empty in listOf(null, "", "  ")) {
++            resolveSpellCheckerStatus(true, empty) { error("unexpected lookup") } shouldBe SpellCheckerStatus.NoneSelected
++        }
++    }
++
++    test("a stale secure setting cannot override a null current service on Android 12+") {
++        resolveSpellCheckerStatus(true, id, currentId = null) {
++            error("unexpected lookup")
++        } shouldBe SpellCheckerStatus.Unavailable
++    }
++
++    test("an invalid or disabled component cannot enable language settings") {
++        for (missing in listOf("invalid", id)) {
++            val status = resolveSpellCheckerStatus(true, missing) { null }
++            status shouldBe SpellCheckerStatus.Unavailable
++            status.isLocal(local.packageName) shouldBe false
++        }
++    }
++
++    test("the current service wins over a different saved selection") {
++        val other = local.copy(packageName = "other.keyboard")
++        val current = "${other.packageName}/${other.serviceName}"
++        val status = resolveSpellCheckerStatus(true, id, current) {
++            it shouldBe current
++            other
++        }
++        status shouldBe other
++        status.isLocal(local.packageName) shouldBe false
++    }
++
++    test("only the exact local service enables language settings") {
++        val status = resolveSpellCheckerStatus(legacySpellCheckerEnabled(null), id) {
++            it shouldBe id
++            local
++        }
++        status.isLocal(local.packageName) shouldBe true
++        local.copy(serviceName = "other.Service").isLocal(local.packageName) shouldBe false
++    }
++})
