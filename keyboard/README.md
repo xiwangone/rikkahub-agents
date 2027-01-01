@@ -134,9 +134,15 @@
 | `0009-connection-status-visibility.patch` | 连接状态页正文可见性：按昼夜模式显式配背景与文字色并加间距，修白底白字 | 本仓新增 |
 | `0010-main-thread-call-timeout.patch` | API 主线程调用有界等待：超时区分执行前（可取消）与执行后（结果未知），以 RemoteException 返回调用方 | 本仓新增 |
 | `0011-spell-checker-status.patch` | 区分系统关闭、未选择和服务不可用，提供系统设置入口；仅在选中本键盘的拼写检查服务时启用语言设置 | 本仓新增 |
+| `0012-keyboard-identity-links.patch` | 统一设置向导、输入法和「关于」的名称与图标，修正源码、更新记录、反馈和崩溃报告的链接，提供离线隐私说明 | 本仓新增 |
 
 ## 入口与共存
 
+- 设置向导和「关于」均可离线查看键盘的隐私说明（英、简中、繁中、日、韩、俄、阿），
+  了解配套应用对当前输入框的访问、剪贴板历史、系统备份和崩溃日志。
+- 发行版的源码链接指向对应标签下的 `keyboard/`，更新记录指向该版本的
+  Release。调试版分别打开 `master` 下的 `keyboard/` 和发行列表。
+  日志中的 `FlorisBoard base` 是构建所用的上游提交。
 - 桌面图标（`SettingsLauncherAlias` → `FlorisAppActivity`）是唯一
   LAUNCHER 入口，点开就是键盘设置页。连接状态页
   （`ApiStatusActivity`）保留但不占桌面图标：从主 App 助手本地工具
@@ -201,7 +207,9 @@ release 包。键盘与主 App 必须同签名，白名单的同签名直通才�
 1. 升级 FlorisBoard：改 `scripts/build-keyboard.sh` 的
    `FLORISBOARD_PIN` 到新提交，逐个 `git apply` 补丁集解决冲突，
    重新导出补丁；同时用 OpenCC s2twp 从新简体资源重生成
-   `gen-zh-hant.py` 内嵌词表。
+   `gen-zh-hant.py` 内嵌词表。两个翻译脚本执行后，`apply-keyboard-identity.py`
+   将 `app_name` 指向系统使用的 `floris_app_name`，并按资源键处理译文中的应用名。
+   升级时请核对新增的拼写和资源键，保留 FlorisBoard 署名及扩展商店原名。
 2. 改 API：直接改补丁对应文件后重新导出，保持 AIDL 方法只追加不改序
    （transaction code 兼容），版本变化时递增 `API_VERSION`。
 3. 白名单轮换：见上节，改 `CallerWhitelist.kt` 并在条目旁注明指纹来源。
