@@ -133,6 +133,7 @@
 | `0008-launcher-entry-settings.patch` | 桌面图标只进键盘设置页（摘掉连接状态页的 LAUNCHER 入口）；状态页加「打开键盘设置」按钮，改从主 App 键盘区进入 | 本仓新增 |
 | `0009-connection-status-visibility.patch` | 连接状态页正文可见性：按昼夜模式显式配背景与文字色并加间距，修白底白字 | 本仓新增 |
 | `0010-main-thread-call-timeout.patch` | API 主线程调用有界等待：超时区分执行前（可取消）与执行后（结果未知），以 RemoteException 返回调用方 | 本仓新增 |
+| `0011-spell-checker-status.patch` | 区分系统关闭、未选择和服务不可用，提供系统设置入口；仅在选中本键盘的拼写检查服务时启用语言设置 | 本仓新增 |
 
 ## 入口与共存
 
