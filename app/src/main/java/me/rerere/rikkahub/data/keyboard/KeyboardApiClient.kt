@@ -11,7 +11,11 @@ import dev.patrickgold.florisboard.api.EditorInfoBundle
 import dev.patrickgold.florisboard.api.IKeyboardApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -27,6 +31,64 @@ internal suspend fun awaitKeyboardBindResult(
     val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
     if (result == null && !deferred.isCompleted) onTimeout()
     return result
+}
+
+/**
+ * Runs service-connection callbacks under [lock] without ever blocking
+ * the callback thread: when the lock is free and nothing is queued the
+ * update applies inline, otherwise it is handed to [scope] and the
+ * callback returns immediately. Queued updates keep callback order, so
+ * a disconnect can never overtake the connect queued before it.
+ * [onComplete] runs after [block] either way.
+ */
+internal class KeyboardCallbackDispatcher(
+    private val lock: Mutex,
+    private val scope: CoroutineScope,
+) {
+    private val gate = Any()
+    private var queued = 0
+    private var tail: Job? = null
+
+    fun dispatch(block: () -> Unit, onComplete: () -> Unit = {}) {
+        val runInline = synchronized(gate) {
+            if (queued == 0 && lock.tryLock()) {
+                // Reserve the queue slot so a callback arriving while
+                // this one runs inline cannot overtake it.
+                queued++
+                true
+            } else {
+                false
+            }
+        }
+        if (runInline) {
+            try {
+                runCatching(block)
+                onComplete()
+            } finally {
+                lock.unlock()
+                synchronized(gate) { queued-- }
+            }
+            return
+        }
+        synchronized(gate) {
+            queued++
+            val previous = tail
+            tail = scope.launch {
+                // Chain behind the previous queued callback: launching
+                // both at once would race them for the lock and could
+                // apply a later callback first.
+                previous?.join()
+                try {
+                    lock.withLock {
+                        runCatching(block)
+                        onComplete()
+                    }
+                } finally {
+                    synchronized(gate) { queued-- }
+                }
+            }
+        }
+    }
 }
 
 /** 布尔型 Binder 操作只执行一次：超时可能掩盖已完成的副作用。 */
@@ -118,6 +180,12 @@ class KeyboardApiClient(
     }
 
     private val lock = Mutex()
+
+    /** 连接回调专用：锁忙时异步投递，回调线程（主线程）不阻塞等待。 */
+    private val callbackDispatcher = KeyboardCallbackDispatcher(
+        lock,
+        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
     @Volatile
     internal var binder: IKeyboardApi? = null
     private var boundTarget: KeyboardTarget? = null
@@ -578,8 +646,8 @@ class KeyboardApiClient(
                 }
                 val serviceConnection = this
                 var acceptedApi: IKeyboardApi? = null
-                runCatchingBlocking {
-                    lock.withLock {
+                callbackDispatcher.dispatch(
+                    block = {
                         if (connection === serviceConnection) {
                             if (api == null) {
                                 resetBindingLocked()
@@ -593,41 +661,45 @@ class KeyboardApiClient(
                                 acceptedApi = api
                             }
                         }
-                    }
-                }
-                deferred.complete(acceptedApi)
+                    },
+                    onComplete = { deferred.complete(acceptedApi) },
+                )
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 AppLog.w(TAG, "keyboard service disconnected: ${name?.packageName}")
                 val serviceConnection = this
-                runCatchingBlocking {
-                    lock.withLock {
+                callbackDispatcher.dispatch(
+                    block = {
                         if (connection === serviceConnection) resetBindingLocked()
-                    }
-                }
+                    },
+                )
             }
 
             override fun onBindingDied(name: ComponentName?) {
                 AppLog.w(TAG, "keyboard binding died: ${name?.packageName}")
                 val serviceConnection = this
-                runCatchingBlocking {
-                    lock.withLock {
+                callbackDispatcher.dispatch(
+                    block = {
                         if (connection === serviceConnection) resetBindingLocked()
-                    }
-                }
-                if (!deferred.isCompleted) deferred.complete(null)
+                    },
+                    onComplete = {
+                        if (!deferred.isCompleted) deferred.complete(null)
+                    },
+                )
             }
 
             override fun onNullBinding(name: ComponentName?) {
                 AppLog.w(TAG, "keyboard service returned a null binder: ${name?.packageName}")
                 val serviceConnection = this
-                runCatchingBlocking {
-                    lock.withLock {
+                callbackDispatcher.dispatch(
+                    block = {
                         if (connection === serviceConnection) resetBindingLocked()
-                    }
-                }
-                if (!deferred.isCompleted) deferred.complete(null)
+                    },
+                    onComplete = {
+                        if (!deferred.isCompleted) deferred.complete(null)
+                    },
+                )
             }
         }
         val canStart = lock.withLock {
@@ -687,7 +759,3 @@ class KeyboardApiClient(
 private fun KeyboardApiClient.Failure.isSafeReadRetryFailure(): Boolean =
     this == KeyboardApiClient.Failure.OPERATION_FAILED ||
         this == KeyboardApiClient.Failure.OPERATION_OUTCOME_UNKNOWN
-
-private fun runCatchingBlocking(block: suspend () -> Unit) {
-    runCatching { kotlinx.coroutines.runBlocking { block() } }
-}

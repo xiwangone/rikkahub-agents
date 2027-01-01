@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.chatgpt
 
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.codex.CodexAccountState
@@ -162,6 +166,60 @@ class ChatGPTAccountRepositoryTest {
                 store.state.entries[0].credential?.expiresAt,
             )
         }
+
+    @Test
+    fun `cancelling during refresh still persists the rotated token`() = runBlocking {
+        val store = FakeStore(
+            ChatGPTAccountState(
+                entries = listOf(
+                    ChatGPTAccountEntry(
+                        registration = ChatGPTRegistration(
+                            clientId = "oaiapp_abc123",
+                            subject = "user-1",
+                            planUsageGranted = true,
+                        ),
+                        credential = ChatGPTCredential(
+                            accessToken = "old-access",
+                            refreshToken = "old-refresh",
+                            expiresAt = 0,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val requestEntered = CountDownLatch(1)
+        val releaseResponse = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestEntered.countDown()
+                // Hold the exchange open so the caller can cancel while
+                // the rotated token is still in flight.
+                releaseResponse.await(10, TimeUnit.SECONDS)
+                jsonResponse(
+                    chain,
+                    200,
+                    """{"access_token":"new-access","refresh_token":"rotated-refresh","expires_in":7200}""",
+                )
+            }
+            .build()
+        val repository = repository(store, client)
+        val job = async(Dispatchers.Default) { repository.acquireSession() }
+        assertTrue(requestEntered.await(10, TimeUnit.SECONDS))
+        job.cancel()
+        releaseResponse.countDown()
+        job.join()
+        assertTrue(job.isCancelled)
+        // The rotated refresh token reached the store despite the
+        // cancellation; losing it would force a fresh sign-in.
+        assertEquals(
+            "rotated-refresh",
+            store.state.entries[0].credential?.refreshToken,
+        )
+        assertEquals(
+            "new-access",
+            store.state.entries[0].credential?.accessToken,
+        )
+    }
 
     @Test
     fun `refresh authentication failure clears credential but keeps registration`() =

@@ -3,7 +3,10 @@ package me.rerere.rikkahub.data.chatgpt
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -175,22 +178,19 @@ class ChatGPTAccountRepository internal constructor(
         var lastFailure: IOException? = null
         for (attempt in 1..REVOKE_ATTEMPTS) {
             try {
-                val response = withContext(Dispatchers.IO) {
-                    client.newCall(
-                        Request.Builder()
-                            .url(ChatGPTSiwc.REVOKE_URL)
-                            .post(
-                                FormBody.Builder()
-                                    .add("token", refreshToken)
-                                    .add("client_id", clientId)
-                                    .add("token_type_hint", "refresh_token")
-                                    .build(),
-                            )
-                            .build(),
-                    ).await()
-                }
-                response.body.string()
-                return response.isSuccessful
+                val outcome = executeReadingBody(
+                    Request.Builder()
+                        .url(ChatGPTSiwc.REVOKE_URL)
+                        .post(
+                            FormBody.Builder()
+                                .add("token", refreshToken)
+                                .add("client_id", clientId)
+                                .add("token_type_hint", "refresh_token")
+                                .build(),
+                        )
+                        .build(),
+                )
+                return outcome.isSuccessful
             } catch (error: CancellationException) {
                 throw error
             } catch (error: IOException) {
@@ -213,8 +213,13 @@ class ChatGPTAccountRepository internal constructor(
         if (!force && credential.expiresAt > nowMillis() + REFRESH_MARGIN_MS) {
             return ChatGPTSession(entry.registration.clientId, credential.accessToken)
         }
-        val response = withContext(Dispatchers.IO) {
-            client.newCall(
+        // Refresh tokens rotate: once the request is sent, cancelling
+        // before the rotated token is persisted would lose it forever.
+        // The exchange, parse and persist therefore run to completion
+        // even if the caller goes away; cancellation is honoured again
+        // only after the new credential is stored.
+        val session = withContext(NonCancellable) {
+            val outcome = executeReadingBody(
                 Request.Builder()
                     .url(ChatGPTSiwc.TOKEN_URL)
                     .post(
@@ -226,59 +231,77 @@ class ChatGPTAccountRepository internal constructor(
                             .build(),
                     )
                     .build(),
-            ).await()
-        }
-        val body = response.body.string()
-        if (!response.isSuccessful) {
-            if (isChatGPTRefreshAuthenticationFailure(response.code, body, json)) {
-                // The refresh token is dead: drop the credential but keep the
-                // registration so re-login reuses the issued client id.
-                updateState(
-                    state.copy(
-                        entries = state.entries.map {
-                            if (it.registration.clientId == entry.registration.clientId) {
-                                it.copy(credential = null)
-                            } else {
-                                it
-                            }
-                        },
-                    ),
-                )
+            )
+            if (!outcome.isSuccessful) {
+                if (isChatGPTRefreshAuthenticationFailure(outcome.code, outcome.body, json)) {
+                    // The refresh token is dead: drop the credential but keep
+                    // the registration so re-login reuses the issued client id.
+                    updateState(
+                        state.copy(
+                            entries = state.entries.map {
+                                if (it.registration.clientId == entry.registration.clientId) {
+                                    it.copy(credential = null)
+                                } else {
+                                    it
+                                }
+                            },
+                        ),
+                    )
+                }
+                error("ChatGPT token refresh failed: ${outcome.code}")
             }
-            error("ChatGPT token refresh failed: ${response.code}")
-        }
-        val token = json.parseToJsonElement(body) as? JsonObject
-            ?: error("ChatGPT token refresh failed: invalid response")
-        val updated = entry.copy(
-            credential = ChatGPTCredential(
-                accessToken = token["access_token"].stringOrNull()
+            val token = json.parseToJsonElement(outcome.body) as? JsonObject
+                ?: error("ChatGPT token refresh failed: invalid response")
+            val updated = entry.copy(
+                credential = ChatGPTCredential(
+                    accessToken = token["access_token"].stringOrNull()
+                        ?: error("Missing refreshed access token"),
+                    // A missing rotated refresh token means the old one stays valid.
+                    refreshToken = token["refresh_token"].stringOrNull()
+                        ?: credential.refreshToken,
+                    expiresAt = nowMillis() + (
+                        token["expires_in"]?.jsonPrimitive?.contentOrNull
+                            ?.toLongOrNull() ?: DEFAULT_EXPIRES_IN_SECONDS
+                        ) * 1000,
+                ),
+            )
+            updateState(
+                state.copy(
+                    entries = state.entries.map {
+                        if (it.registration.clientId == entry.registration.clientId) {
+                            updated
+                        } else {
+                            it
+                        }
+                    },
+                ),
+            )
+            ChatGPTSession(
+                entry.registration.clientId,
+                updated.credential?.accessToken
                     ?: error("Missing refreshed access token"),
-                // A missing rotated refresh token means the old one stays valid.
-                refreshToken = token["refresh_token"].stringOrNull()
-                    ?: credential.refreshToken,
-                expiresAt = nowMillis() + (
-                    token["expires_in"]?.jsonPrimitive?.contentOrNull
-                        ?.toLongOrNull() ?: DEFAULT_EXPIRES_IN_SECONDS
-                    ) * 1000,
-            ),
-        )
-        updateState(
-            state.copy(
-                entries = state.entries.map {
-                    if (it.registration.clientId == entry.registration.clientId) {
-                        updated
-                    } else {
-                        it
-                    }
-                },
-            ),
-        )
-        return ChatGPTSession(
-            entry.registration.clientId,
-            updated.credential?.accessToken
-                ?: error("Missing refreshed access token"),
-        )
+            )
+        }
+        currentCoroutineContext().ensureActive()
+        return session
     }
+
+    /** Status and body of one HTTP exchange, read fully on IO. */
+    private data class HttpOutcome(val code: Int, val body: String) {
+        val isSuccessful: Boolean get() = code in 200..299
+    }
+
+    /**
+     * Runs [request] and reads the whole body on [Dispatchers.IO], so
+     * callers on the main thread never touch the network stream. Only
+     * the status code and body text cross back.
+     */
+    private suspend fun executeReadingBody(request: Request): HttpOutcome =
+        withContext(Dispatchers.IO) {
+            client.newCall(request).await().use { response ->
+                HttpOutcome(response.code, response.body.string())
+            }
+        }
 
     private fun updateState(newState: ChatGPTAccountState) {
         state = newState

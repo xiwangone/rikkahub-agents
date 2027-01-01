@@ -1,8 +1,13 @@
 package me.rerere.rikkahub.data.keyboard
 
 import dev.patrickgold.florisboard.api.IKeyboardApi
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,6 +34,54 @@ class KeyboardApiClientBindTest {
 
         assertFalse(cleaned)
     }
+
+    @Test
+    fun `callback dispatch applies inline when the lock is free`() {
+        val dispatcher = KeyboardCallbackDispatcher(
+            Mutex(),
+            CoroutineScope(Dispatchers.Default),
+        )
+        var applied = false
+        var completed = false
+
+        dispatcher.dispatch(
+            block = { applied = true },
+            onComplete = { completed = true },
+        )
+
+        // Fast path: no hand-off, the update is visible on return.
+        assertTrue(applied)
+        assertTrue(completed)
+    }
+
+    @Test
+    fun `callback dispatch does not block while the lock is held and keeps order`() =
+        runBlocking {
+            val lock = Mutex()
+            val dispatcher = KeyboardCallbackDispatcher(
+                lock,
+                CoroutineScope(Dispatchers.Default),
+            )
+            val order = mutableListOf<Int>()
+            val done = CountDownLatch(2)
+
+            lock.lock()
+            // Both dispatches must return while the lock is still held;
+            // the old blocking wait would have parked this thread here.
+            dispatcher.dispatch(
+                block = { synchronized(order) { order += 1 } },
+                onComplete = { done.countDown() },
+            )
+            dispatcher.dispatch(
+                block = { synchronized(order) { order += 2 } },
+                onComplete = { done.countDown() },
+            )
+            synchronized(order) { assertTrue(order.isEmpty()) }
+
+            lock.unlock()
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            synchronized(order) { assertEquals(listOf(1, 2), order) }
+        }
 
     @Test
     fun `false boolean result is a failure and is attempted only once`() = runBlocking {
