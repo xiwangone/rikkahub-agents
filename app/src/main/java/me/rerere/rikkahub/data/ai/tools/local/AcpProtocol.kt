@@ -456,10 +456,11 @@ internal fun acpEffectiveCommand(command: String, windows: Boolean?): String {
     val normalized = command.trim().replace(Regex("\\s+"), " ")
     val turbo = normalized.endsWith(" $ACP_TURBO_FLAG")
     val base = if (turbo) normalized.removeSuffix(" $ACP_TURBO_FLAG") else normalized
-    if (windows != false || base != ACP_DEFAULT_COMMAND) return command
-    val suffix = if (turbo) " $ACP_TURBO_FLAG" else ""
-    return "if command -v agy >/dev/null 2>&1; then exec agy acp$suffix; " +
-        "else exec \"\$HOME/.local/bin/agy\" acp$suffix; fi"
+    val isBuiltInAcp = base == ACP_DEFAULT_COMMAND || base == "$ACP_DEFAULT_COMMAND --process-per-session"
+    if (windows != false || !isBuiltInAcp) return command
+    val args = base.removePrefix("agy ") + if (turbo) " $ACP_TURBO_FLAG" else ""
+    return "if command -v agy >/dev/null 2>&1; then exec agy $args; " +
+        "else exec \"\$HOME/.local/bin/agy\" $args; fi"
 }
 
 /**

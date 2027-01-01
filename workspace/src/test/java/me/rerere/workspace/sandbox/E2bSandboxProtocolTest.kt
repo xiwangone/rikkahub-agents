@@ -248,7 +248,27 @@ class E2bSandboxProtocolTest {
         assertTrue(isLoopbackOrPrivateHost("localhost"))
         assertTrue(isLoopbackOrPrivateHost("172.20.0.5"))
         assertFalse(isLoopbackOrPrivateHost("172.32.0.5"))
+        assertFalse(isLoopbackOrPrivateHost("169.254.169.254"))
         assertFalse(isLoopbackOrPrivateHost("8.8.8.8"))
+    }
+
+    @Test
+    fun `malicious envd domain is rejected before building URL`() {
+        val transport = MockTransport { req ->
+            if (req.method == "POST" && req.url.endsWith("/sandboxes")) {
+                jsonResponse(201, """{"sandboxID":"sbx-1","envdAccessToken":"tok","domain":"evil.com/path#"}""")
+            } else {
+                jsonResponse(200, """{"state":"running"}""")
+            }
+        }
+        val provider = E2bSandboxProvider(e2bConfig(), apiKey = "k", transport = transport)
+        provider.createSession("ws-1", e2bConfig())
+        try {
+            provider.readFile("sbx-1", "a.txt")
+            fail("malicious domain must throw")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(requireNotNull(expected.message).contains("Invalid sandbox envd domain"))
+        }
     }
 
     @Test

@@ -63,9 +63,51 @@ class ApprovalEnhanceTest {
     fun `external web taint marks only web tools`() {
         assertFalse(ExternalWebTaint.isTainted(conv))
         ExternalWebTaint.markIfWebTool(conv, "read_file")
+        ExternalWebTaint.markIfWebTool(conv, "browser_done")
+        assertFalse(ExternalWebTaint.isTainted(conv))
+        ExternalWebTaint.markIfWebTool(conv, "browser_get_text")
+        assertTrue(ExternalWebTaint.isTainted(conv))
+        ExternalWebTaint.clearChat(conv)
         assertFalse(ExternalWebTaint.isTainted(conv))
         ExternalWebTaint.markIfWebTool(conv, "scrape_web")
         assertTrue(ExternalWebTaint.isTainted(conv))
+    }
+
+    @Test
+    fun `web taint invalidates pre-taint high-sensitivity grants until re-granted`() {
+        ToolApprovalAllowList.grantForChat(conv, "ssh_exec_saved", "prod")
+        assertTrue(
+            ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "prod", requirePostTaint = true),
+        )
+        ExternalWebTaint.markIfWebTool(conv, "web_fetch")
+        // High-sensitivity (requirePostTaint = true) asks again once after taint.
+        assertFalse(
+            ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "prod", requirePostTaint = true),
+        )
+        // Routine tools (requirePostTaint = false) remain unaffected.
+        assertTrue(
+            ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "prod", requirePostTaint = false),
+        )
+        // Re-granting after taint restores session-level auto-approval.
+        ToolApprovalAllowList.grantForChat(conv, "ssh_exec_saved", "prod")
+        assertTrue(
+            ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "prod", requirePostTaint = true),
+        )
+        // clearChat clears web taint along with grants.
+        ToolApprovalAllowList.clearChat(conv)
+        assertFalse(ExternalWebTaint.isTainted(conv))
+    }
+
+    @Test
+    fun `provider tools extract provider target scope`() {
+        assertEquals(
+            "prov-1",
+            ApprovalTarget.extract("manage_provider", """{"provider_id":"prov-1","action":"update"}"""),
+        )
+        assertEquals(
+            "openai",
+            ApprovalTarget.extract("manage_provider_model", """{"provider":"openai","action":"add"}"""),
+        )
     }
 
     @Test

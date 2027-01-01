@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.data.vault.message
 import java.io.File
 import me.rerere.workspace.ProotShellRunner
 import me.rerere.workspace.WorkspaceManager
@@ -148,19 +149,30 @@ internal class AgySandboxChannel(
 }
 
 /**
- * Whether [host] resolves only to loopback/private/link-local addresses.
+ * Resolves [host] once and returns a verified private/loopback/tailnet/ULA
+ * address only when every resolved IP is in those ranges. Link-local addresses
+ * (including cloud metadata 169.254.169.254) are excluded. Connecting to the
+ * returned [InetAddress] prevents DNS rebinding between check and dial.
+ */
+internal fun agyResolvePrivateDirectAddress(host: String): InetAddress? {
+    val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull()
+        ?: return null
+    if (addresses.isEmpty()) return null
+    val allPrivate = addresses.all { addr ->
+        !addr.isLinkLocalAddress && !addr.isAnyLocalAddress && !addr.isMulticastAddress &&
+            (addr.isLoopbackAddress || addr.isSiteLocalAddress ||
+                isCarrierGradeNat(addr) || isIpv6UniqueLocal(addr))
+    }
+    return if (allPrivate) addresses.first() else null
+}
+
+/**
+ * Whether [host] resolves only to loopback/private/tailnet/ULA addresses.
  * The direct bridge speaks plaintext, so it is restricted to the local
  * network and tailnet ranges by the same rule as other plaintext endpoints.
  */
-internal fun agyDirectHostIsPrivate(host: String): Boolean {
-    val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull()
-        ?: return false
-    if (addresses.isEmpty()) return false
-    return addresses.all { addr ->
-        addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress ||
-            isCarrierGradeNat(addr)
-    }
-}
+internal fun agyDirectHostIsPrivate(host: String): Boolean =
+    agyResolvePrivateDirectAddress(host) != null
 
 /** 100.64.0.0/10, the tailnet range, is not site-local per InetAddress. */
 private fun isCarrierGradeNat(addr: InetAddress): Boolean {
@@ -169,6 +181,25 @@ private fun isCarrierGradeNat(addr: InetAddress): Boolean {
     val first = bytes[0].toInt() and 0xFF
     val second = bytes[1].toInt() and 0xFF
     return first == 100 && second in 64..127
+}
+
+/** fc00::/7 IPv6 Unique Local Address range (private LAN / tailnet IPv6). */
+private fun isIpv6UniqueLocal(addr: InetAddress): Boolean {
+    val bytes = addr.address
+    if (bytes.size != 16) return false
+    return (bytes[0].toInt() and 0xFE) == 0xFC
+}
+
+/** Read one LF-terminated handshake line directly without buffering past '\n'. */
+private fun readHandshakeLine(input: java.io.InputStream, maxBytes: Int = 4096): String? {
+    val buf = java.io.ByteArrayOutputStream()
+    while (buf.size() < maxBytes) {
+        val b = input.read()
+        if (b < 0) return if (buf.size() == 0) null else buf.toString(Charsets.UTF_8.name())
+        if (b == '\n'.code) break
+        if (b != '\r'.code) buf.write(b)
+    }
+    return buf.toString(Charsets.UTF_8.name())
 }
 
 /**
@@ -200,21 +231,21 @@ internal class AgyDirectChannel(
             audit = true,
         )
         return (result as? me.rerere.rikkahub.data.vault.CredentialResolution.Granted)?.value
-            ?: throw AgyRemoteException("bridge token is unavailable from the vault")
+            ?: throw AgyRemoteException(
+                result.message.ifBlank { "bridge token is unavailable from the vault" },
+            )
     }
 
     private suspend fun open(command: String): AgyProcessHandle {
-        val privateOk = withContext(Dispatchers.IO) { agyDirectHostIsPrivate(host) }
-        if (!privateOk) {
-            throw AgyRemoteException(
+        val resolvedAddr = withContext(Dispatchers.IO) { agyResolvePrivateDirectAddress(host) }
+            ?: throw AgyRemoteException(
                 "direct bridge is restricted to loopback, private and tailnet addresses",
             )
-        }
         val token = resolveToken()
         val socket = Socket()
         try {
             runInterruptible(Dispatchers.IO) {
-                socket.connect(InetSocketAddress(host, port), AGY_DIRECT_CONNECT_TIMEOUT_MS)
+                socket.connect(InetSocketAddress(resolvedAddr, port), AGY_DIRECT_CONNECT_TIMEOUT_MS)
                 val writer = BufferedWriter(
                     OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8),
                 )
@@ -236,17 +267,13 @@ internal class AgyDirectChannel(
             runCatching { socket.close() }
             throw e
         }
-        val stderr = BoundedOutputStream(64 * 1024)
-        val trailer = AgyBridgeTrailerStream(socket.getInputStream(), stderr)
-        val reader = BufferedReader(InputStreamReader(trailer, Charsets.UTF_8))
-        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-        // The bridge sends one status line before relaying agent output.
-        // Bound the wait: a bridge that accepts but never replies must
-        // fail the probe instead of hanging the page forever. The relay
-        // itself is long-lived, so clear the timeout after the handshake.
+        val rawInput = socket.getInputStream()
+        // Read the handshake status line directly from the raw socket before
+        // wrapping in the trailer stream, so short "OK\n" replies return
+        // immediately even when the remote process waits for client stdin.
         socket.soTimeout = AGY_DIRECT_CONNECT_TIMEOUT_MS
         val statusLine = try {
-            runInterruptible(Dispatchers.IO) { reader.readLine() }
+            runInterruptible(Dispatchers.IO) { readHandshakeLine(rawInput) }
         } catch (e: java.io.IOException) {
             runCatching { socket.close() }
             throw AgyRemoteException(e.message ?: "bridge handshake failed", e)
@@ -259,6 +286,10 @@ internal class AgyDirectChannel(
             AppLog.w(TAG_AGY_CHANNEL, "bridge refused connection")
             throw AgyRemoteException("bridge refused the connection: ${statusLine.take(120)}")
         }
+        val stderr = BoundedOutputStream(64 * 1024)
+        val trailer = AgyBridgeTrailerStream(rawInput, stderr)
+        val reader = BufferedReader(InputStreamReader(trailer, Charsets.UTF_8))
+        val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
         return AgyProcessHandle(
             reader = reader,
             writer = writer,
@@ -333,10 +364,12 @@ internal fun agyChannelFor(config: AgyChannelConfig): AgyChannel = when (config.
 }
 
 /**
- * Strips the bridge exit trailer (`\n\0AGY_EXIT:<code>:<len>\n<stderr>`)
+ * Strips the bridge exit trailer (`\0AGY_EXIT:<code>:<len>\n<stderr>`)
  * from the agent stream, capturing the exit code and bounded stderr.
- * A stream that ends without a trailer (older bridge) reports exit -1
- * (unknown) instead of hanging or guessing success.
+ * Only bytes at the tail that actually match a prefix of the NUL-led marker
+ * are held back, so interactive JSON-RPC / login lines flush immediately
+ * without waiting for more bytes. A stream that ends without a trailer
+ * (older bridge) reports exit -1 (unknown) instead of hanging or guessing.
  */
 internal class AgyBridgeTrailerStream(
     private val input: java.io.InputStream,
@@ -346,7 +379,7 @@ internal class AgyBridgeTrailerStream(
     var exitCode: Int? = null
         private set
 
-    private val marker = "\n\u0000AGY_EXIT:".toByteArray(Charsets.UTF_8)
+    private val marker = "\u0000AGY_EXIT:".toByteArray(Charsets.UTF_8)
     private var pending = ByteArray(0)
     private var pos = 0
     private var underlyingEof = false
@@ -383,8 +416,11 @@ internal class AgyBridgeTrailerStream(
                 if (exitCode == null) exitCode = -1
                 return -1
             }
-            // Hold back a possible split marker at the tail.
-            val serve = available - (marker.size - 1)
+            // Hold back only a trailing suffix that actually matches a prefix
+            // of the marker (starts with NUL), so normal UTF-8 / JSON-RPC
+            // lines return immediately with zero holdback.
+            val holdback = trailingMarkerPrefixLen()
+            val serve = available - holdback
             if (serve > 0) {
                 val n = minOf(len, serve)
                 System.arraycopy(pending, pos, b, off, n)
@@ -406,6 +442,24 @@ internal class AgyBridgeTrailerStream(
         return -1
     }
 
+    private fun trailingMarkerPrefixLen(): Int {
+        if (trailerDone) return 0
+        val available = pending.size - pos
+        val maxCheck = minOf(available, marker.size - 1)
+        for (len in maxCheck downTo 1) {
+            val start = pending.size - len
+            var matched = true
+            for (j in 0 until len) {
+                if (pending[start + j] != marker[j]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return len
+        }
+        return 0
+    }
+
     private fun fill(): Boolean {
         val chunk = ByteArray(8192)
         val n = input.read(chunk)
@@ -418,11 +472,8 @@ internal class AgyBridgeTrailerStream(
 
     private fun consumeTrailer() {
         trailerDone = true
-        // Need the full header line.
         var headerEnd = -1
         while (headerEnd < 0) {
-            // Skip the marker itself: its leading newline is not the
-            // header terminator.
             for (i in pos + marker.size until pending.size) {
                 if (pending[i] == '\n'.code.toByte()) {
                     headerEnd = i
@@ -438,7 +489,7 @@ internal class AgyBridgeTrailerStream(
         }
         val header = String(pending, pos, headerEnd - pos, Charsets.UTF_8)
         pos = headerEnd + 1
-        val parts = header.removePrefix("\n\u0000AGY_EXIT:").split(":")
+        val parts = header.removePrefix("\u0000AGY_EXIT:").split(":")
         exitCode = parts.getOrNull(0)?.toIntOrNull() ?: -1
         var remaining = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 64 * 1024) ?: 0
         while (remaining > 0) {

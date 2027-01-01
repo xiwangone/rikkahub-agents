@@ -4,13 +4,14 @@
 The app connects over TCP, sends one JSON hello line carrying a shared token
 and an allowlisted agent command, then the bridge relays the agent's
 stdin/stdout byte for byte. Agent stderr is buffered separately and,
-with the exit code, sent in a trailer line after stdout EOF
-(`\n\0AGY_EXIT:<code>:<stderr-len>\n<stderr>`) which the app strips.
+with the exit code, sent in a trailer after stdout EOF
+(`\0AGY_EXIT:<code>:<stderr-len>\n<stderr>`) which the app strips.
 The agent itself is never modified and its credentials never leave
 this host. Update the bridge together with the app.
 
 Security posture:
-- Bind to a private or tailnet address only; the app refuses public targets.
+- Bind to a private or tailnet address only (pass --allow-public to override);
+  the app refuses public targets.
 - The token is compared in constant time and never logged.
 - Only fixed agent commands are accepted; arbitrary shell is refused.
 - One connection runs one agent process; closing the socket ends it.
@@ -21,6 +22,7 @@ Usage:
 
 import argparse
 import hmac
+import ipaddress
 import json
 import os
 import shutil
@@ -29,6 +31,9 @@ import socket
 import subprocess
 import sys
 import threading
+import time
+
+MAX_CONCURRENT_CONNECTIONS = 16
 
 # Exact commands the app may request, mapped to argv. The shell fallback in
 # the app sends the same logical command wrapped for POSIX PATH lookup; both
@@ -49,6 +54,22 @@ ALLOWED = {
     ],
     "pwd": None,  # answered by the bridge itself
 }
+
+
+def is_private_bind_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if addr.is_unspecified or addr.is_link_local or addr.is_multicast:
+        return False
+    if addr.is_loopback or addr.is_private:
+        return True
+    if isinstance(addr, ipaddress.IPv4Address):
+        return addr in ipaddress.IPv4Network("100.64.0.0/10")
+    return False
 
 
 def normalize(command: str) -> str:
@@ -90,7 +111,20 @@ def relay(src, dst_write, done: threading.Event) -> None:
         done.set()
 
 
-def handle(conn: socket.socket, token: str) -> None:
+def send_exit_trailer(conn: socket.socket, code: int, stderr_bytes: bytes) -> None:
+    try:
+        conn.sendall(
+            b"\x00AGY_EXIT:%d:%d\n" % (code, len(stderr_bytes)) + stderr_bytes
+        )
+    except OSError:
+        pass
+
+
+def handle(
+    conn: socket.socket,
+    token: str,
+    slots: threading.BoundedSemaphore | None = None,
+) -> None:
     proc = None
     try:
         conn.settimeout(30)
@@ -120,20 +154,24 @@ def handle(conn: socket.socket, token: str) -> None:
         conn.settimeout(None)
         if command == "pwd":
             conn.sendall((os.path.expanduser("~") + "\n").encode())
-            conn.sendall(b"\n\x00AGY_EXIT:0:0\n")
+            send_exit_trailer(conn, 0, b"")
             return
         argv = [find_agy()] + ALLOWED[command]
         # stderr stays off the protocol stream: merging it would corrupt
         # JSON output (usage --json, ACP lines) whenever the agent logs
         # a warning. It is buffered (bounded) and sent in the exit
         # trailer after stdout EOF so the app can still show it.
-        proc = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        except FileNotFoundError:
+            send_exit_trailer(conn, 127, b"agy: command not found\n")
+            return
         if rest:
             proc.stdin.write(rest)
             proc.stdin.flush()
@@ -175,8 +213,10 @@ def handle(conn: socket.socket, token: str) -> None:
         # Wait for the process, but a client disconnect must end it:
         # blocking in proc.wait() alone leaves the agent running as an
         # orphan when the app goes away mid-session.
+        disconnected = False
         while proc.poll() is None:
             if in_done.wait(timeout=0.2):
+                disconnected = True
                 # Client closed its side. Close agent stdin first so it
                 # can exit on EOF, then escalate in the finally block.
                 try:
@@ -188,8 +228,8 @@ def handle(conn: socket.socket, token: str) -> None:
                 except subprocess.TimeoutExpired:
                     pass
                 break
-        if proc.poll() is None:
-            # Still alive after disconnect grace: finally kills the group.
+        if disconnected or proc.poll() is None:
+            # Client disconnected or agent still alive: finally kills the group.
             pass
         else:
             out_done.wait(timeout=2)
@@ -199,29 +239,43 @@ def handle(conn: socket.socket, token: str) -> None:
             # it the app cannot tell signed-in from signed-out.
             with stderr_lock:
                 err = bytes(stderr_buf)
-            try:
-                conn.sendall(
-                    b"\n\x00AGY_EXIT:%d:%d\n" % (proc.returncode, len(err)) + err
-                )
-            except OSError:
-                pass
+            send_exit_trailer(conn, proc.returncode, err)
     except (OSError, ValueError):
         pass
     finally:
-        if proc is not None and proc.poll() is None:
-            # Kill the whole process group so agent children do not linger
-            # as orphans after the app disconnects.
+        if proc is not None:
+            # Always signal the entire process group (even when the leader
+            # already exited on stdin EOF), so grandchildren spawned by the
+            # agent cannot linger as orphans after the connection closes.
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+            except (ProcessLookupError, PermissionError, AttributeError):
+                if proc.poll() is None:
+                    proc.terminate()
+            if proc.poll() is None:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            else:
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.killpg(proc.pid, 0)
+                    except (ProcessLookupError, PermissionError, AttributeError):
+                        break
+                    time.sleep(0.05)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, AttributeError):
+                if proc.poll() is None:
                     proc.kill()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
         try:
             # shutdown first: close() alone defers the real close while
             # the relay thread's makefile holds a reference, so the app
@@ -233,25 +287,51 @@ def handle(conn: socket.socket, token: str) -> None:
             conn.close()
         except OSError:
             pass
+        if slots is not None:
+            slots.release()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="agy LAN bridge")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--allow-public",
+        action="store_true",
+        help="Allow binding to 0.0.0.0 or a public address (plaintext TCP; use with caution)",
+    )
     args = parser.parse_args()
+    if not args.allow_public and not is_private_bind_host(args.bind):
+        print(
+            f"Refusing to bind plaintext bridge to non-private address '{args.bind}'. "
+            "Bind to 127.0.0.1, a LAN IP, or a tailnet IP, or pass --allow-public.",
+            file=sys.stderr,
+        )
+        return 2
     token = os.environ.get("AGY_BRIDGE_TOKEN", "")
     if len(token) < 16:
         print("AGY_BRIDGE_TOKEN must be set (16+ chars)", file=sys.stderr)
         return 2
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    family = socket.AF_INET6 if ":" in args.bind else socket.AF_INET
+    server = socket.socket(family, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((args.bind, args.port))
-    server.listen(8)
+    server.listen(16)
+    slots = threading.BoundedSemaphore(MAX_CONCURRENT_CONNECTIONS)
     print(f"agy bridge listening on {args.bind}:{args.port}", flush=True)
     while True:
         conn, _addr = server.accept()
-        threading.Thread(target=handle, args=(conn, token), daemon=True).start()
+        if not slots.acquire(blocking=False):
+            try:
+                conn.sendall(b"ERR busy\n")
+            except OSError:
+                pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+            continue
+        threading.Thread(target=handle, args=(conn, token, slots), daemon=True).start()
 
 
 if __name__ == "__main__":

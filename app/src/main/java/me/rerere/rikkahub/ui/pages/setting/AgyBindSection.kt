@@ -133,26 +133,65 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     val currentTargetKey by rememberUpdatedState(targetKey)
     val latestClient by rememberUpdatedState(client)
     val latestSettings by rememberUpdatedState(settings)
-    var state by remember(targetKey) { mutableStateOf<AgyBindState>(AgyBindState.Unknown) }
+    var state by remember { mutableStateOf<AgyBindState>(AgyBindState.Unknown) }
     var loginHandle by remember { mutableStateOf<AgyLoginHandle?>(null) }
+    var loginFallbackUsed by remember { mutableStateOf(false) }
     var showRebindConfirm by remember { mutableStateOf(false) }
-    var usageBuckets by remember(targetKey) { mutableStateOf<List<AgyUsageBucket>?>(null) }
-    var usageError by remember(targetKey) { mutableStateOf<String?>(null) }
-    var usageLoading by remember(targetKey) { mutableStateOf(false) }
+    var lastTargetKey by remember { mutableStateOf(targetKey) }
+    var probeGeneration by remember { mutableStateOf(0) }
+    var pendingCommit by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val active = loginHandle
+            loginHandle = null
+            if (active != null) {
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { active.cancel() }
+                }
+            }
+        }
+    }
+    var usageBuckets by remember { mutableStateOf<List<AgyUsageBucket>?>(null) }
+    var usageError by remember { mutableStateOf<String?>(null) }
+    var usageLoading by remember { mutableStateOf(false) }
+
+    // Reset target-bound state when the user switches target, without replacing
+    // the MutableState instances mid-probe when focus-loss commits a field.
+    LaunchedEffect(targetKey) {
+        if (targetKey != lastTargetKey) {
+            lastTargetKey = targetKey
+            if (!pendingCommit) {
+                probeGeneration++
+                state = AgyBindState.Unknown
+            }
+            usageBuckets = null
+            usageError = null
+            usageLoading = false
+        }
+    }
 
     fun refreshUsage() {
+        val probedKey = currentTargetKey
+        val probedClient = latestClient
         usageLoading = true
         scope.launch {
-            runCatching { client.usageBuckets() }
+            runCatching { probedClient.usageBuckets() }
                 .onSuccess { buckets ->
-                    usageBuckets = buckets
-                    usageError = null
+                    if (currentTargetKey == probedKey) {
+                        usageBuckets = buckets
+                        usageError = null
+                    }
                 }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    usageError = e.message ?: e.javaClass.simpleName
+                    if (currentTargetKey == probedKey) {
+                        usageError = e.message ?: e.javaClass.simpleName
+                    }
                 }
-            usageLoading = false
+            if (currentTargetKey == probedKey) {
+                usageLoading = false
+            }
         }
     }
 
@@ -160,30 +199,41 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
         // Commit any deferred-field draft first (focus loss), then probe
         // with the latest settings/client so a just-typed direct host is
         // not silently probed at its old value.
+        val gen = ++probeGeneration
+        pendingCommit = true
         focusManager.clearFocus()
-        if (settings.agyChannel == "ssh" && hostName.isBlank()) {
+        if (latestSettings.agyChannel == "ssh" && hostName.isBlank()) {
+            pendingCommit = false
             state = AgyBindState.Unknown
             return
         }
         state = AgyBindState.Checking
         scope.launch {
-            delay(300)
-            val probedKey = currentTargetKey
-            val probedClient = latestClient
-            if (latestSettings.agyChannel == "ssh" && hostName.isBlank()) {
-                state = AgyBindState.Unknown
-                return@launch
-            }
-            // A dead cached SSH session surfaces here; land in the failed
-            // state with a recheck button instead of crashing settings.
-            val result = runCatching { probedClient.probeBindState() }
-                .getOrElse { e ->
-                    if (e is CancellationException) throw e
-                    AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
+            try {
+                delay(300)
+                if (probeGeneration != gen) return@launch
+                pendingCommit = false
+                val probedKey = currentTargetKey
+                val probedClient = latestClient
+                if (latestSettings.agyChannel == "ssh" && hostName.isBlank()) {
+                    state = AgyBindState.Unknown
+                    return@launch
                 }
-            // A slow probe for the previous target must not overwrite the
-            // state of the target the user has since switched to.
-            if (currentTargetKey == probedKey) state = result
+                // A dead cached SSH session surfaces here; land in the failed
+                // state with a recheck button instead of crashing settings.
+                val result = runCatching { probedClient.probeBindState() }
+                    .getOrElse { e ->
+                        if (e is CancellationException) throw e
+                        AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
+                    }
+                // A slow probe for the previous target must not overwrite the
+                // state of the target the user has since switched to.
+                if (probeGeneration == gen && currentTargetKey == probedKey) {
+                    state = result
+                }
+            } finally {
+                if (probeGeneration == gen) pendingCommit = false
+            }
         }
     }
 
@@ -195,15 +245,25 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
     }
 
     fun startBind() {
+        pendingCommit = true
         focusManager.clearFocus()
+        loginFallbackUsed = false
         scope.launch {
-            delay(300)
-            runCatching { latestClient.startLogin() }
-                .onSuccess { loginHandle = it }
-                .onFailure { e ->
-                    if (e is CancellationException) throw e
-                    state = AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
-                }
+            try {
+                delay(300)
+                pendingCommit = false
+                val probedKey = currentTargetKey
+                runCatching { latestClient.startLogin() }
+                    .onSuccess { loginHandle = it }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        if (currentTargetKey == probedKey) {
+                            state = AgyBindState.Failed(e.message ?: e.javaClass.simpleName)
+                        }
+                    }
+            } finally {
+                pendingCommit = false
+            }
         }
     }
 
@@ -712,17 +772,23 @@ internal fun AgyBindSection(hostName: String, onOpenClient: () -> Unit) {
             },
             onUnsupportedForm = {
                 // Older CLI builds reject `acp --login`; retry once with the
-                // plain no-browser sign-in form.
-                loginHandle = null
-                scope.launch {
-                    runCatching { client.startLoginFallback() }
-                        .onSuccess { loginHandle = it }
-                        .onFailure { e ->
-                            if (e is CancellationException) throw e
-                            state = AgyBindState.Failed(
-                                e.message ?: e.javaClass.simpleName,
-                            )
-                        }
+                // plain no-browser sign-in form, never looping infinitely.
+                if (loginFallbackUsed) {
+                    loginHandle = null
+                    state = AgyBindState.Failed("login command is not supported by remote agy")
+                } else {
+                    loginFallbackUsed = true
+                    loginHandle = null
+                    scope.launch {
+                        runCatching { latestClient.startLoginFallback() }
+                            .onSuccess { loginHandle = it }
+                            .onFailure { e ->
+                                if (e is CancellationException) throw e
+                                state = AgyBindState.Failed(
+                                    e.message ?: e.javaClass.simpleName,
+                                )
+                            }
+                    }
                 }
             },
         )
@@ -746,6 +812,7 @@ private fun AgyLoginDialog(
     val exitCode by handle.exitCode.collectAsState()
     var code by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf(false) }
+    var submitError by remember { mutableStateOf<String?>(null) }
     var timedOut by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableStateOf(AGY_BIND_TIMEOUT_MS / 1000) }
 
@@ -823,9 +890,13 @@ private fun AgyLoginDialog(
                         QrCodeImage(url)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)),
-                                )
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                                    )
+                                }.onFailure { e ->
+                                    submitError = e.message ?: e.javaClass.simpleName
+                                }
                             }) { Text(stringResource(R.string.agy_bind_open_browser)) }
                             OutlinedButton(onClick = {
                                 val clipboard = context.getSystemService(
@@ -836,13 +907,23 @@ private fun AgyLoginDialog(
                         }
                         OutlinedTextField(
                             value = code,
-                            onValueChange = { code = it },
+                            onValueChange = {
+                                code = it
+                                submitError = null
+                            },
                             label = { Text(stringResource(R.string.agy_bind_code_label)) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             enabled = !submitted,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        submitError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         if (submitted) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -864,9 +945,14 @@ private fun AgyLoginDialog(
                         val pasted = code
                         code = ""
                         submitted = true
+                        submitError = null
                         scope.launch {
                             runCatching { handle.submitCode(pasted) }
-                                .onFailure { submitted = false }
+                                .onFailure { e ->
+                                    if (e is CancellationException) throw e
+                                    submitted = false
+                                    submitError = e.message ?: e.javaClass.simpleName
+                                }
                         }
                     },
                 ) { Text(stringResource(R.string.agy_bind_code_submit)) }

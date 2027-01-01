@@ -139,7 +139,6 @@ private suspend fun updateProvider(
         balanceOption = balance ?: provider.balanceOption,
     )
     recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider)
-    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(updated) }
     return providerOk(buildJsonObject {
         put("ok", true)

@@ -359,4 +359,36 @@ class ChatGPTAccountRepositoryTest {
         assertEquals(1, decoded.accounts.size)
         assertEquals("account-1", decoded.accounts[0].chatgptAccountId)
     }
+
+    @Test
+    fun `forceRefresh reuses rotated token when failedAccessToken is stale`() = runBlocking {
+        var httpCalls = 0
+        val store = FakeStore(
+            ChatGPTAccountState(
+                entries = listOf(
+                    ChatGPTAccountEntry(
+                        registration = ChatGPTRegistration(
+                            clientId = "oaiapp_abc123",
+                            planUsageGranted = true,
+                        ),
+                        credential = ChatGPTCredential(
+                            accessToken = "access-rotated",
+                            refreshToken = "refresh-2",
+                            expiresAt = 2_000_000L,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                httpCalls++
+                jsonResponse(chain, 200, """{"access_token":"access-3","expires_in":3600}""")
+            }
+            .build()
+        val repository = repository(store, client, now = 1_000_000L)
+        val session = repository.forceRefresh("oaiapp_abc123", failedAccessToken = "access-old")
+        assertEquals("access-rotated", session.accessToken)
+        assertEquals(0, httpCalls)
+    }
 }

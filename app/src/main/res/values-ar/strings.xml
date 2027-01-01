@@ -5661,6 +5661,9 @@
     <string name="approval_undo_title">تغييرات الإعدادات الأخيرة</string>
     <string name="approval_undo_action">تراجع</string>
     <string name="approval_grants_empty">لا توجد أذونات في هذه المحادثة</string>
+    <string name="approval_protection_badge">الحماية</string>
+    <string name="approval_taint_clear">مسح</string>
+    <string name="approval_grants_revoke_all">إلغاء الكل</string>
     <string name="temporary_chat_leave_title">مغادرة المحادثة المؤقتة؟</string>
     <string name="temporary_chat_leave_message">سيتم التخلص من الرسائل والمرفقات المؤقتة في هذه المحادثة نهائياً.</string>
     <string name="temporary_chat_leave_confirm">تجاهل ومغادرة</string>

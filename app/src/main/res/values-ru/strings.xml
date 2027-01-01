@@ -5658,6 +5658,9 @@
     <string name="approval_undo_title">Недавние изменения настроек</string>
     <string name="approval_undo_action">Отменить</string>
     <string name="approval_grants_empty">В этом чате нет разрешений</string>
+    <string name="approval_protection_badge">Защита</string>
+    <string name="approval_taint_clear">Сбросить</string>
+    <string name="approval_grants_revoke_all">Отозвать все</string>
     <string name="temporary_chat_leave_title">Выйти из временного чата?</string>
     <string name="temporary_chat_leave_message">Сообщения и временные вложения в этом чате будут безвозвратно удалены.</string>
     <string name="temporary_chat_leave_confirm">Удалить и выйти</string>

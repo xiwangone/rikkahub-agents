@@ -16,11 +16,12 @@ import kotlinx.serialization.json.contentOrNull
  */
 object ApprovalTarget {
 
-    private val targetScopedPrefixes = listOf("workspace_", "ssh_", "sftp_", "acp_")
+    private val targetScopedPrefixes = listOf("workspace_", "ssh_", "sftp_", "acp_", "manage_provider")
 
     // 按优先级取第一个非空字段：稳定 id 优先于可改名。
     private val targetFields = listOf(
-        "workspace_id", "workspace", "host_id", "host_name", "host", "name", "server", "profile",
+        "workspace_id", "workspace", "host_id", "host_name", "host",
+        "provider_id", "provider", "name", "server", "profile",
     )
 
     fun extract(toolName: String, inputJson: String?): String? {
@@ -40,37 +41,45 @@ object ApprovalTarget {
 }
 
 /**
- * 外部网页污染轻标记：本会话抓过外部网页内容后打标，顶栏可见。
- * 只做提示不硬拦——高敏操作本来就逐次弹卡，标记让用户多看一眼。
- * 进程内内存态，会话结束 / 进程重启自然清零。
+ * 外部网页污染轻标记：本会话抓过外部网页内容后打标并递增单调序号，顶栏可见。
+ * 只对 NO_ALWAYS_ALLOW 高敏工具使污染前的会话放行失效（再确认一次即可继续会话放行），
+ * 常规工具不受影响、不增弹窗。进程内内存态，会话结束 / 进程重启自然清零。
  */
 object ExternalWebTaint {
 
-    val webTools = setOf("search_web", "scrape_web", "web_fetch", "browser_open", "browser_navigate")
+    val webTools: Set<String> = setOf("search_web", "scrape_web", "web_fetch") +
+        (me.rerere.rikkahub.browser.BrowserToolDefaults.ALL_TOOLS -
+            me.rerere.rikkahub.browser.BrowserToolDefaults.DONE)
 
-    private val tainted: MutableSet<String> =
-        java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val seq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val taintedAtSeq = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val _flow = MutableStateFlow<Set<String>>(emptySet())
     val flow: StateFlow<Set<String>> = _flow.asStateFlow()
 
+    /** 单调序号：供会话授权与污染标记比较先后顺序，不依赖系统时钟。 */
+    fun nextSeq(): Long = seq.incrementAndGet()
+
     fun markIfWebTool(conversationId: Uuid, toolName: String) {
         if (toolName !in webTools) return
-        if (tainted.add(conversationId.toString())) {
-            _flow.value = tainted.toSet()
-        }
+        taintedAtSeq[conversationId.toString()] = nextSeq()
+        _flow.value = taintedAtSeq.keys.toSet()
     }
 
-    fun isTainted(conversationId: Uuid): Boolean = conversationId.toString() in tainted
+    fun isTainted(conversationId: Uuid): Boolean =
+        taintedAtSeq.containsKey(conversationId.toString())
+
+    fun taintedSeq(conversationId: Uuid): Long? =
+        taintedAtSeq[conversationId.toString()]
 
     fun clearChat(conversationId: Uuid) {
-        if (tainted.remove(conversationId.toString())) {
-            _flow.value = tainted.toSet()
+        if (taintedAtSeq.remove(conversationId.toString()) != null) {
+            _flow.value = taintedAtSeq.keys.toSet()
         }
     }
 
     fun clearAll() {
-        tainted.clear()
+        taintedAtSeq.clear()
         _flow.value = emptySet()
     }
 }

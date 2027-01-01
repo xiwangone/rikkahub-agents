@@ -18,8 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object ToolApprovalAllowList {
 
-    private val perChat: MutableSet<String> =
-        java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val perChat = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val _grantsFlow = MutableStateFlow<Set<String>>(emptySet())
 
@@ -27,7 +26,7 @@ object ToolApprovalAllowList {
     val grantsFlow: StateFlow<Set<String>> = _grantsFlow.asStateFlow()
 
     private fun publish() {
-        _grantsFlow.value = perChat.toSet()
+        _grantsFlow.value = perChat.keys.toSet()
     }
 
     private fun key(conversationId: Uuid, toolName: String, target: String? = null): String =
@@ -41,14 +40,37 @@ object ToolApprovalAllowList {
      * True iff "Allow for this chat" has been granted for [toolName] in [conversationId].
      * 带 [target] 时只认同目标的授权（防多工作区 / 多主机串台）；无目标的旧授权
      * （非远程工具、回退路径）仍匹配任意目标，保持既有行为。
+     * [requirePostTaint] 为 true 时（仅用于 NO_ALWAYS_ALLOW 高敏工具），
+     * 若本会话抓过外部网页且授权早于该污染标记，则要求重新确认一次。
      */
-    fun isAllowedForChat(conversationId: Uuid, toolName: String, target: String? = null): Boolean =
-        perChat.contains(key(conversationId, toolName)) ||
-            (!target.isNullOrBlank() && perChat.contains(key(conversationId, toolName, target)))
+    fun isAllowedForChat(
+        conversationId: Uuid,
+        toolName: String,
+        target: String? = null,
+        requirePostTaint: Boolean = false,
+    ): Boolean {
+        val unscopedSeq = perChat[key(conversationId, toolName)]
+        val scopedSeq = if (!target.isNullOrBlank()) {
+            perChat[key(conversationId, toolName, target)]
+        } else {
+            null
+        }
+        val grantedSeq = when {
+            unscopedSeq != null && scopedSeq != null -> maxOf(unscopedSeq, scopedSeq)
+            unscopedSeq != null -> unscopedSeq
+            scopedSeq != null -> scopedSeq
+            else -> return false
+        }
+        if (requirePostTaint) {
+            val taintedSeq = ExternalWebTaint.taintedSeq(conversationId)
+            if (taintedSeq != null && grantedSeq <= taintedSeq) return false
+        }
+        return true
+    }
 
     /** Record an "Allow for this chat" grant, optionally scoped to one [target]. */
     fun grantForChat(conversationId: Uuid, toolName: String, target: String? = null) {
-        perChat.add(key(conversationId, toolName, target))
+        perChat[key(conversationId, toolName, target)] = ExternalWebTaint.nextSeq()
         publish()
     }
 
@@ -56,7 +78,8 @@ object ToolApprovalAllowList {
      *  chat reset path so a new conversation starts with a clean slate. */
     fun clearChat(conversationId: Uuid) {
         val prefix = "${conversationId}::"
-        perChat.removeIf { it.startsWith(prefix) }
+        perChat.keys.removeIf { it.startsWith(prefix) }
+        ExternalWebTaint.clearChat(conversationId)
         publish()
     }
 
@@ -64,6 +87,7 @@ object ToolApprovalAllowList {
      *  status entry's turn-all-off action. */
     fun clearAll() {
         perChat.clear()
+        ExternalWebTaint.clearAll()
         publish()
     }
 
@@ -82,7 +106,7 @@ object ToolApprovalAllowList {
     /** Structured snapshot of every grant for [conversationId], sorted for display. */
     fun listGrantsForChat(conversationId: Uuid): List<Grant> {
         val prefix = "${conversationId}::"
-        return perChat.asSequence()
+        return perChat.keys.asSequence()
             .filter { it.startsWith(prefix) }
             .map { it.removePrefix(prefix) }
             .map { rest ->
@@ -101,7 +125,7 @@ object ToolApprovalAllowList {
      *  UI surface so it can render one row per active grant + a revoke button. */
     fun listForChat(conversationId: Uuid): List<String> {
         val prefix = "${conversationId}::"
-        return perChat.asSequence()
+        return perChat.keys.asSequence()
             .filter { it.startsWith(prefix) }
             .map { it.removePrefix(prefix) }
             .sorted()

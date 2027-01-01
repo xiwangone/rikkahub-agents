@@ -5653,6 +5653,9 @@
     <string name="approval_undo_title">最近配置變更</string>
     <string name="approval_undo_action">撤銷</string>
     <string name="approval_grants_empty">本會話暫無放行項</string>
+    <string name="approval_protection_badge">防護狀態</string>
+    <string name="approval_taint_clear">清除</string>
+    <string name="approval_grants_revoke_all">全部撤回</string>
     <string name="temporary_chat_leave_title">離開臨時對話？</string>
     <string name="temporary_chat_leave_message">此臨時對話中的訊息與暫存附件將會立即捨棄且無法復原。</string>
     <string name="temporary_chat_leave_confirm">捨棄並離開</string>

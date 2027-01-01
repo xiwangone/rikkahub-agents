@@ -210,14 +210,15 @@ class OpenAIProvider(
             builder.get()
         }
         val request = builder.build()
-        val response = shortClient.newCall(request).await()
-        if (!response.isSuccessful) {
-            error("Failed to get balance: ${response.code} ${response.body.string()}")
+        shortClient.newCall(request).await().use { response ->
+            val bodyStr = response.body.string()
+            if (!response.isSuccessful) {
+                val safeBody = if (key.isNotBlank()) bodyStr.replace(key, "[REDACTED]") else bodyStr
+                error("Failed to get balance: ${response.code} ${safeBody.take(500)}")
+            }
+            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+            formatBalance(bodyJson, providerSetting.balanceOption)
         }
-
-        val bodyStr = response.body.string()
-        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-        formatBalance(bodyJson, providerSetting.balanceOption)
     }
 
     override suspend fun streamText(

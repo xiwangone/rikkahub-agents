@@ -380,8 +380,17 @@ internal fun sandboxEntryOf(
     area: WorkspaceStorageArea,
     path: String,
 ): WorkspaceFileEntry {
-    val relative = relativeSessionPath(path)
-    val absolute = sandboxAbsolutePath(area, relative)
+    val trimmed = path.trim()
+    val absolute = if (area == WorkspaceStorageArea.LINUX && trimmed.startsWith("/")) {
+        trimmed
+    } else {
+        sandboxAbsolutePath(area, relativeSessionPath(trimmed))
+    }
+    val entryPath = if (area == WorkspaceStorageArea.LINUX && trimmed.startsWith("/")) {
+        trimmed
+    } else {
+        relativeSessionPath(trimmed)
+    }
     val result = sandboxShell(
         provider,
         sessionId,
@@ -390,8 +399,8 @@ internal fun sandboxEntryOf(
     if (result.exitCode != 0) throw IOException("Sandbox entry not found: $path")
     val parts = result.stdout.trim().split('\t')
     return WorkspaceFileEntry(
-        path = relative,
-        name = relative.substringAfterLast('/'),
+        path = entryPath,
+        name = entryPath.trimEnd('/').substringAfterLast('/'),
         isDirectory = parts.getOrNull(0)?.contains("directory") == true,
         sizeBytes = parts.getOrNull(1)?.toLongOrNull() ?: 0,
         updatedAt = (parts.getOrNull(2)?.toLongOrNull() ?: 0) * 1000,

@@ -89,14 +89,14 @@ class E2bSandboxProvider(
 
     private data class SessionInfo(
         val workspaceId: String,
-        var state: SandboxSessionState,
-        var envdAccessToken: String? = null,
-        var domain: String? = null,
-        var createdAtMs: Long = 0,
-        var lastActiveAtMs: Long = 0,
+        @Volatile var state: SandboxSessionState,
+        @Volatile var envdAccessToken: String? = null,
+        @Volatile var domain: String? = null,
+        @Volatile var createdAtMs: Long = 0,
+        @Volatile var lastActiveAtMs: Long = 0,
         /** 服务侧闲置到期时刻；0 表示未知（进程重启后接手的既有会话）。 */
-        var expiresAtMs: Long = 0,
-        var lastRenewAttemptMs: Long = 0,
+        @Volatile var expiresAtMs: Long = 0,
+        @Volatile var lastRenewAttemptMs: Long = 0,
     ) {
         /** 正在为终端续期，避免活动回调并发重复 connect。 */
         val renewing = AtomicBoolean(false)
@@ -674,9 +674,17 @@ class E2bSandboxProvider(
     }
 
     private fun envdBaseUrl(sessionId: String): String {
+        require(SAFE_SANDBOX_ID_RE.matches(sessionId)) {
+            "Invalid sandbox session id: ${sessionId.take(64)}"
+        }
         val domain = sessions[sessionId]?.domain
+        if (domain != null) {
+            require(isValidEnvdDomain(domain)) {
+                "Invalid sandbox envd domain: ${domain.take(128)}"
+            }
+            return "https://$ENVD_PORT-$sessionId.$domain"
+        }
         return when {
-            domain != null -> "https://$ENVD_PORT-$sessionId.$domain"
             dialect == SandboxDialect.CUSTOM -> "$baseUrl/sandboxes/${urlEncode(sessionId)}/envd"
             else -> "https://$ENVD_PORT-$sessionId.$DEFAULT_DOMAIN"
         }
@@ -754,12 +762,21 @@ class E2bSandboxProvider(
         private const val KEEPALIVE_SECONDS = 50L
         private const val START_TIMEOUT_SECONDS = 60L
         private const val RENEW_RETRY_MS = 5_000L
+        private val SAFE_SANDBOX_ID_RE = Regex("^[A-Za-z0-9._-]{1,128}$")
         private val TERMINAL_ENVS = mapOf(
             "TERM" to "xterm-256color",
             "LANG" to "C.UTF-8",
             "LC_ALL" to "C.UTF-8",
         )
     }
+}
+
+private val SAFE_ENVD_DOMAIN_RE = Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
+
+private fun isValidEnvdDomain(domain: String): Boolean {
+    if (domain.isBlank() || domain.length > 253 || domain.contains("..")) return false
+    if (domain.startsWith('.') || domain.endsWith('.')) return false
+    return SAFE_ENVD_DOMAIN_RE.matches(domain)
 }
 
 /** PTY 尺寸的 JSON 写法（envd 的 size 对象）。 */

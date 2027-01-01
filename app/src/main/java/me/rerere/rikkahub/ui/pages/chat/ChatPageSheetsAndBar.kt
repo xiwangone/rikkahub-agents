@@ -684,7 +684,7 @@ internal fun TopBar(
 
 /**
  * 顶栏已放行徽章：本会话有会话级授权、外部网页标记或可撤销配置变更时显示，
- * 点开清单可单项撤回授权 / 撤销配置。无任何一项时不占位、不打扰。
+ * 点开清单可单项撤回授权 / 清除网页标记 / 撤销配置。无任何一项时不占位、不打扰。
  */
 @Composable
 private fun TopBarApprovalBadge(conversationId: Uuid) {
@@ -700,7 +700,11 @@ private fun TopBarApprovalBadge(conversationId: Uuid) {
     val tainted = conversationId.toString() in taintedFlow
     if (grants.isEmpty() && !tainted && undoFlow.isEmpty()) return
     var showDialog by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val badgeText = if (grants.isNotEmpty()) {
+        stringResource(R.string.approval_grants_badge, grants.size)
+    } else {
+        stringResource(R.string.approval_protection_badge)
+    }
     androidx.compose.material3.Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -708,96 +712,139 @@ private fun TopBarApprovalBadge(conversationId: Uuid) {
         modifier = Modifier.clickable { showDialog = true },
     ) {
         Text(
-            text = stringResource(R.string.approval_grants_badge, grants.size),
+            text = badgeText,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
     if (showDialog) {
-        AlertDialog(
-            onDismissRequest = { showDialog = false },
-            title = { Text(stringResource(R.string.approval_grants_title)) },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (tainted) {
+        TopBarApprovalDialog(
+            conversationId = conversationId,
+            grants = grants,
+            tainted = tainted,
+            undoEntries = undoFlow,
+            onDismiss = { showDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun TopBarApprovalDialog(
+    conversationId: Uuid,
+    grants: List<me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList.Grant>,
+    tainted: Boolean,
+    undoEntries: List<me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.Entry>,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.approval_grants_title)) },
+        text = {
+            me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent {
+                if (tainted) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(
                             text = stringResource(R.string.approval_grants_tainted),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
                         )
+                        TextButton(
+                            onClick = {
+                                me.rerere.rikkahub.data.ai.tools.ExternalWebTaint
+                                    .clearChat(conversationId)
+                            },
+                        ) {
+                            Text(stringResource(R.string.approval_taint_clear))
+                        }
                     }
-                    if (grants.isEmpty()) {
+                }
+                if (grants.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.approval_grants_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                grants.forEach { grant ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(
-                            text = stringResource(R.string.approval_grants_empty),
+                            text = if (grant.target == null) {
+                                grant.toolName
+                            } else {
+                                "${grant.toolName} @ ${grant.target}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
                         )
+                        TextButton(
+                            onClick = {
+                                me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
+                                    .revokeForChat(conversationId, grant.toolName, grant.target)
+                            },
+                        ) {
+                            Text(stringResource(R.string.approval_grants_revoke))
+                        }
                     }
-                    grants.forEach { grant ->
+                }
+                if (undoEntries.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(R.string.approval_undo_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    undoEntries.forEach { entry ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = if (grant.target == null) {
-                                    grant.toolName
-                                } else {
-                                    "${grant.toolName} @ ${grant.target}"
-                                },
+                                text = entry.label,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
                                 onClick = {
-                                    me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
-                                        .revokeForChat(conversationId, grant.toolName, grant.target)
+                                    scope.launch {
+                                        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
+                                            .undo(entry.id)
+                                    }
                                 },
                             ) {
-                                Text(stringResource(R.string.approval_grants_revoke))
-                            }
-                        }
-                    }
-                    if (undoFlow.isNotEmpty()) {
-                        HorizontalDivider()
-                        Text(
-                            text = stringResource(R.string.approval_undo_title),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        undoFlow.forEach { entry ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = entry.label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
-                                                .undo(entry.id)
-                                        }
-                                    },
-                                ) {
-                                    Text(stringResource(R.string.approval_undo_action))
-                                }
+                                Text(stringResource(R.string.approval_undo_action))
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDialog = false }) {
-                    Text(stringResource(R.string.chat_page_cancel))
+            }
+        },
+        dismissButton = if (grants.isNotEmpty()) {
+            {
+                TextButton(
+                    onClick = {
+                        me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
+                            .clearChat(conversationId)
+                    },
+                ) {
+                    Text(stringResource(R.string.approval_grants_revoke_all))
                 }
-            },
-        )
-    }
+            }
+        } else {
+            null
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.chat_page_cancel))
+            }
+        },
+    )
 }
 
 /**

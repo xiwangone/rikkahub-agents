@@ -665,6 +665,9 @@ internal object SandboxIdleScheduler {
     private val tracker = SandboxIdleTracker()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pauseActions = mutableMapOf<String, suspend () -> Unit>()
+    private val generations = mutableMapOf<String, Long>()
+    private val retryCounts = mutableMapOf<String, Int>()
+    private var nextGeneration = 0L
     private var loopStarted = false
 
     @Synchronized
@@ -675,6 +678,9 @@ internal object SandboxIdleScheduler {
             forget(sessionId)
             return
         }
+        val gen = ++nextGeneration
+        generations[sessionId] = gen
+        retryCounts.remove(sessionId)
         tracker.touch(sessionId, idleSeconds, System.currentTimeMillis())
         pauseActions[sessionId] = {
             val current = repository.dao.getById(workspace.id)
@@ -692,6 +698,8 @@ internal object SandboxIdleScheduler {
     fun forget(sessionId: String) {
         tracker.forget(sessionId)
         pauseActions.remove(sessionId)
+        generations.remove(sessionId)
+        retryCounts.remove(sessionId)
     }
 
     /** 详情页闲置倒计时；本进程未登记活动时为 null。 */
@@ -706,28 +714,61 @@ internal object SandboxIdleScheduler {
             delay(waitMillis)
             val due = tracker.pollDue(System.currentTimeMillis())
             due.forEach { sessionId ->
-                val action = synchronized(this) { pauseActions.remove(sessionId) }
-                    ?: return@forEach
+                val snapshot = synchronized(this) {
+                    val action = pauseActions.remove(sessionId) ?: return@synchronized null
+                    val gen = generations[sessionId] ?: return@synchronized null
+                    action to gen
+                } ?: return@forEach
+                val (action, gen) = snapshot
                 runCatching { action() }
                     .onFailure { failure ->
                         if (failure is CancellationException) throw failure
-                        AppLog.w(
-                            "WorkspaceRepository",
-                            "idle pause failed for sandbox $sessionId, retry in 60s: ${failure.message}",
-                        )
-                        synchronized(this) {
-                            tracker.touch(sessionId, RETRY_SECONDS, System.currentTimeMillis())
-                            pauseActions[sessionId] = action
-                        }
+                        scheduleRetryIfStillActive(sessionId, gen, action, failure)
                     }
                     .onSuccess {
+                        synchronized(this) {
+                            if (generations[sessionId] == gen) {
+                                generations.remove(sessionId)
+                                retryCounts.remove(sessionId)
+                            }
+                        }
                         AppLog.i("WorkspaceRepository", "idle sandbox paused: $sessionId")
                     }
             }
         }
     }
 
+    @Synchronized
+    private fun scheduleRetryIfStillActive(
+        sessionId: String,
+        gen: Long,
+        action: suspend () -> Unit,
+        failure: Throwable,
+    ) {
+        // 若暂停期间会话已被 forget 或重新 touch，不覆盖新状态、不复活已忘条目。
+        if (generations[sessionId] != gen) return
+        val attempt = (retryCounts[sessionId] ?: 0) + 1
+        if (attempt > MAX_RETRY_ATTEMPTS) {
+            generations.remove(sessionId)
+            retryCounts.remove(sessionId)
+            AppLog.w(
+                "WorkspaceRepository",
+                "idle pause failed $MAX_RETRY_ATTEMPTS times for sandbox $sessionId, giving up: ${failure.message}",
+            )
+            return
+        }
+        retryCounts[sessionId] = attempt
+        val backoffSeconds = RETRY_SECONDS * attempt
+        AppLog.w(
+            "WorkspaceRepository",
+            "idle pause failed for sandbox $sessionId (attempt $attempt/$MAX_RETRY_ATTEMPTS), retry in ${backoffSeconds}s: ${failure.message}",
+        )
+        tracker.touch(sessionId, backoffSeconds, System.currentTimeMillis())
+        pauseActions[sessionId] = action
+    }
+
     private const val MIN_POLL_MILLIS = 1_000L
     private const val MAX_POLL_MILLIS = 30_000L
     private const val RETRY_SECONDS = 60
+    private const val MAX_RETRY_ATTEMPTS = 5
 }

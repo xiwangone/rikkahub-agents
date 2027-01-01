@@ -5654,6 +5654,9 @@
     <string name="approval_undo_title">최근 설정 변경</string>
     <string name="approval_undo_action">실행 취소</string>
     <string name="approval_grants_empty">이 대화에 허용 항목이 없습니다</string>
+    <string name="approval_protection_badge">보호 상태</string>
+    <string name="approval_taint_clear">지우기</string>
+    <string name="approval_grants_revoke_all">모두 철회</string>
     <string name="temporary_chat_leave_title">임시 대화를 나가시겠습니까?</string>
     <string name="temporary_chat_leave_message">이 임시 대화의 메시지와 임시 첨부 파일은 영구적으로 삭제됩니다.</string>
     <string name="temporary_chat_leave_confirm">삭제하고 나가기</string>

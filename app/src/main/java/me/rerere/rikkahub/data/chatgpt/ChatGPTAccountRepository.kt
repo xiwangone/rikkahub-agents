@@ -136,10 +136,19 @@ class ChatGPTAccountRepository internal constructor(
     }
 
     /** Forces a refresh, used to retry once after a 401 response. */
-    suspend fun forceRefresh(clientId: String): ChatGPTSession = mutex.withLock {
+    suspend fun forceRefresh(
+        clientId: String,
+        failedAccessToken: String? = null,
+    ): ChatGPTSession = mutex.withLock {
         val entry = state.entries.firstOrNull {
             it.registration.clientId == clientId && it.credential != null
         } ?: error("No ChatGPT account is signed in")
+        val currentToken = entry.credential?.accessToken
+        // Another concurrent 401 caller already rotated the token while we
+        // waited on the mutex: reuse the fresh token instead of refreshing twice.
+        if (failedAccessToken != null && currentToken != null && currentToken != failedAccessToken) {
+            return@withLock ChatGPTSession(entry.registration.clientId, currentToken)
+        }
         ensureFreshLocked(entry, force = true)
     }
 

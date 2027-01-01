@@ -105,6 +105,24 @@ internal fun sshWorkspaceDraftFromParams(
     )
 }
 
+private fun sshDraftFromSettings(name: String, s: SshWorkspaceSettings): SshWorkspaceDraft =
+    SshWorkspaceDraft(
+        name = name,
+        host = s.host,
+        port = s.port,
+        username = s.username,
+        authType = s.authType,
+        passwordRef = s.passwordRef ?: "",
+        privateKeyRef = s.privateKeyRef ?: "",
+        passphraseRef = s.passphraseRef ?: "",
+        remoteDir = s.remoteDir,
+        platform = s.platform,
+        hostKey = s.hostKey,
+        jumpHost = s.jumpHost ?: "",
+        jumpHostKey = s.jumpHostKey,
+        fallbackAddressTexts = s.fallbackAddresses.map { it.displayAddress(s.port) },
+    )
+
 private fun requiredText(p: JsonObject, key: String, existing: String?): String =
     p.optString(key)?.trim()?.takeIf { it.isNotEmpty() } ?: existing
         ?: throw IllegalArgumentException("$key is required for a new remote workspace")
@@ -245,11 +263,23 @@ private fun saveRemoteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<
         val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
         try {
             val target = resolveTarget(repo, p, excludedIds)
-            require(target == null || target.isSsh() || target.isSandbox()) {
-                "Not an SSH workspace: ${target?.label()} (local workspaces are not edited here)"
+            val isSelfHostedSandbox = target?.isSandbox() == true &&
+                runCatching { target.sandboxSettings().providerType == SandboxProviderType.SELF_HOSTED }
+                    .getOrDefault(false)
+            require(target == null || target.isSsh() || isSelfHostedSandbox) {
+                "Not an SSH workspace: ${target?.label()} (local and cloud sandbox workspaces are not edited here)"
             }
-            val draft = sshWorkspaceDraftFromParams(p, target?.name, target?.sshSettings())
+            val previousSsh = target?.sshSettings()
+            val previousName = target?.name
+            val draft = sshWorkspaceDraftFromParams(p, previousName, previousSsh)
             val saved = repo.saveSsh(target?.id, draft)
+            ConfigUndoStore.record("save_remote_workspace: ${saved.name}") {
+                if (target != null && previousSsh != null && previousName != null) {
+                    repo.saveSsh(target.id, sshDraftFromSettings(previousName, previousSsh))
+                } else if (target == null) {
+                    repo.delete(saved.id)
+                }
+            }
             ok {
                 put("success", true)
                 putWorkspaceFields(saved)
@@ -320,11 +350,19 @@ private fun saveSandboxWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set
                 createSandboxFromParams(repo, p, excludedIds)
             } else {
                 require(target.isSandbox()) { "Not a sandbox workspace: ${target.label()}" }
-                val config = sandboxConfigFromParams(p, target.sandboxSettings())
+                val previousConfig = target.sandboxSettings()
+                val previousName = target.name
+                val config = sandboxConfigFromParams(p, previousConfig)
                 var current = repo.updateSandboxConfig(target.id, config)
                 p.optString("name")?.trim()?.takeIf { it.isNotEmpty() && it != current.name }?.let { newName ->
                     repo.rename(current.id, newName)
                     current = repo.getById(current.id) ?: current
+                }
+                ConfigUndoStore.record("save_sandbox_workspace: ${current.name}") {
+                    repo.updateSandboxConfig(target.id, previousConfig)
+                    if (current.name != previousName) {
+                        repo.rename(target.id, previousName)
+                    }
                 }
                 p.optBoolean("allow_public_traffic")?.let { allowed ->
                     val result = repo.setSandboxPublicTraffic(

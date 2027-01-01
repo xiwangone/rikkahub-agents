@@ -1314,6 +1314,10 @@ internal class GenerationAgentRun(
         tool: UIMessagePart.Tool,
         output: List<UIMessagePart>,
     ): List<UIMessagePart> {
+        conversationId?.let { convId ->
+            me.rerere.rikkahub.data.ai.tools.ExternalWebTaint
+                .markIfWebTool(convId, tool.toolName)
+        }
         val hasShellAccess = tools.any { it.name == "workspace_shell" }
         val maskedResult = toolOutputProcessor.maskToolOutput(output)
         val turnBudget = (settings.toolOutputMaxChars * 3).coerceAtLeast(24_000)

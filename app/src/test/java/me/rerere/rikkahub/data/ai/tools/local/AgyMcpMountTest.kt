@@ -135,4 +135,57 @@ class AgyMcpMountTest {
         assertFalse(agyMcpIsTrashed("""{"endpoint":"https://example.com"}"""))
         assertFalse(agyMcpIsTrashed(""))
     }
+
+    @Test
+    fun httpServerRejectsAdversarialRequestsAndUnwindsOnClose() {
+        val server = AgyMcpHttpServer(FakeTools())
+        server.start()
+        try {
+            fun rawRequest(payload: String): String {
+                java.net.Socket("127.0.0.1", server.port).use { sock ->
+                    sock.soTimeout = 3_000
+                    sock.getOutputStream().write(payload.toByteArray(Charsets.UTF_8))
+                    sock.getOutputStream().flush()
+                    return sock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                }
+            }
+            val tok = server.token
+            assertTrue(rawRequest("GET /mcp HTTP/1.1\r\nAuthorization: Bearer $tok\r\n\r\n").startsWith("HTTP/1.1 405"))
+            assertTrue(rawRequest("POST /wrong HTTP/1.1\r\nAuthorization: Bearer $tok\r\nContent-Length: 2\r\n\r\n{}").startsWith("HTTP/1.1 404"))
+            assertTrue(rawRequest("POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}").startsWith("HTTP/1.1 401"))
+            assertTrue(rawRequest("POST /mcp HTTP/1.1\r\nAuthorization: $tok\r\nContent-Length: 2\r\n\r\n{}").startsWith("HTTP/1.1 401"))
+            assertTrue(
+                rawRequest("POST /mcp HTTP/1.1\r\nAuthorization: Bearer bad\r\nAuthorization: Bearer $tok\r\nContent-Length: 2\r\n\r\n{}")
+                    .startsWith("HTTP/1.1 401"),
+            )
+            val dupCl = rawRequest("POST /mcp HTTP/1.1\r\nAuthorization: Bearer $tok\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}")
+            assertTrue(dupCl.startsWith("HTTP/1.1 401") || dupCl.startsWith("HTTP/1.1 400"))
+            assertTrue(rawRequest("POST /mcp HTTP/1.1\r\nAuthorization: Bearer $tok\r\nContent-Length: 9999999\r\n\r\n").startsWith("HTTP/1.1 413"))
+
+            // Hold all 8 concurrency slots, then confirm excess connections get 503 immediately.
+            val held = (1..8).map {
+                java.net.Socket("127.0.0.1", server.port).also { s ->
+                    s.soTimeout = 3_000
+                    s.getOutputStream().write("POST /mcp HTTP/1.1\r\n".toByteArray(Charsets.UTF_8))
+                    s.getOutputStream().flush()
+                }
+            }
+            try {
+                Thread.sleep(150)
+                val busy = rawRequest("POST /mcp HTTP/1.1\r\nAuthorization: Bearer $tok\r\nContent-Length: 2\r\n\r\n{}")
+                assertTrue("Expected 503, got: $busy", busy.startsWith("HTTP/1.1 503"))
+                // Closing the server must unwind blocked client sockets immediately (not 30s).
+                val t0 = System.nanoTime()
+                server.close()
+                val eofRead = runCatching { held.first().getInputStream().read() }.getOrDefault(-1)
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000
+                assertTrue("Expected EOF or reset on close, got $eofRead", eofRead == -1)
+                assertTrue("Expected immediate unwind, took ${elapsedMs}ms", elapsedMs < 2_500)
+            } finally {
+                held.forEach { runCatching { it.close() } }
+            }
+        } finally {
+            server.close()
+        }
+    }
 }

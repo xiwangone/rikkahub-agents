@@ -728,17 +728,8 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
             .let(::normalizeArchivePath)
         val overwrite = obj.optBoolean("overwrite") ?: false
         guardArchivePair(source, destDir)?.let { return@Tool it }
-        val ins = openIn(context, source) ?: return@Tool arcErr("invalid_zip")
-
-        // Cheap probing pass (entry names only, `ins` above is left untouched for the real
-        // extraction below): decide whether entry names need GBK instead of UTF-8, see
-        // detectZipStreamEntryNameCharset. Any failure here (corrupt archive, read error) is
-        // deliberately swallowed in favor of UTF-8 — the real pass below hits the same error
-        // and already reports it correctly (invalid_zip / unzip_failed).
-        val entryNameCharset = runCatching { detectZipStreamEntryNameCharset { openIn(context, source) } }
-            .onFailure { if (it is CancellationException) throw it }.getOrDefault(Charsets.UTF_8)
-        // content:// destinations must be a granted tree directory; file:// destinations
-        // a plain directory. Both write per-entry via a small writer closure.
+        // Validate destination before opening the archive stream so early
+        // destination errors never leak an open InputStream/FD.
         val contentDestTree: DocumentFile? = if (isContent(destDir)) {
             ContentUriResolver.resolve(context, destDir)
                 ?: return@Tool listOf(UIMessagePart.Text(ContentUriResolver.notGrantedEnvelope(destDir)))
@@ -749,6 +740,11 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
                 if (!it.isDirectory) return@Tool arcErr("destination_unwritable")
             }
         } else null
+
+        // Cheap probing pass (entry names only) before opening the real extraction stream.
+        val entryNameCharset = runCatching { detectZipStreamEntryNameCharset { openIn(context, source) } }
+            .onFailure { if (it is CancellationException) throw it }.getOrDefault(Charsets.UTF_8)
+        val ins = openIn(context, source) ?: return@Tool arcErr("invalid_zip")
 
         val state = UnzipState()
         return@Tool try {

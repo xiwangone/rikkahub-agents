@@ -114,6 +114,10 @@ class ChatGPTOAuthManager(
             )
         } catch (error: IllegalStateException) {
             reportStartFailure(error, state, providerId)
+        } catch (error: IllegalArgumentException) {
+            reportStartFailure(error, state, providerId)
+        } catch (error: java.io.IOException) {
+            reportStartFailure(error, state, providerId)
         } catch (error: android.content.ActivityNotFoundException) {
             reportStartFailure(error, state, providerId)
         }
@@ -142,10 +146,19 @@ class ChatGPTOAuthManager(
 
     @Synchronized
     private fun stopCallbackServer() {
-        runCatching { server?.stop(100, 500) }
+        val current = server
         server = null
         sessions.clear()
-        OAuthCallbackPortLock.release(LOCK_OWNER)
+        if (current != null) {
+            // Stop the embedded server off the caller thread (startLogin runs on UI thread)
+            // and release the port lock only after the socket finishes closing.
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { current.stop(100, 500) }
+                OAuthCallbackPortLock.release(LOCK_OWNER)
+            }
+        } else {
+            OAuthCallbackPortLock.release(LOCK_OWNER)
+        }
     }
 
     private fun stopCallbackServerIfIdle() {
@@ -228,6 +241,8 @@ class ChatGPTOAuthManager(
                                     } catch (failure: IllegalArgumentException) {
                                         reportLoginFailure(failure, session)
                                     } catch (failure: IllegalStateException) {
+                                        reportLoginFailure(failure, session)
+                                    } catch (failure: java.security.GeneralSecurityException) {
                                         reportLoginFailure(failure, session)
                                     } finally {
                                         stopCallbackServerIfIdle()

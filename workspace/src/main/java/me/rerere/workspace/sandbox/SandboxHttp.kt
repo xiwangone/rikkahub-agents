@@ -127,8 +127,12 @@ class UrlConnectionSandboxTransport : SandboxHttpTransport {
         try {
             connection.instanceFollowRedirects = false
             connection.requestMethod = request.method
-            connection.connectTimeout = request.timeoutMillis.toInt()
-            connection.readTimeout = request.timeoutMillis.toInt()
+            val clampedTimeout = request.timeoutMillis.coerceIn(
+                MIN_SANDBOX_TIMEOUT_MS,
+                MAX_SANDBOX_TIMEOUT_MS,
+            ).toInt()
+            connection.connectTimeout = clampedTimeout
+            connection.readTimeout = clampedTimeout
             request.headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             val body = request.body
             if (body != null) {
@@ -146,7 +150,7 @@ class UrlConnectionSandboxTransport : SandboxHttpTransport {
                 )
             }
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val bytes = stream?.use { readCappedBytes(it, MAX_SANDBOX_RESPONSE_BYTES) } ?: ByteArray(0)
             val headers = connection.headerFields.entries
                 .filter { it.key != null }
                 .associate { (it.key as String) to it.value.joinToString(",") }
@@ -157,10 +161,30 @@ class UrlConnectionSandboxTransport : SandboxHttpTransport {
     }
 }
 
+private const val MIN_SANDBOX_TIMEOUT_MS = 1_000L
+private const val MAX_SANDBOX_TIMEOUT_MS = 300_000L
+private const val MAX_SANDBOX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+private fun readCappedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > maxBytes) {
+            throw IOException("Sandbox HTTP response exceeds $maxBytes bytes limit")
+        }
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
 /**
  * 校验用户填写的沙箱 endpoint：https 任意主机；明文 http 只放行
- * 回环与私网地址（自建服务在内网的常见形态），公网 http 一律拒绝——
- * API key 会以明文过公网。返回规范化后的 base（去尾部斜杠）。
+ * 回环与私网地址（自建服务在内网的常见形态），公网 http 与链路本地元数据网段一律拒绝——
+ * API key 会以明文过公网，169.254.0.0/16 会触达云主机元数据服务。返回规范化后的 base（去尾部斜杠）。
  */
 fun requireSandboxEndpoint(raw: String): String {
     val trimmed = raw.trim().trimEnd('/')
@@ -182,7 +206,7 @@ fun requireSandboxEndpoint(raw: String): String {
     return trimmed
 }
 
-/** 回环 / 私网 / 链路本地判定（字面量 IP 与 localhost，不做 DNS 解析）。 */
+/** 回环 / 私网判定（字面量 IP 与 localhost，不做 DNS 解析；排除 169.254.0.0/16 链路本地元数据网段）。 */
 fun isLoopbackOrPrivateHost(host: String): Boolean {
     val normalized = host.lowercase().removeSurrounding("[", "]")
     if (normalized == "localhost" || normalized.endsWith(".localhost")) return true
@@ -195,6 +219,5 @@ fun isLoopbackOrPrivateHost(host: String): Boolean {
     return a == 127 || // loopback 127.0.0.0/8
         a == 10 || // private 10.0.0.0/8
         (a == 172 && b in 16..31) || // private 172.16.0.0/12
-        (a == 192 && b == 168) || // private 192.168.0.0/16
-        (a == 169 && b == 254) // link-local 169.254.0.0/16
+        (a == 192 && b == 168) // private 192.168.0.0/16
 }

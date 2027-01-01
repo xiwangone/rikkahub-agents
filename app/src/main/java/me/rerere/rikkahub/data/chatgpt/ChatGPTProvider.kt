@@ -47,7 +47,7 @@ class ChatGPTProvider(
         var response = fetchModels(session)
         if (response.code == 401) {
             response.body.string()
-            session = repository.forceRefresh(session.clientId)
+            session = repository.forceRefresh(session.clientId, failedAccessToken = session.accessToken)
             response = fetchModels(session)
         }
         val body = response.body.string()
@@ -110,7 +110,7 @@ class ChatGPTProvider(
             // One refresh-and-retry on 401, but only before any output has
             // reached the collector so a partial reply is never duplicated.
             if (emitted || error.statusCode != 401) throw error
-            session = repository.forceRefresh(session.clientId)
+            session = repository.forceRefresh(session.clientId, failedAccessToken = session.accessToken)
             streamOnce(providerSetting, session, messages, params).collect { chunk ->
                 emit(chunk)
             }

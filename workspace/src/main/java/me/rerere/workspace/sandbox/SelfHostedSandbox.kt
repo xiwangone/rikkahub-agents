@@ -477,16 +477,32 @@ private class SandboxMarkerStore(
 
     fun read(sessionId: String): SandboxSessionMarker? {
         val out = ByteArrayOutputStream()
-        val ok = runCatching {
+        try {
             hostBackend.exportAbsoluteFile(markerPath(sessionId), out)
-        }.isSuccess
-        if (!ok) return null
+        } catch (_: java.io.FileNotFoundException) {
+            return null
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            if (isMissingMarkerMessage(e.message)) return null
+            throw e
+        } catch (e: java.io.IOException) {
+            if (isMissingMarkerMessage(e.message)) return null
+            throw e
+        }
         return runCatching {
             markerJson.decodeFromString(
                 SandboxSessionMarker.serializer(),
                 out.toString(Charsets.UTF_8.name()),
             )
         }.getOrNull()
+    }
+
+    private fun isMissingMarkerMessage(raw: String?): Boolean {
+        val msg = raw.orEmpty()
+        return msg.contains("no such file", ignoreCase = true) ||
+            msg.contains("not found", ignoreCase = true) ||
+            msg.contains("does not exist", ignoreCase = true)
     }
 
     private companion object {

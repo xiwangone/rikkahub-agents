@@ -192,6 +192,7 @@ fun AgyClientPage(hostName: String) {
     var connectGeneration by remember { mutableStateOf(0) }
     var eventsJob by remember { mutableStateOf<Job?>(null) }
     var reconnectJob by remember { mutableStateOf<Job?>(null) }
+    var stabilityResetJob by remember { mutableStateOf<Job?>(null) }
     var availableModes by remember { mutableStateOf<List<AcpSessionOption>>(emptyList()) }
     var currentMode by remember { mutableStateOf<String?>(null) }
     var availableModels by remember { mutableStateOf<List<AcpSessionOption>>(emptyList()) }
@@ -339,9 +340,10 @@ fun AgyClientPage(hostName: String) {
         // MCP endpoint and pending permissions belong to the old target.
         eventsJob?.cancel()
         eventsJob = null
-        runCatching { session?.close() }
+        stabilityResetJob?.cancel()
+        stabilityResetJob = null
+        closeAgyResourcesAsync(session, mcpServer)
         session = null
-        runCatching { mcpServer?.close() }
         mcpServer = null
         mcpServers = kotlinx.serialization.json.JsonArray(emptyList())
         pendingPermissions.clear()
@@ -444,8 +446,7 @@ fun AgyClientPage(hostName: String) {
         )
         openedRef = opened
         if (stale()) {
-            runCatching { opened.close() }
-            runCatching { mount?.close() }
+            closeAgyResourcesAsync(opened, mount)
             return
         }
         if (mount != null) {
@@ -465,7 +466,7 @@ fun AgyClientPage(hostName: String) {
                 folder.addNotice(
                     resources.getString(R.string.agy_mcp_mount_failed, resources.getString(R.string.agy_client_channel)),
                 )
-                mount.close()
+                closeAgyResourcesAsync(null, mount)
                 mountRef = null
                 mcpServer = null
             }
@@ -501,7 +502,7 @@ fun AgyClientPage(hostName: String) {
                         disconnected = true
                         val resumeId = sessionId
                         session = null
-                        runCatching { mcpServer?.close() }
+                        closeAgyResourcesAsync(null, mcpServer)
                         mcpServer = null
                         mcpServers = kotlinx.serialization.json.JsonArray(emptyList())
                         pendingPermissions.clear()
@@ -538,8 +539,7 @@ fun AgyClientPage(hostName: String) {
         }
         opened.initializeAndAuthenticate()
         if (stale()) {
-            runCatching { opened.close() }
-            runCatching { mountRef?.close() }
+            closeAgyResourcesAsync(opened, mountRef)
             return
         }
         val listResult = runCatching {
@@ -547,32 +547,52 @@ fun AgyClientPage(hostName: String) {
         }.getOrNull()
         if (listResult != null) sessions = acpParseSessionList(listResult)
         // Reconnect restores the same conversation via session/load so
-        // history replays into the existing list; only a fresh entry
-        // starts a new session.
+        // history replays into the existing list; if the remote session
+        // expired or cannot be reloaded, fall back to a fresh session.
+        var resumed = false
         val newResult = if (resumeSessionId != null) {
-            opened.request(
-                "session/load",
-                acpSessionLoadParams(resumeSessionId, cwd, mcpServers),
-            )
+            val loaded = runCatching {
+                opened.request(
+                    "session/load",
+                    acpSessionLoadParams(resumeSessionId, cwd, mcpServers),
+                )
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                AppLog.w("AgyClientPage", "session/load failed, falling back to session/new: ${e.message}")
+            }.getOrNull()
+            if (loaded != null) {
+                resumed = true
+                loaded
+            } else {
+                opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
+            }
         } else {
             opened.request("session/new", acpSessionNewParams(cwd, mcpServers))
         }
         if (stale()) {
-            runCatching { opened.close() }
-            runCatching { mountRef?.close() }
+            closeAgyResourcesAsync(opened, mountRef)
             return
         }
-        sessionId = resumeSessionId ?: newResult["sessionId"]?.let {
-            (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+        sessionId = if (resumed) {
+            resumeSessionId
+        } else {
+            newResult["sessionId"]?.let {
+                (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+            }
         }
         opened.activeSessionId = sessionId
         applySessionOptions(newResult)
         disconnected = false
-        reconnectAttempt = 0
-        if (resumeSessionId == null) applySessionDefaults(opened, sessionId)
+        // Only reset reconnect backoff once the session stays healthy, so a
+        // crash-looping remote agent does not spin without backoff.
+        stabilityResetJob?.cancel()
+        stabilityResetJob = scope.launch {
+            delay(15_000)
+            if (!stale() && !disconnected) reconnectAttempt = 0
+        }
+        if (!resumed) applySessionDefaults(opened, sessionId)
         } catch (e: CancellationException) {
-            runCatching { openedRef?.close() }
-            runCatching { mountRef?.close() }
+            closeAgyResourcesAsync(openedRef, mountRef)
             throw e
         } catch (e: me.rerere.rikkahub.data.ai.tools.local.AgyRemoteException) {
             AppLog.w("AgyClientPage", "connect failed: ${e.message}")
@@ -580,8 +600,7 @@ fun AgyClientPage(hostName: String) {
                 errorText = e.message ?: e.javaClass.simpleName
                 disconnected = true
             }
-            runCatching { openedRef?.close() }
-            runCatching { mountRef?.close() }
+            closeAgyResourcesAsync(openedRef, mountRef)
             if (session === openedRef) session = null
             if (mcpServer === mountRef) mcpServer = null
         } catch (e: java.io.IOException) {
@@ -590,8 +609,7 @@ fun AgyClientPage(hostName: String) {
                 errorText = e.message ?: e.javaClass.simpleName
                 disconnected = true
             }
-            runCatching { openedRef?.close() }
-            runCatching { mountRef?.close() }
+            closeAgyResourcesAsync(openedRef, mountRef)
             if (session === openedRef) session = null
             if (mcpServer === mountRef) mcpServer = null
         } catch (e: IllegalStateException) {
@@ -601,8 +619,7 @@ fun AgyClientPage(hostName: String) {
                 errorText = e.message ?: e.javaClass.simpleName
                 disconnected = true
             }
-            runCatching { openedRef?.close() }
-            runCatching { mountRef?.close() }
+            closeAgyResourcesAsync(openedRef, mountRef)
             if (session === openedRef) session = null
             if (mcpServer === mountRef) mcpServer = null
         } finally {
@@ -610,19 +627,31 @@ fun AgyClientPage(hostName: String) {
         }
     }
 
-    // 换通道 / 换直连端点必须重连，否则会继续挂在旧目标的会话上。
+    // 换通道 / 换直连端点必须重连并清空旧目标状态，否则旧对话会残留在新目标页面。
     val targetKey = listOf(
         settings.agyChannel, hostName, settings.agySandboxRoot,
         settings.agyDirectHost, settings.agyDirectPort, settings.agyDirectTokenRef,
     )
-    LaunchedEffect(targetKey) { connect() }
+    LaunchedEffect(targetKey) {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        stabilityResetJob?.cancel()
+        stabilityResetJob = null
+        reconnectAttempt = 0
+        sessionId = null
+        sessions = emptyList()
+        quotaLine = null
+        folder.clear()
+        refreshItems()
+        connect()
+    }
     DisposableEffect(Unit) {
         onDispose {
             connectGeneration++
             eventsJob?.cancel()
             reconnectJob?.cancel()
-            runCatching { session?.close() }
-            runCatching { mcpServer?.close() }
+            stabilityResetJob?.cancel()
+            closeAgyResourcesAsync(session, mcpServer)
         }
     }
     LaunchedEffect(items.size) {
@@ -1525,4 +1554,16 @@ private fun acpLocalizedModelName(name: String): String {
     val tier = acpModelTier(name) ?: return name
     val base = name.substringBefore(" (").trim()
     return base + " (" + acpModelTierLabel(tier) + ")"
+}
+
+/** Close an ACP session and its MCP server off the main thread to avoid NetworkOnMainThreadException. */
+private fun closeAgyResourcesAsync(
+    session: AgyClientSession?,
+    mcpServer: AgyMcpHttpServer?,
+) {
+    if (session == null && mcpServer == null) return
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        runCatching { session?.close() }
+        runCatching { mcpServer?.close() }
+    }
 }

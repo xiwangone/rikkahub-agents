@@ -493,6 +493,14 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
             )
         }
         repo.upsert(merged)
+        val previousHost = existing
+        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.record("save_ssh_host: ${merged.name}") {
+            if (previousHost != null) {
+                repo.upsert(previousHost)
+            } else {
+                repo.deleteByName(merged.name)
+            }
+        }
         listOf(UIMessagePart.Text(buildJsonObject {
             put("success", true)
             put("name", entity.name)
@@ -572,8 +580,10 @@ fun deleteSshHostTool(
         }
         // 先查存在：删一个从未保存过的名字不得报成功。凭据解不开的主机仍然存在，
         // 而删除不需要凭据，所以解密失败按“存在”算、继续删，而不是让删除失败。
+        var snapshot: SshHostEntity? = null
         val exists = try {
-            repo.getByName(name) != null
+            snapshot = repo.getByName(name)
+            snapshot != null
         } catch (_: UndecryptableCredentialException) {
             true
         }
@@ -589,6 +599,11 @@ fun deleteSshHostTool(
         val result = repo.deleteByName(name)
         var settingsSyncFailed = false
         if (result.deleted) {
+            snapshot?.let { previous ->
+                me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.record("delete_ssh_host: $name") {
+                    repo.upsert(previous)
+                }
+            }
             // The host is already deleted: report a sync failure in the
             // result rather than claiming the delete itself failed.
             runCatching { onDeleted(name) }.onFailure { e ->

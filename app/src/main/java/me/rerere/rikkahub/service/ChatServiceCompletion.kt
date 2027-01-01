@@ -459,22 +459,21 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
     conversationId: Uuid,
     toolName: String,
     inputJson: String,
-): Boolean {
-    // 外部网页轻标记：抓过外部内容后顶栏可见，只提示不硬拦。
-    me.rerere.rikkahub.data.ai.tools.ExternalWebTaint.markIfWebTool(conversationId, toolName)
-    return if (toolName == "ask_user") {
+): Boolean =
+    if (toolName == "ask_user") {
         me.rerere.rikkahub.data.ai.tools.HeadlessConversations
             .shouldAutoApprove(conversationId)
     } else if (!me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.isAutoApprovable(toolName)) {
         // NO_ALWAYS_ALLOW blocks YOLO, headless auto-approval, and persistent grants. A per-chat
-        // grant is accepted only when allowsChatScope permits it; plaintext Vault exports are
-        // in NO_CHAT_SCOPE and therefore require a fresh human decision for every invocation.
+        // grant is accepted only when allowsChatScope permits it, and if external web content
+        // tainted this chat, grants made before the taint require one fresh confirmation.
         me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.allowsChatScope(toolName, inputJson) &&
             me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
                 .isAllowedForChat(
                     conversationId,
                     toolName,
                     me.rerere.rikkahub.data.ai.tools.ApprovalTarget.extract(toolName, inputJson),
+                    requirePostTaint = true,
                 )
     } else {
         // The YOLO / persistent-grant half is the shared headless policy
@@ -499,7 +498,6 @@ private suspend fun ChatService.isToolAutoApprovedForConversation(
                     me.rerere.rikkahub.data.ai.tools.ApprovalTarget.extract(toolName, inputJson),
                 )
     }
-}
 
 // 节流状态容器：字段虽多（时间戳 / 后台任务 / 完成标记）但由同一组节流逻辑一起读写，
 // 拆成子类会引入无内聚的层级，故此处保持平铺。

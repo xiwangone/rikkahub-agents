@@ -5651,6 +5651,9 @@
     <string name="approval_undo_title">Recent config changes</string>
     <string name="approval_undo_action">Undo</string>
     <string name="approval_grants_empty">No session approvals</string>
+    <string name="approval_protection_badge">Guards</string>
+    <string name="approval_taint_clear">Clear</string>
+    <string name="approval_grants_revoke_all">Revoke all</string>
     <string name="temporary_chat_leave_title">Leave temporary chat?</string>
     <string name="temporary_chat_leave_message">Messages and temporary attachments in this chat will be permanently discarded.</string>
     <string name="temporary_chat_leave_confirm">Discard</string>

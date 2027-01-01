@@ -5654,6 +5654,9 @@
     <string name="approval_undo_title">最近の設定変更</string>
     <string name="approval_undo_action">元に戻す</string>
     <string name="approval_grants_empty">この会話の許可はありません</string>
+    <string name="approval_protection_badge">保護中</string>
+    <string name="approval_taint_clear">解除</string>
+    <string name="approval_grants_revoke_all">すべて取り消す</string>
     <string name="temporary_chat_leave_title">一時チャットを終了しますか？</string>
     <string name="temporary_chat_leave_message">この一時チャットのメッセージと一時添付ファイルは完全に破棄されます。</string>
     <string name="temporary_chat_leave_confirm">破棄して終了</string>
