@@ -84,6 +84,25 @@ class StreamChunkHandlerTest {
     }
 
     @Test
+    fun `repeated full tool arguments delta from gateway should not duplicate the input`() {
+        var messages = listOf(UIMessage.assistant(""))
+        val handler = StreamChunkHandler(model)
+
+        messages = handler.handle(messages, StreamChunk.ToolCallStart("call-1", "keyboard_status"))
+        messages = handler.handle(
+            messages,
+            StreamChunk.ToolCallDelta(id = "call-1", inputDelta = "{}"),
+        )
+        messages = handler.handle(
+            messages,
+            StreamChunk.ToolCallDelta(id = "call-1", inputDelta = "{}"),
+        )
+
+        val tool = messages.last().parts.filterIsInstance<UIMessagePart.Tool>().first()
+        assertEquals("{}", tool.input)
+    }
+
+    @Test
     fun `usage events within one request update snapshots instead of counting them twice`() {
         val handler = StreamChunkHandler(model)
         var messages = listOf(UIMessage.assistant(""))

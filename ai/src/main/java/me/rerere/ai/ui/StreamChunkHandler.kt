@@ -232,9 +232,17 @@ class StreamChunkHandler(private val model: Model? = null) {
                     } else {
                         chunk.toolNameDelta
                     }
+                // 同理：有的网关把整段参数 JSON 在后续 chunk 里重复下发（累加后变成 "{}{}"，
+                // 参数解析失败）。整段与现有累加值相同就不再重复累加，正常分片照旧。
+                val inputDelta =
+                    if (chunk.inputDelta.isNotEmpty() && chunk.inputDelta == part.input) {
+                        ""
+                    } else {
+                        chunk.inputDelta
+                    }
                 part.copy(
                     toolName = part.toolName + nameDelta,
-                    input = part.input + chunk.inputDelta,
+                    input = part.input + inputDelta,
                     metadata = chunk.metadata ?: part.metadata,
                 )
             } else part
