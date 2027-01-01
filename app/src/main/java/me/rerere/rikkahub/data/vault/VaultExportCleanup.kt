@@ -56,6 +56,17 @@ internal object VaultExportCleanup {
         }
     }
 
+    /**
+     * 会话结束 / 清空会话上下文时调用：未到期的导出也立即删除（TTL 只是兜底）。
+     * 这里不区分会话：会话结束就是「不再用它了」，剩下的靠 TTL 也守不住。
+     */
+    fun clearAll() {
+        val snapshot = entries.values.toList()
+        entries.clear()
+        if (snapshot.isEmpty()) return
+        scope.launch { snapshot.forEach { deleteExport(it) } }
+    }
+
     private suspend fun deleteExport(entry: Entry) {
         val repository = runCatching { getKoin().get<WorkspaceRepository>() }.getOrNull()
         if (repository == null) {

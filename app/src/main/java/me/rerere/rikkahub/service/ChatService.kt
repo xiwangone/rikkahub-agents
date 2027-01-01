@@ -783,6 +783,8 @@ class ChatService(
         // so the cached prefix is rebuilt anyway — clearing the unlocked-tool set here only
         // frees memory and cannot cause a cache regression.
         me.rerere.rikkahub.data.ai.tools.ToolSurfaceSession.clear(conversationId.toString())
+        // 会话结束/重置：未到期的 vault 明文导出也一并删（TTL 只是兜底）。
+        me.rerere.rikkahub.data.vault.VaultExportCleanup.clearAll()
         _sessionsVersion.value++
         AppLog.i(TAG, "dropSession: $conversationId (remaining: ${sessions.size})")
     }

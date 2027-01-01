@@ -57,6 +57,7 @@ internal suspend fun ChatService.clearConversationContextImpl(conversationId: Uu
             }
             me.rerere.rikkahub.data.ai.tools.ConversationSystemAddendum.clear(conversationId)
             me.rerere.rikkahub.data.ai.tools.ToolSurfaceSession.clear(conversationId.toString())
+            me.rerere.rikkahub.data.vault.VaultExportCleanup.clearAll()
             clearErrorsForConversation(conversationId)
         }
     } finally {
