@@ -27,16 +27,15 @@ import me.rerere.workspace.deleteRecursivelyNoFollow
 internal fun deleteGuardViolation(rawArg: String, rawPath: String, dryRun: Boolean): JsonObject? {
     if (dryRun) return null
     val envelope = allFilesAccessGuard(rawPath) ?: return null
-    return buildJsonObject {
-        put("success", false)
-        put("path", rawArg)
-        put("error", "permission_denied")
-        put("detail", envelope)
-    }
+    return deleteFailureResult(rawArg, "permission_denied", envelope)
 }
 
-
-/** Per-path delete failure object. */
+/**
+ * Single construction point for per-path failure objects nested inside a
+ * batch result. These are per-item data (path + business code + detail),
+ * not top-level tool error envelopes, so they keep their flat shape; the
+ * business codes themselves are registered in ToolErrors.
+ */
 internal fun deleteFailureResult(rawArg: String, error: String, detail: String): JsonObject =
     buildJsonObject {
         put("success", false)
@@ -155,23 +154,14 @@ internal fun trashDeleteResult(
             put("trash_path", trashed.absolutePath)
         }
     } catch (e: IOException) {
-        buildJsonObject {
-            put("success", false)
-            put("path", rawArg)
-            put("error", "trash_failed")
-            put(
-                "detail",
-                "Could not move to trash (${e.message ?: "IO error"}). " +
-                    "Nothing was deleted; pass permanent=true to delete permanently.",
-            )
-        }
+        deleteFailureResult(
+            rawArg,
+            "trash_failed",
+            "Could not move to trash (${e.message ?: "IO error"}). " +
+                "Nothing was deleted; pass permanent=true to delete permanently.",
+        )
     } catch (e: SecurityException) {
-        buildJsonObject {
-            put("success", false)
-            put("path", rawArg)
-            put("error", "permission_denied")
-            put("detail", e.message ?: "Permission denied")
-        }
+        deleteFailureResult(rawArg, "permission_denied", e.message ?: "Permission denied")
     }
 }
 
@@ -774,9 +764,5 @@ internal fun parsePathListEntries(
 }
 
 /** Per-path failure object for an invalid paths entry. */
-internal fun invalidPathEntryResult(label: String): JsonObject = buildJsonObject {
-    put("success", false)
-    put("path", label)
-    put("error", "invalid_path_entry")
-    put("detail", "paths entries must be non-blank path strings")
-}
+internal fun invalidPathEntryResult(label: String): JsonObject =
+    deleteFailureResult(label, "invalid_path_entry", "paths entries must be non-blank path strings")

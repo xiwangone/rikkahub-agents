@@ -218,6 +218,7 @@ object ToolErrors {
         "invalid_condition" to INVALID_PARAMS,
         "invalid_cooldown" to INVALID_PARAMS,
         "invalid_daily_cap" to INVALID_PARAMS,
+        "invalid_destination" to INVALID_PARAMS, // 目录移入自身子树，目标参数本身不合法
         "invalid_enabled" to INVALID_PARAMS,
         "invalid_header_name" to INVALID_PARAMS,
         "invalid_header_value" to INVALID_PARAMS,
@@ -279,6 +280,7 @@ object ToolErrors {
         "requires_input" to INVALID_PARAMS,
         "script_not_declared" to INVALID_PARAMS,
         "skill_metadata_invalid" to INVALID_PARAMS,
+        "source_equals_destination" to INVALID_PARAMS, // 源与目标同一文件，改目标后重试
         "ssh_certificate_invalid" to INVALID_PARAMS,
         "too_many_actions" to INVALID_PARAMS,
         "too_many_headers" to INVALID_PARAMS,
@@ -350,6 +352,7 @@ object ToolErrors {
         "shizuku_bind_failed" to INTERNAL_ERROR,
         "ssh_execution_failed" to INTERNAL_ERROR,
         "termux_error" to INTERNAL_ERROR,
+        "trash_failed" to INTERNAL_ERROR, // 移入回收站失败，未删除任何内容
         "unzip_failed" to INTERNAL_ERROR,
         "whisper_failed" to INTERNAL_ERROR,
         "zip_failed" to INTERNAL_ERROR,
@@ -580,6 +583,7 @@ object ToolErrors {
         "js_failed" to RECOVERY_FIX_PARAM,
         "partial_delete" to RECOVERY_FIX_PARAM, // 已删一部分，先核对剩余项再决定是否续删，勿无脑重试
         "readability_failed" to RECOVERY_FIX_PARAM,
+        "trash_failed" to RECOVERY_FIX_PARAM, // 核对权限，或显式 permanent=true 后再调
         "unzip_failed" to RECOVERY_FIX_PARAM,
         "vault_locked" to RECOVERY_FIX_PARAM,
         "whisper_failed" to RECOVERY_FIX_PARAM,
