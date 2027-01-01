@@ -293,6 +293,8 @@
   <string name="chat_message_tool_approve_chat">このチャットで許可</string>
   <string name="chat_message_tool_high_risk_scope_warning">このチャットで許可すると、新しいチャットを始めるか許可を取り消すまで、この会話でのこのツールの呼び出し（高リスク操作を含む）が確認なしで実行されます。</string>
   <string name="chat_message_tool_auto_policy_approved">自動承認（YOLO またはこのチャットの許可）により自動実行されました。</string>
+  <string name="chat_message_tool_auto_policy_approved_high_risk">高リスクツールがこのチャットの許可で自動実行されました。上部バーから許可を取り消せます。</string>
+  <string name="vault_export_result_cleanup_note">平文ファイル：TTL（既定 4 時間）で自動削除されます。ttl_hours=0 なら保持され、手動で削除してください。</string>
   <string name="chat_message_tool_approved_scope">承認済み：%1$s</string>
   <string name="chat_message_tool_ask_questions">%d 件の質問</string>
   <string name="chat_message_tool_call_generic">ツール %1$s を呼び出しました</string>

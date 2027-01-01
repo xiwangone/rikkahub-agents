@@ -293,6 +293,8 @@
   <string name="chat_message_tool_approve_chat">이 채팅에서 허용</string>
   <string name="chat_message_tool_high_risk_scope_warning">이 채팅에서 허용하면 새 채팅을 시작하거나 권한을 취소할 때까지 이 대화에서 이 도구의 모든 호출(고위험 작업 포함)이 확인 없이 실행됩니다.</string>
   <string name="chat_message_tool_auto_policy_approved">자동 승인(YOLO 또는 이 채팅의 허용)으로 자동 실행되었습니다.</string>
+  <string name="chat_message_tool_auto_policy_approved_high_risk">고위험 도구가 이 채팅의 허용으로 자동 실행되었습니다. 상단 표시줄에서 허용을 취소할 수 있습니다.</string>
+  <string name="vault_export_result_cleanup_note">평문 파일: TTL(기본 4시간)이 지나면 자동 삭제됩니다. ttl_hours=0이면 유지되며 직접 삭제해야 합니다.</string>
   <string name="chat_message_tool_approved_scope">승인됨: %1$s</string>
   <string name="chat_message_tool_ask_questions">%d개의 질문</string>
   <string name="chat_message_tool_call_generic">도구 호출 %1$s</string>

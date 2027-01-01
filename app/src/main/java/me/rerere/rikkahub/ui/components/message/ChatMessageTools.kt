@@ -720,10 +720,30 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             )
                         }
                         if (autoPolicyApproved) {
+                            val highRisk = tool.toolName in
+                                me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.NO_ALWAYS_ALLOW
                             Text(
-                                text = stringResource(R.string.chat_message_tool_auto_policy_approved),
+                                text = stringResource(
+                                    if (highRisk) {
+                                        R.string.chat_message_tool_auto_policy_approved_high_risk
+                                    } else {
+                                        R.string.chat_message_tool_auto_policy_approved
+                                    },
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (highRisk) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        // 明文导出：结果卡上也提醒一句（不只在审批卡），给出自动删除口径。
+                        if (isVaultPlaintextExportTool(tool.toolName) && tool.isExecuted) {
+                            Text(
+                                text = stringResource(R.string.vault_export_result_cleanup_note),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                         // 预审放行留可见记录：徽标之外，卡片里写明来源与理由，不记成用户批准
