@@ -82,7 +82,7 @@ private fun vaultExportParameters(): InputSchema.Obj =
                             "ttl_hours",
                             buildJsonObject {
                                 put("type", "integer")
-                                put("description", "Lifetime hint written into the file header as expires_at (hours; 0 or omitted = never expire)")
+                                put("description", "Hours before the plaintext file is deleted automatically (default 4; 0 = keep it)")
                             },
                         )
                     },
@@ -235,7 +235,7 @@ fun vaultExportLoadCredsTool(
             if (selectedQuads.isEmpty()) {
                 listOf(UIMessagePart.Text(emptyExportMessage(entries.isEmpty(), skippedNote)))
             } else {
-                val ttlHours = (params.jsonObjectOrNull?.optInt("ttl_hours") ?: 0).coerceIn(0, 24 * 365)
+                val ttlHours = (params.jsonObjectOrNull?.optInt("ttl_hours") ?: VaultExportCleanup.defaultTtlHours()).coerceIn(0, 24 * 365)
                 val expiresAtMs = if (ttlHours > 0) System.currentTimeMillis() + ttlHours * 3_600_000L else null
                 val expiresLabel = expiresAtMs?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: "never"
                 val exportFormat = exportParams0?.optString("format")?.trim()?.lowercase().orEmpty()
@@ -275,6 +275,12 @@ fun vaultExportLoadCredsTool(
                         ),
                     )
                 }
+                VaultExportCleanup.registerIfTtl(
+                    target.id,
+                    vaultExportDefaultRelativePath(exportFormat),
+                    ttlHours,
+                    expiresAtMs,
+                )
                 selectedQuads.forEach { q -> repository.logAccess(q.name, "ai-tool", "export_loadcreds") }
                 val footer = vaultExportFooter(exportFormat)
                 listOf(

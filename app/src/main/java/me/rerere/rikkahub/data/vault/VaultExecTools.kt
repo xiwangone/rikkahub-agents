@@ -97,7 +97,7 @@ fun vaultExportEnvTool(
                         "ttl_hours",
                         buildJsonObject {
                             put("type", "integer")
-                            put("description", "Lifetime hint written into the file header as expires_at (hours; 0 or omitted = never expire). The file is not deleted automatically — the header marks when it should be removed.")
+                            put("description", "Hours before the plaintext file is deleted automatically (default 4; 0 = keep it). Also written into the file header as expires_at.")
                         },
                     )
                 },
@@ -134,7 +134,7 @@ private suspend fun runVaultExportEnv(
     val selected = if (requested.isNullOrEmpty()) entries else entries.filter { it.name in requested }
     if (selected.isEmpty()) return fail("No credentials to export (use vault_credential_names to list available names)")
 
-    val ttlHours = (o.optInt("ttl_hours") ?: 0).coerceIn(0, 24 * 365)
+    val ttlHours = (o.optInt("ttl_hours") ?: VaultExportCleanup.defaultTtlHours()).coerceIn(0, 24 * 365)
     val expiresAtMs = if (ttlHours > 0) System.currentTimeMillis() + ttlHours * 3_600_000L else null
     val expiresLabel = expiresAtMs?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: "never"
     val lines =
@@ -176,6 +176,7 @@ private suspend fun runVaultExportEnv(
         val reason = writeResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
         return fail("Failed to write the sandbox env file" + (reason?.let { ": $it" } ?: ""))
     }
+    VaultExportCleanup.registerIfTtl(target.id, "tmp/vault-env.sh", ttlHours, expiresAtMs)
 
     return listOf(
         UIMessagePart.Text(
@@ -186,7 +187,7 @@ private suspend fun runVaultExportEnv(
                 put("path", path)
                 put("target", vaultTargetNote(target, path))
                 put("expiresAt", expiresLabel)
-                put("hint", "⚠ This file is **fully plaintext** (${exported.size} entries in total) and lives in workspace '${target.name}'. Source it there (source $path) and **delete it immediately** with rm -f $path when done. When reporting, the AI must **explicitly tell the user** which workspace holds the plaintext file and that it must be deleted.")
+                put("hint", "⚠ This file is **fully plaintext** (${exported.size} entries in total) and lives in workspace '${target.name}'. Source it there (source $path). ${if (ttlHours > 0) "It is deleted automatically when its TTL expires ($expiresLabel); pass ttl_hours=0 to keep it." else "ttl_hours=0: it is kept and must be deleted manually (rm -f $path)."} When reporting, the AI must **explicitly tell the user** which workspace holds the plaintext file and when it will be removed.")
             }.toString(),
         ),
     )
