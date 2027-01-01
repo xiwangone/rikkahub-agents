@@ -4,7 +4,7 @@ allowBuilds:
 overrides:
   browserslist: "^4.28.7"
   dompurify: "^3.4.17"
-  js-yaml: "^4.3.2"
+  js-yaml: "^4.3.3"
   mermaid: "^11.16.1"
   qs: "^6.16.0"
   baseline-browser-mapping: "^2.11.0"

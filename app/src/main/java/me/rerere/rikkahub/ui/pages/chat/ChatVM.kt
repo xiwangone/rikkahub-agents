@@ -230,7 +230,6 @@ class ChatVM(
     override fun onCleared() {
         voiceSession.stop()
         flushDraft()
-        super.onCleared()
         cancelAutoTask()
         // 移除对话引用
         chatService.removeConversationReference(_conversationId)

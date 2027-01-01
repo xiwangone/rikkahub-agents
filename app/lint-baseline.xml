@@ -2,16 +2,6 @@
 <issues format="6" by="lint 9.3.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.3.1)" variant="all" version="9.3.1">
 
     <issue
-        id="EmptySuperCall"
-        message="No need to call `super.onCleared`; the super method is defined to be empty"
-        errorLine1="        super.onCleared()"
-        errorLine2="              ~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt"
-            line="194"
-            column="15"/>
-    </issue>
-    <issue
         id="MissingPermission"
         message="Call requires permission which may be rejected by user: code should explicitly check to see if permission is available (with `checkPermission`) or explicitly handle a potential `SecurityException`"
         errorLine1="                NotificationManagerCompat.from(context).notify(AGGREGATE_NOTIF_ID, builder.build())"
@@ -40,36 +30,6 @@
             file="src/main/java/me/rerere/rikkahub/data/ai/tools/local/LocationTool.kt"
             line="151"
             column="37"/>
-    </issue>
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                    skipReason = &quot;exceeds 20 MB cap (${String.format(&quot;%.1f&quot;, sizeMb)} MB)&quot;,"
-        errorLine2="                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/service/TelegramInboundAttachments.kt"
-            line="141"
-            column="56"/>
-    </issue>
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                if (mb >= 0.1) String.format(&quot;%.1f MB&quot;, mb) else String.format(&quot;%d KB&quot;, bytes / 1024)"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/service/TelegramInboundAttachments.kt"
-            line="210"
-            column="32"/>
-    </issue>
-    <issue
-        id="DefaultLocale"
-        message="Implicitly using the default locale is a common source of bugs: Use `String.format(Locale, ...)` instead"
-        errorLine1="                if (mb >= 0.1) String.format(&quot;%.1f MB&quot;, mb) else String.format(&quot;%d KB&quot;, bytes / 1024)"
-        errorLine2="                                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/service/TelegramInboundAttachments.kt"
-            line="210"
-            column="66"/>
     </issue>
     <issue
         id="DiscouragedPrivateApi"
@@ -2538,16 +2498,6 @@
     </issue>
     <issue
         id="Typos"
-        message="&quot;Avaliable&quot; is a common misspelling; did you mean &quot;Available&quot;?"
-        errorLine1="  &lt;string name=&quot;setting_provider_page_avaliable_models&quot;>Avaliable Models&lt;/string>"
-        errorLine2="                                                        ~~~~~~~~~">
-        <location
-            file="src/main/res/values/strings.xml"
-            line="1264"
-            column="57"/>
-    </issue>
-    <issue
-        id="Typos"
         message="Did you mean &quot;central!&quot; instead of &quot;central1&quot;?"
         errorLine1="  &lt;string name=&quot;setting_provider_page_location&quot;>Location (e.g. us-central1)&lt;/string>"
         errorLine2="                                                                  ~~~~~~~~">
@@ -3167,58 +3117,6 @@
             column="6"/>
     </issue>
     <issue
-        id="ObsoleteSdkInt"
-        message="Unnecessary; `SDK_INT` is always >= 26"
-        errorLine1="        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"
-        errorLine2="                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/service/AgentOverlay.kt"
-            line="164"
-            column="24"/>
-    </issue>
-    <issue
-        id="ObsoleteSdkInt"
-        message="Unnecessary; `SDK_INT` is always >= 26"
-        errorLine1="        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/data/ai/backend/BackendInteractionNotifier.kt"
-            line="357"
-            column="13"/>
-    </issue>
-    <issue
-        id="ObsoleteSdkInt"
-        message="Unnecessary; `SDK_INT` is always >= 26"
-        errorLine1="        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/data/ai/mcp/server/LocalApprovalBridge.kt"
-            line="94"
-            column="13"/>
-    </issue>
-    <issue
-        id="ObsoleteSdkInt"
-        message="Unnecessary; `SDK_INT` is always >= 26"
-        errorLine1="            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/service/TelegramBotService.kt"
-            line="692"
-            column="17"/>
-    </issue>
-    <issue
-        id="ObsoleteSdkInt"
-        message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 26. Merge all the resources in this folder into `mipmap-anydpi`.">
-        <location
-            file="src/debug/res/mipmap-anydpi-v26"/>
-    </issue>
-    <issue
-        id="ObsoleteSdkInt"
-        message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 26. Merge all the resources in this folder into `mipmap-anydpi`.">
-        <location
-            file="src/main/res/mipmap-anydpi-v26"/>
-    </issue>
-    <issue
         id="StaticFieldLeak"
         message="Do not place Android context classes in static fields (static reference to `AgentOverlay` which has field `view` pointing to `TextView`); this is a memory leak"
         errorLine1="/**"
@@ -3277,56 +3175,6 @@
             file="src/main/java/me/rerere/rikkahub/ui/pages/extensions/skills/SkillsVM.kt"
             line="42"
             column="5"/>
-    </issue>
-    <issue
-        id="UnnecessaryArrayInit"
-        message="This initialization lambda (`{ 0 }`) is unnecessary and is less efficient"
-        errorLine1="                val colWidths = IntArray(columnCount) { 0 }"
-        errorLine2="                                                      ~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/ui/components/table/DataTable.kt"
-            line="86"
-            column="55"/>
-    </issue>
-    <issue
-        id="AutoboxingStateCreation"
-        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
-        errorLine1="    private val loadProgress = mutableStateOf(0)"
-        errorLine2="                               ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/browser/BrowserActivity.kt"
-            line="42"
-            column="32"/>
-    </issue>
-    <issue
-        id="AutoboxingStateCreation"
-        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
-        errorLine1="    var nextId by remember { mutableStateOf(0L) }"
-        errorLine2="                             ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/ui/components/easteregg/EmojiBurst.kt"
-            line="37"
-            column="30"/>
-    </issue>
-    <issue
-        id="AutoboxingStateCreation"
-        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
-        errorLine1="    var resumeTick by remember { mutableStateOf(0) }"
-        errorLine2="                                 ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/ui/pages/setting/SettingTelegramPage.kt"
-            line="426"
-            column="34"/>
-    </issue>
-    <issue
-        id="AutoboxingStateCreation"
-        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
-        errorLine1="    var auditRollupMinutes by remember { mutableStateOf(VaultAuditDefaults.ROLLUP_MINUTES) }"
-        errorLine2="                                         ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/me/rerere/rikkahub/ui/pages/setting/VaultPage.kt"
-            line="160"
-            column="42"/>
     </issue>
     <issue
         id="UnusedResources"
@@ -7587,18 +7435,6 @@
             file="src/main/res/values/strings.xml"
             line="4255"
             column="58"/>
-    </issue>
-    <issue
-        id="IconLocation"
-        message="Found bitmap drawable `res/drawable/siliconflow_dark.png` in densityless folder">
-        <location
-            file="src/main/res/drawable/siliconflow_dark.png"/>
-    </issue>
-    <issue
-        id="IconLocation"
-        message="Found bitmap drawable `res/drawable/siliconflow_light.png` in densityless folder">
-        <location
-            file="src/main/res/drawable/siliconflow_light.png"/>
     </issue>
     <issue
         id="UseKtx"

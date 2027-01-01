@@ -26,7 +26,7 @@ class PreferenceStoreV5Migration : DataMigration<Preferences> {
         return prefs.toPreferences()
     }
 
-    override suspend fun cleanUp() {}
+    override suspend fun cleanUp() = Unit
 
     private companion object {
         const val LEGACY_DEFAULT_TARGET_K = 2

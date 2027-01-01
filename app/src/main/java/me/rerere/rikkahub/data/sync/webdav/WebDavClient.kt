@@ -68,10 +68,10 @@ class WebDavClient(
                 )
             }
         }
-        val pathSegments = listOfNotNull(
-            path.takeIf { it.isNotBlank() }?.trim('/'),
-            *segments.map { it.trim('/') }.toTypedArray()
-        ).filter { it.isNotEmpty() }
+        val pathSegments = (
+            listOfNotNull(path.takeIf { it.isNotBlank() }?.trim('/')) +
+                segments.map { it.trim('/') }
+            ).filter { it.isNotEmpty() }
 
         return if (pathSegments.isEmpty()) {
             base

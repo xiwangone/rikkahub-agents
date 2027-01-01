@@ -75,7 +75,9 @@ class SSEEventSource(
             try {
                 if (!canceled) {
                     listener.onOpen(this, response)
-                    while (!canceled && reader.processNextEvent()) {
+                    var processing = true
+                    while (processing && !canceled) {
+                        processing = reader.processNextEvent()
                     }
                 }
             } catch (e: Exception) {

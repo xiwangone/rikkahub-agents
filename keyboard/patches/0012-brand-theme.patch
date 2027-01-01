@@ -1,0 +1,951 @@
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/extension.json b/app/src/main/assets/ime/theme/org.florisboard.themes/extension.json
+index 331114dc..d8de4cf7 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/extension.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/extension.json
+@@ -3,7 +3,7 @@
+   "meta": {
+     "id": "org.florisboard.themes",
+     "version": "0.2.0",
+-    "title": "FlorisBoard default themes",
++    "title": "Yao Keyboard default themes",
+     "description": "Default themes (both day and night) for the keyboard UI",
+     "maintainers": [ "patrickgold <patrick@patrickgold.dev>", "lm41 <lm41@lm41.xyz>" ],
+     "license": "apache-2.0"
+@@ -11,37 +11,37 @@
+   "themes": [
+     {
+       "id": "floris_day",
+-      "label": "Floris Day",
++      "label": "Yao Day",
+       "authors": [ "patrickgold" ],
+       "isNight": false
+     },
+     {
+       "id": "floris_day_borderless",
+-      "label": "Floris Day (Borderless)",
++      "label": "Yao Day (Borderless)",
+       "authors": [ "patrickgold" ],
+       "isNight": false
+     },
+     {
+       "id": "floris_night",
+-      "label": "Floris Night",
++      "label": "Yao Night",
+       "authors": [ "patrickgold" ],
+       "isNight": true
+     },
+     {
+       "id": "floris_night_borderless",
+-      "label": "Floris Night (Borderless)",
++      "label": "Yao Night (Borderless)",
+       "authors": [ "patrickgold" ],
+       "isNight": true
+     },
+     {
+       "id": "floris_pure_night",
+-      "label": "Floris Pure Night",
++      "label": "Yao Pure Night",
+       "authors": [ "serebit" ],
+       "isNight": true
+     },
+     {
+       "id": "floris_pure_night_borderless",
+-      "label": "Floris Pure Night (Borderless)",
++      "label": "Yao Pure Night (Borderless)",
+       "authors": [ "serebit" ],
+       "isNight": true
+     }
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day.json b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day.json
+index 6153acc2..8dfbfb0b 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day.json
+@@ -1,34 +1,34 @@
+ {
+   "$schema": "https://schemas.florisboard.org/snygg/v2/stylesheet",
+   "@defines": {
+-    "--primary": "#4caf50",
+-    "--primary-variant": "#388e3c",
+-    "--secondary": "#ff9800",
+-    "--secondary-variant": "#e65100",
+-    "--background": "#e0e0e0",
+-    "--background-variant": "#d0d0d0",
++    "--primary": "#4f46e5",
++    "--primary-variant": "#3730a3",
++    "--secondary": "#7c3aed",
++    "--secondary-variant": "#6d28d9",
++    "--background": "#eef2ff",
++    "--background-variant": "#e0e7ff",
+     "--surface": "#ffffff",
+-    "--surface-variant": "#f5f5f5",
++    "--surface-variant": "#e0e7ff",
+ 
+-    "--popup-surface": "#eeeeee",
+-    "--focused-popup-surface": "#bdbdbd",
++    "--popup-surface": "#e0e7ff",
++    "--focused-popup-surface": "#a5b4fc",
+ 
+     "--drag-marker": "rgb(255,0,0)",
+     "--spacer-color": "rgba(0 ,0, 0, 0.25)",
+ 
+-    "--one-hand-background": "#e8f5e9",
++    "--one-hand-background": "#e0e7ff",
+     "--one-hand-foreground": "#424242",
+ 
+     "--incognito-icon-color": "#00000011",
+ 
+     "--on-primary": "#f0f0f0",
+-    "--on-background": "#121212",
++    "--on-background": "#1e1b4b",
+     "--on-background-disabled": "rgb(175,175,175)",
+-    "--on-surface": "#000000",
+-    "--on-surface-variant": "#5f5f5f",
++    "--on-surface": "#0d1226",
++    "--on-surface-variant": "#64748b",
+ 
+-    "--shape": "rounded-corner(8dp, 8dp, 8dp, 8dp)",
+-    "--shape-variant": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "--shape": "rounded-corner(10dp, 10dp, 10dp, 10dp)",
++    "--shape-variant": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "--shape-chip": "rounded-corner(50%, 50%, 50%, 50%)"
+   },
+ 
+@@ -401,7 +401,7 @@
+     "background": "transparent",
+     "foreground": "var(--on-background)",
+     "font-size": "16sp",
+-    "shape": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "shape": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "border-color": "var(--secondary)",
+     "border-width": "2dp"
+   },
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day_borderless.json b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day_borderless.json
+index f12e78ba..55c70e17 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day_borderless.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_day_borderless.json
+@@ -1,34 +1,34 @@
+ {
+   "$schema": "https://schemas.florisboard.org/snygg/v2/stylesheet",
+   "@defines": {
+-    "--primary": "#4caf50",
+-    "--primary-variant": "#388e3c",
+-    "--secondary": "#ff9800",
+-    "--secondary-variant": "#e65100",
+-    "--background": "#e0e0e0",
+-    "--background-variant": "#d0d0d0",
+-    "--surface": "#f0f0f0",
+-    "--surface-variant": "#ffffff",
++    "--primary": "#4f46e5",
++    "--primary-variant": "#3730a3",
++    "--secondary": "#7c3aed",
++    "--secondary-variant": "#6d28d9",
++    "--background": "#eef2ff",
++    "--background-variant": "#e0e7ff",
++    "--surface": "#ffffff",
++    "--surface-variant": "#e0e7ff",
+ 
+-    "--popup-surface": "#eeeeee",
+-    "--focused-popup-surface": "#bdbdbd",
++    "--popup-surface": "#e0e7ff",
++    "--focused-popup-surface": "#a5b4fc",
+ 
+     "--drag-marker": "rgb(255,0,0)",
+     "--spacer-color": "rgba(0 ,0, 0, 0.25)",
+ 
+-    "--one-hand-background": "#e8f5e9",
++    "--one-hand-background": "#e0e7ff",
+     "--one-hand-foreground": "#424242",
+ 
+     "--incognito-icon-color": "#00000011",
+ 
+     "--on-primary": "#f0f0f0",
+-    "--on-background": "#121212",
++    "--on-background": "#1e1b4b",
+     "--on-background-disabled": "#12121248",
+-    "--on-surface": "#000000",
+-    "--on-surface-variant": "#5f5f5f",
++    "--on-surface": "#0d1226",
++    "--on-surface-variant": "#64748b",
+ 
+-    "--shape": "rounded-corner(8dp, 8dp, 8dp, 8dp)",
+-    "--shape-variant": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "--shape": "rounded-corner(10dp, 10dp, 10dp, 10dp)",
++    "--shape-variant": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "--shape-chip": "rounded-corner(50%, 50%, 50%, 50%)"
+   },
+ 
+@@ -407,7 +407,7 @@
+     "background": "transparent",
+     "foreground": "var(--on-background)",
+     "font-size": "16sp",
+-    "shape": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "shape": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "border-color": "var(--secondary)",
+     "border-width": "2dp"
+   },
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night.json b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night.json
+index e0688aa7..d6303f89 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night.json
+@@ -1,29 +1,29 @@
+ {
+   "$schema": "https://schemas.florisboard.org/snygg/v2/stylesheet",
+   "@defines": {
+-    "--primary": "#4caf50",
+-    "--primary-variant": "#388e3c",
+-    "--secondary": "#f57c00",
+-    "--secondary-variant": "#e65100",
+-    "--background": "#212121",
+-    "--background-variant": "#313131",
+-    "--surface": "#424242",
+-    "--surface-variant": "#616161",
+-    "--popup-surface": "#757575",
+-    "--focused-popup-surface": "#bdbdbd",
++    "--primary": "#38bdf8",
++    "--primary-variant": "#0284c7",
++    "--secondary": "#a5b4fc",
++    "--secondary-variant": "#818cf8",
++    "--background": "#0d1226",
++    "--background-variant": "#131a38",
++    "--surface": "#26215c",
++    "--surface-variant": "#3730a3",
++    "--popup-surface": "#2a2566",
++    "--focused-popup-surface": "#38bdf8",
+     "--drag-marker": "rgb(255,0,0)",
+     "--spacer-color": "rgba(255, 255, 255, 0.25)",
+-    "--one-hand-background": "#1b5e20",
++    "--one-hand-background": "#1e1b4b",
+     "--one-hand-foreground": "#eeeeee",
+     "--incognito-icon-color": "#ffffff11",
+-    "--on-primary": "#f0f0f0",
+-    "--on-background": "#dcdcdc",
++    "--on-primary": "#0d1226",
++    "--on-background": "#e2e8f0",
+     "--on-background-disabled": "#dcdcdc48",
+     "--on-surface": "#ffffff",
+-    "--on-surface-variant": "#a0a0a0",
++    "--on-surface-variant": "#a5b4fc",
+ 
+-    "--shape": "rounded-corner(8dp, 8dp, 8dp, 8dp)",
+-    "--shape-variant": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "--shape": "rounded-corner(10dp, 10dp, 10dp, 10dp)",
++    "--shape-variant": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "--shape-chip": "rounded-corner(50%, 50%, 50%, 50%)"
+   },
+ 
+@@ -396,7 +396,7 @@
+     "background": "transparent",
+     "foreground": "var(--on-background)",
+     "font-size": "16sp",
+-    "shape": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "shape": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "border-color": "var(--secondary)",
+     "border-width": "2dp"
+   },
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night_borderless.json b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night_borderless.json
+index eafa41fa..acf440c7 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night_borderless.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_night_borderless.json
+@@ -1,29 +1,29 @@
+ {
+   "$schema": "https://schemas.florisboard.org/snygg/v2/stylesheet",
+   "@defines": {
+-    "--primary": "#4caf50",
+-    "--primary-variant": "#388e3c",
+-    "--secondary": "#f57c00",
+-    "--secondary-variant": "#e65100",
+-    "--background": "#212121",
+-    "--background-variant": "#313131",
+-    "--surface": "#424242",
+-    "--surface-variant": "#616161",
+-    "--popup-surface": "#757575",
+-    "--focused-popup-surface": "#bdbdbd",
++    "--primary": "#38bdf8",
++    "--primary-variant": "#0284c7",
++    "--secondary": "#a5b4fc",
++    "--secondary-variant": "#818cf8",
++    "--background": "#0d1226",
++    "--background-variant": "#131a38",
++    "--surface": "#26215c",
++    "--surface-variant": "#3730a3",
++    "--popup-surface": "#2a2566",
++    "--focused-popup-surface": "#38bdf8",
+     "--drag-marker": "rgb(255,0,0)",
+     "--spacer-color": "rgba(255, 255, 255, 0.25)",
+-    "--one-hand-background": "#1b5e20",
++    "--one-hand-background": "#1e1b4b",
+     "--one-hand-foreground": "#eeeeee",
+     "--incognito-icon-color": "#ffffff11",
+-    "--on-primary": "#f0f0f0",
+-    "--on-background": "#dcdcdc",
++    "--on-primary": "#0d1226",
++    "--on-background": "#e2e8f0",
+     "--on-background-disabled": "#dcdcdc48",
+     "--on-surface": "#ffffff",
+-    "--on-surface-variant": "#a0a0a0",
++    "--on-surface-variant": "#a5b4fc",
+ 
+-    "--shape": "rounded-corner(8dp, 8dp, 8dp, 8dp)",
+-    "--shape-variant": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "--shape": "rounded-corner(10dp, 10dp, 10dp, 10dp)",
++    "--shape-variant": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "--shape-chip": "rounded-corner(50%, 50%, 50%, 50%)"
+   },
+ 
+@@ -402,7 +402,7 @@
+     "background": "transparent",
+     "foreground": "var(--on-background)",
+     "font-size": "16sp",
+-    "shape": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "shape": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "border-color": "var(--secondary)",
+     "border-width": "2dp"
+   },
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night.json b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night.json
+index 7f32ee23..b6274ca1 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night.json
+@@ -1,9 +1,9 @@
+ {
+   "$schema": "https://schemas.florisboard.org/snygg/v2/stylesheet",
+   "@defines": {
+-    "--primary": "#388e3c",
+-    "--primary-variant": "#306d32",
+-    "--secondary": "#ff9800",
++    "--primary": "#38bdf8",
++    "--primary-variant": "#0284c7",
++    "--secondary": "#a5b4fc",
+     "--secondary-variant": "#804c00",
+     "--background": "#000000",
+     "--background-variant": "#111111",
+@@ -16,14 +16,14 @@
+     "--one-hand-background": "#1b5e20",
+     "--one-hand-foreground": "#eeeeee",
+     "--incognito-icon-color": "#ffffff11",
+-    "--on-primary": "#f0f0f0",
++    "--on-primary": "#0d1226",
+     "--on-background-disabled": "#dcdcdc48",
+     "--on-background": "#eeeeee",
+     "--on-surface": "#eeeeee",
+     "--on-surface-variant": "#ffffff73",
+ 
+-    "--shape": "rounded-corner(8dp, 8dp, 8dp, 8dp)",
+-    "--shape-variant": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "--shape": "rounded-corner(10dp, 10dp, 10dp, 10dp)",
++    "--shape-variant": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "--shape-chip": "rounded-corner(50%, 50%, 50%, 50%)"
+   },
+ 
+@@ -400,7 +400,7 @@
+     "background": "transparent",
+     "foreground": "var(--on-background)",
+     "font-size": "16sp",
+-    "shape": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "shape": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "border-color": "var(--secondary)",
+     "border-width": "2dp"
+   },
+diff --git a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night_borderless.json b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night_borderless.json
+index 56fe3be2..5cd237c5 100644
+--- a/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night_borderless.json
++++ b/app/src/main/assets/ime/theme/org.florisboard.themes/stylesheets/floris_pure_night_borderless.json
+@@ -1,9 +1,9 @@
+ {
+   "$schema": "https://schemas.florisboard.org/snygg/v2/stylesheet",
+   "@defines": {
+-    "--primary": "#388e3c",
+-    "--primary-variant": "#306d32",
+-    "--secondary": "#ff9800",
++    "--primary": "#38bdf8",
++    "--primary-variant": "#0284c7",
++    "--secondary": "#a5b4fc",
+     "--secondary-variant": "#804c00",
+     "--background": "#000000",
+     "--background-variant": "#111111",
+@@ -16,14 +16,14 @@
+     "--one-hand-background": "#1b5e20",
+     "--one-hand-foreground": "#eeeeee",
+     "--incognito-icon-color": "#ffffff11",
+-    "--on-primary": "#f0f0f0",
++    "--on-primary": "#0d1226",
+     "--on-background-disabled": "#dcdcdc48",
+     "--on-background": "#eeeeee",
+     "--on-surface": "#eeeeee",
+     "--on-surface-variant": "#ffffff73",
+ 
+-    "--shape": "rounded-corner(8dp, 8dp, 8dp, 8dp)",
+-    "--shape-variant": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "--shape": "rounded-corner(10dp, 10dp, 10dp, 10dp)",
++    "--shape-variant": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "--shape-chip": "rounded-corner(50%, 50%, 50%, 50%)"
+   },
+ 
+@@ -402,7 +402,7 @@
+     "background": "transparent",
+     "foreground": "var(--on-background)",
+     "font-size": "16sp",
+-    "shape": "rounded-corner(12dp, 12dp, 12dp, 12dp)",
++    "shape": "rounded-corner(14dp, 14dp, 14dp, 14dp)",
+     "border-color": "var(--secondary)",
+     "border-width": "2dp"
+   },
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/AppPrefs.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/AppPrefs.kt
+index 839b0b89..ec3e5366 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/AppPrefs.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/AppPrefs.kt
+@@ -597,7 +597,7 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
+         )
+         val accentColor = custom(
+             key = "other__accent_color",
+-            default = Color.Unspecified,
++            default = Color(0xFF6366F1),
+             serializer = ColorPreferenceSerializer,
+         )
+         val settingsLanguage = string(
+@@ -723,7 +723,7 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
+         )
+         val accentColor = custom(
+             key = "theme__accent_color",
+-            default = Color.Unspecified,
++            default = Color(0xFF6366F1),
+             serializer = ColorPreferenceSerializer,
+         )
+         val sunriseTime = localTime(
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt
+index 1efa6880..182cd473 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt
+@@ -68,8 +68,8 @@ fun AboutScreen() = FlorisScreen {
+         ) {
+             FlorisCanvasIcon(
+                 modifier = Modifier.requiredSize(64.dp),
+-                iconId = R.mipmap.floris_app_icon,
+-                contentDescription = "FlorisBoard app icon",
++                iconId = R.mipmap.yao_keyboard_icon,
++                contentDescription = "Yao Keyboard app icon",
+             )
+             Text(
+                 text = stringRes(R.string.floris_app_name),
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index af788d0c..bd0fbf89 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">إيقاف مؤقت</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">انتظر</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">أيقونة ثلاث نقاط. إذا كانت ظاهرة ، تشير إلى أنه يمكن استخدام المزيد من الأحرف إذا تم الضغط عليها لفترة أطول.</string>
+diff --git a/app/src/main/res/values-ast-rES/strings.xml b/app/src/main/res/values-ast-rES/strings.xml
+index ab2fd717..29142abf 100644
+--- a/app/src/main/res/values-ast-rES/strings.xml
++++ b/app/src/main/res/values-ast-rES/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Posar</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Espera</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">L\'iconu de tres puntos. Si apaez, indica que se puen usar más lletres al tener primío.</string>
+diff --git a/app/src/main/res/values-bg/strings.xml b/app/src/main/res/values-bg/strings.xml
+index d0bcde6b..c34544ad 100644
+--- a/app/src/main/res/values-bg/strings.xml
++++ b/app/src/main/res/values-bg/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Пауза</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Изчакване</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Икона с многоточие. Ако е видима, означава, че при задържане могат да бъдат използвани повече букви.</string>
+diff --git a/app/src/main/res/values-bs/strings.xml b/app/src/main/res/values-bs/strings.xml
+index ecaa783b..0332ac52 100644
+--- a/app/src/main/res/values-bs/strings.xml
++++ b/app/src/main/res/values-bs/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pauza</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Čekaj</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ikonica sa tri tačke. Ako je prikazana, znači da se dodatna slova mogu upisati dugim pritiskom na dugme.</string>
+diff --git a/app/src/main/res/values-ca/strings.xml b/app/src/main/res/values-ca/strings.xml
+index 5a50ecc7..496ff101 100644
+--- a/app/src/main/res/values-ca/strings.xml
++++ b/app/src/main/res/values-ca/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausa</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Espera</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Icona de tres punts. Si és visible, indica que es poden utilitzar més lletres si es prem més temps.</string>
+diff --git a/app/src/main/res/values-ckb/strings.xml b/app/src/main/res/values-ckb/strings.xml
+index da596606..5d613e3a 100644
+--- a/app/src/main/res/values-ckb/strings.xml
++++ b/app/src/main/res/values-ckb/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">ڕاگرتن</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">چاوەڕوانبە</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">ئایکۆنی سێ نوقتە، ئەگەر چالاک بێت پیت و هێما لاوەکیەکانی خانەی دووەم پیشان ئەدرێن لەکاتی دەست ڕاگرتن</string>
+diff --git a/app/src/main/res/values-cs/strings.xml b/app/src/main/res/values-cs/strings.xml
+index 5d8bcb83..536797d8 100644
+--- a/app/src/main/res/values-cs/strings.xml
++++ b/app/src/main/res/values-cs/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pauza</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Počkat</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Tří-tečková ikona. Pokud je viditelná, tak se po delším podržení nabídne více písmen.</string>
+diff --git a/app/src/main/res/values-da/strings.xml b/app/src/main/res/values-da/strings.xml
+index c6707537..f9b88972 100644
+--- a/app/src/main/res/values-da/strings.xml
++++ b/app/src/main/res/values-da/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausér</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Vent</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Treprik-ikon. Hvis synligt, indikerer flere tilgængelige tegn ved langt tryk.</string>
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index 769c7115..573dace7 100644
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pause</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Warten</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Drei-Punkte-Symbol. Zeigt an, dass durch langes Drücken mehr Zeichen verwendet werden können.</string>
+diff --git a/app/src/main/res/values-el/strings.xml b/app/src/main/res/values-el/strings.xml
+index 2e957b16..731e2b64 100644
+--- a/app/src/main/res/values-el/strings.xml
++++ b/app/src/main/res/values-el/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Παύση</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Αναμονή</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Εικονίδιο με τρεις τελείες. Εάν εμφανιστεί, υποδεικνύει πως περισσότερα γράμματα μπορούν να χρησιμοποιηθούν εάν πατηθεί παρατεταμένα.</string>
+diff --git a/app/src/main/res/values-eo/strings.xml b/app/src/main/res/values-eo/strings.xml
+index 177ea476..67963aa5 100644
+--- a/app/src/main/res/values-eo/strings.xml
++++ b/app/src/main/res/values-eo/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Paŭzigi</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Atendi</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Tripunkta piktogramo. Se videbla, indikas ke vi povas uzi pliajn literojn se vi longe premetas ĝin.</string>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index 4ef5e788..62f11e51 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausar</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Espere</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Icono de tres puntos. Si está visible, indica que se pueden utilizar más letras si se pulsa durante más tiempo.</string>
+diff --git a/app/src/main/res/values-et-rEE/strings.xml b/app/src/main/res/values-et-rEE/strings.xml
+index a4f1ebf0..12ef3ea9 100644
+--- a/app/src/main/res/values-et-rEE/strings.xml
++++ b/app/src/main/res/values-et-rEE/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Paus</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Oota</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Kolme punktiga ikoon. Kui nähtav, siis saab pikemal vajutusel kasutada rohkem tähti.</string>
+diff --git a/app/src/main/res/values-fi/strings.xml b/app/src/main/res/values-fi/strings.xml
+index 7784b673..7d1dbcbe 100644
+--- a/app/src/main/res/values-fi/strings.xml
++++ b/app/src/main/res/values-fi/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Tauko</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Odota</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Kolmen pisteen kuvake. Se tarkoittaa, että lisää kirjaimia on saatavilla pitkällä painalluksella.</string>
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index 87c68c6c..b117eb41 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pause</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Attendre</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Icône trois points. Si visible, indique qu\'il est possible d\'utiliser plus de lettres si l\'on appuie plus longtemps.</string>
+diff --git a/app/src/main/res/values-hr/strings.xml b/app/src/main/res/values-hr/strings.xml
+index fde30f87..d57716e3 100644
+--- a/app/src/main/res/values-hr/strings.xml
++++ b/app/src/main/res/values-hr/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pauziraj</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Pričekajte</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ikona s tri točke. Ako je vidljivo, moguće je unijeti više karaktera tako da dulje držite tipku.</string>
+diff --git a/app/src/main/res/values-hu/strings.xml b/app/src/main/res/values-hu/strings.xml
+index 5f95beab..83a86552 100644
+--- a/app/src/main/res/values-hu/strings.xml
++++ b/app/src/main/res/values-hu/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Szünet</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Várakozás</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Hárompontos ikon. Ha látható, azt jelzi, hogy több betű használható, ha hosszabb ideig megnyomja.</string>
+diff --git a/app/src/main/res/values-in/strings.xml b/app/src/main/res/values-in/strings.xml
+index 37ebff2e..7f4ac20e 100644
+--- a/app/src/main/res/values-in/strings.xml
++++ b/app/src/main/res/values-in/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Jeda</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Tunggu</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ikon titik tiga. Jika terlihat, menandakan bahwa lebih banyak huruf dapat digunakan jika ditekan lama.</string>
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index 01db11ee..6e5b45c8 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausa</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Attendi</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Icona a tre puntini. Se visibile, indica che è possibile utilizzare più lettere se premuto a lungo.</string>
+diff --git a/app/src/main/res/values-iw/strings.xml b/app/src/main/res/values-iw/strings.xml
+index 9f10531b..f20165de 100644
+--- a/app/src/main/res/values-iw/strings.xml
++++ b/app/src/main/res/values-iw/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">השהה</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">המתן</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">סמל שלוש הנקודות. אם מוצג, מציין שניתן להשתמש באותיות נוספות בעזרת לחיצה ארוכה.</string>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 4a4437bc..56851150 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">一時停止</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">待機</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">3点リーダーアイコン。表示されている場合、長押しで他の文字が利用できることを示します。</string>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index f1ff5ab0..2805552a 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">일시정지</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">대기</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">삼점 아이콘입니다. 이 아이콘이 보인다면 길게 눌러서 더 많은 글자를 사용할 수 있습니다.</string>
+diff --git a/app/src/main/res/values-ku/strings.xml b/app/src/main/res/values-ku/strings.xml
+index 8a9f654c..80c99149 100644
+--- a/app/src/main/res/values-ku/strings.xml
++++ b/app/src/main/res/values-ku/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Rawestandin</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Li bendê bimîne</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Îkona sê-dot. Eger xuya be, nîşan dide ku eger zêdetir pêl bê kirin, zêdetir tîp dikarin bên bikaranîn.</string>
+diff --git a/app/src/main/res/values-lv-rLV/strings.xml b/app/src/main/res/values-lv-rLV/strings.xml
+index 735c958d..c5790ba1 100644
+--- a/app/src/main/res/values-lv-rLV/strings.xml
++++ b/app/src/main/res/values-lv-rLV/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Apturēt</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Uzgaidīt</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Trīspunkte. Ja redzama, norāda, ka vairāk rakstzīmju var tikt izmantotas, ja nospiež ilgāk.</string>
+diff --git a/app/src/main/res/values-nds-rDE/strings.xml b/app/src/main/res/values-nds-rDE/strings.xml
+index 0a8cdb0a..ddb62e88 100644
+--- a/app/src/main/res/values-nds-rDE/strings.xml
++++ b/app/src/main/res/values-nds-rDE/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <!-- One-handed strings -->
+     <!-- Media strings -->
+     <!-- Emoji strings -->
+diff --git a/app/src/main/res/values-night/colors.xml b/app/src/main/res/values-night/colors.xml
+index 34fa6516..c5f05708 100644
+--- a/app/src/main/res/values-night/colors.xml
++++ b/app/src/main/res/values-night/colors.xml
+@@ -2,7 +2,7 @@
+ <resources>
+     <color name="cardViewBackgroundColor">#404040</color>
+     <color name="toolbarForegroundColor">#FFFFFF</color>
+-    <color name="windowBackground">#303030</color>
++    <color name="windowBackground">#0D1226</color>
+ 
+     <color name="florisApp_windowBackground">#FF1F1F1F</color>
+ </resources>
+diff --git a/app/src/main/res/values-nl/strings.xml b/app/src/main/res/values-nl/strings.xml
+index 097c6d61..b6bc251b 100644
+--- a/app/src/main/res/values-nl/strings.xml
++++ b/app/src/main/res/values-nl/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pauze</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Wacht</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Pictogram met drie puntjes. Indien zichtbaar, geeft dit aan dat er meer letters gebruikt kunnen worden als u de toets langer ingedrukt houdt.</string>
+diff --git a/app/src/main/res/values-no/strings.xml b/app/src/main/res/values-no/strings.xml
+index 61e14329..e5345e7e 100644
+--- a/app/src/main/res/values-no/strings.xml
++++ b/app/src/main/res/values-no/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pause</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Vent</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ikon med tre prikker. Hvis synlig, indikerer det at flere bokstaver kan brukes hvis de trykkes lenger.</string>
+diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
+index 0cfaa407..c36844b3 100644
+--- a/app/src/main/res/values-pl/strings.xml
++++ b/app/src/main/res/values-pl/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pauza</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Czekaj</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ikona trzech kropek. Jeśli jest widoczna, to oznacza, że po dłuższym naciśnięciu można użyć więcej liter.</string>
+diff --git a/app/src/main/res/values-pt-rBR/strings.xml b/app/src/main/res/values-pt-rBR/strings.xml
+index d4489f8f..432586d3 100644
+--- a/app/src/main/res/values-pt-rBR/strings.xml
++++ b/app/src/main/res/values-pt-rBR/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausar</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Esperar</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ícone de três pontos. Se mostrado, indica que mais letras podem ser usadas ao pressionar e segurar a tecla.</string>
+diff --git a/app/src/main/res/values-pt/strings.xml b/app/src/main/res/values-pt/strings.xml
+index 10c87b42..b6ed51be 100644
+--- a/app/src/main/res/values-pt/strings.xml
++++ b/app/src/main/res/values-pt/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausa</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Aguarde</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ícone de 3 pontos. Se mostrado, indica que pode utilizar mais letras com um toque longo.</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index f072f85e..ef9d9735 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Пауза</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Ожидание</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Значок троеточия. Если отображается, показывает, что можно использовать больше знаков при долгом нажатии.</string>
+diff --git a/app/src/main/res/values-sk/strings.xml b/app/src/main/res/values-sk/strings.xml
+index 4bbf3ce2..80140cc9 100644
+--- a/app/src/main/res/values-sk/strings.xml
++++ b/app/src/main/res/values-sk/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pauza</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Počkajte</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Ikona s tromi bodkami. Ak je viditeľná, znamená, že po dlhšom stlačení je možné použiť viac písmen.</string>
+diff --git a/app/src/main/res/values-sv/strings.xml b/app/src/main/res/values-sv/strings.xml
+index a25bc46b..753dcf4b 100644
+--- a/app/src/main/res/values-sv/strings.xml
++++ b/app/src/main/res/values-sv/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pausa</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Vänta</string>
+     <!-- One-handed strings -->
+diff --git a/app/src/main/res/values-tr/strings.xml b/app/src/main/res/values-tr/strings.xml
+index eb9da01b..162838e7 100644
+--- a/app/src/main/res/values-tr/strings.xml
++++ b/app/src/main/res/values-tr/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Duraklat</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Bekle</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Üç nokta simgesi. Görünürse, daha uzun basıldığında daha fazla harfin kullanılabileceğini gösterir.</string>
+diff --git a/app/src/main/res/values-uk/strings.xml b/app/src/main/res/values-uk/strings.xml
+index d6ebc0d5..5e25b04e 100644
+--- a/app/src/main/res/values-uk/strings.xml
++++ b/app/src/main/res/values-uk/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Пауза</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Зачекайте</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">Значок трикрапки. Якщо видно, означає, що при довшому натисканні можна використати більше літер.</string>
+diff --git a/app/src/main/res/values-zgh/strings.xml b/app/src/main/res/values-zgh/strings.xml
+index cba3ff63..4100e778 100644
+--- a/app/src/main/res/values-zgh/strings.xml
++++ b/app/src/main/res/values-zgh/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <!-- One-handed strings -->
+     <!-- Media strings -->
+     <string name="media__tab__emojis" comment="Tab description for emojis in the media UI">ⵉⵎⵓⵊⵉⵜⵏ</string>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 7f6481fb..668fb5d5 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">暂停</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">等待</string>
+     <string name="key_popup__threedots_alt" comment="Content description for the three-dots icon in a key popup">三点图标。如果可见，表明长按后可使用更多字符。</string>
+diff --git a/app/src/main/res/values/colors.xml b/app/src/main/res/values/colors.xml
+index ef0fa6f6..6979e700 100644
+--- a/app/src/main/res/values/colors.xml
++++ b/app/src/main/res/values/colors.xml
+@@ -1,9 +1,9 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="colorPrimary">#4CAF50</color><!-- Green 500 -->
+-    <color name="colorPrimaryDark">#388E3C</color><!-- Green 700 -->
+-    <color name="colorAccent">#FF9800</color><!-- Orange 500 -->
+-    <color name="colorAccentDark">#F57C00</color><!-- Orange 700 -->
++    <color name="colorPrimary">#4F46E5</color><!-- Green 500 -->
++    <color name="colorPrimaryDark">#3730A3</color><!-- Green 700 -->
++    <color name="colorAccent">#38BDF8</color><!-- Orange 500 -->
++    <color name="colorAccentDark">#0284C7</color><!-- Orange 700 -->
+ 
+     <color name="colorSuccess">@color/colorPrimary</color><!-- Green 500 -->
+     <color name="textColorSuccess">#FFFFFF</color><!-- White -->
+@@ -12,7 +12,7 @@
+     <color name="colorError">#B00020</color><!-- Red 1000? -->
+     <color name="textColorError">#FFFFFF</color><!-- White -->
+ 
+-    <color name="ic_app_icon_background">#3D3E42</color>
++    <color name="ic_app_icon_background">#0D1226</color>
+ 
+     <color name="cardViewBackgroundColor">#FFFFFF</color><!-- White -->
+     <color name="navigationBarColor">#000000</color><!-- Black -->
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 95384f1a..99c54d4a 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+-    <string name="app_name">FlorisBoard</string>
++    <string name="app_name">Yao Keyboard</string>
+ 
+     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pause</string>
+     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Wait</string>
+diff --git a/app/src/main/res/values/themes.xml b/app/src/main/res/values/themes.xml
+index 5c747018..88efd6bd 100644
+--- a/app/src/main/res/values/themes.xml
++++ b/app/src/main/res/values/themes.xml
+@@ -5,7 +5,7 @@
+         <item name="postSplashScreenTheme">@style/FlorisAppTheme</item>
+         <item name="windowSplashScreenBackground">@color/florisApp_windowBackground</item>
+         <item name="windowSplashScreenIconBackgroundColor">@color/ic_app_icon_background</item>
+-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_app_icon_foreground</item>
++        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_yao_prism_fg</item>
+ 
+         <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
+     </style>
+diff --git a/app/src/main/res/xml/method.xml b/app/src/main/res/xml/method.xml
+index 98bac24b..1759b50d 100644
+--- a/app/src/main/res/xml/method.xml
++++ b/app/src/main/res/xml/method.xml
+@@ -9,7 +9,7 @@
+     <!-- Add default system subtype so we can properly set the icon and label -->
+     <subtype
+         android:label="@string/floris_app_name"
+-        android:icon="@mipmap/floris_app_icon"
++        android:icon="@mipmap/yao_keyboard_icon"
+         android:imeSubtypeMode="keyboard"
+         android:imeSubtypeExtraValue="AsciiCapable"
+         android:isAsciiCapable="true"
+-- 
+2.43.0
+

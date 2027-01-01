@@ -83,7 +83,7 @@ fun DataTable(
                         columnMaxWidths.getOrNull(i)?.roundToPx()
                             ?: Int.MAX_VALUE
                     }
-                val colWidths = IntArray(columnCount) { 0 }
+                val colWidths = IntArray(columnCount)
                 val headerP1 = arrayOfNulls<Placeable>(columnCount)
                 val bodyP1 = arrayOfNulls<Placeable>(rowCount * columnCount)
 

@@ -1,0 +1,642 @@
+diff --git a/app/src/main/assets/ime/keyboard/org.florisboard.layouts/extension.json b/app/src/main/assets/ime/keyboard/org.florisboard.layouts/extension.json
+index db9010e4..e2f4a74b 100644
+--- a/app/src/main/assets/ime/keyboard/org.florisboard.layouts/extension.json
++++ b/app/src/main/assets/ime/keyboard/org.florisboard.layouts/extension.json
+@@ -490,6 +490,13 @@
+         "label": "Interslavic (ЈЦУКЕН)",
+         "authors": [ "victorbnl" ],
+         "direction": "ltr"
++      },
++      {
++        "id": "zh_t9",
++        "label": "中文九宫格 (Chinese T9)",
++        "authors": [ "yao" ],
++        "direction": "ltr",
++        "modifier": "org.florisboard.layouts:zh_t9"
+       }
+     ],
+     "charactersMod": [
+@@ -499,6 +506,12 @@
+         "authors": [ "patrickgold" ],
+         "direction": "ltr"
+       },
++      {
++        "id": "zh_t9",
++        "label": "Chinese T9 character modifier layout",
++        "authors": [ "yao" ],
++        "direction": "ltr"
++      },
+       {
+         "id": "armenian",
+         "label": "Armenian",
+diff --git a/app/src/main/assets/ime/keyboard/org.florisboard.layouts/layouts/characters/zh_t9.json b/app/src/main/assets/ime/keyboard/org.florisboard.layouts/layouts/characters/zh_t9.json
+new file mode 100644
+index 00000000..f983559a
+--- /dev/null
++++ b/app/src/main/assets/ime/keyboard/org.florisboard.layouts/layouts/characters/zh_t9.json
+@@ -0,0 +1,25 @@
++[
++  [
++    { "code":  44, "label": "1 ,.?", "groupId": 98, "popup": {
++      "relevant": [
++        { "code": 12290, "label": "。" },
++        { "code": 65292, "label": "，" },
++        { "code": 65311, "label": "？" },
++        { "code": 65281, "label": "！" },
++        { "code": 12289, "label": "、" }
++      ]
++    } },
++    { "code":  50, "label": "2 ABC", "groupId": 98 },
++    { "code":  51, "label": "3 DEF", "groupId": 98 }
++  ],
++  [
++    { "code":  52, "label": "4 GHI", "groupId": 98 },
++    { "code":  53, "label": "5 JKL", "groupId": 98 },
++    { "code":  54, "label": "6 MNO", "groupId": 98 }
++  ],
++  [
++    { "code":  55, "label": "7 PQRS", "groupId": 98 },
++    { "code":  56, "label": "8 TUV", "groupId": 98 },
++    { "code":  57, "label": "9 WXYZ", "groupId": 98 }
++  ]
++]
+diff --git a/app/src/main/assets/ime/keyboard/org.florisboard.layouts/layouts/charactersMod/zh_t9.json b/app/src/main/assets/ime/keyboard/org.florisboard.layouts/layouts/charactersMod/zh_t9.json
+new file mode 100644
+index 00000000..68a64533
+--- /dev/null
++++ b/app/src/main/assets/ime/keyboard/org.florisboard.layouts/layouts/charactersMod/zh_t9.json
+@@ -0,0 +1,19 @@
++[
++  [
++    { "code":    0, "type": "placeholder" },
++    { "code":   -7, "label": "delete", "type": "enter_editing" }
++  ],
++  [
++    { "code": -202, "label": "view_symbols", "type": "system_gui" },
++    { "$": "variation_selector",
++      "default":  { "code":   44, "label": ",", "groupId": 1 },
++      "email":    { "code":   64, "label": "@", "groupId": 1 },
++      "uri":      { "code":   47, "label": "/", "groupId": 1 }
++    },
++    { "code": -227, "label": "language_switch", "type": "system_gui" },
++    { "code": -212, "label": "ime_ui_mode_media", "type": "system_gui" },
++    { "code":   32, "label": "space" },
++    { "code":   46, "label": ".", "groupId": 2 },
++    { "code":   10, "label": "enter", "groupId": 3, "type": "enter_editing" }
++  ]
++]
+diff --git a/app/src/main/assets/ime/keyboard/org.florisboard.localization/extension.json b/app/src/main/assets/ime/keyboard/org.florisboard.localization/extension.json
+index 03abcab6..f1b0b036 100644
+--- a/app/src/main/assets/ime/keyboard/org.florisboard.localization/extension.json
++++ b/app/src/main/assets/ime/keyboard/org.florisboard.localization/extension.json
+@@ -714,6 +714,36 @@
+         "symbols": "org.florisboard.layouts:cjk",
+         "symbols2": "org.florisboard.layouts:cjk"
+       }
++    },
++    {
++      "languageTag": "zh-CN-pinyin",
++      "composer": "org.florisboard.composers:appender",
++      "nlpProviders": {
++        "spelling": "org.florisboard.nlp.providers.han.shape",
++        "suggestion": "org.florisboard.nlp.providers.han.shape"
++      },
++      "currencySet": "org.florisboard.currencysets:yen",
++      "popupMapping": "org.florisboard.localization:cjk",
++      "preferred": {
++        "characters": "org.florisboard.layouts:qwerty",
++        "symbols": "org.florisboard.layouts:cjk",
++        "symbols2": "org.florisboard.layouts:cjk"
++      }
++    },
++    {
++      "languageTag": "zh-CN-t9",
++      "composer": "org.florisboard.composers:appender",
++      "nlpProviders": {
++        "spelling": "org.florisboard.nlp.providers.han.shape",
++        "suggestion": "org.florisboard.nlp.providers.han.shape"
++      },
++      "currencySet": "org.florisboard.currencysets:yen",
++      "popupMapping": "org.florisboard.localization:cjk",
++      "preferred": {
++        "characters": "org.florisboard.layouts:zh_t9",
++        "symbols": "org.florisboard.layouts:cjk",
++        "symbols2": "org.florisboard.layouts:cjk"
++      }
+     },
+ 	  {
+       "languageTag": "bn-BD",
+diff --git a/app/src/main/assets/ime/languagepack/org.florisboard.hanshapebasedbasicpack/extension.json b/app/src/main/assets/ime/languagepack/org.florisboard.hanshapebasedbasicpack/extension.json
+index e4d0f0a0..ec26cd93 100644
+--- a/app/src/main/assets/ime/languagepack/org.florisboard.hanshapebasedbasicpack/extension.json
++++ b/app/src/main/assets/ime/languagepack/org.florisboard.hanshapebasedbasicpack/extension.json
+@@ -22,6 +22,18 @@
+       "authors": [ "waelwindows", "moonbeamcelery" ],
+       "hanShapeBasedKeyCode": ",.'abcdefghijklmnopqrstuvwxyz[]"
+     },
++    {
++      "id": "zh_CN_pinyin",
++      "label": "中文 (中国) [拼音] / Chinese (China) [PINYIN]",
++      "authors": [ "yao" ],
++      "hanShapeBasedKeyCode": "abcdefghijklmnopqrstuvwxyz"
++    },
++    {
++      "id": "zh_CN_t9",
++      "label": "中文 (中国) [九宫格] / Chinese (China) [T9]",
++      "authors": [ "yao" ],
++      "hanShapeBasedKeyCode": "23456789"
++    },
+     {
+       "id": "zh_TW_cangjielarge",
+       "label": "中文 (台灣) [倉頡-大字庫] / Chinese (Taiwan) [CANGJIELARGE]",
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+index 355fd29a..874eb6cb 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+@@ -28,8 +28,11 @@ import androidx.compose.material.icons.filled.SpaceBar
+ import androidx.compose.material3.Card
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalContext
+@@ -55,6 +58,8 @@ import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
+ import org.florisboard.lib.android.AndroidVersion
+ import org.florisboard.lib.compose.FlorisErrorCard
+ import org.florisboard.lib.android.showLongToastSync
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
+ import org.florisboard.lib.compose.stringRes
+ 
+ @OptIn(ExperimentalJetPrefDatastoreUi::class)
+@@ -184,6 +189,19 @@ fun TypingScreen() = FlorisScreen {
+ 
+         PreferenceGroup(title = stringRes(R.string.pref__pinyin__title)) {
+             val context = LocalContext.current
++            // Entry count of the currently imported pack, null while loading.
++            var packEntryCount by remember { mutableStateOf<Int?>(null) }
++            LaunchedEffect(Unit) {
++                packEntryCount = withContext(Dispatchers.IO) {
++                    val file = java.io.File(context.filesDir, "pinyin/user-pack.tsv")
++                    if (file.isFile) {
++                        runCatching { PinyinDictPack.parse(file.readText()).entries.size }
++                            .getOrDefault(0)
++                    } else {
++                        0
++                    }
++                }
++            }
+             val importPinyinPack = rememberLauncherForActivityResult(
+                 contract = ActivityResultContracts.GetContent(),
+                 onResult = { uri ->
+@@ -192,12 +210,14 @@ fun TypingScreen() = FlorisScreen {
+                         val text = context.contentResolver.openInputStream(uri)
+                             ?.bufferedReader()?.use { it.readText() }
+                             ?: error("empty file")
++                        require(text.length <= PinyinDictPack.MAX_PACK_CHARS) { "pack too large" }
+                         val pack = PinyinDictPack.parse(text)
+                         require(pack.entries.isNotEmpty()) { "no valid entries" }
+                         val dir = java.io.File(context.filesDir, "pinyin").apply { mkdirs() }
+                         java.io.File(dir, "user-pack.tsv").writeText(text)
+                         pack.entries.size
+                     }.onSuccess { count ->
++                        packEntryCount = count
+                         context.showLongToastSync(
+                             context.getString(R.string.pref__pinyin__import__success, count),
+                         )
+@@ -209,7 +229,11 @@ fun TypingScreen() = FlorisScreen {
+             Preference(
+                 icon = Icons.Default.Language,
+                 title = stringRes(R.string.pref__pinyin__import__label),
+-                summary = stringRes(R.string.pref__pinyin__import__summary),
++                summary = when (val count = packEntryCount) {
++                    null -> stringRes(R.string.pref__pinyin__import__summary)
++                    0 -> stringRes(R.string.pref__pinyin__status__empty)
++                    else -> context.getString(R.string.pref__pinyin__status__imported, count)
++                },
+                 onClick = { importPinyinPack.launch("text/*") },
+             )
+         }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/editor/EditorInstance.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/editor/EditorInstance.kt
+index 1d0afdcc..f4628a1b 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/editor/EditorInstance.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/editor/EditorInstance.kt
+@@ -114,7 +114,8 @@ class EditorInstance(context: Context) : AbstractEditorInstance(context) {
+             KeyboardMode.PHONE2,
+             -> false
+             else -> activeState.keyVariation != KeyVariation.PASSWORD &&
+-                prefs.suggestion.enabled.get()// &&
++                (prefs.suggestion.enabled.get() ||
++                    nlpManager.providerForcesSuggestionOn(subtypeManager.activeSubtype))// &&
+             //!instance.inputAttributes.flagTextAutoComplete &&
+             //!instance.inputAttributes.flagTextNoSuggestions
+         }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyData.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyData.kt
+index 85dfccbd..c778776a 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyData.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyData.kt
+@@ -99,6 +99,13 @@ interface KeyData : AbstractKeyData {
+          * popups specified for "~kana" in the popup mapping.
+          */
+         const val GROUP_KANA: Int = 97
++
++        /**
++         * Constant for the nine-key (T9) group. Keys in this group grow to
++         * fill their row, so a three-key row spans the full keyboard width
++         * instead of keeping single-letter key width.
++         */
++        const val GROUP_T9: Int = 98
+     }
+ 
+     fun isSpaceKey(): Boolean {
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyboardManager.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyboardManager.kt
+index 6fd9b3bf..dd2d7e09 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyboardManager.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/keyboard/KeyboardManager.kt
+@@ -60,6 +60,7 @@ import dev.patrickgold.florisboard.lib.ext.ExtensionComponentName
+ import dev.patrickgold.florisboard.lib.titlecase
+ import dev.patrickgold.florisboard.lib.uppercase
+ import dev.patrickgold.florisboard.lib.util.InputMethodUtils
++import dev.patrickgold.florisboard.ime.pinyin.PinyinDictPack
+ import dev.patrickgold.florisboard.nlpManager
+ import dev.patrickgold.florisboard.subtypeManager
+ import java.lang.ref.WeakReference
+@@ -802,7 +803,17 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
+                     else -> when (data.type) {
+                         KeyType.CHARACTER, KeyType.NUMERIC ->{
+                             val text = data.asString(isForDisplay = false)
+-                            if (!UCharacter.isUAlphabetic(UCharacter.codePointAt(text, 0))) {
++                            // Pinyin composing keys (letters, or digits 2-9
++                            // on the nine-key layout) extend the composing
++                            // text instead of committing the first candidate.
++                            val pinyinMode = PinyinDictPack.modeForVariant(
++                                subtypeManager.activeSubtype.primaryLocale.variant,
++                            )
++                            val isPinyinComposingKey = pinyinMode != null &&
++                                text.length == 1 &&
++                                text[0] in PinyinDictPack.keyCodeForMode(pinyinMode)
++                            if (!isPinyinComposingKey &&
++                                !UCharacter.isUAlphabetic(UCharacter.codePointAt(text, 0))) {
+                                 nlpManager.getAutoCommitCandidate()?.let { commitCandidate(it) }
+                             }
+                             editorInstance.commitChar(text)
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/NlpManager.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/NlpManager.kt
+index f386063b..0f7b483b 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/NlpManager.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/NlpManager.kt
+@@ -216,7 +216,12 @@ class NlpManager(context: Context) {
+                     getSuggestionProvider(subtype).suggest(
+                         subtype = subtype,
+                         content = content,
+-                        maxCandidateCount = 8,
++                        // Chinese shape-based and pinyin subtypes compose a
++                        // code and pick from many same-code candidates, so
++                        // they get a longer, scrollable candidate row.
++                        maxCandidateCount = if (
++                            subtype.nlpProviders.suggestion == HanShapeBasedLanguageProvider.ProviderId
++                        ) 30 else 8,
+                         allowPossiblyOffensive = !prefs.suggestion.blockPossiblyOffensive.get(),
+                         isPrivateSession = keyboardManager.activeState.isIncognitoMode,
+                     )
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/han/HanShapeBasedLanguageProvider.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/han/HanShapeBasedLanguageProvider.kt
+index 8a2084c2..ac933429 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/han/HanShapeBasedLanguageProvider.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/nlp/han/HanShapeBasedLanguageProvider.kt
+@@ -32,6 +32,8 @@ import dev.patrickgold.florisboard.ime.nlp.SpellingResult
+ import dev.patrickgold.florisboard.ime.nlp.SuggestionCandidate
+ import dev.patrickgold.florisboard.ime.nlp.SuggestionProvider
+ import dev.patrickgold.florisboard.ime.nlp.WordSuggestionCandidate
++import dev.patrickgold.florisboard.ime.pinyin.PinyinDictPack
++import dev.patrickgold.florisboard.ime.pinyin.PinyinMode
+ import dev.patrickgold.florisboard.lib.devtools.flogDebug
+ import dev.patrickgold.florisboard.lib.devtools.flogError
+ import dev.patrickgold.florisboard.subtypeManager
+@@ -40,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import java.io.File
+ 
+ class HanShapeBasedLanguageProvider(val context: Context) : SpellingProvider, SuggestionProvider {
+     companion object {
+@@ -74,6 +77,26 @@ class HanShapeBasedLanguageProvider(val context: Context) : SpellingProvider, Su
+         }
+     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())  // same as NlpManager's preload()
+ 
++    // Imported pinyin pack (settings -> typing), reloaded when the file
++    // changes so re-importing takes effect without restarting the IME.
++    @Volatile private var cachedPinyinPack: PinyinDictPack? = null
++    @Volatile private var cachedPinyinStamp: Pair<Long, Long>? = null
++
++    private fun importedPinyinPack(): PinyinDictPack? {
++        val file = File(context.filesDir, "pinyin/user-pack.tsv")
++        if (!file.isFile) {
++            cachedPinyinPack = null
++            cachedPinyinStamp = null
++            return null
++        }
++        val stamp = file.lastModified() to file.length()
++        if (stamp == cachedPinyinStamp) return cachedPinyinPack
++        val pack = runCatching { PinyinDictPack.parse(file.readText()) }.getOrNull()
++        cachedPinyinPack = pack
++        cachedPinyinStamp = stamp
++        return pack
++    }
++
+     override val providerId = ProviderId
+ 
+ //    init {
+@@ -172,30 +195,53 @@ class HanShapeBasedLanguageProvider(val context: Context) : SpellingProvider, Su
+         if (content.composingText.isEmpty()) {
+             return emptyList();
+         }
++        // Pinyin subtypes read the user-imported pack instead of a bundled
++        // shape-based table: full pinyin composes letters, nine-key (T9)
++        // composes digits 2-9. No pack imported means no candidates.
++        PinyinDictPack.modeForVariant(subtype.primaryLocale.variant)?.let { mode ->
++            val pack = importedPinyinPack() ?: return emptyList()
++            val entries = when (mode) {
++                PinyinMode.FULL -> pack.lookupByPinyin(content.composingText, maxCandidateCount)
++                PinyinMode.T9 -> pack.lookupByT9(content.composingText, maxCandidateCount)
++            }
++            return entries.mapIndexed { n, entry ->
++                WordSuggestionCandidate(
++                    text = entry.word,
++                    secondaryText = entry.pinyin,
++                    confidence = 0.5,
++                    isEligibleForAutoCommit = n == 0,
++                    sourceProvider = this@HanShapeBasedLanguageProvider,
++                )
++            }
++        }
+         val (languagePackItem, languagePackExtension) = getLanguagePack(subtype) ?: return emptyList();
+         val layout: String = languagePackItem.hanShapeBasedTable
+         try {
+             val database = languagePackExtension.hanShapeBasedSQLiteDatabase
+-            val cur = database.query(layout, arrayOf ( "code", "text" ), "code LIKE ? || '%'", arrayOf(content.composingText), "", "", "code ASC, weight DESC", "$maxCandidateCount");
+-            cur.moveToFirst();
+-            val rowCount = cur.getCount();
++            // Exact code matches first, then weight, then shorter codes.
++            val cur = database.query(
++                layout, arrayOf("code", "text"), "code LIKE ? || '%'",
++                arrayOf(content.composingText), "", "",
++                "(code = '${content.composingText.replace("'", "''")}') DESC, weight DESC, length(code) ASC, code ASC",
++                "$maxCandidateCount",
++            )
+             flogDebug { "Query was '${content.composingText}'" }
+-            val suggestions = buildList {
+-                for (n in 0 until rowCount) {
+-                    val code = cur.getString(0);
+-                    val word = cur.getString(1);
+-                    cur.moveToNext();
+-                    add(WordSuggestionCandidate(
+-                        text = "$word",
+-                        secondaryText = code,
+-                        confidence = 0.5,
+-                        isEligibleForAutoCommit = n == 0,
+-                        // We set ourselves as the source provider so we can get notify events for our candidate
+-                        sourceProvider = this@HanShapeBasedLanguageProvider,
+-                    ))
++            return cur.use {
++                buildList {
++                    var n = 0
++                    while (it.moveToNext()) {
++                        add(WordSuggestionCandidate(
++                            text = it.getString(1),
++                            secondaryText = it.getString(0),
++                            confidence = 0.5,
++                            isEligibleForAutoCommit = n == 0,
++                            // We set ourselves as the source provider so we can get notify events for our candidate
++                            sourceProvider = this@HanShapeBasedLanguageProvider,
++                        ))
++                        n++
++                    }
+                 }
+             }
+-            return suggestions
+         } catch (e: IllegalStateException) {
+             flogError { "Invalid layout '${layout}' not found" }
+             return emptyList();
+@@ -283,7 +329,11 @@ class HanShapeBasedLanguageProvider(val context: Context) : SpellingProvider, Su
+             val end = it.last()
+             var start = end
+             var next = it.previous()
+-            val keyCodeLocale = keyCode[subtype.primaryLocale.localeTag()]?: keyCode["default"]?: emptySet()
++                // Pinyin subtypes compose letters (full) or digits 2-9
++                // (nine-key); other subtypes use their pack's key code.
++                val keyCodeLocale = PinyinDictPack.modeForVariant(subtype.primaryLocale.variant)
++                    ?.let { PinyinDictPack.keyCodeForMode(it) }
++                    ?: keyCode[subtype.primaryLocale.localeTag()] ?: keyCode["default"] ?: emptySet()
+             while (next != BreakIterator.DONE && start > localLastCommitPosition) {
+                 val sub = textBeforeSelection.substring(next, start)
+                 if (! sub.all { char -> char in keyCodeLocale })
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt
+index 501d10d5..3c652be0 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt
+@@ -31,15 +31,32 @@ package dev.patrickgold.florisboard.ime.pinyin
+  */
+ data class PinyinEntry(val pinyin: String, val word: String, val frequency: Int)
+ 
++/** Which key sequence a pinyin subtype composes with. */
++enum class PinyinMode { FULL, T9 }
++
+ class PinyinDictPack private constructor(val entries: List<PinyinEntry>) {
+ 
+-    /** Candidates whose pinyin starts with [prefix], best frequency first. */
++    // T9 digit form of every entry, computed once so each keystroke only
++    // scans strings instead of remapping the whole pack.
++    private val t9Digits: List<String> by lazy { entries.map { t9DigitsOf(it.pinyin) } }
++
++    /**
++     * Candidates whose pinyin starts with [prefix]. Exact matches rank
++     * first, then frequency, then shorter pinyin; duplicate words keep
++     * only their best-ranked entry.
++     */
+     fun lookupByPinyin(prefix: String, limit: Int = 20): List<PinyinEntry> {
+         val key = prefix.lowercase().filter { it in 'a'..'z' }
+         if (key.isEmpty()) return emptyList()
+         return entries.asSequence()
+             .filter { it.pinyin.startsWith(key) }
+-            .sortedWith(compareByDescending<PinyinEntry> { it.frequency }.thenBy { it.pinyin.length })
++            .sortedWith(
++                compareBy<PinyinEntry> { if (it.pinyin == key) 0 else 1 }
++                    .thenByDescending { it.frequency }
++                    .thenBy { it.pinyin.length }
++                    .thenBy { it.word },
++            )
++            .distinctBy { it.word }
+             .take(limit)
+             .toList()
+     }
+@@ -53,8 +70,16 @@ class PinyinDictPack private constructor(val entries: List<PinyinEntry>) {
+         val key = digits.filter { it in '2'..'9' }
+         if (key.isEmpty() || key.length != digits.length) return emptyList()
+         return entries.asSequence()
+-            .filter { t9DigitsOf(it.pinyin).startsWith(key) }
+-            .sortedWith(compareByDescending<PinyinEntry> { it.frequency }.thenBy { it.pinyin.length })
++            .zip(t9Digits.asSequence())
++            .filter { (_, digitsOfEntry) -> digitsOfEntry.startsWith(key) }
++            .sortedWith(
++                compareBy<Pair<PinyinEntry, String>> { if (it.second.length == key.length) 0 else 1 }
++                    .thenByDescending { it.first.frequency }
++                    .thenBy { it.first.pinyin.length }
++                    .thenBy { it.first.word },
++            )
++            .map { it.first }
++            .distinctBy { it.word }
+             .take(limit)
+             .toList()
+     }
+@@ -63,6 +88,26 @@ class PinyinDictPack private constructor(val entries: List<PinyinEntry>) {
+         const val MAX_ENTRIES = 200_000
+         const val MAX_LINE_LENGTH = 256
+ 
++        /** Import size guard: packs larger than this are rejected unread. */
++        const val MAX_PACK_CHARS = 32_000_000
++
++        /** Locale variant names of the two pinyin subtypes. */
++        const val VARIANT_FULL = "pinyin"
++        const val VARIANT_T9 = "t9"
++
++        /** Maps a subtype locale variant to its pinyin mode, if any. */
++        fun modeForVariant(variant: String): PinyinMode? = when (variant.lowercase()) {
++            VARIANT_FULL -> PinyinMode.FULL
++            VARIANT_T9 -> PinyinMode.T9
++            else -> null
++        }
++
++        /** Characters that belong to the composing text in [mode]. */
++        fun keyCodeForMode(mode: PinyinMode): Set<Char> = when (mode) {
++            PinyinMode.FULL -> ('a'..'z').toSet()
++            PinyinMode.T9 -> ('2'..'9').toSet()
++        }
++
+         fun parse(text: String): PinyinDictPack {
+             val out = ArrayList<PinyinEntry>()
+             for (raw in text.lineSequence()) {
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/keyboard/TextKey.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/keyboard/TextKey.kt
+index 24bbc579..ca7fc3e8 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/keyboard/TextKey.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/keyboard/TextKey.kt
+@@ -144,8 +144,9 @@ class TextKey(override val data: AbstractKeyData) : Key(data) {
+                     KeyType.NUMERIC -> 1.0f
+                     else -> 0.0f
+                 }
+-                else -> when (computed.code) {
+-                    KeyCode.SPACE, KeyCode.CJK_SPACE -> 1.0f
++                else -> when {
++                    computed.code == KeyCode.SPACE || computed.code == KeyCode.CJK_SPACE -> 1.0f
++                    computed.groupId == KeyData.GROUP_T9 -> 1.0f
+                     else -> 0.0f
+                 }
+             }
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index bb5a0997..09f404db 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -1108,4 +1108,6 @@
+     <string name="pref__pinyin__import__summary">استيراد حزمة قاموس بينيين يوفرها المستخدم (TSV). لا يوجد قاموس صيني مدمج.</string>
+     <string name="pref__pinyin__import__success">تم استيراد %1$d إدخال بينيين</string>
+     <string name="pref__pinyin__import__failed">فشل الاستيراد: لا توجد إدخالات صالحة</string>
++    <string name="pref__pinyin__status__imported">تم استيراد %1$d إدخال. أضف النوع الفرعي للبينيين الصيني أو T9 الصيني من «اللغات» لبدء الكتابة. إعادة الاستيراد تستبدل الحزمة الحالية.</string>
++    <string name="pref__pinyin__status__empty">لم يتم استيراد أي حزمة بعد. بعد الاستيراد، أضف النوع الفرعي للبينيين الصيني أو T9 الصيني من «اللغات» لبدء الكتابة. لا يوجد قاموس صيني مدمج.</string>
+ </resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 2209b7d8..bdeb6835 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -1076,4 +1076,6 @@
+     <string name="pref__pinyin__import__summary">ユーザー提供のピンイン辞書パック（TSV）をインポートします。中国語辞書は同梱されていません。</string>
+     <string name="pref__pinyin__import__success">ピンイン項目を %1$d 件インポートしました</string>
+     <string name="pref__pinyin__import__failed">インポート失敗：有効な項目がありません</string>
++    <string name="pref__pinyin__status__imported">%1$d 件をインポート済み。「言語」で中国語ピンインまたは中国語T9サブタイプを追加すると入力できます。再インポートで現在のパックを置き換えます。</string>
++    <string name="pref__pinyin__status__empty">まだインポートされていません。インポート後、「言語」で中国語ピンインまたは中国語T9サブタイプを追加すると入力できます。中国語辞書は同梱されていません。</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index e2996abf..e0f9de0d 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -1076,4 +1076,6 @@
+     <string name="pref__pinyin__import__summary">사용자가 제공한 병음 사전 팩(TSV)을 가져옵니다. 중국어 사전은 내장되어 있지 않습니다.</string>
+     <string name="pref__pinyin__import__success">병음 항목 %1$d개를 가져왔습니다</string>
+     <string name="pref__pinyin__import__failed">가져오기 실패: 유효한 항목이 없습니다</string>
++    <string name="pref__pinyin__status__imported">%1$d개 항목을 가져왔습니다. 언어에서 중국어 병음 또는 중국어 T9 하위 유형을 추가하면 입력할 수 있습니다. 다시 가져오면 현재 팩이 교체됩니다.</string>
++    <string name="pref__pinyin__status__empty">아직 가져온 팩이 없습니다. 가져온 뒤 언어에서 중국어 병음 또는 중국어 T9 하위 유형을 추가하면 입력할 수 있습니다. 중국어 사전은 내장되어 있지 않습니다.</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index b87148a4..25243e8b 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1076,4 +1076,6 @@
+     <string name="pref__pinyin__import__summary">Импорт пользовательского словаря пиньинь (TSV). Встроенного китайского словаря нет.</string>
+     <string name="pref__pinyin__import__success">Импортировано записей пиньинь: %1$d</string>
+     <string name="pref__pinyin__import__failed">Ошибка импорта: нет допустимых записей</string>
++    <string name="pref__pinyin__status__imported">Импортировано записей: %1$d. Добавьте подтип китайского пиньиня или китайского T9 в разделе «Языки», чтобы начать ввод. Повторный импорт заменяет текущий пакет.</string>
++    <string name="pref__pinyin__status__empty">Пакет ещё не импортирован. После импорта добавьте подтип китайского пиньиня или китайского T9 в разделе «Языки», чтобы начать ввод. Китайский словарь не встроен.</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 16837783..9fa0a86e 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1067,4 +1067,6 @@
+     <string name="pref__pinyin__import__summary">导入用户自备的拼音词库包（TSV）。键盘不内置中文词库。</string>
+     <string name="pref__pinyin__import__success">已导入 %1$d 条拼音词条</string>
+     <string name="pref__pinyin__import__failed">导入失败：未找到有效拼音词条</string>
++    <string name="pref__pinyin__status__imported">已导入 %1$d 条。在「语言」中添加中文拼音或中文九键子类型即可打字；重新导入会替换当前词库。</string>
++    <string name="pref__pinyin__status__empty">尚未导入词库。导入后在「语言」中添加中文拼音或中文九键子类型即可打字。键盘不内置中文词库。</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index f9a274db..1c137a70 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1182,4 +1182,6 @@
+     <string name="pref__pinyin__import__summary">Import a user-supplied pinyin dictionary pack (TSV). The keyboard ships no bundled Chinese dictionary.</string>
+     <string name="pref__pinyin__import__success">Imported %1$d pinyin entries</string>
+     <string name="pref__pinyin__import__failed">Import failed: no valid pinyin entries found</string>
++    <string name="pref__pinyin__status__imported">Imported %1$d entries. Add the Chinese pinyin or Chinese T9 subtype under Languages to start typing. Importing again replaces the current pack.</string>
++    <string name="pref__pinyin__status__empty">No pack imported yet. After importing, add the Chinese pinyin or Chinese T9 subtype under Languages to start typing. No Chinese dictionary is bundled.</string>
+ </resources>
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt
+index b39e2bca..da9eaa5c 100644
+--- a/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt
+@@ -35,8 +35,31 @@ class PinyinDictPackTest : FunSpec({
+         pack.entries.size shouldBe 4
+     }
+ 
+-    test("pinyin prefix lookup ranks by frequency") {
+-        pack.lookupByPinyin("ni").map { it.word } shouldBe listOf("你好", "你", "泥")
++    test("pinyin prefix lookup ranks exact matches before frequency") {
++        // Exact "ni" entries first (by frequency), then longer pinyin.
++        pack.lookupByPinyin("ni").map { it.word } shouldBe listOf("你", "泥", "你好")
++        pack.lookupByPinyin("nih").map { it.word } shouldBe listOf("你好")
++    }
++
++    test("duplicate words keep only the best-ranked entry") {
++        val dup = PinyinDictPack.parse("ni\t你\t100\nnihao\t你\t9000\n")
++        dup.lookupByPinyin("ni").map { it.word } shouldBe listOf("你")
++        dup.lookupByPinyin("ni").first().pinyin shouldBe "ni"
++    }
++
++    test("t9 lookup ranks exact-length matches first") {
++        // "64" matches 你/泥 exactly (ni) and 你好 (nihao) as a prefix.
++        pack.lookupByT9("64").map { it.word } shouldBe listOf("你", "泥", "你好")
++    }
++
++    test("subtype variant maps to pinyin mode and key code") {
++        PinyinDictPack.modeForVariant("pinyin") shouldBe PinyinMode.FULL
++        PinyinDictPack.modeForVariant("PINYIN") shouldBe PinyinMode.FULL
++        PinyinDictPack.modeForVariant("t9") shouldBe PinyinMode.T9
++        PinyinDictPack.modeForVariant("T9") shouldBe PinyinMode.T9
++        PinyinDictPack.modeForVariant("zhengma") shouldBe null
++        PinyinDictPack.keyCodeForMode(PinyinMode.T9) shouldBe ('2'..'9').toSet()
++        PinyinDictPack.keyCodeForMode(PinyinMode.FULL) shouldBe ('a'..'z').toSet()
+     }
+ 
+     test("t9 lookup maps digits to letters") {

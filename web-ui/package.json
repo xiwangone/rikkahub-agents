@@ -67,7 +67,7 @@
   "overrides": {
     "browserslist": "^4.28.7",
     "dompurify": "^3.5.1",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "mermaid": "^11.16.1",
     "qs": "^6.17.0",
     "baseline-browser-mapping": "^2.11.0",

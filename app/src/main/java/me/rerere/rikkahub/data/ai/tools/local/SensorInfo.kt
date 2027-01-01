@@ -97,7 +97,7 @@ internal suspend fun sensorReadPayload(context: Context, rawTypeName: String?, r
                         }
                     }
 
-                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
                 }
                 try {
                     sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)

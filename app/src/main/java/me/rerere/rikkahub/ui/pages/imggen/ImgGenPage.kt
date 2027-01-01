@@ -279,7 +279,7 @@ private fun ImageGenScreen(vm: ImgGenVM) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                (0 until minOf(2, currentGeneratedImages.size)).forEach { index ->
+                for (index in 0 until minOf(2, currentGeneratedImages.size)) {
                     val image = currentGeneratedImages[index]
                     var showPreview by remember { mutableStateOf(false) }
                     AsyncImage(

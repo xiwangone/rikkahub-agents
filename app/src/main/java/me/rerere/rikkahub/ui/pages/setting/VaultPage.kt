@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -114,7 +115,7 @@ fun VaultPage() {
     var auditLogs by remember { mutableStateOf<List<VaultAuditLogEntity>>(emptyList()) }
     var auditFilter by remember { mutableStateOf<String?>(null) }
     var auditActionFilter by remember { mutableStateOf<String?>(null) }
-    var auditTimeDays by remember { mutableStateOf(0) }
+    var auditTimeDays by remember { mutableIntStateOf(0) }
     val shownAudit =
         remember(auditLogs, auditFilter, auditActionFilter, auditTimeDays) {
             val now = System.currentTimeMillis()

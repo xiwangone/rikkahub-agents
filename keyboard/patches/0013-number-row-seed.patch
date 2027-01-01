@@ -1,0 +1,116 @@
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt
+index 31a5cc4f..8daa3d05 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/FlorisApplication.kt
+@@ -27,6 +27,7 @@ import android.util.Log
+ import androidx.core.os.UserManagerCompat
+ import dev.patrickgold.florisboard.app.FlorisPreferenceModel
+ import dev.patrickgold.florisboard.app.FlorisPreferenceStore
++import dev.patrickgold.florisboard.app.NumberRowSeed
+ import dev.patrickgold.florisboard.ime.clipboard.ClipboardManager
+ import dev.patrickgold.florisboard.ime.core.SubtypeManager
+ import dev.patrickgold.florisboard.ime.dictionary.DictionaryManager
+@@ -51,6 +52,7 @@ import org.florisboard.lib.kotlin.io.deleteContentsRecursively
+ import org.florisboard.lib.kotlin.tryOrNull
+ import org.florisboard.libnative.dummyAdd
+ import java.lang.ref.WeakReference
++import java.util.Locale
+ 
+ /**
+  * Global weak reference for the [FlorisApplication] class. This is needed as in certain scenarios an application
+@@ -120,6 +122,7 @@ class FlorisApplication : Application() {
+                 datastoreName = FlorisPreferenceModel.NAME,
+             )
+             Log.i("PREFS", result.toString())
++            seedNumberRowForChineseLocale()
+             preferenceStoreLoaded.value = true
+         }
+         extensionManager.value.init()
+@@ -127,6 +130,14 @@ class FlorisApplication : Application() {
+         DictionaryManager.init(this)
+     }
+ 
++    private suspend fun seedNumberRowForChineseLocale() {
++        val prefs by FlorisPreferenceStore
++        val neverSet = prefs.keyboard.numberRow.getOrNull() == null
++        if (NumberRowSeed.shouldEnableNumberRow(Locale.getDefault().language, alreadySeeded = !neverSet)) {
++            prefs.keyboard.numberRow.set(true)
++        }
++    }
++
+     private inner class BootComplete : BroadcastReceiver() {
+         override fun onReceive(context: Context?, intent: Intent?) {
+             if (intent == null) return
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/NumberRowSeed.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/NumberRowSeed.kt
+new file mode 100644
+index 00000000..a1383d53
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/NumberRowSeed.kt
+@@ -0,0 +1,27 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ */
++
++package dev.patrickgold.florisboard.app
++
++/**
++ * One-time seeding of the number row for Chinese system locales, where a
++ * visible digit row matches common input habits. Other locales keep the
++ * upstream default (off), and a user who later toggles the switch is never
++ * overridden because seeding runs only until the marker preference is set.
++ */
++object NumberRowSeed {
++    fun shouldEnableNumberRow(localeLanguage: String, alreadySeeded: Boolean): Boolean {
++        return !alreadySeeded && localeLanguage.equals("zh", ignoreCase = true)
++    }
++}
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/app/NumberRowSeedTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/app/NumberRowSeedTest.kt
+new file mode 100644
+index 00000000..0298f7de
+--- /dev/null
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/app/NumberRowSeedTest.kt
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ */
++
++package dev.patrickgold.florisboard.app
++
++import io.kotest.core.spec.style.FunSpec
++import io.kotest.matchers.shouldBe
++
++class NumberRowSeedTest : FunSpec({
++    test("chinese locale seeds number row once") {
++        NumberRowSeed.shouldEnableNumberRow("zh", alreadySeeded = false) shouldBe true
++        NumberRowSeed.shouldEnableNumberRow("zh", alreadySeeded = true) shouldBe false
++    }
++
++    test("other locales keep upstream default") {
++        NumberRowSeed.shouldEnableNumberRow("en", alreadySeeded = false) shouldBe false
++        NumberRowSeed.shouldEnableNumberRow("ja", alreadySeeded = false) shouldBe false
++        NumberRowSeed.shouldEnableNumberRow("", alreadySeeded = false) shouldBe false
++    }
++})
+-- 
+2.43.0
+

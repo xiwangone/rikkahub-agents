@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -45,7 +46,7 @@ class BrowserActivity : ComponentActivity() {
     private val canGoForward = mutableStateOf(false)
     private val currentUrl = mutableStateOf("about:blank")
     private val currentTitle = mutableStateOf("")
-    private val loadProgress = mutableStateOf(0)
+    private val loadProgress = mutableIntStateOf(0)
     private var conversationId: Uuid? = null
 
     /**

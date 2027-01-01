@@ -147,16 +147,14 @@ class LocalApprovalBridge(
 
     private fun ensureNotificationChannel() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                context.resources.getString(R.string.mcp_approval_channel_name),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = context.resources.getString(R.string.mcp_approval_channel_desc)
-            }
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            context.resources.getString(R.string.mcp_approval_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = context.resources.getString(R.string.mcp_approval_channel_desc)
         }
+        nm.createNotificationChannel(channel)
     }
 
     private fun postApprovalNotification(

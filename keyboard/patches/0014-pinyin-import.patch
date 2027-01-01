@@ -1,0 +1,319 @@
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+index 532d9264..355fd29a 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+@@ -16,6 +16,8 @@
+ 
+ package dev.patrickgold.florisboard.app.settings.typing
+ 
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.material.icons.Icons
+@@ -41,6 +43,7 @@ import dev.patrickgold.florisboard.app.Routes
+ import dev.patrickgold.florisboard.app.enumDisplayEntriesOf
+ import dev.patrickgold.florisboard.ime.keyboard.IncognitoMode
+ import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
++import dev.patrickgold.florisboard.ime.pinyin.PinyinDictPack
+ import dev.patrickgold.florisboard.lib.compose.FlorisHyperlinkText
+ import dev.patrickgold.florisboard.lib.compose.FlorisScreen
+ import dev.patrickgold.jetpref.datastore.model.collectAsState
+@@ -51,6 +54,7 @@ import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
+ import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
+ import org.florisboard.lib.android.AndroidVersion
+ import org.florisboard.lib.compose.FlorisErrorCard
++import org.florisboard.lib.android.showLongToastSync
+ import org.florisboard.lib.compose.stringRes
+ 
+ @OptIn(ExperimentalJetPrefDatastoreUi::class)
+@@ -177,5 +181,37 @@ fun TypingScreen() = FlorisScreen {
+                 onClick = { navController.navigate(Routes.Settings.Dictionary) },
+             )
+         }
++
++        PreferenceGroup(title = stringRes(R.string.pref__pinyin__title)) {
++            val context = LocalContext.current
++            val importPinyinPack = rememberLauncherForActivityResult(
++                contract = ActivityResultContracts.GetContent(),
++                onResult = { uri ->
++                    if (uri == null) return@rememberLauncherForActivityResult
++                    runCatching {
++                        val text = context.contentResolver.openInputStream(uri)
++                            ?.bufferedReader()?.use { it.readText() }
++                            ?: error("empty file")
++                        val pack = PinyinDictPack.parse(text)
++                        require(pack.entries.isNotEmpty()) { "no valid entries" }
++                        val dir = java.io.File(context.filesDir, "pinyin").apply { mkdirs() }
++                        java.io.File(dir, "user-pack.tsv").writeText(text)
++                        pack.entries.size
++                    }.onSuccess { count ->
++                        context.showLongToastSync(
++                            context.getString(R.string.pref__pinyin__import__success, count),
++                        )
++                    }.onFailure {
++                        context.showLongToastSync(R.string.pref__pinyin__import__failed)
++                    }
++                },
++            )
++            Preference(
++                icon = Icons.Default.Language,
++                title = stringRes(R.string.pref__pinyin__import__label),
++                summary = stringRes(R.string.pref__pinyin__import__summary),
++                onClick = { importPinyinPack.launch("text/*") },
++            )
++        }
+     }
+ }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt
+new file mode 100644
+index 00000000..501d10d5
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPack.kt
+@@ -0,0 +1,99 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ */
++
++package dev.patrickgold.florisboard.ime.pinyin
++
++/**
++ * Lightweight, importable pinyin dictionary pack.
++ *
++ * The keyboard ships no Chinese dictionary of its own: users import a pack
++ * file they obtained themselves, so the APK stays small and no third-party
++ * dictionary license is bundled. Pack format (UTF-8, one entry per line):
++ *
++ *     # yao-pinyin-pack v1
++ *     nihao	你好	9000
++ *     zhongguo	中国	8500
++ *
++ * Columns are full pinyin without tones (a-z, v for ü), the word, and an
++ * optional frequency used to rank candidates. Lines starting with '#' and
++ * blank lines are ignored; malformed lines are skipped, never fatal.
++ */
++data class PinyinEntry(val pinyin: String, val word: String, val frequency: Int)
++
++class PinyinDictPack private constructor(val entries: List<PinyinEntry>) {
++
++    /** Candidates whose pinyin starts with [prefix], best frequency first. */
++    fun lookupByPinyin(prefix: String, limit: Int = 20): List<PinyinEntry> {
++        val key = prefix.lowercase().filter { it in 'a'..'z' }
++        if (key.isEmpty()) return emptyList()
++        return entries.asSequence()
++            .filter { it.pinyin.startsWith(key) }
++            .sortedWith(compareByDescending<PinyinEntry> { it.frequency }.thenBy { it.pinyin.length })
++            .take(limit)
++            .toList()
++    }
++
++    /**
++     * Nine-key (T9) lookup: each digit stands for the letters on that key
++     * (2=abc … 9=wxyz). An entry matches when its pinyin, mapped to digits,
++     * starts with the typed digit sequence.
++     */
++    fun lookupByT9(digits: String, limit: Int = 20): List<PinyinEntry> {
++        val key = digits.filter { it in '2'..'9' }
++        if (key.isEmpty() || key.length != digits.length) return emptyList()
++        return entries.asSequence()
++            .filter { t9DigitsOf(it.pinyin).startsWith(key) }
++            .sortedWith(compareByDescending<PinyinEntry> { it.frequency }.thenBy { it.pinyin.length })
++            .take(limit)
++            .toList()
++    }
++
++    companion object {
++        const val MAX_ENTRIES = 200_000
++        const val MAX_LINE_LENGTH = 256
++
++        fun parse(text: String): PinyinDictPack {
++            val out = ArrayList<PinyinEntry>()
++            for (raw in text.lineSequence()) {
++                if (out.size >= MAX_ENTRIES) break
++                val line = raw.trim()
++                if (line.isEmpty() || line.startsWith("#") || line.length > MAX_LINE_LENGTH) continue
++                val parts = line.split('\t', ' ', limit = 3).filter { it.isNotEmpty() }
++                if (parts.size < 2) continue
++                val pinyin = parts[0].lowercase()
++                if (pinyin.isEmpty() || !pinyin.all { it in 'a'..'z' }) continue
++                val word = parts[1]
++                if (word.isEmpty()) continue
++                val frequency = parts.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
++                out += PinyinEntry(pinyin, word, frequency)
++            }
++            return PinyinDictPack(out)
++        }
++
++        fun t9DigitsOf(pinyin: String): String = buildString(pinyin.length) {
++            for (c in pinyin) append(
++                when (c) {
++                    in 'a'..'c' -> '2'
++                    in 'd'..'f' -> '3'
++                    in 'g'..'i' -> '4'
++                    in 'j'..'l' -> '5'
++                    in 'm'..'o' -> '6'
++                    in 'p'..'s' -> '7'
++                    in 't'..'v' -> '8'
++                    else -> '9'
++                },
++            )
++        }
++    }
++}
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index bd0fbf89..bb5a0997 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -1103,4 +1103,9 @@
+     <string name="api_status__last_rejection">آخر رفض: %1$s</string>
+     <string name="api_status__open_settings">فتح إعدادات لوحة المفاتيح</string>
+     <string name="api_status__last_error">آخر خطأ: %1$s</string>
++    <string name="pref__pinyin__title">قاموس بينيين</string>
++    <string name="pref__pinyin__import__label">استيراد حزمة قاموس بينيين</string>
++    <string name="pref__pinyin__import__summary">استيراد حزمة قاموس بينيين يوفرها المستخدم (TSV). لا يوجد قاموس صيني مدمج.</string>
++    <string name="pref__pinyin__import__success">تم استيراد %1$d إدخال بينيين</string>
++    <string name="pref__pinyin__import__failed">فشل الاستيراد: لا توجد إدخالات صالحة</string>
+ </resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 56851150..2209b7d8 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -1071,4 +1071,9 @@
+     <string name="api_status__last_rejection">直近の拒否: %1$s</string>
+     <string name="api_status__open_settings">キーボード設定を開く</string>
+     <string name="api_status__last_error">直近のエラー: %1$s</string>
++    <string name="pref__pinyin__title">ピンイン辞書</string>
++    <string name="pref__pinyin__import__label">ピンイン辞書パックをインポート</string>
++    <string name="pref__pinyin__import__summary">ユーザー提供のピンイン辞書パック（TSV）をインポートします。中国語辞書は同梱されていません。</string>
++    <string name="pref__pinyin__import__success">ピンイン項目を %1$d 件インポートしました</string>
++    <string name="pref__pinyin__import__failed">インポート失敗：有効な項目がありません</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 2805552a..e2996abf 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -1071,4 +1071,9 @@
+     <string name="api_status__last_rejection">최근 거부: %1$s</string>
+     <string name="api_status__open_settings">키보드 설정 열기</string>
+     <string name="api_status__last_error">최근 오류: %1$s</string>
++    <string name="pref__pinyin__title">병음 사전</string>
++    <string name="pref__pinyin__import__label">병음 사전 팩 가져오기</string>
++    <string name="pref__pinyin__import__summary">사용자가 제공한 병음 사전 팩(TSV)을 가져옵니다. 중국어 사전은 내장되어 있지 않습니다.</string>
++    <string name="pref__pinyin__import__success">병음 항목 %1$d개를 가져왔습니다</string>
++    <string name="pref__pinyin__import__failed">가져오기 실패: 유효한 항목이 없습니다</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index ef9d9735..b87148a4 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1071,4 +1071,9 @@
+     <string name="api_status__last_rejection">Последний отказ: %1$s</string>
+     <string name="api_status__open_settings">Открыть настройки клавиатуры</string>
+     <string name="api_status__last_error">Последняя ошибка: %1$s</string>
++    <string name="pref__pinyin__title">Словарь пиньинь</string>
++    <string name="pref__pinyin__import__label">Импорт словаря пиньинь</string>
++    <string name="pref__pinyin__import__summary">Импорт пользовательского словаря пиньинь (TSV). Встроенного китайского словаря нет.</string>
++    <string name="pref__pinyin__import__success">Импортировано записей пиньинь: %1$d</string>
++    <string name="pref__pinyin__import__failed">Ошибка импорта: нет допустимых записей</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 668fb5d5..16837783 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1062,4 +1062,9 @@
+     <string name="api_status__last_rejection">最近拒绝：%1$s</string>
+     <string name="api_status__open_settings">打开键盘设置</string>
+     <string name="api_status__last_error">最近错误：%1$s</string>
++    <string name="pref__pinyin__title">拼音词库</string>
++    <string name="pref__pinyin__import__label">导入拼音词库包</string>
++    <string name="pref__pinyin__import__summary">导入用户自备的拼音词库包（TSV）。键盘不内置中文词库。</string>
++    <string name="pref__pinyin__import__success">已导入 %1$d 条拼音词条</string>
++    <string name="pref__pinyin__import__failed">导入失败：未找到有效拼音词条</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 99c54d4a..f9a274db 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1177,4 +1177,9 @@
+     <string name="api_status__last_rejection">Last rejection: %1$s</string>
+     <string name="api_status__open_settings">Open keyboard settings</string>
+     <string name="api_status__last_error">Last error: %1$s</string>
++    <string name="pref__pinyin__title">Pinyin dictionary</string>
++    <string name="pref__pinyin__import__label">Import pinyin pack</string>
++    <string name="pref__pinyin__import__summary">Import a user-supplied pinyin dictionary pack (TSV). The keyboard ships no bundled Chinese dictionary.</string>
++    <string name="pref__pinyin__import__success">Imported %1$d pinyin entries</string>
++    <string name="pref__pinyin__import__failed">Import failed: no valid pinyin entries found</string>
+ </resources>
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt
+new file mode 100644
+index 00000000..b39e2bca
+--- /dev/null
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/ime/pinyin/PinyinDictPackTest.kt
+@@ -0,0 +1,54 @@
++/*
++ * Copyright (C) 2026 The FlorisBoard Contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ */
++
++package dev.patrickgold.florisboard.ime.pinyin
++
++import io.kotest.core.spec.style.FunSpec
++import io.kotest.matchers.collections.shouldContain
++import io.kotest.matchers.shouldBe
++
++class PinyinDictPackTest : FunSpec({
++    val pack = PinyinDictPack.parse(
++        """
++        # yao-pinyin-pack v1
++        nihao	你好	9000
++        ni	你	8000
++        ni	泥	100
++        zhongguo	中国	8500
++        bad-line-without-tab
++        123	数字	5
++        """.trimIndent(),
++    )
++
++    test("parse skips header and malformed lines") {
++        pack.entries.size shouldBe 4
++    }
++
++    test("pinyin prefix lookup ranks by frequency") {
++        pack.lookupByPinyin("ni").map { it.word } shouldBe listOf("你好", "你", "泥")
++    }
++
++    test("t9 lookup maps digits to letters") {
++        PinyinDictPack.t9DigitsOf("nihao") shouldBe "64426"
++        pack.lookupByT9("644").map { it.word } shouldContain "你好"
++        pack.lookupByT9("9466").map { it.word } shouldContain "中国"
++        pack.lookupByT9("1").isEmpty() shouldBe true
++        pack.lookupByT9("").isEmpty() shouldBe true
++    }
++
++    test("entry cap is enforced") {
++        val big = buildString { repeat(PinyinDictPack.MAX_ENTRIES + 10) { append("a\t啊\t1\n") } }
++        PinyinDictPack.parse(big).entries.size shouldBe PinyinDictPack.MAX_ENTRIES
++    }
++})
+-- 
+2.43.0
+

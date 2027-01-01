@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.telegram.TelegramAttachment
 import me.rerere.rikkahub.data.telegram.TelegramBotClient
 import me.rerere.rikkahub.data.telegram.telegramStringOrNull
 import java.io.File
+import java.util.Locale
 import me.rerere.rikkahub.data.log.AppLog
 
 /**
@@ -146,7 +147,7 @@ internal suspend fun downloadInboundAttachments(
                 DownloadedAttachment(
                     att,
                     savedPath = null,
-                    skipReason = "exceeds 20 MB cap (${String.format("%.1f", sizeMb)} MB)",
+                    skipReason = "exceeds 20 MB cap (${String.format(Locale.ROOT, "%.1f", sizeMb)} MB)",
                 ),
             )
             continue
@@ -217,7 +218,7 @@ internal fun buildAttachmentNote(downloads: List<DownloadedAttachment>): String 
         val sizePart =
             att.sizeBytes?.let { bytes ->
                 val mb = bytes / (1024.0 * 1024.0)
-                if (mb >= 0.1) String.format("%.1f MB", mb) else String.format("%d KB", bytes / 1024)
+                if (mb >= 0.1) String.format(Locale.ROOT, "%.1f MB", mb) else String.format(Locale.ROOT, "%d KB", bytes / 1024)
             }
         val durPart = att.durationSec?.let { "${it}s" }
         val mimePart = att.mimeType

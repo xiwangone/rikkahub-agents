@@ -54,7 +54,7 @@ class PreferenceStoreV3Migration : DataMigration<Preferences> {
         return prefs.toPreferences()
     }
 
-    override suspend fun cleanUp() {}
+    override suspend fun cleanUp() = Unit
 }
 
 /**

@@ -134,6 +134,10 @@
 | `0009-connection-status-visibility.patch` | 连接状态页正文可见性：按昼夜模式显式配背景与文字色并加间距，修白底白字 | 本仓新增 |
 | `0010-main-thread-call-timeout.patch` | API 主线程调用有界等待：超时区分执行前（可取消）与执行后（结果未知），以 RemoteException 返回调用方 | 本仓新增 |
 | `0011-spell-checker-status.patch` | 区分系统关闭、未选择和服务不可用，提供系统设置入口；仅在选中本键盘的拼写检查服务时启用语言设置 | 本仓新增 |
+| `0012-brand-theme.patch` | 品牌/UI 同步：app_name 全语言 Yao Keyboard、六套主题晶菱换肤、accent 靛蓝、图标晶菱 | 本仓新增 |
+| `0013-number-row-seed.patch` | 中文系统语言的数字行一次性播种（海外零影响） | 本仓新增 |
+| `0014-pinyin-import.patch` | 拼音 TSV 词库导入 + 全拼/T9 查词引擎骨架（未接九宫格布局与候选栏） | 本仓新增 |
+| `0015-pinyin-t9-layout.patch` | zh-CN-t9 九宫格布局与候选栏、zh-CN-pinyin 全拼子类型；词库复用 user-pack.tsv，候选数 8→30 | 本仓新增 |
 
 ## 入口与共存
 

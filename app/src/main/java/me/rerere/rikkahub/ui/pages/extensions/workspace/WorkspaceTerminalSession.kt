@@ -330,7 +330,7 @@ internal class WorkspaceTerminalViewClient(
         if (tapIndex < 0) return false
 
         val match = URL_REGEX.findAll(line).firstOrNull { tapIndex in it.range } ?: return false
-        val url = match.value.trimEnd(*URL_TRAILING_TRIM)
+        val url = match.value.trimEnd { it in URL_TRAILING_TRIM }
         return runCatching {
             val intent =
                 Intent(Intent.ACTION_VIEW, url.toUri())

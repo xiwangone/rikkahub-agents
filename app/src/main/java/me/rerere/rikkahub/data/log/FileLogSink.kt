@@ -145,7 +145,12 @@ object FileLogSink {
         for (i in maxFiles - 1 downTo 1) {
             val from = File(file.path + ".$i")
             val to = File(file.path + ".${i + 1}")
-            if (from.exists()) runCatching { if (to.exists()) to.delete(); from.renameTo(to) }
+            if (from.exists()) {
+                runCatching {
+                    if (to.exists()) to.delete()
+                    from.renameTo(to)
+                }
+            }
         }
         val first = File(file.path + ".1")
         if (first.exists()) runCatching { first.delete() }

@@ -100,22 +100,6 @@
     <ID>CyclomaticComplexMethod:WorkflowJson.kt$WorkflowJson$private fun sanityCheckTrigger(t: TriggerSpec): ParseResult.Err?</ID>
     <ID>CyclomaticComplexMethod:WorkflowsScreen.kt$internal fun oneLineTriggerSummary(def: WorkflowDefinition): String</ID>
     <ID>CyclomaticComplexMethod:WriteFileTool.kt$fun writeTextFileTool(context: Context): Tool</ID>
-    <ID>EmptyElseBlock:FileLogSink.kt$FileLogSink$if (to.exists()) to.delete()</ID>
-    <ID>EmptyFunctionBlock:AppLifecycleRecorder.kt$AppLifecycleRecorder.&lt;no name provided&gt;${}</ID>
-    <ID>EmptyFunctionBlock:PreferenceStoreV1Migration.kt$PreferenceStoreV1Migration${}</ID>
-    <ID>EmptyFunctionBlock:PreferenceStoreV2Migration.kt$PreferenceStoreV2Migration${}</ID>
-    <ID>EmptyFunctionBlock:PreferenceStoreV3Migration.kt$PreferenceStoreV3Migration${}</ID>
-    <ID>EmptyFunctionBlock:PreferenceStoreV4Migration.kt$PreferenceStoreV4Migration${}</ID>
-    <ID>EmptyFunctionBlock:PreferenceStoreV5Migration.kt$PreferenceStoreV5Migration${}</ID>
-    <ID>EmptyFunctionBlock:SensorInfo.kt$&lt;no name provided&gt;${}</ID>
-    <ID>EmptyFunctionBlock:SpeechToTextTool.kt$&lt;no name provided&gt;${}</ID>
-    <ID>EmptyFunctionBlock:TemplateTransformer.kt$AssistantTemplateLoader${}</ID>
-    <ID>EmptyWhileBlock:SSE.kt$SSEEventSource${ }</ID>
-    <ID>ForEachOnRange:ImgGenPage.kt$0 until minOf(2, currentGeneratedImages.size)</ID>
-    <ID>ImplicitDefaultLocale:ComposeExt.kt$String.format("%02X%02X%02X%02X", red, green, blue, alpha)</ID>
-    <ID>ImplicitDefaultLocale:TelegramInboundAttachments.kt$String.format("%.1f MB", mb)</ID>
-    <ID>ImplicitDefaultLocale:TelegramInboundAttachments.kt$String.format("%.1f", sizeMb)</ID>
-    <ID>ImplicitDefaultLocale:TelegramInboundAttachments.kt$String.format("%d KB", bytes / 1024)</ID>
     <ID>InstanceOfCheckForException:ExternalAutomationDispatcher.kt$ExternalAutomationDispatcher$t is kotlinx.coroutines.CancellationException</ID>
     <ID>InstanceOfCheckForException:ImgGenVM.kt$ImgGenVM$e is CancellationException</ID>
     <ID>InstanceOfCheckForException:SubAgentEngine.kt$SubAgentEngine$t is kotlinx.coroutines.CancellationException</ID>
@@ -196,8 +180,6 @@
     <ID>NestedBlockDepth:WorkspaceIgnoreMatcher.kt$private fun String.toGitignoreRegex(): Regex</ID>
     <ID>RethrowCaughtException:S3Sync.kt$S3Sync$throw e</ID>
     <ID>RethrowCaughtException:WebDavSync.kt$WebDavSync$throw e</ID>
-    <ID>SpreadOperator:WebDavClient.kt$WebDavClient$( path.takeIf { it.isNotBlank() }?.trim('/'), *segments.map { it.trim('/') }.toTypedArray() )</ID>
-    <ID>SpreadOperator:WorkspaceTerminalSession.kt$WorkspaceTerminalViewClient$(*URL_TRAILING_TRIM)</ID>
     <ID>SwallowedException:ArchiveTools.kt$e: IllegalArgumentException</ID>
     <ID>SwallowedException:ArchiveTools.kt$e: ZipBombException</ID>
     <ID>SwallowedException:ArchiveTools.kt$e: java.util.zip.ZipException</ID>

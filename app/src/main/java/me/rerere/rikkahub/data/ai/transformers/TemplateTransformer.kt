@@ -78,11 +78,11 @@ class AssistantTemplateLoader(private val settingsStore: SettingsStore) : Loader
         return StringReader(content)
     }
 
-    override fun setCharset(charset: String?) {}
+    override fun setCharset(charset: String?) = Unit
 
-    override fun setPrefix(prefix: String?) {}
+    override fun setPrefix(prefix: String?) = Unit
 
-    override fun setSuffix(suffix: String?) {}
+    override fun setSuffix(suffix: String?) = Unit
 
     override fun resolveRelativePath(
         relativePath: String?,

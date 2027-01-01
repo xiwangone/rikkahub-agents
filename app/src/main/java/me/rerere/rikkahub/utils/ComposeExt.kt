@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 @Composable
 operator fun PaddingValues.plus(other: PaddingValues): PaddingValues {
@@ -33,7 +34,7 @@ fun Color.toCssHex(): String {
     val red = (red * 255).toInt()
     val green = (green * 255).toInt()
     val blue = (blue * 255).toInt()
-    return "#${String.format("%02X%02X%02X%02X", red, green, blue, alpha)}"
+    return "#${String.format(Locale.ROOT, "%02X%02X%02X%02X", red, green, blue, alpha)}"
 }
 
 @Composable

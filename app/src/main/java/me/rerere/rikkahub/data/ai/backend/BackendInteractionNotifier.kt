@@ -447,15 +447,13 @@ class BackendInteractionNotifier(
 
     private fun ensureChannel() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    context.getString(R.string.backend_notif_channel_name),
-                    NotificationManager.IMPORTANCE_HIGH,
-                ),
-            )
-        }
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.backend_notif_channel_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ),
+        )
     }
 
     private fun notify(id: String, notification: android.app.Notification) {
