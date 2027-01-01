@@ -370,9 +370,14 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     // cards and denial / interruption reasons are common to all tools.
     val approvedScope = (tool.approvalState as? ToolApprovalState.Approved)?.scope
     val autoApprovedReason = (tool.approvalState as? ToolApprovalState.AutoApproved)?.reason
+    // 需审批的工具跑完仍为 Auto = 走的自动批准（YOLO / 本会话授权等），
+    // 不是用户点的那次；留一行可见记录，避免自动放行静默。
+    val autoPolicyApproved =
+        tool.approvalState is ToolApprovalState.Auto && tool.isExecuted &&
+            me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.requiresApproval(tool.toolName)
     val hasExtraContent =
         renderer.hasSummary(context) || isDenied || isInterruptedState || autoApprovedReason != null ||
-            images.isNotEmpty() || webviewParts.isNotEmpty()
+            autoPolicyApproved || images.isNotEmpty() || webviewParts.isNotEmpty()
     val stepStatus =
         resolveToolStepStatus(
             isPending = isPending,
@@ -710,6 +715,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                     R.string.chat_message_tool_approved_scope,
                                     stringResource(approvalScopeStringRes(approvedScope)),
                                 ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (autoPolicyApproved) {
+                            Text(
+                                text = stringResource(R.string.chat_message_tool_auto_policy_approved),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

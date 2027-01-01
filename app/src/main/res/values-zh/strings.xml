@@ -462,6 +462,7 @@
   <string name="chat_message_tool_approve_always">总是允许</string>
   <string name="chat_message_tool_approve_chat">本会话允许</string>
   <string name="chat_message_tool_high_risk_scope_warning">本会话允许后，本对话内该工具的每次调用（含高危操作）都会直接通过，直到新开会话或撤销该授权。</string>
+  <string name="chat_message_tool_auto_policy_approved">已按自动批准（YOLO 或本会话授权）自动执行。</string>
   <string name="chat_message_tool_approved_scope">已批准：%1$s</string>
   <string name="chat_message_tool_ask_questions">询问 %d 个问题</string>
   <string name="chat_message_tool_call_generic">调用工具 %1$s</string>

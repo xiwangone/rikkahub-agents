@@ -705,9 +705,23 @@ private fun TopBarApprovalBadge(conversationId: Uuid) {
     } else {
         stringResource(R.string.approval_protection_badge)
     }
+    // 高危（NO_ALWAYS_ALLOW）工具的会话级授权存在时换 error 色：同尺寸，不改布局。
+    val hasHighRiskGrant = remember(grants) {
+        grants.any {
+            it.toolName in me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.NO_ALWAYS_ALLOW
+        }
+    }
     androidx.compose.material3.Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        color = if (hasHighRiskGrant) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        contentColor = if (hasHighRiskGrant) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.clickable { showDialog = true },
     ) {
