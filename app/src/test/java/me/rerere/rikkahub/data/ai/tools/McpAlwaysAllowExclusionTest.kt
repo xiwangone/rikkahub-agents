@@ -92,12 +92,19 @@ class McpAlwaysAllowExclusionTest {
         assertFalse(ToolApprovalDefaults.isAutoApprovable("vault_export_loadcreds"))
     }
 
-    @Test fun `plaintext Vault exports require explicit approval and reject persistent or chat grants`() {
+    @Test fun `plaintext Vault exports require approval and reject persistent grants`() {
         for (name in listOf("vault_export_env", "vault_export_loadcreds", "vault_export_file")) {
             assertTrue("$name must require approval", ToolApprovalDefaults.requiresApproval(name))
             assertFalse("$name must not offer Always Allow", ToolApprovalDefaults.allowsAlwaysAllow(name))
             assertFalse("$name must not be auto-approvable", ToolApprovalDefaults.isAutoApprovable(name))
-            assertFalse("$name must require a fresh decision on every call", ToolApprovalDefaults.allowsChatScope(name))
         }
+        assertFalse(
+            "whole-vault dump stays per-call",
+            ToolApprovalDefaults.allowsChatScope("vault_export_loadcreds"),
+        )
+        assertFalse(
+            "export_env without names exports the whole vault: stays per-call",
+            ToolApprovalDefaults.allowsChatScope("vault_export_env", "{}"),
+        )
     }
 }

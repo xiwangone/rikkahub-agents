@@ -10,8 +10,8 @@ import org.junit.Test
 /**
  * 审批分级的两条边界：
  *
- * 1. **本会话允许（💬）对可授予会话范围的工具生效** —— 包括部分 NO_ALWAYS_ALLOW 高危工具；
- *    Vault 明文导出是例外，必须每次重新确认；
+ * 1. **本会话允许（💬）对可授予会话范围的工具生效** —— 包括 NO_ALWAYS_ALLOW 高危工具
+ *    （命名导出 / 单文件导出 / 永久删除可；整库导出与无 names 的 export_env 除外）；
  * 2. **但全局 YOLO / 持久「总是允许」对 NO_ALWAYS_ALLOW 仍然无效** ——
  *    长期或无人值守式的放行不允许覆盖这些工具。
  *
@@ -37,16 +37,24 @@ class SessionGrantableApprovalTest {
     }
 
     @Test
-    fun `plaintext Vault exports and permanent deletion require a fresh decision for every call`() {
+    fun `plaintext Vault exports and permanent deletion never get a persistent grant`() {
         for (tool in listOf(
             "vault_export_env", "vault_export_loadcreds", "vault_export_file",
             "vault_credential_permanent_delete",
         )) {
             assertTrue(ToolApprovalDefaults.requiresApproval(tool))
-            assertFalse(ToolApprovalDefaults.allowsChatScope(tool))
             assertFalse(ToolApprovalDefaults.allowsAlwaysAllow(tool))
             assertFalse(ToolApprovalDefaults.isAutoApprovable(tool))
         }
+        // Chat scope: named exports, single-file export and permanent deletion
+        // are the user's choice on the card; whole-vault dump and no-names
+        // export_env stay per-call.
+        assertTrue(ToolApprovalDefaults.allowsChatScope("vault_export_file"))
+        assertTrue(ToolApprovalDefaults.allowsChatScope("vault_credential_permanent_delete"))
+        assertTrue(ToolApprovalDefaults.allowsChatScope("vault_export_env", """{"names":["A"]}"""))
+        assertFalse(ToolApprovalDefaults.allowsChatScope("vault_export_loadcreds"))
+        assertFalse(ToolApprovalDefaults.allowsChatScope("vault_export_env", "{}"))
+        assertFalse(ToolApprovalDefaults.allowsChatScope("vault_export_env", """{"names":[]}"""))
     }
 
     @Test

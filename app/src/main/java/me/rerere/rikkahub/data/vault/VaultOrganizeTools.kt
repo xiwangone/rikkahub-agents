@@ -199,7 +199,9 @@ fun vaultCredentialTrashTool(
         "Recycle bin for credentials. action=list shows trashed entries; action=trash moves an entry to trash " +
             "(value kept encrypted, hidden from normal use); action=restore brings it back. " +
             "Values are never shown. Permanent deletion requires the separate " +
-            "vault_credential_permanent_delete tool, which needs a fresh approval for every call.",
+            "vault_credential_permanent_delete tool, which asks for approval on every call " +
+            "(the user may grant it for the whole chat).",
+
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -270,8 +272,9 @@ fun vaultCredentialTrashTool(
 /**
  * Permanently delete one trashed credential. Separate tool on purpose: the
  * approval sets key on tool names, so only a dedicated name can carry the
- * per-call contract (no Always Allow, no YOLO/headless auto-approval, no
- * chat-scoped grant). Only recycle-bin entries can be deleted this way, and
+ * per-call contract (no Always Allow, no YOLO/headless auto-approval; a
+ * chat-scoped grant is the user's choice on the approval card). Only
+ * recycle-bin entries can be deleted this way, and
  * only the exact row inspected: a concurrent restore or edit aborts it.
  */
 fun vaultCredentialPermanentDeleteTool(
@@ -282,7 +285,8 @@ fun vaultCredentialPermanentDeleteTool(
     description =
         "Permanently and irreversibly delete ONE credential that is already in the Vault recycle bin. " +
             "This cannot be undone: the encrypted value is gone and no restore is possible. " +
-            "Every call requires a fresh user approval. Entries not in the recycle bin are refused; " +
+            "Each call requires user approval (a chat-scoped grant is the user's choice). " +
+            "Entries not in the recycle bin are refused; " +
             "trash the entry first with vault_credential_trash if permanent deletion is really intended. " +
             "Values are never shown.",
     parameters = {

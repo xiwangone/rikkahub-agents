@@ -44,19 +44,25 @@ class ToolApprovalDefaultsTest {
     }
 
     @Test
-    fun `plaintext vault exports and permanent deletion require per-call approval`() {
-        // vault_export_file writes recoverable plaintext like env/loadcreds,
-        // and permanent deletion is irreversible: no persistent grant, no
-        // per-chat grant, no unattended auto-approval for any of them.
+    fun `plaintext vault exports and permanent deletion never get a persistent grant`() {
+        // Chat scope is the user's choice on the approval card; a persistent
+        // grant or unattended auto-approval stays out for these tools.
         listOf(
             "vault_export_env", "vault_export_loadcreds", "vault_export_file",
             "vault_credential_permanent_delete",
         ).forEach { name ->
             assertTrue(name, ToolApprovalDefaults.requiresApproval(name))
             org.junit.Assert.assertFalse(name, ToolApprovalDefaults.allowsAlwaysAllow(name))
-            org.junit.Assert.assertFalse(name, ToolApprovalDefaults.allowsChatScope(name))
             org.junit.Assert.assertFalse(name, ToolApprovalDefaults.isAutoApprovable(name))
         }
+        // Chat scope is the user's choice: named exports, single-file export
+        // and permanent deletion yes; whole-vault dump and no-names export_env no.
+        assertTrue(ToolApprovalDefaults.allowsChatScope("vault_export_file"))
+        assertTrue(ToolApprovalDefaults.allowsChatScope("vault_credential_permanent_delete"))
+        assertTrue(ToolApprovalDefaults.allowsChatScope("vault_export_env", """{"names":["KEY"]}"""))
+        org.junit.Assert.assertFalse(ToolApprovalDefaults.allowsChatScope("vault_export_loadcreds"))
+        org.junit.Assert.assertFalse(ToolApprovalDefaults.allowsChatScope("vault_export_env", "{}"))
+        org.junit.Assert.assertFalse(ToolApprovalDefaults.allowsChatScope("vault_export_env", """{"names":[]}"""))
     }
 
     @Test

@@ -485,17 +485,34 @@ object ToolApprovalDefaults {
     )
 
     /**
-     * Tools that require a fresh choice per call; a chat-scoped grant is not
-     * sufficient. Plaintext exports carry recoverable credentials, and
-     * permanent deletion is irreversible. This set stays narrow on purpose:
-     * other per-call tools remain chat-scopable (the dividing line is grant
-     * persistence, not tool kind).
+     * Tools that may NOT be granted for the current chat; every call needs a
+     * fresh choice.
+     *
+     * Design trade-off, not a gap — do not "fix" this by emptying the set.
+     * The scope choice (allow once / allow in this chat / always allow) is
+     * the user's, made on the approval card — the only place an approval can
+     * be granted (the model cannot approve itself). Where a chat grant is
+     * offered is a product decision, not a missing guard.
+     *
+     * What still guards a chat-scoped grant:
+     *  - every tool in here also sits in [NO_ALWAYS_ALLOW], so YOLO, persistent
+     *    Always Allow and unattended runs (cron / Telegram / sub-agent) never
+     *    auto-approve it;
+     *  - a chat grant made before external web content entered the
+     *    conversation is void ([ToolApprovalAllowList.isAllowedForChat] with
+     *    requirePostTaint);
+     *  - Vault plaintext exports are removed when the conversation ends or
+     *    their TTL expires.
+     *
+     * Why these two stay out: `vault_export_loadcreds` dumps the whole vault
+     * into one plaintext script, and a `vault_export_env` call without `names`
+     * exports every entry — one chat grant would let a model dump all
+     * credentials at will. Named `vault_export_env` calls stay chat-scopable
+     * (see [allowsChatScope]); `vault_export_file` and
+     * `vault_credential_permanent_delete` are the user's call on the card.
      */
     val NO_CHAT_SCOPE: Set<String> = setOf(
-        "vault_export_env",
         "vault_export_loadcreds",
-        "vault_export_file",
-        "vault_credential_permanent_delete",
     )
 
     /**
@@ -506,11 +523,19 @@ object ToolApprovalDefaults {
      * always-allow (NO_ALWAYS_ALLOW), so a chat-session grant is the widest
      * standing approval it can carry, and a single call can always be confirmed
      * on its own. Without input, compose_steps is grantable in principle.
-     * Other tools ignore input.
+     * Also parameter-aware for `vault_export_env`: with the call input
+     * supplied, only a call that names its entries (non-empty `names`) may be
+     * covered — a no-argument call exports the whole vault. Without input it
+     * is grantable in principle. Other tools ignore input: every
+     * approval-requiring tool (Vault plaintext exports and permanent deletion
+     * included, except [NO_CHAT_SCOPE]) is chat-scopable by the user's choice
+     * — deliberate, not a gap.
      */
     fun allowsChatScope(toolName: String, inputJson: String? = null): Boolean =
         when {
             toolName in NO_CHAT_SCOPE -> false
+            toolName == "vault_export_env" && inputJson != null ->
+                vaultExportEnvNamesPresent(inputJson)
             toolName == COMPOSE_STEPS_TOOL_NAME && inputJson != null ->
                 isComposeStepsChatScopeEligible(inputJson)
             else -> true
@@ -747,6 +772,19 @@ object ToolApprovalDefaults {
  * 其余需要确认的调用（shell、文件、SSH 执行、发送、隐私读取等）可送预审，
  * 由预审按「是否明确安全」决定放行或转人工。
  */
+/**
+ * `vault_export_env` without `names` exports every Vault entry, so only a
+ * call that names its entries may be covered by a chat-scoped grant.
+ * Malformed input is refused so a broken call cannot ride a stored grant.
+ */
+private fun vaultExportEnvNamesPresent(inputJson: String): Boolean =
+    runCatching {
+        val element = kotlinx.serialization.json.Json.parseToJsonElement(inputJson)
+        val names = (element as? kotlinx.serialization.json.JsonObject)
+            ?.get("names") as? kotlinx.serialization.json.JsonArray
+        names != null && names.isNotEmpty()
+    }.getOrDefault(false)
+
 internal fun isToolApprovalReviewEligible(toolName: String, input: String): Boolean {
     if (toolName == "ask_user") return false
     if (!ToolApprovalDefaults.isAutoApprovable(toolName)) return false

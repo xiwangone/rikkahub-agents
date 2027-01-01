@@ -621,6 +621,20 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         val allowChatScopeButton =
                             me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
                                 .allowsChatScope(tool.toolName, tool.input)
+                        // Chat scope is the user's choice for every approval, including the
+                        // high-risk Vault plaintext exports and permanent deletion. Spell out
+                        // what granting it means so the choice is informed.
+                        if (isVaultPlaintextExport ||
+                            tool.toolName == "vault_credential_permanent_delete"
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.chat_message_tool_high_risk_scope_warning,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         ApprovalDecisionRow(
                             inFlight = inFlight,
                             showAlwaysAllow = allowAlwaysButton,
