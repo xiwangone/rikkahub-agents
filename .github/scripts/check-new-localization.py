@@ -143,6 +143,13 @@ UI_TRIGGER_RE = re.compile(
     r"(?<![A-Za-z0-9_.])"
     r"(Text\(|title =|description =|label =|contentDescription =|toaster\.show\()"
 )
+# Tool-definition files: a `description =` literal there is the model-facing
+# tool prompt, never UI copy, so it is not a translatable label. Path-scoped
+# so `description =` in UI files stays gated.
+TOOL_DEF_PATH_RE = re.compile(
+    r"(?:/data/ai/tools/|/data/ai/mcp/|/workflow/tools/|/subagent/|/data/vault/)"
+    r"|(?:^|/)\w*Tools\.kt$"
+)
 # Skip literals that are clearly not UI prose: URLs, absolute paths, home
 # paths, ALL_CAPS constants, and bare identifiers.
 PROTOCOL = re.compile(
@@ -226,7 +233,10 @@ def check_ui_literals(diff, head):
         this_line = lineno
         if lineno is not None:
             lineno += 1
-        if not UI_TRIGGER_RE.search(line):
+        trigger = UI_TRIGGER_RE.search(line)
+        if not trigger:
+            continue
+        if trigger.group(1) == "description =" and current and TOOL_DEF_PATH_RE.search(current):
             continue
         for v in re.findall(r'"([A-Za-z][^"\\]{2,})"', line):
             if PROTOCOL.search(v) or DESIGN_TOKEN_RE.match(v):

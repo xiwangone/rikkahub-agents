@@ -1,4 +1,3 @@
-// l10n-allow: tool definitions only; descriptions are model-facing prompt text, not UI copy
 package me.rerere.rikkahub.data.ai.tools
 
 import java.io.IOException
