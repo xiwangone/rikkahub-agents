@@ -5652,6 +5652,8 @@
     <string name="temporary_chat_action">一時チャット</string>
     <string name="temporary_chat_badge">一時モード</string>
     <string name="approval_grants_badge">許可済み %1$d</string>
+    <string name="approval_tier_high">高リスク · セッション許可</string>
+    <string name="approval_tier_session">セッション許可</string>
     <string name="approval_grants_title">この会話の許可</string>
     <string name="approval_grants_revoke">取り消す</string>
     <string name="approval_grants_tainted">この会話は外部Webコンテンツを取得しました。重要な承認は慎重に確認してください。</string>

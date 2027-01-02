@@ -5656,6 +5656,8 @@
     <string name="temporary_chat_action">Временный чат</string>
     <string name="temporary_chat_badge">Временный</string>
     <string name="approval_grants_badge">Разрешено: %1$d</string>
+    <string name="approval_tier_high">Высокий риск · разрешение сеанса</string>
+    <string name="approval_tier_session">Разрешение сеанса</string>
     <string name="approval_grants_title">Разрешения этого чата</string>
     <string name="approval_grants_revoke">Отозвать</string>
     <string name="approval_grants_tainted">Этот чат загружал внешний веб-контент. Внимательно проверяйте важные подтверждения.</string>

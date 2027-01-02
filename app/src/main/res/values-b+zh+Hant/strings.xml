@@ -5651,6 +5651,8 @@
     <string name="temporary_chat_action">臨時對話</string>
     <string name="temporary_chat_badge">臨時無痕</string>
     <string name="approval_grants_badge">已放行 %1$d</string>
+    <string name="approval_tier_high">高風險 · 會話級授權</string>
+    <string name="approval_tier_session">會話級授權</string>
     <string name="approval_grants_title">本會話已放行</string>
     <string name="approval_grants_revoke">撤回</string>
     <string name="approval_grants_tainted">本會話抓過外部網頁內容，高敏審批請多看一眼。</string>

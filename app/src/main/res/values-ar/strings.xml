@@ -5659,6 +5659,8 @@
     <string name="temporary_chat_action">محادثة مؤقتة</string>
     <string name="temporary_chat_badge">مؤقتة</string>
     <string name="approval_grants_badge">مسموح %1$d</string>
+    <string name="approval_tier_high">مخاطر عالية · إذن الجلسة</string>
+    <string name="approval_tier_session">إذن الجلسة</string>
     <string name="approval_grants_title">أذونات هذه المحادثة</string>
     <string name="approval_grants_revoke">إلغاء</string>
     <string name="approval_grants_tainted">جلبت هذه المحادثة محتوى ويب خارجيًا. راجع الموافقات الحساسة بعناية.</string>

@@ -1,0 +1,868 @@
+diff --git a/app/src/androidTest/kotlin/dev/patrickgold/florisboard/ExampleInstrumentedTest.kt b/app/src/androidTest/kotlin/dev/patrickgold/florisboard/ExampleInstrumentedTest.kt
+index 4e28eefd..d96d584d 100644
+--- a/app/src/androidTest/kotlin/dev/patrickgold/florisboard/ExampleInstrumentedTest.kt
++++ b/app/src/androidTest/kotlin/dev/patrickgold/florisboard/ExampleInstrumentedTest.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -16,11 +17,17 @@
+ 
+ package dev.patrickgold.florisboard
+ 
++import android.Manifest
++import android.content.pm.PackageManager
++import android.content.res.Configuration
+ import androidx.test.ext.junit.runners.AndroidJUnit4
+ import androidx.test.platform.app.InstrumentationRegistry
+ import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
+ import org.junit.Test
+ import org.junit.runner.RunWith
++import java.util.Locale
+ 
+ /**
+  * Instrumented test, which will execute on an Android device.
+@@ -30,9 +37,27 @@ import org.junit.runner.RunWith
+ @RunWith(AndroidJUnit4::class)
+ class ExampleInstrumentedTest {
+     @Test
+-    fun useAppContext() {
+-        // Context of the app under test.
+-        val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+-        assertEquals("dev.patrickgold.florisboard", appContext.packageName)
++    fun keyboardPackageMatchesThePrivacyNotice() {
++        val context = InstrumentationRegistry.getInstrumentation().targetContext
++        assertEquals("wo.yao.keyboard", context.packageName)
++        assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.INTERNET))
++    }
++
++    @Test
++    fun localizedSetupUsesTheInstalledKeyboardLabel() {
++        val context = InstrumentationRegistry.getInstrumentation().targetContext
++        val label = context.applicationInfo.loadLabel(context.packageManager).toString()
++        assertTrue(label.startsWith("Yao Keyboard"))
++        for (tag in listOf("en", "zh-CN", "zh-Hant", "ja", "ko-KR", "ru", "ar", "fa", "it")) {
++            val config = Configuration(context.resources.configuration)
++            config.setLocale(Locale.forLanguageTag(tag))
++            val res = context.createConfigurationContext(config).resources
++            assertEquals(tag, label, res.getString(R.string.app_name))
++            assertTrue(tag, res.getString(R.string.setup__intro_message).contains("{app_name}"))
++            assertFalse(tag, res.getString(R.string.crash_dialog__description).contains("{app_name}"))
++            assertTrue(tag, res.getString(R.string.crash_once_notification__title).contains("Yao Keyboard"))
++            assertTrue(tag, res.getString(R.string.yao__base_license).contains("FlorisBoard"))
++            assertTrue(tag, res.getString(R.string.ext__home__info).contains("FlorisBoard"))
++        }
+     }
+ }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/KeyboardLinks.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/KeyboardLinks.kt
+new file mode 100644
+index 00000000..72e0c826
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/KeyboardLinks.kt
+@@ -0,0 +1,23 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard
++
++internal class KeyboardLinks(releaseTag: String?) {
++    val source = "$REPOSITORY/tree/${releaseTag ?: "master"}/keyboard"
++    val changelog = if (releaseTag == null) "$REPOSITORY/releases" else "$REPOSITORY/releases/tag/$releaseTag"
++
++    companion object {
++        private const val REPOSITORY = "https://github.com/xiwangone/rikkahub-agents"
++        const val ISSUES = "$REPOSITORY/issues"
++
++        // build-keyboard.sh sets release versionName to the validated Yao tag.
++        // The hash in local builds identifies the pinned FlorisBoard checkout.
++        val current = KeyboardLinks(BuildConfig.VERSION_NAME.takeIf { BuildConfig.BUILD_TYPE == "release" })
++    }
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/HomeScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/HomeScreen.kt
+index ad6b6b7f..d68861d4 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/HomeScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/HomeScreen.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2021-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -47,7 +48,7 @@ import org.florisboard.lib.compose.stringRes
+ 
+ @Composable
+ fun HomeScreen() = FlorisScreen {
+-    title = stringRes(R.string.settings__home__title)
++    title = stringRes(R.string.floris_app_name)
+     navigationIconVisible = false
+     previewFieldVisible = true
+ 
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt
+index 182cd473..fdd4a1a4 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/AboutScreen.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2021-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -30,6 +31,10 @@ import androidx.compose.material.icons.outlined.Info
+ import androidx.compose.material.icons.outlined.Policy
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+@@ -37,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import dev.patrickgold.florisboard.BuildConfig
++import dev.patrickgold.florisboard.KeyboardLinks
+ import dev.patrickgold.florisboard.R
+ import dev.patrickgold.florisboard.app.LocalNavController
+ import dev.patrickgold.florisboard.app.Routes
+@@ -57,6 +63,10 @@ fun AboutScreen() = FlorisScreen {
+     val clipboardManager by context.clipboardManager()
+ 
+     val appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
++    var showPrivacy by rememberSaveable { mutableStateOf(false) }
++    if (showPrivacy) {
++        KeyboardPrivacyDialog { showPrivacy = false }
++    }
+ 
+     content {
+         Column(
+@@ -99,24 +109,24 @@ fun AboutScreen() = FlorisScreen {
+             icon = Icons.Default.History,
+             title = stringRes(R.string.about__changelog__title),
+             summary = stringRes(R.string.about__changelog__summary),
+-            onClick = { context.launchUrl(R.string.florisboard__changelog_url, "version" to BuildConfig.VERSION_NAME) },
++            onClick = { context.launchUrl(KeyboardLinks.current.changelog) },
+         )
+         Preference(
+             icon = Icons.Default.Code,
+             title = stringRes(R.string.about__repository__title),
+-            summary = stringRes(R.string.about__repository__summary),
+-            onClick = { context.launchUrl(R.string.florisboard__repo_url) },
++            summary = stringRes(R.string.about__view_source_code),
++            onClick = { context.launchUrl(KeyboardLinks.current.source) },
+         )
+         Preference(
+             icon = Icons.Outlined.Policy,
+-            title = stringRes(R.string.about__privacy_policy__title),
+-            summary = stringRes(R.string.about__privacy_policy__summary),
+-            onClick = { context.launchUrl(R.string.florisboard__privacy_policy_url) },
++            title = stringRes(R.string.yao__privacy_title),
++            summary = stringRes(R.string.yao__privacy_summary),
++            onClick = { showPrivacy = true },
+         )
+         Preference(
+             icon = Icons.Outlined.Description,
+             title = stringRes(R.string.about__project_license__title),
+-            summary = stringRes(R.string.about__project_license__summary, "license_name" to "Apache 2.0"),
++            summary = stringRes(R.string.yao__base_license),
+             onClick = { navController.navigate(Routes.Settings.ProjectLicense) },
+         )
+         Preference(
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/KeyboardPrivacyDialog.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/KeyboardPrivacyDialog.kt
+new file mode 100644
+index 00000000..d2114492
+--- /dev/null
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/about/KeyboardPrivacyDialog.kt
+@@ -0,0 +1,52 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard.app.settings.about
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.semantics.heading
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.unit.dp
++import dev.patrickgold.florisboard.R
++import org.florisboard.lib.compose.stringRes
++
++@Composable
++internal fun KeyboardPrivacyDialog(onDismiss: () -> Unit) {
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        text = {
++            Column(
++                modifier = Modifier.verticalScroll(rememberScrollState()),
++                verticalArrangement = Arrangement.spacedBy(12.dp),
++            ) {
++                Text(
++                    text = stringRes(R.string.yao__privacy_summary),
++                    modifier = Modifier.semantics { heading() },
++                    style = MaterialTheme.typography.titleLarge,
++                    color = MaterialTheme.colorScheme.onSurface,
++                )
++                Text(stringRes(R.string.yao__privacy_network))
++                Text(stringRes(R.string.yao__privacy_access))
++                Text(stringRes(R.string.yao__privacy_storage))
++                Text(stringRes(R.string.yao__privacy_reports))
++            }
++        },
++        confirmButton = {
++            TextButton(onClick = onDismiss) { Text(stringRes(R.string.action__ok)) }
++        },
++    )
++}
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+index 874eb6cb..1b538c1d 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/settings/typing/TypingScreen.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2021-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -40,6 +41,7 @@ import androidx.compose.ui.res.vectorResource
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import dev.patrickgold.florisboard.KeyboardLinks
+ import dev.patrickgold.florisboard.R
+ import dev.patrickgold.florisboard.app.LocalNavController
+ import dev.patrickgold.florisboard.app.Routes
+@@ -122,16 +124,10 @@ fun TypingScreen() = FlorisScreen {
+             if (isAutoSpacePunctuationEnabled) {
+                 Card(modifier = Modifier.padding(8.dp)) {
+                     Column(modifier = Modifier.padding(8.dp)) {
+-                        Text(
+-                            text = """
+-                                Auto-space after punctuation is an experimental feature which may break or behave
+-                                unexpectedly. If you want, please give feedback about it in below linked feedback
+-                                thread. This helps a lot in improving this feature. Thanks!
+-                            """.trimIndent().replace('\n', ' '),
+-                        )
++                        Text(text = stringRes(R.string.yao__auto_space_warning))
+                         FlorisHyperlinkText(
+-                            text = "Feedback thread (GitHub)",
+-                            url = "https://github.com/florisboard/florisboard/discussions/1935",
++                            text = stringRes(R.string.yao__issue_tracker),
++                            url = KeyboardLinks.ISSUES,
+                         )
+                     }
+                 }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/app/setup/SetupScreen.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/app/setup/SetupScreen.kt
+index 7fa4c165..8331110b 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/app/setup/SetupScreen.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/app/setup/SetupScreen.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2021-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -22,7 +23,8 @@ import androidx.activity.compose.ManagedActivityResultLauncher
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
++import androidx.compose.foundation.layout.FlowRow
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -33,19 +35,23 @@ import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+ import androidx.navigation.NavController
++import dev.patrickgold.florisboard.KeyboardLinks
+ import dev.patrickgold.florisboard.R
+ import dev.patrickgold.florisboard.app.FlorisAppActivity
+ import dev.patrickgold.florisboard.app.FlorisPreferenceModel
+ import dev.patrickgold.florisboard.app.FlorisPreferenceStore
+ import dev.patrickgold.florisboard.app.LocalNavController
+ import dev.patrickgold.florisboard.app.Routes
++import dev.patrickgold.florisboard.app.settings.about.KeyboardPrivacyDialog
+ import dev.patrickgold.florisboard.lib.compose.FlorisScreen
+ import dev.patrickgold.florisboard.lib.compose.FlorisScreenScope
+ import dev.patrickgold.florisboard.lib.util.InputMethodUtils
+@@ -57,7 +63,6 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+ import org.florisboard.lib.android.AndroidVersion
+-import org.florisboard.lib.compose.FlorisBulletSpacer
+ import org.florisboard.lib.compose.FlorisStep
+ import org.florisboard.lib.compose.FlorisStepLayout
+ import org.florisboard.lib.compose.FlorisStepState
+@@ -174,22 +179,22 @@ private fun FlorisScreenScope.content(
+     }
+ }
+ 
++@OptIn(ExperimentalLayoutApi::class)
+ @Composable
+ private fun footer(context: Context) {
++    var showPrivacy by rememberSaveable { mutableStateOf(false) }
++    if (showPrivacy) {
++        KeyboardPrivacyDialog { showPrivacy = false }
++    }
+     Spacer(modifier = Modifier.height(16.dp))
+-    Row(
+-        modifier = Modifier
+-            .fillMaxWidth(),
+-        verticalAlignment = Alignment.CenterVertically,
+-        horizontalArrangement = Arrangement.Center,
++    FlowRow(
++        modifier = Modifier.fillMaxWidth(),
++        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+     ) {
+-        val privacyPolicyUrl = stringRes(R.string.florisboard__privacy_policy_url)
+-        TextButton(onClick = { context.launchUrl(privacyPolicyUrl) }) {
+-            Text(text = stringRes(R.string.setup__footer__privacy_policy))
++        TextButton(onClick = { showPrivacy = true }) {
++            Text(text = stringRes(R.string.yao__privacy_title))
+         }
+-        FlorisBulletSpacer()
+-        val repositoryUrl = stringRes(R.string.florisboard__repo_url)
+-        TextButton(onClick = { context.launchUrl(repositoryUrl) }) {
++        TextButton(onClick = { context.launchUrl(KeyboardLinks.current.source) }) {
+             Text(text = stringRes(R.string.setup__footer__repository))
+         }
+     }
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/lib/crashutility/CrashDialogActivity.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/lib/crashutility/CrashDialogActivity.kt
+index c83ef043..0ed9d648 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/lib/crashutility/CrashDialogActivity.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/lib/crashutility/CrashDialogActivity.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2020-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -20,8 +21,6 @@ import android.annotation.SuppressLint
+ import android.content.ClipData
+ import android.content.ClipboardManager
+ import android.content.Context
+-import android.content.Intent
+-import android.net.Uri
+ import android.os.Bundle
+ import android.widget.Button
+ import android.widget.TextView
+@@ -29,13 +28,14 @@ import android.widget.Toast
+ import android.widget.Toolbar
+ import androidx.activity.ComponentActivity
+ import dev.patrickgold.florisboard.BuildConfig
++import dev.patrickgold.florisboard.KeyboardLinks
+ import dev.patrickgold.florisboard.R
+ import dev.patrickgold.florisboard.app.FlorisPreferenceModel
+ import dev.patrickgold.florisboard.app.FlorisPreferenceStore
+-import org.florisboard.lib.android.stringRes
+ import dev.patrickgold.florisboard.lib.devtools.Devtools
+ import dev.patrickgold.florisboard.lib.devtools.LogTopic
+ import dev.patrickgold.florisboard.lib.devtools.flogWarning
++import dev.patrickgold.florisboard.lib.util.launchUrl
+ import kotlin.properties.ReadOnlyProperty
+ import kotlin.reflect.KProperty
+ 
+@@ -57,7 +57,6 @@ class CrashDialogActivity : ComponentActivity() {
+     private val prefs by SafePreferenceInstanceWrapper()
+ 
+     private val stacktrace by lazy { findViewById<TextView>(R.id.stacktrace) }
+-    private val reportInstructions by lazy { findViewById<TextView>(R.id.report_instructions) }
+     private val copyToClipboard by lazy { findViewById<Button>(R.id.copy_to_clipboard) }
+     private val openBugReportForm by lazy { findViewById<Button>(R.id.open_bug_report_form) }
+     private val close by lazy { findViewById<Button>(R.id.close) }
+@@ -72,20 +71,10 @@ class CrashDialogActivity : ComponentActivity() {
+         setActionBar(toolbar)
+ 
+         stacktraces = CrashUtility.getUnhandledStacktraces(this)
+-        val versionName = buildString {
+-            append("[")
+-            append(BuildConfig.VERSION_NAME)
+-            append("](")
+-            if (BuildConfig.DEBUG) {
+-                append(stringRes(R.string.florisboard__commit_by_hash_url, "hash" to BuildConfig.BUILD_COMMIT_HASH))
+-            } else {
+-                append(stringRes(R.string.florisboard__changelog_url, "version" to BuildConfig.VERSION_NAME))
+-            }
+-            append(")")
+-        }
++        val versionName = "[${BuildConfig.VERSION_NAME}](${KeyboardLinks.current.source})"
+         errorReport.apply {
+             appendLine("#### Environment information")
+-            appendLine("- FlorisBoard $versionName (${BuildConfig.VERSION_CODE})")
++            appendLine("- ${getString(R.string.floris_app_name)} $versionName (${BuildConfig.VERSION_CODE})")
+             appendLine("- Device: ${Devtools.getDeviceName()}")
+             appendLine("- Android: ${Devtools.getAndroidVersion()}")
+             appendLine()
+@@ -108,11 +97,6 @@ class CrashDialogActivity : ComponentActivity() {
+         }
+         stacktrace.text = errorReport
+ 
+-        reportInstructions.text =
+-            reportInstructions.text.toString().format(
+-                resources.getString(R.string.crash_dialog__bug_report_template)
+-            )
+-
+         copyToClipboard.setOnClickListener {
+             val clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE)
+             val toastMessage: String = if (clipboardManager != null && clipboardManager is ClipboardManager) {
+@@ -125,11 +109,7 @@ class CrashDialogActivity : ComponentActivity() {
+         }
+ 
+         openBugReportForm.setOnClickListener {
+-            val browserIntent = Intent(
+-                Intent.ACTION_VIEW,
+-                Uri.parse(resources.getString(R.string.florisboard__issue_tracker_url))
+-            )
+-            startActivity(browserIntent)
++            launchUrl(KeyboardLinks.ISSUES)
+         }
+ 
+         close.setOnClickListener {
+diff --git a/app/src/main/kotlin/dev/patrickgold/florisboard/lib/devtools/Devtools.kt b/app/src/main/kotlin/dev/patrickgold/florisboard/lib/devtools/Devtools.kt
+index c161190e..044c59ef 100644
+--- a/app/src/main/kotlin/dev/patrickgold/florisboard/lib/devtools/Devtools.kt
++++ b/app/src/main/kotlin/dev/patrickgold/florisboard/lib/devtools/Devtools.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2022-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -107,7 +108,7 @@ object Devtools {
+             append("Name                : ").appendLine(context.resources.getString(R.string.floris_app_name))
+             append("Version             : ").appendLine("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+             append("Build type          : ").appendLine(BuildConfig.BUILD_TYPE)
+-            append("Build commit hash   : ").appendLine(BuildConfig.BUILD_COMMIT_HASH)
++            append("FlorisBoard base    : ").appendLine(BuildConfig.BUILD_COMMIT_HASH)
+             append("Java heap memory    : ").appendLine(getAppJavaHeapMemoryUsage())
+             append("Native heap memory  : ").appendLine(getAppNativeHeapMemoryUsage())
+         }
+diff --git a/app/src/main/res/layout/crash_dialog.xml b/app/src/main/res/layout/crash_dialog.xml
+index 46c3abcc..fe6faddc 100644
+--- a/app/src/main/res/layout/crash_dialog.xml
++++ b/app/src/main/res/layout/crash_dialog.xml
+@@ -1,3 +1,4 @@
++<!-- Modified for Yao Keyboard. -->
+ <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+               xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="match_parent"
+@@ -31,7 +32,7 @@
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+                 android:padding="8dp"
+-                android:text="@string/crash_dialog__report_instructions"/>
++                android:text="@string/yao__crash_instructions"/>
+ 
+             <View
+                 android:layout_width="match_parent"
+@@ -57,17 +58,19 @@
+ 
+         <Button
+             android:id="@+id/copy_to_clipboard"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
+             android:layout_height="match_parent"
++            android:layout_weight="1"
+             android:padding="8dp"
+             android:text="@string/crash_dialog__copy_to_clipboard" tools:ignore="ButtonStyle"/>
+ 
+         <Button
+             android:id="@+id/open_bug_report_form"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
+             android:layout_height="match_parent"
++            android:layout_weight="1"
+             android:padding="8dp"
+-            android:text="@string/crash_dialog__open_issue_tracker" tools:ignore="ButtonStyle"/>
++            android:text="@string/yao__issue_tracker" tools:ignore="ButtonStyle"/>
+     </LinearLayout>
+ 
+     <LinearLayout
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index ff495a85..c99e61e0 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -929,4 +929,16 @@
+     <string name="pref__pinyin__import__failed">فشل الاستيراد: لا توجد إدخالات صالحة</string>
+     <string name="pref__pinyin__status__imported">تم استيراد %1$d إدخال. أضف النوع الفرعي للبينيين الصيني أو T9 الصيني من «اللغات» لبدء الكتابة. إعادة الاستيراد تستبدل الحزمة الحالية.</string>
+     <string name="pref__pinyin__status__empty">لم يتم استيراد أي حزمة بعد. بعد الاستيراد، أضف النوع الفرعي للبينيين الصيني أو T9 الصيني من «اللغات» لبدء الكتابة. لا يوجد قاموس صيني مدمج.</string>
++
++    <!-- Modified for Yao Keyboard. -->
++    <string name="yao__privacy_title">الخصوصية</string>
++    <string name="yao__privacy_summary">كيف تتعامل Yao Keyboard مع بياناتك</string>
++    <string name="yao__privacy_network">لا تملك Yao Keyboard إذن الوصول إلى الإنترنت. قد ترسل التطبيقات التي تكتب فيها أو التي تتصل بلوحة المفاتيح بيانات عبر الشبكة.</string>
++    <string name="yao__privacy_access">يمكن للتطبيقات الموقّعة بالمفتاح نفسه المستخدم لتوقيع لوحة المفاتيح أو المدرجة في قائمة السماح قراءة النص في الحقل النشط وتعديله عبر واجهة برمجة لوحة المفاتيح. تحظر الواجهة هذه العمليات في الحقول المخصّصة لكلمات المرور.</string>
++    <string name="yao__privacy_storage">عند تفعيل سجل الحافظة، تحفظ لوحة المفاتيح العناصر المنسوخة على جهازك. قد يُنشئ Android نسخة احتياطية من الإعدادات وقاموسك الشخصي.</string>
++    <string name="yao__privacy_reports">تُحفظ تقارير الأعطال على الجهاز. قد تحتوي سجلات تصحيح الأخطاء على نص كتبته. احذف بياناتك الشخصية قبل مشاركة التقرير.</string>
++    <string name="yao__base_license">مبنية على FlorisBoard بترخيص Apache 2.0</string>
++    <string name="yao__auto_space_warning">إضافة مسافة تلقائيًا بعد علامات الترقيم ميزة تجريبية. يمكنك إبلاغ فريق Yao بالمشكلات على GitHub.</string>
++    <string name="yao__issue_tracker">المشكلات على GitHub</string>
++    <string name="yao__crash_instructions">تحقق أولًا من المشكلات التي أُبلغ عنها في Yao. عند فتح بلاغ عام، اشرح خطوات إعادة إنتاج العطل واحذف المعلومات الخاصة من السجلات قبل مشاركتها.</string>
+ </resources>
+diff --git a/app/src/main/res/values-b+zh+Hant/yao_keyboard.xml b/app/src/main/res/values-b+zh+Hant/yao_keyboard.xml
+new file mode 100644
+index 00000000..59c22b78
+--- /dev/null
++++ b/app/src/main/res/values-b+zh+Hant/yao_keyboard.xml
+@@ -0,0 +1,12 @@
++<resources>
++    <string name="yao__privacy_title">隱私權說明</string>
++    <string name="yao__privacy_summary">Yao Keyboard 如何處理你的資料</string>
++    <string name="yao__privacy_network">Yao Keyboard 沒有網際網路存取權。你正在輸入文字的應用程式和連接到鍵盤的應用程式可能會透過網路傳送資料。</string>
++    <string name="yao__privacy_access">與鍵盤簽章相同或在允許清單中的應用程式可透過鍵盤 API 讀取和修改目前輸入欄位中的文字。對於標記為密碼的欄位，API 會拒絕這些操作。</string>
++    <string name="yao__privacy_storage">開啟剪貼簿記錄後，鍵盤會將複製的內容儲存在裝置上。Android 可能會備份設定和個人字典。</string>
++    <string name="yao__privacy_reports">當機報告會儲存在裝置上。偵錯記錄可能包含你輸入的文字。分享報告前，請移除個人資料。</string>
++    <string name="yao__base_license">以 FlorisBoard 為基礎（Apache 2.0）</string>
++    <string name="yao__auto_space_warning">標點符號後自動加空格是實驗性功能。如遇問題，可在 GitHub 上向 Yao 回報。</string>
++    <string name="yao__issue_tracker">GitHub 問題清單</string>
++    <string name="yao__crash_instructions">請先查看 Yao 的問題清單。若要公開提出新問題，請說明重現步驟，並在分享記錄前移除私人資訊。</string>
++</resources>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index 1b43ce95..3c1e47e2 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -1004,4 +1004,16 @@
+     <string name="pref__pinyin__import__failed">インポート失敗：有効な項目がありません</string>
+     <string name="pref__pinyin__status__imported">%1$d 件をインポート済み。「言語」で中国語ピンインまたは中国語T9サブタイプを追加すると入力できます。再インポートで現在のパックを置き換えます。</string>
+     <string name="pref__pinyin__status__empty">まだインポートされていません。インポート後、「言語」で中国語ピンインまたは中国語T9サブタイプを追加すると入力できます。中国語辞書は同梱されていません。</string>
++
++    <!-- Modified for Yao Keyboard. -->
++    <string name="yao__privacy_title">プライバシー</string>
++    <string name="yao__privacy_summary">Yao Keyboard でのデータの取り扱い</string>
++    <string name="yao__privacy_network">Yao Keyboard にはインターネットへのアクセス権限がありません。文字を入力するアプリやキーボードに接続したアプリは、ネットワーク経由でデータを送信することがあります。</string>
++    <string name="yao__privacy_access">キーボードと同じ鍵で署名されたアプリや許可リストにあるアプリは、キーボードの API を通じて現在の入力欄のテキストを読み取ったり編集したりできます。パスワード用に設定された欄では、API がこれらの操作を拒否します。</string>
++    <string name="yao__privacy_storage">クリップボードの履歴を有効にすると、コピーした内容が端末に保存されます。Android が設定やユーザー辞書をバックアップすることがあります。</string>
++    <string name="yao__privacy_reports">クラッシュレポートは端末に保存されます。デバッグログには入力した文字が含まれる場合があります。共有する前に個人情報を削除してください。</string>
++    <string name="yao__base_license">FlorisBoard（Apache 2.0）をベースに開発</string>
++    <string name="yao__auto_space_warning">句読点の後に自動でスペースを入れる機能は試験段階です。問題があれば GitHub で Yao にご報告ください。</string>
++    <string name="yao__issue_tracker">GitHub の課題</string>
++    <string name="yao__crash_instructions">まず Yao の既存の課題を確認してください。新しい課題を公開する場合は再現手順を記載し、共有するログから個人情報を削除してください。</string>
+ </resources>
+diff --git a/app/src/main/res/values-ko-rKR/strings.xml b/app/src/main/res/values-ko-rKR/strings.xml
+index 74962608..1cc2af87 100644
+--- a/app/src/main/res/values-ko-rKR/strings.xml
++++ b/app/src/main/res/values-ko-rKR/strings.xml
+@@ -586,4 +586,16 @@
+     <string name="pref__pinyin__import__failed">가져오기 실패: 유효한 항목이 없습니다</string>
+     <string name="pref__pinyin__status__imported">%1$d개 항목을 가져왔습니다. 언어에서 중국어 병음 또는 중국어 T9 하위 유형을 추가하면 입력할 수 있습니다. 다시 가져오면 현재 팩이 교체됩니다.</string>
+     <string name="pref__pinyin__status__empty">아직 가져온 팩이 없습니다. 가져온 뒤 언어에서 중국어 병음 또는 중국어 T9 하위 유형을 추가하면 입력할 수 있습니다. 중국어 사전은 내장되어 있지 않습니다.</string>
++
++    <!-- Modified for Yao Keyboard. -->
++    <string name="yao__privacy_title">개인정보 안내</string>
++    <string name="yao__privacy_summary">Yao Keyboard의 데이터 처리 방식</string>
++    <string name="yao__privacy_network">Yao Keyboard에는 인터넷 접속 권한이 없습니다. 텍스트를 입력하는 앱이나 키보드에 연결된 앱은 네트워크로 데이터를 전송할 수 있습니다.</string>
++    <string name="yao__privacy_access">키보드와 같은 키로 서명된 앱이나 허용 목록에 있는 앱은 키보드 API를 통해 현재 입력란의 텍스트를 읽고 수정할 수 있습니다. 비밀번호 입력란으로 지정된 곳에서는 API가 이러한 작업을 차단합니다.</string>
++    <string name="yao__privacy_storage">클립보드 기록을 켜면 키보드가 복사한 항목을 기기에 저장합니다. Android에서 설정과 개인 사전을 백업할 수 있습니다.</string>
++    <string name="yao__privacy_reports">비정상 종료 보고서는 기기에 저장됩니다. 디버그 로그에 입력한 텍스트가 포함될 수 있습니다. 보고서를 공유하기 전에 개인정보를 삭제하세요.</string>
++    <string name="yao__base_license">FlorisBoard 기반 (Apache 2.0)</string>
++    <string name="yao__auto_space_warning">문장 부호 뒤 자동 띄어쓰기는 실험 기능입니다. 문제가 있으면 GitHub에서 Yao에 알려 주세요.</string>
++    <string name="yao__issue_tracker">GitHub 이슈</string>
++    <string name="yao__crash_instructions">기존 Yao 이슈를 먼저 확인하세요. 새 공개 이슈를 작성할 때는 재현 방법을 설명하고 공유할 로그에서 개인정보를 삭제하세요.</string>
+ </resources>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 25243e8b..2352a2bb 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -560,10 +560,8 @@
+     <string name="setup__select_ime__description">{app_name} активирована. Чтобы ею пользоваться, переключитесь на {app_name} в окне способа ввода!</string>
+     <string name="setup__select_ime__switch_keyboard_btn">Переключить клавиатуру</string>
+     <string name="setup__grant_notification_permission__title">Разрешить уведомления об ошибках</string>
+-    <string name="setup__grant_notification_permission__description">Начиная с Android 13, приложения должны
+-        запрашивать разрешение для отправки уведомлений. Florisboard будет использовать это только для отправки отчёта о сбое при вылете приложения.
+-        Данное разрешение всегда можно отозвать в настройках устройства.
+-    </string>
++    <!-- Modified for Yao Keyboard. -->
++    <string name="setup__grant_notification_permission__description">После сбоя вы сможете открыть отчёт из уведомления. Клавиатура не отправляет отчёт автоматически.</string>
+     <string name="setup__grant_notification_permission__btn">Предоставить разрешение</string>
+     <string name="setup__finish_up__title">Готово</string>
+     <string name="setup__finish_up__description_p1">Клавиатура {app_name} активирована и готова к дальнейшей настройке.</string>
+@@ -608,18 +606,18 @@
+     <string name="backup_and_restore__restore__success">Данные восстановлены!</string>
+     <string name="backup_and_restore__restore__failure">Невозможно восстановить данные: {error_message}</string>
+     <!-- Crash Dialog strings -->
+-    <string name="crash_dialog__title" comment="Title of crash dialog">Сообщение об ошибке FlorisBoard</string>
+-    <string name="crash_dialog__description" comment="Description of crash dialog">Извините за неудобства, но в FlorisBoard произошёл сбой из-за непредвиденной ошибки.</string>
++    <string name="crash_dialog__title" comment="Title of crash dialog">Сбой Yao Keyboard</string>
++    <string name="crash_dialog__description" comment="Description of crash dialog">В приложении Yao Keyboard произошёл сбой.</string>
+     <string name="crash_dialog__report_instructions" comment="Issue tracker report instructions for the crash dialog. The %s placeholder is the name of the crash report template and always in English/LTR.">Если хотите сообщить об этой ошибке, сначала проверьте трекер проблем на GitHub, не сообщалось ли уже о вашем сбое.\nЕсли нет, скопируйте сгенерированный журнал ошибки и откройте новую проблему. Используйте шаблон \"%s\" и заполните описание, шаги для воспроизведения ошибки и вставьте сгенерированный журнал в конце. Это поможет сделать FlorisBoard лучше и стабильнее для всех. Спасибо!</string>
+-    <string name="crash_dialog__copy_to_clipboard" comment="Label of Copy to clipboard button in crash dialog">Копировать в системный буфер обмена</string>
++    <string name="crash_dialog__copy_to_clipboard" comment="Label of Copy to clipboard button in crash dialog">Копировать отчёт</string>
+     <string name="crash_dialog__copy_to_clipboard_success" comment="Label of Copy to clipboard success message in crash dialog">Скопировано в системный буфер обмена</string>
+     <string name="crash_dialog__copy_to_clipboard_failure" comment="Label of Copy to clipboard failure message in crash dialog">Невозможно скопировать в системный буфер обмена: компонент менеджера буфера обмена не найден</string>
+     <string name="crash_dialog__open_issue_tracker" comment="Label of Open issue tracker button in crash dialog">Открыть трекер проблем (GitHub)</string>
+     <string name="crash_dialog__close" comment="Label of Close button in crash dialog">Закрыть</string>
+     <string name="crash_notification_channel__title" comment="Title of crash notification channel">Отчёты об ошибках FlorisBoard</string>
+-    <string name="crash_once_notification__title" comment="Title of the notification for a single crash">FlorisBoard перестал работать…</string>
++    <string name="crash_once_notification__title" comment="Title of the notification for a single crash">Сбой Yao Keyboard</string>
+     <string name="crash_once_notification__body" comment="Body of the notification for a single crash">Нажмите для подробностей</string>
+-    <string name="crash_multiple_notification__title" comment="Title of the notification for consecutive crashes">Кажется, FlorisBoard постоянно перестаёт работать…</string>
++    <string name="crash_multiple_notification__title" comment="Title of the notification for consecutive crashes">Повторные сбои Yao Keyboard</string>
+     <string name="crash_multiple_notification__body" comment="Body of the notification for consecutive crashes">Возвращение к предыдущей клавиатуре, чтобы остановить бесконечный цикл сбоя. Нажмите, чтобы просмотреть детали об ошибке.</string>
+     <!-- Clipboard strings -->
+     <string name="clipboard__header_title">Буфер обмена</string>
+@@ -1078,4 +1076,15 @@
+     <string name="pref__pinyin__import__failed">Ошибка импорта: нет допустимых записей</string>
+     <string name="pref__pinyin__status__imported">Импортировано записей: %1$d. Добавьте подтип китайского пиньиня или китайского T9 в разделе «Языки», чтобы начать ввод. Повторный импорт заменяет текущий пакет.</string>
+     <string name="pref__pinyin__status__empty">Пакет ещё не импортирован. После импорта добавьте подтип китайского пиньиня или китайского T9 в разделе «Языки», чтобы начать ввод. Китайский словарь не встроен.</string>
++
++    <string name="yao__privacy_title">Конфиденциальность</string>
++    <string name="yao__privacy_summary">Как Yao Keyboard обрабатывает ваши данные</string>
++    <string name="yao__privacy_network">У Yao Keyboard нет разрешения на доступ в интернет. Приложения, в которых вы печатаете или которые подключаются к клавиатуре, могут передавать данные по сети.</string>
++    <string name="yao__privacy_access">Через API клавиатуры можно читать и менять текст в активном поле. Доступ получают приложения из списка разрешённых или с той же подписью, что и у клавиатуры. Если поле помечено как парольное, API блокирует эти действия.</string>
++    <string name="yao__privacy_storage">Если включить историю буфера обмена, клавиатура сохранит скопированные данные на устройстве. Android может включить настройки и личный словарь в резервную копию.</string>
++    <string name="yao__privacy_reports">Отчёты о сбоях хранятся на устройстве. В отладочные журналы может попасть введённый текст. Перед отправкой отчёта удалите личные данные.</string>
++    <string name="yao__base_license">На основе FlorisBoard (Apache 2.0)</string>
++    <string name="yao__auto_space_warning">Автоматический пробел после знаков препинания — экспериментальная функция. Об ошибках можно сообщить разработчикам Yao на GitHub.</string>
++    <string name="yao__issue_tracker">Ошибки на GitHub</string>
++    <string name="yao__crash_instructions">Проверьте, сообщали ли уже об этом сбое на GitHub. Если создаёте новое обращение, опишите, как повторить сбой. Перед публикацией удалите личные данные из журналов.</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/yao_keyboard.xml b/app/src/main/res/values-zh-rCN/yao_keyboard.xml
+new file mode 100644
+index 00000000..6a43e308
+--- /dev/null
++++ b/app/src/main/res/values-zh-rCN/yao_keyboard.xml
+@@ -0,0 +1,12 @@
++<resources>
++    <string name="yao__privacy_title">隐私说明</string>
++    <string name="yao__privacy_summary">Yao Keyboard 如何处理你的数据</string>
++    <string name="yao__privacy_network">Yao Keyboard 没有联网权限。你正在输入文字的应用和连接到键盘的应用可能会通过网络发送数据。</string>
++    <string name="yao__privacy_access">与键盘签名相同或在许可名单中的应用可以通过键盘 API 读取和修改当前输入框中的文字。对于标记为密码的输入框，API 会拒绝这些操作。</string>
++    <string name="yao__privacy_storage">开启剪贴板历史后，键盘会将复制的内容保存在本机。Android 可能会备份设置和个人词典。</string>
++    <string name="yao__privacy_reports">崩溃报告保存在本机。调试日志可能包含你输入的文字。分享报告前，请删除个人信息。</string>
++    <string name="yao__base_license">基于 FlorisBoard（Apache 2.0）</string>
++    <string name="yao__auto_space_warning">标点后自动加空格是实验性功能。如遇问题，可在 GitHub 上向 Yao 反馈。</string>
++    <string name="yao__issue_tracker">GitHub 问题列表</string>
++    <string name="yao__crash_instructions">请先查看 Yao 的问题列表。若要公开提交新问题，请说明复现步骤，并在分享日志前删除隐私信息。</string>
++</resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 1c137a70..7fc82b58 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1184,4 +1184,16 @@
+     <string name="pref__pinyin__import__failed">Import failed: no valid pinyin entries found</string>
+     <string name="pref__pinyin__status__imported">Imported %1$d entries. Add the Chinese pinyin or Chinese T9 subtype under Languages to start typing. Importing again replaces the current pack.</string>
+     <string name="pref__pinyin__status__empty">No pack imported yet. After importing, add the Chinese pinyin or Chinese T9 subtype under Languages to start typing. No Chinese dictionary is bundled.</string>
++
++    <!-- Modified for Yao Keyboard. -->
++    <string name="yao__privacy_title">Privacy</string>
++    <string name="yao__privacy_summary">How Yao Keyboard handles your data</string>
++    <string name="yao__privacy_network">Yao Keyboard has no Internet permission. Apps you type in and apps connected to the keyboard may send data online.</string>
++    <string name="yao__privacy_access">Apps signed with the same key as the keyboard or on its allowlist can use its API to read and edit text in the active field. The API blocks these actions in fields marked as passwords.</string>
++    <string name="yao__privacy_storage">If you enable clipboard history, the keyboard saves copied items on this device. Android may back up settings and your personal dictionary.</string>
++    <string name="yao__privacy_reports">Crash reports are saved locally. Debug logs may include text you type. Remove personal data before sharing a report.</string>
++    <string name="yao__base_license">Based on FlorisBoard (Apache 2.0)</string>
++    <string name="yao__auto_space_warning">Automatic spacing after punctuation is experimental. You can report problems to Yao on GitHub.</string>
++    <string name="yao__issue_tracker">Issues on GitHub</string>
++    <string name="yao__crash_instructions">Check existing Yao issues first. If you open a public issue, describe how to reproduce the crash and remove private information from any logs you share.</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings_dont_translate.xml b/app/src/main/res/values/strings_dont_translate.xml
+index cbd8ded1..018ae929 100644
+--- a/app/src/main/res/values/strings_dont_translate.xml
++++ b/app/src/main/res/values/strings_dont_translate.xml
+@@ -1,11 +1,7 @@
++<!-- Modified for Yao Keyboard. -->
+ <resources>
+     <item name="floris_app_name" translatable="false" type="string">Yao Keyboard</item>
+ 
+-    <string name="florisboard__repo_url" translatable="false">https://github.com/florisboard/florisboard</string>
+-    <string name="florisboard__issue_tracker_url" translatable="false">https://github.com/florisboard/florisboard/issues</string>
+-    <string name="florisboard__privacy_policy_url" translatable="false">https://florisboard.org/legal/privacy/</string>
+-    <string name="florisboard__changelog_url" translatable="false">https://github.com/florisboard/florisboard/releases/v{version}</string>
+-    <string name="florisboard__commit_by_hash_url" translatable="false">https://github.com/florisboard/florisboard/commit/{hash}</string>
+     <string name="florisboard__spell_checker_wiki_url" translatable="false">https://github.com/florisboard/florisboard/wiki/System-spell-checker-service</string>
+     <string name="florisboard__theme_editor_wiki_url" translatable="false">https://github.com/florisboard/florisboard/wiki/Using-the-new-Theme-Editor</string>
+     <string name="florisboard__internal_key_codes_url" translatable="false">https://github.com/florisboard/florisboard/blob/main/app/src/main/kotlin/dev/patrickgold/florisboard/ime/text/key/KeyCode.kt</string>
+diff --git a/app/src/main/res/xml/method.xml b/app/src/main/res/xml/method.xml
+index 1759b50d..36782b0c 100644
+--- a/app/src/main/res/xml/method.xml
++++ b/app/src/main/res/xml/method.xml
+@@ -1,4 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!-- Modified for Yao Keyboard. -->
+ <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools"
+     android:settingsActivity="dev.patrickgold.florisboard.SettingsLauncherAlias"
+diff --git a/app/src/test/kotlin/dev/patrickgold/florisboard/KeyboardLinksTest.kt b/app/src/test/kotlin/dev/patrickgold/florisboard/KeyboardLinksTest.kt
+new file mode 100644
+index 00000000..9a08d011
+--- /dev/null
++++ b/app/src/test/kotlin/dev/patrickgold/florisboard/KeyboardLinksTest.kt
+@@ -0,0 +1,34 @@
++/*
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ */
++
++package dev.patrickgold.florisboard
++
++import io.kotest.core.spec.style.FunSpec
++import io.kotest.matchers.shouldBe
++
++class KeyboardLinksTest : FunSpec({
++    val repo = "https://github.com/xiwangone/rikkahub-agents"
++
++    test("release links use the exact Yao tag without a v prefix") {
++        for (tag in listOf("3.0.13", "3.1.0-rc.1")) {
++            val links = KeyboardLinks(tag)
++            links.source shouldBe "$repo/tree/$tag/keyboard"
++            links.changelog shouldBe "$repo/releases/tag/$tag"
++        }
++    }
++
++    test("local builds do not link to a FlorisBoard commit in the Yao repository") {
++        val links = KeyboardLinks(null)
++        links.source shouldBe "$repo/tree/master/keyboard"
++        links.changelog shouldBe "$repo/releases"
++    }
++
++    test("feedback goes to the Yao issue list") {
++        KeyboardLinks.ISSUES shouldBe "$repo/issues"
++    }
++})
+diff --git a/lib/compose/src/main/kotlin/org/florisboard/lib/compose/FlorisStepLayout.kt b/lib/compose/src/main/kotlin/org/florisboard/lib/compose/FlorisStepLayout.kt
+index eb4bb18a..d014671d 100644
+--- a/lib/compose/src/main/kotlin/org/florisboard/lib/compose/FlorisStepLayout.kt
++++ b/lib/compose/src/main/kotlin/org/florisboard/lib/compose/FlorisStepLayout.kt
+@@ -1,5 +1,6 @@
+ /*
+  * Copyright (C) 2021-2025 The FlorisBoard Contributors
++ * Modified for Yao Keyboard.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -29,14 +30,17 @@ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.ColumnScope
+ import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.Button
+ import androidx.compose.material3.ButtonDefaults
++import androidx.compose.material3.LocalTextStyle
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.contentColorFor
+@@ -56,8 +60,8 @@ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.PathEffect
+ import androidx.compose.ui.text.font.FontStyle
++import androidx.compose.ui.text.style.LineBreak
+ import androidx.compose.ui.text.style.TextAlign
+-import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ 
+ private val StepHeaderPaddingVertical = 8.dp
+@@ -163,9 +167,8 @@ fun FlorisStepLayout(
+     header: @Composable FlorisStepLayoutScope.() -> Unit = { },
+     footer: @Composable FlorisStepLayoutScope.() -> Unit = { },
+ ) {
+-    Column(
+-        modifier = modifier.fillMaxSize()
+-    ) {
++    // Keep the action and footer reachable when the keyboard name wraps.
++    Column(modifier = modifier.fillMaxSize().florisVerticalScroll()) {
+         val scope = FlorisStepLayoutScope(this, primaryColor)
+         header(scope)
+         for ((index, step) in steps.withIndex()) {
+@@ -218,9 +221,7 @@ private fun ColumnScope.Step(
+         animationSpec = animSpec,
+     )
+     AnimatedVisibility(
+-        modifier = Modifier
+-            .fillMaxWidth()
+-            .weight(weight),
++        modifier = Modifier.fillMaxWidth(),
+         visible = contentVisible,
+         enter = fadeIn(animationSpec = animSpec),
+         exit = fadeOut(animationSpec = animSpec),
+@@ -243,14 +244,14 @@ private fun ColumnScope.Step(
+                 },
+         ) {
+             Column(modifier = Modifier
+-                .fillMaxSize()
+-                .florisVerticalScroll()
++                .fillMaxWidth()
+                 .padding(end = 8.dp),
+             ) {
+                 content()
+             }
+         }
+     }
++    Spacer(modifier = Modifier.weight(weight))
+ }
+ 
+ @Composable
+@@ -282,18 +283,18 @@ private fun StepHeader(
+ 
+         Box(
+             modifier = Modifier
+-                .height(StepHeaderTextBoxHeight)
++                .heightIn(min = StepHeaderTextBoxHeight)
+                 .weight(1.0f)
+-                .clip(CircleShape)
++                .clip(RoundedCornerShape(StepHeaderTextBoxHeight / 2))
+                 .background(backgroundColor),
+         ) {
+             Text(
+                 modifier = Modifier
+                     .align(Alignment.Center)
+-                    .padding(horizontal = StepHeaderTextInnerPaddingHorizontal),
++                    .padding(horizontal = StepHeaderTextInnerPaddingHorizontal, vertical = 4.dp),
+                 text = title,
+-                overflow = TextOverflow.Ellipsis,
+-                maxLines = 1,
++                style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
++                textAlign = TextAlign.Center,
+                 color = contentColor,
+             )
+         }

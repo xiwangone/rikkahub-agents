@@ -5652,6 +5652,8 @@
     <string name="temporary_chat_action">임시 대화</string>
     <string name="temporary_chat_badge">임시 모드</string>
     <string name="approval_grants_badge">허용됨 %1$d</string>
+    <string name="approval_tier_high">고위험 · 세션 허용</string>
+    <string name="approval_tier_session">세션 허용</string>
     <string name="approval_grants_title">이 대화의 허용</string>
     <string name="approval_grants_revoke">철회</string>
     <string name="approval_grants_tainted">이 대화는 외부 웹 콘텐츠를 가져왔습니다. 민감한 승인은 주의 깊게 확인하세요.</string>

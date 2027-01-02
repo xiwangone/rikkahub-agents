@@ -5649,6 +5649,8 @@
     <string name="temporary_chat_action">Temporary chat</string>
     <string name="temporary_chat_badge">Temporary</string>
     <string name="approval_grants_badge">Allowed %1$d</string>
+    <string name="approval_tier_high">High risk · session grant</string>
+    <string name="approval_tier_session">Session grant</string>
     <string name="approval_grants_title">Session approvals</string>
     <string name="approval_grants_revoke">Revoke</string>
     <string name="approval_grants_tainted">This chat fetched external web content. Review high-sensitivity approvals carefully.</string>

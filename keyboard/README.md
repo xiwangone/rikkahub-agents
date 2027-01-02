@@ -138,8 +138,15 @@
 | `0013-number-row-seed.patch` | 中文系统语言的数字行一次性播种（海外零影响） | 本仓新增 |
 | `0014-pinyin-import.patch` | 拼音 TSV 词库导入 + 全拼/T9 查词引擎骨架（未接九宫格布局与候选栏） | 本仓新增 |
 | `0015-pinyin-t9-layout.patch` | zh-CN-t9 九宫格布局与候选栏、zh-CN-pinyin 全拼子类型；词库复用 user-pack.tsv，候选数 8→30 | 本仓新增 |
+| `0016-keyboard-identity-links.patch` | 修正源码、更新记录、反馈和崩溃报告的链接，提供离线隐私说明，向导滚动换行 | 本仓新增 |
 
 ## 入口与共存
+
+- 设置向导和「关于」均可离线查看键盘的隐私说明（英、简中、繁中、日、韩、俄、阿），
+  了解配套应用对当前输入框的访问、剪贴板历史、系统备份和崩溃日志。
+- 发行版的源码链接指向对应标签下的 `keyboard/`，更新记录指向该版本的
+  Release。调试版分别打开 `master` 下的 `keyboard/` 和发行列表。
+  日志中的 `FlorisBoard base` 是构建所用的钉版提交。
 
 - 桌面图标（`SettingsLauncherAlias` → `FlorisAppActivity`）是唯一
   LAUNCHER 入口，点开就是键盘设置页。连接状态页

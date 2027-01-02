@@ -3,7 +3,8 @@
 #
 # Clones FlorisBoard at the pinned commit, applies keyboard/patches/*.patch
 # in order, generates Traditional Chinese strings, fills the missing
-# Korean/Arabic/Japanese strings, then builds with Gradle.
+# Korean/Arabic/Japanese strings, applies the keyboard name to the resulting
+# translations, then builds with Gradle.
 # The keyboard source tree is never committed to this repository.
 #
 # Usage:
@@ -76,6 +77,7 @@ done
 
 python3 "$SCRIPT_DIR/gen-zh-hant.py" "$SRC"
 python3 "$SCRIPT_DIR/gen-locale-fill.py" "$SRC"
+python3 "$SCRIPT_DIR/apply-keyboard-identity.py" "$SRC"
 
 # Version identity: the companion app compares the installed keyboard's
 # versionName against the release tag, so a release APK must report the

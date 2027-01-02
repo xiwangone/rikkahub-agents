@@ -23,9 +23,11 @@ import me.rerere.rikkahub.data.tunnel.TunnelState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -85,6 +87,8 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Earth
+import me.rerere.hugeicons.stroke.Shield01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
@@ -470,6 +474,7 @@ internal fun TopBar(
     // 合并成一处，只在 App 前台（RESUMED）时跑，后台停。
     // ⚠ 必须轮询：`active` 表示“最近 2 分钟有流量”，隧道状态不变时只拉一次会让
     // 这一行永远停在建连那一刻的状态。解析失败保留上一份快照，不置 null。
+    var showFullNames by remember { mutableStateOf(false) }
     val tunnelState by TsnetBridge.state.collectAsStateWithLifecycle()
     var tunnelStatus by remember { mutableStateOf<TunnelStatus?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -530,8 +535,11 @@ internal fun TopBar(
                 val model = settings.findChatModelFor(conversation.chatModelId, conversation.assistantId)
                 val provider = model?.findProvider(providers = settings.providers, checkOverwrite = false)
 
-                // 行 1：标题 + 操作图标（同一 Row，天然对齐）
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // 行 1：标题 + 右上三图标同高对齐（与行 2 同高）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.height(44.dp),
+                ) {
                     Text(
                         text = conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
                         maxLines = 1,
@@ -584,16 +592,30 @@ internal fun TopBar(
                     }
                 }
 
-                // 行 2：助手名 + 隧道徽章（本机 IP·域名在这一行右侧）
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // 行 2：助手 · 模型名单行省略（点开看全名）+ 连接对象 + 已放行徽章 + 隧道地球；
+                // 与行 1 同高，右边缘对齐，地球与新对话图标同列。
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.height(44.dp).padding(end = 12.dp),
+                ) {
+                    val assistantName = assistant.name.ifBlank {
+                        stringResource(R.string.assistant_page_default_assistant)
+                    }
+                    val modelName = if (model != null && provider != null) {
+                        "${model.displayName} (${providerDisplayName(provider)})"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                        text = if (modelName.isBlank()) assistantName else "$assistantName · $modelName",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).clickable { showFullNames = true },
                     )
+                    TopBarTunnelPeerLabel(status = tunnelStatus)
                     if (conversation.isTemporary) {
                         androidx.compose.material3.Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -620,26 +642,6 @@ internal fun TopBar(
                     }
                     TopBarApprovalBadge(conversationId = conversation.id)
                     TopBarTunnelStatusBadge(settings = settings, nodeStatus = tunnelStatus)
-                }
-
-                // 行 3：模型名 + 隧道（同一 Row，天然对齐）
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text =
-                            if (model != null && provider != null) {
-                                "${model.displayName} (${providerDisplayName(provider)})"
-                            } else {
-                                ""
-                            },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // 当前连接对象：最近 2 分钟有流量的 peer，显示「圆点 + 设备名」；
-                    // 有实时路径时后缀注明直连/中继，无路径信息时只显示设备名（灰点表示空闲）
-                    TopBarTunnelPeerLabel(status = tunnelStatus)
                 }
             }
         }
@@ -680,6 +682,29 @@ internal fun TopBar(
             },
         )
     }
+    if (showFullNames) {
+        val assistant = settings.resolveAssistantFor(conversation.assistantId)
+        val model = settings.findChatModelFor(conversation.chatModelId, conversation.assistantId)
+        val provider = model?.findProvider(providers = settings.providers, checkOverwrite = false)
+        AlertDialog(
+            onDismissRequest = { showFullNames = false },
+            title = { Text(assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }) },
+            text = {
+                Text(
+                    text = if (model != null && provider != null) {
+                        "${model.displayName} (${providerDisplayName(provider)})"
+                    } else {
+                        ""
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showFullNames = false }) {
+                    Text(stringResource(R.string.chat_page_cancel))
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -705,32 +730,49 @@ private fun TopBarApprovalBadge(conversationId: Uuid) {
     } else {
         stringResource(R.string.approval_protection_badge)
     }
-    // 高危（NO_ALWAYS_ALLOW）工具的会话级授权存在时换 error 色：同尺寸，不改布局。
+    // 盾牌 + 数字，按已放行里最高一档变色：红 = 含 NO_ALWAYS_ALLOW 工具的会话级授权，
+    // 黄 = 普通会话级授权，绿 = 只有防护标记（网页标记 / 可撤销变更，无授权）。
     val hasHighRiskGrant = remember(grants) {
         grants.any {
             it.toolName in me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.NO_ALWAYS_ALLOW
         }
     }
+    val badgeColor = when {
+        hasHighRiskGrant -> MaterialTheme.colorScheme.errorContainer
+        grants.isNotEmpty() -> Color(0xFFFFF3CD)
+        else -> Color(0xFFE6F4EA)
+    }
+    val badgeContentColor = when {
+        hasHighRiskGrant -> MaterialTheme.colorScheme.onErrorContainer
+        grants.isNotEmpty() -> Color(0xFF7A5A00)
+        else -> Color(0xFF1E7A34)
+    }
     androidx.compose.material3.Surface(
-        color = if (hasHighRiskGrant) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.secondaryContainer
-        },
-        contentColor = if (hasHighRiskGrant) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        },
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.clickable { showDialog = true },
+        color = badgeColor,
+        contentColor = badgeContentColor,
+        shape = RoundedCornerShape(999.dp),
+        modifier = Modifier
+            .clickable { showDialog = true }
+            .semantics { contentDescription = badgeText },
     ) {
-        Text(
-            text = badgeText,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+        ) {
+            Icon(
+                imageVector = HugeIcons.Shield01,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+            )
+            if (grants.isNotEmpty()) {
+                Text(
+                    text = grants.size.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                )
+            }
+        }
     }
     if (showDialog) {
         TopBarApprovalDialog(
@@ -789,15 +831,33 @@ private fun TopBarApprovalDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = if (grant.target == null) {
-                                grant.toolName
-                            } else {
-                                "${grant.toolName} @ ${grant.target}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (grant.target == null) {
+                                    grant.toolName
+                                } else {
+                                    "${grant.toolName} @ ${grant.target}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            val isHighRisk = grant.toolName in
+                                me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults.NO_ALWAYS_ALLOW
+                            Text(
+                                text = stringResource(
+                                    if (isHighRisk) {
+                                        R.string.approval_tier_high
+                                    } else {
+                                        R.string.approval_tier_session
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isHighRisk) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    Color(0xFF7A5A00)
+                                },
+                            )
+                        }
                         TextButton(
                             onClick = {
                                 me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList
@@ -952,28 +1012,30 @@ private fun TopBarTunnelStatusBadge(
             is TunnelState.Off -> stringResource(R.string.tunnel_status_disconnected)
         }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    // 地球图标 + 右下角状态点（绿 = 已连接 / 橙 = 连接中或离线 / 红 = 失败 / 灰 = 未启用），
+    // IP 与域名不在顶栏显示，点开快捷卡片看详情。
+    Box(
         modifier =
             Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(CircleShape)
                 .clickable { showDialog = true }
-                .padding(vertical = 1.dp),
+                .semantics { contentDescription = statusText }
+                .padding(2.dp),
     ) {
+        Icon(
+            imageVector = HugeIcons.Earth,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Box(
             modifier =
                 Modifier
-                    .size(9.dp)
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 1.dp, y = 1.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(dotColor),
-        )
-        Text(
-            text = statusText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
