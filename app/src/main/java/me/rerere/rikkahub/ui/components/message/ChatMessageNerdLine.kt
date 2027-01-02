@@ -427,10 +427,13 @@ fun ChatMessageNerdLine(
                                                 )
                                             }
                                         }
+                                        val percentText = String.format(
+                                            java.util.Locale.US, "%.0f", usedRatio * 100.0,
+                                        )
                                         Text(
-                                            text = String.format(
-                                                java.util.Locale.US, "%.0f%%", usedRatio * 100.0,
-                                            ),
+                                            // 100%（含四舍五入到 100 的）四字符塞不进 26dp 环内径：环心改填
+                                            // 「!」，不显示数字。
+                                            text = if (percentText == "100") "!" else "$percentText%",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = 8.sp,
                                                 lineHeight = 10.sp,
