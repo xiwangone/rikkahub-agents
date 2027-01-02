@@ -3,9 +3,8 @@ package me.rerere.rikkahub.ui.components.message
 import me.rerere.rikkahub.ui.components.ui.ScrollableDialogContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
@@ -45,7 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -321,14 +324,13 @@ fun ChatMessageNerdLine(
                 // 真实占比可能大于 1（已超出窗口）；进度条封顶到 1，文字保留真实值
                 val usedRatio = windowTokens?.let { ctxTokens.toDouble() / it.toDouble() }
                 val barRatio = usedRatio?.coerceIn(0.0, 1.0)
-                // 占用分三档，取值来自主题色槽位，随主题与深浅色自适应：
-                // <50% 常规／50~80% 提醒／≥80% 警示。颜色只出现在进度条上，
-                // 文字保持中性色，避免同一信息重复着色。
+                // 占用分三档：<70% 晶菱渐变（靛蓝到天蓝）／70~80% 黄／≥80% 红，
+                // 环、环心百分比与右侧文字同步同色。80% 与自动压缩默认触发阈值对齐。
                 val contextColor = when {
                     usedRatio == null -> color
                     usedRatio >= 0.8 -> MaterialTheme.colorScheme.error
-                    usedRatio >= 0.5 -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.primary
+                    usedRatio >= 0.7 -> Color(0xFFD97706)
+                    else -> Color(0xFF6366F1)
                 }
                 var showWindowDialog by remember { mutableStateOf(false) }
                 var windowInput by remember(configuredWindow) {
@@ -350,89 +352,119 @@ fun ChatMessageNerdLine(
                 ) {
                     StatsItem(
                         icon = {
-                            Icon(
-                                imageVector = HugeIcons.DashboardSquare01,
-                                // 紧邻的文本已表达同一信息，图标不再单独朗读，避免重复
-                                contentDescription = null,
-                                tint = color,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            // 有圆环时环本身即标识，四宫格小图标与环重复，去掉；
+                            // 无窗口值只显示文字时保留图标作行首标识。
+                            if (windowTokens == null || usedRatio == null) {
+                                Icon(
+                                    imageVector = HugeIcons.DashboardSquare01,
+                                    contentDescription = null,
+                                    tint = color,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         },
                         content = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text =
-                                        if (windowTokens != null && usedRatio != null) {
-                                            stringResource(
-                                                R.string.chat_nerd_context_window,
-                                                formatTokensAsK(ctxTokens),
-                                                formatTokensAsK(windowTokens),
-                                                String.format(java.util.Locale.US, "%.0f%%", usedRatio * 100.0),
-                                            )
-                                        } else {
-                                            stringResource(R.string.chat_nerd_context_only, formatTokensAsK(ctxTokens))
-                                        },
-                                    // 比同组统计大一号，便于一眼看到当前上下文占用
-                                    style = MaterialTheme.typography.labelMedium,
-                                    // <50% 用半强对比中性色，50%~80% 及 ≥80% 激活告警色
-                                    color =
-                                        if (usedRatio != null && usedRatio >= 0.5) {
-                                            contextColor
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                                        },
-                                )
-                                if (usedRatio != null) {
-                                    Spacer(Modifier.width(6.dp))
+                            if (windowTokens != null && usedRatio != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // 晶菱渐变圆环：环心百分比，右侧两行（占用% / 已用总量）
                                     Box(
-                                        modifier =
-                                            Modifier
-                                                .width(96.dp)
-                                                .height(8.dp)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                // 底色用中性槽位：未填充部分清晰可见
-                                                // （原先用"同色 25% 透明"，导致剩余量几乎看不出）
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        modifier = Modifier.size(36.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        // 两段构成：缓存 / 未命中输入（与图例同色）。
-                                        // 输出不计入本条：条宽 barRatio 只按 promptTokens/窗口算，
-                                        // 输出段会按权重挤占两段宽度，使缓存/未命中比例失真。
-                                        val (cachedSeg, uncachedSeg) =
-                                            contextBarSegments(
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            // 环 36dp 与右侧两行文字同高，描边 6dp；分段：浅色=缓存命中、深色=新输入，
+                                            // 沿用原条深浅口径（缓存段在前）。70 黄 80 红时两段同色系深浅。
+                                            val stroke = 6.dp.toPx()
+                                            val inset = stroke / 2
+                                            val arcSize = Size(size.width - stroke, size.height - stroke)
+                                            drawArc(
+                                                color = contextColor.copy(alpha = 0.15f),
+                                                startAngle = -90f,
+                                                sweepAngle = 360f,
+                                                useCenter = false,
+                                                topLeft = Offset(inset, inset),
+                                                size = arcSize,
+                                                style = Stroke(width = stroke, cap = StrokeCap.Butt),
+                                            )
+                                            val (cachedSeg, uncachedSeg) = contextBarSegments(
                                                 cachedTokens = contextUsage.cachedTokens.toLong(),
                                                 promptTokens = ctxTokens,
                                             )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(1.dp),
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth(barRatio?.toFloat() ?: 0f)
-                                                    .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(4.dp)),
-                                        ) {
-                                            if (cachedSeg > 0L) {
-                                                Box(
-                                                    Modifier
-                                                        .weight(cachedSeg.toFloat())
-                                                        .fillMaxHeight()
-                                                        .background(MaterialTheme.colorScheme.primary),
+                                            val totalSeg = (cachedSeg + uncachedSeg).coerceAtLeast(1L)
+                                            val sweepTotal = 360f * (barRatio?.toFloat() ?: 0f)
+                                            val cachedSweep = sweepTotal * cachedSeg.toFloat() / totalSeg.toFloat()
+                                            val uncachedSweep = sweepTotal - cachedSweep
+                                            val deepColor = if (usedRatio >= 0.7) {
+                                                contextColor
+                                            } else {
+                                                Color(0xFF6366F1)
+                                            }
+                                            val lightColor = if (usedRatio >= 0.7) {
+                                                contextColor.copy(alpha = 0.45f)
+                                            } else {
+                                                Color(0xFF7DD3FC)
+                                            }
+                                            if (cachedSweep > 0f) {
+                                                drawArc(
+                                                    color = lightColor,
+                                                    startAngle = -90f,
+                                                    sweepAngle = cachedSweep,
+                                                    useCenter = false,
+                                                    topLeft = Offset(inset, inset),
+                                                    size = arcSize,
+                                                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
                                                 )
                                             }
-                                            if (uncachedSeg > 0L) {
-                                                Box(
-                                                    Modifier
-                                                        .weight(uncachedSeg.toFloat())
-                                                        .fillMaxHeight()
-                                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                            if (uncachedSweep > 0f) {
+                                                drawArc(
+                                                    color = deepColor,
+                                                    startAngle = -90f + cachedSweep,
+                                                    sweepAngle = uncachedSweep,
+                                                    useCenter = false,
+                                                    topLeft = Offset(inset, inset),
+                                                    size = arcSize,
+                                                    style = Stroke(width = stroke, cap = StrokeCap.Butt),
                                                 )
-                                            }
-                                            if (cachedSeg + uncachedSeg == 0L) {
-                                                Box(Modifier.fillMaxSize().background(contextColor))
                                             }
                                         }
+                                        Text(
+                                            text = String.format(
+                                                java.util.Locale.US, "%.0f%%", usedRatio * 100.0,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                lineHeight = 12.sp,
+                                            ),
+                                            color = contextColor,
+                                        )
                                     }
-                                    // 与自动压缩阈值联动（与"窗口占用"解耦）：达到阈值即给出可行动的建议，
-                                    // 而不是让用户自己换算"多少才算多"。
+                                    Spacer(Modifier.width(6.dp))
+                                    Column {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.chat_nerd_context_percent,
+                                                String.format(
+                                                    java.util.Locale.US, "%.0f%%", usedRatio * 100.0,
+                                                ),
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                lineHeight = 18.sp,
+                                            ),
+                                            color = contextColor,
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.chat_nerd_context_amount,
+                                                formatTokensAsK(ctxTokens),
+                                                formatTokensAsK(windowTokens),
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                lineHeight = 16.sp,
+                                            ),
+                                            color = contextColor,
+                                        )
+                                    }
+                                    // 与自动压缩阈值联动：达到阈值给出可行动建议
                                     val compactBase = appSettings.autoCompressTokenBase
                                     if (compactBase > 0 && ctxTokens >= compactBase) {
                                         Spacer(Modifier.width(6.dp))
@@ -443,6 +475,14 @@ fun ChatMessageNerdLine(
                                         )
                                     }
                                 }
+                            } else {
+                                Text(
+                                    text = stringResource(
+                                        R.string.chat_nerd_context_only, formatTokensAsK(ctxTokens),
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                )
                             }
                         },
                     )

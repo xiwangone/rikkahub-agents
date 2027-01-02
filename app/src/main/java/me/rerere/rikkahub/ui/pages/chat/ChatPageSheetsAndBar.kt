@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.rememberSafeLauncherForActivityResult
 import me.rerere.rikkahub.ui.pages.setting.TunnelDevicesDialog
 import me.rerere.rikkahub.ui.pages.setting.TunnelStatus
@@ -14,6 +16,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -69,6 +74,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -85,6 +92,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.appTempFolder
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Earth
@@ -464,6 +472,7 @@ internal fun TopBar(
     onResetConversationModel: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val navController = LocalNavController.current
     val toaster = LocalToaster.current
     val titleState =
         useEditState<String> {
@@ -506,7 +515,7 @@ internal fun TopBar(
             modifier =
                 Modifier
                     .statusBarsPadding()
-                    .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
+                    .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showBack) {
@@ -538,7 +547,7 @@ internal fun TopBar(
                 // 行 1：标题 + 右上三图标同高对齐（与行 2 同高）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(44.dp),
+                    modifier = Modifier.height(32.dp),
                 ) {
                     Text(
                         text = conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
@@ -560,20 +569,20 @@ internal fun TopBar(
                             .padding(vertical = 1.dp),
                     )
                     if (conversationModelOverride) {
-                        IconButton(onClick = onResetConversationModel) {
+                        IconButton(onClick = onResetConversationModel, modifier = Modifier.size(32.dp)) {
                             Icon(
                                 imageVector = HugeIcons.ArrowTurnBackward,
                                 contentDescription = stringResource(R.string.chat_page_conversation_model_reset),
                             )
                         }
                     }
-                    IconButton(onClick = { onClickMenu() }) {
+                    IconButton(onClick = { onClickMenu() }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = if (previewMode) HugeIcons.Cancel01 else HugeIcons.LeftToRightListBullet,
                             contentDescription = stringResource(R.string.chat_page_history),
                         )
                     }
-                    IconButton(onClick = { onNewTemporaryChat() }) {
+                    IconButton(onClick = { onNewTemporaryChat() }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = HugeIcons.ViewOff,
                             contentDescription = stringResource(R.string.temporary_chat_action),
@@ -584,7 +593,7 @@ internal fun TopBar(
                             },
                         )
                     }
-                    IconButton(onClick = { onNewChat() }) {
+                    IconButton(onClick = { onNewChat() }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = HugeIcons.MessageAdd01,
                             contentDescription = stringResource(R.string.chat_page_new_message),
@@ -594,10 +603,14 @@ internal fun TopBar(
 
                 // 行 2：助手 · 模型名单行省略（点开看全名）+ 连接对象 + 已放行徽章 + 隧道地球；
                 // 与行 1 同高，右边缘对齐，地球与新对话图标同列。
+                // 助手·模型名限宽到行宽 58% 开始省略（约屏幕中间偏右），右侧徽章/地球留白，
+                // 不再占满整行；短名完整显示，长名在限宽处省略号截断。
+                BoxWithConstraints {
+                val rowMaxWidth = maxWidth
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(44.dp).padding(end = 12.dp),
+                    modifier = Modifier.height(32.dp).padding(end = 12.dp),
                 ) {
                     val assistantName = assistant.name.ifBlank {
                         stringResource(R.string.assistant_page_default_assistant)
@@ -613,8 +626,9 @@ internal fun TopBar(
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f).clickable { showFullNames = true },
+                        modifier = Modifier.widthIn(max = rowMaxWidth * 0.58f).clickable { showFullNames = true },
                     )
+                    Spacer(Modifier.weight(1f))
                     TopBarTunnelPeerLabel(status = tunnelStatus)
                     if (conversation.isTemporary) {
                         androidx.compose.material3.Surface(
@@ -642,6 +656,7 @@ internal fun TopBar(
                     }
                     TopBarApprovalBadge(conversationId = conversation.id)
                     TopBarTunnelStatusBadge(settings = settings, nodeStatus = tunnelStatus)
+                }
                 }
             }
         }
@@ -686,24 +701,75 @@ internal fun TopBar(
         val assistant = settings.resolveAssistantFor(conversation.assistantId)
         val model = settings.findChatModelFor(conversation.chatModelId, conversation.assistantId)
         val provider = model?.findProvider(providers = settings.providers, checkOverwrite = false)
-        AlertDialog(
-            onDismissRequest = { showFullNames = false },
-            title = { Text(assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }) },
-            text = {
-                Text(
-                    text = if (model != null && provider != null) {
-                        "${model.displayName} (${providerDisplayName(provider)})"
-                    } else {
-                        ""
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showFullNames = false }) {
-                    Text(stringResource(R.string.chat_page_cancel))
+        // 顶栏外面不带箭头；点开弹窗后助手名、模型名两行各带右箭头，
+        // 分别跳助手设置、该模型所属提供商页（提供商页暂无定位高亮单个模型的参数）。
+        // 自定义 Dialog：AlertDialog 按钮区会撑出底部大留白，两行跳转弹窗不需要
+        Dialog(onDismissRequest = { showFullNames = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                showFullNames = false
+                                navController.navigate(Screen.AssistantDetail(id = assistant.id.toString()))
+                            }
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = assistant.name.ifBlank {
+                                stringResource(R.string.assistant_page_default_assistant)
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(lineHeight = 22.sp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = HugeIcons.ArrowRight01,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (model != null && provider != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    showFullNames = false
+                                    navController.navigate(
+                                        Screen.SettingProviderDetail(providerId = provider.id.toString()),
+                                    )
+                                }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "${model.displayName} (${providerDisplayName(provider)})",
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = HugeIcons.ArrowRight01,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { showFullNames = false },
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text(stringResource(R.string.chat_page_cancel))
+                    }
                 }
-            },
-        )
+            }
+        }
     }
 }
 

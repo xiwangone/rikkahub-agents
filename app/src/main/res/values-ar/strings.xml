@@ -2324,6 +2324,8 @@
   <string name="stats_copy">نسخ الإحصاء</string>
   <string name="chat_nerd_context_window">استخدام السياق %1$s / %2$s · مستخدم %3$s</string>
   <string name="chat_nerd_context_only">استخدام السياق %1$s</string>
+  <string name="chat_nerd_context_percent">استخدام السياق %1$s</string>
+  <string name="chat_nerd_context_amount">%1$s / %2$s</string>
   <string name="chat_nerd_suggest_compact">يُنصح بالضغط</string>
   <string name="chat_context_window_title">حجم نافذة السياق (اختياري)</string>
   <string name="chat_context_window_hint">بوحدة K من الرموز (مثال: 200 = 200K). عند تعبئته يُستخدم هذا القيمة أولًا، وإلا يُستخدم الحجم الذي يبلّغ عنه النموذج.</string>

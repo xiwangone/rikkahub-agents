@@ -3469,6 +3469,8 @@
   <string name="stats_copy">复制统计</string>
   <string name="chat_nerd_context_window">上下文占用 %1$s / %2$s · 已用 %3$s</string>
   <string name="chat_nerd_context_only">上下文占用 %1$s</string>
+  <string name="chat_nerd_context_percent">上下文占用 %1$s</string>
+  <string name="chat_nerd_context_amount">%1$s / %2$s</string>
   <string name="chat_nerd_suggest_compact">建议压缩</string>
   <string name="chat_context_window_title">上下文窗口大小（选填）</string>
   <string name="chat_context_window_hint">以 K 为单位（如 200 = 200K）。填写后优先采用该值，留空则使用模型上报的窗口大小。</string>
