@@ -477,16 +477,8 @@ class ResponseAPI(
             }
             if (params.maxTokens != null) put("max_output_tokens", params.maxTokens)
 
-            // system instructions
-            if (messages.any { it.role == MessageRole.SYSTEM }) {
-                val parts = messages.first { it.role == MessageRole.SYSTEM }.parts
-                put(
-                    "instructions",
-                    parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text })
-            }
-
             // messages
-            put("input", buildMessages(messages, supportInputModalities = params.model.inputModalities))
+            put("input", buildInput(messages, capabilities, params.model.inputModalities))
 
             // reasoning
             if (params.model.abilities.contains(ModelAbility.REASONING)) {
@@ -553,6 +545,25 @@ class ResponseAPI(
                 }
             }
         }.mergeCustomBody(params.customBody).let(requestBodyTransform)
+    }
+
+    // 不用顶层 instructions：新模型会把它接到 input 后面，落在缓存断点之外，
+    // 内容不变也每次按未缓存的价格计费；系统提示改作首条消息放在 input 开头。
+    private fun buildInput(
+        messages: List<UIMessage>,
+        capabilities: ResponseProviderCapabilities,
+        supportInputModalities: List<Modality>,
+    ) = buildJsonArray {
+        val systemPrompt = messages.firstOrNull { it.role == MessageRole.SYSTEM }
+            ?.parts?.filterIsInstance<UIMessagePart.Text>()?.joinToString("\n") { it.text }
+        if (!systemPrompt.isNullOrEmpty()) {
+            add(buildJsonObject {
+                put("role", capabilities.systemMessageRole)
+                put("content", systemPrompt)
+            })
+        }
+        buildMessages(messages, supportInputModalities = supportInputModalities)
+            .forEach { add(it) }
     }
 
     fun buildMessages(
@@ -1040,7 +1051,9 @@ private fun isModelAllowTemperature(model: Model): Boolean {
 
 internal data class ResponseProviderCapabilities(
     val supportsReasoningSummary: Boolean = true,
-    val supportEncryptedContent: Boolean = true
+    val supportEncryptedContent: Boolean = true,
+    // system 提示以这个角色的消息放在 input 开头
+    val systemMessageRole: String = "developer",
 )
 
 internal fun resolveResponseProviderCapabilities(host: String?): ResponseProviderCapabilities {
@@ -1049,6 +1062,9 @@ internal fun resolveResponseProviderCapabilities(host: String?): ResponseProvide
             supportsReasoningSummary = false,
             supportEncryptedContent = false
         )
+
+        // deepseek-v4-pro 会把 developer 消息当成 user 消息
+        "api.deepseek.com" -> ResponseProviderCapabilities(systemMessageRole = "system")
 
         else -> ResponseProviderCapabilities()
     }

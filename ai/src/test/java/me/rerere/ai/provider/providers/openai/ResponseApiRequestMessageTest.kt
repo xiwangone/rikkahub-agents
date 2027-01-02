@@ -427,18 +427,27 @@ class ResponseApiRequestMessageTest {
     }
 
     @Test
-    fun `system prompt text should be serialized into Response API instructions`() {
+    fun `system prompt should be the leading input message instead of instructions`() {
         val prompt = "Assistant prompt\n\nTool guidance"
-        val requestBody = invokeBuildRequestBody(
-            providerSetting = ProviderSetting.OpenAI(),
-            messages = listOf(
-                UIMessage.system(prompt),
-                UIMessage.user("hello")
-            ),
-            params = createReasoningParams()
-        )
+        mapOf(
+            "https://api.openai.com/v1" to "developer",
+            "https://ark.cn-beijing.volces.com/api/v3" to "developer",
+            "https://api.deepseek.com/v1" to "system",
+        ).forEach { (baseUrl, role) ->
+            val requestBody = invokeBuildRequestBody(
+                providerSetting = ProviderSetting.OpenAI(baseUrl = baseUrl),
+                messages = listOf(
+                    UIMessage.system(prompt),
+                    UIMessage.user("hello")
+                ),
+                params = createReasoningParams()
+            )
 
-        assertEquals(prompt, requestBody["instructions"]?.jsonPrimitive?.content)
+            assertFalse("instructions" in requestBody)
+            val input = requestBody["input"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(listOf(role, "user"), input.map { it["role"]!!.jsonPrimitive.content })
+            assertEquals(prompt, input.first()["content"]!!.jsonPrimitive.content)
+        }
     }
 
     @Test

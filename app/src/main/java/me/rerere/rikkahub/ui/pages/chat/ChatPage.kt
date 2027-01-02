@@ -265,7 +265,7 @@ fun ChatPage(
         vm.applyIncomingContent(files, text?.base64Decode())
     }
 
-    val chatListState = rememberLazyListState()
+    val chatListState = rememberLazyListState(prefetchStrategy = remember { ChatListPrefetchStrategy() })
     val chatScrollAnchor = remember(setting.displaySetting.chatScrollMode) {
         ChatScrollAnchorState(followReply = setting.displaySetting.chatScrollMode == ChatScrollMode.FOLLOW_REPLY)
     }
