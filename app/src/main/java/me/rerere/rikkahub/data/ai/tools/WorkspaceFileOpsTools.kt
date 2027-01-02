@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -11,22 +14,16 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.workspace.normalizeWorkspacePath
+import java.io.IOException
+import java.util.UUID
 
 /**
- * `workspace_delete_file` / `workspace_move_file` / `workspace_copy_file`。
- *
- * 语义口径 (本地 Rootfs / SSH / 云沙箱 / 自托管沙箱一致):
- * - 只接受工作区文件区 ([WorkspaceLayout.workspaceDir]) 内的绝对路径, 映射到
- *   FILES 存储区相对路径走后端 deleteFile/moveFile/copyFile。文件区外路径
- *   (本地 /skills、/upload、/sdcard 挂载, SSH 宿主其它目录, 沙箱会话根其它位置)
- *   各后端存储区映射不一致, 明确拒绝并指 workspace_shell, 不静默落到错误位置。
- * - 目标是精确目的地: 已存在目录不会把源移/复制进其内部; 父目录不存在时创建。
- * - overwrite 默认 false (与 workspace_write_file 的默认 true 相反, 与设备侧
- *   move_file/copy_file 一致); overwrite=true 时替换已有目标, 失败时旧目标保留。
- * - 目录整棵移动/复制; 删除目录须 recursive=true; 软链删除/移动只动链接本身。
- * - 审批与 workspace 写工具一致: 工作区开关 + 路径落在可写区外强制审批;
- *   删除另有默认审批 (见 WorkspaceToolDefaultApprovals)。
+ * Workspace file deletion is recoverable: items move under a private, UUID-keyed
+ * directory in the same workspace. Restore takes the returned ID and destination;
+ * permanent removal is deliberately a separate per-call approved tool.
  */
+private const val WORKSPACE_TRASH_DIR = ".rikkahub-trash"
+private val RESTORE_ID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 /** 绝对路径在文件区内时返回相对文件区的路径; 是文件区根或在区外时返回 null。 */
 internal fun workspaceFilesRelative(layout: WorkspaceLayout, path: String): String? {
@@ -36,11 +33,50 @@ internal fun workspaceFilesRelative(layout: WorkspaceLayout, path: String): Stri
     return normalized.removePrefix(dir).trimStart('/').takeIf { it.isNotEmpty() }
 }
 
+internal fun workspaceTrashRelativePath(restoreId: String): String {
+    require(RESTORE_ID_PATTERN.matches(restoreId)) {
+        "Invalid restore_id; use the UUID returned by workspace_delete_file."
+    }
+    return "$WORKSPACE_TRASH_DIR/${restoreId.lowercase()}"
+}
+
+internal fun isWorkspaceTrashPath(relativePath: String): Boolean =
+    relativePath == WORKSPACE_TRASH_DIR || relativePath.startsWith("$WORKSPACE_TRASH_DIR/")
+
+private fun workspaceTrashAbsolutePath(layout: WorkspaceLayout, restoreId: String): String =
+    normalizeWorkspacePath("${layout.workspaceDir.trimEnd('/')}/$WORKSPACE_TRASH_DIR/${restoreId.lowercase()}")
+
 private fun requireFilesRelative(layout: WorkspaceLayout, path: String, shellExample: String): String =
     workspaceFilesRelative(layout, path) ?: error(
         "Path '$path' is outside the workspace files area (${layout.workspaceDir}); " +
             "this tool only operates inside it. Use workspace_shell for paths outside, e.g. $shellExample",
     )
+
+private const val WORKSPACE_ENTRY_LOOKUP_LIMIT = 1_000
+
+private suspend fun findWorkspaceEntry(
+    workspaceRepository: WorkspaceRepository,
+    workspaceId: String,
+    relativePath: String,
+) = run {
+    val parent = relativePath.substringBeforeLast('/', "")
+    val name = relativePath.substringAfterLast('/')
+    val listing = workspaceRepository.listFilesDetailed(
+        workspaceId,
+        WorkspaceStorageArea.FILES,
+        parent,
+        limit = WORKSPACE_ENTRY_LOOKUP_LIMIT,
+    )
+    listing.entries.firstOrNull { it.name == name }
+        ?: if (listing.truncated) {
+            error(
+                "Cannot safely inspect '$relativePath': its parent directory has more than " +
+                    "$WORKSPACE_ENTRY_LOOKUP_LIMIT entries and the target was not in the inspected portion.",
+            )
+        } else {
+            error("Path does not exist: $relativePath")
+        }
+}
 
 internal fun createDeleteFileTool(
     workspaceId: String,
@@ -50,13 +86,12 @@ internal fun createDeleteFileTool(
 ) = Tool(
     name = "workspace_delete_file",
     description =
-        "Delete a file or directory inside the workspace files area (${layout.workspaceDir}). " +
-            "Deletion is permanent (no recycle bin) and requires approval by default. " +
-            "Directories need recursive=true. A symlink is deleted itself, never its target. " +
-            "Pass dry_run=true first to preview entry count and bytes without deleting. " +
-            "Paths outside ${layout.workspaceDir} are rejected; use workspace_shell there " +
-            "(e.g. rm -rf -- /tmp/old-build). " +
-            "Example: {\"path\": \"${layout.workspaceDir}/build\", \"recursive\": true}",
+        "Move a file or directory inside the workspace files area (${layout.workspaceDir}) to a recoverable recycle area. " +
+            "The result returns restore_id and the original path; use workspace_restore_deleted_file to restore it. " +
+            "Directories need recursive=true. A symlink is moved itself, never its target. " +
+            "Pass dry_run=true first to preview entry count and bytes without moving anything. " +
+            "Permanent removal is only available through workspace_purge_deleted_file, which requires a separate approval every time. " +
+            "Paths outside ${layout.workspaceDir} are rejected.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -64,18 +99,17 @@ internal fun createDeleteFileTool(
                 putWorkspaceProperty()
                 put("recursive", buildJsonObject {
                     put("type", "boolean")
-                    put("description", "Delete a directory and its contents. Required true for directories. Defaults to false.")
+                    put("description", "Move a directory and its contents to the recycle area. Required true for directories. Defaults to false.")
                 })
                 put("dry_run", buildJsonObject {
                     put("type", "boolean")
-                    put("description", "Preview only: report entry count and bytes, delete nothing. Defaults to false.")
+                    put("description", "Preview only: report entry count and bytes, move nothing. Defaults to false.")
                 })
             },
             required = listOf("path"),
         )
     },
     needsApproval = { args ->
-        // dry_run=true only previews entry count and bytes; no prompt.
         !isDryRunPreview("workspace_delete_file", args) &&
             approval.needsApprovalForPath("workspace_delete_file", args)
     },
@@ -86,17 +120,37 @@ internal fun createDeleteFileTool(
         val path = params.absolutePath("path")
         validateWorkspaceTargetPath(workspaceRepository, wsId, path)
         val relative = requireFilesRelative(targetLayout, path, "rm -rf -- $path")
+        require(!isWorkspaceTrashPath(relative)) {
+            "The recycle area is reserved; use workspace_restore_deleted_file or workspace_purge_deleted_file."
+        }
         val recursive = params.boolean("recursive") ?: false
         if (params.boolean("dry_run") == true) {
-            listOf(UIMessagePart.Text(deletePreviewJson(workspaceRepository, wsId, path).toString()))
+            listOf(UIMessagePart.Text(deletePreviewJson(workspaceRepository, wsId, relative, path).toString()))
         } else {
-            val deleted = workspaceRepository.deleteFile(wsId, WorkspaceStorageArea.FILES, relative, recursive)
-            if (!deleted) error("Path does not exist: $path")
+            val entry = findWorkspaceEntry(workspaceRepository, wsId, relative)
+            val isDirectory = entry.isDirectory && !entry.isSymlink
+            require(!isDirectory || recursive) {
+                "Directory deletion requires recursive=true; the directory has not been moved."
+            }
+            val restoreId = UUID.randomUUID().toString()
+            val trashRelative = workspaceTrashRelativePath(restoreId)
+            workspaceRepository.moveFile(
+                wsId,
+                relative,
+                trashRelative,
+                overwrite = false,
+                area = WorkspaceStorageArea.FILES,
+            )
             listOf(
                 UIMessagePart.Text(
                     buildJsonObject {
                         put("success", true)
+                        put("recoverable", true)
+                        put("permanent", false)
+                        put("restore_id", restoreId)
                         put("path", path)
+                        put("restore_path", path)
+                        put("trash_path", workspaceTrashAbsolutePath(targetLayout, restoreId))
                         put("recursive", recursive)
                     }.toString(),
                 ),
@@ -105,14 +159,29 @@ internal fun createDeleteFileTool(
     },
 )
 
-/** dry_run 预览: 目录走目录树计数 (上限截断时标 truncated), 文件报字节数。 */
+/** dry_run 预览；目录统计遵循 folderTree 的软链不展开语义。 */
 private suspend fun deletePreviewJson(
     workspaceRepository: WorkspaceRepository,
     wsId: String,
+    relativePath: String,
     path: String,
 ): JsonObject {
-    val tree = runCatching { workspaceRepository.readFolderTree(wsId, path) }.getOrNull()
-    if (tree != null) {
+    val entry = findWorkspaceEntry(workspaceRepository, wsId, relativePath)
+    val isDirectory = entry.isDirectory && !entry.isSymlink
+    if (isDirectory) {
+        val tree = try {
+            workspaceRepository.readFolderTree(wsId, path)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            throw IllegalStateException("Could not safely inspect directory for preview: $path", error)
+        } catch (error: SecurityException) {
+            throw IllegalStateException("Could not safely inspect directory for preview: $path", error)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalStateException("Could not safely inspect directory for preview: $path", error)
+        } catch (error: IllegalStateException) {
+            throw IllegalStateException("Could not safely inspect directory for preview: $path", error)
+        }
         return buildJsonObject {
             put("dry_run", true)
             put("path", path)
@@ -122,17 +191,151 @@ private suspend fun deletePreviewJson(
             if (tree.truncated) put("truncated", true)
         }
     }
-    val size = runCatching { workspaceRepository.absoluteFileSize(wsId, path) }.getOrElse {
-        error("Path does not exist: $path")
-    }
     return buildJsonObject {
         put("dry_run", true)
         put("path", path)
         put("isDirectory", false)
+        if (entry.isSymlink) put("isSymlink", true)
         put("entry_count", 1)
-        put("bytes", size)
+        put("bytes", entry.sizeBytes)
     }
 }
+
+internal fun createRestoreDeletedFileTool(
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    approval: WorkspaceApprovalContext,
+    workspaceRepository: WorkspaceRepository,
+) = Tool(
+    name = "workspace_restore_deleted_file",
+    description =
+        "Restore a recoverable workspace item using the restore_id returned by workspace_delete_file. " +
+            "Set path to its original absolute workspace path or another destination inside the workspace files area. " +
+            "Existing destinations are never overwritten; on a conflict the recoverable item stays in the recycle area. " +
+            "The restore ID is scoped to the selected workspace.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                putWorkspaceProperty()
+                put("restore_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "UUID returned by workspace_delete_file.")
+                })
+                putPathProperty(layout, required = true)
+            },
+            required = listOf("restore_id", "path"),
+        )
+    },
+    needsApproval = { approval.needsApprovalForPath("workspace_restore_deleted_file", it) },
+    execute = {
+        val params = it.jsonObjectOrNull ?: JsonObject(emptyMap())
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
+        val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, wsId, layout)
+        val restoreId = (params["restore_id"] as? JsonPrimitive)?.contentOrNull
+            ?: error("restore_id is required and must be a string.")
+        val trashRelative = workspaceTrashRelativePath(restoreId)
+        val path = params.absolutePath("path")
+        validateWorkspaceTargetPath(workspaceRepository, wsId, path)
+        val destinationRelative = requireFilesRelative(targetLayout, path, "mv -- <recycle-item> $path")
+        require(!isWorkspaceTrashPath(destinationRelative)) {
+            "Restore destination must be outside the reserved recycle area."
+        }
+        val entry = workspaceRepository.moveFile(
+            wsId,
+            trashRelative,
+            destinationRelative,
+            overwrite = false,
+            area = WorkspaceStorageArea.FILES,
+        )
+        listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("success", true)
+                    put("restored", true)
+                    put("recoverable", false)
+                    put("permanent", false)
+                    put("restore_id", restoreId.lowercase())
+                    put("path", path)
+                    put("isDirectory", entry.isDirectory)
+                    put("sizeBytes", entry.sizeBytes)
+                }.toString(),
+            ),
+        )
+    },
+)
+
+internal fun createPurgeDeletedFileTool(
+    workspaceId: String,
+    layout: WorkspaceLayout,
+    approval: WorkspaceApprovalContext,
+    workspaceRepository: WorkspaceRepository,
+) = Tool(
+    name = "workspace_purge_deleted_file",
+    description =
+        "Permanently delete one item from the workspace recycle area. This action cannot be undone and is never covered by YOLO, " +
+            "a chat grant, or Always Allow: every call requires a separate user approval. The approval shows restore_id and " +
+            "original_path so the user can review the exact item. Set confirm_permanent=true only after the user has explicitly " +
+            "chosen this exact item for permanent removal.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                putWorkspaceProperty()
+                put("restore_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "UUID returned by workspace_delete_file; only that item will be removed permanently.")
+                })
+                put("original_path", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Original absolute workspace path returned by workspace_delete_file; displayed for approval review.")
+                })
+                put("confirm_permanent", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Explicitly confirm permanent, unrecoverable removal of this exact restore_id.")
+                })
+            },
+            required = listOf("restore_id", "original_path", "confirm_permanent"),
+        )
+    },
+    needsApproval = { true },
+    execute = {
+        val params = it.jsonObjectOrNull ?: JsonObject(emptyMap())
+        require(params.boolean("confirm_permanent") == true) {
+            "Permanent removal requires confirm_permanent=true. No item was removed."
+        }
+        val wsId = resolveTargetWorkspaceId(workspaceRepository, params, workspaceId, approval.excludedIds)
+        val targetLayout = resolveEffectiveLayout(workspaceRepository, workspaceId, wsId, layout)
+        val restoreId = (params["restore_id"] as? JsonPrimitive)?.contentOrNull
+            ?: error("restore_id is required and must be a string.")
+        val trashRelative = workspaceTrashRelativePath(restoreId)
+        val trashPath = workspaceTrashAbsolutePath(targetLayout, restoreId)
+        val originalPath = params.absolutePath("original_path")
+        val originalRelative = requireFilesRelative(targetLayout, originalPath, "rm -- <original-item>")
+        require(!isWorkspaceTrashPath(originalRelative)) {
+            "original_path must identify the item's original location outside the recycle area."
+        }
+        validateWorkspaceTargetPath(workspaceRepository, wsId, trashPath)
+        requireFilesRelative(targetLayout, trashPath, "rm -- <recycle-item>")
+        val deleted = workspaceRepository.deleteFile(
+            wsId,
+            WorkspaceStorageArea.FILES,
+            trashRelative,
+            recursive = true,
+        )
+        if (!deleted) error("Recoverable item not found for restore_id: ${restoreId.lowercase()}")
+        listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("success", true)
+                    put("recoverable", false)
+                    put("permanent", true)
+                    put("restore_id", restoreId.lowercase())
+                    put("path", trashPath)
+                    put("original_path", originalPath)
+                }.toString(),
+            ),
+        )
+    },
+)
 
 private fun relocateParameters(layout: WorkspaceLayout, verb: String): InputSchema.Obj =
     InputSchema.Obj(
@@ -179,6 +382,9 @@ private suspend fun runRelocate(
     val verb = if (copy) "cp -a" else "mv"
     val relativeFrom = requireFilesRelative(targetLayout, from, "$verb -- $from $to")
     val relativeTo = requireFilesRelative(targetLayout, to, "$verb -- $from $to")
+    require(!isWorkspaceTrashPath(relativeFrom) && !isWorkspaceTrashPath(relativeTo)) {
+        "The recycle area is reserved; use workspace_restore_deleted_file or workspace_purge_deleted_file."
+    }
     val overwrite = params.boolean("overwrite") ?: false
     val entry = if (copy) {
         workspaceRepository.copyFile(wsId, relativeFrom, relativeTo, overwrite, WorkspaceStorageArea.FILES)

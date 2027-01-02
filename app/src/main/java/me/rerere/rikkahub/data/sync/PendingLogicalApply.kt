@@ -98,18 +98,54 @@ object PendingLogicalApply {
             return
         }
         val target = File(dir, "payload.enc")
-        try {
+        replaceStagedLogicalPayload(source, target)
+        File(dir, "adopt").delete()
+        AppLog.i(TAG, "commitStaged: logical payload committed")
+    }
+
+    /** Replace the committed payload without deleting the only recoverable copy first. */
+    internal fun replaceStagedLogicalPayload(
+        source: File,
+        target: File,
+        atomicMove: (File, File) -> Unit = { from, to ->
             java.nio.file.Files.move(
-                source.toPath(), target.toPath(),
+                from.toPath(),
+                to.toPath(),
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING,
             )
+        },
+        rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+        delete: (File) -> Boolean = { it.delete() },
+    ) {
+        try {
+            atomicMove(source, target)
+            return
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            if (target.exists()) check(target.delete()) { "Cannot replace staged logical payload" }
-            check(source.renameTo(target)) { "Cannot commit staged logical payload" }
+            // Continue with a same-directory backup/replace/rollback sequence.
         }
-        File(dir, "adopt").delete()
-        AppLog.i(TAG, "commitStaged: logical payload committed")
+        val backup = if (target.exists()) {
+            File(target.parentFile, "payload-backup-${java.util.UUID.randomUUID()}.enc")
+        } else {
+            null
+        }
+        if (backup != null && !rename(target, backup)) {
+            throw java.io.IOException("Cannot preserve existing staged logical payload")
+        }
+        try {
+            if (!rename(source, target)) {
+                throw java.io.IOException("Cannot install staged logical payload")
+            }
+        } catch (failure: java.io.IOException) {
+            rollbackStagedReplacement(backup, target, rename, failure)
+            throw failure
+        } catch (failure: SecurityException) {
+            rollbackStagedReplacement(backup, target, rename, failure)
+            throw failure
+        }
+        if (backup != null && backup.exists() && !delete(backup)) {
+            AppLog.w(TAG, "commitStaged: previous payload remains at ${backup.name}")
+        }
     }
 
     /** 记录「数据库已安装、逻辑段待补提交」，写回阶段据此先提交再应用。 */
@@ -133,15 +169,6 @@ object PendingLogicalApply {
         val dir = File(context.noBackupFilesDir, ROOT)
         File(dir, "payload.enc").takeIf { it.exists() }?.delete()
         File(dir, "payload.tmp").takeIf { it.exists() }?.delete()
-    }
-
-    private fun cleanupStaleUncommitted(dir: File) {
-        val cutoff = System.currentTimeMillis() - 2L * 60 * 60 * 1000
-        dir.listFiles().orEmpty().forEach { file ->
-            if (file.name.startsWith("payload-") && file.lastModified() < cutoff) {
-                file.delete()
-            }
-        }
     }
 
     /** 启动写回结果：区分「没有待写回」「写回失败（暂存仍在，下次重试）」与「解不开（已归档保留）」。 */
@@ -170,14 +197,15 @@ object PendingLogicalApply {
             if (!file.exists()) tombstone.delete()
             return if (file.exists()) Outcome.APPLIED_CLEANUP_PENDING else Outcome.NONE
         }
-        val payload =
+        val decodedPayload =
             runCatching { ProviderCredentialCipher.decrypt(file.readText()) }
                 .getOrNull()
                 ?.let { plain -> runCatching { json.decodeFromString<PendingLogicalPayload>(plain) }.getOrNull() }
-        if (payload == null) {
+        if (decodedPayload == null) {
             archiveUndecryptablePayload(dir, file)
             return Outcome.UNDECRYPTABLE
         }
+        val payload = decodedPayload.copy(id = decodedPayload.id.ifBlank { payloadIdentity(file) })
         val result =
             runCatching {
                 apply(
@@ -204,21 +232,9 @@ object PendingLogicalApply {
                 // 先持久化已应用墓碑再清理暂存：清理失败时下次启动只重试
                 // 清理，不把旧内容重放一遍覆盖期间的修改。
                 val identity = payload.id.ifBlank { payloadIdentity(file) }
-                val tombstoneWritten = runCatching {
-                    val temp = File(dir, "applied.tmp-${java.util.UUID.randomUUID()}")
-                    temp.writeText(identity)
-                    check(temp.renameTo(File(dir, "applied"))) { "Cannot record applied logical payload" }
-                }.onFailure {
-                    AppLog.e(TAG, "applyPending: cannot record applied tombstone", it)
-                }.isSuccess
-                removeStagedPayload(dir, file)
-                if (!file.exists()) File(dir, "applied").delete()
+                val cleanupOutcome = finishAppliedPayload(dir, file, identity)
                 AppLog.i(TAG, "applyPending: applied ${payload.entries.size} section(s)")
-                if (file.exists() && !tombstoneWritten) {
-                    Outcome.APPLIED_CLEANUP_PENDING
-                } else {
-                    Outcome.APPLIED
-                }
+                cleanupOutcome
             } else {
                 val narrowed = rewriteFailedOnly(dir, file, payload, failedKeys, replacements)
                 // Partial failure is a normal path (sections report failure by
@@ -246,35 +262,36 @@ object PendingLogicalApply {
         }
     }
 
-    /**
-     * Rewrite the staged payload so it contains only the failed sections. The
-     * replacement is written to a temp file first and renamed over the original,
-     * so a failure mid-write leaves the original payload intact.
-     */
-    private fun rewriteFailedOnly(
+    /** Mark an applied payload before cleanup; if marking fails, quarantine/delete it to prevent replay. */
+    internal fun finishAppliedPayload(
         dir: File,
         file: File,
-        payload: PendingLogicalPayload,
-        failedKeys: Set<String>,
-        replacements: Map<String, String> = emptyMap(),
-    ): Boolean {
-        // A partially applied section keeps only its unapplied remainder
-        // (replacement body), not the whole original section.
-        val remaining = payload.entries.filterKeys { it in failedKeys }
-            .mapValues { (key, raw) -> replacements[key] ?: raw }
-        if (remaining.isEmpty()) return false
-        return runCatching {
-            val encrypted =
-                ProviderCredentialCipher.encrypt(
-                    json.encodeToString(payload.copy(entries = remaining)),
-                )
-            val temp = File(dir, "payload.tmp-${java.util.UUID.randomUUID()}")
-            temp.writeText(encrypted)
-            check(temp.renameTo(file)) { "Cannot rewrite staged payload" }
-            true
-        }.onFailure {
-            AppLog.w(TAG, "applyPending: failed to narrow staged payload to failed sections", it)
-        }.getOrDefault(false)
+        identity: String,
+        tombstoneWriter: (File, String) -> Boolean = ::writeAppliedTombstone,
+        deleteFile: (File) -> Boolean = { it.delete() },
+        renameFile: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+    ): Outcome {
+        val tombstoneWritten = runCatching { tombstoneWriter(dir, identity) }
+            .onFailure { AppLog.e(TAG, "applyPending: cannot record applied tombstone", it) }
+            .getOrDefault(false)
+        if (tombstoneWritten) {
+            removeStagedPayload(dir, file)
+            if (!file.exists()) File(dir, "applied").delete()
+            return if (file.exists()) Outcome.APPLIED_CLEANUP_PENDING else Outcome.APPLIED
+        }
+        val quarantine = File(dir, "applied-payload-${java.util.UUID.randomUUID()}.enc")
+        val quarantined = runCatching { renameFile(file, quarantine) }.getOrDefault(false)
+        if (quarantined) {
+            AppLog.w(TAG, "applyPending: applied payload quarantined as ${quarantine.name}")
+            return Outcome.APPLIED_CLEANUP_PENDING
+        }
+        val deleted = runCatching { deleteFile(file) }.getOrDefault(false)
+        if (deleted || !file.exists()) {
+            File(dir, "applied").delete()
+            return Outcome.APPLIED
+        }
+        AppLog.e(TAG, "applyPending: applied payload remains active and may be replayed")
+        return Outcome.FAILED
     }
 
     /**
@@ -358,7 +375,7 @@ object PendingLogicalApply {
         // 旧包没有独立配置段时 section 直接跳过：本机配置保持不变，不回落成默认值。
         section(MigrationPackage.APP_CONFIG_NAME) { raw ->
             val config = parseAppConfigBackup(raw) ?: error("invalid app_config.json")
-            appConfigBackupStores.restore(config)
+            appConfigBackupStores.restore(config, payload.id)
         }
 
         // 旧包没有键盘设置段时 section 直接跳过：本机键盘配置保持不变。
@@ -388,6 +405,71 @@ object PendingLogicalApply {
         return failedKeys to replacements
     }
 }
+
+/** Restore the previous committed payload after a failed install, or fail loudly naming it. */
+private fun rollbackStagedReplacement(
+    backup: File?,
+    target: File,
+    rename: (File, File) -> Boolean,
+    failure: Throwable,
+) {
+    if (backup == null || !backup.exists()) return
+    val restored = runCatching { rename(backup, target) }.getOrDefault(false)
+    if (!restored) {
+        throw java.io.IOException(
+            "Cannot commit staged logical payload; previous payload preserved as ${backup.name}",
+            failure,
+        )
+    }
+}
+
+private fun cleanupStaleUncommitted(dir: File) {
+    val cutoff = System.currentTimeMillis() - 2L * 60 * 60 * 1000
+    dir.listFiles().orEmpty().forEach { file ->
+        if (file.name.startsWith("payload-") && file.lastModified() < cutoff) {
+            file.delete()
+        }
+    }
+}
+
+/**
+ * Rewrite the staged payload so it contains only the failed sections. The
+ * replacement is written to a temp file first and renamed over the original,
+ * so a failure mid-write leaves the original payload intact.
+ */
+private fun rewriteFailedOnly(
+    dir: File,
+    file: File,
+    payload: PendingLogicalPayload,
+    failedKeys: Set<String>,
+    replacements: Map<String, String> = emptyMap(),
+): Boolean {
+    // A partially applied section keeps only its unapplied remainder
+    // (replacement body), not the whole original section.
+    val remaining = payload.entries.filterKeys { it in failedKeys }
+        .mapValues { (key, raw) -> replacements[key] ?: raw }
+    if (remaining.isEmpty()) return false
+    return runCatching {
+        val encrypted =
+            ProviderCredentialCipher.encrypt(
+                json.encodeToString(payload.copy(entries = remaining)),
+            )
+        val temp = File(dir, "payload.tmp-${java.util.UUID.randomUUID()}")
+        temp.writeText(encrypted)
+        check(temp.renameTo(file)) { "Cannot rewrite staged payload" }
+        true
+    }.onFailure {
+        AppLog.w(TAG, "applyPending: failed to narrow staged payload to failed sections", it)
+    }.getOrDefault(false)
+}
+
+private fun writeAppliedTombstone(dir: File, identity: String): Boolean = runCatching {
+    val temp = File(dir, "applied.tmp-${java.util.UUID.randomUUID()}")
+    temp.writeText(identity)
+    check(temp.renameTo(File(dir, "applied"))) { "Cannot record applied logical payload" }
+}.onFailure {
+    AppLog.e(TAG, "applyPending: cannot record applied tombstone", it)
+}.isSuccess
 
 /**
  * Removes the staged payload after a successful apply. A failed delete must

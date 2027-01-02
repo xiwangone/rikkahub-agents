@@ -17,6 +17,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.browser.BrowserController
+import me.rerere.rikkahub.browser.BrowserInvocationScope
 import me.rerere.rikkahub.browser.BrowserControllerHandle
 import me.rerere.rikkahub.browser.BrowserDiffHelper
 import me.rerere.rikkahub.browser.BrowserToolDefaults
@@ -548,9 +549,24 @@ fun createBrowserTool(
     context: Context,
     invocationContext: ToolInvocationContext? = null,
     allowPrivateTargets: () -> Boolean = { false },
-): Tool? =
-    createBrowserReadTool(toolName, context, invocationContext, allowPrivateTargets)
+): Tool? {
+    val tool = createBrowserReadTool(toolName, context, invocationContext, allowPrivateTargets)
         ?: createBrowserWriteTool(toolName, invocationContext)
+        ?: return null
+    val invocationScope = BrowserInvocationScope(
+        callerConversationId = invocationContext?.callerConversationUuid?.toString(),
+        allowAdoptUnownedForeground = toolName == BrowserToolDefaults.OPEN,
+    )
+    return tool.copy(
+        execute = { args ->
+            if (!BrowserController.authorizeInvocation(invocationScope)) {
+                listOf(UIMessagePart.Text(BrowserController.ownerMismatchEnvelope().toString()))
+            } else {
+                withContext(invocationScope) { tool.execute(args) }
+            }
+        },
+    )
+}
 
 private fun createBrowserReadTool(
     toolName: String,

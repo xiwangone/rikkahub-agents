@@ -576,6 +576,23 @@ class FileManagerToolTest : FileManagerToolTestBase() {
         assertFalse(tmp.root.listFiles()!!.any { it.name.contains(".rkmv-") })
     }
 
+    @Test fun `move_file moves a dangling symlink as a link`() {
+        assumePosix()
+        val missingTarget = File(tmp.root, "not-created-target.txt")
+        val link = File(tmp.root, "dangling-link.txt")
+        val destination = File(tmp.root, "moved-dangling-link.txt")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), missingTarget.toPath())
+
+        val result = invokeTool(moveFileTool(),
+            """{"src":"${jp(link.absolutePath)}","dst":"${jp(destination.absolutePath)}"}""")
+
+        assertTrue(result["success"]!!.jsonPrimitive.boolean)
+        assertFalse(java.nio.file.Files.exists(link.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertTrue(java.nio.file.Files.isSymbolicLink(destination.toPath()))
+        assertEquals(missingTarget.toPath(), java.nio.file.Files.readSymbolicLink(destination.toPath()))
+        assertFalse(missingTarget.exists())
+    }
+
     @Test fun `move_file symlink source onto its own target keeps the real file`() {
         assumePosix()
         val real = tmp.newFile("real-target.txt")
@@ -937,6 +954,15 @@ class FileManagerToolReadContentTest : FileManagerToolTestBase() {
         val missing = File(tmp.root, "gone.rkmv-old-2")
         val report = restoreMoveBackup(missing, File(tmp.root, "other.txt"))
         assertTrue(report.orEmpty().contains("gone.rkmv-old-2"))
+
+        val occupiedBackup = tmp.newFile("occupied.rkmv-old-3")
+        occupiedBackup.writeText("original")
+        val occupiedDestination = tmp.newFile("occupied.txt")
+        occupiedDestination.writeText("concurrent destination")
+        val occupiedReport = restoreMoveBackup(occupiedBackup, occupiedDestination)
+        assertTrue(occupiedReport.orEmpty().contains("destination is occupied"))
+        assertEquals("original", occupiedBackup.readText())
+        assertEquals("concurrent destination", occupiedDestination.readText())
     }
 
     // ========== content:// dry_run / overwrite gates ==========

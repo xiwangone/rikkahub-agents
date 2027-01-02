@@ -371,11 +371,43 @@ internal val ADDRESS_FALLBACK_ERROR_CODES = setOf("tcp_unreachable", "connect_fa
 
 internal fun isAddressFallbackEligible(errorCode: String): Boolean = errorCode in ADDRESS_FALLBACK_ERROR_CODES
 
+/** Parameter schema for [saveSshHostTool]. */
+private fun saveSshHostParameters(): InputSchema.Obj =
+    InputSchema.Obj(
+        properties = buildJsonObject {
+            put("name", buildJsonObject { put("type", "string"); put("description", "Short name (used as lookup key)") })
+            put("host", buildJsonObject { put("type", "string"); put("description", "Hostname or IP") })
+            put("port", buildJsonObject { put("type", "integer"); put("description", "SSH port, default 22") })
+            put("user", buildJsonObject { put("type", "string"); put("description", "SSH username") })
+            put("password", buildJsonObject { put("type", "string"); put("description", "Password (use only if no private_key)") })
+            put("private_key", buildJsonObject { put("type", "string"); put("description", "Full PEM/OpenSSH private key contents") })
+            put("passphrase", buildJsonObject { put("type", "string"); put("description", "Optional passphrase for the private key") })
+            put("vault_credential", buildJsonObject { put("type", "string"); put("description", "Optional Vault credential name holding the SSH private key (preferred over private_key — the key is never stored in plaintext). See vault_credential_names.") })
+            put("certificate", buildJsonObject { put("type", "string"); put("description", "Optional OpenSSH user certificate text (contents of a -cert.pub file). Requires its matching private_key (or vault_credential); it is validated before connect and never silently falls back to another method.") })
+            put("vault_certificate", buildJsonObject { put("type", "string"); put("description", "Optional Vault credential name holding the OpenSSH user certificate text (preferred over certificate).") })
+            put("fallback_addresses", buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject { put("type", "string") })
+                put("description", "Optional array of alternate dial addresses for THIS machine (same credentials, e.g. public IP / IPv6 / forwarded port), each 'host', 'host:port' or '[ipv6]:port'; port defaults to the main port, at most 5. Tried in order when the main address is unreachable; the address actually used is reported. Present (even empty) replaces the stored list; omitted keeps it. See list_ssh_hosts for current values.")
+            })
+            put("title", buildJsonObject { put("type", "string"); put("description", "Optional display title shown in lists/terminal; blank clears it. Omitted keeps the stored title.") })
+            put("fallback_hosts", buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject { put("type", "string") })
+                put("description", "Optional array of saved-host names tried in order when this host is unreachable (connection-level failures only). Items are resolved at call time.")
+            })
+            put("jump_host", buildJsonObject { put("type", "string"); put("description", "Optional saved-host name used as a jump/bastion host. The connection is established through it (single hop; the jump host itself is not chained further).") })
+            put("platform", buildJsonObject { put("type", "string"); put("description", "Remote platform: 'auto' (default), 'linux' or 'windows'. Stored on the host and used for command wrapping and preset selection on later calls; omit to leave it automatic.") })
+            put("ssh_options", buildJsonObject { put("type", "string"); put("description", "Optional custom ssh config, one 'key value' per line (e.g. ConnectTimeout 5 / Ciphers ...). Applied as JSch config overrides for this host; # starts a comment line. Host-key trust keys (StrictHostKeyChecking, HashKnownHosts, prefer_known_host_key_types) are ignored; use ssh_forget_host_key for a rotated key.") })
+        },
+        required = listOf("name")
+    )
+
 /**
  * Save an SSH host so it can be referenced by name in subsequent calls instead of passing
  * credentials every time. Replaces any existing host with the same name.
  */
-fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
+fun saveSshHostTool(repo: SshHostRepository, conversationId: kotlin.uuid.Uuid? = null): Tool = Tool(
     name = "save_ssh_host",
     description = """
         Persist an SSH host (host, port, user, credentials) under a short name so the LLM can
@@ -387,37 +419,7 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
         authentication; a new host omitting all three uses none authentication. A certificate
         additionally requires its matching private_key (or vault_credential).
     """.trimIndent().replace("\n", " "),
-    parameters = {
-        InputSchema.Obj(
-            properties = buildJsonObject {
-                put("name", buildJsonObject { put("type", "string"); put("description", "Short name (used as lookup key)") })
-                put("host", buildJsonObject { put("type", "string"); put("description", "Hostname or IP") })
-                put("port", buildJsonObject { put("type", "integer"); put("description", "SSH port, default 22") })
-                put("user", buildJsonObject { put("type", "string"); put("description", "SSH username") })
-                put("password", buildJsonObject { put("type", "string"); put("description", "Password (use only if no private_key)") })
-                put("private_key", buildJsonObject { put("type", "string"); put("description", "Full PEM/OpenSSH private key contents") })
-                put("passphrase", buildJsonObject { put("type", "string"); put("description", "Optional passphrase for the private key") })
-                put("vault_credential", buildJsonObject { put("type", "string"); put("description", "Optional Vault credential name holding the SSH private key (preferred over private_key — the key is never stored in plaintext). See vault_credential_names.") })
-                put("certificate", buildJsonObject { put("type", "string"); put("description", "Optional OpenSSH user certificate text (contents of a -cert.pub file). Requires its matching private_key (or vault_credential); it is validated before connect and never silently falls back to another method.") })
-                put("vault_certificate", buildJsonObject { put("type", "string"); put("description", "Optional Vault credential name holding the OpenSSH user certificate text (preferred over certificate).") })
-                put("fallback_addresses", buildJsonObject {
-                    put("type", "array")
-                    put("items", buildJsonObject { put("type", "string") })
-                    put("description", "Optional array of alternate dial addresses for THIS machine (same credentials, e.g. public IP / IPv6 / forwarded port), each 'host', 'host:port' or '[ipv6]:port'; port defaults to the main port, at most 5. Tried in order when the main address is unreachable; the address actually used is reported. Present (even empty) replaces the stored list; omitted keeps it. See list_ssh_hosts for current values.")
-                })
-                put("title", buildJsonObject { put("type", "string"); put("description", "Optional display title shown in lists/terminal; blank clears it. Omitted keeps the stored title.") })
-                put("fallback_hosts", buildJsonObject {
-                    put("type", "array")
-                    put("items", buildJsonObject { put("type", "string") })
-                    put("description", "Optional array of saved-host names tried in order when this host is unreachable (connection-level failures only). Items are resolved at call time.")
-                })
-                put("jump_host", buildJsonObject { put("type", "string"); put("description", "Optional saved-host name used as a jump/bastion host. The connection is established through it (single hop; the jump host itself is not chained further).") })
-                put("platform", buildJsonObject { put("type", "string"); put("description", "Remote platform: 'auto' (default), 'linux' or 'windows'. Stored on the host and used for command wrapping and preset selection on later calls; omit to leave it automatic.") })
-                put("ssh_options", buildJsonObject { put("type", "string"); put("description", "Optional custom ssh config, one 'key value' per line (e.g. ConnectTimeout 5 / Ciphers ...). Applied as JSch config overrides for this host; # starts a comment line. Host-key trust keys (StrictHostKeyChecking, HashKnownHosts, prefer_known_host_key_types) are ignored; use ssh_forget_host_key for a rotated key.") })
-            },
-            required = listOf("name")
-        )
-    },
+    parameters = { saveSshHostParameters() },
     execute = { input ->
         val p = (input.jsonObjectOrNull ?: JsonObject(emptyMap()))
         val sshOptions = p.optString("ssh_options")
@@ -494,7 +496,14 @@ fun saveSshHostTool(repo: SshHostRepository): Tool = Tool(
         }
         repo.upsert(merged)
         val previousHost = existing
-        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.record("save_ssh_host: ${merged.name}") {
+        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.record(
+            "save_ssh_host: ${merged.name}",
+            conversationId,
+            canUndo = { repo.getAll().firstOrNull { it.id == merged.id } == merged },
+        ) {
+            if (repo.getAll().firstOrNull { it.id == merged.id } != merged) {
+                throw me.rerere.rikkahub.data.ai.tools.ConfigUndoConflictException()
+            }
             if (previousHost != null) {
                 repo.upsert(previousHost)
             } else {
@@ -555,6 +564,7 @@ fun listSshHostsTool(repo: SshHostRepository): Tool = Tool(
  */
 fun deleteSshHostTool(
     repo: SshHostRepository,
+    conversationId: kotlin.uuid.Uuid? = null,
     onDeleted: suspend (String) -> Unit = {},
 ): Tool = Tool(
     name = "delete_ssh_host",
@@ -600,7 +610,16 @@ fun deleteSshHostTool(
         var settingsSyncFailed = false
         if (result.deleted) {
             snapshot?.let { previous ->
-                me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.record("delete_ssh_host: $name") {
+                me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.record(
+                    "delete_ssh_host: $name",
+                    conversationId,
+                    canUndo = {
+                        repo.getAll().none { it.id == previous.id || it.name.equals(previous.name, ignoreCase = true) }
+                    },
+                ) {
+                    if (repo.getAll().any { it.id == previous.id || it.name.equals(previous.name, ignoreCase = true) }) {
+                        throw me.rerere.rikkahub.data.ai.tools.ConfigUndoConflictException()
+                    }
                     repo.upsert(previous)
                 }
             }

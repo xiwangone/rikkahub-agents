@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -20,8 +22,11 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
+import me.rerere.rikkahub.data.ai.tools.ConfigUndoConflictException
+import me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.vault.isVaultReference
 import me.rerere.rikkahub.data.vault.normalizeVaultRefKey
 import java.net.URI
@@ -189,6 +194,47 @@ internal fun parseBalanceOption(element: JsonElement?, current: BalanceOption): 
 /** 把更新后的提供商写回 settings（按 id 替换），返回新 settings。 */
 internal fun Settings.withProviderUpdated(updated: ProviderSetting): Settings =
     copy(providers = providers.map { if (it.id == updated.id) updated else it })
+
+/** Record a provider/favorite snapshot and refuse to restore it over newer state. */
+internal fun recordProviderUndo(
+    settingsStore: SettingsStore,
+    label: String,
+    previous: ProviderSetting?,
+    after: ProviderSetting?,
+    conversationId: Uuid? = null,
+    favoritesBefore: List<Uuid>? = null,
+    favoritesAfter: List<Uuid>? = null,
+) {
+    val providerId = previous?.id ?: after?.id ?: return
+    require((favoritesBefore == null) == (favoritesAfter == null))
+    ConfigUndoStore.record(
+        label = label,
+        conversationId = conversationId,
+        canUndo = {
+            val current = settingsStore.settingsFlow.first()
+            current.providers.firstOrNull { it.id == providerId } == after &&
+                (favoritesAfter == null || current.favoriteModels == favoritesAfter)
+        },
+    ) {
+        settingsStore.updateOrThrow { current ->
+            if (current.providers.firstOrNull { it.id == providerId } != after ||
+                (favoritesAfter != null && current.favoriteModels != favoritesAfter)
+            ) {
+                throw ConfigUndoConflictException()
+            }
+            val providers = when {
+                previous == null -> current.providers.filterNot { it.id == providerId }
+                current.providers.any { it.id == providerId } ->
+                    current.providers.map { if (it.id == providerId) previous else it }
+                else -> current.providers + previous
+            }
+            current.copy(
+                providers = providers,
+                favoriteModels = favoritesBefore ?: current.favoriteModels,
+            )
+        }
+    }
+}
 
 /** 端点类字段写入（敏感面）：只改给出的字段，不支持的类型字段忽略并在结果里报未应用。 */
 internal data class EndpointUpdate(val provider: ProviderSetting, val applied: List<String>, val ignored: List<String>)

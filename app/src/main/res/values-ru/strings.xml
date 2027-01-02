@@ -5664,6 +5664,9 @@
     <string name="approval_grants_tainted">Этот чат загружал внешний веб-контент. Внимательно проверяйте важные подтверждения.</string>
     <string name="approval_undo_title">Недавние изменения настроек</string>
     <string name="approval_undo_action">Отменить</string>
+    <string name="approval_undo_stale">Отмена пропущена: настройка изменилась после снимка. Сначала отмените более новые изменения.</string>
+    <string name="approval_undo_failed">Не удалось отменить изменение. Снимок сохранён; проверьте текущие настройки и повторите попытку.</string>
+    <string name="approval_undo_unavailable">Эта отмена недоступна или уже выполняется.</string>
     <string name="approval_grants_empty">В этом чате нет разрешений</string>
     <string name="approval_protection_badge">Защита</string>
     <string name="approval_taint_clear">Сбросить</string>

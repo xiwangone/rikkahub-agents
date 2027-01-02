@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
@@ -158,6 +159,17 @@ internal data class AcpRpcError(val code: Int, val message: String) {
     fun describe(): String = "ACP error $code: $message"
 }
 
+/** ACP notifications and permission requests must name the exact active session. */
+internal fun acpParamsBelongToSession(params: JsonObject, expectedSessionId: String): Boolean {
+    val sessionId = params["sessionId"] as? JsonPrimitive ?: return false
+    return sessionId.isString && sessionId.content == expectedSessionId
+}
+
+private fun acpHasValidRequestId(id: JsonElement): Boolean {
+    val primitive = id as? JsonPrimitive ?: return false
+    return primitive.isString || primitive.intOrNull != null || primitive.longOrNull != null
+}
+
 /**
  * Decode one line from the agent. Blank lines read as [AcpIncoming.Garbage]
  * with empty text so callers can skip them without special-casing.
@@ -167,25 +179,56 @@ internal fun acpDecodeLine(line: String): AcpIncoming {
     if (trimmed.isEmpty()) return AcpIncoming.Garbage("")
     val obj = runCatching { acpJson.parseToJsonElement(trimmed).jsonObjectOrNull }.getOrNull()
         ?: return AcpIncoming.Garbage(trimmed)
-    val method = obj.optString("method")
-    val idElement = obj["id"]
-    if (method != null) {
-        val params = obj["params"]?.jsonObjectOrNull ?: JsonObject(emptyMap())
-        return if (idElement != null && idElement !is JsonNull) {
-            AcpIncoming.ClientRequest(idElement, method, params)
-        } else {
-            AcpIncoming.Notification(method, params)
-        }
+    val version = obj["jsonrpc"] as? JsonPrimitive
+    if (version?.isString != true || version.content != "2.0") return AcpIncoming.Garbage(trimmed)
+    return if (obj.containsKey("method")) {
+        acpDecodeMethodLine(obj, trimmed)
+    } else {
+        acpDecodeResponseLine(obj, trimmed)
     }
-    val id = (idElement as? JsonPrimitive)?.intOrNull
-        ?: return AcpIncoming.Garbage(trimmed)
-    val errorObj = obj["error"]?.jsonObjectOrNull
-    if (errorObj != null) {
-        val code = (errorObj["code"] as? JsonPrimitive)?.intOrNull ?: 0
-        val message = errorObj.optString("message") ?: "unknown error"
-        return AcpIncoming.Response(id, result = null, error = AcpRpcError(code, message))
+}
+
+/** Params object of a method line; empty when absent, null when present but not an object. */
+private fun acpParamsObject(obj: JsonObject): JsonObject? = when (val rawParams = obj["params"]) {
+    null -> JsonObject(emptyMap())
+    is JsonObject -> rawParams
+    else -> null
+}
+
+private fun acpDecodeMethodLine(obj: JsonObject, trimmed: String): AcpIncoming {
+    val method = obj["method"] as? JsonPrimitive ?: return AcpIncoming.Garbage(trimmed)
+    if (!method.isString || method.content.isBlank()) return AcpIncoming.Garbage(trimmed)
+    if (obj.containsKey("result") || obj.containsKey("error")) return AcpIncoming.Garbage(trimmed)
+    val params = acpParamsObject(obj) ?: return AcpIncoming.Garbage(trimmed)
+    val id = obj["id"] ?: return AcpIncoming.Notification(method.content, params)
+    if (id is JsonNull || !acpHasValidRequestId(id)) return AcpIncoming.Garbage(trimmed)
+    return AcpIncoming.ClientRequest(id, method.content, params)
+}
+
+/** Error object of a response line; null when malformed. */
+private fun acpDecodeRpcError(obj: JsonObject): AcpRpcError? {
+    val errorObj = obj["error"]?.jsonObjectOrNull ?: return null
+    val codePrimitive = errorObj["code"] as? JsonPrimitive ?: return null
+    if (codePrimitive.isString) return null
+    val code = codePrimitive.intOrNull ?: return null
+    val message = errorObj["message"] as? JsonPrimitive ?: return null
+    if (!message.isString) return null
+    return AcpRpcError(code, message.content)
+}
+
+private fun acpDecodeResponseLine(obj: JsonObject, trimmed: String): AcpIncoming {
+    val responseId = obj["id"] as? JsonPrimitive ?: return AcpIncoming.Garbage(trimmed)
+    if (responseId.isString) return AcpIncoming.Garbage(trimmed)
+    val id = responseId.intOrNull ?: return AcpIncoming.Garbage(trimmed)
+    val hasResult = obj.containsKey("result")
+    val hasError = obj.containsKey("error")
+    if (hasResult == hasError) return AcpIncoming.Garbage(trimmed)
+    if (hasError) {
+        val error = acpDecodeRpcError(obj) ?: return AcpIncoming.Garbage(trimmed)
+        return AcpIncoming.Response(id, result = null, error = error)
     }
-    return AcpIncoming.Response(id, result = obj["result"]?.jsonObjectOrNull ?: JsonObject(emptyMap()), error = null)
+    val result = obj["result"]?.jsonObjectOrNull ?: return AcpIncoming.Garbage(trimmed)
+    return AcpIncoming.Response(id, result = result, error = null)
 }
 
 /** Model ids advertised in a `session/new` result (`models.availableModels`). */
@@ -448,7 +491,8 @@ internal const val ACP_TURBO_FLAG = "--dangerously-skip-permissions"
 /** Append the Turbo flag once when enabled; custom commands keep their form. */
 internal fun acpCommandWithTurbo(command: String, turbo: Boolean): String {
     val trimmed = command.trim()
-    if (!turbo || trimmed.isEmpty() || ACP_TURBO_FLAG in trimmed) return command
+    val hasExactFlag = trimmed.split(Regex("\\s+")).any { it == ACP_TURBO_FLAG }
+    if (!turbo || trimmed.isEmpty() || hasExactFlag) return command
     return "$trimmed $ACP_TURBO_FLAG"
 }
 

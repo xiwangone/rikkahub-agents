@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
@@ -26,6 +28,10 @@ import me.rerere.common.http.optInt
 import me.rerere.common.http.optString
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.rikkahub.data.log.AppLog
+
+/** Like runCatching, but coroutine cancellation always remains observable. */
+internal inline fun <T> runArchiveOperation(block: () -> T): Result<T> =
+    runCatching(block).onFailure { if (it is CancellationException) throw it }
 
 private fun arcErr(code: String, vararg extra: Pair<String, Any>) =
     arcErr(code, extra.toList())
@@ -124,18 +130,18 @@ private fun isContent(raw: String) = raw.startsWith("content://")
 
 /** Open an input stream for either a file:// path or a content:// URI. */
 private fun openIn(context: Context, raw: String): InputStream? = if (isContent(raw)) {
-    runCatching { ContentUriResolver.openInput(context, raw) }.getOrNull()
+    runArchiveOperation { ContentUriResolver.openInput(context, raw) }.getOrNull()
 } else {
     val f = File(stripFileUriPrefix(raw))
-    if (f.exists() && f.isFile) runCatching { f.inputStream() }.getOrNull() else null
+    if (f.exists() && f.isFile) runArchiveOperation { f.inputStream() }.getOrNull() else null
 }
 
 /** Open an output stream for either a file:// path or a content:// URI. */
 private fun openOut(context: Context, raw: String): OutputStream? = if (isContent(raw)) {
-    runCatching { ContentUriResolver.openOutput(context, raw) }.getOrNull()
+    runArchiveOperation { ContentUriResolver.openOutput(context, raw) }.getOrNull()
 } else {
     val f = File(stripFileUriPrefix(raw))
-    runCatching { f.parentFile?.mkdirs(); f.outputStream() }.getOrNull()
+    runArchiveOperation { f.parentFile?.mkdirs(); f.outputStream() }.getOrNull()
 }
 
 /** A single concrete file to be added to an archive: its entry name + a stream opener. */
@@ -153,19 +159,19 @@ private fun collectFileSources(raw: String, baseDir: String?, excludeCanonical: 
         else -> f.name
     }
     return if (root.isFile) {
-        if (excludeCanonical != null && runCatching { root.canonicalPath }.getOrNull() == excludeCanonical) {
+        if (excludeCanonical != null && runArchiveOperation { root.canonicalPath }.getOrNull() == excludeCanonical) {
             emptyList()
         } else {
-            listOf(ArchiveSource(nameOf(root)) { runCatching { root.inputStream() }.getOrNull() })
+            listOf(ArchiveSource(nameOf(root)) { runArchiveOperation { root.inputStream() }.getOrNull() })
         }
     } else {
         root.walkTopDown().maxDepth(64)
             .onEnter { dir -> dir == root || !Files.isSymbolicLink(dir.toPath()) }
             .filter { f ->
                 f.isFile && !Files.isSymbolicLink(f.toPath()) &&
-                    (excludeCanonical == null || runCatching { f.canonicalPath }.getOrNull() != excludeCanonical)
+                    (excludeCanonical == null || runArchiveOperation { f.canonicalPath }.getOrNull() != excludeCanonical)
             }.map { f ->
-            ArchiveSource(nameOf(f)) { runCatching { f.inputStream() }.getOrNull() }
+            ArchiveSource(nameOf(f)) { runArchiveOperation { f.inputStream() }.getOrNull() }
         }.toList()
     }
 }
@@ -179,7 +185,7 @@ private fun collectContentSources(context: Context, raw: String): List<ArchiveSo
             val name = if (prefix.isEmpty()) (d.name ?: "file") else "$prefix/${d.name}"
             val uri = d.uri.toString()
             out.add(ArchiveSource(name) {
-                runCatching { ContentUriResolver.openInput(context, uri) }.getOrNull()
+                runArchiveOperation { ContentUriResolver.openInput(context, uri) }.getOrNull()
             })
         } else if (d.isDirectory) {
             val childPrefix = if (prefix.isEmpty()) (d.name ?: "") else "$prefix/${d.name}"
@@ -243,7 +249,7 @@ internal fun writeZipEntries(
     ZipOutputStream(counting).use { zos ->
         zos.setLevel(level)
         // Zip64 by default so the 65535-entry zip32 ceiling lifts to ~4 billion.
-        runCatching { zos.setMethod(ZipOutputStream.DEFLATED) }
+        runArchiveOperation { zos.setMethod(ZipOutputStream.DEFLATED) }
         val seen = HashSet<String>()
         for (s in sources) {
             var name = s.entryName.replace('\\', '/').trimStart('/')
@@ -491,7 +497,7 @@ fun zipFilesTool(context: Context): Tool = Tool(
         val destCanonical = if (isContent(destination)) {
             null
         } else {
-            runCatching { File(stripFileUriPrefix(destination)).canonicalPath }.getOrNull()
+            runArchiveOperation { File(stripFileUriPrefix(destination)).canonicalPath }.getOrNull()
         }
         val archiveSources = mutableListOf<ArchiveSource>()
         for (src in sources) {
@@ -742,7 +748,7 @@ internal fun unzipFileTool(context: Context, maxEntries: Int): Tool = Tool(
         } else null
 
         // Cheap probing pass (entry names only) before opening the real extraction stream.
-        val entryNameCharset = runCatching { detectZipStreamEntryNameCharset { openIn(context, source) } }
+        val entryNameCharset = runArchiveOperation { detectZipStreamEntryNameCharset { openIn(context, source) } }
             .onFailure { if (it is CancellationException) throw it }.getOrDefault(Charsets.UTF_8)
         val ins = openIn(context, source) ?: return@Tool arcErr("invalid_zip")
 
@@ -1001,8 +1007,252 @@ internal data class TreeOps<T>(
     val delete: (T) -> Boolean,
     val createFile: (T, String) -> T?,
     val openOutput: (T) -> OutputStream?,
+    /** Rename a child within [parent]; required for rollback-safe overwrite. */
+    val rename: (parent: T, child: T, newName: String) -> Boolean = { _, _, _ -> false },
 )
+/** Create a collision-resistant sibling name for a staged or backup document. */
+private fun <T> uniqueTreeSiblingName(
+    dir: T,
+    fileName: String,
+    kind: String,
+    ops: TreeOps<T>,
+): String? {
+    repeat(8) {
+        val candidate = "$fileName.rikka-$kind-${java.util.UUID.randomUUID()}"
+        if (ops.findChild(dir, candidate) == null) return candidate
+    }
+    return null
+}
+/**
+ * Run a provider/stream operation, cleaning up on the failures it can
+ * actually raise (I/O, provider refusal, cancellation via
+ * [IllegalStateException], zip-bomb cap) and rethrowing the original.
+ * Programming errors are not caught: they propagate without cleanup
+ * masking them.
+ */
+private inline fun <T> treeOpOrCleanup(cleanup: (Throwable) -> Unit, block: () -> T): T =
+    try {
+        block()
+    } catch (failure: java.io.IOException) {
+        cleanup(failure)
+        throw failure
+    } catch (failure: SecurityException) {
+        cleanup(failure)
+        throw failure
+    } catch (failure: IllegalArgumentException) {
+        cleanup(failure)
+        throw failure
+    } catch (failure: IllegalStateException) {
+        cleanup(failure)
+        throw failure
+    } catch (failure: UnsupportedOperationException) {
+        cleanup(failure)
+        throw failure
+    } catch (failure: ZipBombException) {
+        cleanup(failure)
+        throw failure
+    }
 
+/** Best-effort delete during failure cleanup; a refused/failed delete is suppressed onto [failure]. */
+private fun <T> deleteTreeNodeOrSuppress(
+    failure: Throwable,
+    node: T,
+    ops: TreeOps<T>,
+    message: String,
+) {
+    var threw = false
+    val removed = runCatching { ops.delete(node) }
+        .onFailure { cleanupFailure ->
+            threw = true
+            if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+        }
+        .getOrDefault(false)
+    // A thrown cleanup failure is already suppressed above; only a plain
+    // refusal (false without throwing) needs its own suppressed note.
+    if (!removed && !threw) failure.addSuppressed(java.io.IOException(message))
+}
+
+/** Best-effort rename during rollback; a refused/failed rename is suppressed onto [failure]. */
+private fun <T> renameTreeNodeOrSuppress(
+    failure: Throwable,
+    dir: T,
+    node: T,
+    newName: String,
+    ops: TreeOps<T>,
+    message: String,
+) {
+    var threw = false
+    val renamed = runCatching { ops.rename(dir, node, newName) }
+        .onFailure { rollbackFailure ->
+            threw = true
+            if (rollbackFailure !== failure) failure.addSuppressed(rollbackFailure)
+        }
+        .getOrDefault(false)
+    if (!renamed && !threw) failure.addSuppressed(java.io.IOException(message))
+}
+
+/** Open [node] for writing, deleting the partial document if the provider fails. */
+private fun <T> openTreeOutputOrDelete(
+    node: T,
+    ops: TreeOps<T>,
+    partialMessage: String,
+): OutputStream? = treeOpOrCleanup(
+    cleanup = { failure -> deleteTreeNodeOrSuppress(failure, node, ops, partialMessage) },
+) { ops.openOutput(node) }
+
+/** Stream [zis] into [node], deleting the partial document on failure. */
+private fun <T> copyToTreeNodeOrDelete(
+    os: OutputStream,
+    zis: InputStream,
+    budget: LongArray,
+    node: T,
+    ops: TreeOps<T>,
+    partialMessage: String,
+): Long = treeOpOrCleanup(
+    cleanup = { failure -> deleteTreeNodeOrSuppress(failure, node, ops, partialMessage) },
+) { os.use { copyStreamCapped(zis, it, budget) } }
+
+/** Delete the staged document if it is still present, suppressing cleanup failures. */
+private fun <T> deleteStagedIfPresent(
+    failure: Throwable,
+    dir: T,
+    staged: T,
+    stagedName: String,
+    ops: TreeOps<T>,
+) {
+    if (runArchiveOperation { ops.findChild(dir, stagedName) }.getOrNull() != null) {
+        deleteTreeNodeOrSuppress(
+            failure, staged, ops, "could not remove staging file: $stagedName",
+        )
+    }
+}
+
+/** Roll back after moving the existing document aside failed mid-rename. */
+private fun <T> rollbackBackupMoveFailure(
+    failure: Throwable,
+    dir: T,
+    fileName: String,
+    backupName: String,
+    existing: T,
+    staged: T,
+    stagedName: String,
+    ops: TreeOps<T>,
+) {
+    val originalStillAtName =
+        runArchiveOperation { ops.findChild(dir, fileName) }.getOrNull() != null
+    if (!originalStillAtName) {
+        renameTreeNodeOrSuppress(
+            failure, dir, existing, fileName, ops,
+            "could not restore previous file from $backupName",
+        )
+    }
+    deleteStagedIfPresent(failure, dir, staged, stagedName, ops)
+}
+
+/** Roll back after installing the staged document failed mid-rename. */
+private fun <T> rollbackInstallFailure(
+    failure: Throwable,
+    dir: T,
+    fileName: String,
+    backupName: String,
+    existing: T,
+    staged: T,
+    stagedName: String,
+    ops: TreeOps<T>,
+) {
+    renameTreeNodeOrSuppress(
+        failure, dir, existing, fileName, ops,
+        "previous file may remain at $backupName",
+    )
+    deleteStagedIfPresent(failure, dir, staged, stagedName, ops)
+}
+
+/** Write one new document and remove any partial file if the provider fails. */
+private fun <T> writeNewTreeEntry(
+    dir: T,
+    fileName: String,
+    created: T,
+    zis: InputStream,
+    budget: LongArray,
+    ops: TreeOps<T>,
+): TreeEntryResult {
+    val os = openTreeOutputOrDelete(created, ops, "could not remove partial file: $fileName")
+    if (os == null) {
+        val removed = runArchiveOperation { ops.delete(created) }.getOrDefault(false)
+        return TreeEntryResult(
+            error = "created $fileName but could not open it for writing" +
+                if (removed) "" else "; a partial file may remain",
+        )
+    }
+    return TreeEntryResult(
+        bytes = copyToTreeNodeOrDelete(
+            os, zis, budget, created, ops, "could not remove partial file: $fileName",
+        ),
+    )
+}
+/** Write replacement data beside the old SAF document, then swap with rollback. */
+private fun <T> writeStagedTreeEntry(
+    dir: T,
+    fileName: String,
+    existing: T,
+    zis: InputStream,
+    budget: LongArray,
+    ops: TreeOps<T>,
+): TreeEntryResult {
+    val stagedName = uniqueTreeSiblingName(dir, fileName, "tmp", ops)
+        ?: return TreeEntryResult(error = "could not allocate a staging name for $fileName")
+    val staged = ops.createFile(dir, stagedName)
+        ?: return TreeEntryResult(error = "could not create staging file for $fileName")
+    fun discardStaged(message: String): TreeEntryResult {
+        val removed = runArchiveOperation { ops.delete(staged) }.getOrDefault(false)
+        return TreeEntryResult(
+            error = if (removed) message else "$message; temporary file may remain: $stagedName",
+        )
+    }
+    val os = openTreeOutputOrDelete(staged, ops, "could not remove staging file: $stagedName")
+        ?: return discardStaged("could not open staging file for $fileName; original preserved")
+    val bytes = copyToTreeNodeOrDelete(
+        os, zis, budget, staged, ops, "could not remove staging file: $stagedName",
+    )
+    val backupName = uniqueTreeSiblingName(dir, fileName, "backup", ops)
+        ?: return discardStaged("could not allocate a rollback name; original preserved")
+    val backupMoved = treeOpOrCleanup(
+        cleanup = { failure ->
+            rollbackBackupMoveFailure(
+                failure, dir, fileName, backupName, existing, staged, stagedName, ops,
+            )
+        },
+    ) { ops.rename(dir, existing, backupName) }
+    if (!backupMoved) {
+        val originalStillAtName =
+            runArchiveOperation { ops.findChild(dir, fileName) }.getOrNull() != null
+        val restored = originalStillAtName ||
+            runArchiveOperation { ops.rename(dir, existing, fileName) }.getOrDefault(false)
+        return discardStaged(
+            if (restored) "could not stage the existing file; original preserved"
+            else "could not stage the existing file; original remains at $backupName",
+        )
+    }
+    val replacementMoved = treeOpOrCleanup(
+        cleanup = { failure ->
+            rollbackInstallFailure(
+                failure, dir, fileName, backupName, existing, staged, stagedName, ops,
+            )
+        },
+    ) { ops.rename(dir, staged, fileName) }
+    if (!replacementMoved) {
+        val restored = runArchiveOperation { ops.rename(dir, existing, fileName) }.getOrDefault(false)
+        return discardStaged(
+            if (restored) "could not install replacement; original restored"
+            else "could not install replacement; original remains at $backupName",
+        )
+    }
+    val backupRemoved = runArchiveOperation { ops.delete(existing) }.getOrDefault(false)
+    if (!backupRemoved) {
+        return TreeEntryResult(error = "replacement installed; previous file remains at $backupName")
+    }
+    return TreeEntryResult(bytes = bytes)
+}
 /**
  * Create the nested path [entryName] under a tree and stream [zis] into it.
  * Every provider failure branch (create refused, delete refused, stream
@@ -1030,21 +1280,12 @@ internal fun <T> writeEntryToTreeGeneric(
     val existing = ops.findChild(dir, fileName)
     if (existing != null) {
         if (!overwrite) return TreeEntryResult(skipped = true)
-        if (ops.isDirectory(existing)) {
-            return TreeEntryResult(error = "destination is a directory")
-        }
-        if (!ops.delete(existing)) {
-            return TreeEntryResult(error = "could not remove existing file: $fileName")
-        }
+        if (ops.isDirectory(existing)) return TreeEntryResult(error = "destination is a directory")
+        return writeStagedTreeEntry(dir, fileName, existing, zis, budget, ops)
     }
     val created = ops.createFile(dir, fileName)
         ?: return TreeEntryResult(error = "could not create file: $fileName")
-    val os = ops.openOutput(created)
-        ?: return TreeEntryResult(
-            error = "created $fileName but could not open it for writing; " +
-                "an empty file may remain",
-        )
-    return TreeEntryResult(bytes = os.use { copyStreamCapped(zis, it, budget) })
+    return writeNewTreeEntry(dir, fileName, created, zis, budget, ops)
 }
 /** [writeEntryToTreeGeneric] bound to a real SAF tree. */
 private fun writeEntryToTree(
@@ -1067,6 +1308,7 @@ private fun writeEntryToTree(
         delete = { it.delete() },
         createFile = { dir, name -> dir.createFile("application/octet-stream", name) },
         openOutput = { doc -> context.contentResolver.openOutputStream(doc.uri) },
+        rename = { _, doc, name -> doc.renameTo(name) },
     ),
 )
 // ---------- list_zip_contents ----------
@@ -1085,7 +1327,7 @@ private fun listZipContentsFromFile(source: String, maxEntries: Int): List<UIMes
     // Cheap probing pass, see detectZipFileEntryNameCharset. Any failure here
     // (corrupt archive) is deliberately swallowed in favor of UTF-8 — the real
     // read below hits the same error and already reports it correctly.
-    val entryNameCharset = runCatching { detectZipFileEntryNameCharset(f) }
+    val entryNameCharset = runArchiveOperation { detectZipFileEntryNameCharset(f) }
         .onFailure { if (it is CancellationException) throw it }
         .getOrDefault(Charsets.UTF_8)
     var total = 0
@@ -1129,7 +1371,7 @@ private fun listZipContentsFromStream(
     val ins = openIn(context, source) ?: return arcErr("invalid_zip")
     // Cheap probing pass (entry names only, `ins` above is left untouched for the
     // real listing below), see detectZipStreamEntryNameCharset.
-    val entryNameCharset = runCatching {
+    val entryNameCharset = runArchiveOperation {
         detectZipStreamEntryNameCharset { openIn(context, source) }
     }.onFailure { if (it is CancellationException) throw it }
         .getOrDefault(Charsets.UTF_8)

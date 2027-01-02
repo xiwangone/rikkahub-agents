@@ -2,12 +2,17 @@ package me.rerere.rikkahub.data.ai.tools
 
 import android.app.Application
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -212,6 +217,125 @@ class WorkspaceNameResolutionTest {
             "NoSuchName#12345678",
             "Alpha#ws-a-id (ws-a-id)",
         )
+    }
+
+    @Test
+    fun `workspace delete moves to recycle restore never overwrites and purge is explicit`() = runBlocking {
+        val layout = requireNotNull(repository.layout(BOUND_ID))
+        val path = "${layout.workspaceDir}/recovery-test.txt"
+        repository.writeText(BOUND_ID, "recovery-test.txt", "original", overwrite = true)
+        val tools = createWorkspaceTools(BOUND_ID, repository).associateBy { it.name }
+        val delete = requireNotNull(tools["workspace_delete_file"])
+        val restore = requireNotNull(tools["workspace_restore_deleted_file"])
+        val purge = requireNotNull(tools["workspace_purge_deleted_file"])
+
+        val deleteResult = (delete.execute(buildJsonObject { put("path", path) }) as List<*>)
+            .single() as UIMessagePart.Text
+        val deleted = Json.parseToJsonElement(deleteResult.text).jsonObject
+        assertTrue(deleted.getValue("recoverable").jsonPrimitive.content.toBoolean())
+        assertFalse(deleted.getValue("permanent").jsonPrimitive.content.toBoolean())
+        val restoreId = deleted.getValue("restore_id").jsonPrimitive.content
+        assertEquals(path, deleted.getValue("restore_path").jsonPrimitive.content)
+
+        repository.writeText(BOUND_ID, "recovery-test.txt", "newer destination", overwrite = true)
+        try {
+            restore.execute(buildJsonObject {
+                put("restore_id", restoreId)
+                put("path", path)
+            })
+            fail("restore must not overwrite an existing destination")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("Target already exists"))
+        }
+        assertEquals("newer destination", repository.readText(BOUND_ID, "recovery-test.txt"))
+
+        repository.deleteFile(BOUND_ID, me.rerere.workspace.WorkspaceStorageArea.FILES, "recovery-test.txt", recursive = false)
+        val restoreResult = (restore.execute(buildJsonObject {
+            put("restore_id", restoreId)
+            put("path", path)
+        }) as List<*>).single() as UIMessagePart.Text
+        val restored = Json.parseToJsonElement(restoreResult.text).jsonObject
+        assertTrue(restored.getValue("restored").jsonPrimitive.content.toBoolean())
+        assertEquals("original", repository.readText(BOUND_ID, "recovery-test.txt"))
+
+        val secondDelete = (delete.execute(buildJsonObject { put("path", path) }) as List<*>)
+            .single() as UIMessagePart.Text
+        val secondId = Json.parseToJsonElement(secondDelete.text).jsonObject
+            .getValue("restore_id").jsonPrimitive.content
+        val purgeResult = (purge.execute(buildJsonObject {
+            put("restore_id", secondId)
+            put("original_path", path)
+            put("confirm_permanent", true)
+        }) as List<*>).single() as UIMessagePart.Text
+        val purged = Json.parseToJsonElement(purgeResult.text).jsonObject
+        assertTrue(purged.getValue("permanent").jsonPrimitive.content.toBoolean())
+        try {
+            restore.execute(buildJsonObject {
+                put("restore_id", secondId)
+                put("path", path)
+            })
+            fail("purged item must no longer restore")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("Source does not exist"))
+        }
+    }
+
+    @Test
+    fun `workspace directory delete still requires recursive and restore keeps nested content`() = runBlocking {
+        val layout = requireNotNull(repository.layout(BOUND_ID))
+        val directoryPath = "${layout.workspaceDir}/recovery-dir"
+        val childPath = "$directoryPath/child.txt"
+        repository.writeText(BOUND_ID, "recovery-dir/child.txt", "child", overwrite = true)
+        val tools = createWorkspaceTools(BOUND_ID, repository).associateBy { it.name }
+        val delete = requireNotNull(tools["workspace_delete_file"])
+        try {
+            delete.execute(buildJsonObject { put("path", directoryPath) })
+            fail("recursive=true must be required for directories")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("recursive=true"))
+        }
+        val moved = (delete.execute(buildJsonObject {
+            put("path", directoryPath)
+            put("recursive", true)
+        }) as List<*>).single() as UIMessagePart.Text
+        val restoreId = Json.parseToJsonElement(moved.text).jsonObject
+            .getValue("restore_id").jsonPrimitive.content
+        val restore = requireNotNull(tools["workspace_restore_deleted_file"])
+        restore.execute(buildJsonObject {
+            put("restore_id", restoreId)
+            put("path", directoryPath)
+        })
+        assertEquals("child", repository.readText(BOUND_ID, "recovery-dir/child.txt"))
+    }
+
+    @Test
+    fun `workspace recycle moves and restores a symlink itself without requiring recursive`() = runBlocking {
+        val layout = requireNotNull(repository.layout(BOUND_ID))
+        val targetDir = "${layout.workspaceDir}/recovery-target-dir"
+        val targetFile = "$targetDir/inside.txt"
+        val linkPath = "${layout.workspaceDir}/recovery-link"
+        repository.writeText(BOUND_ID, "recovery-target-dir/inside.txt", "target", overwrite = true)
+        val tools = createWorkspaceTools(BOUND_ID, repository).associateBy { it.name }
+        val testHarness = requireNotNull(harness)
+        val baseDir = requireNotNull(testHarness.filesDir.parentFile?.parentFile)
+        val workspaceRoot = requireNotNull(repository.getById(BOUND_ID)).root
+        val workspaceFilesDir = java.io.File(baseDir, "$workspaceRoot/files")
+        assertTrue(workspaceFilesDir.mkdirs() || workspaceFilesDir.isDirectory)
+        val hostLink = java.io.File(workspaceFilesDir, "recovery-link")
+        java.nio.file.Files.createSymbolicLink(hostLink.toPath(), java.nio.file.Path.of("recovery-target-dir"))
+
+        val delete = requireNotNull(tools["workspace_delete_file"])
+        val moved = (delete.execute(buildJsonObject { put("path", linkPath) }) as List<*>)
+            .single() as UIMessagePart.Text
+        val restoreId = Json.parseToJsonElement(moved.text).jsonObject
+            .getValue("restore_id").jsonPrimitive.content
+        val restore = requireNotNull(tools["workspace_restore_deleted_file"])
+        restore.execute(buildJsonObject {
+            put("restore_id", restoreId)
+            put("path", linkPath)
+        })
+        assertTrue(java.nio.file.Files.isSymbolicLink(hostLink.toPath()))
+        assertEquals("target", repository.readText(BOUND_ID, "recovery-target-dir/inside.txt"))
     }
 
     private suspend fun assertResolveErrorContains(

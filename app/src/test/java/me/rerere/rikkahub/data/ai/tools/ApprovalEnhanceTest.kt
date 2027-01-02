@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,10 +35,15 @@ class ApprovalEnhanceTest {
     }
 
     @Test
-    fun `untargeted grant keeps legacy behaviour`() {
+    fun `untargeted grant only matches calls without a target`() {
         ToolApprovalAllowList.grantForChat(conv, "read_file")
         assertTrue(ToolApprovalAllowList.isAllowedForChat(conv, "read_file"))
-        assertTrue(ToolApprovalAllowList.isAllowedForChat(conv, "read_file", "anywhere"))
+        assertFalse(ToolApprovalAllowList.isAllowedForChat(conv, "read_file", "anywhere"))
+        ToolApprovalAllowList.grantForChat(conv, "ssh_exec_saved")
+        assertFalse(ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "host-a"))
+        ToolApprovalAllowList.grantForChat(conv, "ssh_exec_saved", "host-a")
+        assertTrue(ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "host-a"))
+        assertFalse(ToolApprovalAllowList.isAllowedForChat(conv, "ssh_exec_saved", "host-b"))
     }
 
     @Test
@@ -111,6 +117,63 @@ class ApprovalEnhanceTest {
     }
 
     @Test
+    fun `config undo runs a matching entry only once under concurrent clicks`() = runBlocking {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val executions = java.util.concurrent.atomic.AtomicInteger()
+        val entry = ConfigUndoStore.record("concurrent", conv) {
+            executions.incrementAndGet()
+            started.complete(Unit)
+            release.await()
+        }
+        val first = async { ConfigUndoStore.undo(entry.id, conv) }
+        started.await()
+        val second = async { ConfigUndoStore.undo(entry.id, conv) }
+        assertEquals(ConfigUndoStore.UndoResult.IN_PROGRESS, second.await())
+        release.complete(Unit)
+        assertEquals(ConfigUndoStore.UndoResult.SUCCESS, first.await())
+        assertEquals(1, executions.get())
+        assertTrue(ConfigUndoStore.listForConversation(conv).none { it.id == entry.id })
+    }
+
+    @Test
+    fun `config undo is isolated by conversation`() = runBlocking {
+        val other = Uuid.parse("00000000-0000-4000-8000-000000000003")
+        var restored = 0
+        val entry = ConfigUndoStore.record("conversation A change", conv) { restored++ }
+        assertEquals(listOf(entry), ConfigUndoStore.listForConversation(conv))
+        assertTrue(ConfigUndoStore.listForConversation(other).isEmpty())
+        assertEquals(ConfigUndoStore.UndoResult.NOT_FOUND, ConfigUndoStore.undo(entry.id, other))
+        assertEquals(0, restored)
+        assertEquals(ConfigUndoStore.UndoResult.SUCCESS, ConfigUndoStore.undo(entry.id, conv))
+        assertEquals(1, restored)
+        assertTrue(ConfigUndoStore.listForConversation(conv).isEmpty())
+    }
+
+    @Test
+    fun `stale config undo is rejected and remains available until state matches`() = runBlocking {
+        var current = "newer"
+        var restored = 0
+        val entry = ConfigUndoStore.record(
+            label = "provider change",
+            conversationId = conv,
+            canUndo = { current == "newer" },
+        ) {
+            if (current != "newer") throw ConfigUndoConflictException()
+            current = "older"
+            restored++
+        }
+        current = "edited again"
+        assertEquals(ConfigUndoStore.UndoResult.STALE, ConfigUndoStore.undo(entry.id, conv))
+        assertEquals(0, restored)
+        assertEquals(listOf(entry), ConfigUndoStore.listForConversation(conv))
+        current = "newer"
+        assertEquals(ConfigUndoStore.UndoResult.SUCCESS, ConfigUndoStore.undo(entry.id, conv))
+        assertEquals("older", current)
+        assertEquals(1, restored)
+        assertTrue(ConfigUndoStore.listForConversation(conv).isEmpty())
+    }
+    @Test
     fun `config undo store caps entries and undoes once`() = runBlocking {
         var restored = 0
         repeat(ConfigUndoStore.MAX_ENTRIES + 2) { i ->
@@ -118,9 +181,9 @@ class ApprovalEnhanceTest {
         }
         assertEquals(ConfigUndoStore.MAX_ENTRIES, ConfigUndoStore.flow.value.size)
         val newest = ConfigUndoStore.flow.value.first()
-        assertTrue(ConfigUndoStore.undo(newest.id))
+        assertEquals(ConfigUndoStore.UndoResult.SUCCESS, ConfigUndoStore.undo(newest.id))
         assertEquals(1, restored)
-        assertFalse(ConfigUndoStore.undo(newest.id))
+        assertEquals(ConfigUndoStore.UndoResult.NOT_FOUND, ConfigUndoStore.undo(newest.id))
         assertEquals(ConfigUndoStore.MAX_ENTRIES - 1, ConfigUndoStore.flow.value.size)
     }
 }

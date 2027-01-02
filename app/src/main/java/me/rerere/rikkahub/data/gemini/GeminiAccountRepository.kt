@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.data.gemini
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -151,44 +154,51 @@ class GeminiAccountRepository internal constructor(
         if (!force && account.expiresAt > System.currentTimeMillis() + REFRESH_MARGIN_MS) {
             return account
         }
-        val response = withContext(Dispatchers.IO) {
-            client.newCall(
-                Request.Builder()
-                    .url(GeminiOAuthManager.TOKEN_URL)
-                    .post(
-                        FormBody.Builder()
-                            .add("client_id", GeminiOAuthManager.CLIENT_ID)
-                            .add("client_secret", GeminiOAuthManager.CLIENT_SECRET)
-                            .add("refresh_token", account.refreshToken)
-                            .add("grant_type", "refresh_token")
+        val callerContext = currentCoroutineContext()
+        val refreshResult = runCatching {
+            withContext(NonCancellable) {
+                val (isSuccessful, code, responseBody) = withContext(Dispatchers.IO) {
+                    client.newCall(
+                        Request.Builder()
+                            .url(GeminiOAuthManager.TOKEN_URL)
+                            .post(
+                                FormBody.Builder()
+                                    .add("client_id", GeminiOAuthManager.CLIENT_ID)
+                                    .add("client_secret", GeminiOAuthManager.CLIENT_SECRET)
+                                    .add("refresh_token", account.refreshToken)
+                                    .add("grant_type", "refresh_token")
+                                    .build()
+                            )
                             .build()
-                    )
-                    .build()
-            ).await()
-        }
-        val responseBody = response.body.string()
-        if (!response.isSuccessful) {
-            if (isGeminiRefreshAuthenticationFailure(response.code, responseBody, json)) {
-                replaceAccount(account.id) { it.copy(tokenStatus = GeminiTokenStatus.INVALID) }
+                    ).await().use { response ->
+                        Triple(response.isSuccessful, response.code, response.body.string())
+                    }
+                }
+                if (!isSuccessful) {
+                    if (isGeminiRefreshAuthenticationFailure(code, responseBody, json)) {
+                        replaceAccount(account.id) { it.copy(tokenStatus = GeminiTokenStatus.INVALID) }
+                    }
+                    error("Token refresh failed: $code")
+                }
+                val token = parseGeminiTokenResponse(
+                    body = responseBody,
+                    json = json,
+                    accessTokenError = "Missing refreshed access token",
+                    refreshTokenError = null,
+                )
+                val updated = account.copy(
+                    accessToken = token.accessToken,
+                    refreshToken = token.refreshToken ?: account.refreshToken,
+                    expiresAt = System.currentTimeMillis() + token.expiresInSeconds * 1000,
+                    tokenStatus = GeminiTokenStatus.AVAILABLE,
+                )
+                replaceAccount(account.id) { updated }
+                updated
             }
-            error("Token refresh failed: ${response.code}")
         }
-        val token = parseGeminiTokenResponse(
-            body = responseBody,
-            json = json,
-            accessTokenError = "Missing refreshed access token",
-            refreshTokenError = null,
-        )
-        val updated = account.copy(
-            accessToken = token.accessToken,
-            refreshToken = token.refreshToken ?: account.refreshToken,
-            expiresAt = System.currentTimeMillis() + token.expiresInSeconds * 1000,
-            tokenStatus = GeminiTokenStatus.AVAILABLE,
-        )
-        replaceAccount(account.id) { updated }
-        return updated
+        callerContext.ensureActive()
+        return refreshResult.getOrThrow()
     }
-
     /**
      * Refresh the account's quota from `fetchAvailableModels`, which reports it alongside the
      * model list rather than on an endpoint of its own.

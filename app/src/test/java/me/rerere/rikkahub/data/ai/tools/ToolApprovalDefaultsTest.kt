@@ -99,7 +99,7 @@ class ToolApprovalDefaultsTest {
     fun `delete class tools require per-call approval`() {
         listOf(
             "delete_file", "batch_delete", "delete_job", "delete_ssh_host",
-            "mcp_delete", "workflow_delete", "workspace_delete_file",
+            "mcp_delete", "workflow_delete", "workspace_delete_file", "workspace_purge_deleted_file",
             "telegram_delete_commands", "vault_credential_delete",
             "keystore_delete_key", "quick_script_delete",
         ).forEach { name ->
@@ -107,6 +107,7 @@ class ToolApprovalDefaultsTest {
             assertFalse(name, ToolApprovalDefaults.allowsAlwaysAllow(name))
             assertFalse(name, ToolApprovalDefaults.isAutoApprovable(name))
         }
+        assertFalse(ToolApprovalDefaults.allowsChatScope("workspace_purge_deleted_file"))
         // Backspace and plaintext-export cleanup stay exempt by design.
         assertTrue(ToolApprovalDefaults.allowsAlwaysAllow("keyboard_delete"))
         assertTrue(ToolApprovalDefaults.allowsAlwaysAllow("vault_delete_file_export"))

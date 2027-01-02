@@ -5657,6 +5657,9 @@
     <string name="approval_grants_tainted">This chat fetched external web content. Review high-sensitivity approvals carefully.</string>
     <string name="approval_undo_title">Recent config changes</string>
     <string name="approval_undo_action">Undo</string>
+    <string name="approval_undo_stale">Undo skipped: this configuration changed after the snapshot. Undo newer changes first.</string>
+    <string name="approval_undo_failed">Undo failed. The snapshot remains available; check the current configuration and try again.</string>
+    <string name="approval_undo_unavailable">This undo is no longer available or is already running.</string>
     <string name="approval_grants_empty">No session approvals</string>
     <string name="approval_protection_badge">Guards</string>
     <string name="approval_taint_clear">Clear</string>

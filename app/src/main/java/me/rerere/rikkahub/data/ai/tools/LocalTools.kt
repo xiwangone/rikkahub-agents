@@ -328,12 +328,15 @@ class LocalTools(
     )
 
     /** SSH host tools; deleting a host also clears a stale ACP selection. */
-    private fun sshToolEntry(): ToolEntry = ToolEntry(LocalToolOption.Ssh) { tools, _ ->
+    private fun sshToolEntry(): ToolEntry = ToolEntry(LocalToolOption.Ssh) { tools, invocationContext ->
         tools.add(sshExecTool(context, settingsStore))
-        tools.add(saveSshHostTool(sshHostRepository))
+        tools.add(saveSshHostTool(sshHostRepository, invocationContext.callerConversationUuid))
         tools.add(listSshHostsTool(sshHostRepository))
         tools.add(
-            deleteSshHostTool(sshHostRepository) { hostName ->
+            deleteSshHostTool(
+                sshHostRepository,
+                conversationId = invocationContext.callerConversationUuid,
+            ) { hostName ->
                 settingsStore.update { settings ->
                     settings.withAcpSubagentHostDeleted(hostName)
                 }
@@ -788,11 +791,11 @@ class LocalTools(
         tools.add(testModelTool(providerManager, settingsStore, context, invocationContext))
     },
     // 提供商管理（写工具，单独注册，不放进诊断工具）：图标 + 整理/模型/敏感面。
-    ToolEntry(LocalToolOption.ProviderIcon) { tools, _ ->
+    ToolEntry(LocalToolOption.ProviderIcon) { tools, invocationContext ->
         tools.add(updateProviderIconTool(context, settingsStore, okHttpClient))
-        tools.add(manageProviderTool(settingsStore, providerManager))
-        tools.add(manageProviderSensitiveTool(settingsStore))
-        tools.add(manageProviderModelTool(settingsStore, providerManager))
+        tools.add(manageProviderTool(settingsStore, providerManager, invocationContext.callerConversationUuid))
+        tools.add(manageProviderSensitiveTool(settingsStore, invocationContext.callerConversationUuid))
+        tools.add(manageProviderModelTool(settingsStore, providerManager, invocationContext.callerConversationUuid))
     },
     ToolEntry(LocalToolOption.AppIcon) { tools, _ ->
         tools.add(updateAppIconTool(context, settingsStore))

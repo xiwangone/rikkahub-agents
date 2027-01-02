@@ -13,7 +13,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optBoolean
 import me.rerere.common.http.optString
-import me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
+
 import me.rerere.rikkahub.data.ai.tools.ToolErrors
 import me.rerere.rikkahub.data.datastore.SettingsStore
 
@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 fun manageProviderTool(
     settingsStore: SettingsStore,
     providerManager: ProviderManager,
+    conversationId: kotlin.uuid.Uuid? = null,
 ): Tool = Tool(
     name = "manage_provider",
     description = """
@@ -63,8 +64,8 @@ fun manageProviderTool(
         val provider = resolveProvider(settings, query)
             ?: return@Tool providerNotFound(query, settings)
         when (action) {
-            "update" -> updateProvider(settingsStore, provider, params)
-            "toggle_enabled" -> toggleProvider(settingsStore, provider, params)
+            "update" -> updateProvider(settingsStore, provider, params, conversationId)
+            "toggle_enabled" -> toggleProvider(settingsStore, provider, params, conversationId)
             "test_balance" -> testProviderBalance(providerManager, provider)
             else -> providerErr(
                 ToolErrors.INVALID_ARGUMENT,
@@ -76,39 +77,13 @@ fun manageProviderTool(
     },
 )
 
-/**
- * 配置撤销快照：写入前存旧提供商对象（内存态，不落盘），顶栏清单可一键恢复。
- * 恢复时按 id 替换当前条目；条目已被删则重新加回。
- */
-private fun recordProviderUndo(
-    settingsStore: SettingsStore,
-    label: String,
-    previous: ProviderSetting?,
-    createdId: kotlin.uuid.Uuid? = null,
-) {
-    ConfigUndoStore.record(label) {
-        settingsStore.update { settings ->
-            when {
-                previous != null && settings.providers.any { it.id == previous.id } ->
-                    settings.copy(
-                        providers = settings.providers.map {
-                            if (it.id == previous.id) previous else it
-                        },
-                    )
-                previous != null ->
-                    settings.copy(providers = settings.providers + previous)
-                createdId != null ->
-                    settings.copy(providers = settings.providers.filter { it.id != createdId })
-                else -> settings
-            }
-        }
-    }
-}
+
 
 private suspend fun updateProvider(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: kotlin.uuid.Uuid?,
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     val newName = params.optString("name")?.trim()?.takeIf { it.isNotEmpty() }
     val enabled = params.optBoolean("enabled")
@@ -138,8 +113,8 @@ private suspend fun updateProvider(
         customHeaders = headers ?: provider.customHeaders,
         balanceOption = balance ?: provider.balanceOption,
     )
-    recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(updated) }
+    recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider, updated, conversationId)
     return providerOk(buildJsonObject {
         put("ok", true)
         put("provider", providerSummaryJson(updated))
@@ -150,11 +125,12 @@ private suspend fun toggleProvider(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: kotlin.uuid.Uuid?,
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     val target = params.optBoolean("enabled") ?: !provider.enabled
     val updated = provider.copyProvider(enabled = target)
-    recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(updated) }
+    recordProviderUndo(settingsStore, "manage_provider: ${provider.name}", provider, updated, conversationId)
     return providerOk(buildJsonObject {
         put("ok", true)
         put("provider", providerSummaryJson(updated))
@@ -199,7 +175,10 @@ private suspend fun testProviderBalance(
  * 新建、删除、改端点、改钥匙引用。钥匙只接受 `$$凭证名` 引用，明文拒绝；
  * 没入凭证库的存量值不读、不回显，留空即保持原样。
  */
-fun manageProviderSensitiveTool(settingsStore: SettingsStore): Tool = Tool(
+fun manageProviderSensitiveTool(
+    settingsStore: SettingsStore,
+    conversationId: kotlin.uuid.Uuid? = null,
+): Tool = Tool(
     name = "manage_provider_sensitive",
     description = """
         Sensitive provider operations, confirmed per call: create a provider (openai/google/claude/deepseek/backend), delete a provider, update endpoint fields (base_url, paths, use_response_api, vertex_ai, location, project_id), or set the key reference. api_key_ref accepts only a vault reference token; plaintext keys are rejected — store the key in the credential vault first. Omit api_key_ref to keep the stored value unchanged. Subscription providers (codex/grok/gemini_oauth/chatgpt) are created by their login flow, not here. Inspect first with diagnostics kind=models; verify after with test_model.
@@ -232,14 +211,14 @@ fun manageProviderSensitiveTool(settingsStore: SettingsStore): Tool = Tool(
         }
         val settings = settingsStore.settingsFlow.first()
         when (action) {
-            "create" -> createProvider(settingsStore, settings, query, params)
+            "create" -> createProvider(settingsStore, settings, query, params, conversationId)
             "delete", "update_endpoint", "update_key_ref" -> {
                 val provider = resolveProvider(settings, query)
                     ?: return@Tool providerNotFound(query, settings)
                 when (action) {
-                    "delete" -> deleteProvider(settingsStore, provider)
-                    "update_endpoint" -> updateEndpoint(settingsStore, provider, params)
-                    else -> updateKeyRef(settingsStore, provider, params)
+                    "delete" -> deleteProvider(settingsStore, provider, conversationId)
+                    "update_endpoint" -> updateEndpoint(settingsStore, provider, params, conversationId)
+                    else -> updateKeyRef(settingsStore, provider, params, conversationId)
                 }
             }
             else -> providerErr(
@@ -256,6 +235,7 @@ private suspend fun createProvider(
     settings: me.rerere.rikkahub.data.datastore.Settings,
     name: String,
     params: JsonObject,
+    conversationId: kotlin.uuid.Uuid?,
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     val type = params.optString("type")?.trim()?.lowercase().orEmpty()
     if (params.containsKey("api_key_ref") && validateKeyRef(params.optString("api_key_ref").orEmpty()) == null) {
@@ -275,8 +255,8 @@ private suspend fun createProvider(
             "type must be openai, google, claude, deepseek or backend. " +
                 "Subscription providers are created by their login flow in settings.",
         )
-    recordProviderUndo(settingsStore, "manage_provider_sensitive: $name", null, created.id)
     settingsStore.update { it.copy(providers = it.providers + created) }
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: $name", null, created, conversationId)
     return providerOk(buildJsonObject {
         put("ok", true)
         put("provider", providerSummaryJson(created))
@@ -287,6 +267,7 @@ private suspend fun createProvider(
 private suspend fun deleteProvider(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
+    conversationId: kotlin.uuid.Uuid?,
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     if (provider.builtIn) {
         return providerErr(
@@ -295,13 +276,26 @@ private suspend fun deleteProvider(
             "Disable it instead with manage_provider action=toggle_enabled enabled=false.",
         )
     }
-    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider)
+    var favoritesBefore: List<kotlin.uuid.Uuid>? = null
+    var favoritesAfter: List<kotlin.uuid.Uuid>? = null
     settingsStore.update { settings ->
+        favoritesBefore = settings.favoriteModels
+        val nextFavorites = settings.favoriteModels.filter { fav -> provider.models.none { it.id == fav } }
+        favoritesAfter = nextFavorites
         settings.copy(
             providers = settings.providers.filter { it.id != provider.id },
-            favoriteModels = settings.favoriteModels.filter { fav -> provider.models.none { it.id == fav } },
+            favoriteModels = nextFavorites,
         )
     }
+    recordProviderUndo(
+        settingsStore,
+        "manage_provider_sensitive: ${provider.name}",
+        provider,
+        after = null,
+        conversationId = conversationId,
+        favoritesBefore = checkNotNull(favoritesBefore),
+        favoritesAfter = checkNotNull(favoritesAfter),
+    )
     return providerOk(buildJsonObject {
         put("ok", true)
         put("deleted", provider.name)
@@ -313,6 +307,7 @@ private suspend fun updateEndpoint(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: kotlin.uuid.Uuid?,
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     val result = applyEndpointUpdate(provider, params)
     if (result.applied.isEmpty()) {
@@ -323,8 +318,8 @@ private suspend fun updateEndpoint(
                 "responses_path, use_response_api, vertex_ai, location, project_id).",
         )
     }
-    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider)
     settingsStore.update { it.withProviderUpdated(result.provider) }
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider, result.provider, conversationId)
     return providerOk(buildJsonObject {
         put("ok", true)
         put("applied", buildJsonArray { result.applied.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
@@ -337,6 +332,7 @@ private suspend fun updateKeyRef(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: kotlin.uuid.Uuid?,
 ): List<me.rerere.ai.ui.UIMessagePart.Text> {
     val raw = params.optString("api_key_ref")?.trim().orEmpty()
     if (raw.isEmpty()) {
@@ -354,6 +350,7 @@ private suspend fun updateKeyRef(
             "Subscription and on-device providers manage credentials through their own login flow.",
         )
     settingsStore.update { it.withProviderUpdated(updated) }
+    recordProviderUndo(settingsStore, "manage_provider_sensitive: ${provider.name}", provider, updated, conversationId)
     return providerOk(buildJsonObject {
         put("ok", true)
         put("provider", providerSummaryJson(updated))

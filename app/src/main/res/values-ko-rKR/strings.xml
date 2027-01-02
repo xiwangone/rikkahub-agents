@@ -5660,6 +5660,9 @@
     <string name="approval_grants_tainted">이 대화는 외부 웹 콘텐츠를 가져왔습니다. 민감한 승인은 주의 깊게 확인하세요.</string>
     <string name="approval_undo_title">최근 설정 변경</string>
     <string name="approval_undo_action">실행 취소</string>
+    <string name="approval_undo_stale">실행 취소하지 않았습니다. 스냅샷 이후 설정이 변경되었습니다. 더 최근 변경부터 취소하세요.</string>
+    <string name="approval_undo_failed">실행 취소에 실패했습니다. 스냅샷은 보존됩니다. 현재 설정을 확인하고 다시 시도하세요.</string>
+    <string name="approval_undo_unavailable">이 취소 작업을 사용할 수 없거나 이미 실행 중입니다.</string>
     <string name="approval_grants_empty">이 대화에 허용 항목이 없습니다</string>
     <string name="approval_protection_badge">보호 상태</string>
     <string name="approval_taint_clear">지우기</string>

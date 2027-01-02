@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.data.grok
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -136,42 +139,49 @@ class GrokAccountRepository internal constructor(
         if (!force && account.expiresAt > System.currentTimeMillis() + REFRESH_MARGIN_MS) {
             return account
         }
-        val response = withContext(Dispatchers.IO) {
-            val body = FormBody.Builder()
-                .add("grant_type", "refresh_token")
-                .add("client_id", GrokOAuthManager.CLIENT_ID)
-                .add("refresh_token", account.refreshToken)
-                .build()
-            client.newCall(
-                Request.Builder()
-                    .url(GrokOAuthManager.TOKEN_URL)
-                    .post(body)
-                    .build()
-            ).await()
-        }
-        val responseBody = response.body.string()
-        if (!response.isSuccessful) {
-            if (isGrokRefreshAuthenticationFailure(response.code, responseBody, json)) {
-                replaceAccount(account.id) { it.copy(tokenStatus = GrokTokenStatus.INVALID) }
+        val callerContext = currentCoroutineContext()
+        val refreshResult = runCatching {
+            withContext(NonCancellable) {
+                val (isSuccessful, code, responseBody) = withContext(Dispatchers.IO) {
+                    val body = FormBody.Builder()
+                        .add("grant_type", "refresh_token")
+                        .add("client_id", GrokOAuthManager.CLIENT_ID)
+                        .add("refresh_token", account.refreshToken)
+                        .build()
+                    client.newCall(
+                        Request.Builder()
+                            .url(GrokOAuthManager.TOKEN_URL)
+                            .post(body)
+                            .build()
+                    ).await().use { response ->
+                        Triple(response.isSuccessful, response.code, response.body.string())
+                    }
+                }
+                if (!isSuccessful) {
+                    if (isGrokRefreshAuthenticationFailure(code, responseBody, json)) {
+                        replaceAccount(account.id) { it.copy(tokenStatus = GrokTokenStatus.INVALID) }
+                    }
+                    error("Token refresh failed: $code")
+                }
+                val token = json.parseToJsonElement(responseBody).jsonObject
+                val updated = account.copy(
+                    accessToken = token["access_token"]?.jsonPrimitive?.contentOrNull
+                        ?: error("Missing refreshed access token"),
+                    // xAI rotates the refresh_token on every refresh.
+                    refreshToken = token["refresh_token"]?.jsonPrimitive?.contentOrNull
+                        ?: account.refreshToken,
+                    expiresAt = System.currentTimeMillis() + (
+                        token["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
+                        ) * 1000,
+                    tokenStatus = GrokTokenStatus.AVAILABLE,
+                )
+                replaceAccount(account.id) { updated }
+                updated
             }
-            error("Token refresh failed: ${response.code}")
         }
-        val token = json.parseToJsonElement(responseBody).jsonObject
-        val updated = account.copy(
-            accessToken = token["access_token"]?.jsonPrimitive?.contentOrNull
-                ?: error("Missing refreshed access token"),
-            // xAI rotates the refresh_token on every refresh.
-            refreshToken = token["refresh_token"]?.jsonPrimitive?.contentOrNull
-                ?: account.refreshToken,
-            expiresAt = System.currentTimeMillis() + (
-                token["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
-                ) * 1000,
-            tokenStatus = GrokTokenStatus.AVAILABLE,
-        )
-        replaceAccount(account.id) { updated }
-        return updated
+        callerContext.ensureActive()
+        return refreshResult.getOrThrow()
     }
-
     private suspend fun fetchUsageLocked(account: GrokAccount): GrokAccount {
         val credits = withContext(Dispatchers.IO) {
             client.newCall(

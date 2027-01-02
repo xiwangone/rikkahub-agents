@@ -43,6 +43,27 @@ class WorkspaceFileOpsToolsTest {
     }
 
     @Test
+    fun `recycle IDs are strict UUIDs and recycle paths stay workspace-relative`() {
+        val id = "12345678-1234-1234-1234-123456789abc"
+        assertEquals(".rikkahub-trash/$id", workspaceTrashRelativePath(id))
+        assertTrue(isWorkspaceTrashPath(".rikkahub-trash/$id"))
+        assertTrue(isWorkspaceTrashPath(".rikkahub-trash"))
+        assertFalse(isWorkspaceTrashPath(".rikkahub-trash-other/$id"))
+        try {
+            workspaceTrashRelativePath("../outside")
+            throw AssertionError("invalid restore ID should be rejected")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("UUID"))
+        }
+    }
+
+    @Test
+    fun `purge is always approved while restore follows normal write approval`() {
+        assertTrue(resolveWorkspaceToolApproval("workspace_purge_deleted_file", emptyMap()))
+        assertFalse(resolveWorkspaceToolApproval("workspace_restore_deleted_file", emptyMap()))
+    }
+
+    @Test
     fun `shell description explains presets with an example`() {
         val desc = buildShellToolDescription(layout, defaultCwd = null, supportsBackground = true)
         assertTrue(desc.contains("preset=\"<name>\""))

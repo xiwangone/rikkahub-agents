@@ -190,17 +190,20 @@ private fun isIpv6UniqueLocal(addr: InetAddress): Boolean {
     return (bytes[0].toInt() and 0xFE) == 0xFC
 }
 
-/** Read one LF-terminated handshake line directly without buffering past '\n'. */
-private fun readHandshakeLine(input: java.io.InputStream, maxBytes: Int = 4096): String? {
+/** Read one bounded, LF-terminated handshake line without buffering past '\n'. */
+internal fun readAgyHandshakeLine(input: java.io.InputStream, maxBytes: Int = 1024): String? {
+    require(maxBytes > 0)
     val buf = java.io.ByteArrayOutputStream()
-    while (buf.size() < maxBytes) {
+    while (true) {
         val b = input.read()
-        if (b < 0) return if (buf.size() == 0) null else buf.toString(Charsets.UTF_8.name())
-        if (b == '\n'.code) break
-        if (b != '\r'.code) buf.write(b)
+        if (b < 0) return null
+        if (b == '\n'.code) return buf.toString(Charsets.UTF_8.name())
+        if (buf.size() >= maxBytes) throw java.io.IOException("bridge handshake line is too long")
+        buf.write(b)
     }
-    return buf.toString(Charsets.UTF_8.name())
 }
+
+internal fun agyBridgeHandshakeAccepted(statusLine: String?): Boolean = statusLine == "OK"
 
 /**
  * Direct LAN/tailnet channel: connects to the host-side bridge service
@@ -273,7 +276,7 @@ internal class AgyDirectChannel(
         // immediately even when the remote process waits for client stdin.
         socket.soTimeout = AGY_DIRECT_CONNECT_TIMEOUT_MS
         val statusLine = try {
-            runInterruptible(Dispatchers.IO) { readHandshakeLine(rawInput) }
+            runInterruptible(Dispatchers.IO) { readAgyHandshakeLine(rawInput) }
         } catch (e: java.io.IOException) {
             runCatching { socket.close() }
             throw AgyRemoteException(e.message ?: "bridge handshake failed", e)
@@ -281,10 +284,10 @@ internal class AgyDirectChannel(
             runCatching { socket.soTimeout = 0 }
         }
             ?: throw AgyRemoteException("bridge closed the connection")
-        if (!statusLine.startsWith("OK")) {
+        if (!agyBridgeHandshakeAccepted(statusLine)) {
             runCatching { socket.close() }
             AppLog.w(TAG_AGY_CHANNEL, "bridge refused connection")
-            throw AgyRemoteException("bridge refused the connection: ${statusLine.take(120)}")
+            throw AgyRemoteException("bridge refused the connection")
         }
         val stderr = BoundedOutputStream(64 * 1024)
         val trailer = AgyBridgeTrailerStream(rawInput, stderr)

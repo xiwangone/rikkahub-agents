@@ -12,6 +12,8 @@ import java.util.zip.ZipFile
 private const val MAX_SLIDES = 500
 private const val MAX_TOTAL_CHARS = 5_000_000
 private const val MAX_SLIDE_CHARS = 1_000_000
+private const val MAX_NOTES_CHARS = 1_000_000
+private const val MAX_TABLE_CELLS = 50_000
 
 // Bullet levels come straight from the slide XML and drive a repeat() that
 // allocates the indent string before the slide cap is checked, so an
@@ -81,7 +83,7 @@ object PptxParser {
                         result.append("\n### Speaker Notes\n\n")
                         appendBounded(result, notes)
                     }
-                    result.append("\n")
+                    appendBounded(result, "\n")
                     if (result.length >= MAX_TOTAL_CHARS) {
                         result.setLength(MAX_TOTAL_CHARS)
                         result.append("\n[Truncated: showing first $MAX_TOTAL_CHARS characters]")
@@ -97,9 +99,12 @@ object PptxParser {
     }
 
     /** Append at most up to the deck cap. */
-    private fun appendBounded(result: StringBuilder, text: String) {
-        if (result.length >= MAX_TOTAL_CHARS) return
-        result.append(text.take(MAX_TOTAL_CHARS - result.length))
+    private fun appendBounded(
+        result: StringBuilder,
+        text: String,
+        limit: Int = MAX_TOTAL_CHARS,
+    ) {
+        appendPptxBounded(result, text, limit)
     }
 
     @Suppress("TooGenericExceptionCaught") // 有意宽 catch：畸形幻灯片 XML 解析失败只丢该幻灯片并打标记，不能丢整份演示文稿；解析器异常类型不可枚举。
@@ -143,24 +148,14 @@ object PptxParser {
     ) {
         val shapeStartDepth = parser.depth
         val textContent = StringBuilder()
-        var hasBullet = false
-        var bulletLevel = 0
-        var isNumbered = false
-
+        val shapeLimit = (MAX_SLIDE_CHARS - result.length).coerceAtLeast(0)
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
-                    when (parser.name) {
-                        "p" -> {
-                            // Start of paragraph - check for bullet/numbering
-                            val paragraphInfo = processParagraph(parser, textContent)
-                            hasBullet = paragraphInfo.first
-                            bulletLevel = paragraphInfo.second
-                            isNumbered = paragraphInfo.third
-                        }
+                    if (parser.name == "p") {
+                        processParagraph(parser, textContent, shapeLimit)
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "sp" && parser.depth == shapeStartDepth) {
                         break
@@ -168,14 +163,12 @@ object PptxParser {
                 }
             }
         }
-
         val text = textContent.toString().trim()
         if (text.isNotBlank()) {
-            result.append(text)
-            result.append("\n\n")
+            appendBounded(result, text, MAX_SLIDE_CHARS)
+            appendBounded(result, "\n\n", MAX_SLIDE_CHARS)
         }
     }
-
     private fun processGraphicFrame(
         parser: XmlPullParser,
         result: StringBuilder,
@@ -205,18 +198,35 @@ object PptxParser {
     ) {
         val tableStartDepth = parser.depth
         val rows = mutableListOf<List<String>>()
-
+        var tableChars = 0
+        var tableCells = 0
+        var hitTableCap = false
+        val contentLimit = (MAX_SLIDE_CHARS - result.length).coerceAtLeast(0)
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
                     if (parser.name == "tr") {
-                        val cells = extractTableRow(parser)
+                        val cellsRemaining = MAX_TABLE_CELLS - tableCells
+                        if (cellsRemaining <= 0) {
+                            hitTableCap = true
+                            break
+                        }
+                        val cells = extractTableRow(
+                            parser,
+                            (contentLimit - tableChars).coerceAtLeast(0),
+                            cellsRemaining,
+                        )
                         if (cells.isNotEmpty()) {
                             rows.add(cells)
+                            tableCells += cells.size
+                            tableChars += cells.sumOf { it.length }
+                        }
+                        if (tableCells >= MAX_TABLE_CELLS || tableChars >= contentLimit) {
+                            hitTableCap = true
+                            break
                         }
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "tbl" && parser.depth == tableStartDepth) {
                         break
@@ -224,85 +234,90 @@ object PptxParser {
                 }
             }
         }
-
-        // Convert to markdown table
-        if (rows.isNotEmpty()) {
-            val maxCols = rows.maxOfOrNull { it.size } ?: 0
-
-            for ((index, row) in rows.withIndex()) {
-                result.append("| ")
-                for (colIndex in 0 until maxCols) {
-                    val cellContent = if (colIndex < row.size) row[colIndex] else ""
-                    result.append("$cellContent | ")
-                }
-                result.append("\n")
-
-                // Add separator after first row (header)
-                if (index == 0) {
-                    result.append("| ")
-                    repeat(maxCols) {
-                        result.append("--- | ")
-                    }
-                    result.append("\n")
+        if (hitTableCap) {
+            while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == XmlPullParser.END_TAG &&
+                    parser.name == "tbl" && parser.depth == tableStartDepth
+                ) {
+                    break
                 }
             }
-            result.append("\n")
         }
+        val renderLimit = (MAX_SLIDE_CHARS - result.length).coerceAtLeast(0)
+        val rendered = StringBuilder()
+        if (rows.isNotEmpty()) {
+            val maxCols = rows.maxOfOrNull { it.size } ?: 0
+            for ((index, row) in rows.withIndex()) {
+                appendPptxBounded(rendered, "| ", renderLimit)
+                for (colIndex in 0 until maxCols) {
+                    val cellContent = if (colIndex < row.size) row[colIndex] else ""
+                    appendPptxBounded(rendered, cellContent, renderLimit)
+                    appendPptxBounded(rendered, " | ", renderLimit)
+                    if (rendered.length >= renderLimit) break
+                }
+                appendPptxBounded(rendered, "\n", renderLimit)
+                if (index == 0) {
+                    appendPptxBounded(rendered, "| ", renderLimit)
+                    repeat(maxCols) { appendPptxBounded(rendered, "--- | ", renderLimit) }
+                    appendPptxBounded(rendered, "\n", renderLimit)
+                }
+                if (rendered.length >= renderLimit) break
+            }
+        }
+        appendPptxBounded(rendered, "\n", renderLimit)
+        if (hitTableCap) appendPptxBounded(rendered, "[Truncated table]\n", renderLimit)
+        appendBounded(result, rendered.toString(), MAX_SLIDE_CHARS)
     }
-
-    private fun extractTableRow(parser: XmlPullParser): List<String> {
+    private fun extractTableRow(
+        parser: XmlPullParser,
+        maxChars: Int,
+        maxCells: Int,
+    ): List<String> {
         val rowStartDepth = parser.depth
         val cells = mutableListOf<String>()
-
+        var chars = 0
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
-                    if (parser.name == "tc") {
-                        val cellText = extractTableCell(parser)
-                        cells.add(cellText)
+                    if (parser.name == "tc" && parser.depth == rowStartDepth + 1 &&
+                        cells.size < maxCells
+                    ) {
+                        val cell = extractTableCell(
+                            parser,
+                            (maxChars - chars).coerceAtLeast(0),
+                        )
+                        cells.add(cell)
+                        chars += cell.length
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
-                    if (parser.name == "tr" && parser.depth == rowStartDepth) {
-                        break
-                    }
+                    if (parser.name == "tr" && parser.depth == rowStartDepth) break
                 }
             }
         }
-
         return cells
     }
-
-    private fun extractTableCell(parser: XmlPullParser): String {
+    private fun extractTableCell(parser: XmlPullParser, maxChars: Int): String {
         val cellStartDepth = parser.depth
         val result = StringBuilder()
-
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
                     if (parser.name == "t") {
                         parser.next()
                         if (parser.eventType == XmlPullParser.TEXT) {
-                            if (result.isNotEmpty()) {
-                                result.append(" ")
-                            }
-                            result.append(parser.text ?: "")
+                            if (result.isNotEmpty()) appendPptxBounded(result, " ", maxChars)
+                            appendPptxBounded(result, parser.text ?: "", maxChars)
                         }
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
-                    if (parser.name == "tc" && parser.depth == cellStartDepth) {
-                        break
-                    }
+                    if (parser.name == "tc" && parser.depth == cellStartDepth) break
                 }
             }
         }
-
         return result.toString().trim()
     }
-
     @Suppress("TooGenericExceptionCaught") // 有意宽 catch：畸形备注 XML 解析失败只返回错误串，不能丢整份演示文稿；解析器异常类型不可枚举。
     private fun parseNotesXml(inputStream: InputStream): String =
         try {
@@ -315,7 +330,9 @@ object PptxParser {
             val result = StringBuilder()
             var inNotesShape = false
 
-            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+            while (parser.eventType != XmlPullParser.END_DOCUMENT &&
+                result.length < MAX_NOTES_CHARS
+            ) {
                 when (parser.eventType) {
                     XmlPullParser.START_TAG -> {
                         when (parser.name) {
@@ -329,7 +346,7 @@ object PptxParser {
                                 val shapeDepth = parser.depth
                                 inNotesShape = isNotesTextShape(parser)
                                 if (inNotesShape) {
-                                    extractShapeText(parser, result, shapeDepth)
+                                    extractShapeText(parser, result, shapeDepth, MAX_NOTES_CHARS)
                                 }
                             }
                         }
@@ -338,6 +355,10 @@ object PptxParser {
                 parser.next()
             }
 
+            if (result.length >= MAX_NOTES_CHARS) {
+                result.setLength(MAX_NOTES_CHARS)
+                result.append("\n[Truncated speaker notes]")
+            }
             result.toString().trim()
         } catch (e: Exception) {
             // A failed notes parse used to vanish silently; surface it like a failed
@@ -371,57 +392,52 @@ object PptxParser {
 
 }
 
+private fun appendPptxBounded(result: StringBuilder, text: String, limit: Int): Boolean {
+    if (result.length >= limit) return true
+    result.append(text, 0, minOf(text.length, limit - result.length))
+    return result.length >= limit
+}
 private fun processParagraph(
     parser: XmlPullParser,
     result: StringBuilder,
+    maxChars: Int,
 ): Triple<Boolean, Int, Boolean> {
     val paragraphStartDepth = parser.depth
     val paragraphText = StringBuilder()
     var hasBullet = false
     var bulletLevel = 0
     var isNumbered = false
-
     while (parser.next() != XmlPullParser.END_DOCUMENT) {
         when (parser.eventType) {
             XmlPullParser.START_TAG -> {
                 when (parser.name) {
                     "pPr" -> {
-                        // Paragraph properties - check for bullets
                         val bulletInfo = extractBulletInfo(parser)
                         hasBullet = bulletInfo.first
                         bulletLevel = bulletInfo.second
                         isNumbered = bulletInfo.third
                     }
-
-                    "r" -> {
-                        // Text run
-                        extractTextRun(parser, paragraphText)
-                    }
+                    "r" -> extractTextRun(parser, paragraphText, maxChars)
                 }
             }
-
             XmlPullParser.END_TAG -> {
-                if (parser.name == "p" && parser.depth == paragraphStartDepth) {
-                    break
-                }
+                if (parser.name == "p" && parser.depth == paragraphStartDepth) break
             }
         }
     }
-
     val text = paragraphText.toString().trim()
     if (text.isNotBlank()) {
-        if (hasBullet) {
+        val formatted = if (hasBullet) {
             val indent = "  ".repeat(bulletLevel)
             val marker = if (isNumbered) "1. " else "- "
-            result.append("$indent$marker$text\n")
+            "$indent$marker$text\n"
         } else {
-            result.append("$text\n")
+            "$text\n"
         }
+        appendPptxBounded(result, formatted, maxChars)
     }
-
     return Triple(hasBullet, bulletLevel, isNumbered)
 }
-
 private fun extractBulletInfo(parser: XmlPullParser): Triple<Boolean, Int, Boolean> {
     val pPrStartDepth = parser.depth
     // OOXML's <a:pPr> carries the paragraph's indentation level as its own "lvl"
@@ -464,6 +480,7 @@ private fun extractBulletInfo(parser: XmlPullParser): Triple<Boolean, Int, Boole
 private fun extractTextRun(
     parser: XmlPullParser,
     result: StringBuilder,
+    maxChars: Int,
 ) {
     val runStartDepth = parser.depth
 
@@ -473,7 +490,7 @@ private fun extractTextRun(
                 if (parser.name == "t") {
                     parser.next()
                     if (parser.eventType == XmlPullParser.TEXT) {
-                        result.append(parser.text ?: "")
+                        appendPptxBounded(result, parser.text ?: "", maxChars)
                     }
                 }
             }
@@ -491,6 +508,7 @@ private fun extractShapeText(
     parser: XmlPullParser,
     result: StringBuilder,
     shapeStartDepth: Int,
+    maxChars: Int,
 ) {
     while (parser.next() != XmlPullParser.END_DOCUMENT) {
         when (parser.eventType) {
@@ -498,7 +516,7 @@ private fun extractShapeText(
                 if (parser.name == "t") {
                     parser.next()
                     if (parser.eventType == XmlPullParser.TEXT) {
-                        result.append(parser.text ?: "")
+                        appendPptxBounded(result, parser.text ?: "", maxChars)
                     }
                 }
             }
@@ -508,7 +526,7 @@ private fun extractShapeText(
                     break
                 }
                 if (parser.name == "p") {
-                    result.append("\n")
+                    appendPptxBounded(result, "\n", maxChars)
                 }
             }
         }

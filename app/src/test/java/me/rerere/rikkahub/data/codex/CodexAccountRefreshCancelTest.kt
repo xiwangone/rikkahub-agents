@@ -11,6 +11,10 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.datastore.SyntheticSettingsKeyStore
 import me.rerere.rikkahub.data.datastore.SyntheticSettingsSecurityProvider
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -65,7 +69,7 @@ class CodexAccountRefreshCancelTest {
                         chatgptAccountId = "account-1",
                         accessToken = "access-a",
                         refreshToken = "refresh-a",
-                        expiresAt = Long.MAX_VALUE,
+                        expiresAt = 0,
                     )
                 )
             )
@@ -102,5 +106,46 @@ class CodexAccountRefreshCancelTest {
         release.complete(Unit)
         job.join()
         assertEquals("refreshAll swallowed the cancellation", "cancelled", outcome)
+    }    @Test
+    fun `cancelled after the refresh response still persists the rotated token`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    started.complete(Unit)
+                    runBlocking { release.await() }
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(
+                            """{"access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":3600}"""
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                }
+            )
+            .build()
+        val repo = repository(client)
+        var outcome = "not-run"
+        val job = launch {
+            try {
+                repo.refreshAccount("a")
+                outcome = "returned-normally"
+            } catch (error: CancellationException) {
+                outcome = "cancelled"
+                throw error
+            }
+        }
+        withTimeout(10_000) { started.await() }
+        job.cancel()
+        release.complete(Unit)
+        job.join()
+        assertEquals("cancelled", outcome)
+        assertEquals("rotated-refresh", repo.accounts.value.single().refreshToken)
     }
+
+
 }

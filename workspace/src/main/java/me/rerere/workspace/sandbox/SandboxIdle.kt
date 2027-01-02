@@ -11,9 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
  * idleTimeoutSeconds 为 0 表示不自动暂停，不登记。
  */
 class SandboxIdleTracker {
-    private data class Entry(
+    private class Entry(
         val idleTimeoutSeconds: Int,
-        var lastActiveAtMs: Long,
+        val lastActiveAtMs: Long,
     )
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -38,10 +38,13 @@ class SandboxIdleTracker {
      * 暂停失败时调用方应重新 [touch] 以便下一轮重试，不静默放弃）。
      */
     fun pollDue(nowMs: Long): List<String> {
-        val due = entries.entries
-            .filter { (_, entry) -> nowMs - entry.lastActiveAtMs >= entry.idleTimeoutSeconds * 1000L }
-            .map { it.key }
-        due.forEach { entries.remove(it) }
+        val due = mutableListOf<String>()
+        entries.forEach { (sessionId, entry) ->
+            val idleMillis = entry.idleTimeoutSeconds * 1000L
+            if (nowMs - entry.lastActiveAtMs >= idleMillis && entries.remove(sessionId, entry)) {
+                due += sessionId
+            }
+        }
         return due
     }
 

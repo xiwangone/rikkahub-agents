@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,51 +85,75 @@ object ExternalWebTaint {
     }
 }
 
+/** A config changed after its undo snapshot; the old value must not overwrite newer work. */
+class ConfigUndoConflictException : IllegalStateException("Configuration changed after this undo snapshot")
 /**
- * 配置变更轻快照撤销：写入前存一份旧值恢复动作，保留最近 [MAX_ENTRIES] 步。
- * 内存态不落盘——快照可能含配置对象引用，进程重启即失效，避免敏感配置多一份持久副本。
- * 顶栏已放行清单弹窗里列出，点撤销即恢复并移除该条。
+ * 配置变更轻快照撤销：内存保留最近 [MAX_ENTRIES] 步，不额外持久化敏感配置。
+ * 每个写入方提供当前值校验；过期快照保留在清单里但拒绝覆盖后续修改。
  */
 object ConfigUndoStore {
-
     const val MAX_ENTRIES = 10
-
+    enum class UndoResult { SUCCESS, STALE, IN_PROGRESS, NOT_FOUND, FAILED }
     data class Entry(
         val id: Long,
+        val conversationId: Uuid?,
         val label: String,
         val createdAtMs: Long,
+        val canUndo: suspend () -> Boolean,
         val undo: suspend () -> Unit,
     )
-
     private val lock = Any()
     private var nextId = 1L
     private val entries = ArrayDeque<Entry>()
-
+    private val undoing = mutableSetOf<Long>()
     private val _flow = MutableStateFlow<List<Entry>>(emptyList())
     val flow: StateFlow<List<Entry>> = _flow.asStateFlow()
-
-    fun record(label: String, undo: suspend () -> Unit): Entry {
+    fun record(
+        label: String,
+        conversationId: Uuid? = null,
+        canUndo: suspend () -> Boolean = { true },
+        undo: suspend () -> Unit,
+    ): Entry {
         val entry: Entry
         synchronized(lock) {
-            entry = Entry(nextId++, label, System.currentTimeMillis(), undo)
+            entry = Entry(nextId++, conversationId, label, System.currentTimeMillis(), canUndo, undo)
             entries.addLast(entry)
             while (entries.size > MAX_ENTRIES) entries.removeFirst()
             _flow.value = entries.toList().asReversed()
         }
         return entry
     }
-
-    /** 执行撤销并移除条目；条目不存在返回 false。撤销动作抛错时条目保留，可重试。 */
-    suspend fun undo(id: Long): Boolean {
-        val entry = synchronized(lock) { entries.firstOrNull { it.id == id } } ?: return false
-        entry.undo()
-        synchronized(lock) {
-            entries.remove(entry)
-            _flow.value = entries.toList().asReversed()
+    fun listForConversation(conversationId: Uuid): List<Entry> =
+        synchronized(lock) { entries.filter { it.conversationId == conversationId }.asReversed() }
+    /** Checks the captured state before restoring it; stale or failed entries remain available for review. */
+    suspend fun undo(id: Long, conversationId: Uuid? = null): UndoResult {
+        val entry = synchronized(lock) {
+            entries.firstOrNull { it.id == id && it.conversationId == conversationId }
+        } ?: return UndoResult.NOT_FOUND
+        val started = synchronized(lock) { undoing.add(id) }
+        if (!started) return UndoResult.IN_PROGRESS
+        var succeeded = false
+        try {
+            if (!entry.canUndo()) return UndoResult.STALE
+            entry.undo()
+            succeeded = true
+            return UndoResult.SUCCESS
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ConfigUndoConflictException) {
+            return UndoResult.STALE
+        } catch (_: Exception) {
+            return UndoResult.FAILED
+        } finally {
+            synchronized(lock) {
+                undoing.remove(id)
+                if (succeeded) {
+                    entries.remove(entry)
+                    _flow.value = entries.toList().asReversed()
+                }
+            }
         }
-        return true
     }
-
     fun clearAll() {
         synchronized(lock) {
             entries.clear()

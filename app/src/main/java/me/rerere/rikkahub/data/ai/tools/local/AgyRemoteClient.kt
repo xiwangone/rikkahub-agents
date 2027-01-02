@@ -30,13 +30,25 @@ import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.log.AppLog
 import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
+import me.rerere.rikkahub.data.ai.tools.redactCredentialFileText
 
 private const val TAG_AGY = "AgyRemoteClient"
 private const val AGY_CONNECT_TIMEOUT_MS = 30_000
 private const val AGY_EXEC_MAX_BYTES = 64 * 1024
 
+/** Redact remote diagnostics before they enter UI, tool output, or logs. */
+internal fun redactAgyRemoteDiagnostic(text: String): String =
+    redactCredentialFileText(text.take(AGY_EXEC_MAX_BYTES)).take(AGY_EXEC_MAX_BYTES)
+
+private fun sanitizedAgyCause(cause: Throwable?): Throwable? = cause?.let { source ->
+    Exception(redactAgyRemoteDiagnostic(source.message ?: source.javaClass.simpleName)).also {
+        it.stackTrace = source.stackTrace
+    }
+}
+
 /** Failure with a user-presentable message; never carries credential material. */
-internal class AgyRemoteException(message: String, cause: Throwable? = null) : Exception(message, cause)
+internal class AgyRemoteException(message: String, cause: Throwable? = null) :
+    Exception(redactAgyRemoteDiagnostic(message), sanitizedAgyCause(cause))
 
 /** Result of one short remote command. */
 internal data class AgyExecResult(
@@ -156,7 +168,7 @@ internal suspend fun agyExecShort(
             kotlinx.coroutines.delay(50)
             waitedMs += 50
         }
-        AgyExecResult(handle.exitCode(), stdout, handle.stderr.snapshot())
+        AgyExecResult(handle.exitCode(), stdout, redactAgyRemoteDiagnostic(handle.stderr.snapshot()))
     } finally {
         handle.close(true)
     }
@@ -399,7 +411,11 @@ internal class AgyRemoteClient(
                     Thread.sleep(50)
                     waitedMs += 50
                 }
-                AgyExecResult(channel.exitStatus.takeIf { it >= 0 }, stdout.snapshot(), stderr.snapshot())
+                AgyExecResult(
+                    channel.exitStatus.takeIf { it >= 0 },
+                    stdout.snapshot(),
+                    redactAgyRemoteDiagnostic(stderr.snapshot()),
+                )
             } finally {
                 runCatching { channel.disconnect() }
             }
@@ -611,7 +627,7 @@ internal class AgyLoginHandle internal constructor(
         return exitCode.value
     }
 
-    fun stderrTail(): String = stderr.snapshot().trim().takeLast(1000)
+    fun stderrTail(): String = redactAgyRemoteDiagnostic(stderr.snapshot()).trim().takeLast(1000)
 
     /** End the sign-in: disconnecting the channel ends the remote process. */
     fun cancel() {
@@ -680,13 +696,13 @@ internal class AgyClientSession internal constructor(
                 throw e
             } catch (e: java.io.IOException) {
                 if (!closed.get()) {
-                    AppLog.w(TAG_AGY, "acp client reader stopped: ${e.message}")
+                    AppLog.w(TAG_AGY, "acp client reader stopped: ${redactAgyRemoteDiagnostic(e.message.orEmpty())}")
                 }
             } catch (e: AcpStageException) {
                 // Overlong protocol line: end the session through the
                 // normal EOF path instead of crashing the process.
                 if (!closed.get()) {
-                    AppLog.w(TAG_AGY, "acp client reader stopped: ${e.message}")
+                    AppLog.w(TAG_AGY, "acp client reader stopped: ${redactAgyRemoteDiagnostic(e.message.orEmpty())}")
                 }
             } finally {
                 lines.offer(AGY_EOF)
@@ -703,11 +719,11 @@ internal class AgyClientSession internal constructor(
             // the dispatch loop and strand every pending request.
             runCatching { dispatchOne(line) }.onFailure { e ->
                 if (e is CancellationException) throw e
-                AppLog.w(TAG_AGY, "acp dispatch failed: ${e.message}")
+                AppLog.w(TAG_AGY, "acp dispatch failed: ${redactAgyRemoteDiagnostic(e.message.orEmpty())}")
             }
         }
         alive.value = false
-        val detail = stderr.snapshot().trim().takeLast(500)
+        val detail = redactAgyRemoteDiagnostic(stderr.snapshot()).trim().takeLast(500)
         pending.values.forEach {
             it.completeExceptionally(
                 AgyRemoteException("agent process exited" + if (detail.isNotEmpty()) ": $detail" else ""),

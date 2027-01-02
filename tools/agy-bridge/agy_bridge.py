@@ -3,8 +3,9 @@
 
 The app connects over TCP, sends one JSON hello line carrying a shared token
 and an allowlisted agent command, then the bridge relays the agent's
-stdin/stdout byte for byte. Agent stderr is buffered separately and,
-with the exit code, sent in a trailer after stdout EOF
+stdin byte for byte and stdout with literal NUL bytes escaped as backslash-plus-zero
+so agent output cannot forge the control trailer. Agent stderr is buffered
+separately and, with the exit code, sent in a trailer after stdout EOF
 (`\0AGY_EXIT:<code>:<stderr-len>\n<stderr>`) which the app strips.
 The agent itself is never modified and its credentials never leave
 this host. Update the bridge together with the app.
@@ -111,6 +112,15 @@ def relay(src, dst_write, done: threading.Event) -> None:
         done.set()
 
 
+def escape_agent_stdout(data: bytes) -> bytes:
+    """Quote NUL bytes so child output cannot forge the NUL-led exit trailer."""
+    return data.replace(b"\x00", b"\\0")
+
+
+def relay_agent_stdout(src, dst_write, done: threading.Event) -> None:
+    relay(src, lambda data: dst_write(escape_agent_stdout(data)), done)
+
+
 def send_exit_trailer(conn: socket.socket, code: int, stderr_bytes: bytes) -> None:
     try:
         conn.sendall(
@@ -204,7 +214,7 @@ def handle(
             target=relay, args=(conn.makefile("rb"), to_proc, in_done), daemon=True
         )
         t_out = threading.Thread(
-            target=relay, args=(proc.stdout, to_conn, out_done), daemon=True
+            target=relay_agent_stdout, args=(proc.stdout, to_conn, out_done), daemon=True
         )
         t_err = threading.Thread(target=drain_stderr, daemon=True)
         t_in.start()

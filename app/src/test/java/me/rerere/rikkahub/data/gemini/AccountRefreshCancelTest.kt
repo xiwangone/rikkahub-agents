@@ -148,5 +148,35 @@ class AccountRefreshCancelTest {
         release.complete(Unit)
         job.join()
         assertEquals("refreshAccount swallowed the cancellation from usage fetch", "cancelled", outcome)
+    }    @Test
+    fun `cancelled after the refresh response still persists the rotated token`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repo = repository(clientFor { request ->
+            started.complete(Unit)
+            runBlocking { release.await() }
+            jsonResponse(
+                request,
+                """{"access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":3600}""",
+            )
+        })
+        var outcome = "not-run"
+        val job = launch {
+            try {
+                repo.refreshAccount("a")
+                outcome = "returned-normally"
+            } catch (error: CancellationException) {
+                outcome = "cancelled"
+                throw error
+            }
+        }
+        withTimeout(10_000) { started.await() }
+        job.cancel()
+        release.complete(Unit)
+        job.join()
+        assertEquals("cancelled", outcome)
+        assertEquals("rotated-refresh", repo.accounts.value.single().refreshToken)
     }
+
+
 }

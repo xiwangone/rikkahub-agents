@@ -5660,6 +5660,9 @@
     <string name="approval_grants_tainted">この会話は外部Webコンテンツを取得しました。重要な承認は慎重に確認してください。</string>
     <string name="approval_undo_title">最近の設定変更</string>
     <string name="approval_undo_action">元に戻す</string>
+    <string name="approval_undo_stale">元に戻しませんでした。スナップショット後に設定が変更されています。先に新しい変更を元に戻してください。</string>
+    <string name="approval_undo_failed">元に戻せませんでした。スナップショットは保持されています。現在の設定を確認して再試行してください。</string>
+    <string name="approval_undo_unavailable">この操作は利用できないか、すでに実行中です。</string>
     <string name="approval_grants_empty">この会話の許可はありません</string>
     <string name="approval_protection_badge">保護中</string>
     <string name="approval_taint_clear">解除</string>

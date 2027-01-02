@@ -38,8 +38,8 @@ object ToolApprovalAllowList {
 
     /**
      * True iff "Allow for this chat" has been granted for [toolName] in [conversationId].
-     * 带 [target] 时只认同目标的授权（防多工作区 / 多主机串台）；无目标的旧授权
-     * （非远程工具、回退路径）仍匹配任意目标，保持既有行为。
+     * 带 [target] 时只认同同目标授权（防多工作区 / 多主机串台）；旧的无目标授权
+     * 只匹配当前也无目标的调用，不能回退授权给任意远程目标。
      * [requirePostTaint] 为 true 时（仅用于 NO_ALWAYS_ALLOW 高敏工具），
      * 若本会话抓过外部网页且授权早于该污染标记，则要求重新确认一次。
      */
@@ -55,12 +55,8 @@ object ToolApprovalAllowList {
         } else {
             null
         }
-        val grantedSeq = when {
-            unscopedSeq != null && scopedSeq != null -> maxOf(unscopedSeq, scopedSeq)
-            unscopedSeq != null -> unscopedSeq
-            scopedSeq != null -> scopedSeq
-            else -> return false
-        }
+        val grantedSeq = (if (target.isNullOrBlank()) unscopedSeq else scopedSeq)
+            ?: return false
         if (requirePostTaint) {
             val taintedSeq = ExternalWebTaint.taintedSeq(conversationId)
             if (taintedSeq != null && grantedSeq <= taintedSeq) return false

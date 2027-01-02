@@ -890,15 +890,12 @@ internal suspend fun ChatService.grantAlwaysScope(conversationId: Uuid, toolName
                 workspaceId != null &&
                     workspaceRepository.setToolApproval(workspaceId, toolName, needsApproval = false)
             if (!granted) {
-                // 工作区行缺失（删除/授权竞争）或无法解析——回退会话级授权，避免 Always 点击静默失效
-                if (workspaceId != null) {
-                    AppLog.w(
-                        TAG,
-                        "setToolApproval found no workspace row for '$workspaceId', falling back to chat-scoped grant for '$toolName'",
-                    )
-                }
-                me.rerere.rikkahub.data.ai.tools
-                    .ToolApprovalAllowList.grantForChat(conversationId, toolName)
+                // Never widen a failed workspace grant to the whole conversation. The current
+                // approval remains one-shot; future calls must ask again until the workspace grant succeeds.
+                AppLog.w(
+                    TAG,
+                    "workspace approval was not persisted for tool '$toolName' (workspace=${workspaceId ?: "unresolved"}); future calls remain approval-gated",
+                )
             }
         } else {
             toolApprovalPreferences.grantAlways(toolName)

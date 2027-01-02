@@ -73,6 +73,35 @@ class AgyMcpMountTest {
     }
 
     @Test
+    fun rejectsMalformedJsonRpcAndToolArgumentShapes() = runBlocking {
+        val wrongVersion = agyMcpHandle(
+            request("""{"jsonrpc":"1.0","id":1,"method":"tools/list"}"""),
+            FakeTools(),
+        )
+        assertTrue(wrongVersion?.containsKey("error") == true)
+        val badParams = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":[]}"""),
+            FakeTools(),
+        )
+        assertTrue(badParams?.containsKey("error") == true)
+        val badArguments = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_search","arguments":[]}}"""),
+            FakeTools(),
+        )
+        assertTrue(badArguments?.containsKey("error") == true)
+        val badQuery = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":7}}}"""),
+            FakeTools(),
+        )
+        assertTrue(badQuery?.containsKey("error") == true)
+        val badLimit = agyMcpHandle(
+            request("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"x","limit":"10"}}}"""),
+            FakeTools(),
+        )
+        assertTrue(badLimit?.containsKey("error") == true)
+    }
+
+    @Test
     fun serversEntryCarriesBearerHeader() {
         val entry = agyMcpServersEntry("http://127.0.0.1:1234/mcp", "tok")
         assertEquals("http", entry["type"]?.jsonPrimitive?.content)

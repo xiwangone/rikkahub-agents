@@ -74,6 +74,24 @@ class AcpProtocolTest {
     }
 
     @Test
+    fun `decoder rejects malformed json-rpc shapes and session ids must match exactly`() {
+        val malformed = listOf(
+            """{"id":1,"result":{}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"m","params":[]}""",
+            """{"jsonrpc":"2.0","id":null,"method":"m"}""",
+            """{"jsonrpc":"2.0","id":"1","result":{}}""",
+            """{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-1,"message":"bad"}}""",
+            """{"jsonrpc":"2.0","id":1,"error":{"code":"-1","message":"bad"}}""",
+            """{"jsonrpc":"2.0","id":1,"result":[]}""",
+        )
+        malformed.forEach { assertTrue(acpDecodeLine(it) is AcpIncoming.Garbage) }
+        assertTrue(acpParamsBelongToSession(parse("""{"sessionId":"s1"}"""), "s1"))
+        assertFalse(acpParamsBelongToSession(parse("""{"sessionId":"s2"}"""), "s1"))
+        assertFalse(acpParamsBelongToSession(parse("""{}"""), "s1"))
+        assertFalse(acpParamsBelongToSession(parse("""{"sessionId":1}"""), "1"))
+    }
+
+    @Test
     fun `aggregator joins message chunks and keeps usage`() {
         val agg = AcpTurnAggregator()
         fun update(json: String) = agg.onSessionUpdate(parse(json))
@@ -185,6 +203,14 @@ class AcpProtocolTest {
         assertEquals(
             "agy acp --dangerously-skip-permissions",
             acpCommandWithTurbo("agy acp --dangerously-skip-permissions", turbo = true),
+        )
+        assertEquals(
+            "agy acp --dangerously-skip-permissions-ish --dangerously-skip-permissions",
+            acpCommandWithTurbo("agy acp --dangerously-skip-permissions-ish", turbo = true),
+        )
+        assertEquals(
+            "agy acp --description=--dangerously-skip-permissions --dangerously-skip-permissions",
+            acpCommandWithTurbo("agy acp --description=--dangerously-skip-permissions", turbo = true),
         )
         val wrapped = acpEffectiveCommand(
             acpCommandWithTurbo("agy acp", turbo = true),

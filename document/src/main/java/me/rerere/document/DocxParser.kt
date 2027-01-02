@@ -18,6 +18,7 @@ private const val MAX_TOTAL_CHARS = 5_000_000
 // well under this; the bound only stops a crafted level from allocating
 // an indent proportional to its claimed value.
 private const val MAX_LIST_INDENT_LEVEL = 20
+private const val MAX_TABLE_CELLS = 50_000
 
 private data class ListInfo(
     val level: Int,
@@ -47,10 +48,14 @@ object DocxParser {
     }
 
     /** Append at most up to the document cap. Returns true when the cap was reached. */
-    private fun appendBounded(result: StringBuilder, text: String): Boolean {
-        if (result.length >= MAX_TOTAL_CHARS) return true
-        result.append(text.take(MAX_TOTAL_CHARS - result.length))
-        return result.length >= MAX_TOTAL_CHARS
+    private fun appendBounded(
+        result: StringBuilder,
+        text: String,
+        limit: Int = MAX_TOTAL_CHARS,
+    ): Boolean {
+        if (result.length >= limit) return true
+        result.append(text, 0, minOf(text.length, limit - result.length))
+        return result.length >= limit
     }
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException") // 有意宽 catch：畸形 DOCX 里单个段落/表格解析失败只丢该块、不能丢整篇；解析器实现抛出的 RuntimeException 类型不可枚举，收窄会漏接。
@@ -168,6 +173,7 @@ object DocxParser {
     private fun extractRunText(
         parser: XmlPullParser,
         result: StringBuilder,
+        maxChars: Int = MAX_TOTAL_CHARS,
     ) {
         val runStartDepth = parser.depth
         var isBold = false
@@ -200,8 +206,8 @@ object DocxParser {
                                 // A single run must not grow the paragraph buffer past the
                                 // document cap; later runs are still consumed so the parser
                                 // stays positioned at the end of the run.
-                                if (result.length < MAX_TOTAL_CHARS) {
-                                    result.append(text.take(MAX_TOTAL_CHARS - result.length))
+                                if (result.length < maxChars) {
+                                    result.append(text.take(maxChars - result.length))
                                 }
                             }
                         }
@@ -224,26 +230,34 @@ object DocxParser {
         val tableStartDepth = parser.depth
         val rows = mutableListOf<List<String>>()
         var tableChars = 0
+        var tableCells = 0
         var hitTableCap = false
-
+        val tableContentLimit = (MAX_TOTAL_CHARS - result.length).coerceAtLeast(0)
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
                     if (parser.name == "tr") {
-                        val cells = extractTableRow(parser)
+                        val cellsRemaining = MAX_TABLE_CELLS - tableCells
+                        if (cellsRemaining <= 0) {
+                            hitTableCap = true
+                            break
+                        }
+                        val cells = extractTableRow(
+                            parser,
+                            (tableContentLimit - tableChars).coerceAtLeast(0),
+                            cellsRemaining,
+                        )
                         if (cells.isNotEmpty()) {
                             rows.add(cells)
+                            tableCells += cells.size
                             tableChars += cells.sumOf { it.length }
-                            // Cap the buffered table itself: a hostile table must not grow
-                            // unboundedly in memory before it is rendered.
-                            if (tableChars > MAX_TOTAL_CHARS) {
-                                hitTableCap = true
-                                break
-                            }
+                        }
+                        if (tableCells >= MAX_TABLE_CELLS || tableChars >= tableContentLimit) {
+                            hitTableCap = true
+                            break
                         }
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "tbl" && parser.depth == tableStartDepth) {
                         break
@@ -262,49 +276,57 @@ object DocxParser {
                 }
             }
         }
-
-        // Render into a scratch buffer first, then append only up to the document cap
-        // instead of doubling the whole table in the output buffer.
+        // Keep both the source-cell buffer and rendered Markdown bounded. Formatting
+        // adds bytes beyond the source text, so the render has its own remaining cap.
+        val renderLimit = (MAX_TOTAL_CHARS - result.length).coerceAtLeast(0)
         val tableText = StringBuilder()
         if (rows.isNotEmpty()) {
             val maxCols = rows.maxOfOrNull { it.size } ?: 0
-
-            // Add table rows
             for ((index, row) in rows.withIndex()) {
-                tableText.append("| ")
+                appendBounded(tableText, "| ", renderLimit)
                 for (colIndex in 0 until maxCols) {
                     val cellContent = if (colIndex < row.size) row[colIndex] else ""
-                    tableText.append("$cellContent | ")
+                    appendBounded(tableText, cellContent, renderLimit)
+                    appendBounded(tableText, " | ", renderLimit)
+                    if (tableText.length >= renderLimit) break
                 }
-                tableText.append("\n")
-
-                // Add separator after first row (header)
+                appendBounded(tableText, "\n", renderLimit)
                 if (index == 0) {
-                    tableText.append("| ")
+                    appendBounded(tableText, "| ", renderLimit)
                     repeat(maxCols) {
-                        tableText.append("--- | ")
+                        appendBounded(tableText, "--- | ", renderLimit)
                     }
-                    tableText.append("\n")
+                    appendBounded(tableText, "\n", renderLimit)
                 }
+                if (tableText.length >= renderLimit) break
             }
         }
-        tableText.append("\n")
+        appendBounded(tableText, "\n", renderLimit)
+        if (hitTableCap) appendBounded(tableText, "[Truncated table]\n", renderLimit)
         appendBounded(result, tableText.toString())
     }
-
-    private fun extractTableRow(parser: XmlPullParser): List<String> {
+    private fun extractTableRow(
+        parser: XmlPullParser,
+        maxChars: Int,
+        maxCells: Int,
+    ): List<String> {
         val rowStartDepth = parser.depth
         val cells = mutableListOf<String>()
-
+        var chars = 0
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
-                    if (parser.name == "tc") {
-                        val cellText = extractCellText(parser)
+                    if (parser.name == "tc" && parser.depth == rowStartDepth + 1 &&
+                        cells.size < maxCells
+                    ) {
+                        val cellText = extractCellText(
+                            parser,
+                            (maxChars - chars).coerceAtLeast(0),
+                        )
                         cells.add(cellText)
+                        chars += cellText.length
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "tr" && parser.depth == rowStartDepth) {
                         break
@@ -312,28 +334,23 @@ object DocxParser {
                 }
             }
         }
-
         return cells
     }
-
-    private fun extractCellText(parser: XmlPullParser): String {
+    private fun extractCellText(parser: XmlPullParser, maxChars: Int): String {
         val cellStartDepth = parser.depth
         val result = StringBuilder()
-
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
                     if (parser.name == "p") {
-                        val paragraphText = extractCellParagraphText(parser)
-                        if (paragraphText.isNotBlank()) {
-                            if (result.isNotEmpty()) {
-                                result.append(" ")
-                            }
-                            result.append(paragraphText)
+                        val remaining = (maxChars - result.length).coerceAtLeast(0)
+                        val paragraphText = extractCellParagraphText(parser, remaining)
+                        appendBounded(result, paragraphText, maxChars)
+                        if (result.isNotEmpty() && result.length < maxChars) {
+                            appendBounded(result, " ", maxChars)
                         }
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "tc" && parser.depth == cellStartDepth) {
                         break
@@ -341,22 +358,18 @@ object DocxParser {
                 }
             }
         }
-
         return result.toString().trim()
     }
-
-    private fun extractCellParagraphText(parser: XmlPullParser): String {
+    private fun extractCellParagraphText(parser: XmlPullParser, maxChars: Int): String {
         val paragraphStartDepth = parser.depth
         val result = StringBuilder()
-
         while (parser.next() != XmlPullParser.END_DOCUMENT) {
             when (parser.eventType) {
                 XmlPullParser.START_TAG -> {
                     if (parser.name == "r") {
-                        extractRunText(parser, result)
+                        extractRunText(parser, result, maxChars)
                     }
                 }
-
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "p" && parser.depth == paragraphStartDepth) {
                         break
@@ -364,10 +377,8 @@ object DocxParser {
                 }
             }
         }
-
         return result.toString().trim()
     }
-
     private fun extractParagraphProperties(parser: XmlPullParser): ParagraphProperties {
         val pPrStartDepth = parser.depth
         var listLevel = 0

@@ -42,6 +42,10 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     // Set by the [DONE] sentinel or a non-null finish_reason. A clean EOF with
     // neither is a truncated stream, not a normal completion.
     private var terminalSeen = false
+    // 已下发的正文/推理累积量：部分兼容网关在尾帧用 message 全量快照收尾，
+    // 或 delta 本身是累积快照，直接追加会让整段回复重复两遍。
+    private val emittedContent = StringBuilder()
+    private val emittedReasoning = StringBuilder()
 
     /** XML tool_call 文本兜底：跨 SSE delta 的未闭合残串缓冲 */
     private val pendingXml = StringBuilder()
@@ -63,7 +67,11 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                 responseModel = payload["model"]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content ?: responseModel
 
                 payload["choices"]?.jsonArrayOrNull?.firstOrNull()?.jsonObjectOrNull?.let { choice ->
-                    (choice["delta"]?.jsonObjectOrNull ?: choice["message"]?.jsonObjectOrNull)?.let { message ->
+                    (choice["delta"]?.jsonObjectOrNull ?: choice["message"]?.jsonObjectOrNull)?.let { rawMessage ->
+                        val message = dedupeSnapshotFields(
+                            rawMessage,
+                            isSnapshot = choice["delta"]?.jsonObjectOrNull == null,
+                        )
                         val messageWithoutTools = JsonObject(message.filterKeys { it != "tool_calls" })
                         val xmlParts = extractXmlToolCallParts(messageWithoutTools)
                         if (xmlParts != null) {
@@ -213,6 +221,46 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
         extractGoogleThoughtSignature(toolCall)?.let {
             GoogleThoughtMetadata(thoughtSignature = it).toMetadata()
         }
+
+    /**
+     * 把快照式字段折算成增量：message 字段按定义是全量快照，与已下发累积
+     * 相同则整段丢弃、以累积为前缀则只留后缀；delta 字段只在严格长于累积
+     * 且以累积为前缀（累积快照式网关）时折算，等长重复视为模型真重复保留。
+     */
+    private fun dedupeSnapshotFields(message: JsonObject, isSnapshot: Boolean): JsonObject {
+        var result = message
+        result = dedupeField(result, "content", emittedContent, isSnapshot)
+        val reasoningKey = when {
+            result["reasoning_content"]?.jsonPrimitiveOrNull?.isString == true -> "reasoning_content"
+            result["reasoning"]?.jsonPrimitiveOrNull?.isString == true -> "reasoning"
+            else -> null
+        }
+        if (reasoningKey != null) {
+            result = dedupeField(result, reasoningKey, emittedReasoning, isSnapshot)
+        }
+        return result
+    }
+
+    private fun dedupeField(
+        message: JsonObject,
+        key: String,
+        emitted: StringBuilder,
+        isSnapshot: Boolean,
+    ): JsonObject {
+        val raw = message[key]?.jsonPrimitiveOrNull?.takeIf { it.isString }?.content ?: return message
+        if (raw.isEmpty()) return message
+        val accumulated = emitted.toString()
+        val effective = when {
+            accumulated.isEmpty() -> raw
+            isSnapshot && raw == accumulated -> ""
+            raw.length > accumulated.length && raw.startsWith(accumulated) ->
+                raw.substring(accumulated.length)
+            else -> raw
+        }
+        emitted.append(effective)
+        if (effective == raw) return message
+        return JsonObject(message + (key to JsonPrimitive(effective)))
+    }
 
     private fun parseMessage(payload: JsonObject, includeContent: Boolean = true): UIMessage {
         val role = MessageRole.fromValueOrNull(payload["role"]?.jsonPrimitiveOrNull?.contentOrNull)

@@ -40,6 +40,7 @@ class KeyboardApiClientBindTest {
         val dispatcher = KeyboardCallbackDispatcher(
             Mutex(),
             CoroutineScope(Dispatchers.Default),
+                onFailure = {},
         )
         var applied = false
         var completed = false
@@ -61,6 +62,7 @@ class KeyboardApiClientBindTest {
             val dispatcher = KeyboardCallbackDispatcher(
                 lock,
                 CoroutineScope(Dispatchers.Default),
+                onFailure = {},
             )
             val order = mutableListOf<Int>()
             val done = CountDownLatch(2)
@@ -82,6 +84,23 @@ class KeyboardApiClientBindTest {
             assertTrue(done.await(10, TimeUnit.SECONDS))
             synchronized(order) { assertEquals(listOf(1, 2), order) }
         }
+
+    @Test
+    fun `callback dispatch reports block failures and still completes`() {
+        var failure: Throwable? = null
+        var completed = false
+        val dispatcher = KeyboardCallbackDispatcher(
+            Mutex(),
+            CoroutineScope(Dispatchers.Default),
+            onFailure = { failure = it },
+        )
+        dispatcher.dispatch(
+            block = { error("callback failed") },
+            onComplete = { completed = true },
+        )
+        assertEquals("callback failed", failure?.message)
+        assertTrue(completed)
+    }
 
     @Test
     fun `false boolean result is a failure and is attempted only once`() = runBlocking {

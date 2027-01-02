@@ -788,8 +788,11 @@ private fun TopBarApprovalBadge(conversationId: Uuid) {
     val grants = remember(grantsFlow, conversationId) {
         me.rerere.rikkahub.data.ai.tools.ToolApprovalAllowList.listGrantsForChat(conversationId)
     }
+    val undoEntries = remember(undoFlow, conversationId) {
+        undoFlow.filter { it.conversationId == conversationId }
+    }
     val tainted = conversationId.toString() in taintedFlow
-    if (grants.isEmpty() && !tainted && undoFlow.isEmpty()) return
+    if (grants.isEmpty() && !tainted && undoEntries.isEmpty()) return
     var showDialog by remember { mutableStateOf(false) }
     val badgeText = if (grants.isNotEmpty()) {
         stringResource(R.string.approval_grants_badge, grants.size)
@@ -845,7 +848,7 @@ private fun TopBarApprovalBadge(conversationId: Uuid) {
             conversationId = conversationId,
             grants = grants,
             tainted = tainted,
-            undoEntries = undoFlow,
+            undoEntries = undoEntries,
             onDismiss = { showDialog = false },
         )
     }
@@ -860,6 +863,9 @@ private fun TopBarApprovalDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var undoResult by remember(conversationId) {
+        mutableStateOf<me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.UndoResult?>(null)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.approval_grants_title)) },
@@ -952,15 +958,33 @@ private fun TopBarApprovalDialog(
                             )
                             TextButton(
                                 onClick = {
+                                    undoResult = null
                                     scope.launch {
-                                        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
-                                            .undo(entry.id)
+                                        val result = me.rerere.rikkahub.data.ai.tools.ConfigUndoStore
+                                            .undo(entry.id, conversationId)
+                                        undoResult = result.takeUnless {
+                                            it == me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.UndoResult.SUCCESS
+                                        }
                                     }
                                 },
                             ) {
                                 Text(stringResource(R.string.approval_undo_action))
                             }
                         }
+                    }
+                    val undoMessage = when (undoResult) {
+                        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.UndoResult.STALE -> R.string.approval_undo_stale
+                        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.UndoResult.FAILED -> R.string.approval_undo_failed
+                        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.UndoResult.IN_PROGRESS,
+                        me.rerere.rikkahub.data.ai.tools.ConfigUndoStore.UndoResult.NOT_FOUND -> R.string.approval_undo_unavailable
+                        else -> null
+                    }
+                    undoMessage?.let { message ->
+                        Text(
+                            text = stringResource(message),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }

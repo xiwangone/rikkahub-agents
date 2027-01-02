@@ -338,14 +338,28 @@ fun AgyClientPage(hostName: String) {
         errorText = null
         // Tear down the previous session first: its event collector,
         // MCP endpoint and pending permissions belong to the old target.
+        val previousSession = session
+        val previousMcpServer = mcpServer
         eventsJob?.cancel()
         eventsJob = null
         stabilityResetJob?.cancel()
         stabilityResetJob = null
-        closeAgyResourcesAsync(session, mcpServer)
         session = null
         mcpServer = null
         mcpServers = kotlinx.serialization.json.JsonArray(emptyList())
+        if (!settings.agyMcpMountEnabled && previousMcpServer != null) {
+            // The opt-out is a live revocation: close the already-advertised endpoint
+            // before starting a replacement agent session without mcpServers.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { previousMcpServer.close() }
+                    .onFailure { error ->
+                        android.util.Log.w("AgyClientPage", "failed to close disabled MCP mount", error)
+                    }
+            }
+            closeAgyResourcesAsync(previousSession, null)
+        } else {
+            closeAgyResourcesAsync(previousSession, previousMcpServer)
+        }
         pendingPermissions.clear()
         cancelPermissionNotification()
         var openedRef: AgyClientSession? = null
@@ -631,6 +645,7 @@ fun AgyClientPage(hostName: String) {
     val targetKey = listOf(
         settings.agyChannel, hostName, settings.agySandboxRoot,
         settings.agyDirectHost, settings.agyDirectPort, settings.agyDirectTokenRef,
+        settings.agyMcpMountEnabled,
     )
     LaunchedEffect(targetKey) {
         reconnectJob?.cancel()

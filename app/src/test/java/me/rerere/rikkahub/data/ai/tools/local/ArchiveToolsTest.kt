@@ -386,7 +386,7 @@ class ArchiveToolsTest {
     }
 
     /** Fake content-tree node for writeEntryToTreeGeneric failure branches. */
-    private class FakeNode(val name: String, val isDir: Boolean) {
+    private class FakeNode(var name: String, val isDir: Boolean) {
         val children = mutableMapOf<String, FakeNode>()
     }
 
@@ -425,20 +425,102 @@ class ArchiveToolsTest {
         )
         assertTrue(skipped.skipped)
 
-        // Existing file + overwrite=true but delete refused is a failure.
-        val deleteRefused = writeEntryToTreeGeneric(
+        // A provider that cannot rename must preserve the existing file and report failure.
+        val original = root.children["b.txt"]!!
+        val renameRefused = writeEntryToTreeGeneric(
             root = root, entryName = "b.txt", overwrite = true,
             zis = "data".byteInputStream(), budget = budget,
             ops = TreeOps(
-            findChild = { dir, name -> dir.children[name] },
-            createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
-            isDirectory = { it.isDir },
-            delete = { false },
-            createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
-            openOutput = { java.io.ByteArrayOutputStream() },
+                findChild = { dir, name -> dir.children[name] },
+                createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+                isDirectory = { it.isDir },
+                delete = { node -> root.children.remove(node.name) != null },
+                createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+                openOutput = { java.io.ByteArrayOutputStream() },
+                rename = { _, _, _ -> false },
             ),
         )
-        assertTrue(deleteRefused.error!!.contains("could not remove existing file"))
+        assertTrue(renameRefused.error!!.contains("original preserved"))
+        assertTrue(root.children["b.txt"] === original)
+    }
+
+    @Test fun `overwrite stages output before replacing existing file`() {
+        val root = FakeNode("root", isDir = true)
+        val original = FakeNode("b.txt", isDir = false)
+        root.children[original.name] = original
+        val result = writeEntryToTreeGeneric(
+            root, "b.txt", true, "new".byteInputStream(), longArrayOf(1024),
+            TreeOps(
+                findChild = { dir, name -> dir.children[name] },
+                createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+                isDirectory = { it.isDir },
+                delete = { node -> root.children.remove(node.name) != null },
+                createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+                openOutput = { java.io.ByteArrayOutputStream() },
+                rename = { dir, node, newName ->
+                    if (dir.children.containsKey(newName)) false else {
+                        dir.children.remove(node.name)
+                        node.name = newName
+                        dir.children[newName] = node
+                        true
+                    }
+                },
+            ),
+        )
+        assertEquals(3L, result.bytes)
+        assertTrue(root.children["b.txt"] !== original)
+        assertEquals(1, root.children.size)
+    }
+
+    @Test fun `failed staging write preserves existing file`() {
+        val root = FakeNode("root", isDir = true)
+        val original = FakeNode("b.txt", isDir = false)
+        root.children[original.name] = original
+        val result = writeEntryToTreeGeneric(
+            root, "b.txt", true, "new".byteInputStream(), longArrayOf(1024),
+            TreeOps(
+                findChild = { dir, name -> dir.children[name] },
+                createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+                isDirectory = { it.isDir },
+                delete = { node -> root.children.remove(node.name) != null },
+                createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+                openOutput = { null },
+                rename = { _, _, _ -> false },
+            ),
+        )
+        assertTrue(result.error!!.contains("original preserved"))
+        assertTrue(root.children["b.txt"] === original)
+        assertEquals(1, root.children.size)
+    }
+
+    @Test fun `failed replacement rename rolls back original`() {
+        val root = FakeNode("root", isDir = true)
+        val original = FakeNode("b.txt", isDir = false)
+        root.children[original.name] = original
+        var renameCount = 0
+        val result = writeEntryToTreeGeneric(
+            root, "b.txt", true, "new".byteInputStream(), longArrayOf(1024),
+            TreeOps(
+                findChild = { dir, name -> dir.children[name] },
+                createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+                isDirectory = { it.isDir },
+                delete = { node -> root.children.remove(node.name) != null },
+                createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+                openOutput = { java.io.ByteArrayOutputStream() },
+                rename = { dir, node, newName ->
+                    renameCount++
+                    if (renameCount == 2 || dir.children.containsKey(newName)) false else {
+                        dir.children.remove(node.name)
+                        node.name = newName
+                        dir.children[newName] = node
+                        true
+                    }
+                },
+            ),
+        )
+        assertTrue(result.error!!.contains("original restored"))
+        assertTrue(root.children["b.txt"] === original)
+        assertEquals(1, root.children.size)
     }
 
     @Test fun `list_zip_contents guards system paths and caps entries`() {
@@ -467,6 +549,66 @@ class ArchiveToolsTest {
         assertEquals(2, capped["entries"]!!.jsonArray.size)
         assertEquals(3, capped["total_entries"]!!.jsonPrimitive.content.toInt())
         assertTrue(capped["truncated"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test fun `SAF cancellation opening a new output deletes the partial file and propagates`() {
+        val root = FakeNode("root", isDir = true)
+        val cancellation = kotlinx.coroutines.CancellationException("cancel open")
+        val thrown = try {
+            writeEntryToTreeGeneric(
+                root, "a.txt", false, "data".byteInputStream(), longArrayOf(1024),
+                TreeOps(
+                    findChild = { dir, name -> dir.children[name] },
+                    createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+                    isDirectory = { it.isDir },
+                    delete = { node -> root.children.remove(node.name) != null },
+                    createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+                    openOutput = { throw cancellation },
+                ),
+            )
+            null
+        } catch (failure: kotlinx.coroutines.CancellationException) {
+            failure
+        }
+        assertTrue(thrown === cancellation)
+        assertTrue(root.children.isEmpty())
+    }
+
+    @Test fun `SAF cancellation during replacement rename restores original and propagates`() {
+        val root = FakeNode("root", isDir = true)
+        val original = FakeNode("b.txt", isDir = false)
+        root.children[original.name] = original
+        val cancellation = kotlinx.coroutines.CancellationException("cancel rename")
+        var renameCount = 0
+        val thrown = try {
+            writeEntryToTreeGeneric(
+                root, "b.txt", true, "new".byteInputStream(), longArrayOf(1024),
+                TreeOps(
+                    findChild = { dir, name -> dir.children[name] },
+                    createDirectory = { dir, name -> FakeNode(name, true).also { dir.children[name] = it } },
+                    isDirectory = { it.isDir },
+                    delete = { node -> root.children.remove(node.name) != null },
+                    createFile = { dir, name -> FakeNode(name, false).also { dir.children[name] = it } },
+                    openOutput = { java.io.ByteArrayOutputStream() },
+                    rename = { dir, node, newName ->
+                        renameCount++
+                        if (renameCount == 2) throw cancellation
+                        if (dir.children.containsKey(newName)) false else {
+                            dir.children.remove(node.name)
+                            node.name = newName
+                            dir.children[newName] = node
+                            true
+                        }
+                    },
+                ),
+            )
+            null
+        } catch (failure: kotlinx.coroutines.CancellationException) {
+            failure
+        }
+        assertTrue(thrown === cancellation)
+        assertTrue(root.children["b.txt"] === original)
+        assertEquals(1, root.children.size)
     }
 
     @Test fun `normalizeArchivePath boundary values`() {

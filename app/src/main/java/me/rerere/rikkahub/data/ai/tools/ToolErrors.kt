@@ -182,6 +182,7 @@ object ToolErrors {
         "skill_not_found" to RESOURCE_NOT_FOUND,
         "preset_not_found" to RESOURCE_NOT_FOUND,
         "no_session" to RESOURCE_NOT_FOUND,
+        "browser_session_owner_mismatch" to RESOURCE_NOT_FOUND,
         "no_launch_intent" to RESOURCE_NOT_FOUND,
         "source_unreadable" to RESOURCE_NOT_FOUND,
         "parent_missing" to RESOURCE_NOT_FOUND,
@@ -528,6 +529,7 @@ object ToolErrors {
         "no_biometrics_enrolled" to RECOVERY_ABORT,
         "ask_user_unavailable" to RECOVERY_ABORT,
         "browser_session_lost" to RECOVERY_ABORT,
+        "browser_session_owner_mismatch" to RECOVERY_ABORT,
         "hardware_unavailable" to RECOVERY_ABORT,
         "unsafe_zip_entry" to RECOVERY_ABORT,
         // ---- 批量登记：与分类表同批扫描补齐 ----

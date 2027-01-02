@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
@@ -299,6 +301,47 @@ private object SandboxSessionLocks {
         stripes[(workspaceId.hashCode() and Int.MAX_VALUE) % stripes.size]
 }
 
+internal suspend fun <T> createAndPersistSandboxSession(
+    create: suspend () -> T,
+    persist: suspend (T) -> Unit,
+    cleanup: suspend (T) -> Unit,
+): T = withContext(NonCancellable) {
+    val created = create()
+    try {
+        persist(created)
+    } catch (failure: IOException) {
+        cleanupCreatedSession(created, cleanup, failure)
+        throw failure
+    } catch (failure: SecurityException) {
+        cleanupCreatedSession(created, cleanup, failure)
+        throw failure
+    } catch (failure: IllegalArgumentException) {
+        cleanupCreatedSession(created, cleanup, failure)
+        throw failure
+    } catch (failure: IllegalStateException) {
+        // Includes CancellationException: the created session is cleaned up
+        // first, then the original failure (cancellation included) propagates.
+        cleanupCreatedSession(created, cleanup, failure)
+        throw failure
+    } catch (failure: android.database.SQLException) {
+        cleanupCreatedSession(created, cleanup, failure)
+        throw failure
+    }
+    created
+}
+
+/** Terminate a just-created session whose persistence failed; cleanup errors are suppressed. */
+private suspend fun <T> cleanupCreatedSession(
+    created: T,
+    cleanup: suspend (T) -> Unit,
+    failure: Throwable,
+) {
+    runCatching { cleanup(created) }
+        .onFailure { cleanupFailure ->
+            if (failure !== cleanupFailure) failure.addSuppressed(cleanupFailure)
+        }
+}
+
 private suspend fun WorkspaceRepository.ensureSandboxSession(
     workspace: WorkspaceEntity,
     provider: CloudSandboxProvider,
@@ -313,41 +356,30 @@ private suspend fun WorkspaceRepository.ensureSandboxSession(
         }
         return@withLock existingId
     }
+    currentCoroutineContext().ensureActive()
     val config = current.sandboxSettings()
-    val session = runInterruptible(Dispatchers.IO) {
-        provider.createSession(current.id, config)
-    }
-    if (session.degradedReason != null) {
-        AppLog.w(
-            "WorkspaceRepository",
-            "sandbox session ${session.id} degraded: ${session.degradedReason}",
-        )
-    }
-    val upsertFailure = runCatching {
-        dao.upsert(
-            current.copy(
-                sandboxId = session.id,
+    val session = createAndPersistSandboxSession(
+        create = { runInterruptible(Dispatchers.IO) { provider.createSession(current.id, config) } },
+        persist = { created ->
+            val updated = current.copy(
+                sandboxId = created.id,
                 updatedAt = System.currentTimeMillis(),
             )
-        )
-    }.exceptionOrNull()
-    if (upsertFailure != null) {
-        // 回填失败则刚建的会话无人引用：尽力终止防孤儿计费，再抛原错。
-        withContext(NonCancellable) {
-            runCatching {
-                runInterruptible(Dispatchers.IO) { provider.terminateSession(session.id) }
-            }.onFailure { cleanup ->
+            dao.upsert(updated)
+            SandboxIdleScheduler.touch(this, updated, created.id)
+            if (created.degradedReason != null) {
                 AppLog.w(
                     "WorkspaceRepository",
-                    "sandbox session ${session.id} orphan cleanup failed: ${cleanup.message}",
+                    "sandbox session ${created.id} degraded: ${created.degradedReason}",
                 )
             }
-        }
-        throw upsertFailure
-    }
+        },
+        cleanup = { created ->
+            runInterruptible(Dispatchers.IO) { provider.terminateSession(created.id) }
+        },
+    )
     session.id
 }
-
 /** 沙箱会话当前状态。无会话（尚未首次使用）返回 null，不为查状态而建会话。 */
 internal suspend fun WorkspaceRepository.sandboxStateImpl(id: String): SandboxSessionState? {
     val workspace = dao.getById(id) ?: return null
@@ -397,16 +429,25 @@ internal suspend fun WorkspaceRepository.resetSandboxSessionImpl(id: String): Sa
             AppLog.w("WorkspaceRepository", "resetSandbox: terminate old session failed: ${it.message}")
         }
     }
-    val session = runInterruptible(Dispatchers.IO) {
-        provider.createSession(workspace.id, workspace.sandboxSettings())
-    }
-    val updated = workspace.copy(
-        sandboxId = session.id,
-        updatedAt = System.currentTimeMillis(),
+    currentCoroutineContext().ensureActive()
+    return createAndPersistSandboxSession(
+        create = {
+            runInterruptible(Dispatchers.IO) {
+                provider.createSession(workspace.id, workspace.sandboxSettings())
+            }
+        },
+        persist = { session ->
+            val updated = workspace.copy(
+                sandboxId = session.id,
+                updatedAt = System.currentTimeMillis(),
+            )
+            dao.upsert(updated)
+            SandboxIdleScheduler.touch(this, updated, session.id)
+        },
+        cleanup = { session ->
+            runInterruptible(Dispatchers.IO) { provider.terminateSession(session.id) }
+        },
     )
-    dao.upsert(updated)
-    SandboxIdleScheduler.touch(this, updated, session.id)
-    return session
 }
 
 /**
@@ -683,8 +724,10 @@ internal object SandboxIdleScheduler {
         retryCounts.remove(sessionId)
         tracker.touch(sessionId, idleSeconds, System.currentTimeMillis())
         pauseActions[sessionId] = {
-            val current = repository.dao.getById(workspace.id)
-            if (current != null && current.sandboxId == sessionId) {
+            val isCurrentBeforeRead = synchronized(this) { generations[sessionId] == gen }
+            val current = if (isCurrentBeforeRead) repository.dao.getById(workspace.id) else null
+            val isCurrentBeforePause = synchronized(this) { generations[sessionId] == gen }
+            if (isCurrentBeforePause && current?.sandboxId == sessionId) {
                 repository.pauseSandboxImpl(workspace.id)
             }
         }
@@ -712,14 +755,22 @@ internal object SandboxIdleScheduler {
                 ?.coerceIn(MIN_POLL_MILLIS, MAX_POLL_MILLIS)
                 ?: MAX_POLL_MILLIS
             delay(waitMillis)
-            val due = tracker.pollDue(System.currentTimeMillis())
-            due.forEach { sessionId ->
-                val snapshot = synchronized(this) {
-                    val action = pauseActions.remove(sessionId) ?: return@synchronized null
-                    val gen = generations[sessionId] ?: return@synchronized null
-                    action to gen
-                } ?: return@forEach
-                val (action, gen) = snapshot
+            val due = synchronized(this) {
+                tracker.pollDue(System.currentTimeMillis()).mapNotNull { sessionId ->
+                    val action = pauseActions.remove(sessionId)
+                    val gen = generations[sessionId]
+                    if (action == null || gen == null) {
+                        generations.remove(sessionId)
+                        retryCounts.remove(sessionId)
+                        null
+                    } else {
+                        Triple(sessionId, gen, action)
+                    }
+                }
+            }
+            due.forEach { (sessionId, gen, action) ->
+                val stillCurrent = synchronized(this) { generations[sessionId] == gen }
+                if (!stillCurrent) return@forEach
                 runCatching { action() }
                     .onFailure { failure ->
                         if (failure is CancellationException) throw failure

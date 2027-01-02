@@ -2,6 +2,9 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -115,8 +118,18 @@ internal fun moveToTrash(file: File, nowMs: Long = System.currentTimeMillis()): 
     val parent = file.absoluteFile.parentFile ?: return null
     if (parent.name == TRASH_DIR_NAME) return null
     val trashDir = File(parent, TRASH_DIR_NAME)
-    if (!trashDir.isDirectory && !trashDir.mkdirs() && !trashDir.isDirectory) {
-        throw IOException("could not create trash directory: ${trashDir.absolutePath}")
+    val trashPath = trashDir.toPath()
+    if (!Files.exists(trashPath, LinkOption.NOFOLLOW_LINKS)) {
+        try {
+            Files.createDirectory(trashPath)
+        } catch (_: FileAlreadyExistsException) {
+            // Another caller created it; verify the final object without following links.
+        } catch (e: IOException) {
+            throw IOException("could not create trash directory: ${trashDir.absolutePath}", e)
+        }
+    }
+    if (!Files.isDirectory(trashPath, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("trash path is not a real directory: ${trashDir.absolutePath}")
     }
     purgeOldTrash(trashDir, nowMs)
     val entry = File(trashDir, "${file.name}.$nowMs-${System.nanoTime()}")
@@ -167,8 +180,16 @@ internal fun trashDeleteResult(
 
 /** Best-effort removal of trash entries older than [TRASH_RETENTION_MS]. */
 internal fun purgeOldTrash(trashDir: File, nowMs: Long = System.currentTimeMillis()) {
+    val path = trashDir.toPath()
+    if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+    if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("trash path is not a real directory: ${trashDir.absolutePath}")
+    }
     val entries = trashDir.listFiles() ?: return
     for (entry in entries) {
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("trash path changed while purging: ${trashDir.absolutePath}")
+        }
         val stamp = entry.name.substringAfterLast('.', "").substringBefore('-').toLongOrNull()
         val aged = if (stamp != null) {
             nowMs - stamp > TRASH_RETENTION_MS
@@ -207,7 +228,7 @@ internal fun moveLocalFile(src: File, dst: File, rawSrc: String?): List<UIMessag
     }
     try {
         dst.parentFile?.mkdirs()
-        if (dst.exists()) return moveLocalFileOverwrite(src, dst, rawSrc)
+        if (dst.existsNoFollow()) return moveLocalFileOverwrite(src, dst, rawSrc)
         // No destination to protect: rename directly, copy+delete across filesystems.
         if (src.renameTo(dst)) return null
         copyTreeNoFollow(src, dst, overwrite = false)
@@ -284,7 +305,8 @@ internal fun moveLocalFileOverwriteCrossFs(src: File, dst: File, rawSrc: String?
         return null
     } catch (e: IOException) {
         deleteRecursivelyNoFollow(tmp)
-        if (dst.exists()) deleteRecursivelyNoFollow(backup)
+        // Keep the original backup even if the destination now exists: it may be a
+        // concurrent object, and deleting the backup here could destroy the only original.
         return moveRollbackFailure(backup, dst, e.message ?: "IO error")
     }
 }

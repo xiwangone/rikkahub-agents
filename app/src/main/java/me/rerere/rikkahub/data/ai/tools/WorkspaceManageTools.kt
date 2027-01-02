@@ -215,16 +215,238 @@ private fun kotlinx.serialization.json.JsonObjectBuilder.putWorkspaceFields(w: W
     put("type", w.typeLabel())
 }
 
+/** Shared argument/state/IO error mapping for the workspace manage tools. */
+private suspend fun workspaceManageResult(
+    hint: String,
+    block: suspend () -> List<UIMessagePart>,
+): List<UIMessagePart> = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: IllegalArgumentException) {
+    err(e.message ?: "invalid argument", hint)
+} catch (e: IllegalStateException) {
+    err(e.message ?: "invalid state", hint)
+} catch (e: IOException) {
+    err(e.message ?: "io failure", hint)
+}
+
+private suspend fun executeSaveRemoteWorkspace(
+    repo: WorkspaceRepository,
+    excludedIds: Set<String>,
+    conversationId: kotlin.uuid.Uuid?,
+    p: JsonObject,
+): List<UIMessagePart> = workspaceManageResult(
+    "Check workspace_list for current values, fix the arguments and retry. " +
+        "Credential fields take \$\$NAME vault references only.",
+) {
+    val target = resolveTarget(repo, p, excludedIds)
+    requireSshEditableTarget(target)
+    val previousSsh = target?.sshSettings()
+    val previousName = target?.name
+    val draft = sshWorkspaceDraftFromParams(p, previousName, previousSsh)
+    val saved = repo.saveSsh(target?.id, draft)
+    recordRemoteWorkspaceUndo(repo, target, previousSsh, previousName, saved, conversationId)
+    remoteWorkspaceSavedOk(saved)
+}
+
+private fun requireSshEditableTarget(target: WorkspaceEntity?) {
+    val isSelfHostedSandbox = target?.isSandbox() == true &&
+        runCatching { target.sandboxSettings().providerType == SandboxProviderType.SELF_HOSTED }
+            .getOrDefault(false)
+    require(target == null || target.isSsh() || isSelfHostedSandbox) {
+        "Not an SSH workspace: ${target?.label()} (local and cloud sandbox workspaces are not edited here)"
+    }
+}
+
+private fun recordRemoteWorkspaceUndo(
+    repo: WorkspaceRepository,
+    target: WorkspaceEntity?,
+    previousSsh: SshWorkspaceSettings?,
+    previousName: String?,
+    saved: WorkspaceEntity,
+    conversationId: kotlin.uuid.Uuid?,
+) {
+    if (target != null && (previousSsh == null || previousName == null)) return
+    ConfigUndoStore.record(
+        "save_remote_workspace: ${saved.name}",
+        conversationId,
+        canUndo = { repo.getById(saved.id) == saved },
+    ) {
+        if (repo.getById(saved.id) != saved) throw ConfigUndoConflictException()
+        if (target != null && previousSsh != null && previousName != null) {
+            repo.saveSsh(target.id, sshDraftFromSettings(previousName, previousSsh))
+        } else if (target == null) {
+            repo.delete(saved.id)
+        }
+    }
+}
+
+private fun remoteWorkspaceSavedOk(saved: WorkspaceEntity): List<UIMessagePart> = ok {
+    put("success", true)
+    putWorkspaceFields(saved)
+    saved.sshSettings()?.let { s ->
+        put("host", s.host)
+        put("port", s.port)
+        put("username", s.username)
+        put("remoteDir", s.remoteDir)
+        put("fallbackAddresses", buildJsonArray {
+            s.fallbackAddresses.forEach { add(JsonPrimitive(it.displayAddress(s.port))) }
+        })
+    }
+    put("connectivityChecked", false)
+    put("note", "Connectivity is not tested while saving; verify with workspace_shell on the returned label.")
+}
+
+private suspend fun executeSaveSandboxWorkspace(
+    repo: WorkspaceRepository,
+    excludedIds: Set<String>,
+    conversationId: kotlin.uuid.Uuid?,
+    p: JsonObject,
+): List<UIMessagePart> = workspaceManageResult(
+    "Check workspace_list for current values, fix the arguments and retry. " +
+        "api_key_ref takes a \$\$NAME vault reference only.",
+) {
+    val target = resolveTarget(repo, p, excludedIds)
+    if (target == null) {
+        val created = createSandboxFromParams(repo, p, excludedIds)
+        ConfigUndoStore.record(
+            "save_sandbox_workspace: ${created.name}",
+            conversationId,
+            canUndo = { repo.getById(created.id) == created },
+        ) {
+            if (repo.getById(created.id) != created) throw ConfigUndoConflictException()
+            repo.delete(created.id)
+        }
+        sandboxWorkspaceSavedOk(created)
+    } else {
+        editSandboxWorkspace(repo, p, target, conversationId)
+    }
+}
+
+private suspend fun editSandboxWorkspace(
+    repo: WorkspaceRepository,
+    p: JsonObject,
+    target: WorkspaceEntity,
+    conversationId: kotlin.uuid.Uuid?,
+): List<UIMessagePart> {
+    require(target.isSandbox()) { "Not a sandbox workspace: ${target.label()}" }
+    val previousConfig = target.sandboxSettings()
+    val previousName = target.name
+    val config = sandboxConfigFromParams(p, previousConfig)
+    var current = repo.updateSandboxConfig(target.id, config)
+    current = renameSandboxIfRequested(repo, p, current)
+    applySandboxPublicTrafficIfRequested(
+        repo, p, target, current, previousConfig, previousName, conversationId,
+    )?.let { return it }
+    if (current != target) {
+        recordSandboxUndo(repo, target, previousConfig, previousName, current, conversationId)
+    }
+    return sandboxWorkspaceSavedOk(current)
+}
+
+private suspend fun renameSandboxIfRequested(
+    repo: WorkspaceRepository,
+    p: JsonObject,
+    current: WorkspaceEntity,
+): WorkspaceEntity {
+    val newName = p.optString("name")?.trim()?.takeIf { it.isNotEmpty() && it != current.name }
+        ?: return current
+    repo.rename(current.id, newName)
+    return repo.getById(current.id) ?: current
+}
+
+/** Public-traffic toggle result when requested; null when the argument is absent. */
+private suspend fun applySandboxPublicTrafficIfRequested(
+    repo: WorkspaceRepository,
+    p: JsonObject,
+    target: WorkspaceEntity,
+    currentBefore: WorkspaceEntity,
+    previousConfig: SandboxConfig,
+    previousName: String,
+    conversationId: kotlin.uuid.Uuid?,
+): List<UIMessagePart>? {
+    val allowed = p.optBoolean("allow_public_traffic") ?: return null
+    val result = repo.setSandboxPublicTraffic(
+        currentBefore.id,
+        allowed,
+        resetConfirmed = p.optBoolean("reset_confirmed") == true,
+    )
+    val current = repo.getById(currentBefore.id) ?: currentBefore
+    if (current != target) {
+        recordSandboxUndo(repo, target, previousConfig, previousName, current, conversationId)
+    }
+    return ok {
+        put("success", true)
+        putWorkspaceFields(current)
+        put("publicTrafficChange", result.name)
+        if (result.name == "REQUIRES_RESET") {
+            put("note", "Public traffic unchanged: live cloud session would be discarded; retry with reset_confirmed=true to proceed")
+        }
+    }
+}
+
+private fun recordSandboxUndo(
+    repo: WorkspaceRepository,
+    target: WorkspaceEntity,
+    previousConfig: SandboxConfig,
+    previousName: String,
+    expected: WorkspaceEntity,
+    conversationId: kotlin.uuid.Uuid?,
+) {
+    ConfigUndoStore.record(
+        "save_sandbox_workspace: ${expected.name}",
+        conversationId,
+        canUndo = { repo.getById(target.id) == expected },
+    ) {
+        if (repo.getById(target.id) != expected) throw ConfigUndoConflictException()
+        repo.updateSandboxConfig(target.id, previousConfig)
+        if (expected.name != previousName) repo.rename(target.id, previousName)
+    }
+}
+
+private fun sandboxWorkspaceSavedOk(saved: WorkspaceEntity): List<UIMessagePart> = ok {
+    put("success", true)
+    putWorkspaceFields(saved)
+    runCatching { saved.sandboxSettings() }.getOrNull()?.let { c ->
+        put("sandboxProvider", c.providerType.name)
+        put("allowPublicTraffic", c.allowPublicTraffic)
+        put("declaredPorts", buildJsonArray { c.declaredPorts.sorted().forEach { add(JsonPrimitive(it)) } })
+    }
+}
+
+private suspend fun executeDeleteWorkspace(
+    repo: WorkspaceRepository,
+    excludedIds: Set<String>,
+    p: JsonObject,
+): List<UIMessagePart> = workspaceManageResult(
+    "Check workspace_list and retry; for a stuck sandbox session, " +
+        "retry with force=true only if the user agrees.",
+) {
+    val target = resolveTarget(repo, p, excludedIds)
+        ?: throw IllegalArgumentException("workspace is required")
+    val deleted = repo.delete(target.id, force = p.optBoolean("force") == true)
+    ok {
+        put("success", deleted)
+        put("label", target.label())
+        if (!deleted) put("note", "Workspace was not deleted (already gone or termination refused)")
+    }
+}
+
 fun createWorkspaceManageTools(
     repo: WorkspaceRepository,
     excludedIds: Set<String> = emptySet(),
+    conversationId: kotlin.uuid.Uuid? = null,
 ): List<Tool> = listOf(
-    saveRemoteWorkspaceTool(repo, excludedIds),
-    saveSandboxWorkspaceTool(repo, excludedIds),
+    saveRemoteWorkspaceTool(repo, excludedIds, conversationId),
+    saveSandboxWorkspaceTool(repo, excludedIds, conversationId),
     deleteWorkspaceTool(repo, excludedIds),
 )
-
-private fun saveRemoteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<String>): Tool = Tool(
+private fun saveRemoteWorkspaceTool(
+    repo: WorkspaceRepository,
+    excludedIds: Set<String>,
+    conversationId: kotlin.uuid.Uuid?,
+): Tool = Tool(
     name = "save_remote_workspace",
     description = "Create or edit an SSH remote workspace. Omit 'workspace' to create (name, host, username, remote_dir required); " +
         "pass 'workspace' (label or id from workspace_list) to edit in place — omitted fields keep stored values, " +
@@ -260,54 +482,15 @@ private fun saveRemoteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<
     // 逐次确认：决定凭据发往何处，与 save_ssh_host 同口径；装配出口另有统一包装兜底。
     needsApproval = { true },
     execute = { input ->
-        val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
-        try {
-            val target = resolveTarget(repo, p, excludedIds)
-            val isSelfHostedSandbox = target?.isSandbox() == true &&
-                runCatching { target.sandboxSettings().providerType == SandboxProviderType.SELF_HOSTED }
-                    .getOrDefault(false)
-            require(target == null || target.isSsh() || isSelfHostedSandbox) {
-                "Not an SSH workspace: ${target?.label()} (local and cloud sandbox workspaces are not edited here)"
-            }
-            val previousSsh = target?.sshSettings()
-            val previousName = target?.name
-            val draft = sshWorkspaceDraftFromParams(p, previousName, previousSsh)
-            val saved = repo.saveSsh(target?.id, draft)
-            ConfigUndoStore.record("save_remote_workspace: ${saved.name}") {
-                if (target != null && previousSsh != null && previousName != null) {
-                    repo.saveSsh(target.id, sshDraftFromSettings(previousName, previousSsh))
-                } else if (target == null) {
-                    repo.delete(saved.id)
-                }
-            }
-            ok {
-                put("success", true)
-                putWorkspaceFields(saved)
-                saved.sshSettings()?.let { s ->
-                    put("host", s.host)
-                    put("port", s.port)
-                    put("username", s.username)
-                    put("remoteDir", s.remoteDir)
-                    put("fallbackAddresses", buildJsonArray {
-                        s.fallbackAddresses.forEach { add(JsonPrimitive(it.displayAddress(s.port))) }
-                    })
-                }
-                put("connectivityChecked", false)
-                put("note", "Connectivity is not tested while saving; verify with workspace_shell on the returned label.")
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IllegalArgumentException) {
-            err(e.message ?: "invalid argument", "Check workspace_list for current values, fix the arguments and retry. Credential fields take \$\$NAME vault references only.")
-        } catch (e: IllegalStateException) {
-            err(e.message ?: "invalid state", "Check workspace_list for current values, fix the arguments and retry. Credential fields take \$\$NAME vault references only.")
-        } catch (e: IOException) {
-            err(e.message ?: "io failure", "Check workspace_list for current values, fix the arguments and retry. Credential fields take \$\$NAME vault references only.")
-        }
+        executeSaveRemoteWorkspace(repo, excludedIds, conversationId, input.jsonObjectOrNull ?: JsonObject(emptyMap()))
     },
 )
 
-private fun saveSandboxWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<String>): Tool = Tool(
+private fun saveSandboxWorkspaceTool(
+    repo: WorkspaceRepository,
+    excludedIds: Set<String>,
+    conversationId: kotlin.uuid.Uuid?,
+): Tool = Tool(
     name = "save_sandbox_workspace",
     description = "Create or edit a sandbox workspace. Omit 'workspace' to create: cloud tiers (provider_type e2b/qwen/custom) " +
         "need api_key_ref as a '\$\$NAME' vault reference (custom also endpoint, qwen also template); self_hosted needs " +
@@ -343,63 +526,7 @@ private fun saveSandboxWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set
     // 逐次确认：决定凭据发往何处，与 save_ssh_host 同口径；装配出口另有统一包装兜底。
     needsApproval = { true },
     execute = { input ->
-        val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
-        try {
-            val target = resolveTarget(repo, p, excludedIds)
-            val saved = if (target == null) {
-                createSandboxFromParams(repo, p, excludedIds)
-            } else {
-                require(target.isSandbox()) { "Not a sandbox workspace: ${target.label()}" }
-                val previousConfig = target.sandboxSettings()
-                val previousName = target.name
-                val config = sandboxConfigFromParams(p, previousConfig)
-                var current = repo.updateSandboxConfig(target.id, config)
-                p.optString("name")?.trim()?.takeIf { it.isNotEmpty() && it != current.name }?.let { newName ->
-                    repo.rename(current.id, newName)
-                    current = repo.getById(current.id) ?: current
-                }
-                ConfigUndoStore.record("save_sandbox_workspace: ${current.name}") {
-                    repo.updateSandboxConfig(target.id, previousConfig)
-                    if (current.name != previousName) {
-                        repo.rename(target.id, previousName)
-                    }
-                }
-                p.optBoolean("allow_public_traffic")?.let { allowed ->
-                    val result = repo.setSandboxPublicTraffic(
-                        current.id,
-                        allowed,
-                        resetConfirmed = p.optBoolean("reset_confirmed") == true,
-                    )
-                    current = repo.getById(current.id) ?: current
-                    return@Tool ok {
-                        put("success", true)
-                        putWorkspaceFields(current)
-                        put("publicTrafficChange", result.name)
-                        if (result.name == "REQUIRES_RESET") {
-                            put("note", "Public traffic unchanged: live cloud session would be discarded; retry with reset_confirmed=true to proceed")
-                        }
-                    }
-                }
-                current
-            }
-            ok {
-                put("success", true)
-                putWorkspaceFields(saved)
-                runCatching { saved.sandboxSettings() }.getOrNull()?.let { c ->
-                    put("sandboxProvider", c.providerType.name)
-                    put("allowPublicTraffic", c.allowPublicTraffic)
-                    put("declaredPorts", buildJsonArray { c.declaredPorts.sorted().forEach { add(JsonPrimitive(it)) } })
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IllegalArgumentException) {
-            err(e.message ?: "invalid argument", "Check workspace_list for current values, fix the arguments and retry. api_key_ref takes a \$\$NAME vault reference only.")
-        } catch (e: IllegalStateException) {
-            err(e.message ?: "invalid state", "Check workspace_list for current values, fix the arguments and retry. api_key_ref takes a \$\$NAME vault reference only.")
-        } catch (e: IOException) {
-            err(e.message ?: "io failure", "Check workspace_list for current values, fix the arguments and retry. api_key_ref takes a \$\$NAME vault reference only.")
-        }
+        executeSaveSandboxWorkspace(repo, excludedIds, conversationId, input.jsonObjectOrNull ?: JsonObject(emptyMap()))
     },
 )
 
@@ -439,25 +566,7 @@ private fun deleteWorkspaceTool(repo: WorkspaceRepository, excludedIds: Set<Stri
     // 逐次确认：决定凭据发往何处，与 save_ssh_host 同口径；装配出口另有统一包装兜底。
     needsApproval = { true },
     execute = { input ->
-        val p = input.jsonObjectOrNull ?: JsonObject(emptyMap())
-        try {
-            val target = resolveTarget(repo, p, excludedIds)
-                ?: throw IllegalArgumentException("workspace is required")
-            val deleted = repo.delete(target.id, force = p.optBoolean("force") == true)
-            ok {
-                put("success", deleted)
-                put("label", target.label())
-                if (!deleted) put("note", "Workspace was not deleted (already gone or termination refused)")
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IllegalArgumentException) {
-            err(e.message ?: "invalid argument", "Check workspace_list and retry; for a stuck sandbox session, retry with force=true only if the user agrees.")
-        } catch (e: IllegalStateException) {
-            err(e.message ?: "invalid state", "Check workspace_list and retry; for a stuck sandbox session, retry with force=true only if the user agrees.")
-        } catch (e: IOException) {
-            err(e.message ?: "io failure", "Check workspace_list and retry; for a stuck sandbox session, retry with force=true only if the user agrees.")
-        }
+        executeDeleteWorkspace(repo, excludedIds, input.jsonObjectOrNull ?: JsonObject(emptyMap()))
     },
 )
 

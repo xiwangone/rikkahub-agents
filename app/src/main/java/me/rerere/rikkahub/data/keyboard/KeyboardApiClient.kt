@@ -44,6 +44,7 @@ internal suspend fun awaitKeyboardBindResult(
 internal class KeyboardCallbackDispatcher(
     private val lock: Mutex,
     private val scope: CoroutineScope,
+    private val onFailure: (Throwable) -> Unit,
 ) {
     private val gate = Any()
     private var queued = 0
@@ -62,7 +63,7 @@ internal class KeyboardCallbackDispatcher(
         }
         if (runInline) {
             try {
-                runCatching(block)
+                runCatching(block).onFailure(onFailure)
                 onComplete()
             } finally {
                 lock.unlock()
@@ -80,7 +81,7 @@ internal class KeyboardCallbackDispatcher(
                 previous?.join()
                 try {
                     lock.withLock {
-                        runCatching(block)
+                        runCatching(block).onFailure(onFailure)
                         onComplete()
                     }
                 } finally {
@@ -185,6 +186,7 @@ class KeyboardApiClient(
     private val callbackDispatcher = KeyboardCallbackDispatcher(
         lock,
         CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        onFailure = { error -> AppLog.e(TAG, "keyboard service callback failed", error) },
     )
     @Volatile
     internal var binder: IKeyboardApi? = null

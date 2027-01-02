@@ -12,13 +12,19 @@ import java.io.OutputStreamWriter
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,6 +58,7 @@ import me.rerere.rikkahub.data.repository.SshHostRepository
 import me.rerere.rikkahub.data.vault.CredentialVaultRepository
 
 private const val TAG_ACP = "AcpSubagentTool"
+private const val ACP_MAX_BUFFERED_SESSION_EVENTS = 256
 
 /** Tool name; also the LocalToolOption serial name. */
 internal const val ACP_SUBAGENT_TOOL_NAME = "acp_subagent"
@@ -974,20 +981,45 @@ private class AcpConversation(
 
     private suspend fun converse(): JsonObject {
         val agy = client ?: throw AcpStageException("connect", "ACP channel is not open")
-        // Events (streamed text, permission requests) arrive on the shared
-        // session's event flow; subscribe before the first request so nothing
-        // emitted during session setup is lost.
-        val eventsJob = CoroutineScope(Dispatchers.IO).launch {
-            agy.events.collect { event ->
-                when (event) {
-                    is AgyClientEvent.SessionUpdate -> aggregator.onSessionUpdate(event.params)
-                    is AgyClientEvent.PermissionRequest -> handlePermission(agy, event)
-                    is AgyClientEvent.AgentExited -> Unit
-                }
+        // Collect before initialize, but hold events until session/new gives us
+        // the authoritative id. A bounded inbox prevents a malformed peer from
+        // blocking the JSON-RPC reader or growing memory without limit.
+        val eventSessionId = CompletableDeferred<String>()
+        val eventInbox = Channel<AgyClientEvent>(capacity = ACP_MAX_BUFFERED_SESSION_EVENTS)
+        val droppedEvents = AtomicInteger(0)
+        suspend fun processEvent(event: AgyClientEvent, expectedSessionId: String) {
+            val params = when (event) {
+                is AgyClientEvent.SessionUpdate -> event.params
+                is AgyClientEvent.PermissionRequest -> event.params
+                is AgyClientEvent.AgentExited -> return
+            }
+            if (!acpParamsBelongToSession(params, expectedSessionId)) return
+            when (event) {
+                is AgyClientEvent.SessionUpdate -> aggregator.onSessionUpdate(event.params)
+                is AgyClientEvent.PermissionRequest -> handlePermission(agy, event)
+                is AgyClientEvent.AgentExited -> Unit
             }
         }
-        withTimeoutOrNull(1_000L) { agy.events.subscriptionCount.first { it > 0 } }
+        fun checkEventBacklog() {
+            val dropped = droppedEvents.get()
+            if (dropped > 0) {
+                throw AcpStageException(
+                    "protocol",
+                    "ACP event backlog exceeded the safe limit; dropped $dropped event(s)",
+                )
+            }
+        }
+        val eventScope = CoroutineScope(currentCoroutineContext())
+        val eventSourceJob = eventScope.launch(Dispatchers.IO) {
+            agy.events.collect { event ->
+                if (eventInbox.trySend(event).isFailure) droppedEvents.incrementAndGet()
+            }
+        }
+        val eventProcessorJob = eventScope.launch(Dispatchers.IO) {
+            for (event in eventInbox) processEvent(event, eventSessionId.await())
+        }
         try {
+            withTimeoutOrNull(1_000L) { agy.events.subscriptionCount.first { it > 0 } }
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
             withTimeoutOrNull(remainingMs.coerceAtLeast(1L)) { agy.initializeAndAuthenticate() }
                 ?: throw AcpStageException("timeout", "timed out during initialize")
@@ -999,17 +1031,25 @@ private class AcpConversation(
             val sessionId = sessionResult.optString("sessionId")?.takeIf { it.isNotBlank() }
                 ?: throw AcpStageException("session/new", "agent did not return a sessionId")
             agy.activeSessionId = sessionId
+            eventSessionId.complete(sessionId)
+            checkEventBacklog()
             val effectiveModel = selectModel(agy, sessionId, sessionResult)
             val effectiveMode = selectMode(agy, sessionId, sessionResult)
 
-            val promptResult = awaitPrompt(agy, sessionId) ?: return failure(
+            val promptResult = awaitPrompt(agy, sessionId)
+            checkEventBacklog()
+            if (promptResult == null) return failure(
                 stage = "timeout",
                 message = "ACP sub-agent did not finish within ${call.timeoutSeconds}s",
             )
             permissionAbort.get()?.let { throw it }
             return successResult(effectiveModel, effectiveMode, promptResult)
         } finally {
-            eventsJob.cancel()
+            eventInbox.close()
+            withContext(NonCancellable) {
+                eventSourceJob.cancelAndJoin()
+                eventProcessorJob.cancelAndJoin()
+            }
         }
     }
 
@@ -1134,7 +1174,7 @@ private class AcpConversation(
             val usage = promptResult["usage"]?.jsonObjectOrNull ?: aggregator.usage
             usage?.let { put("usage", it) }
             acpPromptUsageLine(promptResult)?.let { put("usage_line", it) }
-            val err = stderr.snapshot().trim()
+            val err = redactAgyRemoteDiagnostic(stderr.snapshot()).trim()
             if (err.isNotEmpty()) put("stderr", err)
         }
 

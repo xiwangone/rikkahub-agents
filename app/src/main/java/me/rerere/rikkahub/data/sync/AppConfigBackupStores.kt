@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.sync
 
 import android.content.Context
+import java.io.File
 import androidx.core.content.edit
 import me.rerere.rikkahub.browser.BrowserConfigSnapshot
 import me.rerere.rikkahub.browser.BrowserPreferences
@@ -159,100 +160,132 @@ class AppConfigBackupStores(
         ).sanitized() to skippedSkillSecrets
     }
 
-    /** 整份替换各独立配置存储（恢复语义：以包内配置为准，不与本机合并）。 */
-    suspend fun restore(config: AppConfigBackup) {
+    /**
+     * Replace each independent config store with the backup. Completed stores
+     * are durably checkpointed by payload identity, so a later failure retries
+     * only unfinished stores on the next launch.
+     */
+    suspend fun restore(config: AppConfigBackup, restoreIdentity: String) {
         val clean = config.sanitized()
-        dataStores.telegram.restore(
-            TelegramBotConfig(
-                clean.telegram.botToken,
-                clean.telegram.enabled,
-                clean.telegram.defaultChatId,
-                clean.telegram.whitelist.toSet(),
-                clean.telegram.assistantId,
-                clean.telegram.customCommands.mapNotNull { line ->
-                    val idx = line.indexOf('|')
-                    if (idx <= 0 || idx == line.lastIndex) null
-                    else line.substring(0, idx) to line.substring(idx + 1)
-                },
-                clean.telegram.streamScreenshots,
-                clean.telegram.proxyEnabled,
-                clean.telegram.proxyType,
-                clean.telegram.proxyHost,
-                clean.telegram.proxyPort,
-                clean.telegram.proxyUsername,
-                clean.telegram.proxyPassword,
-                clean.telegram.apiBaseUrl,
-            ),
-        )
-        dataStores.vault.restoreAudit(
-            VaultAuditConfig(
-                cap = clean.vaultAuditCap,
-                retentionDays = clean.vaultAuditRetentionDays,
-                rollupMinutes = clean.vaultAuditRollupMinutes,
-            ),
-        )
-        dataStores.browser.restoreConfig(
-            BrowserConfigSnapshot(
-                toolEnabled = clean.browserToolEnabled,
-                perToolTimeoutMs = clean.browserPerToolTimeoutMs,
-                singleTaskTimeoutMs = clean.browserSingleTaskTimeoutMs,
-                searchEngineId = clean.browserSearchEngineId,
-            ),
-        )
-        dataStores.termux.restoreConfig(
-            TermuxRuntimeConfig(
-                commandTimeoutMs = clean.termux.commandTimeoutMs,
-                turnBudgetMs = clean.termux.turnBudgetMs,
-                verifyTimeoutMs = clean.termux.verifyTimeoutMs,
-                defaultWorkingDir = clean.termux.defaultWorkingDir,
-                maxStdoutBytes = clean.termux.maxStdoutBytes,
-                maxStderrBytes = clean.termux.maxStderrBytes,
-                aptWrapEnabled = clean.termux.aptWrapEnabled,
-            ),
-        )
-        dataStores.notification.update {
-            NotificationListenerConfig(whitelist = clean.notificationWhitelist.toSet())
+        val progress = AppConfigRestoreProgress(context.noBackupFilesDir, restoreIdentity)
+        suspend fun step(name: String, block: suspend () -> Unit) {
+            if (!progress.isComplete(name)) {
+                block()
+                progress.markComplete(name)
+            }
         }
-        skillStores.sources.restoreSources(
-            clean.skillStoreSources.map { source ->
-                SkillStoreSource(
-                    id = source.id.ifBlank { java.util.UUID.randomUUID().toString() },
-                    name = source.name,
-                    url = source.url,
-                    enabled = source.enabled,
-                )
-            },
-        )
-        skillStores.secrets.restoreEntries(
-            clean.skillSecrets.map { Triple(it.skillName, it.secretName, it.value) },
-        )
-        AppLocale.apply(context, clean.appLocaleTag)
-        writeAutoTaskConfig(
-            context,
-            AutoTaskConfig(
-                message = clean.autoTask.message,
-                modeIdle = clean.autoTask.modeIdle,
-                modeDaily = clean.autoTask.modeDaily,
-                dailyTimes = clean.autoTask.dailyTimes,
-                intervalSeconds = clean.autoTask.intervalSeconds,
-                useFixedMessage = clean.autoTask.useFixedMessage,
-                useTaskList = clean.autoTask.useTaskList,
-                tasks = clean.autoTask.tasks,
-                taskFileName = clean.autoTask.taskFileName,
-                triggerCount = clean.autoTask.triggerCount,
-                // 任务进度是运行时状态：恢复配置后从头开始，不接着旧进度跑。
-                taskIndex = 0,
-            ),
-        )
-        restoreUiPreferences(clean)
+        step("telegram") {
+            dataStores.telegram.restore(
+                TelegramBotConfig(
+                    clean.telegram.botToken,
+                    clean.telegram.enabled,
+                    clean.telegram.defaultChatId,
+                    clean.telegram.whitelist.toSet(),
+                    clean.telegram.assistantId,
+                    clean.telegram.customCommands.mapNotNull { line ->
+                        val idx = line.indexOf('|')
+                        if (idx <= 0 || idx == line.lastIndex) null
+                        else line.substring(0, idx) to line.substring(idx + 1)
+                    },
+                    clean.telegram.streamScreenshots,
+                    clean.telegram.proxyEnabled,
+                    clean.telegram.proxyType,
+                    clean.telegram.proxyHost,
+                    clean.telegram.proxyPort,
+                    clean.telegram.proxyUsername,
+                    clean.telegram.proxyPassword,
+                    clean.telegram.apiBaseUrl,
+                ),
+            )
+        }
+        step("vaultAudit") {
+            dataStores.vault.restoreAudit(
+                VaultAuditConfig(
+                    cap = clean.vaultAuditCap,
+                    retentionDays = clean.vaultAuditRetentionDays,
+                    rollupMinutes = clean.vaultAuditRollupMinutes,
+                ),
+            )
+        }
+        step("browser") {
+            dataStores.browser.restoreConfig(
+                BrowserConfigSnapshot(
+                    toolEnabled = clean.browserToolEnabled,
+                    perToolTimeoutMs = clean.browserPerToolTimeoutMs,
+                    singleTaskTimeoutMs = clean.browserSingleTaskTimeoutMs,
+                    searchEngineId = clean.browserSearchEngineId,
+                ),
+            )
+        }
+        step("termux") {
+            dataStores.termux.restoreConfig(
+                TermuxRuntimeConfig(
+                    commandTimeoutMs = clean.termux.commandTimeoutMs,
+                    turnBudgetMs = clean.termux.turnBudgetMs,
+                    verifyTimeoutMs = clean.termux.verifyTimeoutMs,
+                    defaultWorkingDir = clean.termux.defaultWorkingDir,
+                    maxStdoutBytes = clean.termux.maxStdoutBytes,
+                    maxStderrBytes = clean.termux.maxStderrBytes,
+                    aptWrapEnabled = clean.termux.aptWrapEnabled,
+                ),
+            )
+        }
+        step("notification") {
+            dataStores.notification.update {
+                NotificationListenerConfig(whitelist = clean.notificationWhitelist.toSet())
+            }
+        }
+        step("skillSources") {
+            skillStores.sources.restoreSources(
+                clean.skillStoreSources.map { source ->
+                    SkillStoreSource(
+                        id = source.id.ifBlank { java.util.UUID.randomUUID().toString() },
+                        name = source.name,
+                        url = source.url,
+                        enabled = source.enabled,
+                    )
+                },
+            )
+        }
+        step("skillSecrets") {
+            skillStores.secrets.restoreEntries(
+                clean.skillSecrets.map { Triple(it.skillName, it.secretName, it.value) },
+            )
+        }
+        step("locale") { AppLocale.apply(context, clean.appLocaleTag) }
+        step("autoTask") {
+            writeAutoTaskConfig(
+                context,
+                AutoTaskConfig(
+                    message = clean.autoTask.message,
+                    modeIdle = clean.autoTask.modeIdle,
+                    modeDaily = clean.autoTask.modeDaily,
+                    dailyTimes = clean.autoTask.dailyTimes,
+                    intervalSeconds = clean.autoTask.intervalSeconds,
+                    useFixedMessage = clean.autoTask.useFixedMessage,
+                    useTaskList = clean.autoTask.useTaskList,
+                    tasks = clean.autoTask.tasks,
+                    taskFileName = clean.autoTask.taskFileName,
+                    triggerCount = clean.autoTask.triggerCount,
+                    // 任务进度是运行时状态：恢复配置后从头开始，不接着旧进度跑。
+                    taskIndex = 0,
+                ),
+            )
+        }
+        step("uiPreferences") { restoreGeneralUiPreferences(clean) }
+        step("loggingPreferences") { restoreLoggingPreferences(clean) }
+        step("webServerSecurity") { restoreWebServerSecurity(clean) }
+        step("collapsedProviders") { restoreCollapsedProviders(clean) }
+        if (!progress.clear()) {
+            AppLog.w(TAG, "restore: completed progress journal remains on disk")
+        }
         AppLog.i(
             TAG,
             "app config restored: telegramEnabled=${clean.telegram.enabled} " +
                 "skillSources=${clean.skillStoreSources.size} skillSecrets=${clean.skillSecrets.size}",
         )
     }
-
-    private fun restoreUiPreferences(config: AppConfigBackup) {
+    private fun restoreGeneralUiPreferences(config: AppConfigBackup) {
         val ui = config.uiPreferences
         context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE).edit {
             putString(KEY_COLOR_MODE, ui.colorMode)
@@ -261,14 +294,64 @@ class AppConfigBackupStores(
             putBoolean(KEY_AGENT_OVERLAY, ui.agentOverlayEnabled)
             putBoolean(KEY_IM_MODE, ui.imModeEnabled)
         }
+    }
+
+    private fun restoreLoggingPreferences(config: AppConfigBackup) {
+        val ui = config.uiPreferences
         AppLog.setEnabled(context, ui.appLogEnabled)
         AppLog.setMinLevel(context, ui.appLogMinLevel.firstOrNull() ?: 'I')
         AppLog.setVerboseFileEnabled(context, ui.appLogVerboseFile)
+    }
+
+    private fun restoreWebServerSecurity(config: AppConfigBackup) {
         context.getSharedPreferences(WEB_SERVER_SECURITY_PREFS, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_LAN_WARNING_ACK, config.webServerLanWarningAcknowledged)
         }
+    }
+
+    private fun restoreCollapsedProviders(config: AppConfigBackup) {
         context.getSharedPreferences(MODEL_LIST_PREFS, Context.MODE_PRIVATE).edit {
             putStringSet(KEY_COLLAPSED_PROVIDERS, config.collapsedProviderIds.toSet())
         }
     }
+}
+
+
+/** Durable progress for a multi-store app-config restore; names are allowlisted. */
+internal class AppConfigRestoreProgress(directory: File, identity: String) {
+    private val allowedSteps = setOf(
+        "telegram", "vaultAudit", "browser", "termux", "notification",
+        "skillSources", "skillSecrets", "locale", "autoTask", "uiPreferences",
+        "loggingPreferences", "webServerSecurity", "collapsedProviders",
+    )
+    private val file = File(directory, "app-config-progress-${identityDigest(identity)}")
+    private var completed: Set<String> = readCompleted()
+
+    fun isComplete(step: String): Boolean {
+        require(step in allowedSteps) { "Unknown app-config restore step" }
+        return step in completed
+    }
+
+    fun markComplete(step: String) {
+        require(step in allowedSteps) { "Unknown app-config restore step" }
+        val next = completed + step
+        check(file.parentFile?.isDirectory == true || file.parentFile?.mkdirs() == true) {
+            "Cannot create app-config restore progress directory"
+        }
+        val temp = File(file.parentFile, "${file.name}.tmp-${java.util.UUID.randomUUID()}")
+        temp.writeText(next.sorted().joinToString("\n"))
+        check(temp.renameTo(file)) { "Cannot persist app-config restore progress" }
+        completed = next
+    }
+
+    fun clear(): Boolean = !file.exists() || file.delete()
+
+    private fun readCompleted(): Set<String> = runCatching {
+        file.takeIf { it.isFile }?.readLines()?.filter { it in allowedSteps }?.toSet().orEmpty()
+    }.getOrDefault(emptySet())
+
+    private fun identityDigest(identity: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(identity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 }

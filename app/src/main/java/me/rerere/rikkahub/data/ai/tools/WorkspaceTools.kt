@@ -37,8 +37,10 @@ val WorkspaceToolDefaultApprovals: Map<String, Boolean> = mapOf(
     "workspace_write_file" to false,
     "workspace_edit_file" to false,
     "workspace_apply_edits" to false,
-    // 删除不可逆: 默认审批 (与设备侧 delete_file 的中央门同口径), 工作区开关可改。
+    // 删除类操作默认审批; workspace_delete_file 进入可恢复回收区, purge 另有逐次中央审批。
     "workspace_delete_file" to true,
+    "workspace_restore_deleted_file" to false,
+    "workspace_purge_deleted_file" to true,
     "workspace_move_file" to false,
     "workspace_copy_file" to false,
     "workspace_shell" to true,
@@ -137,6 +139,8 @@ suspend fun createWorkspaceTools(
         add(createEditFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createApplyEditsTool(workspaceId, approval, workspaceRepository))
         add(createDeleteFileTool(workspaceId, layout, approval, workspaceRepository))
+        add(createRestoreDeletedFileTool(workspaceId, layout, approval, workspaceRepository))
+        add(createPurgeDeletedFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createMoveFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createCopyFileTool(workspaceId, layout, approval, workspaceRepository))
         add(createDiffFileTool(workspaceId, layout, approval, workspaceRepository))

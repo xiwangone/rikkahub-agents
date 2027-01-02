@@ -5667,6 +5667,9 @@
     <string name="approval_grants_tainted">جلبت هذه المحادثة محتوى ويب خارجيًا. راجع الموافقات الحساسة بعناية.</string>
     <string name="approval_undo_title">تغييرات الإعدادات الأخيرة</string>
     <string name="approval_undo_action">تراجع</string>
+    <string name="approval_undo_stale">تم تخطي التراجع: تغيّر هذا الإعداد بعد اللقطة. تراجع عن التغييرات الأحدث أولاً.</string>
+    <string name="approval_undo_failed">تعذّر التراجع. لا تزال اللقطة محفوظة؛ تحقق من الإعداد الحالي ثم أعد المحاولة.</string>
+    <string name="approval_undo_unavailable">هذا التراجع غير متاح أو قيد التنفيذ بالفعل.</string>
     <string name="approval_grants_empty">لا توجد أذونات في هذه المحادثة</string>
     <string name="approval_protection_badge">الحماية</string>
     <string name="approval_taint_clear">مسح</string>

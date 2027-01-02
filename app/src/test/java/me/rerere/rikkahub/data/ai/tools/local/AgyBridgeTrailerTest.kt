@@ -55,6 +55,32 @@ class AgyBridgeTrailerTest {
     }
 
     @Test
+    fun `bridge handshake requires exact OK and a terminated bounded line`() {
+        val accepted = readAgyHandshakeLine(ByteArrayInputStream("OK\n".toByteArray()))
+        assertTrue(agyBridgeHandshakeAccepted(accepted))
+        assertFalse(agyBridgeHandshakeAccepted("OK extra"))
+        assertEquals(null, readAgyHandshakeLine(ByteArrayInputStream("OK".toByteArray())))
+        var rejectedLongLine = false
+        try {
+            readAgyHandshakeLine(ByteArrayInputStream("OKx\n".toByteArray()), maxBytes = 2)
+        } catch (_: java.io.IOException) {
+            rejectedLongLine = true
+        }
+        assertTrue(rejectedLongLine)
+    }
+
+    @Test
+    fun `remote diagnostics redact credential values in messages and causes`() {
+        val error = AgyRemoteException(
+            "authorization=Bearer remote-secret-value",
+            IllegalStateException("API_TOKEN=hidden-cause-value"),
+        )
+        assertFalse(error.message.orEmpty().contains("remote-secret-value"))
+        assertFalse(error.cause?.message.orEmpty().contains("hidden-cause-value"))
+        assertFalse(redactAgyRemoteDiagnostic("API_TOKEN=tool-stderr-secret").contains("tool-stderr-secret"))
+    }
+
+    @Test
     fun `missing trailer reports unknown exit instead of guessing`() {
         val (out, code, _) = drain("plain output".toByteArray(Charsets.UTF_8))
         assertEquals("plain output", out)

@@ -5657,6 +5657,9 @@
     <string name="approval_grants_tainted">本会话抓过外部网页内容，高敏审批请多看一眼。</string>
     <string name="approval_undo_title">最近配置变更</string>
     <string name="approval_undo_action">撤销</string>
+    <string name="approval_undo_stale">未撤销：快照之后配置已有变化。请先撤销较新的变更。</string>
+    <string name="approval_undo_failed">撤销失败，快照仍保留。检查当前配置后再试。</string>
+    <string name="approval_undo_unavailable">此撤销不可用或正在执行。</string>
     <string name="approval_grants_empty">本会话暂无放行项</string>
     <string name="approval_protection_badge">防护状态</string>
     <string name="approval_taint_clear">清除</string>

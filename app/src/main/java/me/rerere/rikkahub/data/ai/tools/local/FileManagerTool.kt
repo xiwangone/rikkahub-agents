@@ -1101,9 +1101,11 @@ internal fun copyTreeNoFollow(src: File, dst: File, overwrite: Boolean): Long {
  * while the destination path is missing.
  */
 internal fun restoreMoveBackup(backup: File, dst: File): String? {
-    if (dst.exists()) return null
-    if (!backup.exists()) return "rollback backup is missing: ${backup.absolutePath}"
-    return if (backup.renameTo(dst) && dst.exists()) {
+    if (dst.existsNoFollow()) {
+        return "destination is occupied; the original is kept at ${backup.absolutePath}"
+    }
+    if (!backup.existsNoFollow()) return "rollback backup is missing: ${backup.absolutePath}"
+    return if (backup.renameTo(dst) && dst.existsNoFollow()) {
         null
     } else {
         "the original could not be restored and is kept at ${backup.absolutePath}"
@@ -1160,9 +1162,9 @@ fun moveFileTool(): Tool = Tool(
         allFilesAccessGuard(safeDst)?.let { return@Tool fmTextPart(it) }
         val src = File(safeSrc)
         val dst = File(safeDst)
-        if (!src.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $safeSrc"))
+        if (!src.existsNoFollow()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $safeSrc"))
         val overwrite = obj.optBoolean("overwrite") ?: false
-        if (dst.exists() && !overwrite) {
+        if (dst.existsNoFollow() && !overwrite) {
             return@Tool fmTextPart(fmErrEnvelope("destination_exists", "Destination already exists. Pass overwrite=true to replace it."))
         }
         moveLocalFile(src, dst, rawSrc)?.let { return@Tool it }
@@ -1218,9 +1220,9 @@ fun copyFileTool(): Tool = Tool(
         allFilesAccessGuard(safeDst)?.let { return@Tool fmTextPart(it) }
         val src = File(safeSrc)
         val dst = File(safeDst)
-        if (!src.exists()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $safeSrc"))
+        if (!src.existsNoFollow()) return@Tool fmTextPart(fmErrEnvelope("not_found", "Source does not exist: $safeSrc"))
         val overwrite = obj.optBoolean("overwrite") ?: false
-        if (dst.exists() && !overwrite) {
+        if (dst.existsNoFollow() && !overwrite) {
             return@Tool fmTextPart(fmErrEnvelope("destination_exists", "Destination already exists. Pass overwrite=true to replace it."))
         }
         var bytesCopied = 0L

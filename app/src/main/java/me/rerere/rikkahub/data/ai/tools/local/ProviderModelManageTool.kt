@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlin.uuid.Uuid
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
@@ -37,6 +39,7 @@ import me.rerere.rikkahub.ui.components.ai.modelKind
 fun manageProviderModelTool(
     settingsStore: SettingsStore,
     providerManager: ProviderManager,
+    conversationId: Uuid? = null,
 ): Tool = Tool(
     name = "manage_provider_model",
     description = """
@@ -78,13 +81,13 @@ fun manageProviderModelTool(
             ?: return@Tool providerNotFound(query, settings)
         when (action) {
             "fetch_remote" -> fetchRemote(providerManager, provider, params)
-            "add" -> addModels(settingsStore, provider, params)
-            "remove" -> removeModels(settingsStore, settings, provider, params)
-            "edit" -> editModel(settingsStore, provider, params)
-            "favorite" -> favoriteModel(settingsStore, settings, provider, params)
-            "move" -> moveModel(settingsStore, provider, params)
-            "add_by_kind" -> addByKind(settingsStore, providerManager, provider, params)
-            "remove_by_kind" -> removeByKind(settingsStore, settings, provider, params)
+            "add" -> addModels(settingsStore, provider, params, conversationId)
+            "remove" -> removeModels(settingsStore, settings, provider, params, conversationId)
+            "edit" -> editModel(settingsStore, provider, params, conversationId)
+            "favorite" -> favoriteModel(settingsStore, settings, provider, params, conversationId)
+            "move" -> moveModel(settingsStore, provider, params, conversationId)
+            "add_by_kind" -> addByKind(settingsStore, providerManager, provider, params, conversationId)
+            "remove_by_kind" -> removeByKind(settingsStore, settings, provider, params, conversationId)
             else -> providerErr(
                 ToolErrors.INVALID_ARGUMENT,
                 "unknown action '$action'",
@@ -186,6 +189,7 @@ private suspend fun addModels(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val ids = modelIdsOf(params)
     if (ids.isEmpty()) {
@@ -204,6 +208,9 @@ private suspend fun addModels(
         }
     }
     settingsStore.update { it.withProviderUpdated(updated) }
+    if (updated != provider) {
+        recordProviderUndo(settingsStore, "manage_provider_model: ${provider.name}", provider, updated, conversationId)
+    }
     return providerOk(buildJsonObject {
         put("ok", true)
         put("added", JsonArray(added.map { JsonPrimitive(it) }))
@@ -217,6 +224,7 @@ private suspend fun removeModels(
     settings: Settings,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val ids = modelIdsOf(params)
     if (ids.isEmpty()) {
@@ -234,9 +242,23 @@ private suspend fun removeModels(
             removed += model
         }
     }
+    var favoritesBefore: List<Uuid>? = null
+    var favoritesAfter: List<Uuid>? = null
     settingsStore.update { current ->
-        current.withProviderUpdated(updated).copy(
-            favoriteModels = current.favoriteModels.filter { fav -> removed.none { it.id == fav } },
+        favoritesBefore = current.favoriteModels
+        val nextFavorites = current.favoriteModels.filter { fav -> removed.none { it.id == fav } }
+        favoritesAfter = nextFavorites
+        current.withProviderUpdated(updated).copy(favoriteModels = nextFavorites)
+    }
+    if (updated != provider) {
+        recordProviderUndo(
+            settingsStore,
+            "manage_provider_model: ${provider.name}",
+            provider,
+            updated,
+            conversationId,
+            checkNotNull(favoritesBefore),
+            checkNotNull(favoritesAfter),
         )
     }
     return providerOk(buildJsonObject {
@@ -252,6 +274,7 @@ private suspend fun editModel(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val query = params.optString("model_id")?.trim().orEmpty()
     val model = findModel(provider, query)
@@ -263,6 +286,9 @@ private suspend fun editModel(
     val edited = applyModelParams(model, params)
     val updated = provider.editModel(edited)
     settingsStore.update { it.withProviderUpdated(updated) }
+    if (updated != provider) {
+        recordProviderUndo(settingsStore, "manage_provider_model: ${provider.name}", provider, updated, conversationId)
+    }
     return providerOk(buildJsonObject {
         put("ok", true)
         put("model", modelSummaryJson(edited, selected = true, favorite = false))
@@ -282,18 +308,33 @@ private suspend fun favoriteModel(
     settings: Settings,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val query = params.optString("model_id")?.trim().orEmpty()
     val model = findModel(provider, query)
         ?: return providerErr(ToolErrors.NOT_FOUND, "model '$query' is not selected in '${provider.name}'")
     val target = params.optBoolean("favorite") ?: (model.id !in settings.favoriteModels)
+    var favoritesBefore: List<Uuid>? = null
+    var favoritesAfter: List<Uuid>? = null
     settingsStore.update { current ->
-        current.copy(
-            favoriteModels = if (target) {
-                (current.favoriteModels + model.id).distinct()
-            } else {
-                current.favoriteModels - model.id
-            },
+        favoritesBefore = current.favoriteModels
+        val nextFavorites = if (target) {
+            (current.favoriteModels + model.id).distinct()
+        } else {
+            current.favoriteModels - model.id
+        }
+        favoritesAfter = nextFavorites
+        current.copy(favoriteModels = nextFavorites)
+    }
+    if (favoritesBefore != favoritesAfter) {
+        recordProviderUndo(
+            settingsStore,
+            "manage_provider_model: ${provider.name}",
+            provider,
+            provider,
+            conversationId,
+            checkNotNull(favoritesBefore),
+            checkNotNull(favoritesAfter),
         )
     }
     return providerOk(buildJsonObject {
@@ -306,6 +347,7 @@ private suspend fun moveModel(
     settingsStore: SettingsStore,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val query = params.optString("model_id")?.trim().orEmpty()
     val model = findModel(provider, query)
@@ -316,6 +358,9 @@ private suspend fun moveModel(
     val target = to.coerceIn(0, provider.models.lastIndex)
     val updated = provider.moveMove(from, target)
     settingsStore.update { it.withProviderUpdated(updated) }
+    if (updated != provider) {
+        recordProviderUndo(settingsStore, "manage_provider_model: ${provider.name}", provider, updated, conversationId)
+    }
     return providerOk(buildJsonObject {
         put("ok", true)
         put("model_id", model.modelId)
@@ -329,6 +374,7 @@ private suspend fun addByKind(
     providerManager: ProviderManager,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val kind = kindOf(params)
         ?: return providerErr(
@@ -355,6 +401,9 @@ private suspend fun addByKind(
         }
     }
     settingsStore.update { it.withProviderUpdated(updated) }
+    if (updated != provider) {
+        recordProviderUndo(settingsStore, "manage_provider_model: ${provider.name}", provider, updated, conversationId)
+    }
     return providerOk(buildJsonObject {
         put("ok", true)
         put("kind", kind.name.lowercase())
@@ -368,6 +417,7 @@ private suspend fun removeByKind(
     settings: Settings,
     provider: ProviderSetting,
     params: JsonObject,
+    conversationId: Uuid?,
 ): List<UIMessagePart.Text> {
     val kind = kindOf(params)
         ?: return providerErr(
@@ -378,9 +428,23 @@ private suspend fun removeByKind(
     val removed = provider.models.filter { it.modelKind() == kind }
     var updated = provider
     removed.forEach { updated = updated.delModel(it) }
+    var favoritesBefore: List<Uuid>? = null
+    var favoritesAfter: List<Uuid>? = null
     settingsStore.update { current ->
-        current.withProviderUpdated(updated).copy(
-            favoriteModels = current.favoriteModels.filter { fav -> removed.none { it.id == fav } },
+        favoritesBefore = current.favoriteModels
+        val nextFavorites = current.favoriteModels.filter { fav -> removed.none { it.id == fav } }
+        favoritesAfter = nextFavorites
+        current.withProviderUpdated(updated).copy(favoriteModels = nextFavorites)
+    }
+    if (updated != provider) {
+        recordProviderUndo(
+            settingsStore,
+            "manage_provider_model: ${provider.name}",
+            provider,
+            updated,
+            conversationId,
+            checkNotNull(favoritesBefore),
+            checkNotNull(favoritesAfter),
         )
     }
     return providerOk(buildJsonObject {

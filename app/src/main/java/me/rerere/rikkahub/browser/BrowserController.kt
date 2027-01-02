@@ -10,8 +10,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.FileOutputStream
@@ -74,6 +77,23 @@ data class BrowserAiAction(
  * hard reference (the headless session is the WebView's only owner — letting it GC mid-task
  * would lose the session).
  */
+internal data class BrowserInvocationScope(
+    val callerConversationId: String?,
+    val allowAdoptUnownedForeground: Boolean,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<BrowserInvocationScope>
+}
+
+internal fun browserOwnerMatches(
+    ownerConversationId: String?,
+    callerConversationId: String?,
+    allowAdoptUnownedForeground: Boolean,
+): Boolean = if (ownerConversationId == null) {
+    allowAdoptUnownedForeground && callerConversationId != null
+} else {
+    ownerConversationId == callerConversationId
+}
+
 object BrowserController {
 
     private const val MAX_RECENT_ACTIONS = 20
@@ -156,7 +176,10 @@ object BrowserController {
         data object Idle : Mode()
 
         /** A visible [BrowserActivity] hosts the WebView. */
-        data class Foreground(val activityRef: WeakReference<WebView>) : Mode()
+        data class Foreground(
+            val activityRef: WeakReference<WebView>,
+            val callerConvId: String? = null,
+        ) : Mode()
 
         /**
          * A headless WebView lives in the application process, parented to an unattached
@@ -229,6 +252,40 @@ object BrowserController {
     /** Returns the current execution mode. */
     fun currentMode(): Mode = mode
 
+    /**
+     * Authorize a browser tool against the owner of the currently bound WebView.
+     * browser_open may adopt an unowned foreground Activity; every other tool requires
+     * an exact conversation match. Headless sessions are never adoptable.
+     */
+    internal fun authorizeInvocation(scope: BrowserInvocationScope): Boolean = synchronized(bindLock) {
+        when (val current = mode) {
+            Mode.Idle -> true
+            is Mode.Foreground -> {
+                if (!browserOwnerMatches(
+                        current.callerConvId,
+                        scope.callerConversationId,
+                        scope.allowAdoptUnownedForeground,
+                    )
+                ) return@synchronized false
+                if (current.callerConvId == null && scope.allowAdoptUnownedForeground) {
+                    mode = current.copy(callerConvId = scope.callerConversationId)
+                }
+                true
+            }
+            is Mode.Headless -> browserOwnerMatches(
+                current.callerConvId,
+                scope.callerConversationId,
+                allowAdoptUnownedForeground = false,
+            )
+        }
+    }
+
+    fun ownerMismatchEnvelope(): JsonObject = ToolErrors.envelopeFor(
+        error = "browser_session_owner_mismatch",
+        message = "The active browser session belongs to a different conversation.",
+        hint = "Call browser_open in this conversation to start or attach to its own browser session.",
+    )
+
     // --- Foreground bindings ----------------------------------------------------------
 
     /**
@@ -237,10 +294,12 @@ object BrowserController {
      * foreground binding while a headless session is live is undefined; the headless session
      * MUST `unbindHeadless` before the foreground Activity binds.
      */
-    fun bindForeground(webView: WebView) {
-        mode = Mode.Foreground(WeakReference(webView))
-        if (!bindDeferred.isCompleted) {
-            bindDeferred.complete(Unit)
+    fun bindForeground(webView: WebView, callerConvId: String? = null) {
+        synchronized(bindLock) {
+            mode = Mode.Foreground(WeakReference(webView), callerConvId)
+            if (!bindDeferred.isCompleted) {
+                bindDeferred.complete(Unit)
+            }
         }
         // Trim stale screenshots from any prior session (including ones killed by
         // process-stop). Doing this on bind catches both the clean-end and crash-end
@@ -269,7 +328,7 @@ object BrowserController {
     }
 
     /** Pass 1/2 API surface — kept as a thin wrapper over [bindForeground] so call sites compile. */
-    fun bind(webView: WebView) = bindForeground(webView)
+    fun bind(webView: WebView, callerConvId: String? = null) = bindForeground(webView, callerConvId)
 
     /** Pass 1/2 API surface — kept as a thin wrapper over [unbindForeground]. */
     fun unbind(webView: WebView) = unbindForeground(webView)
@@ -657,6 +716,10 @@ object BrowserControllerHandle {
     suspend fun withController(
         block: suspend WithControllerScope.() -> JsonObject,
     ): JsonObject {
+        val invocationScope = currentCoroutineContext()[BrowserInvocationScope]
+        if (invocationScope != null && !BrowserController.authorizeInvocation(invocationScope)) {
+            return BrowserController.ownerMismatchEnvelope()
+        }
         val wv = BrowserController.activeWebView() ?: return BrowserController.notOpenEnvelope()
         if (!BrowserController.isWithinTaskWindow()) {
             return BrowserController.taskTimeoutEnvelope()

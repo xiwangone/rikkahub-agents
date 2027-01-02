@@ -17,10 +17,12 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.optString
@@ -81,9 +83,23 @@ internal fun agyMcpConfigSnippet(url: String): String =
 
 /** Handle one MCP JSON-RPC message; null for notifications. */
 internal suspend fun agyMcpHandle(request: JsonObject, tools: AgyMcpTools): JsonObject? {
-    val id: JsonElement = request["id"] ?: return null
-    val method = request.optString("method") ?: return agyMcpError(id, -32600, "missing method")
-    val params = request["params"]?.jsonObjectOrNull ?: JsonObject(emptyMap())
+    val rawId: JsonElement = request["id"] ?: return null
+    if (!agyMcpValidRequestId(rawId)) return agyMcpError(JsonNull, -32600, "invalid request id")
+    val id = rawId
+    val version = request["jsonrpc"] as? JsonPrimitive
+    if (version?.isString != true || version.content != "2.0") {
+        return agyMcpError(id, -32600, "invalid JSON-RPC version")
+    }
+    val methodValue = request["method"] as? JsonPrimitive
+    if (methodValue?.isString != true || methodValue.content.isBlank()) {
+        return agyMcpError(id, -32600, "missing method")
+    }
+    val method = methodValue.content
+    val params = when (val rawParams = request["params"]) {
+        null -> JsonObject(emptyMap())
+        is JsonObject -> rawParams
+        else -> return agyMcpError(id, -32602, "params must be an object")
+    }
     val outcome = runCatching {
         when (method) {
             "initialize" -> agyMcpResult(
@@ -121,41 +137,82 @@ internal suspend fun agyMcpHandle(request: JsonObject, tools: AgyMcpTools): Json
         agyMcpError(id, -32603, "internal error")
     }
 }
-
 private suspend fun agyMcpCallTool(
     id: JsonElement,
     params: JsonObject,
     tools: AgyMcpTools,
 ): JsonObject {
-    val name = params.optString("name") ?: return agyMcpError(id, -32602, "missing tool name")
-    val args = params["arguments"]?.jsonObjectOrNull ?: JsonObject(emptyMap())
-    val text = when (name) {
-        "memory_search" -> tools.memorySearch(
-            args.optString("query").orEmpty(),
-            (args["limit"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-                ?.coerceIn(1, AGY_MCP_MEMORY_LIMIT) ?: 10,
+    val nameValue = params["name"] as? JsonPrimitive
+    if (nameValue?.isString != true || nameValue.content.isBlank()) {
+        return agyMcpError(id, -32602, "missing tool name")
+    }
+    val args = when (val rawArguments = params["arguments"]) {
+        null -> JsonObject(emptyMap())
+        is JsonObject -> rawArguments
+        else -> return agyMcpError(id, -32602, "arguments must be an object")
+    }
+    return agyMcpDispatchTool(id, nameValue.content, args, tools)
+}
+
+private fun agyMcpOptionalString(args: JsonObject, key: String): String? {
+    val primitive = args[key] as? JsonPrimitive ?: return null
+    return primitive.takeIf { it.isString }?.content
+}
+
+/** Parsed `limit` argument; null when present but not an integer. */
+private fun agyMcpMemoryLimit(args: JsonObject): Int? {
+    val rawLimit = args["limit"] ?: return 10
+    val primitive = rawLimit as? JsonPrimitive ?: return null
+    if (primitive.isString) return null
+    return primitive.intOrNull?.coerceIn(1, AGY_MCP_MEMORY_LIMIT)
+}
+
+private fun agyMcpTextResult(id: JsonElement, text: String): JsonObject = agyMcpResult(
+    id,
+    buildJsonObject {
+        put(
+            "content",
+            JsonArray(
+                listOf(
+                    buildJsonObject {
+                        put("type", "text")
+                        put("text", text.take(AGY_MCP_TEXT_CAP))
+                    },
+                ),
+            ),
         )
-        "vault_list" -> tools.vaultList(args.optString("query").orEmpty())
-        "vault_describe" -> tools.vaultDescribe(args.optString("name").orEmpty())
+        put("isError", false)
+    },
+)
+
+private suspend fun agyMcpDispatchTool(
+    id: JsonElement,
+    name: String,
+    args: JsonObject,
+    tools: AgyMcpTools,
+): JsonObject {
+    val text = when (name) {
+        "memory_search" -> {
+            val query = agyMcpOptionalString(args, "query")
+                ?: return agyMcpError(id, -32602, "memory_search requires a string query")
+            val limit = agyMcpMemoryLimit(args)
+                ?: return agyMcpError(id, -32602, "limit must be an integer")
+            tools.memorySearch(query, limit)
+        }
+        "vault_list" -> {
+            val query = if (args["query"] == null) "" else agyMcpOptionalString(args, "query")
+                ?: return agyMcpError(id, -32602, "query must be a string")
+            tools.vaultList(query)
+        }
+        "vault_describe" -> {
+            val credentialName = agyMcpOptionalString(args, "name")
+                ?: return agyMcpError(id, -32602, "vault_describe requires a string name")
+            if (credentialName.isBlank()) return agyMcpError(id, -32602, "name must not be blank")
+            tools.vaultDescribe(credentialName)
+        }
         else -> return agyMcpError(id, -32602, "unknown tool: $name")
     }
-    return agyMcpResult(
-        id,
-        buildJsonObject {
-            put(
-                "content",
-                JsonArray(
-                    listOf(
-                        buildJsonObject {
-                            put("type", "text")
-                            put("text", text.take(AGY_MCP_TEXT_CAP))
-                        },
-                    ),
-                ),
-            )
-            put("isError", false)
-        },
-    )
+    return agyMcpTextResult(id, text)
 }
 
 private fun agyMcpToolDefinitions(): JsonArray = JsonArray(
@@ -227,6 +284,11 @@ private fun agyMcpError(id: JsonElement, code: Int, message: String): JsonObject
             },
         )
     }
+
+private fun agyMcpValidRequestId(id: JsonElement): Boolean {
+    val primitive = id as? JsonPrimitive ?: return false
+    return primitive.isString || primitive.intOrNull != null || primitive.longOrNull != null
+}
 
 /**
  * Read-only tool provider over the app repositories. Credential summaries

@@ -123,7 +123,7 @@ class BrowserActivity : ComponentActivity() {
                         // The Activity itself owns the WebView; stash it for back-press
                         // handling and bind into the global controller for tool dispatch.
                         webView = wv
-                        BrowserController.bind(wv)
+                        BrowserController.bind(wv, conversationId?.toString())
                         // Third-party cookies must be enabled per-WebView, not on the
                         // CookieManager singleton — the API split is a holdover from Lollipop.
                         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)

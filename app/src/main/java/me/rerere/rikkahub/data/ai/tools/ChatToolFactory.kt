@@ -92,7 +92,7 @@ class ChatToolFactory(
 
         addAll(localTools.getTools(assistant.localTools, invocationCtx, cronExtraKnownToolNames))
 
-        addAll(workspaceAndSkillTools(assistant, workspaceIdOverride, workspaceCwd, conversationExtraWorkspaceIds))
+        addAll(workspaceAndSkillTools(assistant, workspaceIdOverride, workspaceCwd, invocationCtx, conversationExtraWorkspaceIds))
 
         val mcpTools = mcpManager.getAllAvailableTools(assistant.id)
         // 服务器名不是纯英文+数字（允许 _ 和 -）时无法组成合法的 mcp__<name>__tool 名，
@@ -289,6 +289,7 @@ class ChatToolFactory(
         assistant: Assistant,
         workspaceIdOverride: String?,
         workspaceCwd: String?,
+        invocationCtx: ToolInvocationContext,
         conversationExtraWorkspaceIds: Set<String> = emptySet(),
     ): List<Tool> = buildList {
         val excludedIds = assistant.excludedWorkspaceIds.map { it.toString() }.toSet()
@@ -304,7 +305,7 @@ class ChatToolFactory(
         if (boundTools.none { it.name == "workspace_list" }) {
             add(createWorkspaceListTool(workspaceRepository, excludedIds))
         }
-        addAll(createWorkspaceManageTools(workspaceRepository, excludedIds))
+        addAll(createWorkspaceManageTools(workspaceRepository, excludedIds, invocationCtx.callerConversationUuid))
         // Offered whenever skills are installed, not only when some are enabled:
         // skill_search discovery must work for disabled and catalog-truncated
         // skills. createSkillTools returns empty when nothing is installed.

@@ -359,6 +359,7 @@ object ToolApprovalDefaults {
         // per-workspace switch would otherwise let them through; see
         // NO_ALWAYS_ALLOW for the per-call contract.
         "workspace_delete_file",
+        "workspace_purge_deleted_file",
         // compose_steps runs other tools: its own approval is parameter-aware
         // (only when a step needs approval), registered here so name-based
         // checks agree that it can require approval.
@@ -450,6 +451,8 @@ object ToolApprovalDefaults {
         "save_remote_workspace",
         "save_sandbox_workspace",
         "delete_workspace",
+        // Purging a recycled workspace item is irreversible and must be approved on every call.
+        "workspace_purge_deleted_file",
         // Provider sensitive surface decides where credentials are sent
         // (endpoint) and which vault reference is used, and can delete a
         // provider outright; per-call confirmation, no standing grant.
@@ -504,15 +507,18 @@ object ToolApprovalDefaults {
      *  - Vault plaintext exports are removed when the conversation ends or
      *    their TTL expires.
      *
-     * Why these two stay out: `vault_export_loadcreds` dumps the whole vault
+     * Why these tools stay out: `vault_export_loadcreds` dumps the whole vault
      * into one plaintext script, and a `vault_export_env` call without `names`
      * exports every entry — one chat grant would let a model dump all
      * credentials at will. Named `vault_export_env` calls stay chat-scopable
      * (see [allowsChatScope]); `vault_export_file` and
      * `vault_credential_permanent_delete` are the user's call on the card.
+     * `workspace_purge_deleted_file` permanently removes a selected recycle item
+     * and must be approved on each call with its restore ID and original path visible.
      */
     val NO_CHAT_SCOPE: Set<String> = setOf(
         "vault_export_loadcreds",
+        "workspace_purge_deleted_file",
     )
 
     /**

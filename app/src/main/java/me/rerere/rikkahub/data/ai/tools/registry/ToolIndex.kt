@@ -346,6 +346,8 @@ Entry("browser_back", "browser/BrowserToolDefaults.kt#ALL_TOOLS", "LocalToolOpti
         Entry("workspace_copy_file", "WorkspaceFileOpsTools.kt#createCopyFileTool", "ChatToolFactory.workspaceAndSkillTools", "—", "WorkspaceCopyFileToolUI", InvocationKind.STANDARD),
         Entry("workspace_create_folder", "WorkspaceTools.kt#createWorkspaceTools", "ChatToolFactory.workspaceAndSkillTools", "—", null, InvocationKind.STANDARD),
         Entry("workspace_delete_file", "WorkspaceFileOpsTools.kt#createDeleteFileTool", "ChatToolFactory.workspaceAndSkillTools", "—", "WorkspaceDeleteFileToolUI", InvocationKind.STANDARD),
+        Entry("workspace_purge_deleted_file", "WorkspaceFileOpsTools.kt#createPurgeDeletedFileTool", "ChatToolFactory.workspaceAndSkillTools", "—", null, InvocationKind.STANDARD),
+        Entry("workspace_restore_deleted_file", "WorkspaceFileOpsTools.kt#createRestoreDeletedFileTool", "ChatToolFactory.workspaceAndSkillTools", "—", null, InvocationKind.STANDARD),
         Entry("workspace_edit_file", "WorkspaceTools.kt#createWorkspaceTools", "ChatToolFactory.workspaceAndSkillTools", "—", "EditFileToolUI", InvocationKind.STANDARD),
         Entry("workspace_list", "WorkspaceTools.kt#createWorkspaceTools", "ChatToolFactory.workspaceAndSkillTools", "—", "TitledToolUI", InvocationKind.STANDARD),
         Entry("workspace_move_file", "WorkspaceFileOpsTools.kt#createMoveFileTool", "ChatToolFactory.workspaceAndSkillTools", "—", "WorkspaceMoveFileToolUI", InvocationKind.STANDARD),
