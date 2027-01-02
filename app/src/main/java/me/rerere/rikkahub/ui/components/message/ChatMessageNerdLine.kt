@@ -341,13 +341,13 @@ fun ChatMessageNerdLine(
                 Box(
                     modifier =
                         Modifier
-                            .padding(top = 2.dp)
+                            .padding(top = 4.dp)
                             .clickable {
                                 // 每次打开都回显当前已保存的值，避免显示上一次未保存的草稿
                                 windowInput = configuredWindow?.let { (it / 1000).toString() } ?: ""
                                 showWindowDialog = true
                             }
-                            .padding(2.dp),
+                            .padding(start = 7.dp, end = 3.dp, top = 2.dp, bottom = 2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     StatsItem(
@@ -366,15 +366,15 @@ fun ChatMessageNerdLine(
                         content = {
                             if (windowTokens != null && usedRatio != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    // 晶菱渐变圆环：环心百分比，右侧两行（占用% / 已用总量）
+                                    // 晶菱渐变圆环：环心百分比，右侧一行（上下文 已用 / 窗口），百分比只在环心
                                     Box(
-                                        modifier = Modifier.size(36.dp),
+                                        modifier = Modifier.size(26.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Canvas(modifier = Modifier.fillMaxSize()) {
-                                            // 环 36dp 与右侧两行文字同高，描边 6dp；分段：浅色=缓存命中、深色=新输入，
+                                            // 环 26dp 与右侧一行文字行高匹配，描边 5dp；分段：浅色=缓存命中、深色=新输入，
                                             // 沿用原条深浅口径（缓存段在前）。70 黄 80 红时两段同色系深浅。
-                                            val stroke = 6.dp.toPx()
+                                            val stroke = 5.dp.toPx()
                                             val inset = stroke / 2
                                             val arcSize = Size(size.width - stroke, size.height - stroke)
                                             drawArc(
@@ -432,38 +432,26 @@ fun ChatMessageNerdLine(
                                                 java.util.Locale.US, "%.0f%%", usedRatio * 100.0,
                                             ),
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
-                                                lineHeight = 12.sp,
+                                                fontSize = 8.sp,
+                                                lineHeight = 10.sp,
                                             ),
                                             color = contextColor,
                                         )
                                     }
-                                    Spacer(Modifier.width(6.dp))
-                                    Column {
-                                        Text(
-                                            text = stringResource(
-                                                R.string.chat_nerd_context_percent,
-                                                String.format(
-                                                    java.util.Locale.US, "%.0f%%", usedRatio * 100.0,
-                                                ),
-                                            ),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                lineHeight = 18.sp,
-                                            ),
-                                            color = contextColor,
-                                        )
-                                        Text(
-                                            text = stringResource(
-                                                R.string.chat_nerd_context_amount,
-                                                formatTokensAsK(ctxTokens),
-                                                formatTokensAsK(windowTokens),
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                lineHeight = 16.sp,
-                                            ),
-                                            color = contextColor,
-                                        )
-                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        text = stringResource(
+                                            R.string.chat_nerd_context_amount_label,
+                                            formatTokensAsK(ctxTokens),
+                                            formatTokensAsK(windowTokens),
+                                        ),
+                                        // 文字与圆环同高：17sp 字号、26sp 行高对齐 26dp 环
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 17.sp,
+                                            lineHeight = 26.sp,
+                                        ),
+                                        color = contextColor,
+                                    )
                                     // 与自动压缩阈值联动：达到阈值给出可行动建议
                                     val compactBase = appSettings.autoCompressTokenBase
                                     if (compactBase > 0 && ctxTokens >= compactBase) {
